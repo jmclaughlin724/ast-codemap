@@ -155,20 +155,17 @@ fn skeleton(conn: &Connection, id: i64) -> Result<String> {
     }
     let mut stmt =
         conn.prepare("SELECT signature, exported FROM symbols WHERE file_id = ?1 ORDER BY line")?;
-    let rows: Vec<(String, bool)> = stmt
-        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let exported: Vec<&str> = rows
-        .iter()
-        .filter(|(_, e)| *e)
-        .map(|(s, _)| s.as_str())
-        .collect();
-    let chosen: Vec<&str> = if exported.is_empty() {
-        rows.iter().map(|(s, _)| s.as_str()).collect()
-    } else {
-        exported
-    };
-    Ok(chosen.join("\n"))
+    let mut all: Vec<String> = Vec::new();
+    let mut exported: Vec<String> = Vec::new();
+    let mut rows = stmt.query([id])?;
+    while let Some(r) = rows.next()? {
+        let signature: String = r.get(0)?;
+        if r.get::<_, bool>(1)? {
+            exported.push(signature.clone());
+        }
+        all.push(signature);
+    }
+    Ok(if exported.is_empty() { all } else { exported }.join("\n"))
 }
 
 /// The file with the longest leading run of skeleton lines whose JSON fits in `budget` chars, or
@@ -203,6 +200,14 @@ fn cut_to_fit(file: MapFile, budget: usize) -> Result<Option<MapFile>> {
     Ok(Some(cut))
 }
 
+/// An indexed file with its rank, before its skeleton is read.
+struct MapRow {
+    id: i64,
+    path: String,
+    lang: Lang,
+    rank: f64,
+}
+
 pub fn repo_map(ctx: &Ctx<'_>, focus: &[String], max_chars: Option<usize>) -> Result<RepoMap> {
     let max = max_chars.unwrap_or(DEFAULT_MAX_CHARS);
     let graph = Graph::load(ctx.conn())?;
@@ -216,16 +221,25 @@ pub fn repo_map(ctx: &Ctx<'_>, focus: &[String], max_chars: Option<usize>) -> Re
     if !focus.is_empty() && seeds.is_empty() {
         bail!("no indexed file is under {}", focus.join(", "));
     }
-    let ranks = graph.rank(&seeds)?;
-    let mut rows: Vec<(i64, String, Lang)> = {
+    let ranks = graph.rank(&seeds, &ctx.repo.config.pagerank)?;
+    let rank_of = |p: &str| graph.node(p).map_or(0.0, |i| ranks[i]);
+    let mut rows: Vec<MapRow> = Vec::new();
+    {
         let mut stmt = ctx
             .conn()
             .prepare("SELECT id, path, lang FROM files WHERE generated = 0 AND parsed = 1")?;
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    let rank_of = |p: &str| graph.node(p).map_or(0.0, |i| ranks[i]);
-    rows.sort_by(|a, b| rank_of(&b.1).total_cmp(&rank_of(&a.1)).then(a.1.cmp(&b.1)));
+        let mut q = stmt.query([])?;
+        while let Some(r) = q.next()? {
+            let path: String = r.get(1)?;
+            rows.push(MapRow {
+                id: r.get(0)?,
+                rank: rank_of(&path),
+                path,
+                lang: r.get(2)?,
+            });
+        }
+    }
+    rows.sort_by(|a, b| b.rank.total_cmp(&a.rank).then_with(|| a.path.cmp(&b.path)));
     let diagnostics = diagnostics(ctx, None, Some(usize::MAX))?;
     let mut map = RepoMap {
         root: ctx.repo.root.display().to_string(),
@@ -238,12 +252,12 @@ pub fn repo_map(ctx: &Ctx<'_>, focus: &[String], max_chars: Option<usize>) -> Re
         unresolved_imports: diagnostics.unresolved_imports.len(),
     };
     let mut used = serde_json::to_string(&map)?.len();
-    for (id, path, lang) in &rows {
+    for row in &rows {
         let file = MapFile {
-            rank: rank_of(path),
-            path: path.clone(),
-            lang: lang.to_string(),
-            skeleton: skeleton(ctx.conn(), *id)?,
+            rank: row.rank,
+            path: row.path.clone(),
+            lang: row.lang.to_string(),
+            skeleton: skeleton(ctx.conn(), row.id)?,
             truncated: false,
         };
         let size = serde_json::to_string(&file)?.len() + 1;
@@ -343,18 +357,42 @@ fn same_stem_tests(conn: &Connection, path: &str) -> Result<Vec<String>> {
         .collect())
 }
 
+/// The `files` row of one file.
+struct IndexedFile {
+    id: i64,
+    lang: Lang,
+    package: Option<String>,
+    generated: bool,
+    parsed: bool,
+}
+
 pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Result<FileContext> {
     let rel = normalize_path(ctx.repo, path)
         .with_context(|| format!("{path} is not inside {}", ctx.repo.root.display()))?;
     let conn = ctx.conn();
-    let row: Option<(i64, Lang, Option<String>, bool, bool)> = conn
+    let file: Option<IndexedFile> = conn
         .query_row(
             "SELECT id, lang, package, generated, parsed FROM files WHERE path = ?1",
             [&rel],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| {
+                Ok(IndexedFile {
+                    id: r.get(0)?,
+                    lang: r.get(1)?,
+                    package: r.get(2)?,
+                    generated: r.get(3)?,
+                    parsed: r.get(4)?,
+                })
+            },
         )
         .optional()?;
-    let Some((id, lang, package, generated, parsed)) = row else {
+    let Some(IndexedFile {
+        id,
+        lang,
+        package,
+        generated,
+        parsed,
+    }) = file
+    else {
         bail!(
             "{rel} is not in the index (codemap indexes TypeScript, JavaScript, Rust, Python, and Go files that git does not ignore)"
         )
@@ -365,21 +403,16 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
     let mut seen = HashSet::new();
     {
         let mut stmt = conn.prepare("SELECT specifier, target, kind, line, external FROM imports WHERE src = ?1 ORDER BY line, specifier")?;
-        let rows = stmt.query_map([id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, ImportKind>(2)?,
-                r.get::<_, u32>(3)?,
-                r.get::<_, bool>(4)?,
-            ))
-        })?;
-        for row in rows {
-            let (specifier, target, kind, line, ext) = row?;
-            match target {
+        let mut rows = stmt.query([id])?;
+        while let Some(r) = rows.next()? {
+            let specifier: String = r.get(0)?;
+            let kind: ImportKind = r.get(2)?;
+            let line: u32 = r.get(3)?;
+            let ext: bool = r.get(4)?;
+            match r.get::<_, Option<String>>(1)? {
                 Some(t) if seen.insert(t.clone()) => imports.push(Dep {
                     path: t,
-                    kind: kind.as_str().into(),
+                    kind: kind.to_string(),
                     line,
                 }),
                 Some(_) => {}
@@ -400,20 +433,14 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         let mut stmt =
             conn.prepare("SELECT s.path, i.kind, i.line FROM imports i JOIN files s ON s.id = i.src WHERE i.target = ?1 ORDER BY s.path, i.line")?;
         let mut seen = HashSet::new();
-        let rows = stmt.query_map([&rel], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, ImportKind>(1)?,
-                r.get::<_, u32>(2)?,
-            ))
-        })?;
-        for row in rows {
-            let (p, kind, line) = row?;
+        let mut rows = stmt.query([&rel])?;
+        while let Some(r) = rows.next()? {
+            let p: String = r.get(0)?;
             if seen.insert(p.clone()) {
                 dependents.push(Dep {
                     path: p,
-                    kind: kind.as_str().into(),
-                    line,
+                    kind: r.get::<_, ImportKind>(1)?.to_string(),
+                    line: r.get(2)?,
                 });
             }
         }
@@ -425,7 +452,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         .unwrap_or_default();
     let mut tests: BTreeSet<String> = reach
         .iter()
-        .map(|(n, _)| graph.paths[*n].clone())
+        .map(|r| graph.paths[r.node].clone())
         .filter(|p| is_test_path(p))
         .collect();
     tests.extend(same_stem_tests(conn, &rel)?);
@@ -613,12 +640,16 @@ pub fn impact(
     let graph = Graph::load(ctx.conn())?;
     let seeds: Vec<usize> = changed.iter().filter_map(|p| graph.node(p)).collect();
     let mut reach = graph.reverse_reachable(&seeds);
-    reach.sort_by(|a, b| (a.1, &graph.paths[a.0]).cmp(&(b.1, &graph.paths[b.0])));
+    reach.sort_by(|a, b| {
+        a.depth
+            .cmp(&b.depth)
+            .then_with(|| graph.paths[a.node].cmp(&graph.paths[b.node]))
+    });
     let dependents: Vec<Dependent> = reach
         .iter()
-        .map(|(n, d)| Dependent {
-            path: graph.paths[*n].clone(),
-            depth: *d,
+        .map(|r| Dependent {
+            path: graph.paths[r.node].clone(),
+            depth: r.depth,
         })
         .collect();
     let tests: BTreeSet<String> = changed
@@ -675,9 +706,8 @@ pub struct FileOwnership {
 pub struct CoupledPair {
     pub a: String,
     pub b: String,
-    pub degree: i64,
-    pub shared_revisions: i64,
-    pub average_revisions: i64,
+    #[serde(flatten)]
+    pub strength: history::Strength,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -699,55 +729,52 @@ pub fn ownership(
     let conn = ctx.conn();
     let prefix = prefix.and_then(|p| normalize_path(ctx.repo, p));
     let owners = CodeOwners::load(&ctx.repo.root)?;
-    let rows: Vec<(String, i64)> = conn
-        .prepare("SELECT f.path, coalesce(r.revs, 0) FROM files f LEFT JOIN file_revs r ON r.path = f.path ORDER BY coalesce(r.revs, 0) DESC, f.path")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
     let mut files = Vec::new();
-    for (path, revisions) in rows
-        .into_iter()
-        .filter(|(p, _)| under(p, prefix.as_deref()))
     {
-        files.push(FileOwnership {
-            codeowners: owners.as_ref().and_then(|o| o.owners_of(&path)),
-            main_developer: history::main_developer(conn, &path)?,
-            path,
-            revisions,
-        });
+        let mut stmt = conn.prepare("SELECT f.path, coalesce(r.revs, 0) FROM files f LEFT JOIN file_revs r ON r.path = f.path ORDER BY coalesce(r.revs, 0) DESC, f.path")?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let path: String = r.get(0)?;
+            if under(&path, prefix.as_deref()) {
+                files.push(FileOwnership {
+                    codeowners: owners.as_ref().and_then(|o| o.owners_of(&path)),
+                    main_developer: history::main_developer(conn, &path)?,
+                    revisions: r.get(1)?,
+                    path,
+                });
+            }
+        }
     }
     let c = &ctx.repo.config.coupling;
-    let pairs: Vec<(String, String, i64, i64, i64)> = conn
-        .prepare(
+    let mut couplings: Vec<CoupledPair> = Vec::new();
+    {
+        let mut stmt = conn.prepare(
             "SELECT p.a, p.b, p.shared, ra.small_revs, rb.small_revs FROM pair_revs p
              JOIN file_revs ra ON ra.path = p.a JOIN file_revs rb ON rb.path = p.b
              JOIN files fa ON fa.path = p.a JOIN files fb ON fb.path = p.b WHERE p.shared >= ?1",
-        )?
-        .query_map([i64::from(c.min_shared_revs)], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut couplings: Vec<CoupledPair> = pairs
-        .into_iter()
-        .filter(|(a, b, ..)| under(a, prefix.as_deref()) || under(b, prefix.as_deref()))
-        .filter_map(|(a, b, shared, ra, rb)| {
-            let d = history::degree(shared, ra, rb);
-            (ra + rb >= 2 * i64::from(c.min_revs)
-                && d >= i64::from(c.min_coupling)
-                && d <= i64::from(c.max_coupling))
-            .then(|| CoupledPair {
-                a,
-                b,
-                degree: d,
-                shared_revisions: shared,
-                average_revisions: (ra + rb + 1) / 2,
-            })
-        })
-        .collect();
+        )?;
+        let mut rows = stmt.query([i64::from(c.min_shared_revs)])?;
+        while let Some(r) = rows.next()? {
+            let a: String = r.get(0)?;
+            let b: String = r.get(1)?;
+            if !under(&a, prefix.as_deref()) && !under(&b, prefix.as_deref()) {
+                continue;
+            }
+            let revisions = history::PairRevisions {
+                shared: r.get(2)?,
+                revs_a: r.get(3)?,
+                revs_b: r.get(4)?,
+            };
+            if let Some(strength) = history::Strength::of(&revisions, c) {
+                couplings.push(CoupledPair { a, b, strength });
+            }
+        }
+    }
     couplings.sort_by(|x, y| {
-        y.degree
-            .cmp(&x.degree)
-            .then(y.shared_revisions.cmp(&x.shared_revisions))
-            .then((&x.a, &x.b).cmp(&(&y.a, &y.b)))
+        x.strength
+            .strongest_first(&y.strength)
+            .then_with(|| x.a.cmp(&y.a))
+            .then_with(|| x.b.cmp(&y.b))
     });
     let mut out = Ownership {
         path_prefix: prefix,
@@ -1026,7 +1053,7 @@ impl fmt::Display for FileContext {
                 .map(|c| {
                     format!(
                         "{} ({}% of {} commits)",
-                        c.path, c.degree, c.average_revisions
+                        c.path, c.strength.degree, c.strength.average_revisions
                     )
                 })
                 .collect::<Vec<_>>(),
@@ -1129,7 +1156,7 @@ impl fmt::Display for Ownership {
                 .map(|c| {
                     format!(
                         "{} <-> {} ({}% of {} commits)",
-                        c.a, c.b, c.degree, c.average_revisions
+                        c.a, c.b, c.strength.degree, c.strength.average_revisions
                     )
                 })
                 .collect::<Vec<_>>(),

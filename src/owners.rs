@@ -16,6 +16,10 @@ use serde::Serialize;
 
 pub const LOCATIONS: [&str; 3] = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
 
+/// "CODEOWNERS files must be under 3 MB in size. A CODEOWNERS file over this limit will not be
+/// loaded" (GitHub docs, "CODEOWNERS file size"). Read as 3 MiB.
+pub const MAX_BYTES: u64 = 3 * 1024 * 1024;
+
 struct Rule {
     pattern: String,
     owners: Vec<String>,
@@ -58,11 +62,27 @@ fn strip_comment(raw: &str) -> &str {
 impl CodeOwners {
     pub fn load(root: &Path) -> Result<Option<CodeOwners>> {
         for rel in LOCATIONS {
-            match std::fs::read_to_string(root.join(rel)) {
-                Ok(text) => return Ok(Some(CodeOwners::parse(rel, &text))),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            let path = root.join(rel);
+            let size = match std::fs::metadata(&path) {
+                Ok(m) => m.len(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e).with_context(|| format!("reading {rel}")),
+            };
+            if size >= MAX_BYTES {
+                return Ok(Some(CodeOwners {
+                    file: rel.to_string(),
+                    rules: Vec::new(),
+                    errors: vec![OwnersError {
+                        file: rel.to_string(),
+                        line: 0,
+                        message: format!(
+                            "{size} bytes; GitHub does not load CODEOWNERS files of 3 MB or more"
+                        ),
+                    }],
+                }));
             }
+            let text = std::fs::read_to_string(&path).with_context(|| format!("reading {rel}"))?;
+            return Ok(Some(CodeOwners::parse(rel, &text)));
         }
         Ok(None)
     }
@@ -226,6 +246,25 @@ apps/ @octocat
         let co = CodeOwners::parse("CODEOWNERS", "/apps/ @octocat\n/apps/github @doctocat\n");
         assert_eq!(owners(&co, "apps/github/x"), ["@doctocat"]);
         assert_eq!(owners(&co, "apps/web/x"), ["@octocat"]);
+    }
+
+    #[test]
+    fn paths_are_case_sensitive() {
+        // "CODEOWNERS paths are case sensitive, because GitHub uses a case sensitive file system."
+        let co = CodeOwners::parse("CODEOWNERS", "/Docs/ @docs\n");
+        assert!(co.owners_of("docs/a.md").is_none());
+        assert_eq!(owners(&co, "Docs/a.md"), ["@docs"]);
+    }
+
+    #[test]
+    fn files_of_3_mb_or_more_are_not_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut text = "* @a\n".to_string();
+        text.push_str(&"#".repeat(usize::try_from(MAX_BYTES).unwrap()));
+        std::fs::write(dir.path().join("CODEOWNERS"), text).unwrap();
+        let co = CodeOwners::load(dir.path()).unwrap().unwrap();
+        assert!(co.owners_of("a.rs").is_none());
+        assert_eq!(co.errors.len(), 1, "{:?}", co.errors);
     }
 
     #[test]

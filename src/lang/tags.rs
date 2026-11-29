@@ -18,7 +18,8 @@ pub struct Configs {
     rust: TagsConfiguration,
     python: TagsConfiguration,
     go: TagsConfiguration,
-    rust_use: Query,
+    /// `mod` declarations (pattern 0) and `use` paths (pattern 1).
+    rust_items: Query,
 }
 
 impl Configs {
@@ -43,8 +44,11 @@ impl Configs {
                 "",
             )
             .context("go tags query")?,
-            rust_use: Query::new(&rust, "(use_declaration argument: (_) @path)")
-                .context("rust use query")?,
+            rust_items: Query::new(
+                &rust,
+                "(mod_item name: (identifier) @name) (use_declaration argument: (_) @path)",
+            )
+            .context("rust item query")?,
         })
     }
 }
@@ -81,7 +85,6 @@ pub fn extract(lang: Lang, src: &str, configs: &Configs, worker: &mut Worker) ->
     let bytes = src.as_bytes();
     let (tags, _has_error) = worker.tags.generate_tags(config, bytes, None)?;
     let mut symbols = Vec::new();
-    let mut rust_items = Vec::new();
     for tag in tags {
         let tag = tag?;
         if !tag.is_definition {
@@ -93,13 +96,6 @@ pub fn extract(lang: Lang, src: &str, configs: &Configs, worker: &mut Worker) ->
         let node_text = src.get(tag.range.clone()).unwrap_or_default();
         let kind = config.syntax_type_name(tag.syntax_type_id);
         let line = lines.line_of(tag.name_range.start);
-        if lang == Lang::Rust && kind == "module" && node_text.trim_end().ends_with(';') {
-            rust_items.push(RustItem {
-                kind: RustItemKind::Mod,
-                text: name.to_string(),
-                line,
-            });
-        }
         let exported = match lang {
             Lang::Rust => node_text
                 .strip_prefix("pub")
@@ -121,9 +117,11 @@ pub fn extract(lang: Lang, src: &str, configs: &Configs, worker: &mut Worker) ->
                 .to_string(),
         });
     }
-    if lang == Lang::Rust {
-        rust_items.extend(rust_uses(src, configs, worker, &lines)?);
-    }
+    let rust_items = if lang == Lang::Rust {
+        rust_items(src, configs, worker, &lines)?
+    } else {
+        Vec::new()
+    };
     Ok(Extracted {
         parsed: true,
         symbols,
@@ -133,9 +131,11 @@ pub fn extract(lang: Lang, src: &str, configs: &Configs, worker: &mut Worker) ->
     })
 }
 
-/// Every path a Rust `use` declaration names, with groups expanded:
-/// `use crate::a::{b, c::d as e, self};` gives `crate::a::b`, `crate::a::c::d`, and `crate::a`.
-fn rust_uses(
+/// Rust `mod name;` declarations and every path a `use` declaration names, each with the inline
+/// modules around it. `use` groups are expanded: `use crate::a::{b, c::d as e, self};` gives
+/// `crate::a::b`, `crate::a::c::d`, and `crate::a`. Inline modules (`mod x { ... }`) are not file
+/// modules, so only their names are kept, as the context of the items inside them.
+fn rust_items(
     src: &str,
     configs: &Configs,
     worker: &mut Worker,
@@ -145,21 +145,43 @@ fn rust_uses(
     let tree = worker
         .parser
         .parse(src, None)
-        .context("parsing Rust use declarations")?;
+        .context("parsing Rust module and use declarations")?;
     let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(&configs.rust_use, tree.root_node(), src.as_bytes());
+    let mut matches = cursor.matches(&configs.rust_items, tree.root_node(), src.as_bytes());
     let mut out = Vec::new();
     while let Some(m) = matches.next() {
         for capture in m.captures() {
+            let line = lines.line_of(capture.node.start_byte());
+            // Pattern 0 captures a `mod_item` name, pattern 1 a `use_declaration` argument.
+            if m.pattern_index == 0 {
+                let Some(item) = capture.node.parent() else {
+                    continue;
+                };
+                if item.child_by_field_name("body").is_some() {
+                    continue;
+                }
+                let text = src
+                    .get(capture.node.byte_range())
+                    .unwrap_or_default()
+                    .to_string();
+                out.push(RustItem {
+                    kind: RustItemKind::Mod,
+                    inline: inline_modules(item, src),
+                    text,
+                    line,
+                });
+                continue;
+            }
             let mut paths = Vec::new();
             expand(capture.node, src, &[], &mut paths);
-            let line = lines.line_of(capture.node.start_byte());
+            let inline = inline_modules(capture.node, src);
             out.extend(
                 paths
                     .into_iter()
                     .filter(|p| !p.is_empty())
                     .map(|p| RustItem {
                         kind: RustItemKind::Use,
+                        inline: inline.clone(),
                         text: p.join("::"),
                         line,
                     }),
@@ -167,6 +189,23 @@ fn rust_uses(
         }
     }
     Ok(out)
+}
+
+/// Names of the inline `mod x { ... }` blocks enclosing `node`, outermost first.
+fn inline_modules(node: Node<'_>, src: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut current = node.parent();
+    while let Some(n) = current {
+        if n.kind() == "mod_item"
+            && n.child_by_field_name("body").is_some()
+            && let Some(name) = n.child_by_field_name("name")
+        {
+            names.push(src.get(name.byte_range()).unwrap_or_default().to_string());
+        }
+        current = n.parent();
+    }
+    names.reverse();
+    names
 }
 
 fn segments(node: Node<'_>, src: &str) -> Vec<String> {
@@ -236,34 +275,67 @@ mod tests {
         extract(lang, src, &Configs::new().unwrap(), &mut Worker::new()).unwrap()
     }
 
+    /// `name kind exported` for each symbol.
+    fn symbols(x: &Extracted) -> Vec<String> {
+        x.symbols
+            .iter()
+            .map(|s| format!("{} {} {}", s.name, s.kind, s.exported))
+            .collect()
+    }
+
+    fn rust_item(kind: RustItemKind, inline: &[&str], text: &str, line: u32) -> RustItem {
+        RustItem {
+            kind,
+            inline: inline.iter().map(|s| s.to_string()).collect(),
+            text: text.to_string(),
+            line,
+        }
+    }
+
     #[test]
     fn rust_methods_visibility_mods_and_uses() {
         let x = run(
             Lang::Rust,
-            "mod util;\nmod inline { pub fn x() {} }\nuse crate::{a, b::{c, d as e}, self};\nuse super::*;\npub(crate) struct S;\npub struct T;\nimpl T {\n    pub fn open() -> Self { T }\n    fn close(&self) {}\n}\n",
+            "mod util;\nmod inline { pub fn x() {} mod nested; use super::util; }\nuse crate::{a, b::{c, d as e}, self};\nuse super::*;\npub(crate) struct S;\npub struct T;\nimpl T {\n    pub fn open() -> Self { T }\n    fn close(&self) {}\n}\n",
         );
-        let syms: Vec<(&str, &str, bool)> = x
-            .symbols
-            .iter()
-            .map(|s| (s.name.as_str(), s.kind.as_str(), s.exported))
-            .collect();
-        assert!(syms.contains(&("S", "class", false)), "{syms:?}");
-        assert!(syms.contains(&("T", "class", true)), "{syms:?}");
-        assert!(syms.contains(&("open", "method", true)), "{syms:?}");
-        assert!(syms.contains(&("close", "method", false)), "{syms:?}");
-        let items: Vec<(RustItemKind, &str)> = x
-            .rust_items
-            .iter()
-            .map(|i| (i.kind, i.text.as_str()))
-            .collect();
-        assert!(items.contains(&(RustItemKind::Mod, "util")), "{items:?}");
-        assert!(!items.contains(&(RustItemKind::Mod, "inline")), "{items:?}");
-        for p in ["crate::a", "crate::b::c", "crate::b::d", "crate", "super"] {
+        let syms = symbols(&x);
+        for want in [
+            "S class false",
+            "T class true",
+            "open method true",
+            "close method false",
+        ] {
+            assert!(syms.iter().any(|s| s == want), "missing {want}: {syms:?}");
+        }
+        let items = &x.rust_items;
+        assert!(
+            items.contains(&rust_item(RustItemKind::Mod, &[], "util", 1)),
+            "{items:?}"
+        );
+        assert!(
+            items.contains(&rust_item(RustItemKind::Mod, &["inline"], "nested", 2)),
+            "{items:?}"
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|i| i.kind == RustItemKind::Mod && i.text == "inline"),
+            "{items:?}"
+        );
+        assert!(
+            items.contains(&rust_item(RustItemKind::Use, &["inline"], "super::util", 2)),
+            "{items:?}"
+        );
+        for p in ["crate::a", "crate::b::c", "crate::b::d", "crate"] {
             assert!(
-                items.contains(&(RustItemKind::Use, p)),
+                items.contains(&rust_item(RustItemKind::Use, &[], p, 3)),
                 "missing {p}: {items:?}"
             );
         }
+        assert!(
+            items.contains(&rust_item(RustItemKind::Use, &[], "super", 4)),
+            "{items:?}"
+        );
         let open = x.symbols.iter().find(|s| s.name == "open").unwrap();
         assert_eq!(open.signature, "pub fn open() -> Self { T }");
         assert_eq!(open.line, 8);
@@ -275,29 +347,22 @@ mod tests {
             Lang::Python,
             "def public():\n    pass\n\ndef _private():\n    pass\n\nclass Model:\n    def save(self):\n        pass\n",
         );
-        let exported: Vec<(&str, bool)> = py
-            .symbols
-            .iter()
-            .map(|s| (s.name.as_str(), s.exported))
-            .collect();
         assert_eq!(
-            exported,
-            vec![
-                ("public", true),
-                ("_private", false),
-                ("Model", true),
-                ("save", true)
+            symbols(&py),
+            [
+                "public function true",
+                "_private function false",
+                "Model class true",
+                "save function true"
             ]
         );
         let go = run(
             Lang::Go,
             "package p\n\nfunc Exported() {}\nfunc internal() {}\n",
         );
-        let exported: Vec<(&str, bool)> = go
-            .symbols
-            .iter()
-            .map(|s| (s.name.as_str(), s.exported))
-            .collect();
-        assert_eq!(exported, vec![("Exported", true), ("internal", false)]);
+        assert_eq!(
+            symbols(&go),
+            ["Exported function true", "internal function false"]
+        );
     }
 }

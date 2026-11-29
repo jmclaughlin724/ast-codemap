@@ -20,11 +20,6 @@ use crate::{
     store::{ImportKind, Store, delete_meta, get_meta, set_meta},
 };
 
-/// `u32` offsets from parsers to `usize` indexes. Lossless on every 32- and 64-bit target.
-pub fn to_usize(v: u32) -> usize {
-    usize::try_from(v).unwrap_or(usize::MAX)
-}
-
 /// 1-based line lookup for byte offsets.
 pub struct Lines {
     starts: Vec<usize>,
@@ -70,6 +65,7 @@ pub struct Symbol {
     pub signature: String,
 }
 
+#[derive(Debug)]
 pub struct Import {
     pub specifier: String,
     pub target: Option<String>,
@@ -78,23 +74,21 @@ pub struct Import {
     pub external: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, strum::Display, strum::EnumString, strum::IntoStaticStr,
+)]
+#[strum(serialize_all = "snake_case")]
 pub enum RustItemKind {
     Mod,
     Use,
 }
 
-impl RustItemKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            RustItemKind::Mod => "mod",
-            RustItemKind::Use => "use",
-        }
-    }
-}
-
+/// A `mod name;` declaration or one path of a `use` declaration, with the inline modules
+/// (`mod a { mod b { ... } }`) it sits in, outermost first.
+#[derive(Debug, PartialEq, Eq)]
 pub struct RustItem {
     pub kind: RustItemKind,
+    pub inline: Vec<String>,
     pub text: String,
     pub line: u32,
 }
@@ -145,7 +139,7 @@ impl Extractors {
             return Ok(Extracted::unparsed());
         };
         match lang {
-            Lang::TypeScript | Lang::JavaScript => Ok(js::extract(abs, root, src, &self.resolver)),
+            Lang::TypeScript | Lang::JavaScript => js::extract(abs, root, src, &self.resolver),
             Lang::Rust | Lang::Python | Lang::Go => tags::extract(lang, src, &self.tags, worker),
         }
     }
@@ -163,12 +157,24 @@ pub struct SyncReport {
     pub notes: Vec<String>,
 }
 
+/// Modification time and size: an unchanged stamp means the file needs no re-read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    mtime_ns: i64,
+    size: i64,
+}
+
+/// What the index holds for a file.
+struct Stored {
+    stamp: Stamp,
+    hash: Vec<u8>,
+}
+
 struct Candidate {
     rel: String,
     abs: PathBuf,
     lang: Lang,
-    mtime_ns: i64,
-    size: i64,
+    stamp: Stamp,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -212,13 +218,16 @@ pub struct Scan {
     notes: Vec<String>,
 }
 
-fn stamp(meta: &std::fs::Metadata) -> Result<(i64, i64)> {
+fn stamp(meta: &std::fs::Metadata) -> Result<Stamp> {
     let mtime = meta
         .modified()?
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    Ok((i64::try_from(mtime)?, i64::try_from(meta.len())?))
+    Ok(Stamp {
+        mtime_ns: i64::try_from(mtime)?,
+        size: i64::try_from(meta.len())?,
+    })
 }
 
 /// Walk the work tree with the same ignore rules git and ripgrep use (.gitignore, .ignore,
@@ -259,12 +268,12 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e).with_context(|| format!("reading metadata of {rel}")),
         };
-        let (mtime_ns, size) = stamp(&meta)?;
+        let stamp = stamp(&meta)?;
         if let Some(kind) = ManifestKind::from_name(name) {
             manifests.push(Manifest {
                 rel: rel.clone(),
                 kind,
-                stamp: format!("{rel}:{mtime_ns}:{size}"),
+                stamp: format!("{rel}:{}:{}", stamp.mtime_ns, stamp.size),
             });
         }
         if let Some(lang) = Lang::from_path(&abs) {
@@ -272,8 +281,7 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
                 rel,
                 abs,
                 lang,
-                mtime_ns,
-                size,
+                stamp,
             });
         }
     }
@@ -287,14 +295,12 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
 enum Work {
     Touch {
         rel: String,
-        mtime_ns: i64,
-        size: i64,
+        stamp: Stamp,
     },
     Extract {
         rel: String,
         lang: Lang,
-        mtime_ns: i64,
-        size: i64,
+        stamp: Stamp,
         hash: Vec<u8>,
         x: Extracted,
     },
@@ -317,9 +323,9 @@ fn gitattributes_stamp(repo: &Repo) -> String {
         repo.git_dir.join("info/attributes"),
     ] {
         if let Ok(m) = std::fs::metadata(&p)
-            && let Ok((t, n)) = stamp(&m)
+            && let Ok(t) = stamp(&m)
         {
-            s.push_str(&format!("{}:{t}:{n};", p.display()));
+            s.push_str(&format!("{}:{}:{};", p.display(), t.mtime_ns, t.size));
         }
     }
     s
@@ -328,17 +334,23 @@ fn gitattributes_stamp(repo: &Repo) -> String {
 /// Bring the index up to date with the work tree. Unchanged files cost one `stat`.
 pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncReport> {
     let scan = scan(repo)?;
-    let mut existing: HashMap<String, (i64, i64, Vec<u8>)> = HashMap::new();
+    let mut existing: HashMap<String, Stored> = HashMap::new();
     {
         let mut stmt = store
             .conn()
             .prepare("SELECT path, mtime_ns, size, hash FROM files")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?)))
-        })?;
-        for row in rows {
-            let (path, v) = row?;
-            existing.insert(path, v);
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            existing.insert(
+                r.get(0)?,
+                Stored {
+                    stamp: Stamp {
+                        mtime_ns: r.get(1)?,
+                        size: r.get(2)?,
+                    },
+                    hash: r.get(3)?,
+                },
+            );
         }
     }
     let present: HashSet<&str> = scan.candidates.iter().map(|c| c.rel.as_str()).collect();
@@ -353,7 +365,7 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
         .filter(|c| {
             existing
                 .get(&c.rel)
-                .is_none_or(|(m, s, _)| *m != c.mtime_ns || *s != c.size)
+                .is_none_or(|stored| stored.stamp != c.stamp)
         })
         .collect();
 
@@ -369,11 +381,13 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
                 Err(e) => return Err(e).with_context(|| format!("reading {}", c.rel)),
             };
             let hash = blake3::hash(&bytes).as_bytes().to_vec();
-            if existing.get(&c.rel).is_some_and(|(_, _, h)| *h == hash) {
+            if existing
+                .get(&c.rel)
+                .is_some_and(|stored| stored.hash == hash)
+            {
                 return Ok(Work::Touch {
                     rel: c.rel.clone(),
-                    mtime_ns: c.mtime_ns,
-                    size: c.size,
+                    stamp: c.stamp,
                 });
             }
             let x = ex
@@ -382,8 +396,7 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
             Ok(Work::Extract {
                 rel: c.rel.clone(),
                 lang: c.lang,
-                mtime_ns: c.mtime_ns,
-                size: c.size,
+                stamp: c.stamp,
                 hash,
                 x,
             })
@@ -416,14 +429,10 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
         }
         for w in &work {
             match w {
-                Work::Touch {
-                    rel,
-                    mtime_ns,
-                    size,
-                } => {
+                Work::Touch { rel, stamp } => {
                     tx.execute(
                         "UPDATE files SET mtime_ns = ?2, size = ?3 WHERE path = ?1",
-                        params![rel, mtime_ns, size],
+                        params![rel, stamp.mtime_ns, stamp.size],
                     )?;
                 }
                 Work::Vanished(rel) => {
@@ -433,12 +442,11 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
                 Work::Extract {
                     rel,
                     lang,
-                    mtime_ns,
-                    size,
+                    stamp,
                     hash,
                     x,
                 } => {
-                    write_file(tx, rel, *lang, *mtime_ns, *size, hash, x)?;
+                    write_file(tx, rel, *lang, *stamp, hash, x)?;
                     touched_langs.insert(*lang);
                     report.extracted += 1;
                 }
@@ -454,7 +462,10 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
             link_rust(
                 repo,
                 store,
-                cargo_changed.then_some((scan.manifests.as_slice(), cargo_fp.as_str())),
+                cargo_changed.then_some(CargoRefresh {
+                    manifests: &scan.manifests,
+                    fingerprint: &cargo_fp,
+                }),
             )?;
         }
         if touched_langs.contains(&Lang::Python) {
@@ -484,8 +495,7 @@ fn write_file(
     tx: &Transaction<'_>,
     rel: &str,
     lang: Lang,
-    mtime_ns: i64,
-    size: i64,
+    stamp: Stamp,
     hash: &[u8],
     x: &Extracted,
 ) -> Result<i64> {
@@ -494,7 +504,7 @@ fn write_file(
          ON CONFLICT(path) DO UPDATE SET lang = excluded.lang, mtime_ns = excluded.mtime_ns, size = excluded.size,
              hash = excluded.hash, parsed = excluded.parsed
          RETURNING id",
-        params![rel, lang, mtime_ns, size, hash, x.parsed],
+        params![rel, lang, stamp.mtime_ns, stamp.size, hash, x.parsed],
         |r| r.get(0),
     )?;
     tx.execute("DELETE FROM symbols WHERE file_id = ?1", [id])?;
@@ -502,8 +512,14 @@ fn write_file(
     tx.execute("DELETE FROM rust_items WHERE file_id = ?1", [id])?;
     // Python and Rust edges come from the cross-file passes, which rewrite them.
     tx.execute(
-        "DELETE FROM imports WHERE src = ?1 AND kind NOT IN ('python', 'mod', 'use')",
-        [id],
+        "DELETE FROM imports WHERE src = ?1 AND kind NOT IN (?2, ?3, ?4, ?5)",
+        params![
+            id,
+            ImportKind::Python,
+            ImportKind::PythonType,
+            ImportKind::Mod,
+            ImportKind::Use
+        ],
     )?;
     let mut sym = tx.prepare_cached("INSERT INTO symbols(file_id, name, kind, line, end_line, exported, signature) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
     for s in &x.symbols {
@@ -535,10 +551,16 @@ fn write_file(
         )?;
     }
     let mut item = tx.prepare_cached(
-        "INSERT INTO rust_items(file_id, kind, text, line) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO rust_items(file_id, kind, inline, text, line) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     for i in &x.rust_items {
-        item.execute(params![id, i.kind.as_str(), i.text, i.line])?;
+        item.execute(params![
+            id,
+            <&str>::from(i.kind),
+            i.inline.join("::"),
+            i.text,
+            i.line
+        ])?;
     }
     Ok(id)
 }
@@ -546,66 +568,76 @@ fn write_file(
 /// Rebuild Rust `mod`/`use` edges from the module tree. With `refresh`, crate roots are read
 /// again from `cargo metadata` and cached under that Cargo.toml fingerprint; otherwise the cached
 /// roots are used.
-fn link_rust(repo: &Repo, store: &mut Store, refresh: Option<(&[Manifest], &str)>) -> Result<()> {
-    let (crates, note) = match refresh {
-        Some((manifests, _)) => {
-            let cargo: Vec<&str> = manifests
+/// The Cargo manifests to read again with `cargo metadata`, and their fingerprint.
+struct CargoRefresh<'a> {
+    manifests: &'a [Manifest],
+    fingerprint: &'a str,
+}
+
+/// The workspaces cached by the last `cargo metadata` runs (`cargo_metadata::Metadata` JSON).
+pub fn cached_workspaces(conn: &Connection) -> Result<Vec<cargo_metadata::Metadata>> {
+    get_meta(conn, "cargo_workspaces")?
+        .map_or(Ok(Vec::new()), |json| Ok(serde_json::from_str(&json)?))
+}
+
+fn link_rust(repo: &Repo, store: &mut Store, refresh: Option<CargoRefresh<'_>>) -> Result<()> {
+    let (workspaces, note) = match &refresh {
+        Some(r) => {
+            let cargo: Vec<&str> = r
+                .manifests
                 .iter()
                 .filter(|m| m.kind == ManifestKind::Cargo)
                 .map(|m| m.rel.as_str())
                 .collect();
-            match rust::crate_roots(&repo.root, &cargo) {
-                Ok(c) => (c, None),
+            match rust::workspaces(&repo.root, &cargo) {
+                Ok(p) => (p, None),
                 Err(e) => (
                     Vec::new(),
                     Some(format!("Rust module edges unavailable: {e:#}")),
                 ),
             }
         }
-        None => match store.meta("rust_crates")? {
-            Some(json) => (
-                serde_json::from_str::<Vec<rust::CrateRoot>>(&json)?,
-                store.meta("rust_note")?,
-            ),
-            None => (Vec::new(), store.meta("rust_note")?),
-        },
+        None => (cached_workspaces(store.conn())?, store.meta("rust_note")?),
     };
+    let crates = rust::crates(&repo.root, &workspaces);
     let conn = store.conn();
     let files: HashSet<String> = conn
-        .prepare("SELECT path FROM files WHERE lang = 'rust'")?
-        .query_map([], |r| r.get(0))?
+        .prepare("SELECT path FROM files WHERE lang = ?1")?
+        .query_map([Lang::Rust], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut items = Vec::new();
     {
-        let mut stmt = conn.prepare("SELECT f.id, f.path, r.kind, r.text, r.line FROM rust_items r JOIN files f ON f.id = r.file_id")?;
-        let rows = stmt.query_map([], |r| {
-            let kind: String = r.get(2)?;
-            Ok(rust::Item {
+        let mut stmt = conn.prepare("SELECT f.id, f.path, r.kind, r.inline, r.text, r.line FROM rust_items r JOIN files f ON f.id = r.file_id")?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let inline: String = r.get(3)?;
+            items.push(rust::Item {
                 file_id: r.get(0)?,
                 path: r.get(1)?,
-                kind: if kind == "mod" {
-                    RustItemKind::Mod
-                } else {
-                    RustItemKind::Use
+                item: RustItem {
+                    kind: r.get::<_, String>(2)?.parse()?,
+                    inline: inline
+                        .split("::")
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                    text: r.get(4)?,
+                    line: r.get(5)?,
                 },
-                text: r.get(3)?,
-                line: r.get(4)?,
-            })
-        })?;
-        for row in rows {
-            items.push(row?);
+            });
         }
     }
     let edges = rust::link(&files, &items, &crates);
     store.write(|tx| {
-        tx.execute("DELETE FROM imports WHERE kind IN ('mod', 'use')", [])?;
+        tx.execute("DELETE FROM imports WHERE kind IN (?1, ?2)", params![ImportKind::Mod, ImportKind::Use])?;
         let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
-        for (src, i) in &edges {
-            ins.execute(params![src, i.specifier, i.target, i.kind, i.line, i.external])?;
+        for e in &edges {
+            let i = &e.import;
+            ins.execute(params![e.src, i.specifier, i.target, i.kind, i.line, i.external])?;
         }
-        if let Some((_, fp)) = refresh {
-            set_meta(tx, "cargo_fingerprint", fp)?;
-            set_meta(tx, "rust_crates", &serde_json::to_string(&crates)?)?;
+        if let Some(r) = &refresh {
+            set_meta(tx, "cargo_fingerprint", r.fingerprint)?;
+            set_meta(tx, "cargo_workspaces", &serde_json::to_string(&workspaces)?)?;
         }
         match &note {
             Some(n) => set_meta(tx, "rust_note", n)?,
@@ -619,27 +651,34 @@ fn link_rust(repo: &Repo, store: &mut Store, refresh: Option<(&[Manifest], &str)
 fn python_edges(repo: &Repo, store: &mut Store, file: Option<&str>) -> Result<()> {
     let files: Vec<String> = file.map(|f| vec![f.to_string()]).unwrap_or_default();
     let outcome = python::graph(&repo.root, (!files.is_empty()).then_some(files.as_slice()));
-    let ids: HashMap<String, i64> = store
-        .conn()
-        .prepare("SELECT path, id FROM files WHERE lang = 'python'")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let mut ids: HashMap<String, i64> = HashMap::new();
+    {
+        let mut stmt = store
+            .conn()
+            .prepare("SELECT path, id FROM files WHERE lang = ?1")?;
+        let mut rows = stmt.query([Lang::Python])?;
+        while let Some(r) = rows.next()? {
+            ids.insert(r.get(0)?, r.get(1)?);
+        }
+    }
     store.write(|tx| {
         match outcome {
-            Ok(python::Outcome::Edges(map)) => {
+            Ok(python::Outcome::Edges(edges)) => {
+                let kinds = params![ImportKind::Python, ImportKind::PythonType];
                 match file {
-                    Some(f) => {
-                        tx.execute("DELETE FROM imports WHERE kind = 'python' AND src = (SELECT id FROM files WHERE path = ?1)", [f])?;
-                    }
-                    None => {
-                        tx.execute("DELETE FROM imports WHERE kind = 'python'", [])?;
-                    }
-                }
-                let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external) VALUES (?1, ?2, ?2, 'python', 0, 0)")?;
-                for (src, targets) in &map {
+                    Some(f) => tx.execute(
+                        "DELETE FROM imports WHERE kind IN (?1, ?2) AND src = (SELECT id FROM files WHERE path = ?3)",
+                        params![ImportKind::Python, ImportKind::PythonType, f],
+                    )?,
+                    None => tx.execute("DELETE FROM imports WHERE kind IN (?1, ?2)", kinds)?,
+                };
+                let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external) VALUES (?1, ?2, ?2, ?3, 0, 0)")?;
+                for (src, targets) in &edges.all {
                     let Some(id) = ids.get(src) else { continue };
+                    let load_time = edges.load_time.get(src);
                     for t in targets {
-                        ins.execute(params![id, t])?;
+                        let kind = if load_time.is_some_and(|l| l.contains(t)) { ImportKind::Python } else { ImportKind::PythonType };
+                        ins.execute(params![id, t, kind])?;
                     }
                 }
                 delete_meta(tx, "python_note")?;
@@ -654,26 +693,57 @@ fn python_edges(repo: &Repo, store: &mut Store, file: Option<&str>) -> Result<()
 }
 
 /// Set `files.package` to the nearest manifest of the file's ecosystem.
+/// A manifest's directory and ecosystem.
+#[derive(PartialEq, Eq, Hash)]
+struct ManifestKey {
+    dir: String,
+    kind: ManifestKind,
+}
+
+/// A file whose `package` (or `generated`) column a pass may update.
+struct FileRow {
+    id: i64,
+    path: String,
+    lang: Lang,
+    package: Option<String>,
+    generated: bool,
+}
+
+fn file_rows(conn: &Connection, only: Option<&str>) -> Result<Vec<FileRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, path, lang, package, generated FROM files WHERE ?1 IS NULL OR path = ?1",
+    )?;
+    let mut rows = stmt.query([only])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        out.push(FileRow {
+            id: r.get(0)?,
+            path: r.get(1)?,
+            lang: r.get(2)?,
+            package: r.get(3)?,
+            generated: r.get(4)?,
+        });
+    }
+    Ok(out)
+}
+
 fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>) -> Result<()> {
-    let mut by_dir: HashMap<(String, ManifestKind), String> = HashMap::new();
+    let mut by_dir: HashMap<ManifestKey, String> = HashMap::new();
     for m in manifests {
         let dir = m
             .rel
             .rsplit_once('/')
             .map_or(String::new(), |(d, _)| d.to_string());
-        by_dir.insert((dir, m.kind), m.rel.clone());
+        by_dir.insert(ManifestKey { dir, kind: m.kind }, m.rel.clone());
     }
-    let rows: Vec<(i64, String, Lang, Option<String>)> = {
-        let mut stmt = store
-            .conn()
-            .prepare("SELECT id, path, lang, package FROM files WHERE ?1 IS NULL OR path = ?1")?;
-        stmt.query_map([only], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-            .collect::<rusqlite::Result<_>>()?
-    };
+    let rows = file_rows(store.conn(), only)?;
     let nearest = |path: &str, kind: ManifestKind| -> Option<String> {
         let mut dir: &str = path.rsplit_once('/').map_or("", |(d, _)| d);
         loop {
-            if let Some(m) = by_dir.get(&(dir.to_string(), kind)) {
+            if let Some(m) = by_dir.get(&ManifestKey {
+                dir: dir.to_string(),
+                kind,
+            }) {
                 return Some(m.clone());
             }
             if dir.is_empty() {
@@ -684,10 +754,10 @@ fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>
     };
     store.write(|tx| {
         let mut upd = tx.prepare_cached("UPDATE files SET package = ?2 WHERE id = ?1")?;
-        for (id, path, lang, current) in &rows {
-            let package = nearest(path, ManifestKind::for_lang(*lang));
-            if package != *current {
-                upd.execute(params![id, package])?;
+        for row in &rows {
+            let package = nearest(&row.path, ManifestKind::for_lang(row.lang));
+            if package != row.package {
+                upd.execute(params![row.id, package])?;
             }
         }
         Ok(())
@@ -705,32 +775,26 @@ fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<
         gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
     )?;
     let mut outcome = stack.selected_attribute_matches(["linguist-generated", "linguist-vendored"]);
-    let rows: Vec<(i64, String, bool)> = {
-        let mut stmt = store
-            .conn()
-            .prepare("SELECT id, path, generated FROM files WHERE ?1 IS NULL OR path = ?1")?;
-        stmt.query_map([only], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?
-    };
     let mut updates = Vec::new();
-    for (id, path, current) in rows {
+    for mut row in file_rows(store.conn(), only)? {
         outcome.reset();
         stack
-            .at_entry(Path::new(&path), None)?
+            .at_entry(Path::new(&row.path), None)?
             .matching_attributes(&mut outcome);
         let generated = outcome.iter_selected().any(|m| match m.assignment.state {
             StateRef::Set => true,
             StateRef::Value(v) => v.as_bstr() == "true",
             StateRef::Unset | StateRef::Unspecified => false,
         });
-        if generated != current {
-            updates.push((id, generated));
+        if generated != row.generated {
+            row.generated = generated;
+            updates.push(row);
         }
     }
     store.write(|tx| {
         let mut upd = tx.prepare_cached("UPDATE files SET generated = ?2 WHERE id = ?1")?;
-        for (id, g) in &updates {
-            upd.execute(params![id, g])?;
+        for row in &updates {
+            upd.execute(params![row.id, row.generated])?;
         }
         Ok(())
     })
@@ -743,40 +807,40 @@ pub enum Problem {
     Boundary { rule: String, target: String },
 }
 
-pub fn file_problems(
-    conn: &Connection,
-    repo: &Repo,
-    path: &str,
-) -> Result<BTreeSet<(Problem, u32)>> {
+/// A [`Problem`] at a line of the file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LineProblem {
+    pub problem: Problem,
+    pub line: u32,
+}
+
+pub fn file_problems(conn: &Connection, repo: &Repo, path: &str) -> Result<BTreeSet<LineProblem>> {
     let mut out = BTreeSet::new();
     let mut stmt = conn.prepare(
         "SELECT i.specifier, i.target, i.line, i.external, i.kind FROM imports i JOIN files f ON f.id = i.src WHERE f.path = ?1",
     )?;
-    let rows = stmt.query_map([path], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, Option<String>>(1)?,
-            r.get::<_, u32>(2)?,
-            r.get::<_, bool>(3)?,
-            r.get::<_, ImportKind>(4)?,
-        ))
-    })?;
-    for row in rows {
-        let (specifier, target, line, external, kind) = row?;
-        match target {
+    let mut rows = stmt.query([path])?;
+    while let Some(r) = rows.next()? {
+        let line: u32 = r.get(2)?;
+        match r.get::<_, Option<String>>(1)? {
             Some(t) => {
                 for rule in repo.config.violated_rules(path, &t) {
-                    out.insert((
-                        Problem::Boundary {
+                    out.insert(LineProblem {
+                        problem: Problem::Boundary {
                             rule: rule.to_string(),
                             target: t.clone(),
                         },
                         line,
-                    ));
+                    });
                 }
             }
-            None if !external && is_js_import(kind) => {
-                out.insert((Problem::Unresolved { specifier }, line));
+            None if !r.get::<_, bool>(3)? && is_js_import(r.get(4)?) => {
+                out.insert(LineProblem {
+                    problem: Problem::Unresolved {
+                        specifier: r.get(0)?,
+                    },
+                    line,
+                });
             }
             None => {}
         }
@@ -802,7 +866,7 @@ pub fn sync_file(
     store: &mut Store,
     ex: &Extractors,
     abs: &Path,
-) -> Result<Vec<(Problem, u32)>> {
+) -> Result<Vec<LineProblem>> {
     let Some(rel) = repo.relative(abs) else {
         return Ok(Vec::new());
     };
@@ -817,7 +881,7 @@ pub fn sync_file(
     // New files go through a full sync so every ignore rule applies; so do Rust files before the
     // crate roots are cached.
     let needs_walk =
-        known.is_none() || (lang == Lang::Rust && store.meta("rust_crates")?.is_none());
+        known.is_none() || (lang == Lang::Rust && store.meta("cargo_workspaces")?.is_none());
     if needs_walk {
         sync(repo, store, ex)?;
     } else {
@@ -827,10 +891,10 @@ pub fn sync_file(
             }
             Err(e) => return Err(e).with_context(|| format!("reading {rel}")),
             Ok(bytes) => {
-                let (mtime_ns, size) = stamp(&std::fs::metadata(abs)?)?;
+                let stamp = stamp(&std::fs::metadata(abs)?)?;
                 let hash = blake3::hash(&bytes).as_bytes().to_vec();
                 let x = ex.extract(lang, abs, &repo.root, &bytes, &mut tags::Worker::new())?;
-                store.write(|tx| write_file(tx, &rel, lang, mtime_ns, size, &hash, &x))?;
+                store.write(|tx| write_file(tx, &rel, lang, stamp, &hash, &x))?;
                 match lang {
                     Lang::Rust => link_rust(repo, store, None)?,
                     Lang::Python => python_edges(repo, store, Some(&rel))?,
@@ -841,10 +905,10 @@ pub fn sync_file(
         }
     }
     let after = file_problems(store.conn(), repo, &rel)?;
-    let old: BTreeSet<&Problem> = before.iter().map(|(p, _)| p).collect();
+    let old: BTreeSet<&Problem> = before.iter().map(|p| &p.problem).collect();
     Ok(after
         .into_iter()
-        .filter(|(p, _)| !old.contains(p))
+        .filter(|p| !old.contains(&p.problem))
         .collect())
 }
 

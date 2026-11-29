@@ -1,5 +1,8 @@
 //! Python file edges from `ruff analyze graph`, which resolves imports with ruff's own module
 //! resolution (`src` roots, namespace packages) and prints a JSON map of file to imported files.
+//! It runs twice, with the `analyze.type-checking-imports` setting on and off
+//! (docs.astral.sh/ruff/settings/#analyze_type-checking-imports): imports only the first run
+//! reports sit under `if TYPE_CHECKING:` and do not execute when the module loads.
 
 use std::{
     collections::BTreeMap,
@@ -11,16 +14,43 @@ use anyhow::{Context, Result, bail};
 
 use crate::repo::rel_string;
 
+/// Work-tree relative file → work-tree relative files it imports.
+pub type FileMap = BTreeMap<String, Vec<String>>;
+
+pub struct Edges {
+    /// Imports with `analyze.type-checking-imports = true`.
+    pub all: FileMap,
+    /// Imports with `analyze.type-checking-imports = false`: the ones that run at load time.
+    pub load_time: FileMap,
+}
+
 pub enum Outcome {
-    /// Work-tree relative file → work-tree relative files it imports.
-    Edges(BTreeMap<String, Vec<String>>),
+    Edges(Edges),
     NotInstalled,
 }
 
 /// Run `ruff analyze graph` in `root`, for the given work-tree relative files or the whole tree.
 pub fn graph(root: &Path, files: Option<&[String]>) -> Result<Outcome> {
+    let Some(all) = run(root, files, true)? else {
+        return Ok(Outcome::NotInstalled);
+    };
+    let Some(load_time) = run(root, files, false)? else {
+        return Ok(Outcome::NotInstalled);
+    };
+    Ok(Outcome::Edges(Edges { all, load_time }))
+}
+
+/// One `ruff analyze graph` run; `None` when ruff is not on PATH.
+fn run(
+    root: &Path,
+    files: Option<&[String]>,
+    type_checking_imports: bool,
+) -> Result<Option<FileMap>> {
     let mut cmd = Command::new("ruff");
-    cmd.args(["analyze", "graph"])
+    cmd.args(["analyze", "graph", "--config"])
+        .arg(format!(
+            "analyze.type-checking-imports = {type_checking_imports}"
+        ))
         .current_dir(root)
         .stdin(Stdio::null());
     for f in files.unwrap_or_default() {
@@ -29,7 +59,7 @@ pub fn graph(root: &Path, files: Option<&[String]>) -> Result<Outcome> {
     }
     let out = match cmd.output() {
         Ok(o) => o,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Outcome::NotInstalled),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).context("running ruff analyze graph"),
     };
     if !out.status.success() {
@@ -39,9 +69,9 @@ pub fn graph(root: &Path, files: Option<&[String]>) -> Result<Outcome> {
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    let raw: BTreeMap<String, Vec<String>> =
+    let raw: FileMap =
         serde_json::from_slice(&out.stdout).context("parsing ruff analyze graph output")?;
-    Ok(Outcome::Edges(normalize(root, raw)))
+    Ok(Some(normalize(root, raw)))
 }
 
 fn rel(root: &Path, p: &str) -> Option<String> {
@@ -54,7 +84,7 @@ fn rel(root: &Path, p: &str) -> Option<String> {
     rel_string(&path)
 }
 
-fn normalize(root: &Path, raw: BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
+fn normalize(root: &Path, raw: FileMap) -> FileMap {
     raw.into_iter()
         .filter_map(|(src, deps)| {
             let src = rel(root, &src)?;

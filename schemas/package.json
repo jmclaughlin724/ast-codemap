@@ -1,0 +1,14 @@
+{
+  "private": true,
+  "description": "Regenerates the JSON Schemas that build.rs turns into Rust types: Claude Code hook and tool-input types from the Agent SDK's TypeScript declarations, and package.json from SchemaStore.",
+  "scripts": {
+    "generate": "npm run generate:hooks && npm run generate:tools && npm run generate:package-json",
+    "generate:hooks": "ts-json-schema-generator -p node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts -t SessionStartHookInput -t PreToolUseHookInput -t PostToolUseHookInput -t FileChangedHookInput -t SessionEndHookInput -t SyncHookJSONOutput --jsDoc none --additional-properties --no-type-check -o claude-code-hooks.schema.json",
+    "generate:tools": "ts-json-schema-generator -p node_modules/@anthropic-ai/claude-agent-sdk/sdk-tools.d.ts -t FileEditInput -t FileWriteInput --jsDoc none --additional-properties --no-type-check -o claude-code-tools.schema.json",
+    "generate:package-json": "curl -fsSL https://raw.githubusercontent.com/SchemaStore/schemastore/5e3e9063eb6dc7aec2bbe2cbbf851533610af7b7/src/schemas/json/package.json -o schemastore-package.schema.json"
+  },
+  "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.332",
+    "ts-json-schema-generator": "2.10.0"
+  }
+}

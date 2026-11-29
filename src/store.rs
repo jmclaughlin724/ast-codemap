@@ -22,23 +22,63 @@ impl Store {
         let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
         // rusqlite already sets a 5000 ms busy timeout; set it explicitly because that default may change.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        let version: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != 0 && version != SCHEMA_VERSION {
-            bail!(
-                "{} has schema version {version}, expected {SCHEMA_VERSION}",
-                path.display()
-            );
+        let mut store = Store { conn };
+        let journal: String = store
+            .conn
+            .pragma_query_value(None, "journal_mode", |r| r.get(0))
+            .context("reading journal_mode")?;
+        if journal != "wal" || store.user_version()? != SCHEMA_VERSION {
+            store.initialize(path)?;
         }
-        if version == 0 {
-            let tx = conn.unchecked_transaction()?;
-            tx.execute_batch(include_str!("schema.sql"))?;
-            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            tx.commit()?;
-        }
-        Ok(Store { conn })
+        store
+            .conn
+            .pragma_update(None, "synchronous", "NORMAL")
+            .context("setting synchronous = NORMAL")?;
+        store
+            .conn
+            .pragma_update(None, "foreign_keys", "ON")
+            .context("setting foreign_keys = ON")?;
+        Ok(store)
+    }
+
+    /// Switch a new index to WAL (persistent, sqlite.org/wal.html) and create its schema. The two
+    /// SessionStart hooks open a new index at the same moment: two connections that both read the
+    /// file and then ask for the exclusive lock the switch needs deadlock, so SQLite fails one with
+    /// SQLITE_BUSY without calling the busy handler (sqlite.org/c3ref/busy_handler.html). An
+    /// exclusive lock on a file beside the index (`std::fs::File::lock`) makes them take turns.
+    fn initialize(&mut self, path: &Path) -> Result<()> {
+        let lock_path = path.with_extension("lock");
+        let lock = std::fs::File::create(&lock_path)
+            .with_context(|| format!("creating {}", lock_path.display()))?;
+        lock.lock()
+            .with_context(|| format!("locking {}", lock_path.display()))?;
+        self.conn
+            .pragma_update(None, "journal_mode", "WAL")
+            .context("setting journal_mode = WAL")?;
+        // A write transaction that re-reads `user_version`: a deferred one could fail with
+        // SQLITE_BUSY when it upgrades to a write (sqlite.org/lang_transaction.html, "Read
+        // transactions versus write transactions").
+        self.write(|tx| {
+            match tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? {
+                0 => {
+                    tx.execute_batch(include_str!("schema.sql"))?;
+                    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+                    Ok(())
+                }
+                SCHEMA_VERSION => Ok(()),
+                other => bail!(
+                    "{} has schema version {other}, expected {SCHEMA_VERSION}",
+                    path.display()
+                ),
+            }
+        })
+        .context("creating the index schema")
+    }
+
+    fn user_version(&self) -> Result<u32> {
+        Ok(self
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))?)
     }
 
     pub fn conn(&self) -> &Connection {
@@ -77,8 +117,11 @@ pub fn delete_meta(tx: &Transaction<'_>, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// How a file depends on another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// How a file depends on another. The stored text form (`static`, `re_export`, ...) is derived by strum.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::EnumString, strum::IntoStaticStr,
+)]
+#[strum(serialize_all = "snake_case")]
 pub enum ImportKind {
     /// ES module `import` that loads values.
     Static,
@@ -96,33 +139,12 @@ pub enum ImportKind {
     Use,
     /// Python import resolved by `ruff analyze graph`.
     Python,
+    /// Python import that `ruff analyze graph` reports only with `analyze.type-checking-imports`
+    /// on (an `if TYPE_CHECKING:` import).
+    PythonType,
 }
 
 impl ImportKind {
-    const ALL: [ImportKind; 8] = [
-        ImportKind::Static,
-        ImportKind::Type,
-        ImportKind::ReExport,
-        ImportKind::Dynamic,
-        ImportKind::Require,
-        ImportKind::Mod,
-        ImportKind::Use,
-        ImportKind::Python,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ImportKind::Static => "static",
-            ImportKind::Type => "type",
-            ImportKind::ReExport => "reexport",
-            ImportKind::Dynamic => "dynamic",
-            ImportKind::Require => "require",
-            ImportKind::Mod => "mod",
-            ImportKind::Use => "use",
-            ImportKind::Python => "python",
-        }
-    }
-
     /// Edges that execute module code when the importer loads. Type-only imports and dynamic
     /// `import()` are not load-time dependencies, and Rust module edges point both ways by design.
     pub fn is_load_time(self) -> bool {
@@ -135,30 +157,31 @@ impl ImportKind {
 
 impl ToSql for ImportKind {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.as_str()))
+        Ok(ToSqlOutput::from(<&'static str>::from(self)))
     }
 }
 
 impl FromSql for ImportKind {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        let s = value.as_str()?;
-        ImportKind::ALL
-            .into_iter()
-            .find(|k| k.as_str() == s)
-            .ok_or_else(|| FromSqlError::Other(format!("unknown import kind {s:?}").into()))
+        value
+            .as_str()?
+            .parse()
+            .map_err(|e| FromSqlError::Other(Box::new(e)))
     }
 }
 
 impl ToSql for Lang {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.as_str()))
+        Ok(ToSqlOutput::from(<&'static str>::from(self)))
     }
 }
 
 impl FromSql for Lang {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        let s = value.as_str()?;
-        Lang::parse(s).ok_or_else(|| FromSqlError::Other(format!("unknown language {s:?}").into()))
+        value
+            .as_str()?
+            .parse()
+            .map_err(|e| FromSqlError::Other(Box::new(e)))
     }
 }
 

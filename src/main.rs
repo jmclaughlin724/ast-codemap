@@ -14,7 +14,7 @@ use codemap::{
     inventory::{self, Extractors},
     mcp,
     render::{self, Ctx},
-    repo::Repo,
+    repo::{self, Repo},
     store::Store,
 };
 use serde::Serialize;
@@ -38,6 +38,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Write `.codemap.toml` with every setting at its recommended value.
+    Init,
     /// Bring the index and commit history up to date.
     Index {
         /// Drop the index and rebuild it.
@@ -145,6 +147,11 @@ fn run(cli: Cli) -> Result<()> {
         Some(r) => r.clone(),
         None => std::env::current_dir().context("reading the working directory")?,
     };
+    if let Command::Init = cli.command {
+        let path = repo::init(&start)?;
+        println!("wrote {}", path.display());
+        return Ok(());
+    }
     let repo = Repo::discover(&start)?
         .ok_or_else(|| anyhow!("{} is not inside a git work tree", start.display()))?;
     let mut store = Store::open(&repo.db_path)?;
@@ -214,7 +221,7 @@ fn run(cli: Cli) -> Result<()> {
             &render::diagnostics(&ctx, path_prefix.as_deref(), max_chars)?,
         ),
         Command::Project { max_chars } => emit(json, &render::project_info(&ctx, max_chars)?),
-        Command::Mcp | Command::Hook { .. } => Ok(()),
+        Command::Init | Command::Mcp | Command::Hook { .. } => Ok(()),
     }
 }
 

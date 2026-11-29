@@ -71,6 +71,16 @@ impl Fixture {
         );
     }
 
+    /// `codemap init`: the required `.codemap.toml` with every setting at its recommended value.
+    fn init(&self) {
+        let out = self.codemap(&["init"], "");
+        assert!(
+            out.status.success(),
+            "codemap init: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     fn commit_all(&self, author: &str, message: &str) {
         self.git_as(author, &["add", "-A"]);
         self.git_as(author, &["commit", "-q", "-m", message]);
@@ -134,9 +144,14 @@ fn typescript() -> Fixture {
         "package.json",
         r#"{"name":"fixture","packageManager":"pnpm@9.0.0","scripts":{"test":"vitest"}}"#,
     );
+    f.init();
+    let config = std::fs::read_to_string(f.repo.path().join(".codemap.toml")).unwrap();
     f.write(
         ".codemap.toml",
-        "[[boundaries]]\nname = \"ui-no-db\"\nfrom = [\"src/ui/**\"]\ndeny = [\"src/db/**\"]\n",
+        &format!(
+            "{}\n[[boundaries]]\nname = \"ui-no-db\"\nfrom = [\"src/ui/**\"]\ndeny = [\"src/db/**\"]\n",
+            config.replace("boundaries = []\n", "")
+        ),
     );
     f.write(".gitattributes", "src/gen/** linguist-generated\n");
     f.write(".github/CODEOWNERS", "* @org/all\n/src/db/ @org/db\n");
@@ -284,6 +299,150 @@ fn project_info_reads_manifest_runner_and_scripts() {
 }
 
 #[test]
+fn init_writes_the_config_once_and_keeps_the_index_out_of_git() {
+    let f = Fixture::new();
+    f.init();
+    let config = std::fs::read_to_string(f.repo.path().join(".codemap.toml")).unwrap();
+    assert!(
+        config.starts_with("#:schema ./.codemap/config.schema.json\n"),
+        "{config}"
+    );
+    let schema: Value = serde_json::from_str(
+        &std::fs::read_to_string(f.repo.path().join(".codemap/config.schema.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(schema["required"].as_array().unwrap().len(), 6, "{schema}");
+    let again = f.codemap(&["init"], "");
+    assert_eq!(again.status.code(), Some(1));
+    f.json(&["index"]);
+    assert!(f.repo.path().join(".codemap/index-v1.sqlite3").is_file());
+    let status = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(f.repo.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&status.stdout),
+        "?? .codemap.toml\n"
+    );
+}
+
+#[test]
+fn a_work_tree_without_config_is_an_error_for_the_cli_and_mcp_and_silent_for_hooks() {
+    let f = Fixture::new();
+    f.write("a.ts", "export const a = 1;\n");
+    f.commit_all("Ada", "initial");
+    let out = f.codemap(&["map"], "");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains(".codemap.toml not found; run `codemap init`")
+    );
+    let hook = f.hook(
+        "session-start",
+        &json!({"hook_event_name": "SessionStart", "session_id": "s1", "transcript_path": "/t", "cwd": f.root(), "source": "startup"}),
+    );
+    assert_eq!(hook, None);
+    let responses = mcp_exchange(
+        &f,
+        &[
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "cli-test", "version": "0"}}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "diagnostics", "arguments": {}}}),
+        ],
+    );
+    assert_eq!(responses[1]["result"]["isError"], true, "{}", responses[1]);
+    assert!(
+        responses[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("codemap init")
+    );
+}
+
+/// The two SessionStart hooks (`session-start` and the async `history`) start together on a new
+/// index. Neither may fail with SQLITE_BUSY while the other creates the schema.
+#[test]
+fn concurrent_session_start_hooks_share_a_new_index() {
+    for _ in 0..20 {
+        let f = typescript();
+        let input = json!({"hook_event_name": "SessionStart", "session_id": "s1", "transcript_path": "/t", "cwd": f.root(), "source": "startup"}).to_string();
+        let children: Vec<_> = ["session-start", "history"]
+            .into_iter()
+            .map(|action| {
+                let mut child = f
+                    .isolate(&mut Command::new(env!("CARGO_BIN_EXE_codemap")))
+                    .args(["hook", action])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(input.as_bytes())
+                    .unwrap();
+                child
+            })
+            .collect();
+        for child in children {
+            let out = child.wait_with_output().unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}
+
+#[test]
+fn rust_inline_modules_place_their_file_modules_and_scope_super() {
+    let f = Fixture::new();
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    f.write(
+        "src/lib.rs",
+        "pub mod lang {\n    pub mod js;\n}\npub mod store;\n",
+    );
+    f.write(
+        "src/lang/js.rs",
+        "use crate::store::Store;\npub fn parse(_: Store) {}\n",
+    );
+    f.write(
+        "src/store.rs",
+        "pub struct Store;\n#[cfg(test)]\nmod tests {\n    use super::*;\n}\n",
+    );
+    f.init();
+    f.commit_all("Ada", "initial");
+    let js = f.json(&["context", "src/lang/js.rs"]);
+    assert_eq!(
+        js["dependents"],
+        json!([{"path": "src/lib.rs", "kind": "mod", "line": 2}])
+    );
+    assert_eq!(
+        js["imports"],
+        json!([{"path": "src/store.rs", "kind": "use", "line": 1}])
+    );
+    let lib = f.json(&["context", "src/lib.rs"]);
+    let dependents: Vec<&str> = lib["dependents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["path"].as_str().unwrap())
+        .collect();
+    assert!(
+        dependents.is_empty(),
+        "`use super::*` in store.rs's inline tests module names store.rs: {dependents:?}"
+    );
+}
+
+#[test]
 fn rust_module_tree_and_use_edges() {
     let f = Fixture::new();
     f.write(
@@ -296,6 +455,7 @@ fn rust_module_tree_and_use_edges() {
         "src/main.rs",
         "use fixture::helper;\nfn main() {\n    helper();\n}\n",
     );
+    f.init();
     f.commit_all("Ada", "initial");
     let util = f.json(&["context", "src/util.rs"]);
     let dependents: Vec<(String, String)> = util["dependents"]
@@ -336,6 +496,7 @@ fn go_exports_follow_identifier_case() {
         "main.go",
         "package main\n\nfunc Exported() {}\n\nfunc local() {}\n\nfunc main() { local() }\n",
     );
+    f.init();
     f.commit_all("Ada", "initial");
     let hits = f.json(&["symbols", "Exported"]);
     assert_eq!(hits["hits"][0]["exported"], true);
@@ -361,6 +522,11 @@ fn python_edges_from_ruff() {
         "pkg/test_a.py",
         "from pkg.a import run\n\n\ndef test_run():\n    assert run() == 1\n",
     );
+    f.write("pkg/models.py", "from typing import TYPE_CHECKING\n\nfrom pkg import b\n\nif TYPE_CHECKING:\n    from pkg import views\n");
+    f.write("pkg/views.py", "from pkg import models\n");
+    f.write("pkg/left.py", "from pkg import right\n");
+    f.write("pkg/right.py", "from pkg import left\n");
+    f.init();
     f.commit_all("Ada", "initial");
     let d = f.json(&["diagnostics"]);
     assert_eq!(d["index_notes"], json!([]), "ruff must be installed");
@@ -373,6 +539,13 @@ fn python_edges_from_ruff() {
         .collect();
     assert!(dependents.contains(&"pkg/a.py"), "{dependents:?}");
     assert_eq!(strings(&b["tests"]), ["pkg/test_a.py"]);
+    // models -> views only under `if TYPE_CHECKING:`, so models <-> views is not a load-time cycle.
+    assert_eq!(d["import_cycles"], json!([["pkg/left.py", "pkg/right.py"]]));
+    let views = f.json(&["context", "pkg/views.py"]);
+    assert_eq!(
+        views["dependents"],
+        json!([{"path": "pkg/models.py", "kind": "python_type", "line": 0}])
+    );
 }
 
 #[test]
@@ -380,7 +553,7 @@ fn session_start_hook_describes_the_repo_and_watches_its_configuration() {
     let f = typescript();
     let root = f.root();
     let out = f
-        .hook("session-start", &json!({"hook_event_name": "SessionStart", "session_id": "s1", "cwd": root, "source": "startup"}))
+        .hook("session-start", &json!({"hook_event_name": "SessionStart", "session_id": "s1", "transcript_path": "/t", "cwd": root, "source": "startup"}))
         .unwrap();
     let s = &out["hookSpecificOutput"];
     assert_eq!(s["hookEventName"], "SessionStart");
@@ -417,8 +590,8 @@ fn pre_edit_hook_notes_each_file_once_per_session() {
     // In a session the SessionStart hooks build the index and history before any edit.
     f.json(&["index"]);
     let input = |session: &str| {
-        json!({"hook_event_name": "PreToolUse", "session_id": session, "cwd": root, "tool_name": "Edit",
-               "tool_input": {"file_path": root.join("src/a.ts"), "old_string": "a", "new_string": "b"}})
+        json!({"hook_event_name": "PreToolUse", "session_id": session, "transcript_path": "/t", "cwd": root, "tool_name": "Edit",
+               "tool_use_id": "u1", "tool_input": {"file_path": root.join("src/a.ts"), "old_string": "a", "new_string": "b"}})
     };
     let first = f.hook("pre-edit", &input("s1")).unwrap();
     assert_eq!(first["hookSpecificOutput"]["hookEventName"], "PreToolUse");
@@ -442,7 +615,7 @@ fn pre_edit_hook_notes_each_file_once_per_session() {
         f.hook("pre-edit", &input("s2")).is_some(),
         "another session"
     );
-    assert_eq!(f.hook("session-end", &json!({"hook_event_name": "SessionEnd", "session_id": "s1", "cwd": root, "reason": "clear"})), None);
+    assert_eq!(f.hook("session-end", &json!({"hook_event_name": "SessionEnd", "session_id": "s1", "transcript_path": "/t", "cwd": root, "reason": "clear"})), None);
     assert!(
         f.hook("pre-edit", &input("s1")).is_some(),
         "after SessionEnd"
@@ -454,8 +627,8 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() {
     let f = typescript();
     let root = f.root();
     f.json(&["index"]);
-    let input = json!({"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": root, "tool_name": "Write",
-                       "tool_input": {"file_path": root.join("src/ui/view.ts")}, "tool_response": {}});
+    let input = json!({"hook_event_name": "PostToolUse", "session_id": "s1", "transcript_path": "/t", "cwd": root, "tool_name": "Write",
+                       "tool_use_id": "u1", "tool_input": {"file_path": root.join("src/ui/view.ts"), "content": ""}, "tool_response": {}});
     f.write(
         "src/ui/view.ts",
         "import { query } from \"../db/query\";\nimport { gone } from \"./missing\";\nimport { n } from \"./nope\";\nexport const view = [query, gone, n];\n",
@@ -486,7 +659,7 @@ fn hooks_do_nothing_outside_a_git_work_tree() {
     let elsewhere = TempDir::new().unwrap();
     let out = f.hook(
         "session-start",
-        &json!({"hook_event_name": "SessionStart", "session_id": "s1", "cwd": elsewhere.path(), "source": "startup"}),
+        &json!({"hook_event_name": "SessionStart", "session_id": "s1", "transcript_path": "/t", "cwd": elsewhere.path(), "source": "startup"}),
     );
     assert_eq!(out, None);
 }

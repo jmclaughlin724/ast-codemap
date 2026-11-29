@@ -3,6 +3,7 @@
 //! One binary serves three entry points that share these modules: the CLI, an MCP stdio
 //! server (`codemap mcp`), and Claude Code hook handlers (`codemap hook <action>`).
 
+pub mod generated;
 pub mod graph;
 pub mod history;
 pub mod hooks;

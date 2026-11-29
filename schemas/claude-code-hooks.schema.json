@@ -1,0 +1,1114 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "CwdChangedHookSpecificOutput": {
+      "properties": {
+        "hookEventName": {
+          "const": "CwdChanged",
+          "type": "string"
+        },
+        "watchPaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "ElicitationHookSpecificOutput": {
+      "properties": {
+        "action": {
+          "enum": [
+            "accept",
+            "decline",
+            "cancel"
+          ],
+          "type": "string"
+        },
+        "content": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "hookEventName": {
+          "const": "Elicitation",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "ElicitationResultHookSpecificOutput": {
+      "properties": {
+        "action": {
+          "enum": [
+            "accept",
+            "decline",
+            "cancel"
+          ],
+          "type": "string"
+        },
+        "content": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "hookEventName": {
+          "const": "ElicitationResult",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "ExitReason": {
+      "enum": [
+        "clear",
+        "resume",
+        "logout",
+        "prompt_input_exit",
+        "other"
+      ],
+      "type": "string"
+    },
+    "FileChangedHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "level"
+          ],
+          "type": "object"
+        },
+        "event": {
+          "enum": [
+            "change",
+            "add",
+            "unlink"
+          ],
+          "type": "string"
+        },
+        "file_path": {
+          "type": "string"
+        },
+        "hook_event_name": {
+          "const": "FileChanged",
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "event",
+        "file_path",
+        "hook_event_name",
+        "session_id",
+        "transcript_path"
+      ],
+      "type": "object"
+    },
+    "FileChangedHookSpecificOutput": {
+      "properties": {
+        "hookEventName": {
+          "const": "FileChanged",
+          "type": "string"
+        },
+        "watchPaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "HookPermissionDecision": {
+      "enum": [
+        "allow",
+        "deny",
+        "ask",
+        "defer"
+      ],
+      "type": "string"
+    },
+    "McpServerProvenance": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "source"
+      ],
+      "type": "object"
+    },
+    "MessageDisplayHookSpecificOutput": {
+      "properties": {
+        "displayContent": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "MessageDisplay",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "NotificationHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "Notification",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "PermissionBehavior": {
+      "enum": [
+        "allow",
+        "deny",
+        "ask"
+      ],
+      "type": "string"
+    },
+    "PermissionDeniedHookSpecificOutput": {
+      "properties": {
+        "hookEventName": {
+          "const": "PermissionDenied",
+          "type": "string"
+        },
+        "retry": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "PermissionMode": {
+      "enum": [
+        "default",
+        "acceptEdits",
+        "bypassPermissions",
+        "plan",
+        "dontAsk",
+        "auto"
+      ],
+      "type": "string"
+    },
+    "PermissionRequestHookSpecificOutput": {
+      "properties": {
+        "decision": {
+          "anyOf": [
+            {
+              "properties": {
+                "behavior": {
+                  "const": "allow",
+                  "type": "string"
+                },
+                "updatedInput": {
+                  "additionalProperties": {},
+                  "type": "object"
+                },
+                "updatedPermissions": {
+                  "items": {
+                    "$ref": "#/definitions/PermissionUpdate"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "behavior"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "behavior": {
+                  "const": "deny",
+                  "type": "string"
+                },
+                "interrupt": {
+                  "type": "boolean"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "behavior"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "hookEventName": {
+          "const": "PermissionRequest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName",
+        "decision"
+      ],
+      "type": "object"
+    },
+    "PermissionRuleValue": {
+      "properties": {
+        "ruleContent": {
+          "type": "string"
+        },
+        "toolName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "toolName"
+      ],
+      "type": "object"
+    },
+    "PermissionUpdate": {
+      "anyOf": [
+        {
+          "properties": {
+            "behavior": {
+              "$ref": "#/definitions/PermissionBehavior"
+            },
+            "destination": {
+              "$ref": "#/definitions/PermissionUpdateDestination"
+            },
+            "rules": {
+              "items": {
+                "$ref": "#/definitions/PermissionRuleValue"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "addRules",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "rules",
+            "behavior",
+            "destination"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "behavior": {
+              "$ref": "#/definitions/PermissionBehavior"
+            },
+            "destination": {
+              "$ref": "#/definitions/PermissionUpdateDestination"
+            },
+            "rules": {
+              "items": {
+                "$ref": "#/definitions/PermissionRuleValue"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "replaceRules",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "rules",
+            "behavior",
+            "destination"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "behavior": {
+              "$ref": "#/definitions/PermissionBehavior"
+            },
+            "destination": {
+              "$ref": "#/definitions/PermissionUpdateDestination"
+            },
+            "rules": {
+              "items": {
+                "$ref": "#/definitions/PermissionRuleValue"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "removeRules",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "rules",
+            "behavior",
+            "destination"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "destination": {
+              "$ref": "#/definitions/PermissionUpdateDestination"
+            },
+            "mode": {
+              "$ref": "#/definitions/PermissionMode"
+            },
+            "type": {
+              "const": "setMode",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "mode",
+            "destination"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "destination": {
+              "$ref": "#/definitions/PermissionUpdateDestination"
+            },
+            "directories": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "addDirectories",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "directories",
+            "destination"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "destination": {
+              "$ref": "#/definitions/PermissionUpdateDestination"
+            },
+            "directories": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "removeDirectories",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "directories",
+            "destination"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PermissionUpdateDestination": {
+      "enum": [
+        "userSettings",
+        "projectSettings",
+        "localSettings",
+        "session",
+        "cliArg"
+      ],
+      "type": "string"
+    },
+    "PostModelSwitchHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "PostModelSwitch",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "PostToolBatchHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "PostToolBatch",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "PostToolUseFailureHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "PostToolUseFailure",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "PostToolUseHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "duration_ms": {
+          "type": "number"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "level"
+          ],
+          "type": "object"
+        },
+        "hook_event_name": {
+          "const": "PostToolUse",
+          "type": "string"
+        },
+        "mcp_server": {
+          "$ref": "#/definitions/McpServerProvenance"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "tool_input": {},
+        "tool_name": {
+          "type": "string"
+        },
+        "tool_response": {},
+        "tool_use_id": {
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "hook_event_name",
+        "session_id",
+        "tool_input",
+        "tool_name",
+        "tool_response",
+        "tool_use_id",
+        "transcript_path"
+      ],
+      "type": "object"
+    },
+    "PostToolUseHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "classifierContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "PostToolUse",
+          "type": "string"
+        },
+        "updatedMCPToolOutput": {},
+        "updatedToolOutput": {}
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "PreModelSwitchHookSpecificOutput": {
+      "properties": {
+        "hookEventName": {
+          "const": "PreModelSwitch",
+          "type": "string"
+        },
+        "permissionDecision": {
+          "enum": [
+            "allow",
+            "deny",
+            "ask"
+          ],
+          "type": "string"
+        },
+        "permissionDecisionReason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "PreSkillShellCommandHookSpecificOutput": {
+      "properties": {
+        "hookEventName": {
+          "const": "PreSkillShellCommand",
+          "type": "string"
+        },
+        "permissionDecision": {
+          "$ref": "#/definitions/HookPermissionDecision"
+        },
+        "permissionDecisionReason": {
+          "type": "string"
+        },
+        "updatedInput": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "PreToolUseHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "level"
+          ],
+          "type": "object"
+        },
+        "hook_event_name": {
+          "const": "PreToolUse",
+          "type": "string"
+        },
+        "mcp_server": {
+          "$ref": "#/definitions/McpServerProvenance"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "tool_input": {},
+        "tool_name": {
+          "type": "string"
+        },
+        "tool_use_id": {
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "hook_event_name",
+        "session_id",
+        "tool_input",
+        "tool_name",
+        "tool_use_id",
+        "transcript_path"
+      ],
+      "type": "object"
+    },
+    "PreToolUseHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "PreToolUse",
+          "type": "string"
+        },
+        "permissionDecision": {
+          "$ref": "#/definitions/HookPermissionDecision"
+        },
+        "permissionDecisionReason": {
+          "type": "string"
+        },
+        "updatedInput": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "SessionEndHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "level"
+          ],
+          "type": "object"
+        },
+        "hook_event_name": {
+          "const": "SessionEnd",
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/definitions/ExitReason"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "hook_event_name",
+        "reason",
+        "session_id",
+        "transcript_path"
+      ],
+      "type": "object"
+    },
+    "SessionStartHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "context_tokens": {
+          "type": "number"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "level"
+          ],
+          "type": "object"
+        },
+        "estimated_cache_write_usd": {
+          "type": "number"
+        },
+        "hook_event_name": {
+          "const": "SessionStart",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_cache_likely_expired": {
+          "type": "boolean"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "seconds_since_last_response": {
+          "type": "number"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "session_title": {
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "startup",
+            "resume",
+            "clear",
+            "compact",
+            "fork"
+          ],
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "hook_event_name",
+        "session_id",
+        "source",
+        "transcript_path"
+      ],
+      "type": "object"
+    },
+    "SessionStartHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "SessionStart",
+          "type": "string"
+        },
+        "initialUserMessage": {
+          "type": "string"
+        },
+        "reloadSkills": {
+          "type": "boolean"
+        },
+        "sessionTitle": {
+          "type": "string"
+        },
+        "watchPaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "SetupHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "Setup",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "StopHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "Stop",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "SubagentStartHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "SubagentStart",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "SubagentStopHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "SubagentStop",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "SyncHookJSONOutput": {
+      "properties": {
+        "continue": {
+          "type": "boolean"
+        },
+        "decision": {
+          "enum": [
+            "approve",
+            "block"
+          ],
+          "type": "string"
+        },
+        "hookSpecificOutput": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PreToolUseHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/UserPromptSubmitHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/UserPromptExpansionHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/SessionStartHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/SetupHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/PreModelSwitchHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/PostModelSwitchHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/SubagentStartHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/PostToolUseHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/PostToolUseFailureHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/PostToolBatchHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/StopHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/SubagentStopHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/PermissionDeniedHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/NotificationHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/PermissionRequestHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/ElicitationHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/ElicitationResultHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/CwdChangedHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/FileChangedHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/WorktreeCreateHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/MessageDisplayHookSpecificOutput"
+            },
+            {
+              "$ref": "#/definitions/PreSkillShellCommandHookSpecificOutput"
+            }
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "stopReason": {
+          "type": "string"
+        },
+        "suppressOutput": {
+          "type": "boolean"
+        },
+        "systemMessage": {
+          "type": "string"
+        },
+        "terminalSequence": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "UserPromptExpansionHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "UserPromptExpansion",
+          "type": "string"
+        },
+        "suppressOriginalPrompt": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "UserPromptSubmitHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "UserPromptSubmit",
+          "type": "string"
+        },
+        "sessionTitle": {
+          "type": "string"
+        },
+        "suppressOriginalPrompt": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hookEventName"
+      ],
+      "type": "object"
+    },
+    "WorktreeCreateHookSpecificOutput": {
+      "properties": {
+        "hookEventName": {
+          "const": "WorktreeCreate",
+          "type": "string"
+        },
+        "worktreePath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hookEventName",
+        "worktreePath"
+      ],
+      "type": "object"
+    }
+  }
+}

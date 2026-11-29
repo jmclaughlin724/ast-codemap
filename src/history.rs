@@ -13,7 +13,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::{
@@ -29,11 +29,32 @@ pub struct HistoryReport {
     pub rebuilt: bool,
 }
 
+/// Commits touching a file: all of them, and those within `max_changeset_size`.
+#[derive(Default)]
+struct FileRevs {
+    revs: i64,
+    small_revs: i64,
+}
+
+/// A file and an author who changed it.
+#[derive(PartialEq, Eq, Hash)]
+struct Authorship {
+    path: String,
+    author: String,
+}
+
+/// Two files (in sorted order) changed in the same commit.
+#[derive(PartialEq, Eq, Hash)]
+struct Pair {
+    a: String,
+    b: String,
+}
+
 #[derive(Default)]
 struct Counts {
-    revs: HashMap<String, (i64, i64)>,
-    authors: HashMap<(String, String), i64>,
-    pairs: HashMap<(String, String), i64>,
+    revs: HashMap<String, FileRevs>,
+    authors: HashMap<Authorship, i64>,
+    pairs: HashMap<Pair, i64>,
 }
 
 /// Add commits reachable from HEAD that are not yet counted.
@@ -116,11 +137,17 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
         let small = files.len() <= max;
         for f in &files {
             let e = counts.revs.entry(f.clone()).or_default();
-            e.0 += 1;
+            e.revs += 1;
             if small {
-                e.1 += 1;
+                e.small_revs += 1;
             }
-            *counts.authors.entry((f.clone(), name.clone())).or_default() += 1;
+            *counts
+                .authors
+                .entry(Authorship {
+                    path: f.clone(),
+                    author: name.clone(),
+                })
+                .or_default() += 1;
         }
         if small {
             let v: Vec<&String> = files.iter().collect();
@@ -128,7 +155,10 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
                 for b in &v[i + 1..] {
                     *counts
                         .pairs
-                        .entry(((*a).clone(), (*b).clone()))
+                        .entry(Pair {
+                            a: (*a).clone(),
+                            b: (*b).clone(),
+                        })
                         .or_default() += 1;
                 }
             }
@@ -143,21 +173,21 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
             "INSERT INTO file_revs(path, revs, small_revs) VALUES (?1, ?2, ?3)
              ON CONFLICT(path) DO UPDATE SET revs = revs + excluded.revs, small_revs = small_revs + excluded.small_revs",
         )?;
-        for (path, (r, s)) in &counts.revs {
-            revs.execute(params![path, r, s])?;
+        for (path, f) in &counts.revs {
+            revs.execute(params![path, f.revs, f.small_revs])?;
         }
         let mut authors = tx.prepare_cached(
             "INSERT INTO author_revs(path, author, revs) VALUES (?1, ?2, ?3)
              ON CONFLICT(path, author) DO UPDATE SET revs = revs + excluded.revs",
         )?;
-        for ((path, author), r) in &counts.authors {
-            authors.execute(params![path, author, r])?;
+        for (a, r) in &counts.authors {
+            authors.execute(params![a.path, a.author, r])?;
         }
         let mut pairs = tx.prepare_cached(
             "INSERT INTO pair_revs(a, b, shared) VALUES (?1, ?2, ?3) ON CONFLICT(a, b) DO UPDATE SET shared = shared + excluded.shared",
         )?;
-        for ((a, b), n) in &counts.pairs {
-            pairs.execute(params![a, b, n])?;
+        for (pair, n) in &counts.pairs {
+            pairs.execute(params![pair.a, pair.b, n])?;
         }
         set_meta(tx, "history_head", &head.to_string())?;
         set_meta(tx, "history_params", &params_key)?;
@@ -179,13 +209,53 @@ pub fn degree(shared: i64, revs_a: i64, revs_b: i64) -> i64 {
     }
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, PartialEq, Eq)]
-pub struct Coupled {
-    pub path: String,
+/// A pair's revision counts: commits that changed both, and the commits (with at most
+/// `max_changeset_size` files) that changed each.
+pub struct PairRevisions {
+    pub shared: i64,
+    pub revs_a: i64,
+    pub revs_b: i64,
+}
+
+/// A pair's logical coupling (code-maat `coupling`).
+#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Strength {
     /// Percent of the pair's average revisions in which both changed.
     pub degree: i64,
     pub shared_revisions: i64,
     pub average_revisions: i64,
+}
+
+impl Strength {
+    /// The coupling of a pair, or `None` when it fails the `[coupling]` thresholds. code-maat
+    /// compares the unrounded average revisions against `min_revs`.
+    pub fn of(p: &PairRevisions, c: &Coupling) -> Option<Strength> {
+        let d = degree(p.shared, p.revs_a, p.revs_b);
+        (p.revs_a + p.revs_b >= 2 * i64::from(c.min_revs)
+            && p.shared >= i64::from(c.min_shared_revs)
+            && d >= i64::from(c.min_coupling)
+            && d <= i64::from(c.max_coupling))
+        .then(|| Strength {
+            degree: d,
+            shared_revisions: p.shared,
+            average_revisions: (p.revs_a + p.revs_b + 1) / 2,
+        })
+    }
+
+    /// Strongest first: by degree, then shared revisions.
+    pub fn strongest_first(&self, other: &Strength) -> std::cmp::Ordering {
+        other
+            .degree
+            .cmp(&self.degree)
+            .then(other.shared_revisions.cmp(&self.shared_revisions))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, PartialEq, Eq)]
+pub struct Coupled {
+    pub path: String,
+    #[serde(flatten)]
+    pub strength: Strength,
 }
 
 /// Files logically coupled to `path`, strongest first.
@@ -197,37 +267,24 @@ pub fn coupled(conn: &Connection, path: &str, c: &Coupling) -> Result<Vec<Couple
          ) JOIN file_revs ra ON ra.path = ?1 JOIN file_revs rb ON rb.path = other
          JOIN files f ON f.path = other",
     )?;
-    let rows = stmt.query_map([path], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, i64>(2)?,
-            r.get::<_, i64>(3)?,
-        ))
-    })?;
+    let mut rows = stmt.query([path])?;
     let mut out = Vec::new();
-    for row in rows {
-        let (other, shared, ra, rb) = row?;
-        let d = degree(shared, ra, rb);
-        // code-maat compares the unrounded average against min-revs.
-        let avg_ok = ra + rb >= 2 * i64::from(c.min_revs);
-        if avg_ok
-            && shared >= i64::from(c.min_shared_revs)
-            && d >= i64::from(c.min_coupling)
-            && d <= i64::from(c.max_coupling)
-        {
+    while let Some(r) = rows.next()? {
+        let revisions = PairRevisions {
+            shared: r.get(1)?,
+            revs_a: r.get(2)?,
+            revs_b: r.get(3)?,
+        };
+        if let Some(strength) = Strength::of(&revisions, c) {
             out.push(Coupled {
-                path: other,
-                degree: d,
-                shared_revisions: shared,
-                average_revisions: (ra + rb + 1) / 2,
+                path: r.get(0)?,
+                strength,
             });
         }
     }
     out.sort_by(|a, b| {
-        b.degree
-            .cmp(&a.degree)
-            .then(b.shared_revisions.cmp(&a.shared_revisions))
+        a.strength
+            .strongest_first(&b.strength)
             .then(a.path.cmp(&b.path))
     });
     Ok(out)
@@ -254,14 +311,12 @@ pub fn main_developer(conn: &Connection, path: &str) -> Result<Option<Developer>
     let Some(total) = total.filter(|t| *t > 0) else {
         return Ok(None);
     };
-    let top: Option<(String, i64)> =
-        conn.query_row("SELECT author, revs FROM author_revs WHERE path = ?1 ORDER BY revs DESC, author LIMIT 1", [path], |r| Ok((r.get(0)?, r.get(1)?))).ok();
-    Ok(top.map(|(name, revisions)| Developer {
-        name,
-        revisions,
-        total_revisions: total,
-        ownership: revisions * 100 / total,
-    }))
+    Ok(conn
+        .query_row("SELECT author, revs FROM author_revs WHERE path = ?1 ORDER BY revs DESC, author LIMIT 1", [path], |r| {
+            let revisions: i64 = r.get(1)?;
+            Ok(Developer { name: r.get(0)?, revisions, total_revisions: total, ownership: revisions * 100 / total })
+        })
+        .optional()?)
 }
 
 pub fn revisions(conn: &Connection, path: &str) -> Result<i64> {

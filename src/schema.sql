@@ -61,7 +61,8 @@ CREATE INDEX IF NOT EXISTS imports_target ON imports(target);
 -- Raw Rust module declarations and use trees; resolved into `imports` by resolve::rust.
 CREATE TABLE IF NOT EXISTS rust_items (
     file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-    kind    TEXT NOT NULL,            -- 'mod' (file module declaration) or 'use'
+    kind    TEXT NOT NULL,            -- RustItemKind: 'mod' (file module declaration) or 'use'
+    inline  TEXT NOT NULL,            -- enclosing inline modules, '::'-joined ('' at file level)
     text    TEXT NOT NULL,
     line    INTEGER NOT NULL
 ) STRICT;

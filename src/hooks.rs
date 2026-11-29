@@ -1,27 +1,32 @@
 //! Claude Code hook handlers (`codemap hook <action>`), wired in `hooks/hooks.json`.
 //!
 //! Wire format per code.claude.com/docs/en/hooks: JSON on stdin with `hook_event_name`; output is
-//! nothing, or exactly one JSON object on stdout with `hookSpecificOutput`. `additionalContext` is
+//! nothing, or exactly one JSON object on stdout with `hookSpecificOutput`. Input and output types
+//! are generated from the Agent SDK's TypeScript declarations (see `generated`). `additionalContext` is
 //! capped at 10,000 characters, so every note is built to stay under it. Outside a git work tree
 //! the handlers do nothing.
 
 use std::{
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rusqlite::params;
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
 
 use crate::{
+    generated::{
+        claude_code_hooks::{self as hooks, SyncHookJsonOutputHookSpecificOutput as Specific},
+        claude_code_tools::{FileEditInput, FileWriteInput},
+    },
     graph::Graph,
     history,
-    inventory::{self, Extractors, Problem},
+    inventory::{self, Extractors, LineProblem, Problem},
     owners::LOCATIONS,
     project,
     render::{self, Ctx},
-    repo::Repo,
+    repo::{MissingConfig, Repo},
     store::Store,
 };
 
@@ -42,77 +47,6 @@ pub enum Action {
     FileChanged,
     /// SessionEnd: forget the session's PreToolUse notes.
     SessionEnd,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct FileToolInput {
-    pub file_path: Option<PathBuf>,
-}
-
-/// The fields codemap reads from each event's input; other fields are ignored.
-#[derive(Debug, Deserialize)]
-#[serde(tag = "hook_event_name")]
-pub enum Input {
-    SessionStart {
-        session_id: String,
-        cwd: PathBuf,
-    },
-    PreToolUse {
-        session_id: String,
-        cwd: PathBuf,
-        tool_input: FileToolInput,
-    },
-    PostToolUse {
-        session_id: String,
-        cwd: PathBuf,
-        tool_input: FileToolInput,
-    },
-    FileChanged {
-        session_id: String,
-        cwd: PathBuf,
-    },
-    SessionEnd {
-        session_id: String,
-        cwd: PathBuf,
-    },
-}
-
-impl Input {
-    fn cwd(&self) -> &PathBuf {
-        match self {
-            Input::SessionStart { cwd, .. }
-            | Input::PreToolUse { cwd, .. }
-            | Input::PostToolUse { cwd, .. }
-            | Input::FileChanged { cwd, .. }
-            | Input::SessionEnd { cwd, .. } => cwd,
-        }
-    }
-
-    fn event(&self) -> &'static str {
-        match self {
-            Input::SessionStart { .. } => "SessionStart",
-            Input::PreToolUse { .. } => "PreToolUse",
-            Input::PostToolUse { .. } => "PostToolUse",
-            Input::FileChanged { .. } => "FileChanged",
-            Input::SessionEnd { .. } => "SessionEnd",
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Output {
-    hook_specific_output: Specific,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Specific {
-    hook_event_name: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    additional_context: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    watch_paths: Vec<String>,
 }
 
 /// Lines joined with newlines, stopping before the total would pass `limit` characters.
@@ -150,71 +84,118 @@ fn joined(items: &[String], budget: usize) -> String {
     out
 }
 
+/// The hook input for `action`, parsed as the generated type for the event that action handles,
+/// so a mismatched event or a malformed input is an error.
+fn parse<T: DeserializeOwned>(raw: &str) -> Result<T> {
+    serde_json::from_str(raw).context("parsing hook input")
+}
+
+/// The configured repository containing `cwd`; `None` outside a git work tree or without a
+/// `.codemap.toml`, where the hooks stay silent.
+fn configured(cwd: &str) -> Result<Option<Repo>> {
+    match Repo::discover(Path::new(cwd)) {
+        Err(e) if e.downcast_ref::<MissingConfig>().is_some() => Ok(None),
+        other => other,
+    }
+}
+
+/// The `file_path` of an `Edit` or `Write` tool input (generated from the Agent SDK's tool types).
+fn edited_file(tool_name: &str, tool_input: &serde_json::Value) -> Result<Option<PathBuf>> {
+    Ok(match tool_name {
+        "Edit" => Some(
+            serde_json::from_value::<FileEditInput>(tool_input.clone())?
+                .file_path
+                .into(),
+        ),
+        "Write" => Some(
+            serde_json::from_value::<FileWriteInput>(tool_input.clone())?
+                .file_path
+                .into(),
+        ),
+        _ => None,
+    })
+}
+
 pub fn run(action: Action, stdin: &mut impl Read, stdout: &mut impl Write) -> Result<()> {
     let mut raw = String::new();
     stdin
         .read_to_string(&mut raw)
         .context("reading hook input")?;
-    let input: Input = serde_json::from_str(&raw).context("parsing hook input")?;
-    let expected = match action {
-        Action::SessionStart | Action::History => "SessionStart",
-        Action::PreEdit => "PreToolUse",
-        Action::PostEdit => "PostToolUse",
-        Action::FileChanged => "FileChanged",
-        Action::SessionEnd => "SessionEnd",
-    };
-    if input.event() != expected {
-        bail!(
-            "`codemap hook {action:?}` handles {expected}, got {}",
-            input.event()
-        );
-    }
-    let Some(repo) = Repo::discover(input.cwd())? else {
-        return Ok(());
-    };
-    let mut store = Store::open(&repo.db_path)?;
-    let output = match (action, &input) {
-        (Action::SessionStart, _) => Some(session_start(&repo, &mut store)?),
-        (Action::History, _) => {
-            history::update(&repo, &mut store)?;
-            None
+    let output = match action {
+        Action::SessionStart | Action::History => {
+            let input: hooks::SessionStartHookInput = parse(&raw)?;
+            let Some(repo) = configured(&input.cwd)? else {
+                return Ok(());
+            };
+            let mut store = Store::open(&repo.db_path)?;
+            if action == Action::History {
+                history::update(&repo, &mut store)?;
+                None
+            } else {
+                Some(session_start(&repo, &mut store)?)
+            }
         }
-        (
-            Action::PreEdit,
-            Input::PreToolUse {
-                session_id,
-                tool_input,
-                ..
-            },
-        ) => match &tool_input.file_path {
-            Some(p) => pre_edit(&repo, &mut store, session_id, p)?,
-            None => None,
-        },
-        (Action::PostEdit, Input::PostToolUse { tool_input, .. }) => match &tool_input.file_path {
-            Some(p) => post_edit(&repo, &mut store, p)?,
-            None => None,
-        },
-        (Action::FileChanged, _) => {
+        Action::PreEdit => {
+            let input: hooks::PreToolUseHookInput = parse(&raw)?;
+            let Some(repo) = configured(&input.cwd)? else {
+                return Ok(());
+            };
+            let Some(file) = edited_file(&input.tool_name, &input.tool_input)? else {
+                return Ok(());
+            };
+            pre_edit(
+                &repo,
+                &mut Store::open(&repo.db_path)?,
+                &input.session_id,
+                &file,
+            )?
+        }
+        Action::PostEdit => {
+            let input: hooks::PostToolUseHookInput = parse(&raw)?;
+            let Some(repo) = configured(&input.cwd)? else {
+                return Ok(());
+            };
+            let Some(file) = edited_file(&input.tool_name, &input.tool_input)? else {
+                return Ok(());
+            };
+            post_edit(&repo, &mut Store::open(&repo.db_path)?, &file)?
+        }
+        Action::FileChanged => {
+            let input: hooks::FileChangedHookInput = parse(&raw)?;
+            let Some(repo) = configured(&input.cwd)? else {
+                return Ok(());
+            };
+            let mut store = Store::open(&repo.db_path)?;
             inventory::sync(&repo, &mut store, &Extractors::new()?)?;
             history::update(&repo, &mut store)?;
             None
         }
-        (Action::SessionEnd, Input::SessionEnd { session_id, .. }) => {
-            store.write(|tx| {
-                Ok(tx.execute("DELETE FROM hook_seen WHERE session_id = ?1", [session_id])?)
+        Action::SessionEnd => {
+            let input: hooks::SessionEndHookInput = parse(&raw)?;
+            let Some(repo) = configured(&input.cwd)? else {
+                return Ok(());
+            };
+            Store::open(&repo.db_path)?.write(|tx| {
+                Ok(tx.execute(
+                    "DELETE FROM hook_seen WHERE session_id = ?1",
+                    [&input.session_id],
+                )?)
             })?;
             None
         }
-        _ => None,
     };
-    if let Some(o) = output {
+    if let Some(specific) = output {
+        let o = hooks::SyncHookJsonOutput {
+            hook_specific_output: Some(specific),
+            ..Default::default()
+        };
         serde_json::to_writer(&mut *stdout, &o)?;
         stdout.flush()?;
     }
     Ok(())
 }
 
-fn session_start(repo: &Repo, store: &mut Store) -> Result<Output> {
+fn session_start(repo: &Repo, store: &mut Store) -> Result<Specific> {
     let report = inventory::sync(repo, store, &Extractors::new()?)?;
     let ctx = Ctx { repo, store };
     let git = project::git_state(repo)?;
@@ -262,7 +243,7 @@ fn session_start(repo: &Repo, store: &mut Store) -> Result<Output> {
     }
     let graph = Graph::load(store.conn())?;
     if !graph.is_empty() {
-        let ranks = graph.rank(&[])?;
+        let ranks = graph.rank(&[], &repo.config.pagerank)?;
         let mut order: Vec<usize> = (0..graph.len())
             .filter(|&i| !graph.dependents_of(i).is_empty())
             .collect();
@@ -308,21 +289,24 @@ fn session_start(repo: &Repo, store: &mut Store) -> Result<Output> {
     for m in inventory::scan(repo)?.manifests {
         watch.push(repo.root.join(&m.rel).display().to_string());
     }
-    Ok(Output {
-        hook_specific_output: Specific {
-            hook_event_name: "SessionStart",
+    Ok(Specific::SessionStartHookSpecificOutput(
+        hooks::SessionStartHookSpecificOutput {
             additional_context: Some(bounded(lines, CONTEXT_LIMIT)),
+            hook_event_name: hooks::SessionStartHookSpecificOutputHookEventName::SessionStart,
+            initial_user_message: None,
+            reload_skills: None,
+            session_title: None,
             watch_paths: watch,
         },
-    })
+    ))
 }
 
 fn pre_edit(
     repo: &Repo,
     store: &mut Store,
     session_id: &str,
-    file: &std::path::Path,
-) -> Result<Option<Output>> {
+    file: &Path,
+) -> Result<Option<Specific>> {
     let Some(rel) = repo.relative(file) else {
         return Ok(None);
     };
@@ -380,7 +364,7 @@ fn pre_edit(
         let pairs: Vec<String> = fc
             .co_changes
             .iter()
-            .map(|c| format!("{} ({}% of commits)", c.path, c.degree))
+            .map(|c| format!("{} ({}% of commits)", c.path, c.strength.degree))
             .collect();
         facts.push(format!(
             "usually changes together with: {}",
@@ -395,16 +379,18 @@ fn pre_edit(
             .chain(facts.into_iter().map(|f| format!("- {f}"))),
         CONTEXT_LIMIT,
     );
-    Ok(Some(Output {
-        hook_specific_output: Specific {
-            hook_event_name: "PreToolUse",
+    Ok(Some(Specific::PreToolUseHookSpecificOutput(
+        hooks::PreToolUseHookSpecificOutput {
             additional_context: Some(text),
-            watch_paths: Vec::new(),
+            hook_event_name: hooks::PreToolUseHookSpecificOutputHookEventName::PreToolUse,
+            permission_decision: None,
+            permission_decision_reason: None,
+            updated_input: serde_json::Map::new(),
         },
-    }))
+    )))
 }
 
-fn post_edit(repo: &Repo, store: &mut Store, file: &std::path::Path) -> Result<Option<Output>> {
+fn post_edit(repo: &Repo, store: &mut Store, file: &Path) -> Result<Option<Specific>> {
     let Some(rel) = repo.relative(file) else {
         return Ok(None);
     };
@@ -412,25 +398,29 @@ fn post_edit(repo: &Repo, store: &mut Store, file: &std::path::Path) -> Result<O
     if added.is_empty() {
         return Ok(None);
     }
-    let lines = added.into_iter().map(|(p, line)| match p {
-        Problem::Unresolved { specifier } => {
-            format!("- line {line}: import {specifier:?} does not resolve to a file")
-        }
-        Problem::Boundary { rule, target } => format!(
-            "- line {line}: importing {target} breaks the .codemap.toml boundary rule {rule:?}"
-        ),
-    });
+    let lines = added
+        .into_iter()
+        .map(|LineProblem { problem, line }| match problem {
+            Problem::Unresolved { specifier } => {
+                format!("- line {line}: import {specifier:?} does not resolve to a file")
+            }
+            Problem::Boundary { rule, target } => format!(
+                "- line {line}: importing {target} breaks the .codemap.toml boundary rule {rule:?}"
+            ),
+        });
     let text = bounded(
         std::iter::once(format!("codemap: the edit to {rel} added import problems:")).chain(lines),
         CONTEXT_LIMIT,
     );
-    Ok(Some(Output {
-        hook_specific_output: Specific {
-            hook_event_name: "PostToolUse",
+    Ok(Some(Specific::PostToolUseHookSpecificOutput(
+        hooks::PostToolUseHookSpecificOutput {
             additional_context: Some(text),
-            watch_paths: Vec::new(),
+            classifier_context: None,
+            hook_event_name: hooks::PostToolUseHookSpecificOutputHookEventName::PostToolUse,
+            updated_mcp_tool_output: None,
+            updated_tool_output: None,
         },
-    }))
+    )))
 }
 
 #[cfg(test)]
@@ -457,34 +447,38 @@ mod tests {
     }
 
     #[test]
-    fn parses_documented_inputs() {
-        let i: Input = serde_json::from_str(
+    fn generated_types_parse_documented_inputs() {
+        let i: hooks::PostToolUseHookInput = parse(
             r#"{"session_id":"s","transcript_path":"/t","cwd":"/r","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"/r/a.ts","content":"x"},"tool_response":{"filePath":"/r/a.ts","type":"create"},"tool_use_id":"t","duration_ms":12}"#,
         )
         .unwrap();
-        assert!(matches!(
-            i,
-            Input::PostToolUse {
-                tool_input: FileToolInput { file_path: Some(_) },
-                ..
-            }
-        ));
-        let i: Input = serde_json::from_str(r#"{"session_id":"s","cwd":"/r","hook_event_name":"FileChanged","file_path":"/r/.git/HEAD","event":"change"}"#).unwrap();
-        assert_eq!(i.event(), "FileChanged");
+        assert_eq!(
+            edited_file(&i.tool_name, &i.tool_input).unwrap(),
+            Some(PathBuf::from("/r/a.ts"))
+        );
+        let wrong = parse::<hooks::PreToolUseHookInput>(
+            r#"{"session_id":"s","transcript_path":"/t","cwd":"/r","hook_event_name":"SessionEnd","reason":"other"}"#,
+        );
+        assert!(wrong.is_err());
     }
 
     #[test]
-    fn output_shape_matches_docs() {
-        let o = Output {
-            hook_specific_output: Specific {
-                hook_event_name: "PostToolUse",
-                additional_context: Some("x".into()),
-                watch_paths: Vec::new(),
-            },
+    fn output_serializes_only_the_fields_set() {
+        let o = hooks::SyncHookJsonOutput {
+            hook_specific_output: Some(Specific::PostToolUseHookSpecificOutput(
+                hooks::PostToolUseHookSpecificOutput {
+                    additional_context: Some("x".into()),
+                    classifier_context: None,
+                    hook_event_name: hooks::PostToolUseHookSpecificOutputHookEventName::PostToolUse,
+                    updated_mcp_tool_output: None,
+                    updated_tool_output: None,
+                },
+            )),
+            ..Default::default()
         };
         assert_eq!(
             serde_json::to_string(&o).unwrap(),
-            r#"{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"x"}}"#
+            r#"{"hookSpecificOutput":{"additionalContext":"x","hookEventName":"PostToolUse"}}"#
         );
     }
 }

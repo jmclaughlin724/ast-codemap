@@ -5,7 +5,7 @@ description: Use the codemap MCP tools to learn a repository's structure and cha
 
 # codemap
 
-codemap keeps an index of the current git work tree (TypeScript, JavaScript, Rust, Python, Go) and its commit history. The session-start context already gives the branch, uncommitted files, manifests, the most depended-on files, and diagnostic counts.
+codemap keeps an index of the current git work tree (TypeScript, JavaScript, Rust, Python, Go) and its commit history in the work tree's `.codemap/` directory. It works only in repositories that have a `.codemap.toml` at the root; `codemap init` writes one with every setting at its recommended value, and the tools answer with that instruction where it is missing. The session-start context already gives the branch, uncommitted files, manifests, the most depended-on files, and diagnostic counts.
 
 Pick the tool by question:
 
