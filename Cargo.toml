@@ -43,7 +43,13 @@ syn = { version = "2", features = ["full"] }
 typify = "0.10.2"
 
 [dev-dependencies]
+clap-markdown = "0.1.5"
+criterion = "0.8.2"
 tempfile = "3.27"
+
+[[bench]]
+name = "codemap"
+harness = false
 
 [lints.rust]
 unsafe_code = "forbid"

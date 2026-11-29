@@ -1,0 +1,23 @@
+---
+title: Hooks
+description: What the codemap plugin's Claude Code hooks add at session start and around each Write or Edit, and when they stay silent.
+sidebar:
+  order: 5
+---
+
+The plugin registers command hooks in `hooks/hooks.json`. Each runs `codemap hook <action>` directly, without a shell, and reads the event's JSON on stdin. The hook input and output types are generated from the Claude Code Agent SDK's TypeScript declarations, so they follow Claude Code's documented formats.
+
+| Event | Action | What it does |
+| --- | --- | --- |
+| `SessionStart` | `session-start` | Brings the index up to date and adds context: the branch, uncommitted files, manifests with their runners and scripts, the most depended-on files, and counts of import cycles, boundary violations, and unresolved imports. It also asks Claude Code to watch `HEAD`, `.codemap.toml`, CODEOWNERS, `.gitattributes`, and the manifests. |
+| `SessionStart` | `history` | Runs in the background and brings the commit-history counts up to date. |
+| `PreToolUse` (`Write`, `Edit`) | `pre-edit` | Once per file per session, adds the files that import the file, the tests that depend on it, its CODEOWNERS owners, its main developer by commits, and the files that usually change with it. |
+| `PostToolUse` (`Write`, `Edit`) | `post-edit` | Re-indexes the edited file and reports only the problems the edit added: relative imports that do not resolve and boundary-rule violations. |
+| `FileChanged` | `file-changed` | Runs in the background after a watched file changes and re-syncs the index and history. |
+| `SessionEnd` | `session-end` | Forgets which files the session already noted. |
+
+Context added at session start stays within Claude Code's 10,000-character limit for `additionalContext`.
+
+## When the hooks stay silent
+
+The hooks print nothing outside a git work tree and in a work tree without `.codemap.toml`. They also print nothing when there is nothing to add — for example, an edit that introduces no new import problems.

@@ -1,0 +1,103 @@
+questions:
+  - id: config-required
+    question: Does codemap work in a repository without a .codemap.toml, and how do I create one?
+    expected:
+      - codemap works only in repositories with a .codemap.toml at the work-tree root
+      - codemap init writes the file with the recommended values
+      - without the file the CLI and MCP tools stop with an error, and the hooks stay silent
+    routes:
+      - /quickstart
+  - id: init-overwrite
+    question: Will codemap init overwrite an existing .codemap.toml?
+    expected:
+      - no, codemap init refuses to overwrite an existing file
+    routes:
+      - /quickstart
+  - id: config-optional-keys
+    question: Can I leave keys out of .codemap.toml or add my own?
+    expected:
+      - every key is required
+      - an unknown key is an error
+    routes:
+      - /configuration
+  - id: coupling-defaults
+    question: What are the default logical-coupling thresholds, and where do they come from?
+    expected:
+      - min_revs 5, min_shared_revs 5, min_coupling 30, max_coupling 100, max_changeset_size 30
+      - they are code-maat's documented defaults
+    routes:
+      - /configuration
+  - id: pagerank-defaults
+    question: How does codemap rank files in the repository map, and with which parameters?
+    expected:
+      - personalized PageRank over the import graph
+      - alpha 0.85, max_iter 100, tol 0.000001, the networkx pagerank defaults
+      - focus puts the personalization on the named files or directories
+    routes:
+      - /how-it-works
+      - /configuration
+  - id: index-location
+    question: Where does codemap store its index, and is it committed?
+    expected:
+      - in the .codemap/ directory at the work-tree root, as a SQLite database (index-v1.sqlite3)
+      - .codemap/ has a .gitignore that ignores everything in it, so nothing is committed
+    routes:
+      - /configuration
+  - id: boundary-rules
+    question: How do I stop src/ui from importing src/db?
+    expected:
+      - add a [[boundaries]] rule with name, from = ["src/ui/**"], and deny = ["src/db/**"]
+      - violations appear in diagnostics and after an edit that adds one
+    routes:
+      - /configuration
+  - id: codeowners-rules
+    question: Which CODEOWNERS file does codemap read, and which rule wins when several match?
+    expected:
+      - the first of .github/CODEOWNERS, CODEOWNERS, and docs/CODEOWNERS
+      - the last matching pattern wins
+      - paths are case-sensitive, and a file of 3 MB or more is not loaded
+    routes:
+      - /how-it-works
+  - id: python-type-imports
+    question: How does codemap tell type-only Python imports apart, and do they count toward import cycles?
+    expected:
+      - imports only under if TYPE_CHECKING are type-only, found by running ruff analyze graph with analyze.type-checking-imports on and off
+      - import cycles count only load-time edges, so type-only imports never form a cycle
+    routes:
+      - /how-it-works
+  - id: python-without-ruff
+    question: What happens to Python files when ruff is not installed?
+    expected:
+      - Python files still get definitions
+      - diagnostics reports that their import edges are unavailable
+    routes:
+      - /quickstart
+  - id: pre-edit-context
+    question: What does codemap add before Claude edits a file?
+    expected:
+      - once per file per session, on PreToolUse for Write and Edit
+      - the files that import it, the tests that depend on it, its CODEOWNERS owners, its main developer, and files that usually change with it
+    routes:
+      - /hooks
+  - id: post-edit-problems
+    question: What does codemap report after an edit?
+    expected:
+      - it re-indexes the edited file
+      - it reports only problems the edit added, such as unresolved relative imports and boundary-rule violations
+    routes:
+      - /hooks
+  - id: impact-base
+    question: How do I see what my branch affects compared with main, including tests and reviewers?
+    expected:
+      - codemap impact --base main, or the impact MCP tool with base
+      - it lists every file that imports the changed files at any depth, the tests among them, and the CODEOWNERS reviewers
+    routes:
+      - /quickstart
+      - /mcp-tools
+  - id: type-errors
+    question: Does codemap report type errors?
+    expected:
+      - no, type and syntax errors come from Claude Code's LSP tool
+    routes:
+      - /mcp-tools
+      - /

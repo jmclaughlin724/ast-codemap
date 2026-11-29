@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "focus": {
+      "description": "Paths (files or directories) to center the ranking on; empty ranks the whole repository.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "repo": {
+      "description": "Any path inside the target git repository.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "max_chars": {
+      "description": "Upper bound on the JSON result size in characters.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint",
+      "minimum": 0
+    }
+  },
+  "type": "object"
+}

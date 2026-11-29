@@ -1,0 +1,27 @@
+---
+title: codemap, a repository map for Claude Code
+description: A repository map for Claude Code — an MCP server, hooks, and a CLI that index a git work tree's imports, definitions, owners, and history.
+sidebar:
+  label: Introduction
+  order: 1
+---
+
+codemap keeps an index of a git work tree and answers the questions an agent asks before it edits code: which files matter most, what imports a file, what a change affects, which tests cover it, who owns it, and which files usually change with it. It indexes TypeScript, JavaScript, Rust, Python, and Go, and it ships as one Rust binary with three faces:
+
+<CardGroup cols={3}>
+  <Card title="MCP server" icon="wrench" href="/mcp-tools">
+    Seven read-only tools for Claude Code, from a ranked repository map to change impact.
+  </Card>
+  <Card title="Hooks" icon="zap" href="/hooks">
+    Context at session start and around every edit, without a tool call.
+  </Card>
+  <Card title="CLI" icon="terminal" href="/cli">
+    The same queries from the shell, as text or JSON.
+  </Card>
+</CardGroup>
+
+codemap answers structure and change risk. A symbol's definition, references, call hierarchy, and type errors come from Claude Code's LSP tool instead. [How it works](/how-it-works) explains how each language is read, and the [changelog](/changelog) lists what each release adds.
+
+<Card title="Quickstart" icon="rocket" href="/quickstart">
+  Build the binary, load the plugin, and configure a repository.
+</Card>

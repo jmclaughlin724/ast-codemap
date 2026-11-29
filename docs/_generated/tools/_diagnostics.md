@@ -1,0 +1,1 @@
+Repository-level problems: load-time import cycles, .codemap.toml boundary-rule violations, relative imports that do not resolve, CODEOWNERS syntax errors, and index limitations. Type and syntax errors come from the LSP tool.

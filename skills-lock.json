@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "blume": {
+      "source": "haydenbleasel/blume",
+      "commit": "adad1c39adb820b87c6cf153f6aab3fdcd63de2b",
+      "sourceType": "github",
+      "skillPath": "skills/blume/SKILL.md",
+      "computedHash": "b5a5bb3f21c7490b3778b81781d744b20c5c2088ad22a705bcc9e6d4864c62ea"
+    }
+  }
+}

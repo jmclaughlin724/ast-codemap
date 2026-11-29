@@ -1,0 +1,94 @@
+---
+title: MCP tools
+description: The seven read-only tools the codemap MCP server offers, with their arguments and results generated from the server's own tool list.
+sidebar:
+  order: 4
+---
+
+The plugin starts `codemap mcp`, which serves these tools over stdio. Every tool is read-only, takes an optional `repo` (any path inside the repository; the default is the session's project directory) and `max_chars` (the size of the JSON result, 50,000 characters by default), and returns structured content that matches its output schema. Before answering, each call brings the index up to date with the work tree.
+
+Each tool's description, arguments, and result below are generated from the server's `tools/list` answer.
+
+## `repo_map`
+
+<include>./_generated/tools/_repo_map.md</include>
+
+### Arguments
+
+<AutoTypeTable path="./docs/_generated/types/repo_map.input.schema.d.ts" name="RepoMapInputSchema" />
+
+### Result
+
+<AutoTypeTable path="./docs/_generated/types/repo_map.output.schema.d.ts" name="RepoMapOutputSchema" />
+
+## `file_context`
+
+<include>./_generated/tools/_file_context.md</include>
+
+### Arguments
+
+<AutoTypeTable path="./docs/_generated/types/file_context.input.schema.d.ts" name="FileContextInputSchema" />
+
+### Result
+
+<AutoTypeTable path="./docs/_generated/types/file_context.output.schema.d.ts" name="FileContextOutputSchema" />
+
+## `symbol_search`
+
+<include>./_generated/tools/_symbol_search.md</include>
+
+### Arguments
+
+<AutoTypeTable path="./docs/_generated/types/symbol_search.input.schema.d.ts" name="SymbolSearchInputSchema" />
+
+### Result
+
+<AutoTypeTable path="./docs/_generated/types/symbol_search.output.schema.d.ts" name="SymbolSearchOutputSchema" />
+
+## `impact`
+
+<include>./_generated/tools/_impact.md</include>
+
+### Arguments
+
+<AutoTypeTable path="./docs/_generated/types/impact.input.schema.d.ts" name="ImpactInputSchema" />
+
+### Result
+
+<AutoTypeTable path="./docs/_generated/types/impact.output.schema.d.ts" name="ImpactOutputSchema" />
+
+## `ownership`
+
+<include>./_generated/tools/_ownership.md</include>
+
+### Arguments
+
+<AutoTypeTable path="./docs/_generated/types/ownership.input.schema.d.ts" name="OwnershipInputSchema" />
+
+### Result
+
+<AutoTypeTable path="./docs/_generated/types/ownership.output.schema.d.ts" name="OwnershipOutputSchema" />
+
+## `diagnostics`
+
+<include>./_generated/tools/_diagnostics.md</include>
+
+### Arguments
+
+<AutoTypeTable path="./docs/_generated/types/diagnostics.input.schema.d.ts" name="DiagnosticsInputSchema" />
+
+### Result
+
+<AutoTypeTable path="./docs/_generated/types/diagnostics.output.schema.d.ts" name="DiagnosticsOutputSchema" />
+
+## `project_info`
+
+<include>./_generated/tools/_project_info.md</include>
+
+### Arguments
+
+<AutoTypeTable path="./docs/_generated/types/project_info.input.schema.d.ts" name="ProjectInfoInputSchema" />
+
+### Result
+
+<AutoTypeTable path="./docs/_generated/types/project_info.output.schema.d.ts" name="ProjectInfoOutputSchema" />

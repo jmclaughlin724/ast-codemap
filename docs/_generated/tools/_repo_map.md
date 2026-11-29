@@ -1,0 +1,1 @@
+Files ranked by importance in the import graph (PageRank, optionally centered on `focus`), each with its declaration skeleton (TypeScript .d.ts or exported definitions), plus counts of import cycles, boundary violations, and unresolved imports.

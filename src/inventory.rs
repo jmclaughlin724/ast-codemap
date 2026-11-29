@@ -177,7 +177,9 @@ struct Candidate {
     stamp: Stamp,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+/// A manifest's ecosystem; the text form (`npm`, `cargo`, `python`, `go`) is derived by strum.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, strum::Display)]
+#[strum(serialize_all = "lowercase")]
 pub enum ManifestKind {
     Npm,
     Cargo,

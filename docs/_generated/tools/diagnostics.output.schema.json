@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "BoundaryViolation": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "rule",
+        "from",
+        "to",
+        "line"
+      ]
+    },
+    "UnresolvedImport": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "specifier": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "specifier",
+        "line"
+      ]
+    },
+    "OwnersError": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "message"
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "path_prefix": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "import_cycles": {
+      "description": "Load-time import cycles (type-only imports and `import()` excluded).",
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "boundary_violations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BoundaryViolation"
+      }
+    },
+    "unresolved_imports": {
+      "description": "Relative JavaScript/TypeScript imports that do not resolve to a file.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UnresolvedImport"
+      }
+    },
+    "codeowners_errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/OwnersError"
+      }
+    },
+    "index_notes": {
+      "description": "Conditions that limit the index (missing ruff, failed cargo metadata, skipped paths).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "path_prefix",
+    "import_cycles",
+    "boundary_violations",
+    "unresolved_imports",
+    "codeowners_errors",
+    "index_notes",
+    "truncated"
+  ]
+}

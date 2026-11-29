@@ -4,7 +4,7 @@
 
 use std::{
     io::{BufRead, BufReader, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::mpsc,
     time::Duration,
@@ -142,7 +142,7 @@ fn typescript() -> Fixture {
     let f = Fixture::new();
     f.write(
         "package.json",
-        r#"{"name":"fixture","packageManager":"pnpm@9.0.0","scripts":{"test":"vitest"}}"#,
+        r#"{"name":"fixture","packageManager":"pnpm@9.0.0","scripts":{"test":"vitest"},"exports":{".":"./src/a.ts","./db":"./src/db/query.ts"}}"#,
     );
     f.init();
     let config = std::fs::read_to_string(f.repo.path().join(".codemap.toml")).unwrap();
@@ -295,7 +295,32 @@ fn project_info_reads_manifest_runner_and_scripts() {
     assert_eq!(m["name"], "fixture");
     assert_eq!(m["runner"], "pnpm");
     assert_eq!(m["scripts"][0]["name"], "test");
+    // Subpath exports (SchemaStore `patternProperties`) parse; their keys are entry points.
+    assert_eq!(m["entry_points"], json!(["exports .", "exports ./db"]));
+    assert_eq!(m["error"], Value::Null);
     assert_eq!(p["git"]["branch"], "main");
+}
+
+#[test]
+fn an_unreadable_manifest_is_reported_on_its_own_entry() {
+    let f = typescript();
+    f.write("pkg/package.json", "{ not json");
+    f.commit_all("Ada", "broken manifest");
+    let p = f.json(&["project"]);
+    let broken = p["manifests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["path"] == "pkg/package.json")
+        .unwrap();
+    assert!(
+        broken["error"]
+            .as_str()
+            .unwrap()
+            .contains("parsing pkg/package.json"),
+        "{broken}"
+    );
+    assert_eq!(p["manifests"][0]["name"], "fixture");
 }
 
 #[test]
@@ -769,4 +794,79 @@ fn cli_fails_outside_a_git_work_tree() {
     let out = f.codemap(&["--root", elsewhere.path().to_str().unwrap(), "map"], "");
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("is not inside a git work tree"));
+}
+
+/// The reference pages' generated inputs in `docs/_generated/`: the `.codemap.toml` JSON Schema,
+/// each MCP tool's input and output schemas from `tools/list`, and the CLI reference from the
+/// clap definition (clap-markdown). Fails when they are stale; `CODEMAP_UPDATE_DOCS=1 cargo test
+/// --test cli docs_reference` rewrites them.
+/// A generated reference file and the text it must hold.
+struct Generated {
+    path: PathBuf,
+    text: String,
+}
+
+#[test]
+fn docs_reference_is_current() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/_generated");
+    let mut expected: Vec<Generated> = Vec::new();
+    let f = Fixture::new();
+    f.init();
+    let schema =
+        std::fs::read_to_string(f.repo.path().join(".codemap/config.schema.json")).unwrap();
+    expected.push(Generated {
+        path: dir.join("config.schema.json"),
+        text: schema + "\n",
+    });
+    let responses = mcp_exchange(
+        &f,
+        &[
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "docs", "version": "0"}}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        ],
+    );
+    let pretty = |v: &Value| serde_json::to_string_pretty(v).unwrap() + "\n";
+    for tool in responses[1]["result"]["tools"].as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        let tools = dir.join("tools");
+        expected.push(Generated {
+            path: tools.join(format!("{name}.input.schema.json")),
+            text: pretty(&tool["inputSchema"]),
+        });
+        expected.push(Generated {
+            path: tools.join(format!("{name}.output.schema.json")),
+            text: pretty(&tool["outputSchema"]),
+        });
+        expected.push(Generated {
+            path: tools.join(format!("_{name}.md")),
+            text: tool["description"].as_str().unwrap().to_string() + "\n",
+        });
+    }
+    let cli = clap_markdown::help_markdown_custom::<codemap::cli::Cli>(
+        &clap_markdown::MarkdownOptions::new()
+            .title("codemap CLI reference".to_string())
+            .show_footer(false),
+    );
+    expected.push(Generated {
+        path: dir.join("_cli.md"),
+        text: cli,
+    });
+    let update = std::env::var_os("CODEMAP_UPDATE_DOCS").is_some();
+    let mut stale = Vec::new();
+    for g in &expected {
+        if std::fs::read_to_string(&g.path).ok().as_deref() != Some(g.text.as_str()) {
+            if update {
+                std::fs::create_dir_all(g.path.parent().unwrap()).unwrap();
+                std::fs::write(&g.path, &g.text).unwrap();
+            } else {
+                stale.push(g.path.display().to_string());
+            }
+        }
+    }
+    assert!(
+        stale.is_empty(),
+        "stale docs reference files (rerun with CODEMAP_UPDATE_DOCS=1): {stale:?}"
+    );
 }

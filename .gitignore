@@ -1,2 +1,7 @@
 /target
 /scripts/codemap
+node_modules/
+.blume/
+dist/
+.env.local
+docs/_generated/types/

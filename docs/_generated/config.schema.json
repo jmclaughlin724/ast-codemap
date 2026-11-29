@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Config",
+  "description": "`.codemap.toml` at the work-tree root. Every key is required and unknown keys are an error;\n`codemap init` writes it with the recommended values.",
+  "type": "object",
+  "properties": {
+    "exclude": {
+      "description": "Glob patterns (gitignore-style, relative to the root) to leave out of the index.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "boundaries": {
+      "description": "Import rules: files matching `from` must not import files matching `deny`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BoundaryRule"
+      }
+    },
+    "coupling": {
+      "$ref": "#/$defs/Coupling"
+    },
+    "history": {
+      "$ref": "#/$defs/HistoryConfig"
+    },
+    "session_start": {
+      "$ref": "#/$defs/SessionStartConfig"
+    },
+    "pagerank": {
+      "$ref": "#/$defs/PageRankConfig"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "exclude",
+    "boundaries",
+    "coupling",
+    "history",
+    "session_start",
+    "pagerank"
+  ],
+  "$defs": {
+    "BoundaryRule": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "from": {
+          "description": "Files the rule applies to.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny": {
+          "description": "Files those files must not import.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "from",
+        "deny"
+      ]
+    },
+    "Coupling": {
+      "description": "Logical-coupling thresholds, as code-maat's `coupling` analysis defines them.",
+      "type": "object",
+      "properties": {
+        "min_revs": {
+          "description": "Minimum average revisions of the pair.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "min_shared_revs": {
+          "description": "Minimum commits that changed both files.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "min_coupling": {
+          "description": "Minimum coupling degree in percent.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "max_coupling": {
+          "description": "Maximum coupling degree in percent.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "max_changeset_size": {
+          "description": "Commits that change more files than this are left out of coupling.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "min_revs",
+        "min_shared_revs",
+        "min_coupling",
+        "max_coupling",
+        "max_changeset_size"
+      ]
+    },
+    "HistoryConfig": {
+      "type": "object",
+      "properties": {
+        "exclude_authors": {
+          "description": "Glob patterns matched against `Name <email>` (after .mailmap) for commits to leave out.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "exclude_authors"
+      ]
+    },
+    "SessionStartConfig": {
+      "type": "object",
+      "properties": {
+        "hubs": {
+          "description": "How many most-depended-on files the SessionStart context lists.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "hubs"
+      ]
+    },
+    "PageRankConfig": {
+      "description": "Personalized PageRank over the import graph, computed by power iteration as networkx `pagerank` does.",
+      "type": "object",
+      "properties": {
+        "alpha": {
+          "description": "Damping factor.",
+          "type": "number",
+          "format": "double"
+        },
+        "max_iter": {
+          "description": "Iteration limit; ranking fails if it has not converged by then.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "tol": {
+          "description": "Convergence tolerance: iteration stops when the L1 change is below `tol` times the node count.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "alpha",
+        "max_iter",
+        "tol"
+      ]
+    }
+  }
+}

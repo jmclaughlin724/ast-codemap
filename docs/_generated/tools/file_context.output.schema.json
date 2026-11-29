@@ -1,0 +1,274 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Dep": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "line"
+      ]
+    },
+    "UnresolvedImport": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "specifier": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "specifier",
+        "line"
+      ]
+    },
+    "Owned": {
+      "type": "object",
+      "properties": {
+        "owners": {
+          "description": "Owners of the file; empty when the last matching rule names none.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pattern": {
+          "description": "The CODEOWNERS pattern that decided it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "owners",
+        "pattern"
+      ]
+    },
+    "Developer": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "revisions": {
+          "description": "Commits by this author touching the file.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "total_revisions": {
+          "description": "All commits touching the file.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "ownership": {
+          "description": "`revisions / total_revisions` in whole percent.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "name",
+        "revisions",
+        "total_revisions",
+        "ownership"
+      ]
+    },
+    "Coupled": {
+      "description": "A pair's logical coupling (code-maat `coupling`).",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "degree": {
+          "description": "Percent of the pair's average revisions in which both changed.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "shared_revisions": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "average_revisions": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "path",
+        "degree",
+        "shared_revisions",
+        "average_revisions"
+      ]
+    },
+    "SymbolOut": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "exported": {
+          "type": "boolean"
+        },
+        "signature": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "line",
+        "exported",
+        "signature"
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string"
+    },
+    "lang": {
+      "type": "string"
+    },
+    "package": {
+      "description": "Nearest manifest of the file's ecosystem.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "generated": {
+      "description": "Marked `linguist-generated` or `linguist-vendored` in .gitattributes.",
+      "type": "boolean"
+    },
+    "parsed": {
+      "type": "boolean"
+    },
+    "imports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Dep"
+      }
+    },
+    "external_imports": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "unresolved_imports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UnresolvedImport"
+      }
+    },
+    "dependents": {
+      "description": "Files that import this file directly.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Dep"
+      }
+    },
+    "transitive_dependents": {
+      "description": "Files that depend on this file at any depth.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "tests": {
+      "description": "Test files that depend on this file at any depth, or sit beside it with the same stem.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "codeowners": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Owned"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "main_developer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Developer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "revisions": {
+      "description": "Non-merge commits touching the file.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "co_changes": {
+      "description": "Files that change in the same commits (code-maat logical coupling).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Coupled"
+      }
+    },
+    "symbols": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SymbolOut"
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "path",
+    "lang",
+    "package",
+    "generated",
+    "parsed",
+    "imports",
+    "external_imports",
+    "unresolved_imports",
+    "dependents",
+    "transitive_dependents",
+    "tests",
+    "codeowners",
+    "main_developer",
+    "revisions",
+    "co_changes",
+    "symbols",
+    "truncated"
+  ]
+}

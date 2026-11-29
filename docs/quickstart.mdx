@@ -1,0 +1,65 @@
+---
+title: Quickstart
+description: Build codemap from source, load it into Claude Code as a plugin, configure a repository with codemap init, and run the first queries.
+sidebar:
+  order: 2
+---
+
+## Requirements
+
+- **Rust** — the repository pins its toolchain in `rust-toolchain.toml`, so `rustup` installs the right compiler on the first build.
+- **git** — codemap indexes git work trees and reads their history.
+- **ruff** (optional) — Python import edges come from `ruff analyze graph`. Without `ruff` on `PATH`, Python files still get definitions, and `diagnostics` reports that their import edges are unavailable.
+- **cargo** (for Rust projects) — Rust crate roots come from `cargo metadata`.
+
+## Build and load the plugin
+
+<Steps>
+
+1. **Clone and build**
+
+    ```bash
+    git clone {{repository}}.git
+    cd code-map
+    cargo build --release
+    ```
+
+2. **Put the binary where the plugin runs it**
+
+    The plugin's MCP server and hooks run `scripts/codemap` from the plugin folder.
+
+    ```bash
+    mkdir -p scripts && cp target/release/codemap scripts/codemap
+    ```
+
+3. **Start Claude Code with the plugin**
+
+    ```bash
+    claude --plugin-dir /path/to/code-map
+    ```
+
+    The `codemap` MCP server connects and the hooks run in that session.
+
+</Steps>
+
+## Configure a repository
+
+codemap works only in repositories that have a `.codemap.toml` at the work-tree root. Create one from the repository you want indexed:
+
+```bash
+codemap init
+```
+
+`codemap init` writes every setting at its recommended value and refuses to overwrite an existing file. Commit the file; see [Configuration](/configuration) for each key. The index lives in the work tree's `.codemap/` directory, which ignores itself in git.
+
+Without `.codemap.toml`, the CLI and the MCP tools stop with a message that names `codemap init`, and the hooks stay silent.
+
+## First queries
+
+```bash
+codemap map                    # files ranked by importance, with their declarations
+codemap context src/lib.rs     # one file's imports, dependents, tests, and owners
+codemap impact --base main     # what the branch affects, its tests, and reviewers
+```
+
+Add `--json` to any query for the same schema the MCP tools return. The [CLI reference](/cli) lists every command and flag of codemap {{version}}.

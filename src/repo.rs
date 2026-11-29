@@ -222,7 +222,7 @@ pub fn is_test_path(path: &str) -> bool {
 }
 
 /// `.codemap.toml` at the work-tree root. Every key is required and unknown keys are an error;
-/// `codemap init` writes [`Config::recommended`].
+/// `codemap init` writes it with the recommended values.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Config {

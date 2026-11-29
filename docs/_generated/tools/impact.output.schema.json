@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Dependent": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "depth": {
+          "description": "Import distance from the nearest changed file.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "depth"
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "base": {
+      "description": "Revision the change set was compared with, if any.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "changed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "changed_not_indexed": {
+      "description": "Changed files that are not indexed source files (docs, configs, ...).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "dependents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Dependent"
+      }
+    },
+    "tests": {
+      "description": "Test files among the changed files and their dependents.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "reviewers": {
+      "description": "CODEOWNERS owners of the changed files.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "base",
+    "changed",
+    "changed_not_indexed",
+    "dependents",
+    "tests",
+    "reviewers",
+    "truncated"
+  ]
+}

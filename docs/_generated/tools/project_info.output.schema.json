@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "GitState": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "Current branch, or `None` when HEAD is detached or unborn.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "description": "Abbreviated HEAD commit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changed_files": {
+          "description": "Files with staged, unstaged, or untracked changes.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "branch",
+        "head",
+        "changed_files"
+      ]
+    },
+    "ManifestInfo": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "ecosystem": {
+          "description": "`npm`, `cargo`, `python`, or `go`.",
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runner": {
+          "description": "Package manager or runner named by the manifest or a lockfile (`pnpm`, `uv`, ...).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scripts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Script"
+          }
+        },
+        "entry_points": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "description": "Why the manifest could not be read; the fields above are then empty.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "ecosystem",
+        "name",
+        "runner",
+        "scripts",
+        "entry_points",
+        "members",
+        "error"
+      ]
+    },
+    "Script": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "command"
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "root": {
+      "type": "string"
+    },
+    "git": {
+      "$ref": "#/$defs/GitState"
+    },
+    "languages": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "format": "int64"
+      }
+    },
+    "manifests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ManifestInfo"
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "root",
+    "git",
+    "languages",
+    "manifests",
+    "truncated"
+  ]
+}

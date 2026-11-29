@@ -1,0 +1,29 @@
+---
+title: How it works
+description: How codemap finds imports and definitions in each language, ranks files, reads history and owners, and stores its index.
+sidebar:
+  order: 7
+---
+
+## Languages
+
+| Language | Definitions | Import edges |
+| --- | --- | --- |
+| TypeScript, JavaScript | oxc: top-level bindings, and for TypeScript the isolated-declarations `.d.ts` text as each file's skeleton | oxc's module record, resolved with `oxc_resolver` (tsconfig paths included). `import type` edges, `import()`, and `require()` are recorded with their kind. |
+| Rust | tree-sitter tags | The module tree from each `cargo metadata` target, following the Rust Reference's module file rules (inline modules included), and `use` paths to the deepest module file they name. |
+| Python | tree-sitter tags | `ruff analyze graph`, run with `analyze.type-checking-imports` on and off: imports only under `if TYPE_CHECKING:` are type-only. |
+| Go | tree-sitter tags | None. Go is recognized by `go.mod`. |
+
+Import cycles count only load-time edges, so type-only imports, `import()`, and Rust module edges never form a cycle.
+
+## Ranking
+
+`repo_map` ranks files with personalized PageRank over the import graph, computed by power iteration the way networkx `pagerank` does, with the `[pagerank]` values from `.codemap.toml`. A `focus` puts the personalization on the files or directories you name.
+
+## History and owners
+
+Commit history is read with gix. Logical coupling follows code-maat's `coupling` analysis with the `[coupling]` thresholds, and the main developer is the author with the most commits touching a file (code-maat's `main-dev-by-revs`). CODEOWNERS follows GitHub's rules: the first of `.github/CODEOWNERS`, `CODEOWNERS`, and `docs/CODEOWNERS` is used, the last matching pattern wins, paths are case-sensitive, and a file of 3 MB or more is not loaded. Files marked `linguist-generated` or `linguist-vendored` in `.gitattributes` stay out of the map.
+
+## The index
+
+The index is a SQLite database in `.codemap/`, with full-text search over definition names. A sync costs one `stat` per unchanged file and re-extracts only files whose contents changed.

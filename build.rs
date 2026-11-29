@@ -36,19 +36,54 @@ fn main() {
         println!("cargo::rerun-if-changed={schema}");
         let root: RootSchema =
             serde_json::from_str(&fs::read_to_string(schema).expect(schema)).expect(schema);
-        write(&root, &Path::new(&out).join(file));
+        write(
+            &root,
+            &TypeSpaceSettings::default(),
+            &Path::new(&out).join(file),
+        );
     }
     let schema = "schemas/schemastore-package.schema.json";
     println!("cargo::rerun-if-changed={schema}");
     let full: Value =
         serde_json::from_str(&fs::read_to_string(schema).expect(schema)).expect(schema);
-    let root: RootSchema =
-        serde_json::from_value(select(&full, &PACKAGE_JSON_FIELDS)).expect(schema);
-    write(&root, &Path::new(&out).join("package_json.rs"));
+    let selected = select(&full, &PACKAGE_JSON_FIELDS);
+    // typify generates no field for `patternProperties` yet keeps `additionalProperties: false`, so
+    // such a type rejects every key the patterns allow (SchemaStore's `exports` would reject
+    // `"./sub": ...`). Each of those schemas becomes a `serde_json::Value` through typify's
+    // documented `with_conversion`, which maps an exact schema to a named type.
+    let mut settings = TypeSpaceSettings::default();
+    for object in with_pattern_properties(&selected) {
+        settings.with_conversion(
+            serde_json::from_value(object).expect(schema),
+            "::serde_json::Value",
+            std::iter::empty(),
+        );
+    }
+    let root: RootSchema = serde_json::from_value(selected).expect(schema);
+    write(&root, &settings, &Path::new(&out).join("package_json.rs"));
 }
 
-fn write(root: &RootSchema, path: &Path) {
-    let mut space = TypeSpace::new(&TypeSpaceSettings::default());
+/// Every schema object under `node` that has `patternProperties`.
+fn with_pattern_properties(node: &Value) -> Vec<Value> {
+    let mut found = Vec::new();
+    let mut pending = vec![node];
+    while let Some(n) = pending.pop() {
+        match n {
+            Value::Object(o) => {
+                if o.contains_key("patternProperties") {
+                    found.push(n.clone());
+                }
+                pending.extend(o.values());
+            }
+            Value::Array(a) => pending.extend(a),
+            _ => {}
+        }
+    }
+    found
+}
+
+fn write(root: &RootSchema, settings: &TypeSpaceSettings, path: &Path) {
+    let mut space = TypeSpace::new(settings);
     space
         .add_root_schema(root.clone())
         .expect("typify accepts the schema");

@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "MapFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "rank": {
+          "description": "PageRank of the file in the import graph (personalized to `focus` when given).",
+          "type": "number",
+          "format": "double"
+        },
+        "lang": {
+          "type": "string"
+        },
+        "skeleton": {
+          "description": "TypeScript: the file's isolated declarations (`.d.ts`). Other languages: exported definitions.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "The skeleton was cut at a line boundary to fit `max_chars`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "rank",
+        "lang",
+        "skeleton",
+        "truncated"
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "root": {
+      "type": "string"
+    },
+    "focus": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "indexed_files": {
+      "description": "Files in the index (generated and vendored files are not listed).",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MapFile"
+      }
+    },
+    "omitted_files": {
+      "description": "Ranked files left out to stay under the character budget.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "import_cycles": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "boundary_violations": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "unresolved_imports": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "root",
+    "focus",
+    "indexed_files",
+    "files",
+    "omitted_files",
+    "import_cycles",
+    "boundary_violations",
+    "unresolved_imports"
+  ]
+}

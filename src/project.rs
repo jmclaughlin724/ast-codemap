@@ -35,6 +35,8 @@ pub struct ManifestInfo {
     pub scripts: Vec<Script>,
     pub entry_points: Vec<String>,
     pub members: Vec<String>,
+    /// Why the manifest could not be read; the fields above are then empty.
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -109,15 +111,16 @@ fn lockfile_runner(root: &Path, manifest: &str, locks: &[Lockfile]) -> Option<St
     }
 }
 
-fn manifest(rel: &str, ecosystem: &str) -> ManifestInfo {
+fn manifest(rel: &str, kind: ManifestKind) -> ManifestInfo {
     ManifestInfo {
         path: rel.to_string(),
-        ecosystem: ecosystem.into(),
+        ecosystem: kind.to_string(),
         name: None,
         runner: None,
         scripts: Vec::new(),
         entry_points: Vec::new(),
         members: Vec::new(),
+        error: None,
     }
 }
 
@@ -125,7 +128,7 @@ fn manifest(rel: &str, ecosystem: &str) -> ManifestInfo {
 fn npm(root: &Path, rel: &str) -> Result<ManifestInfo> {
     let v: PackageJson = serde_json::from_str(&std::fs::read_to_string(root.join(rel))?)
         .with_context(|| format!("parsing {rel}"))?;
-    let mut info = manifest(rel, "npm");
+    let mut info = manifest(rel, ManifestKind::Npm);
     info.name = v.name.map(String::from);
     info.runner = v
         .package_manager
@@ -180,7 +183,7 @@ fn npm(root: &Path, rel: &str) -> Result<ManifestInfo> {
 /// Cargo.toml through `cargo metadata`'s own types (the cached workspaces).
 fn cargo(root: &Path, rel: &str, workspaces: &[Metadata]) -> ManifestInfo {
     let abs = root.join(rel);
-    let mut info = manifest(rel, "cargo");
+    let mut info = manifest(rel, ManifestKind::Cargo);
     info.runner = Some("cargo".into());
     let relative = |p: &cargo_metadata::camino::Utf8Path| {
         p.as_std_path().strip_prefix(root).ok().and_then(rel_string)
@@ -225,7 +228,7 @@ fn cargo(root: &Path, rel: &str, workspaces: &[Metadata]) -> ManifestInfo {
 fn python(root: &Path, rel: &str) -> Result<ManifestInfo> {
     let v = PyProjectToml::new(&std::fs::read_to_string(root.join(rel))?)
         .with_context(|| format!("parsing {rel}"))?;
-    let mut info = manifest(rel, "python");
+    let mut info = manifest(rel, ManifestKind::Python);
     if let Some(project) = v.project {
         info.name = Some(project.name);
         info.entry_points = project
@@ -249,19 +252,26 @@ pub fn manifests(repo: &Repo, store: &Store) -> Result<Vec<ManifestInfo>> {
             .cmp(&b.rel.matches('/').count())
             .then_with(|| a.rel.cmp(&b.rel))
     });
-    found
+    // One unreadable manifest is reported on its own entry rather than failing the whole list.
+    Ok(found
         .iter()
-        .map(|m| match m.kind {
-            ManifestKind::Npm => npm(&repo.root, &m.rel),
-            ManifestKind::Cargo => Ok(cargo(&repo.root, &m.rel, &workspaces)),
-            ManifestKind::Python => python(&repo.root, &m.rel),
-            // go.mod has no published schema; Go is recognized by the file alone.
-            ManifestKind::Go => Ok(ManifestInfo {
-                runner: Some("go".into()),
-                ..manifest(&m.rel, "go")
-            }),
+        .map(|m| {
+            match m.kind {
+                ManifestKind::Npm => npm(&repo.root, &m.rel),
+                ManifestKind::Cargo => Ok(cargo(&repo.root, &m.rel, &workspaces)),
+                ManifestKind::Python => python(&repo.root, &m.rel),
+                // go.mod has no published schema; Go is recognized by the file alone.
+                ManifestKind::Go => Ok(ManifestInfo {
+                    runner: Some("go".into()),
+                    ..manifest(&m.rel, m.kind)
+                }),
+            }
+            .unwrap_or_else(|e| ManifestInfo {
+                error: Some(format!("{e:#}")),
+                ..manifest(&m.rel, m.kind)
+            })
         })
-        .collect()
+        .collect())
 }
 
 pub fn git_state(repo: &Repo) -> Result<GitState> {
