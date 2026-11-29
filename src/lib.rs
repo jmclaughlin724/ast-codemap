@@ -1,0 +1,27 @@
+//! codemap: a repository code map for Claude Code and the command line.
+//!
+//! One binary serves three entry points that share these modules: the CLI, an MCP stdio
+//! server (`codemap mcp`), and Claude Code hook handlers (`codemap hook <action>`).
+
+pub mod graph;
+pub mod history;
+pub mod hooks;
+pub mod inventory;
+pub mod mcp;
+pub mod owners;
+pub mod project;
+pub mod render;
+pub mod repo;
+pub mod store;
+
+/// Per-language extraction.
+pub mod lang {
+    pub mod js;
+    pub mod tags;
+}
+
+/// Cross-file resolution for languages whose imports are not resolved during extraction.
+pub mod resolve {
+    pub mod python;
+    pub mod rust;
+}

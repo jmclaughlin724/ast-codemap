@@ -1,0 +1,43 @@
+{
+  "description": "codemap: refresh the index, describe the repository at session start, and add dependents, tests, owners, and co-changes around edits",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap", "args": ["hook", "session-start"] },
+          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap", "args": ["hook", "history"], "async": true }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap", "args": ["hook", "pre-edit"] }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap", "args": ["hook", "post-edit"] }
+        ]
+      }
+    ],
+    "FileChanged": [
+      {
+        "hooks": [
+          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap", "args": ["hook", "file-changed"], "async": true }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap", "args": ["hook", "session-end"] }
+        ]
+      }
+    ]
+  }
+}

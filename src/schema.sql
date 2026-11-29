@@ -1,0 +1,95 @@
+-- codemap index schema. The schema version is part of the database file name, so a new
+-- version starts a new cache file instead of migrating one.
+
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS files (
+    id        INTEGER PRIMARY KEY,
+    path      TEXT NOT NULL UNIQUE,   -- work-tree relative, '/'-separated
+    lang      TEXT NOT NULL,
+    mtime_ns  INTEGER NOT NULL,
+    size      INTEGER NOT NULL,
+    hash      BLOB NOT NULL,          -- blake3 of the content
+    parsed    INTEGER NOT NULL,       -- 0 when the file is not UTF-8 or the parser gave up
+    generated INTEGER NOT NULL DEFAULT 0, -- linguist-generated / linguist-vendored
+    package   TEXT                    -- manifest (package.json, Cargo.toml, ...) that owns the file
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS symbols (
+    id        INTEGER PRIMARY KEY,
+    file_id   INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    name      TEXT NOT NULL,
+    kind      TEXT NOT NULL,
+    line      INTEGER NOT NULL,
+    end_line  INTEGER NOT NULL,
+    exported  INTEGER NOT NULL,
+    signature TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS symbols_file ON symbols(file_id);
+CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
+    name, content = 'symbols', content_rowid = 'id', tokenize = 'trigram'
+);
+CREATE TRIGGER IF NOT EXISTS symbols_ai AFTER INSERT ON symbols BEGIN
+    INSERT INTO symbols_fts(rowid, name) VALUES (new.id, new.name);
+END;
+CREATE TRIGGER IF NOT EXISTS symbols_ad AFTER DELETE ON symbols BEGIN
+    INSERT INTO symbols_fts(symbols_fts, rowid, name) VALUES ('delete', old.id, old.name);
+END;
+
+-- TypeScript declaration skeleton from oxc isolated declarations.
+CREATE TABLE IF NOT EXISTS skeletons (
+    file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    text    TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS imports (
+    src       INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    specifier TEXT NOT NULL,
+    target    TEXT,                   -- resolved work-tree path, NULL when unresolved or external
+    kind      TEXT NOT NULL,
+    line      INTEGER NOT NULL,
+    external  INTEGER NOT NULL        -- 1 for packages outside the work tree
+) STRICT;
+CREATE INDEX IF NOT EXISTS imports_src ON imports(src);
+CREATE INDEX IF NOT EXISTS imports_target ON imports(target);
+
+-- Raw Rust module declarations and use trees; resolved into `imports` by resolve::rust.
+CREATE TABLE IF NOT EXISTS rust_items (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    kind    TEXT NOT NULL,            -- 'mod' (file module declaration) or 'use'
+    text    TEXT NOT NULL,
+    line    INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS rust_items_file ON rust_items(file_id);
+
+-- Commit history (code-maat metrics). Paths are history paths, not file ids.
+CREATE TABLE IF NOT EXISTS file_revs (
+    path       TEXT PRIMARY KEY,
+    revs       INTEGER NOT NULL,      -- non-merge commits touching the file
+    small_revs INTEGER NOT NULL       -- of those, commits within max_changeset_size
+) STRICT;
+CREATE TABLE IF NOT EXISTS author_revs (
+    path   TEXT NOT NULL,
+    author TEXT NOT NULL,
+    revs   INTEGER NOT NULL,
+    PRIMARY KEY (path, author)
+) STRICT;
+CREATE TABLE IF NOT EXISTS pair_revs (
+    a      TEXT NOT NULL,             -- a < b
+    b      TEXT NOT NULL,
+    shared INTEGER NOT NULL,
+    PRIMARY KEY (a, b)
+) STRICT;
+CREATE INDEX IF NOT EXISTS pair_revs_b ON pair_revs(b);
+
+-- Files a PreToolUse note was already given for, per Claude Code session.
+CREATE TABLE IF NOT EXISTS hook_seen (
+    session_id TEXT NOT NULL,
+    path       TEXT NOT NULL,
+    PRIMARY KEY (session_id, path)
+) STRICT;

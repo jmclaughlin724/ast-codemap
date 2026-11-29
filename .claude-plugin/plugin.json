@@ -1,0 +1,7 @@
+{
+  "name": "codemap",
+  "version": "0.1.0",
+  "description": "Repository code map for Claude Code: import graph, ranked declaration skeletons, impact of changes, CODEOWNERS and commit ownership, co-change coupling, and project commands.",
+  "author": { "name": "jmclaughlin724" },
+  "license": "MIT"
+}
