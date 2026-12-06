@@ -851,7 +851,10 @@ fn session_start_hook_describes_the_repo_and_watches_its_configuration() {
             .contains("Import cycles: 1. Boundary violations: 1. Unresolved relative imports: 1."),
         "{context}"
     );
-    let watch = strings(&s["watchPaths"]);
+    let watch: Vec<String> = strings(&s["watchPaths"])
+        .into_iter()
+        .map(|w| w.replace('\\', "/"))
+        .collect();
     for rel in [
         ".git/HEAD",
         ".codemap.toml",
@@ -859,10 +862,8 @@ fn session_start_hook_describes_the_repo_and_watches_its_configuration() {
         ".gitattributes",
         "package.json",
     ] {
-        assert!(
-            watch.contains(&root.join(rel).display().to_string()),
-            "{rel} not in {watch:?}"
-        );
+        let expected = root.join(rel).display().to_string().replace('\\', "/");
+        assert!(watch.contains(&expected), "{rel} not in {watch:?}");
     }
 }
 
