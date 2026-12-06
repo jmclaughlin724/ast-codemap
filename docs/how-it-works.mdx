@@ -10,7 +10,15 @@ related:
   - /usage-guide
 ---
 
-codemap is designed around a single engineering constraint: every query and Claude Code hook must be **fast enough to run synchronously on every turn** without a background daemon, language server warmup, or stale cache.
+codemap is designed around a single engineering constraint: every query and agent hook must be **fast enough to run synchronously on every turn** without a background daemon, language server warmup, or stale cache.
+
+## How it works in plain English
+
+Before diving into the internals below, here is the simple mental model of what happens every time your agent starts a session or edits a file:
+
+1. **Read only what changed:** Instead of re-scanning your entire repository, codemap checks each file's timestamp and size. If nothing changed, it does almost zero work (~36 ms for 4,584 files). If you edited one file, only that file is parsed (~10 ms).
+2. **Save a compact map, not full source code:** For each file, codemap stores its public outline (function, class, struct, and type signatures), the exact files it imports, its test status, its `CODEOWNERS` team, and which files historically change alongside it in git — all in one local SQLite file (`.codemap/index-v2.sqlite3`).
+3. **Answer structural questions directly:** When an agent needs to understand a folder, check what breaks before an edit, or find covering tests, codemap answers directly from the map — replacing 6–20 noisy `Glob`/`Grep`/`Read` turns with one exact response.
 
 ## Incremental sync pipeline
 

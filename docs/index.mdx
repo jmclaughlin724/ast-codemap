@@ -6,56 +6,60 @@ sidebar:
   order: 1
 ---
 
-**codemap** maintains a local SQLite index of a git work tree and answers the architectural and change-risk questions an agent (or engineer) needs before modifying code: which files matter most, what imports a file directly and transitively, which tests cover a change, who owns each path, which files historically change together, and whether an edit introduces import cycles or boundary violations.
+**codemap** gives your AI coding agent an instant, accurate map of any git repository.
 
-It parses **TypeScript, JavaScript, Rust, Python, and Go** natively in a single compiled Rust binary, ships ready-to-install plugins for **Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent**, and exposes three interfaces:
+By default, AI coding agents explore a repository by guessing filenames (`Glob`), searching text (`Grep`), and reading full files (`Read`). Text search does not understand real imports, path aliases, barrel re-exports, indirect tests, or commit history — so agents burn tens of thousands of tokens while missing downstream files and tests a change actually affects.
+
+**codemap** replaces that guesswork with a single local Rust binary that parses **TypeScript, JavaScript, Rust, Python, and Go** plus `.git` commit history into a local SQLite database, updates only changed files in milliseconds, and delivers answers automatically across **Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent**.
 
 <CardGroup cols={3}>
   <Card title="MCP server" icon="wrench" href="/mcp-tools">
-    Seven read-only tools over stdio for Claude Code, from weighted PageRank repository maps to branch-wide change impact.
+    Seven read-only tools over stdio — from ranked repository outlines to branch-wide blast radius and test discovery.
   </Card>
   <Card title="Lifecycle hooks" icon="zap" href="/hooks">
-    Automatic context at session start and around every Write or Edit, with zero manual tool calls.
+    Automatic repo summary at session start and risk/bug checks around every file edit, with zero manual tool calls.
   </Card>
-  <Card title="CLI" icon="terminal" href="/cli">
-    The same queries from any terminal or CI workflow, in human-readable text or structured JSON.
+  <Card title="CLI & CI" icon="terminal" href="/cli">
+    The exact same queries from your terminal or CI pipeline on macOS, Linux, and Windows, in text or JSON.
   </Card>
 </CardGroup>
 
-## Architecture at a glance
+## How it works in plain English
 
-Every query and hook runs against a single local database (`.codemap/index-v2.sqlite3`) stored inside the repository's gitignored `.codemap/` directory. Unchanged files cost a single `stat` call; changed files are parsed in parallel and cross-linked before answering.
+1. **Indexes your repository once (< 1 second):** Reads source files, `CODEOWNERS`, and git commit history into a gitignored local file (`.codemap/index-v2.sqlite3`).
+2. **Stays fresh in milliseconds:** Checks file timestamps on every turn (~36 ms across 4,584 files in `facebook/react`); unchanged files are skipped and edited files re-index in ~10 ms.
+3. **Answers the questions text search gets wrong:** Surfaces the most important files as compact code outlines, traces real direct and multi-hop dependents, finds covering tests even several hops away, flags non-code `.sql`/config co-changes, and checks for import cycles or layer violations.
 
-<Frame caption="How codemap indexes a polyglot git repository into SQLite v2 and feeds Claude Code, Codex, Antigravity, Hermes, and CI.">
-  ![codemap architecture and multi-agent pipeline](./images/architecture-pipeline.svg)
+<Frame caption="How codemap turns a git repository into a fast local map for Claude Code, Codex, Antigravity, Hermes, and CI.">
+  ![How codemap works — animated 4-stage pipeline](./images/architecture-pipeline.svg)
 </Frame>
 
 ## When to use codemap vs. LSP and Grep
 
-codemap is designed to complement — not duplicate — Claude Code's built-in tools. Pick the right layer for the question:
+codemap complements — rather than duplicates — your agent's built-in tools. Pick the right layer for the question:
 
 | Question | Best tool | Why |
 | --- | --- | --- |
-| Where do I start in an unfamiliar repo or subsystem? | **codemap** (`repo_map`) | Weighted PageRank ranks architectural hubs and emits compact declaration skeletons. |
-| What breaks if I change this file or branch, and who reviews it? | **codemap** (`file_context`, `impact`) | Computes transitive reverse imports, inline and external tests, `CODEOWNERS`, and co-change history. |
-| Are there import cycles, boundary violations, or broken internal imports? | **codemap** (`diagnostics`, `PostToolUse`) | Evaluates load-time SCCs and `.codemap.toml` rules across the whole work tree. |
-| Where is a symbol defined, what calls it, or are there type errors? | **LSP tool** | Language servers hold full compiler type-checking and exact semantic references. |
+| Where do I start in an unfamiliar repo or folder? | **codemap** (`repo_map`) | Ranks core architectural hubs by import graph authority and shows compact declaration outlines. |
+| What breaks if I change this file or branch, and which tests cover it? | **codemap** (`file_context`, `impact`) | Traces real direct and multi-hop imports, inline and external tests, `CODEOWNERS`, and git co-changes. |
+| Are there import cycles, boundary violations, or broken internal imports? | **codemap** (`diagnostics`, `PostToolUse`) | Evaluates load-time cycles and `.codemap.toml` layer rules across the whole repo in milliseconds. |
+| Where is a symbol called, or are there compiler type errors? | **LSP tool** | Language servers hold full compiler type-checking and exact semantic references. |
 | Where does a literal error message, string, or comment appear? | **Grep / Read** | Direct text search and full file reads remain best for implementation details. |
 
 ## Supported languages
 
-| Language | Parser & skeletons | Module & test resolution | External tools required |
+| Language | Parser & outlines | Module & test resolution | External tools required |
 | --- | --- | --- | --- |
 | **TypeScript / JavaScript** | `oxc` + diagnostic-aware `oxc_isolated_declarations` (JSX in `.js`, TSX fallback for `@flow`, CommonJS + ESM) | `oxc_resolver` (`tsconfig.json` `paths`, `#imports`, ESM `.js` to `.ts`/`.tsx` aliases, pure barrel filtering) | None |
-| **Rust** | Single-pass `tree-sitter-rust` AST (`struct`, `enum`, `trait`, `const`, `static`, `impl` skeletons, inline `#[cfg(test)]`) | `cargo metadata` target trees, `mod` / `#[path]`, `use`, inline `crate::` paths, `CARGO_BIN_EXE_` test edges | `cargo` on `PATH` |
-| **Python** | Single-pass `tree-sitter-python` AST (multi-line signatures, class-grouped skeletons) | Native AST resolver for root and `src/` layouts, `__init__.py`, `.pyi`, PEP 420 namespaces, `if TYPE_CHECKING:` | None |
+| **Rust** | Single-pass `tree-sitter-rust` AST (`struct`, `enum`, `trait`, `const`, `static`, `impl` outlines, inline `#[cfg(test)]`) | `cargo metadata` target trees, `mod` / `#[path]`, `use`, inline `crate::` paths, `CARGO_BIN_EXE_` test edges | `cargo` on `PATH` |
+| **Python** | Single-pass `tree-sitter-python` AST (multi-line signatures, class-grouped outlines) | Native AST resolver for root and `src/` layouts, `__init__.py`, `.pyi`, PEP 420 namespaces, `if TYPE_CHECKING:` | None |
 | **Go** | Single-pass `tree-sitter-go` AST (exported structs, interfaces, functions, methods) | Native `go.mod` and `go.work` resolver, intra-module packages, external/unresolved classification, `*_test.go` edges | None |
 
 ## Where to go next
 
 <CardGroup cols={2}>
   <Card title="Quickstart" icon="rocket" href="/quickstart">
-    Install codemap {{version}}, load the plugin, and initialize your first repository.
+    Install codemap {{version}} (zero-Rust prebuilt binaries or source), load the plugin, and initialize your repo.
   </Card>
   <Card title="Agent integrations" icon="plug" href="/integrations">
     Install and validate codemap in Claude Code, Codex, Antigravity, and Hermes Agent.
@@ -64,8 +68,8 @@ codemap is designed to complement — not duplicate — Claude Code's built-in t
     Roll out codemap in any repo: local vs. committed config, monorepos, boundaries, and CI gates.
   </Card>
   <Card title="Benchmarks" icon="gauge" href="/benchmarks">
-    Measured Criterion latencies on facebook/react (4,584 files), index footprint, and token-efficiency findings.
+    Measured accuracy (Precision/Recall/F1), context savings, and latencies comparing default agent search vs. codemap.
   </Card>
 </CardGroup>
 
-Read [How it works](/how-it-works) for a deep dive into AST extraction, weighted PageRank, and SQLite storage, review the [Configuration reference](/configuration) for every `.codemap.toml` key, or check the [Changelog](/changelog) for release notes.
+Read [How it works](/how-it-works) for a plain-English walkthrough plus deep internals, review the [Configuration reference](/configuration) for every `.codemap.toml` key, or check the [Changelog](/changelog) for release notes.

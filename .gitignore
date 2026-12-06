@@ -6,3 +6,5 @@ node_modules/
 dist/
 .env.local
 docs/_generated/types/
+.DS_Store
+Thumbs.db

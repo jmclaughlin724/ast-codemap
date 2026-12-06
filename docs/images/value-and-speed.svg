@@ -1,75 +1,138 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="450" viewBox="0 0 960 450" fill="none" role="img" aria-labelledby="valTitle valDesc">
+  <title id="valTitle">Measured Accuracy, Context Savings, and Speed — Default Agent Search vs. codemap</title>
+  <desc id="valDesc">Animated benchmark chart comparing accuracy (F1, recall, precision) of default Glob/Grep agent search against codemap across five tasks on facebook/react and a 60-commit coupling fixture, plus measured latencies.</desc>
   <defs>
-    <linearGradient id="bg2" x1="0" y1="0" x2="960" y2="420" gradientUnits="userSpaceOnUse">
+    <linearGradient id="bg2" x1="0" y1="0" x2="960" y2="450" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#0B1220"/>
       <stop offset="100%" stop-color="#111C2E"/>
     </linearGradient>
+    <linearGradient id="tealBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0D9488"/>
+      <stop offset="100%" stop-color="#2DD4BF"/>
+    </linearGradient>
+    <style><![CDATA[
+      .grow { transform-box: fill-box; transform-origin: left center; animation: barIn 1.4s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+      .d1 { animation-delay: 0.1s; }
+      .d2 { animation-delay: 0.25s; }
+      .d3 { animation-delay: 0.4s; }
+      .d4 { animation-delay: 0.55s; }
+      .d5 { animation-delay: 0.7s; }
+      .shimmer { animation: badgePulse 2.8s ease-in-out infinite; }
+      @keyframes barIn {
+        from { transform: scaleX(0.04); opacity: 0.5; }
+        to { transform: scaleX(1); opacity: 1; }
+      }
+      @keyframes badgePulse {
+        0%, 100% { opacity: 0.82; }
+        50% { opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .grow, .shimmer { animation: none !important; transform: none !important; opacity: 1 !important; }
+      }
+    ]]></style>
   </defs>
 
-  <rect width="960" height="420" rx="16" fill="url(#bg2)"/>
-  <text x="32" y="40" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="20" font-weight="700">Measured Context Savings &amp; Speed (facebook/react · 4,584 Source Files)</text>
-  <text x="32" y="62" fill="#94A3B8" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13">Apple M4 Max (14 cores, 36 GB RAM) • Rust 1.98 LTO release • Criterion 0.8.2 baseline v0-2-0</text>
+  <rect width="960" height="450" rx="16" fill="url(#bg2)"/>
+  <text x="32" y="38" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="19.5" font-weight="700">Measured Accuracy &amp; Speed: Default Agent Search vs. codemap</text>
+  <text x="32" y="60" fill="#94A3B8" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="12.5">Reproducible via cargo run --release --example agent_vs_codemap • Corpus: facebook/react (4,584 files) + 60-commit coupling fixture</text>
 
-  <!-- Left panel: Context Savings -->
-  <rect x="28" y="84" width="444" height="308" rx="12" fill="#162235" stroke="#263750" stroke-width="1.5"/>
-  <text x="48" y="112" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700">Context Payload Reduction (Manual Read vs. codemap)</text>
+  <!-- LEFT PANEL: ACCURACY HEAD-TO-HEAD -->
+  <rect x="28" y="80" width="464" height="344" rx="12" fill="#162235" stroke="#263750" stroke-width="1.5"/>
+  <text x="46" y="106" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13.5" font-weight="700">Finding Accuracy (Default Glob/Grep vs. codemap)</text>
 
-  <!-- Row 1 -->
-  <text x="48" y="144" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">1. React Compiler Entrypoint (8 files)</text>
-  <text x="452" y="144" text-anchor="end" fill="#2DD4BF" font-family="ui-monospace, monospace" font-size="12" font-weight="700">8.3x smaller</text>
-  <rect x="48" y="152" width="380" height="12" rx="4" fill="#334155"/>
-  <rect x="48" y="152" width="46" height="12" rx="4" fill="#14B8A6"/>
-  <text x="48" y="179" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Manual: 96.5 KB (8 reads)  •  codemap map --focus: 11.7 KB (1 call)</text>
+  <!-- Legend -->
+  <rect x="46" y="116" width="10" height="10" rx="2" fill="#F59E0B"/>
+  <text x="62" y="125" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Default Agent (Glob / Grep)</text>
+  <rect x="228" y="116" width="10" height="10" rx="2" fill="#2DD4BF"/>
+  <text x="244" y="125" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">codemap (AST + Git Graph)</text>
 
-  <!-- Row 2 -->
-  <text x="48" y="208" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">2. Full code-map/src Architecture (19 files)</text>
-  <text x="452" y="208" text-anchor="end" fill="#2DD4BF" font-family="ui-monospace, monospace" font-size="12" font-weight="700">17.5x smaller</text>
-  <rect x="48" y="216" width="380" height="12" rx="4" fill="#334155"/>
-  <rect x="48" y="216" width="22" height="12" rx="4" fill="#14B8A6"/>
-  <text x="48" y="243" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Manual: 382.5 KB (19 reads)  •  codemap map: 21.8 KB (1 call, 18 ms)</text>
+  <!-- Task 1: Blast Radius F1 -->
+  <text x="46" y="152" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">1. Blast Radius F1 (Pipeline.ts · 117 dependents)</text>
+  <rect x="46" y="159" width="310" height="9" rx="3" fill="#0F172A"/>
+  <rect x="46" y="159" width="28" height="9" rx="3" fill="#F59E0B" class="grow d1"/>
+  <text x="364" y="167" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="11" font-weight="700">9.0% F1</text>
+  <rect x="46" y="172" width="310" height="9" rx="3" fill="#0F172A"/>
+  <rect x="46" y="172" width="310" height="9" rx="3" fill="url(#tealBar)" class="grow d1"/>
+  <text x="364" y="180" fill="#5EEAD4" font-family="ui-monospace, monospace" font-size="11" font-weight="700" class="shimmer">100% F1</text>
 
-  <!-- Row 3 -->
-  <text x="48" y="272" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">3. Pre-Edit Risk &amp; 7 Tests for Pipeline.ts</text>
-  <text x="452" y="272" text-anchor="end" fill="#2DD4BF" font-family="ui-monospace, monospace" font-size="12" font-weight="700">89x smaller</text>
-  <rect x="48" y="280" width="380" height="12" rx="4" fill="#334155"/>
-  <rect x="48" y="280" width="6" height="12" rx="3" fill="#14B8A6"/>
-  <text x="48" y="307" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Direct callers: 81.6 KB (1.69 MB transitive)  •  PreToolUse hook: 915 B</text>
+  <!-- Task 2: Covering Tests Recall -->
+  <text x="46" y="208" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">2. Affected Test Suites Recall (7 covering suites)</text>
+  <rect x="46" y="215" width="310" height="9" rx="3" fill="#0F172A"/>
+  <rect x="46" y="215" width="133" height="9" rx="3" fill="#F59E0B" class="grow d2"/>
+  <text x="364" y="223" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="11" font-weight="700">42.9% (3/7)</text>
+  <rect x="46" y="228" width="310" height="9" rx="3" fill="#0F172A"/>
+  <rect x="46" y="228" width="310" height="9" rx="3" fill="url(#tealBar)" class="grow d2"/>
+  <text x="364" y="236" fill="#5EEAD4" font-family="ui-monospace, monospace" font-size="11" font-weight="700" class="shimmer">100% (7/7)</text>
 
-  <!-- Row 4 -->
-  <text x="48" y="336" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">4. Multi-File Impact (graph.rs + render.rs)</text>
-  <text x="452" y="336" text-anchor="end" fill="#2DD4BF" font-family="ui-monospace, monospace" font-size="12" font-weight="700">145x smaller</text>
-  <rect x="48" y="344" width="380" height="12" rx="4" fill="#334155"/>
-  <rect x="48" y="344" width="4" height="12" rx="2" fill="#14B8A6"/>
-  <text x="48" y="371" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">6 affected files: 91.2 KB  •  codemap impact: 627 B (4 tests, 17 ms)</text>
+  <!-- Task 3: Core Hubs Recall -->
+  <text x="46" y="264" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">3. Top-10 Architecture Hubs (React Compiler src/)</text>
+  <rect x="46" y="271" width="310" height="9" rx="3" fill="#0F172A"/>
+  <rect x="46" y="271" width="62" height="9" rx="3" fill="#F59E0B" class="grow d3"/>
+  <text x="364" y="279" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="11" font-weight="700">20.0% (2/10)</text>
+  <rect x="46" y="284" width="310" height="9" rx="3" fill="#0F172A"/>
+  <rect x="46" y="284" width="310" height="9" rx="3" fill="url(#tealBar)" class="grow d3"/>
+  <text x="364" y="292" fill="#5EEAD4" font-family="ui-monospace, monospace" font-size="11" font-weight="700" class="shimmer">100% (10/10)</text>
 
-  <!-- Right panel: Criterion Latencies -->
-  <rect x="488" y="84" width="444" height="308" rx="12" fill="#162235" stroke="#263750" stroke-width="1.5"/>
-  <text x="508" y="112" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700">Criterion Latencies on facebook/react (Log-Scaled Visual)</text>
+  <!-- Task 4: Symbol Definition Precision -->
+  <text x="46" y="320" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">4. Symbol Definition Precision (`Environment`)</text>
+  <rect x="46" y="327" width="310" height="9" rx="3" fill="#0F172A"/>
+  <rect x="46" y="327" width="11" height="9" rx="3" fill="#EF4444" class="grow d4"/>
+  <text x="364" y="335" fill="#FCA5A5" font-family="ui-monospace, monospace" font-size="11" font-weight="700">3.5% (1071 hits)</text>
+  <rect x="46" y="340" width="310" height="9" rx="3" fill="#0F172A"/>
+  <rect x="46" y="340" width="310" height="9" rx="3" fill="url(#tealBar)" class="grow d4"/>
+  <text x="364" y="348" fill="#5EEAD4" font-family="ui-monospace, monospace" font-size="11" font-weight="700" class="shimmer">100% (38 defs)</text>
 
-  <!-- Bar items -->
-  <text x="508" y="142" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">CODEOWNERS (7,280 files × 612 rules)</text>
-  <rect x="508" y="149" width="24" height="14" rx="4" fill="#38BDF8"/>
-  <text x="540" y="160" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">3.01 ms</text>
+  <!-- Task 5: Non-Code Co-Change Recall -->
+  <text x="46" y="376" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">5. Hidden .sql Co-Change Recall (60 commits)</text>
+  <rect x="46" y="383" width="310" height="9" rx="3" fill="#0F172A"/>
+  <rect x="46" y="383" width="4" height="9" rx="2" fill="#EF4444"/>
+  <text x="364" y="391" fill="#FCA5A5" font-family="ui-monospace, monospace" font-size="11" font-weight="700">0.0% (0/6)</text>
+  <rect x="46" y="396" width="310" height="9" rx="3" fill="#0F172A"/>
+  <rect x="46" y="396" width="310" height="9" rx="3" fill="url(#tealBar)" class="grow d5"/>
+  <text x="364" y="404" fill="#5EEAD4" font-family="ui-monospace, monospace" font-size="11" font-weight="700" class="shimmer">100% (6/6)</text>
 
-  <text x="508" y="182" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Hook: pre-edit repeat (hook_seen fast-path)</text>
-  <rect x="508" y="189" width="32" height="14" rx="4" fill="#2DD4BF"/>
-  <text x="548" y="200" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">4.08 ms</text>
+  <!-- RIGHT PANEL: CONTEXT SAVINGS & SPEED -->
+  <rect x="508" y="80" width="424" height="344" rx="12" fill="#162235" stroke="#263750" stroke-width="1.5"/>
+  <text x="526" y="106" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13.5" font-weight="700">Context Reduction &amp; Latency (facebook/react)</text>
 
-  <text x="508" y="222" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Graph load + weighted PageRank (6,238 edges)</text>
-  <rect x="508" y="229" width="54" height="14" rx="4" fill="#38BDF8"/>
-  <text x="570" y="240" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">7.58 ms</text>
+  <!-- Top KPI pills -->
+  <rect x="526" y="118" width="122" height="58" rx="8" fill="#0F172A" stroke="#14B8A6" stroke-width="1.2"/>
+  <text x="538" y="143" fill="#2DD4BF" font-family="ui-monospace, monospace" font-size="20" font-weight="800">89x</text>
+  <text x="538" y="160" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Smaller pre-edit note</text>
+  <text x="538" y="171" fill="#64748B" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9.5">81.6 KB vs 915 B</text>
 
-  <text x="508" y="262" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Hook: post-edit single-file re-index (Pipeline.ts)</text>
-  <rect x="508" y="269" width="68" height="14" rx="4" fill="#2DD4BF"/>
-  <text x="584" y="280" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">9.93 ms</text>
+  <rect x="659" y="118" width="122" height="58" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.2"/>
+  <text x="671" y="143" fill="#38BDF8" font-family="ui-monospace, monospace" font-size="20" font-weight="800">12.7x</text>
+  <text x="671" y="160" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Less symbol noise</text>
+  <text x="671" y="171" fill="#64748B" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9.5">140.4 KB vs 11.1 KB</text>
 
-  <text x="508" y="302" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Incremental unchanged resync (4,584 stat calls)</text>
-  <rect x="508" y="309" width="136" height="14" rx="4" fill="#A78BFA"/>
-  <text x="652" y="320" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">36.36 ms</text>
+  <rect x="792" y="118" width="122" height="58" rx="8" fill="#0F172A" stroke="#A78BFA" stroke-width="1.2"/>
+  <text x="804" y="143" fill="#C4B5FD" font-family="ui-monospace, monospace" font-size="20" font-weight="800">38x</text>
+  <text x="804" y="160" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Smaller hub map</text>
+  <text x="804" y="171" fill="#64748B" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9.5">1.68 MB vs 44.3 KB</text>
 
-  <text x="508" y="342" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Hook: SessionStart (single-scan + 148 watches)</text>
-  <rect x="508" y="349" width="235" height="14" rx="4" fill="#FBBF24"/>
-  <text x="751" y="360" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">175.61 ms</text>
+  <!-- Latency breakdown -->
+  <text x="526" y="202" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">Measured Wall-Clock Speed (Criterion v0.2.0)</text>
 
-  <text x="508" y="380" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Cold full index (4,584 files): 868.25 ms (~5,280 files/s) • 60 commits history: 10.03 ms</text>
+  <text x="526" y="224" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">Symbol lookup (`lower` / `Environment`)</text>
+  <rect x="526" y="230" width="24" height="12" rx="3" fill="#38BDF8" class="grow d1"/>
+  <text x="558" y="240" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">1.1 – 3.9 ms</text>
+
+  <text x="526" y="260" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">Repeat PreToolUse edit hook</text>
+  <rect x="526" y="266" width="32" height="12" rx="3" fill="#2DD4BF" class="grow d2"/>
+  <text x="566" y="276" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">4.08 ms</text>
+
+  <text x="526" y="296" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">PostToolUse single-file check (Pipeline.ts)</text>
+  <rect x="526" y="302" width="58" height="12" rx="3" fill="#2DD4BF" class="grow d3"/>
+  <text x="592" y="312" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">9.93 ms</text>
+
+  <text x="526" y="332" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">Incremental resync (4,584 source files)</text>
+  <rect x="526" y="338" width="124" height="12" rx="3" fill="#A78BFA" class="grow d4"/>
+  <text x="658" y="348" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">36.36 ms</text>
+
+  <text x="526" y="368" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">SessionStart hook (sync + 148 watches)</text>
+  <rect x="526" y="374" width="210" height="12" rx="3" fill="#FBBF24" class="grow d5"/>
+  <text x="744" y="384" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">175.61 ms</text>
+
+  <text x="526" y="408" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Cold full index of 4,584 files: 868.25 ms (~5,280 files/sec) • 11.99 MiB SQLite</text>
 </svg>
