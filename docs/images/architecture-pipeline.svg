@@ -1,16 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" fill="none" role="img" aria-labelledby="archTitle archDesc">
-  <title id="archTitle">How codemap Works — Plain-English 4-Stage Pipeline</title>
-  <desc id="archDesc">Animated diagram showing how codemap reads your Git repository, maintains a fast local SQLite map, and feeds Claude Code, Codex, Antigravity, and Hermes via MCP tools, hooks, and CLI.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330" fill="none" role="img" aria-labelledby="archTitle archDesc">
+  <title id="archTitle">One Binary, Every Agent</title>
+  <desc id="archDesc">Minimal animated architecture showing Git Repo inputs flowing through a local SQLite Map and three interfaces into Claude Code, OpenAI Codex, Antigravity, and Hermes.</desc>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="960" y2="430" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0B1220"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="960" y2="330" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#09111F"/>
       <stop offset="100%" stop-color="#111C2E"/>
     </linearGradient>
     <linearGradient id="tealGrad" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#14B8A6"/>
       <stop offset="100%" stop-color="#0D9488"/>
     </linearGradient>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 8 5 L 0 9 z" fill="#2DD4BF"/>
     </marker>
     <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
@@ -20,150 +20,121 @@
         <feMergeNode in="SourceGraphic"/>
       </feMerge>
     </filter>
-    <path id="conn1" d="M 240 245 L 278 245"/>
-    <path id="conn2" d="M 512 245 L 550 245"/>
-    <path id="conn3" d="M 720 245 L 758 245"/>
+    <path id="c1" d="M 222 186 L 266 186"/>
+    <path id="c2" d="M 476 186 L 520 186"/>
+    <path id="c3" d="M 702 186 L 746 186"/>
     <style><![CDATA[
-      .pipe-dash { stroke-dasharray: 5 5; animation: flowDash 1.1s linear infinite; }
-      .sqlite-glow { animation: breathe 3s ease-in-out infinite; }
-      .dot-a { animation: liveDot 2.4s ease-in-out infinite 0s; }
-      .dot-b { animation: liveDot 2.4s ease-in-out infinite 0.6s; }
-      .dot-c { animation: liveDot 2.4s ease-in-out infinite 1.2s; }
-      .dot-d { animation: liveDot 2.4s ease-in-out infinite 1.8s; }
-      @keyframes flowDash {
+      .pipe { stroke-dasharray: 5 5; animation: flow 1.1s linear infinite; }
+      .d1 { animation: pulse 2.4s ease-in-out infinite 0s; }
+      .d2 { animation: pulse 2.4s ease-in-out infinite 0.6s; }
+      .d3 { animation: pulse 2.4s ease-in-out infinite 1.2s; }
+      .d4 { animation: pulse 2.4s ease-in-out infinite 1.8s; }
+      @keyframes flow {
         from { stroke-dashoffset: 20; }
         to { stroke-dashoffset: 0; }
       }
-      @keyframes breathe {
-        0%, 100% { stroke-opacity: 0.45; }
-        50% { stroke-opacity: 1; }
-      }
-      @keyframes liveDot {
-        0%, 100% { opacity: 0.45; }
+      @keyframes pulse {
+        0%, 100% { opacity: 0.4; }
         50% { opacity: 1; }
       }
       @media (prefers-reduced-motion: reduce) {
-        .pipe-dash, .sqlite-glow, .dot-a, .dot-b, .dot-c, .dot-d {
-          animation: none !important;
-        }
+        .pipe, .d1, .d2, .d3, .d4 { animation: none !important; }
       }
     ]]></style>
   </defs>
 
-  <rect width="960" height="430" rx="16" fill="url(#bg)"/>
-  <text x="32" y="40" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="20" font-weight="700">How codemap Works — Instant Local Map for Every Coding Agent</text>
-  <text x="32" y="62" fill="#94A3B8" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13">One fast Rust binary reads your code &amp; git history into a local map, updates only edited files, and feeds answers straight to your agent.</text>
+  <rect width="960" height="330" rx="16" fill="url(#bg)"/>
+  <text x="32" y="42" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="20" font-weight="700">One Binary, Every Agent</text>
+  <rect x="760" y="22" width="168" height="26" rx="13" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+  <text x="844" y="39" text-anchor="middle" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">macOS · Linux · Windows</text>
 
-  <!-- Column 1: Inputs -->
-  <rect x="28" y="88" width="212" height="314" rx="12" fill="#162235" stroke="#263750" stroke-width="1.5"/>
-  <text x="44" y="114" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">1. YOUR GIT REPO</text>
+  <!-- Col 1: Git Repo -->
+  <rect x="32" y="68" width="190" height="236" rx="12" fill="#152134" stroke="#263750" stroke-width="1.4"/>
+  <text x="50" y="96" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="0.05em">1. GIT REPO</text>
 
-  <rect x="44" y="128" width="180" height="44" rx="8" fill="#0F172A" stroke="#1E3A5F" stroke-width="1"/>
-  <text x="56" y="147" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">TypeScript &amp; JavaScript</text>
-  <text x="56" y="163" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Imports, paths, JSX, @flow, barrels</text>
+  <rect x="48" y="110" width="158" height="30" rx="7" fill="#0B1220" stroke="#1E3A5F"/>
+  <text x="127" y="130" text-anchor="middle" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">TS / JS</text>
 
-  <rect x="44" y="182" width="180" height="44" rx="8" fill="#0F172A" stroke="#1E3A5F" stroke-width="1"/>
-  <text x="56" y="201" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">Rust Workspaces</text>
-  <text x="56" y="217" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Crates, mod/use, inline #[cfg(test)]</text>
+  <rect x="48" y="148" width="158" height="30" rx="7" fill="#0B1220" stroke="#1E3A5F"/>
+  <text x="127" y="168" text-anchor="middle" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Rust</text>
 
-  <rect x="44" y="236" width="180" height="44" rx="8" fill="#0F172A" stroke="#1E3A5F" stroke-width="1"/>
-  <text x="56" y="255" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">Python &amp; Go (Built-In)</text>
-  <text x="56" y="271" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">src/ packages, go.mod/go.work</text>
+  <rect x="48" y="186" width="158" height="30" rx="7" fill="#0B1220" stroke="#1E3A5F"/>
+  <text x="127" y="206" text-anchor="middle" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Python &amp; Go</text>
 
-  <rect x="44" y="290" width="180" height="44" rx="8" fill="#0F172A" stroke="#1E3A5F" stroke-width="1"/>
-  <text x="56" y="309" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">Git History &amp; Renames</text>
-  <text x="56" y="325" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Files that change together (.sql, etc.)</text>
+  <rect x="48" y="224" width="158" height="30" rx="7" fill="#0B1220" stroke="#1E3A5F"/>
+  <text x="127" y="244" text-anchor="middle" fill="#FDE68A" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Git History</text>
 
-  <rect x="44" y="344" width="180" height="44" rx="8" fill="#0F172A" stroke="#1E3A5F" stroke-width="1"/>
-  <text x="56" y="363" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">Owners &amp; Layer Rules</text>
-  <text x="56" y="379" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">.codemap.toml &amp; CODEOWNERS</text>
+  <rect x="48" y="262" width="158" height="30" rx="7" fill="#0B1220" stroke="#1E3A5F"/>
+  <text x="127" y="282" text-anchor="middle" fill="#DDD6FE" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">CODEOWNERS</text>
 
-  <!-- Animated Arrow 1 -> 2 -->
-  <line x1="242" y1="245" x2="274" y2="245" stroke="#2DD4BF" stroke-width="2" class="pipe-dash" marker-end="url(#arrow)"/>
-  <circle r="4" fill="#5EEAD4" filter="url(#glow)">
-    <animateMotion dur="1.4s" repeatCount="indefinite"><mpath href="#conn1"/></animateMotion>
+  <!-- Conn 1 -->
+  <line x1="224" y1="186" x2="262" y2="186" stroke="#2DD4BF" stroke-width="2" class="pipe" marker-end="url(#arrow)"/>
+  <circle r="4" fill="#5EEAD4" opacity="0" filter="url(#glow)">
+    <animateMotion dur="1.4s" repeatCount="indefinite"><mpath href="#c1"/></animateMotion>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.12;0.88;1" dur="1.4s" repeatCount="indefinite"/>
   </circle>
 
-  <!-- Column 2: Engine -->
-  <rect x="278" y="88" width="234" height="314" rx="12" fill="#162235" stroke="#14B8A6" stroke-width="1.5" class="sqlite-glow"/>
-  <text x="294" y="114" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">2. FAST LOCAL MAP ENGINE</text>
+  <!-- Col 2: Local SQLite Map -->
+  <rect x="266" y="68" width="210" height="236" rx="12" fill="#152134" stroke="#14B8A6" stroke-width="1.6"/>
+  <text x="284" y="96" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="0.05em">2. SQLITE MAP</text>
 
-  <rect x="294" y="128" width="202" height="50" rx="8" fill="#0F172A" stroke="#14B8A6" stroke-width="1"/>
-  <text x="306" y="149" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">Skip Unchanged Files</text>
-  <text x="306" y="166" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">36 ms check • 868 ms cold (4,584 files)</text>
+  <rect x="282" y="110" width="178" height="32" rx="7" fill="#0B1220" stroke="#263750"/>
+  <text x="371" y="131" text-anchor="middle" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Code Outlines</text>
 
-  <rect x="294" y="188" width="202" height="50" rx="8" fill="#0F172A" stroke="#263750" stroke-width="1"/>
-  <text x="306" y="209" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">Compact Code Outlines</text>
-  <text x="306" y="226" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Signatures only — skip body noise</text>
+  <rect x="282" y="150" width="178" height="32" rx="7" fill="#0B1220" stroke="#263750"/>
+  <text x="371" y="171" text-anchor="middle" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Import Graph</text>
 
-  <rect x="294" y="248" width="202" height="50" rx="8" fill="#0F172A" stroke="#263750" stroke-width="1"/>
-  <text x="306" y="269" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">Rank Hubs &amp; Trace Impact</text>
-  <text x="306" y="286" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">7.6 ms • Barrel-smart blast radius</text>
+  <rect x="282" y="190" width="178" height="32" rx="7" fill="#0B1220" stroke="#263750"/>
+  <text x="371" y="211" text-anchor="middle" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">PageRank &amp; Coupling</text>
 
-  <rect x="294" y="308" width="202" height="80" rx="8" fill="url(#tealGrad)"/>
-  <text x="308" y="330" fill="#042F2E" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Local SQLite Map</text>
-  <text x="308" y="348" fill="#042F2E" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11">.codemap/index-v2.sqlite3</text>
-  <text x="308" y="365" fill="#042F2E" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Zero server • Zero cloud upload</text>
-  <text x="308" y="380" fill="#042F2E" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Instant symbol &amp; graph lookups</text>
+  <rect x="282" y="234" width="178" height="56" rx="9" fill="url(#tealGrad)"/>
+  <text x="371" y="258" text-anchor="middle" fill="#042F2E" font-family="ui-monospace, monospace" font-size="13" font-weight="800">.codemap/</text>
+  <text x="371" y="278" text-anchor="middle" fill="#042F2E" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">36 ms sync</text>
 
-  <!-- Animated Arrow 2 -> 3 -->
-  <line x1="514" y1="245" x2="546" y2="245" stroke="#2DD4BF" stroke-width="2" class="pipe-dash" marker-end="url(#arrow)"/>
-  <circle r="4" fill="#5EEAD4" filter="url(#glow)">
-    <animateMotion dur="1.4s" begin="0.45s" repeatCount="indefinite"><mpath href="#conn2"/></animateMotion>
+  <!-- Conn 2 -->
+  <line x1="478" y1="186" x2="516" y2="186" stroke="#2DD4BF" stroke-width="2" class="pipe" marker-end="url(#arrow)"/>
+  <circle r="4" fill="#5EEAD4" opacity="0" filter="url(#glow)">
+    <animateMotion dur="1.4s" begin="0.45s" repeatCount="indefinite"><mpath href="#c2"/></animateMotion>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.12;0.88;1" dur="1.4s" begin="0.45s" repeatCount="indefinite"/>
   </circle>
 
-  <!-- Column 3: Surfaces -->
-  <rect x="550" y="88" width="170" height="314" rx="12" fill="#162235" stroke="#263750" stroke-width="1.5"/>
-  <text x="564" y="114" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">3. SMART DELIVERY</text>
+  <!-- Col 3: Delivery -->
+  <rect x="520" y="68" width="182" height="236" rx="12" fill="#152134" stroke="#263750" stroke-width="1.4"/>
+  <text x="538" y="96" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="0.05em">3. DELIVERY</text>
 
-  <rect x="564" y="130" width="142" height="82" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.2"/>
-  <text x="576" y="151" fill="#38BDF8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">7 MCP Tools</text>
-  <text x="576" y="168" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">repo_map &amp; impact</text>
-  <text x="576" y="183" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">file_context &amp; owners</text>
-  <text x="576" y="198" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">symbols &amp; diagnostics</text>
+  <rect x="536" y="114" width="150" height="48" rx="8" fill="#0B1220" stroke="#38BDF8" stroke-width="1.2"/>
+  <text x="611" y="143" text-anchor="middle" fill="#38BDF8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">7 MCP Tools</text>
 
-  <rect x="564" y="224" width="142" height="82" rx="8" fill="#0F172A" stroke="#F59E0B" stroke-width="1.2"/>
-  <text x="576" y="245" fill="#FBBF24" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">Auto Hooks</text>
-  <text x="576" y="262" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Repo brief on start</text>
-  <text x="576" y="277" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Risk note before edit</text>
-  <text x="576" y="292" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Bug check after edit</text>
+  <rect x="536" y="176" width="150" height="48" rx="8" fill="#0B1220" stroke="#F59E0B" stroke-width="1.2"/>
+  <text x="611" y="205" text-anchor="middle" fill="#FBBF24" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Auto Hooks</text>
 
-  <rect x="564" y="318" width="142" height="70" rx="8" fill="#0F172A" stroke="#A78BFA" stroke-width="1.2"/>
-  <text x="576" y="339" fill="#C4B5FD" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">Terminal &amp; CI</text>
-  <text x="576" y="356" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Same queries via CLI</text>
-  <text x="576" y="371" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">macOS • Linux • Win</text>
+  <rect x="536" y="238" width="150" height="48" rx="8" fill="#0B1220" stroke="#A78BFA" stroke-width="1.2"/>
+  <text x="611" y="267" text-anchor="middle" fill="#C4B5FD" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">CLI &amp; CI</text>
 
-  <!-- Animated Arrow 3 -> 4 -->
-  <line x1="722" y1="245" x2="754" y2="245" stroke="#2DD4BF" stroke-width="2" class="pipe-dash" marker-end="url(#arrow)"/>
-  <circle r="4" fill="#5EEAD4" filter="url(#glow)">
-    <animateMotion dur="1.4s" begin="0.9s" repeatCount="indefinite"><mpath href="#conn3"/></animateMotion>
+  <!-- Conn 3 -->
+  <line x1="704" y1="186" x2="742" y2="186" stroke="#2DD4BF" stroke-width="2" class="pipe" marker-end="url(#arrow)"/>
+  <circle r="4" fill="#5EEAD4" opacity="0" filter="url(#glow)">
+    <animateMotion dur="1.4s" begin="0.9s" repeatCount="indefinite"><mpath href="#c3"/></animateMotion>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.12;0.88;1" dur="1.4s" begin="0.9s" repeatCount="indefinite"/>
   </circle>
 
-  <!-- Column 4: Agents -->
-  <rect x="758" y="88" width="174" height="314" rx="12" fill="#162235" stroke="#263750" stroke-width="1.5"/>
-  <text x="774" y="114" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">4. YOUR AI AGENT</text>
+  <!-- Col 4: Agents -->
+  <rect x="746" y="68" width="182" height="236" rx="12" fill="#152134" stroke="#263750" stroke-width="1.4"/>
+  <text x="764" y="96" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="0.05em">4. AGENTS</text>
 
-  <rect x="772" y="130" width="146" height="56" rx="8" fill="#0F172A" stroke="#263750" stroke-width="1"/>
-  <circle cx="904" cy="145" r="4" fill="#2DD4BF" class="dot-a"/>
-  <text x="784" y="150" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">Claude Code</text>
-  <text x="784" y="166" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Plugin &amp; Marketplace</text>
-  <text x="784" y="179" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">MCP • Skill • 6 Hooks</text>
+  <rect x="762" y="110" width="150" height="38" rx="8" fill="#0B1220" stroke="#263750"/>
+  <circle cx="778" cy="129" r="4" fill="#2DD4BF" class="d1"/>
+  <text x="792" y="134" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Claude Code</text>
 
-  <rect x="772" y="196" width="146" height="56" rx="8" fill="#0F172A" stroke="#263750" stroke-width="1"/>
-  <circle cx="904" cy="211" r="4" fill="#2DD4BF" class="dot-b"/>
-  <text x="784" y="216" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">OpenAI Codex</text>
-  <text x="784" y="232" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Plugin + Win Hooks</text>
-  <text x="784" y="245" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">MCP • Skill • apply_patch</text>
+  <rect x="762" y="158" width="150" height="38" rx="8" fill="#0B1220" stroke="#263750"/>
+  <circle cx="778" cy="177" r="4" fill="#2DD4BF" class="d2"/>
+  <text x="792" y="182" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">OpenAI Codex</text>
 
-  <rect x="772" y="262" width="146" height="56" rx="8" fill="#0F172A" stroke="#263750" stroke-width="1"/>
-  <circle cx="904" cy="277" r="4" fill="#2DD4BF" class="dot-c"/>
-  <text x="784" y="282" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">Antigravity</text>
-  <text x="784" y="298" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Native agy Plugin</text>
-  <text x="784" y="311" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">MCP • Skill • injectSteps</text>
+  <rect x="762" y="206" width="150" height="38" rx="8" fill="#0B1220" stroke="#263750"/>
+  <circle cx="778" cy="225" r="4" fill="#2DD4BF" class="d3"/>
+  <text x="792" y="230" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Antigravity</text>
 
-  <rect x="772" y="328" width="146" height="56" rx="8" fill="#0F172A" stroke="#263750" stroke-width="1"/>
-  <circle cx="904" cy="343" r="4" fill="#2DD4BF" class="dot-d"/>
-  <text x="784" y="348" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">Hermes Agent</text>
-  <text x="784" y="364" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Portable v1 Package</text>
-  <text x="784" y="377" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">MCP • Skill • Shell Hooks</text>
+  <rect x="762" y="254" width="150" height="38" rx="8" fill="#0B1220" stroke="#263750"/>
+  <circle cx="778" cy="273" r="4" fill="#2DD4BF" class="d4"/>
+  <text x="792" y="278" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Hermes</text>
 </svg>

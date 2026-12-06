@@ -14,6 +14,10 @@ codemap is designed around a single engineering constraint: every query and agen
 
 ## How it works in plain English
 
+<Frame caption="How codemap strips implementation bodies into a local SQLite graph and runs synchronously across every agent turn.">
+  ![How codemap works step by step](./images/how-it-works-explainer.svg)
+</Frame>
+
 Before diving into the internals below, here is the simple mental model of what happens every time your agent starts a session or edits a file:
 
 1. **Read only what changed:** Instead of re-scanning your entire repository, codemap checks each file's timestamp and size. If nothing changed, it does almost zero work (~36 ms for 4,584 files). If you edited one file, only that file is parsed (~10 ms).
@@ -26,13 +30,13 @@ Every CLI command, MCP tool call, and modifying hook runs `inventory::sync` befo
 
 ```mermaid
 flowchart LR
-  W["1. Work-Tree Walk (ignore + exclude)"] --> S{"2. (mtime, size) unchanged?"}
-  S -->|Yes (~36 ms / 4,584 files)| SKIP["Skip read & parse"]
-  S -->|No| H{"3. blake3 hash unchanged?"}
-  H -->|Yes| META["Update mtime/size only"]
-  H -->|No| AST["4. Parallel rayon Single-Pass AST"]
-  AST --> RES["5. Cross-File Resolvers (JS/TS, Rust, Py, Go)"]
-  RES --> TX["6. Atomic SQLite WAL Transaction"]
+  W["1. Walk Repo"] --> S{"2. Unchanged?"}
+  S -->|Yes · 36 ms| SKIP["Skip Parse"]
+  S -->|No| H{"3. Same Hash?"}
+  H -->|Yes| META["Update Meta"]
+  H -->|No| AST["4. Parallel AST"]
+  AST --> RES["5. Link Graph"]
+  RES --> TX["6. SQLite Write"]
 ```
 
 1. **Work-tree walk (`ignore`)**: Walks the git work tree respecting `.gitignore`, `.git/info/exclude`, and `.codemap.toml`'s `exclude` globs, capturing `(mtime_ns, size)` from filesystem metadata.
@@ -63,9 +67,9 @@ Edges stored in the `imports` table carry a `kind`, a `weight` (the number of im
 
 ```mermaid
 flowchart LR
-  A["Changed: auth.js (exports AuthBadge)"] --> B["Pure Barrel: shared/index.ts"]
-  B -->|"imports AuthBadge (match)"| C["Included: web/app.tsx -> app.spec.ts"]
-  B -.->|"imports add (disjoint)"| D["Pruned: web/calc_view.ts"]
+  A["Edit: auth.js"] --> B["Barrel: index.ts"]
+  B -->|AuthBadge match| C["Impacted: app.tsx + spec"]
+  B -.->|Disjoint symbol| D["Pruned: calc_view.ts"]
 ```
 
 ## Weighted personalized PageRank

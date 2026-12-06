@@ -18,7 +18,7 @@ You don't need a background server, cloud account, or external language plugins.
 2. **Updates only what changed in milliseconds** — Every time your agent asks a question or edits a file, `codemap` checks file timestamps (~36 ms across 4,584 files in `facebook/react`). Unchanged files are skipped; edited files re-index in ~10 ms.
 3. **Delivers answers automatically** — Lifecycle hooks brief your agent when a session starts, warn it before an edit (*who imports this file, which tests cover it, who owns it, and what `.sql`/config files usually change with it*), and check for broken imports or architecture violations right after every edit — alongside 7 read-only MCP tools and a full CLI.
 
-![Animated 4-stage pipeline showing how codemap indexes a repo and feeds AI agents](docs/images/architecture-pipeline.svg)
+![Animated step-by-step visual explainer showing how codemap builds a local SQLite map and runs across every agent turn](docs/images/how-it-works-explainer.svg)
 
 > **Works alongside LSP:** `codemap` answers repository structure, blast radius, tests, ownership, and commit history. Go-to-definition, symbol references, and compiler type errors still come from your editor or agent's LSP tool.
 
