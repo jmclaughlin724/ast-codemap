@@ -1,0 +1,630 @@
+---
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const quickstartHref = `${base}/quickstart`;
+const benchmarksHref = `${base}/benchmarks`;
+const integrationsHref = `${base}/integrations`;
+const howItWorksHref = `${base}/how-it-works`;
+---
+
+<div class="cm-vo not-prose" id="cm-vo-root" data-lm-paused="false">
+  <!-- KPI Odometer Strip -->
+  <section class="cm-vo-kpis" aria-label="Key measured results">
+    <article class="lm-card cm-vo-kpi lm-zone-buy">
+      <div class="cm-vo-kpi-top">
+        <span class="cm-vo-pill">Blast Radius &amp; Tests</span>
+        <span class="cm-vo-delta">+91.0 pts vs Grep</span>
+      </div>
+      <strong class="lm-odo cm-vo-big" id="cm-vo-kpi-f1" aria-label="100.0% F1">100.0% F1</strong>
+      <div class="lm-progress"><span style="--lm-value:100%"></span></div>
+      <small>117 / 117 dependents &amp; 7 / 7 test suites</small>
+    </article>
+
+    <article class="lm-card cm-vo-kpi lm-zone-refi">
+      <div class="cm-vo-kpi-top">
+        <span class="cm-vo-pill">Context Reduction</span>
+        <span class="cm-vo-delta">915 B vs 81.6 KB</span>
+      </div>
+      <strong class="lm-odo cm-vo-big" id="cm-vo-kpi-ctx" aria-label="89x smaller">89x smaller</strong>
+      <div class="lm-progress"><span style="--lm-value:96%"></span></div>
+      <small>Automatic PreToolUse briefing · 0 manual searches</small>
+    </article>
+
+    <article class="lm-card cm-vo-kpi lm-zone-sell">
+      <div class="cm-vo-kpi-top">
+        <span class="cm-vo-pill">Incremental Sync</span>
+        <span class="cm-vo-delta">4,584 React files</span>
+      </div>
+      <strong class="lm-odo cm-vo-big" id="cm-vo-kpi-sync" aria-label="36.4 ms">36.4 ms</strong>
+      <div class="lm-progress"><span style="--lm-value:88%"></span></div>
+      <small>mtime/size check skips unchanged files</small>
+    </article>
+
+    <article class="lm-card cm-vo-kpi lm-zone-invest">
+      <div class="cm-vo-kpi-top">
+        <span class="cm-vo-pill">Native Coverage</span>
+        <span class="cm-vo-delta">Zero Daemons</span>
+      </div>
+      <strong class="lm-odo cm-vo-big" id="cm-vo-kpi-stack" aria-label="4 Agents · 5 Langs">4 Agents · 5 Langs</strong>
+      <div class="lm-progress"><span style="--lm-value:100%"></span></div>
+      <small>Claude · Codex · Antigravity · Hermes</small>
+    </article>
+  </section>
+
+  <!-- Primary Action Strip -->
+  <div class="cm-vo-actions">
+    <a class="lm-btn lm-btn-heist lm-armed" href={quickstartHref}>
+      Quickstart
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">
+        <path d="M5 12h13M13 6l6 6-6 6" />
+      </svg>
+    </a>
+    <span class="lm-zone-buy"><a class="lm-btn lm-btn-glitch" href={benchmarksHref}>Benchmarks</a></span>
+    <span class="lm-zone-invest"><a class="lm-btn lm-btn-hud" href={integrationsHref}>4-Agent Setup</a></span>
+    <span class="lm-zone-refi"><a class="lm-btn lm-btn-hud" href={howItWorksHref}>Deep Internals</a></span>
+    <button class="lm-btn lm-btn-hud cm-vo-pause" id="cm-vo-pause" type="button">Pause motion</button>
+  </div>
+
+  <!-- Interactive Turn-by-Turn Visual Architecture & Swimlane -->
+  <section class="cm-vo-panel lm-glass" aria-label="Interactive comparison of an AI agent turn">
+    <div class="cm-vo-panel-head">
+      <div>
+        <span class="cm-vo-kicker">INTERACTIVE FLOW DIAGRAM · CLICK ANY STAGE</span>
+        <h2>How an Agent Turn Works: Default Search vs. <i>codemap</i></h2>
+      </div>
+      <div class="cm-vo-stage-tabs" id="cm-vo-tabs" role="tablist" aria-label="Agent turn stages"></div>
+    </div>
+
+    <div class="cm-vo-steps" id="cm-vo-steps" aria-hidden="true"></div>
+
+    <div class="cm-vo-diagram-wrap lm-grid">
+      <svg class="cm-vo-svg" viewBox="0 0 980 310" role="img" aria-label="Swimlane comparison showing noisy Glob/Grep search versus direct SQLite graph query in codemap">
+        <defs>
+          <linearGradient id="cm-vo-vice" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#ff4d8d" />
+            <stop offset="52%" stop-color="#ff7a3d" />
+            <stop offset="100%" stop-color="#ffb800" />
+          </linearGradient>
+        </defs>
+
+        <!-- TOP LANE: Default Agent Search -->
+        <rect x="14" y="16" width="952" height="122" rx="14" class="cm-vo-lane cm-vo-lane-def" />
+        <text x="32" y="40" class="cm-vo-lane-lbl cm-vo-c3">DEFAULT AGENT · GLOB / GREP / READ</text>
+        <text x="948" y="40" text-anchor="end" class="cm-vo-mono-sm cm-vo-c3" id="cm-vo-svg-def-tag">8–15 TURNS · 81.6 KB · 9.0% F1</text>
+
+        <!-- Default nodes -->
+        <g id="cm-vo-def-nodes">
+          <rect x="32" y="56" width="136" height="62" rx="10" class="cm-vo-node cm-vo-node-def" data-stage-node="0,1,2,3" />
+          <text x="100" y="82" text-anchor="middle" class="cm-vo-node-t">Agent Prompt</text>
+          <text x="100" y="100" text-anchor="middle" class="cm-vo-node-s">Guess pattern</text>
+
+          <path d="M168 87 H224" class="cm-vo-edge cm-vo-edge-def" />
+          <path d="M168 87 H224" class="lm-traffic cm-vo-pulse-def" />
+
+          <rect x="224" y="56" width="164" height="62" rx="10" class="cm-vo-node cm-vo-node-def" data-stage-node="0,1" />
+          <text x="306" y="82" text-anchor="middle" class="cm-vo-node-t">Glob &amp; Grep</text>
+          <text x="306" y="100" text-anchor="middle" class="cm-vo-node-s" id="cm-vo-def-n2">40 text matches</text>
+
+          <!-- Noisy scatter branches -->
+          <path d="M388 76 C420 76 422 64 456 64" class="cm-vo-edge cm-vo-edge-def" />
+          <path d="M388 96 C420 96 422 108 456 108" class="cm-vo-edge cm-vo-edge-miss" stroke-dasharray="5 5" />
+
+          <rect x="456" y="46" width="188" height="36" rx="8" class="cm-vo-node cm-vo-node-def" />
+          <text x="550" y="68" text-anchor="middle" class="cm-vo-mono-xs cm-vo-c3" id="cm-vo-def-fp">32 False Positives · Docs/Noise</text>
+
+          <rect x="456" y="90" width="188" height="36" rx="8" class="cm-vo-node cm-vo-node-miss" />
+          <text x="550" y="112" text-anchor="middle" class="cm-vo-mono-xs" id="cm-vo-def-fn">110 Missed Behind index.ts</text>
+
+          <path d="M644 64 C682 64 686 87 724 87" class="cm-vo-edge cm-vo-edge-def" />
+          <rect x="724" y="56" width="224" height="62" rx="10" class="cm-vo-node cm-vo-node-def" />
+          <text x="836" y="82" text-anchor="middle" class="cm-vo-node-t cm-vo-c3" id="cm-vo-def-out">Incomplete Context</text>
+          <text x="836" y="101" text-anchor="middle" class="cm-vo-mono-xs" id="cm-vo-def-bytes">81.6 KB read · 4/7 tests missed</text>
+        </g>
+
+        <!-- BOTTOM LANE: codemap -->
+        <rect x="14" y="154" width="952" height="140" rx="14" class="cm-vo-lane cm-vo-lane-cm" />
+        <text x="32" y="178" class="cm-vo-lane-lbl cm-vo-c1">WITH CODEMAP · LOCAL RUST BINARY + SQLITE GRAPH</text>
+        <text x="948" y="178" text-anchor="end" class="cm-vo-mono-sm cm-vo-c1" id="cm-vo-svg-cm-tag">1 AUTOMATIC HOOK · 915 B · 100.0% F1</text>
+
+        <g id="cm-vo-cm-nodes">
+          <rect x="32" y="196" width="150" height="78" rx="10" class="cm-vo-node cm-vo-node-cm" id="cm-vo-n-work" />
+          <text x="107" y="224" text-anchor="middle" class="cm-vo-node-t">Git Work Tree</text>
+          <text x="107" y="243" text-anchor="middle" class="cm-vo-node-s">TS·JS·Rust·Py·Go</text>
+          <text x="107" y="261" text-anchor="middle" class="cm-vo-mono-xs cm-vo-c2">mtime 36.4 ms</text>
+
+          <path d="M182 235 H238" class="cm-vo-edge cm-vo-edge-cm" />
+          <path d="M182 235 H238" class="lm-traffic cm-vo-pulse-cm" />
+
+          <rect x="238" y="196" width="174" height="78" rx="10" class="cm-vo-node cm-vo-node-cm" id="cm-vo-n-parse" />
+          <text x="325" y="224" text-anchor="middle" class="cm-vo-node-t">AST + gix Parsers</text>
+          <text x="325" y="243" text-anchor="middle" class="cm-vo-node-s">oxc · tree-sitter · gix</text>
+          <text x="325" y="261" text-anchor="middle" class="cm-vo-mono-xs cm-vo-c1">Strips bodies (38x)</text>
+
+          <path d="M412 235 H468" class="cm-vo-edge cm-vo-edge-cm" />
+          <path d="M412 235 H468" class="lm-traffic cm-vo-pulse-cm" />
+
+          <rect x="468" y="196" width="194" height="78" rx="10" class="cm-vo-node cm-vo-node-cm" id="cm-vo-n-db" />
+          <text x="565" y="224" text-anchor="middle" class="cm-vo-node-t">SQLite v2 Graph</text>
+          <text x="565" y="243" text-anchor="middle" class="cm-vo-node-s">PageRank · Barrel Filter</text>
+          <text x="565" y="261" text-anchor="middle" class="cm-vo-mono-xs cm-vo-c4">11.99 MiB · 6,238 edges</text>
+
+          <path d="M662 235 H718" class="cm-vo-edge cm-vo-edge-cm" />
+          <path d="M662 235 H718" class="lm-traffic cm-vo-pulse-gold" />
+
+          <rect x="718" y="196" width="230" height="78" rx="10" class="cm-vo-node cm-vo-node-out" id="cm-vo-n-out" />
+          <text x="833" y="223" text-anchor="middle" class="cm-vo-node-t cm-vo-c1" id="cm-vo-cm-out">Exact Pre-Edit Briefing</text>
+          <text x="833" y="242" text-anchor="middle" class="cm-vo-node-s" id="cm-vo-cm-sub">117 callers · 7/7 tests · owners</text>
+          <text x="833" y="261" text-anchor="middle" class="cm-vo-mono-xs cm-vo-c2" id="cm-vo-cm-lat">915 B · 4.1 ms · 100% F1</text>
+        </g>
+      </svg>
+    </div>
+
+    <!-- Live Stage Telemetry Strip -->
+    <div class="cm-vo-stage-metrics">
+      <div class="cm-vo-mini-chart lm-card lm-zone-sell">
+        <div class="cm-vo-mini-head">
+          <span>Default Agent Result</span>
+          <strong class="lm-odo" id="cm-vo-st-def-odo">9.0% F1</strong>
+        </div>
+        <div class="lm-progress"><span id="cm-vo-st-def-bar" style="--lm-value:9%"></span></div>
+        <small id="cm-vo-st-def-note">32 false alarms, 110 missed indirect callers, 81.6 KB context</small>
+      </div>
+
+      <div class="cm-vo-mini-chart lm-card lm-zone-buy">
+        <div class="cm-vo-mini-head">
+          <span>codemap Result</span>
+          <strong class="lm-odo" id="cm-vo-st-cm-odo">100.0% F1</strong>
+        </div>
+        <div class="lm-progress"><span id="cm-vo-st-cm-bar" style="--lm-value:100%"></span></div>
+        <small id="cm-vo-st-cm-note">117 / 117 callers + 7 / 7 covering suites in 915 B (89x smaller)</small>
+      </div>
+    </div>
+  </section>
+
+  <!-- Visual Grouped Bar Chart: 5-Task Measured Accuracy -->
+  <section class="cm-vo-panel lm-glass" aria-label="Measured accuracy bar chart across 5 tasks">
+    <div class="cm-vo-chart-head">
+      <div>
+        <span class="cm-vo-kicker">MEASURED ON FACEBOOK/REACT (4,584 FILES) &amp; 60-COMMIT COUPLING CORPUS</span>
+        <h2>Finding Accuracy Chart: Default Search vs. <i>codemap</i></h2>
+      </div>
+      <div class="cm-vo-legend">
+        <span><i class="cm-dot cm-dot-def"></i>Default (`Glob`/`Grep`)</span>
+        <span><i class="cm-dot cm-dot-cm"></i>`codemap`</span>
+      </div>
+    </div>
+
+    <div class="cm-vo-bars" id="cm-vo-bars"></div>
+    <div class="cm-vo-axis" aria-hidden="true">
+      <span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span>
+    </div>
+  </section>
+</div>
+
+<style is:global>
+  .cm-vo {
+    margin: 1.5rem 0 2.25rem;
+    display: grid;
+    gap: 18px;
+    color: var(--foreground);
+    font-family: var(--font-sans);
+  }
+  .cm-vo * { box-sizing: border-box; }
+  .cm-vo-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .cm-vo-kpi {
+    padding: 16px 18px;
+    display: grid;
+    gap: 10px;
+    align-content: start;
+  }
+  .cm-vo-kpi-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .cm-vo-pill {
+    font: italic 800 0.78rem/1 var(--font-heading);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: color-mix(in oklch, var(--zone) 16%, transparent);
+    color: color-mix(in srgb, var(--zone) var(--lm-text-mix), #000);
+    box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--zone) 40%, transparent);
+  }
+  .cm-vo-delta {
+    font: 700 11px/1 var(--font-mono);
+    color: var(--muted-foreground);
+    white-space: nowrap;
+  }
+  .cm-vo-big {
+    font-size: clamp(1.5rem, 2.3vw, 2.1rem);
+    color: var(--foreground);
+  }
+  .cm-vo-kpi small {
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--muted-foreground);
+  }
+
+  .cm-vo-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .cm-vo-actions .lm-btn {
+    min-height: 42px;
+    padding: 0 1.2em;
+    font-size: 0.92rem;
+  }
+  .cm-vo-pause { margin-left: auto; }
+
+  .cm-vo-panel {
+    padding: 20px 22px;
+    display: grid;
+    gap: 16px;
+  }
+  .cm-vo-panel-head,
+  .cm-vo-chart-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+  }
+  .cm-vo-kicker {
+    display: block;
+    font: 700 11px/1.2 var(--font-mono);
+    letter-spacing: 0.1em;
+    color: var(--muted-foreground);
+  }
+  .cm-vo-panel h2 {
+    margin: 4px 0 0 !important;
+    font: italic 900 clamp(1.55rem, 2.7vw, 2.2rem)/0.95 var(--font-heading) !important;
+    text-transform: uppercase;
+  }
+  .cm-vo-panel h2 i {
+    font-style: inherit;
+    background: var(--lm-vice);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .cm-vo-stage-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .cm-vo-stage-tabs .lm-btn {
+    min-height: 34px;
+    padding: 0 0.85em;
+    font-size: 0.82rem;
+  }
+  .cm-vo-steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .cm-vo-diagram-wrap {
+    border-radius: calc(var(--radius) * 1.2);
+    border: 1px solid var(--border);
+    background-color: color-mix(in oklch, var(--background) 88%, transparent);
+    overflow-x: auto;
+    padding: 6px;
+  }
+  .cm-vo-svg {
+    width: 100%;
+    min-width: 720px;
+    height: auto;
+    display: block;
+  }
+  .cm-vo-lane {
+    fill: color-mix(in oklch, var(--card) 82%, transparent);
+    stroke: var(--border);
+    stroke-width: 1.5;
+  }
+  .cm-vo-lane-def { stroke: color-mix(in oklch, var(--chart-3) 38%, var(--border)); }
+  .cm-vo-lane-cm { stroke: color-mix(in oklch, var(--chart-1) 45%, var(--border)); }
+  .cm-vo-lane-lbl {
+    font: italic 800 13.5px/1 var(--font-heading);
+    letter-spacing: 0.08em;
+  }
+  .cm-vo-mono-sm { font: 700 12px/1 var(--font-mono); }
+  .cm-vo-mono-xs { font: 700 11px/1 var(--font-mono); fill: var(--muted-foreground); }
+  .cm-vo-c1 { fill: color-mix(in srgb, var(--chart-1) var(--lm-text-mix), #000); }
+  .cm-vo-c2 { fill: color-mix(in srgb, var(--chart-2) var(--lm-text-mix), #000); }
+  .cm-vo-c3 { fill: color-mix(in srgb, var(--chart-3) var(--lm-text-mix), #000); }
+  .cm-vo-c4 { fill: color-mix(in srgb, var(--chart-4) var(--lm-text-mix), #000); }
+
+  .cm-vo-node {
+    fill: var(--background);
+    stroke-width: 1.6;
+    transition: stroke 0.3s, stroke-width 0.3s, filter 0.3s;
+  }
+  .cm-vo-node-def { stroke: color-mix(in oklch, var(--chart-3) 55%, var(--border)); }
+  .cm-vo-node-miss { stroke: var(--muted-foreground); stroke-dasharray: 4 3; opacity: 0.8; }
+  .cm-vo-node-cm { stroke: color-mix(in oklch, var(--chart-1) 55%, var(--border)); }
+  .cm-vo-node-out { stroke: var(--chart-1); stroke-width: 2.2; }
+  .cm-vo-node.is-hot { stroke-width: 3; stroke: var(--chart-2); filter: drop-shadow(0 0 8px color-mix(in oklch, var(--chart-2) 55%, transparent)); }
+  .cm-vo-node-t { font: 700 13px/1 var(--font-sans); fill: var(--foreground); }
+  .cm-vo-node-s { font: 500 11.5px/1 var(--font-sans); fill: var(--muted-foreground); }
+
+  .cm-vo-edge { fill: none; stroke-width: 2.5; stroke-linecap: round; }
+  .cm-vo-edge-def { stroke: color-mix(in oklch, var(--chart-3) 55%, transparent); }
+  .cm-vo-edge-miss { stroke: var(--muted-foreground); opacity: 0.6; }
+  .cm-vo-edge-cm { stroke: color-mix(in oklch, var(--chart-1) 45%, transparent); }
+  .cm-vo-pulse-def { stroke: var(--chart-3); opacity: 0.85; }
+  .cm-vo-pulse-cm { stroke: var(--chart-1); opacity: 0.95; }
+  .cm-vo-pulse-gold { stroke: var(--chart-2); opacity: 0.95; }
+
+  .cm-vo-stage-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .cm-vo-mini-chart {
+    padding: 14px 16px;
+    display: grid;
+    gap: 8px;
+  }
+  .cm-vo-mini-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .cm-vo-mini-head span {
+    font: italic 800 0.92rem/1 var(--font-heading);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted-foreground);
+  }
+  .cm-vo-mini-head strong {
+    font-size: 1.35rem;
+    color: color-mix(in srgb, var(--zone) var(--lm-text-mix), #000);
+  }
+  .cm-vo-mini-chart small {
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+
+  .cm-vo-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font: 600 12px/1 var(--font-mono);
+    color: var(--muted-foreground);
+  }
+  .cm-vo-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .cm-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .cm-dot-def { background: var(--chart-3); }
+  .cm-dot-cm { background: var(--chart-1); }
+
+  .cm-vo-bars { display: grid; gap: 14px; }
+  .cm-vo-bar-row {
+    display: grid;
+    grid-template-columns: minmax(150px, 230px) minmax(0, 1fr);
+    gap: 14px;
+    align-items: center;
+  }
+  .cm-vo-bar-lbl { display: grid; gap: 2px; }
+  .cm-vo-bar-lbl strong { font-size: 13.5px; font-weight: 700; color: var(--foreground); }
+  .cm-vo-bar-lbl small { font: 600 11px/1.2 var(--font-mono); color: var(--muted-foreground); }
+  .cm-vo-bar-tracks { display: grid; gap: 6px; }
+  .cm-vo-track {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 74px;
+    gap: 10px;
+    align-items: center;
+  }
+  .cm-vo-track-bg {
+    height: 12px;
+    border-radius: 999px;
+    background: color-mix(in oklch, var(--foreground) 8%, transparent);
+    overflow: hidden;
+  }
+  .cm-vo-track-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.7s var(--lm-ease);
+  }
+  .cm-vo-track-fill.def { background: var(--chart-3); }
+  .cm-vo-track-fill.cm { background: linear-gradient(90deg, var(--chart-1), var(--chart-2)); }
+  .cm-vo-track output {
+    font: 700 12px/1 var(--font-mono);
+    text-align: right;
+    white-space: nowrap;
+  }
+  .cm-vo-track output.def { color: color-mix(in srgb, var(--chart-3) var(--lm-text-mix), #000); }
+  .cm-vo-track output.cm { color: color-mix(in srgb, var(--chart-1) var(--lm-text-mix), #000); }
+
+  .cm-vo-axis {
+    display: flex;
+    justify-content: space-between;
+    padding-left: 244px;
+    padding-right: 84px;
+    font: 600 11px/1 var(--font-mono);
+    color: var(--muted-foreground);
+  }
+
+  @media (max-width: 980px) {
+    .cm-vo-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 720px) {
+    .cm-vo-kpis,
+    .cm-vo-stage-metrics { grid-template-columns: minmax(0, 1fr); }
+    .cm-vo-bar-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .cm-vo-axis { padding-left: 0; padding-right: 84px; }
+    .cm-vo-pause { margin-left: 0; }
+  }
+</style>
+
+<script is:inline>
+(() => {
+  function initVisualOverview() {
+    const root = document.getElementById("cm-vo-root");
+    if (!root || root.dataset.ready === "1") return;
+    root.dataset.ready = "1";
+    document.documentElement.classList.add("lm-morph");
+
+    const $ = (id) => document.getElementById(id);
+
+    function odo(el, str) {
+      if (!el) return;
+      const chars = [...String(str)];
+      const shape = chars.map((c) => (/\d/.test(c) ? "d" : c)).join("");
+      if (el.dataset.shape !== shape) {
+        el.dataset.shape = shape;
+        el.innerHTML = chars
+          .map((c, i) =>
+            /\d/.test(c)
+              ? `<span><b style="--i:${i}">${[..."0123456789"].map((d) => `<i>${d}</i>`).join("")}</b></span>`
+              : `<span>${c === " " ? "&nbsp;" : c}</span>`
+          )
+          .join("");
+        void el.offsetWidth;
+      }
+      chars.forEach((c, i) => {
+        if (/\d/.test(c) && el.children[i]?.firstChild) {
+          el.children[i].firstChild.style.setProperty("--d", c);
+        }
+      });
+      el.setAttribute("aria-label", str);
+    }
+
+    const STAGES = [
+      {
+        id: "orient", label: "01 SessionStart", zone: "lm-zone-buy", hot: "cm-vo-n-db",
+        defTag: "BLIND GLOB · 1.68 MB · 14.8% F1", cmTag: "SESSION HOOK · 44.3 KB · 100% RECALL",
+        defN2: "17 filename guesses", defFp: "15 Non-Hub Files Read", defFn: "8 / 10 Core Hubs Missed",
+        defOut: "Wrong Entrypoints", defBytes: "1.68 MB package · 2/10 hubs hit",
+        cmOut: "Ranked Hub Outlines", cmSub: "10/10 PageRank hubs · signatures only", cmLat: "44.3 KB (38x) · 7.6 ms PageRank",
+        defOdo: "14.8% F1", defPct: 15, defNote: "Heuristic Glob (*index*, *Entrypoint*) misses HIR.ts, CompilerError.ts, Environment.ts",
+        cmOdo: "100% Hubs", cmPct: 100, cmNote: "Weighted PageRank ranks all 10/10 true architectural hubs in compact outlines (38x smaller)",
+      },
+      {
+        id: "pre", label: "02 PreToolUse", zone: "lm-zone-refi", hot: "cm-vo-n-out",
+        defTag: "8-15 TURNS · 81.6 KB · 9.0% F1", cmTag: "1 AUTOMATIC HOOK · 915 B · 100.0% F1",
+        defN2: "40 text matches", defFp: "32 False Positives · Docs/Noise", defFn: "110 Missed Behind index.ts",
+        defOut: "Incomplete Context", defBytes: "81.6 KB read · 4/7 tests missed",
+        cmOut: "Exact Pre-Edit Briefing", cmSub: "117 callers · 7/7 tests · CODEOWNERS", cmLat: "915 B (89x) · 4.1 ms · 100% F1",
+        defOdo: "9.0% F1", defPct: 9, defNote: "Grep returns 32 false positives while missing 110 indirect dependents & 4/7 test suites",
+        cmOdo: "100.0% F1", cmPct: 100, cmNote: "PreToolUse injects exact blast radius, 7/7 tests, owners, and .sql co-changes in 4.1 ms",
+      },
+      {
+        id: "sync", label: "03 Incremental Sync", zone: "lm-zone-sell", hot: "cm-vo-n-parse",
+        defTag: "RE-SCAN ON EVERY TURN", cmTag: "STAT SHORT-CIRCUIT · 36.4 MS",
+        defN2: "Full tree re-grep", defFp: "Re-reads Unchanged Files", defFn: "No Cached Graph State",
+        defOut: "Repeated Token Burn", defBytes: "Re-reads full bodies every turn",
+        cmOut: "Delta-Only Parse", cmSub: "4,583 skipped · 1 edited file parsed", cmLat: "36.4 ms stat · ~10 ms edit",
+        defOdo: "0% Cache", defPct: 4, defNote: "Text search scans raw files on disk repeatedly with zero persistent import graph",
+        cmOdo: "36.4 ms", cmPct: 96, cmNote: "mtime/size check skips unchanged files at ~126,000 files/sec; atomic SQLite WAL write",
+      },
+      {
+        id: "post", label: "04 PostToolUse", zone: "lm-zone-invest", hot: "cm-vo-n-work",
+        defTag: "NO AUTOMATIC CHECKS", cmTag: "POST-EDIT GUARD · 9.9 MS",
+        defN2: "Manual CI wait", defFp: "import type False Cycles", defFn: "Layer Leaks Unnoticed",
+        defOut: "Late CI Failure", defBytes: "Found minutes later in CI/build",
+        cmOut: "Instant Architecture Guard", cmSub: "Tarjan cycles · [boundaries] · broken paths", cmLat: "9.9 ms post-edit · 0 false cycles",
+        defOdo: "0 Checks", defPct: 2, defNote: "Default agents do not verify load-time cycles or architectural layer rules after edits",
+        cmOdo: "9.9 ms", cmPct: 100, cmNote: "PostToolUse checks load-time cycles (ignoring 1,321 import type edges) & boundary rules",
+      },
+    ];
+
+    const BAR_DATA = [
+      { title: "1. Blast Radius (Pipeline.ts)", sub: "117 true dependents · +91.0 pts F1", def: 9.0, cm: 100, defTxt: "9.0% F1", cmTxt: "100% F1" },
+      { title: "2. Covering Test Suites", sub: "7 real suites · +57.1 pts recall", def: 54.5, cm: 100, defTxt: "54.5% F1", cmTxt: "100% F1" },
+      { title: "3. Core Architecture Hubs", sub: "131-file package · 38x smaller", def: 14.8, cm: 100, defTxt: "14.8% F1", cmTxt: "100% F1" },
+      { title: "4. Symbol Definitions", sub: "1,071 noisy lines -> 38 exact defs", def: 3.5, cm: 100, defTxt: "3.5% Prec", cmTxt: "100% Prec" },
+      { title: "5. Hidden .sql Co-Changes", sub: "60 commits · survives git mv", def: 0.0, cm: 100, defTxt: "0.0% F1", cmTxt: "100% F1" },
+    ];
+
+    $("cm-vo-tabs").innerHTML = STAGES.map(
+      (s, i) => `<span class="${s.zone}"><button class="lm-btn lm-btn-hud" type="button" role="tab" data-vo-stage="${i}" aria-pressed="${i === 1}">${s.label}</button></span>`
+    ).join("");
+
+    $("cm-vo-bars").innerHTML = BAR_DATA.map(
+      (d) =>
+        `<div class="cm-vo-bar-row">` +
+          `<div class="cm-vo-bar-lbl"><strong>${d.title}</strong><small>${d.sub}</small></div>` +
+          `<div class="cm-vo-bar-tracks">` +
+            `<div class="cm-vo-track"><div class="cm-vo-track-bg"><div class="cm-vo-track-fill def" style="width:${Math.max(1.5, d.def)}%"></div></div><output class="def">${d.defTxt}</output></div>` +
+            `<div class="cm-vo-track"><div class="cm-vo-track-bg"><div class="cm-vo-track-fill cm" style="width:${d.cm}%"></div></div><output class="cm">${d.cmTxt}</output></div>` +
+          `</div>` +
+        `</div>`
+    ).join("");
+
+    function selectStage(idx) {
+      const s = STAGES[idx] || STAGES[1];
+      root.querySelectorAll("[data-vo-stage]").forEach((btn, i) => {
+        btn.setAttribute("aria-pressed", String(i === idx));
+      });
+      $("cm-vo-steps").innerHTML = STAGES.map(
+        (st, i) => `<span class="lm-step ${st.zone}" data-state="${i < idx ? "done" : i === idx ? "active" : "idle"}"></span>`
+      ).join("");
+
+      ["cm-vo-n-work", "cm-vo-n-parse", "cm-vo-n-db", "cm-vo-n-out"].forEach((id) => {
+        $(id)?.classList.toggle("is-hot", id === s.hot);
+      });
+
+      $("cm-vo-svg-def-tag").textContent = s.defTag;
+      $("cm-vo-svg-cm-tag").textContent = s.cmTag;
+      $("cm-vo-def-n2").textContent = s.defN2;
+      $("cm-vo-def-fp").textContent = s.defFp;
+      $("cm-vo-def-fn").textContent = s.defFn;
+      $("cm-vo-def-out").textContent = s.defOut;
+      $("cm-vo-def-bytes").textContent = s.defBytes;
+      $("cm-vo-cm-out").textContent = s.cmOut;
+      $("cm-vo-cm-sub").textContent = s.cmSub;
+      $("cm-vo-cm-lat").textContent = s.cmLat;
+
+      odo($("cm-vo-st-def-odo"), s.defOdo);
+      odo($("cm-vo-st-cm-odo"), s.cmOdo);
+      $("cm-vo-st-def-bar").style.setProperty("--lm-value", s.defPct + "%");
+      $("cm-vo-st-cm-bar").style.setProperty("--lm-value", s.cmPct + "%");
+      $("cm-vo-st-def-note").textContent = s.defNote;
+      $("cm-vo-st-cm-note").textContent = s.cmNote;
+    }
+
+    root.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-vo-stage]");
+      if (btn) selectStage(Number(btn.dataset.voStage));
+    });
+
+    root.addEventListener("pointermove", (e) => {
+      const card = e.target.closest(".lm-card");
+      if (!card) return;
+      const r = card.getBoundingClientRect();
+      const px = ((e.clientX - r.left) / r.width) * 100;
+      const py = ((e.clientY - r.top) / r.height) * 100;
+      card.style.setProperty("--lm-mx", px.toFixed(1) + "%");
+      card.style.setProperty("--lm-my", py.toFixed(1) + "%");
+    });
+
+    const pauseBtn = $("cm-vo-pause");
+    pauseBtn.addEventListener("click", () => {
+      const paused = root.getAttribute("data-lm-paused") === "true";
+      root.setAttribute("data-lm-paused", paused ? "false" : "true");
+      pauseBtn.textContent = paused ? "Pause motion" : "Play motion";
+    });
+
+    odo($("cm-vo-kpi-f1"), "100.0% F1");
+    odo($("cm-vo-kpi-ctx"), "89x smaller");
+    odo($("cm-vo-kpi-sync"), "36.4 ms");
+    selectStage(1);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initVisualOverview, { once: true });
+  } else {
+    initVisualOverview();
+  }
+  document.addEventListener("astro:page-load", initVisualOverview);
+})();
+</script>

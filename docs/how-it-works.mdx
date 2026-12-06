@@ -1,6 +1,7 @@
 ---
 title: Architecture and how codemap works
 description: How codemap performs incremental sync, single-pass AST extraction, cross-file import resolution, weighted PageRank, rename-aware coupling, and SQLite indexing.
+mode: wide
 sidebar:
   label: How it works
   order: 9
@@ -11,6 +12,8 @@ related:
 ---
 
 codemap is designed around a single engineering constraint: every query and agent hook must be **fast enough to run synchronously on every turn** without a background daemon, language server warmup, or stale cache.
+
+<VisualPipelineChart />
 
 ## How it works in plain English
 

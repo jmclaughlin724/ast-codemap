@@ -26,7 +26,18 @@ export default defineConfig({
   github: { owner: "jmclaughlin724", repo: "code-map", branch: "master" },
   lastModified: "git",
   variables: { version, repository },
-  theme: { accent: "teal", mode: "system" },
+  theme: {
+    mode: "dark",
+    toggle: true,
+    radius: "md",
+    accent: { light: "#BC0E54", dark: "#00F0FF" },
+    background: { light: "#FFF8EF", dark: "#070913" },
+    fonts: {
+      display: { name: "Barlow Condensed", weights: [500, 600, 800, 900] },
+      body: "inter",
+      mono: "jetbrains-mono",
+    },
+  },
   search: {
     popular: [
       { href: "/quickstart", icon: "rocket", label: "Quickstart" },

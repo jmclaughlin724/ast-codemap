@@ -1,125 +1,149 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="380" viewBox="0 0 960 380" fill="none" role="img" aria-labelledby="valTitle valDesc">
-  <title id="valTitle">Accuracy and Speed Benchmark</title>
-  <desc id="valDesc">Clean animated benchmark comparing finding accuracy (Default Search vs. codemap), context reduction multipliers, and millisecond latencies on facebook/react.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 480" width="1120" height="480" role="img" aria-label="Measured accuracy, context reduction, and latency charts comparing Default Agent search versus codemap">
   <defs>
-    <linearGradient id="bg2" x1="0" y1="0" x2="960" y2="380" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#09111F"/>
-      <stop offset="100%" stop-color="#111C2E"/>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="vice" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff4d8d"/>
+      <stop offset="52%" stop-color="#ff7a3d"/>
+      <stop offset="100%" stop-color="#ffb800"/>
     </linearGradient>
-    <linearGradient id="tealBar" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#0D9488"/>
-      <stop offset="100%" stop-color="#2DD4BF"/>
+    <linearGradient id="cyanGold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#00f0ff"/>
+      <stop offset="100%" stop-color="#ffb800"/>
     </linearGradient>
-    <style><![CDATA[
-      .grow { transform-box: fill-box; transform-origin: left center; animation: barIn 1.3s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-      .d1 { animation-delay: 0.08s; }
-      .d2 { animation-delay: 0.2s; }
-      .d3 { animation-delay: 0.32s; }
-      .d4 { animation-delay: 0.44s; }
-      .d5 { animation-delay: 0.56s; }
-      @keyframes barIn {
-        from { transform: scaleX(0.05); opacity: 0.4; }
-        to { transform: scaleX(1); opacity: 1; }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .grow { animation: none !important; transform: none !important; opacity: 1 !important; }
-      }
-    ]]></style>
+    <style>
+      .h1 { font: italic 900 24px/1 'Barlow Condensed', system-ui, -apple-system, sans-serif; fill: #f8fafc; letter-spacing: 0.04em; text-transform: uppercase; }
+      .h2 { font: italic 800 17px/1 'Barlow Condensed', system-ui, -apple-system, sans-serif; fill: #f8fafc; letter-spacing: 0.06em; text-transform: uppercase; }
+      .t  { font: 700 12.5px/1 Inter, system-ui, sans-serif; fill: #f8fafc; }
+      .s  { font: 600 11px/1 'JetBrains Mono', ui-monospace, monospace; fill: #94a3b8; }
+      .m  { font: 700 12px/1 'JetBrains Mono', ui-monospace, monospace; }
+      .grow { transform-box: fill-box; transform-origin: left center; animation: barIn 1s cubic-bezier(0.22,1,0.36,1) both; }
+      @keyframes barIn { from { transform: scaleX(0.08); } to { transform: scaleX(1); } }
+      @media (prefers-reduced-motion: reduce) { .grow { animation: none; } }
+    </style>
   </defs>
 
-  <rect width="960" height="380" rx="16" fill="url(#bg2)"/>
+  <rect width="1120" height="480" rx="16" fill="#070913"/>
+  <rect width="1120" height="480" rx="16" fill="url(#grid)"/>
+  <rect x="0.75" y="0.75" width="1118.5" height="478.5" rx="15.5" fill="none" stroke="#ff4d8d" stroke-opacity="0.24" stroke-width="1.5"/>
 
   <!-- Header -->
-  <text x="32" y="40" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="20" font-weight="700">Accuracy &amp; Speed</text>
-  <rect x="716" y="20" width="212" height="26" rx="13" fill="#1E293B" stroke="#334155" stroke-width="1"/>
-  <text x="822" y="37" text-anchor="middle" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">Default Search vs. codemap</text>
+  <rect x="28" y="22" width="6" height="28" rx="3" fill="url(#vice)"/>
+  <text x="46" y="43" class="h1">MEASURED ACCURACY, CONTEXT &amp; SPEED CHARTS</text>
+  <rect x="748" y="24" width="12" height="12" rx="3" fill="#ff4d8d"/>
+  <text x="768" y="34" class="s">DEFAULT (GLOB/GREP)</text>
+  <rect x="928" y="24" width="12" height="12" rx="3" fill="#00f0ff"/>
+  <text x="948" y="34" class="s" fill="#00f0ff">CODEMAP</text>
 
-  <!-- LEFT CARD: ACCURACY -->
-  <rect x="32" y="64" width="444" height="288" rx="12" fill="#152134" stroke="#263750" stroke-width="1.4"/>
-  <text x="52" y="92" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700" letter-spacing="0.04em">ACCURACY</text>
+  <!-- PANEL 1 (LEFT): Grouped Horizontal Bar Chart - Finding Accuracy -->
+  <rect x="28" y="68" width="546" height="386" rx="14" fill="#0b0f1d" stroke="#00f0ff" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="48" y="98" class="h2">FINDING ACCURACY (F1 / PRECISION %)</text>
+  <text x="554" y="98" text-anchor="end" class="s">FACEBOOK/REACT</text>
 
-  <!-- Minimal Legend -->
-  <rect x="272" y="81" width="10" height="10" rx="2" fill="#F59E0B"/>
-  <text x="288" y="90" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">Default</text>
-  <rect x="358" y="81" width="10" height="10" rx="2" fill="#2DD4BF"/>
-  <text x="374" y="90" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">codemap</text>
+  <!-- Vertical gridlines (x=196..496 => width 300px = 100%) -->
+  <line x1="196" y1="116" x2="196" y2="416" stroke="#334155" stroke-width="1"/>
+  <line x1="271" y1="116" x2="271" y2="416" stroke="#1e293b" stroke-dasharray="3 4"/>
+  <line x1="346" y1="116" x2="346" y2="416" stroke="#1e293b" stroke-dasharray="3 4"/>
+  <line x1="421" y1="116" x2="421" y2="416" stroke="#1e293b" stroke-dasharray="3 4"/>
+  <line x1="496" y1="116" x2="496" y2="416" stroke="#1e293b" stroke-dasharray="3 4"/>
 
-  <!-- Row 1 -->
-  <text x="52" y="128" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Blast Radius</text>
-  <rect x="166" y="114" width="212" height="9" rx="4.5" fill="#0B1220"/>
-  <rect x="166" y="114" width="19" height="9" rx="4.5" fill="#F59E0B" class="grow d1"/>
-  <rect x="166" y="127" width="212" height="9" rx="4.5" fill="#0B1220"/>
-  <rect x="166" y="127" width="212" height="9" rx="4.5" fill="url(#tealBar)" class="grow d1"/>
-  <text x="456" y="122" text-anchor="end" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">9%</text>
-  <text x="456" y="136" text-anchor="end" fill="#5EEAD4" font-family="ui-monospace, monospace" font-size="12" font-weight="800">100%</text>
+  <!-- Row 1: Blast Radius 9% vs 100% -->
+  <text x="48" y="140" class="t">1. Blast Radius</text>
+  <text x="48" y="156" class="s">117 dependents</text>
+  <rect x="196" y="124" width="27" height="13" rx="6" fill="#ff4d8d" class="grow"/>
+  <text x="231" y="135" class="m" fill="#ff8db5">9.0%</text>
+  <rect x="196" y="142" width="300" height="13" rx="6" fill="url(#cyanGold)" class="grow"/>
+  <text x="504" y="153" class="m" fill="#00f0ff">100%</text>
 
-  <!-- Row 2 -->
-  <text x="52" y="176" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Test Suites</text>
-  <rect x="166" y="162" width="212" height="9" rx="4.5" fill="#0B1220"/>
-  <rect x="166" y="162" width="91" height="9" rx="4.5" fill="#F59E0B" class="grow d2"/>
-  <rect x="166" y="175" width="212" height="9" rx="4.5" fill="#0B1220"/>
-  <rect x="166" y="175" width="212" height="9" rx="4.5" fill="url(#tealBar)" class="grow d2"/>
-  <text x="456" y="170" text-anchor="end" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">43%</text>
-  <text x="456" y="184" text-anchor="end" fill="#5EEAD4" font-family="ui-monospace, monospace" font-size="12" font-weight="800">100%</text>
+  <!-- Row 2: Covering Tests 54.5% vs 100% -->
+  <text x="48" y="198" class="t">2. Covering Tests</text>
+  <text x="48" y="214" class="s">7 test suites</text>
+  <rect x="196" y="182" width="164" height="13" rx="6" fill="#ff4d8d" class="grow"/>
+  <text x="368" y="193" class="m" fill="#ff8db5">54.5%</text>
+  <rect x="196" y="200" width="300" height="13" rx="6" fill="url(#cyanGold)" class="grow"/>
+  <text x="504" y="211" class="m" fill="#00f0ff">100%</text>
 
-  <!-- Row 3 -->
-  <text x="52" y="224" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Core Hubs</text>
-  <rect x="166" y="210" width="212" height="9" rx="4.5" fill="#0B1220"/>
-  <rect x="166" y="210" width="42" height="9" rx="4.5" fill="#F59E0B" class="grow d3"/>
-  <rect x="166" y="223" width="212" height="9" rx="4.5" fill="#0B1220"/>
-  <rect x="166" y="223" width="212" height="9" rx="4.5" fill="url(#tealBar)" class="grow d3"/>
-  <text x="456" y="218" text-anchor="end" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">20%</text>
-  <text x="456" y="232" text-anchor="end" fill="#5EEAD4" font-family="ui-monospace, monospace" font-size="12" font-weight="800">100%</text>
+  <!-- Row 3: Core Hubs 14.8% vs 100% -->
+  <text x="48" y="256" class="t">3. Core Hubs</text>
+  <text x="48" y="272" class="s">PageRank top 10</text>
+  <rect x="196" y="240" width="44" height="13" rx="6" fill="#ff4d8d" class="grow"/>
+  <text x="248" y="251" class="m" fill="#ff8db5">14.8%</text>
+  <rect x="196" y="258" width="300" height="13" rx="6" fill="url(#cyanGold)" class="grow"/>
+  <text x="504" y="269" class="m" fill="#00f0ff">100%</text>
 
-  <!-- Row 4 -->
-  <text x="52" y="272" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Symbol Defs</text>
-  <rect x="166" y="258" width="212" height="9" rx="4.5" fill="#0B1220"/>
-  <rect x="166" y="258" width="9" height="9" rx="4.5" fill="#EF4444" class="grow d4"/>
-  <rect x="166" y="271" width="212" height="9" rx="4.5" fill="#0B1220"/>
-  <rect x="166" y="271" width="212" height="9" rx="4.5" fill="url(#tealBar)" class="grow d4"/>
-  <text x="456" y="266" text-anchor="end" fill="#FCA5A5" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">4%</text>
-  <text x="456" y="280" text-anchor="end" fill="#5EEAD4" font-family="ui-monospace, monospace" font-size="12" font-weight="800">100%</text>
+  <!-- Row 4: Symbol Defs 3.5% vs 100% -->
+  <text x="48" y="314" class="t">4. Symbol Defs</text>
+  <text x="48" y="330" class="s">exact AST decls</text>
+  <rect x="196" y="298" width="11" height="13" rx="5" fill="#ff4d8d" class="grow"/>
+  <text x="215" y="309" class="m" fill="#ff8db5">3.5%</text>
+  <rect x="196" y="316" width="300" height="13" rx="6" fill="url(#cyanGold)" class="grow"/>
+  <text x="504" y="327" class="m" fill="#00f0ff">100%</text>
 
-  <!-- Row 5 -->
-  <text x="52" y="320" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">SQL Coupling</text>
-  <rect x="166" y="306" width="212" height="9" rx="4.5" fill="#0B1220"/>
-  <rect x="166" y="306" width="4" height="9" rx="2" fill="#EF4444"/>
-  <rect x="166" y="319" width="212" height="9" rx="4.5" fill="#0B1220"/>
-  <rect x="166" y="319" width="212" height="9" rx="4.5" fill="url(#tealBar)" class="grow d5"/>
-  <text x="456" y="314" text-anchor="end" fill="#FCA5A5" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">0%</text>
-  <text x="456" y="328" text-anchor="end" fill="#5EEAD4" font-family="ui-monospace, monospace" font-size="12" font-weight="800">100%</text>
+  <!-- Row 5: Git Co-Changes 0% vs 100% -->
+  <text x="48" y="372" class="t">5. .sql Co-Changes</text>
+  <text x="48" y="388" class="s">60 commits · gix</text>
+  <rect x="196" y="356" width="5" height="13" rx="2.5" fill="#ff4d8d"/>
+  <text x="209" y="367" class="m" fill="#ff8db5">0.0%</text>
+  <rect x="196" y="374" width="300" height="13" rx="6" fill="url(#cyanGold)" class="grow"/>
+  <text x="504" y="385" class="m" fill="#00f0ff">100%</text>
 
-  <!-- RIGHT CARD: PAYLOAD & SPEED -->
-  <rect x="496" y="64" width="432" height="288" rx="12" fill="#152134" stroke="#263750" stroke-width="1.4"/>
-  <text x="516" y="92" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700" letter-spacing="0.04em">PAYLOAD &amp; LATENCY</text>
+  <!-- X-axis ticks -->
+  <text x="196" y="436" text-anchor="middle" class="s">0%</text>
+  <text x="271" y="436" text-anchor="middle" class="s">25%</text>
+  <text x="346" y="436" text-anchor="middle" class="s">50%</text>
+  <text x="421" y="436" text-anchor="middle" class="s">75%</text>
+  <text x="496" y="436" text-anchor="middle" class="s">100%</text>
 
-  <!-- 3 Clean KPI Tiles -->
-  <rect x="516" y="108" width="122" height="68" rx="9" fill="#0B1220" stroke="#14B8A6" stroke-width="1.2"/>
-  <text x="577" y="140" text-anchor="middle" fill="#2DD4BF" font-family="ui-monospace, monospace" font-size="24" font-weight="800">89x</text>
-  <text x="577" y="162" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">Smaller Hook</text>
+  <!-- PANEL 2 (TOP RIGHT): Context Payload Reduction -->
+  <rect x="594" y="68" width="498" height="176" rx="14" fill="#0b0f1d" stroke="#ffb800" stroke-opacity="0.45" stroke-width="1.5"/>
+  <text x="614" y="96" class="h2">CONTEXT PAYLOAD REDUCTION</text>
+  <text x="1072" y="96" text-anchor="end" class="m" fill="#ffb800">12.7× – 89× SMALLER</text>
 
-  <rect x="651" y="108" width="122" height="68" rx="9" fill="#0B1220" stroke="#38BDF8" stroke-width="1.2"/>
-  <text x="712" y="140" text-anchor="middle" fill="#38BDF8" font-family="ui-monospace, monospace" font-size="24" font-weight="800">38x</text>
-  <text x="712" y="162" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">Smaller Map</text>
+  <text x="614" y="124" class="t">Blast Radius</text>
+  <rect x="738" y="112" width="236" height="10" rx="5" fill="#ff4d8d"/>
+  <text x="984" y="121" class="s">81.6 KB</text>
+  <rect x="738" y="126" width="5" height="10" rx="2.5" fill="#00f0ff"/>
+  <text x="752" y="135" class="m" fill="#00f0ff">915 B (89×)</text>
 
-  <rect x="786" y="108" width="122" height="68" rx="9" fill="#0B1220" stroke="#A78BFA" stroke-width="1.2"/>
-  <text x="847" y="140" text-anchor="middle" fill="#C4B5FD" font-family="ui-monospace, monospace" font-size="24" font-weight="800">13x</text>
-  <text x="847" y="162" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">Less Noise</text>
+  <text x="614" y="168" class="t">Package Map</text>
+  <rect x="738" y="156" width="236" height="10" rx="5" fill="#ff4d8d"/>
+  <text x="984" y="165" class="s">1.68 MB</text>
+  <rect x="738" y="170" width="8" height="10" rx="4" fill="#00f0ff"/>
+  <text x="754" y="179" class="m" fill="#00f0ff">44.3 KB (38×)</text>
 
-  <!-- 4 Clean Speed Bars -->
-  <text x="516" y="212" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Symbol Search</text>
-  <rect x="646" y="201" width="18" height="12" rx="4" fill="#38BDF8" class="grow d1"/>
-  <text x="908" y="212" text-anchor="end" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">1.1 ms</text>
+  <text x="614" y="212" class="t">Symbol Lookup</text>
+  <rect x="738" y="200" width="236" height="10" rx="5" fill="#ff4d8d"/>
+  <text x="984" y="209" class="s">140.4 KB</text>
+  <rect x="738" y="214" width="20" height="10" rx="5" fill="#00f0ff"/>
+  <text x="766" y="223" class="m" fill="#00f0ff">11.1 KB (12.7×)</text>
 
-  <text x="516" y="248" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Pre-Edit Hook</text>
-  <rect x="646" y="237" width="38" height="12" rx="4" fill="#2DD4BF" class="grow d2"/>
-  <text x="908" y="248" text-anchor="end" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">4.1 ms</text>
+  <!-- PANEL 3 (BOTTOM RIGHT): Latency Bar Chart -->
+  <rect x="594" y="262" width="498" height="192" rx="14" fill="#0b0f1d" stroke="#a855f7" stroke-opacity="0.45" stroke-width="1.5"/>
+  <text x="614" y="290" class="h2">CRITERION LATENCIES</text>
+  <text x="1072" y="290" text-anchor="end" class="s">REACT 4,584 FILES · M4 MAX</text>
 
-  <text x="516" y="284" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">Post-Edit Check</text>
-  <rect x="646" y="273" width="76" height="12" rx="4" fill="#2DD4BF" class="grow d3"/>
-  <text x="908" y="284" text-anchor="end" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">9.9 ms</text>
+  <text x="614" y="318" class="s">Git Co-Changes</text>
+  <rect x="782" y="308" width="12" height="12" rx="6" fill="#ff4d8d" class="grow"/>
+  <text x="1072" y="318" text-anchor="end" class="m" fill="#ff8db5">0.6 ms</text>
 
-  <text x="516" y="320" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="600">4,584-File Sync</text>
-  <rect x="646" y="309" width="174" height="12" rx="4" fill="#A78BFA" class="grow d4"/>
-  <text x="908" y="320" text-anchor="end" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">36 ms</text>
+  <text x="614" y="344" class="s">CODEOWNERS (7,280)</text>
+  <rect x="782" y="334" width="32" height="12" rx="6" fill="#ff4d8d" class="grow"/>
+  <text x="1072" y="344" text-anchor="end" class="m" fill="#ff8db5">3.0 ms</text>
+
+  <text x="614" y="370" class="s">PreToolUse Hook</text>
+  <rect x="782" y="360" width="44" height="12" rx="6" fill="#00f0ff" class="grow"/>
+  <text x="1072" y="370" text-anchor="end" class="m" fill="#00f0ff">4.1 ms</text>
+
+  <text x="614" y="396" class="s">PageRank (6,238)</text>
+  <rect x="782" y="386" width="72" height="12" rx="6" fill="#00f0ff" class="grow"/>
+  <text x="1072" y="396" text-anchor="end" class="m" fill="#00f0ff">7.6 ms</text>
+
+  <text x="614" y="422" class="s">PostToolUse Guard</text>
+  <rect x="782" y="412" width="92" height="12" rx="6" fill="#a855f7" class="grow"/>
+  <text x="1072" y="422" text-anchor="end" class="m" fill="#c084fc">9.9 ms</text>
+
+  <text x="614" y="446" class="s">Stat Sync (4,584)</text>
+  <rect x="782" y="436" width="212" height="12" rx="6" fill="#ffb800" class="grow"/>
+  <text x="1072" y="446" text-anchor="end" class="m" fill="#ffb800">36.4 ms</text>
 </svg>

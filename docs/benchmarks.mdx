@@ -1,6 +1,7 @@
 ---
 title: Benchmarks and performance results
 description: Measured accuracy (Precision, Recall, F1), context savings, and latencies comparing default AI agent search vs. codemap on facebook/react.
+mode: wide
 sidebar:
   label: Benchmarks
   order: 10
@@ -11,6 +12,8 @@ related:
 ---
 
 Every accuracy, token-efficiency, index-size, and latency metric on this page is measured directly from codemap {{version}} using reproducible benchmarks in this repository (`examples/agent_vs_codemap.rs` and `benches/codemap.rs`) — never estimated.
+
+<LeonidaBenchmarkDeck />
 
 <Frame caption="How a default AI agent's Glob/Grep/Read loop compares against codemap when researching a real change in facebook/react (4,584 source files).">
   ![Animated comparison: Default AI Agent Search vs. codemap](./images/agent-vs-codemap-race.svg)

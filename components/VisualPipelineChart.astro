@@ -1,0 +1,331 @@
+---
+---
+
+<div class="cm-vp not-prose" id="cm-vp-root">
+  <!-- Visual 1: Incremental Sync & 38x Skeleton Compression Chart -->
+  <section class="cm-vp-card lm-glass" aria-label="Interactive sync and compression chart">
+    <div class="cm-vp-head">
+      <div>
+        <span class="cm-vp-kicker">INCREMENTAL SYNC &amp; BODY STRIPPING · FACEBOOK/REACT (4,584 FILES)</span>
+        <h2>Why Every Turn Finishes in Milliseconds</h2>
+      </div>
+      <div class="cm-vp-tabs" id="cm-vp-sync-tabs" role="tablist" aria-label="Sync modes">
+        <span class="lm-zone-refi"><button class="lm-btn lm-btn-hud" type="button" role="tab" data-vp-sync="cold" aria-pressed="false">Cold Sync · 868 ms</button></span>
+        <span class="lm-zone-buy"><button class="lm-btn lm-btn-hud" type="button" role="tab" data-vp-sync="warm" aria-pressed="true">Unchanged Turn · 36.4 ms</button></span>
+        <span class="lm-zone-invest"><button class="lm-btn lm-btn-hud" type="button" role="tab" data-vp-sync="edit" aria-pressed="false">1-File Edit · 9.9 ms</button></span>
+      </div>
+    </div>
+
+    <div class="cm-vp-sync-grid">
+      <!-- Visual 6-stage Pipeline SVG -->
+      <div class="cm-vp-svg-box lm-grid">
+        <svg viewBox="0 0 640 220" class="cm-vp-svg" role="img" aria-label="Incremental sync stages showing which stages run or short-circuit">
+          <g id="cm-vp-s1" class="cm-vp-stage">
+            <rect x="16" y="24" width="132" height="72" rx="10" />
+            <text x="82" y="54" text-anchor="middle" class="t">1. Walk Tree</text>
+            <text x="82" y="74" text-anchor="middle" class="s">mtime + size</text>
+          </g>
+          <path d="M148 60 H188" class="cm-vp-conn" id="cm-vp-c1" />
+
+          <g id="cm-vp-s2" class="cm-vp-stage">
+            <rect x="188" y="24" width="132" height="72" rx="10" />
+            <text x="254" y="54" text-anchor="middle" class="t">2. Stat Skip</text>
+            <text x="254" y="74" text-anchor="middle" class="s" id="cm-vp-s2-sub">4,584 skipped</text>
+          </g>
+          <path d="M320 60 H360" class="cm-vp-conn" id="cm-vp-c2" />
+
+          <g id="cm-vp-s3" class="cm-vp-stage">
+            <rect x="360" y="24" width="124" height="72" rx="10" />
+            <text x="422" y="54" text-anchor="middle" class="t">3. blake3</text>
+            <text x="422" y="74" text-anchor="middle" class="s">hash changed</text>
+          </g>
+          <path d="M484 60 H512" class="cm-vp-conn" id="cm-vp-c3" />
+
+          <g id="cm-vp-s4" class="cm-vp-stage">
+            <rect x="512" y="24" width="112" height="72" rx="10" />
+            <text x="568" y="54" text-anchor="middle" class="t">4. Rayon AST</text>
+            <text x="568" y="74" text-anchor="middle" class="s">parse delta</text>
+          </g>
+
+          <path d="M568 96 V126 H422 V134" class="cm-vp-conn" id="cm-vp-c4" />
+
+          <g id="cm-vp-s5" class="cm-vp-stage">
+            <rect x="276" y="134" width="170" height="66" rx="10" />
+            <text x="361" y="162" text-anchor="middle" class="t">5. Resolve Edges</text>
+            <text x="361" y="182" text-anchor="middle" class="s">oxc · cargo · py · go</text>
+          </g>
+          <path d="M276 167 H210" class="cm-vp-conn" id="cm-vp-c5" />
+
+          <g id="cm-vp-s6" class="cm-vp-stage">
+            <rect x="16" y="134" width="194" height="66" rx="10" />
+            <text x="113" y="162" text-anchor="middle" class="t">6. SQLite WAL Query</text>
+            <text x="113" y="182" text-anchor="middle" class="s" id="cm-vp-s6-sub">Ready in 36.4 ms</text>
+          </g>
+        </svg>
+      </div>
+
+      <!-- Compression & Timing Visual Bars -->
+      <div class="cm-vp-stats">
+        <div class="lm-card cm-vp-stat lm-zone-buy">
+          <div class="cm-vp-stat-top">
+            <span>Turn Latency</span>
+            <strong class="lm-odo" id="cm-vp-lat-odo">36.4 ms</strong>
+          </div>
+          <div class="lm-progress"><span id="cm-vp-lat-bar" style="--lm-value:12%"></span></div>
+          <small id="cm-vp-lat-desc">4,584 unchanged files short-circuit at Stage 2 (~126,000 files/sec).</small>
+        </div>
+
+        <div class="lm-card cm-vp-stat lm-zone-refi">
+          <div class="cm-vp-stat-top">
+            <span>AST Skeleton Compression</span>
+            <strong>38.0x Smaller</strong>
+          </div>
+          <div class="cm-vp-comp">
+            <div class="cm-vp-comp-row">
+              <span>Raw Package (131 files)</span>
+              <div class="cm-vp-bar"><i style="width:100%;background:var(--chart-3)"></i></div>
+              <output>1.68 MB</output>
+            </div>
+            <div class="cm-vp-comp-row">
+              <span>Declaration Outlines</span>
+              <div class="cm-vp-bar"><i style="width:3%;background:var(--chart-1)"></i></div>
+              <output>44.3 KB</output>
+            </div>
+            <div class="cm-vp-comp-row">
+              <span>PreToolUse Hook Note</span>
+              <div class="cm-vp-bar"><i style="width:1%;background:var(--chart-2)"></i></div>
+              <output>915 B</output>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Visual 2: Interactive Barrel Re-Export & Type-Only Edge Pruning Graph -->
+  <section class="cm-vp-card lm-glass" aria-label="Interactive barrel re-export and type-only cycle filter diagram">
+    <div class="cm-vp-head">
+      <div>
+        <span class="cm-vp-kicker">WHY PRECISION STAYS 100% ON MONOREPOS</span>
+        <h2>Barrel Pruning &amp; Load-Time Cycle Filtering</h2>
+      </div>
+      <div class="cm-vp-tabs" id="cm-vp-graph-tabs">
+        <span class="lm-zone-sell"><button class="lm-btn lm-btn-hud" type="button" data-vp-graph="naive" aria-pressed="false">Naive Import Walk</button></span>
+        <span class="lm-zone-buy"><button class="lm-btn lm-btn-hud" type="button" data-vp-graph="codemap" aria-pressed="true">codemap Symbol Filter</button></span>
+      </div>
+    </div>
+
+    <div class="cm-vp-svg-box lm-grid">
+      <svg viewBox="0 0 920 230" class="cm-vp-svg" role="img" aria-label="Graph comparing naive import traversal against codemap symbol-filtered barrel pruning and type-only edge exclusion">
+        <!-- Edited file -->
+        <rect x="20" y="76" width="154" height="76" rx="12" class="cm-vp-gnode is-edit" />
+        <text x="97" y="108" text-anchor="middle" class="gt">Edited: auth.ts</text>
+        <text x="97" y="128" text-anchor="middle" class="gs">export AuthBadge</text>
+
+        <!-- Edge to barrel -->
+        <path d="M174 114 H268" class="cm-vp-gedge is-hit" />
+        <path d="M174 114 H268" class="lm-traffic" stroke="var(--chart-1)" />
+        <text x="221" y="102" text-anchor="middle" class="gl">re-export</text>
+
+        <!-- Barrel -->
+        <rect x="268" y="76" width="166" height="76" rx="12" class="cm-vp-gnode is-barrel" />
+        <text x="351" y="108" text-anchor="middle" class="gt">Barrel: index.ts</text>
+        <text x="351" y="128" text-anchor="middle" class="gs">AuthBadge · CalcBtn</text>
+
+        <!-- Branch 1: True consumer -->
+        <path d="M434 98 C495 98 505 42 568 42" class="cm-vp-gedge is-hit" />
+        <text x="498" y="54" text-anchor="middle" class="gl gl-hit">{"{ AuthBadge }"}</text>
+        <rect x="568" y="14" width="330" height="54" rx="10" class="cm-vp-gnode is-hit" />
+        <text x="586" y="38" class="gt">app.tsx + auth.spec.ts</text>
+        <text x="882" y="45" text-anchor="end" class="gbadge gbadge-hit">IMPACTED · TRUE</text>
+        <text x="586" y="56" class="gs">Imports matching symbol AuthBadge</text>
+
+        <!-- Branch 2: Disjoint consumer -->
+        <path d="M434 114 H568" class="cm-vp-gedge" id="cm-vp-e-disjoint" />
+        <text x="501" y="106" text-anchor="middle" class="gl" id="cm-vp-l-disjoint">{"{ CalcBtn }"}</text>
+        <rect x="568" y="88" width="330" height="54" rx="10" class="cm-vp-gnode" id="cm-vp-n-disjoint" />
+        <text x="586" y="112" class="gt">calc_view.ts</text>
+        <text x="882" y="119" text-anchor="end" class="gbadge" id="cm-vp-b-disjoint">PRUNED · 0 FP</text>
+        <text x="586" y="130" class="gs">Imports disjoint symbol CalcBtn</text>
+
+        <!-- Branch 3: Type-only import -->
+        <path d="M434 130 C495 130 505 188 568 188" class="cm-vp-gedge" id="cm-vp-e-type" />
+        <text x="498" y="180" text-anchor="middle" class="gl" id="cm-vp-l-type">import type</text>
+        <rect x="568" y="162" width="330" height="54" rx="10" class="cm-vp-gnode" id="cm-vp-n-type" />
+        <text x="586" y="186" class="gt">types.ts (1,321 in React)</text>
+        <text x="882" y="193" text-anchor="end" class="gbadge" id="cm-vp-b-type">NO CYCLE · SAFE</text>
+        <text x="586" y="204" class="gs">Compile-time edge excluded from SCC</text>
+      </svg>
+    </div>
+    <p class="cm-vp-caption" id="cm-vp-graph-note">
+      Symbol-aware barrel filtering intersects downstream imported symbols against the changed target — pruning unrelated consumers and ignoring type-only edges.
+    </p>
+  </section>
+</div>
+
+<style is:global>
+  .cm-vp {
+    margin: 1.5rem 0 2.25rem;
+    display: grid;
+    gap: 18px;
+    color: var(--foreground);
+    font-family: var(--font-sans);
+  }
+  .cm-vp * { box-sizing: border-box; }
+  .cm-vp-card { padding: 20px 22px; display: grid; gap: 16px; }
+  .cm-vp-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; }
+  .cm-vp-kicker { display: block; font: 700 11px/1.2 var(--font-mono); letter-spacing: 0.1em; color: var(--muted-foreground); }
+  .cm-vp-head h2 { margin: 4px 0 0 !important; font: italic 900 clamp(1.5rem, 2.6vw, 2.1rem)/0.95 var(--font-heading) !important; text-transform: uppercase; }
+  .cm-vp-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .cm-vp-tabs .lm-btn { min-height: 36px; padding: 0 0.9em; font-size: 0.84rem; }
+
+  .cm-vp-sync-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr);
+    gap: 16px;
+    align-items: stretch;
+  }
+  .cm-vp-svg-box {
+    border-radius: calc(var(--radius) * 1.2);
+    border: 1px solid var(--border);
+    background-color: color-mix(in oklch, var(--background) 88%, transparent);
+    padding: 8px;
+    overflow-x: auto;
+  }
+  .cm-vp-svg { width: 100%; height: auto; display: block; min-width: 520px; }
+
+  .cm-vp-stage rect {
+    fill: var(--card);
+    stroke: var(--border);
+    stroke-width: 1.6;
+    transition: stroke 0.3s, opacity 0.3s;
+  }
+  .cm-vp-stage .t { font: 700 12.5px/1 var(--font-sans); fill: var(--foreground); }
+  .cm-vp-stage .s { font: 600 11px/1 var(--font-mono); fill: var(--muted-foreground); }
+  .cm-vp-stage.is-on rect { stroke: var(--chart-1); stroke-width: 2.4; }
+  .cm-vp-stage.is-skip { opacity: 0.35; }
+  .cm-vp-conn { fill: none; stroke: var(--border); stroke-width: 2.5; transition: stroke 0.3s, opacity 0.3s; }
+  .cm-vp-conn.is-on { stroke: var(--chart-1); }
+  .cm-vp-conn.is-skip { opacity: 0.25; stroke-dasharray: 4 4; }
+
+  .cm-vp-stats { display: grid; gap: 12px; align-content: space-between; }
+  .cm-vp-stat { padding: 14px 16px; display: grid; gap: 8px; }
+  .cm-vp-stat-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .cm-vp-stat-top span { font: italic 800 0.88rem/1 var(--font-heading); text-transform: uppercase; color: var(--muted-foreground); }
+  .cm-vp-stat-top strong { font: 700 1.25rem/1 var(--font-mono); color: color-mix(in srgb, var(--zone) var(--lm-text-mix), #000); }
+  .cm-vp-stat small { font-size: 12.5px; color: var(--muted-foreground); line-height: 1.4; }
+
+  .cm-vp-comp { display: grid; gap: 8px; margin-top: 2px; }
+  .cm-vp-comp-row { display: grid; grid-template-columns: 126px minmax(0, 1fr) 54px; gap: 8px; align-items: center; }
+  .cm-vp-comp-row span { font-size: 11.5px; color: var(--muted-foreground); white-space: nowrap; }
+  .cm-vp-bar { height: 10px; border-radius: 999px; background: color-mix(in oklch, var(--foreground) 10%, transparent); overflow: hidden; }
+  .cm-vp-bar i { display: block; height: 100%; border-radius: 999px; min-width: 4px; }
+  .cm-vp-comp-row output { font: 700 11.5px/1 var(--font-mono); text-align: right; color: var(--foreground); }
+
+  /* Graph 2 styles */
+  .cm-vp-gnode { fill: var(--card); stroke: var(--border); stroke-width: 1.8; transition: stroke 0.3s, opacity 0.3s; }
+  .cm-vp-gnode.is-edit { stroke: var(--chart-2); stroke-width: 2.4; }
+  .cm-vp-gnode.is-barrel { stroke: var(--chart-4); stroke-width: 2.2; }
+  .cm-vp-gnode.is-hit { stroke: var(--chart-1); stroke-width: 2.2; }
+  .cm-vp-gnode.is-fp { stroke: var(--chart-3); stroke-width: 2.2; }
+  .cm-vp-gnode.is-pruned { opacity: 0.45; stroke-dasharray: 5 4; }
+  .cm-vp-gedge { fill: none; stroke: var(--border); stroke-width: 2.4; transition: stroke 0.3s, opacity 0.3s; }
+  .cm-vp-gedge.is-hit { stroke: var(--chart-1); }
+  .cm-vp-gedge.is-fp { stroke: var(--chart-3); }
+  .cm-vp-gedge.is-pruned { stroke: var(--muted-foreground); stroke-dasharray: 5 5; opacity: 0.45; }
+  .cm-vp-svg .gt { font: 700 13.5px/1 var(--font-sans); fill: var(--foreground); }
+  .cm-vp-svg .gs { font: 500 11.5px/1 var(--font-sans); fill: var(--muted-foreground); }
+  .cm-vp-svg .gl { font: 700 11px/1 var(--font-mono); fill: var(--muted-foreground); }
+  .cm-vp-svg .gl-hit { fill: color-mix(in srgb, var(--chart-1) var(--lm-text-mix), #000); }
+  .cm-vp-svg .gbadge { font: 700 11px/1 var(--font-mono); fill: var(--muted-foreground); }
+  .cm-vp-svg .gbadge-hit { fill: color-mix(in srgb, var(--chart-1) var(--lm-text-mix), #000); }
+  .cm-vp-svg .gbadge-fp { fill: color-mix(in srgb, var(--chart-3) var(--lm-text-mix), #000); }
+  .cm-vp-caption { margin: 0; font-size: 13px; color: var(--muted-foreground); line-height: 1.45; }
+
+  @media (max-width: 900px) {
+    .cm-vp-sync-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+
+<script is:inline>
+(() => {
+  function initVisualPipeline() {
+    const root = document.getElementById("cm-vp-root");
+    if (!root || root.dataset.ready === "1") return;
+    root.dataset.ready = "1";
+
+    const $ = (id) => document.getElementById(id);
+    const MODES = {
+      cold: {
+        on: [1, 2, 3, 4, 5, 6], s2: "0 skipped", s6: "Ready in 868 ms",
+        lat: "868.3 ms", pct: 100, desc: "Cold full index of 4,584 files (~5,280 files/sec) into 11.99 MiB SQLite WAL.",
+      },
+      warm: {
+        on: [1, 2, 6], s2: "4,584 skipped", s6: "Ready in 36.4 ms",
+        lat: "36.4 ms", pct: 14, desc: "4,584 unchanged files short-circuit at Stage 2 (~126,000 files/sec) — zero parsing.",
+      },
+      edit: {
+        on: [1, 2, 3, 4, 5, 6], s2: "4,583 skipped", s6: "1 file updated · 9.9 ms",
+        lat: "9.9 ms", pct: 6, desc: "Only the 1 modified file hashes, parses, re-links edges, and commits atomically.",
+      },
+    };
+
+    function setSyncMode(key) {
+      const m = MODES[key] || MODES.warm;
+      root.querySelectorAll("[data-vp-sync]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.vpSync === key)));
+      for (let i = 1; i <= 6; i++) {
+        const el = $("cm-vp-s" + i);
+        const on = m.on.includes(i);
+        el?.classList.toggle("is-on", on);
+        el?.classList.toggle("is-skip", !on);
+      }
+      for (let i = 1; i <= 5; i++) {
+        const c = $("cm-vp-c" + i);
+        const on = key !== "warm" || i === 1;
+        c?.classList.toggle("is-on", on);
+        c?.classList.toggle("is-skip", !on);
+      }
+      $("cm-vp-s2-sub").textContent = m.s2;
+      $("cm-vp-s6-sub").textContent = m.s6;
+      $("cm-vp-lat-odo").textContent = m.lat;
+      $("cm-vp-lat-bar").style.setProperty("--lm-value", m.pct + "%");
+      $("cm-vp-lat-desc").textContent = m.desc;
+    }
+
+    function setGraphMode(mode) {
+      const naive = mode === "naive";
+      root.querySelectorAll("[data-vp-graph]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.vpGraph === mode)));
+      $("cm-vp-n-disjoint").setAttribute("class", "cm-vp-gnode " + (naive ? "is-fp" : "is-pruned"));
+      $("cm-vp-e-disjoint").setAttribute("class", "cm-vp-gedge " + (naive ? "is-fp" : "is-pruned"));
+      $("cm-vp-b-disjoint").setAttribute("class", "gbadge " + (naive ? "gbadge-fp" : ""));
+      $("cm-vp-b-disjoint").textContent = naive ? "FALSE ALARM" : "PRUNED · 0 FP";
+
+      $("cm-vp-n-type").setAttribute("class", "cm-vp-gnode " + (naive ? "is-fp" : "is-pruned"));
+      $("cm-vp-e-type").setAttribute("class", "cm-vp-gedge " + (naive ? "is-fp" : "is-pruned"));
+      $("cm-vp-b-type").setAttribute("class", "gbadge " + (naive ? "gbadge-fp" : ""));
+      $("cm-vp-b-type").textContent = naive ? "FALSE CYCLE" : "NO CYCLE · SAFE";
+
+      $("cm-vp-graph-note").textContent = naive
+        ? "Without symbol-level barrel filtering and type-only edge separation, editing auth.ts falsely flags unrelated consumers (calc_view.ts) and triggers false cycle warnings on import type."
+        : "codemap intersects downstream imported symbols against auth.ts through pure re-export barrels — flagging only app.tsx + auth.spec.ts while pruning calc_view.ts and excluding compile-time import type edges.";
+    }
+
+    root.addEventListener("click", (e) => {
+      const sBtn = e.target.closest("[data-vp-sync]");
+      if (sBtn) setSyncMode(sBtn.dataset.vpSync);
+      const gBtn = e.target.closest("[data-vp-graph]");
+      if (gBtn) setGraphMode(gBtn.dataset.vpGraph);
+    });
+
+    setSyncMode("warm");
+    setGraphMode("codemap");
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initVisualPipeline, { once: true });
+  } else {
+    initVisualPipeline();
+  }
+  document.addEventListener("astro:page-load", initVisualPipeline);
+})();
+</script>
