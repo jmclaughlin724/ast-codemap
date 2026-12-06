@@ -1,19 +1,20 @@
-//! Commit history with gix, measured the way code-maat measures it:
+//! Commit history with gix, measured the way code-maat measures it, enhanced with rename tracking,
+//! shallow-clone detection, and configurable `max_commits` bounds:
 //!
-//! * input matches `git log --numstat --no-renames`: non-merge commits on HEAD's history, rename
-//!   tracking off, authors through `.mailmap` (`%aN`);
-//! * revisions per file (code-maat `revisions`), main developer by revisions (`main-dev-by-revs`);
-//! * logical coupling (code-maat `coupling`): over commits with at most `max_changeset_size`
-//!   files, degree = shared revisions / average revisions of the pair × 100, filtered by
-//!   `min_revs` (on the average), `min_shared_revs`, `min_coupling`, and `max_coupling`.
-//!
-//! Counts are sums over commits, so after the first walk only commits new since the last
-//! processed HEAD are walked; a rewritten history (HEAD no longer descends from it) is rebuilt.
+//! * non-merge commits on HEAD's history, authors resolved through `.mailmap` (`%aN`);
+//! * pure `git mv` renames migrate `file_revs`, `author_revs`, and `pair_revs` to the new path
+//!   without crediting the mover as an author unless the file contents also changed;
+//! * revisions per file (`revisions`), main developer by revisions (`main-dev-by-revs`);
+//! * logical coupling (`coupling`): over commits with at most `max_changeset_size` files,
+//!   degree = shared revisions / average revisions of the pair × 100, filtered by `[coupling]`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::Path,
+};
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 
 use crate::{
@@ -30,24 +31,36 @@ pub struct HistoryReport {
 }
 
 /// Commits touching a file: all of them, and those within `max_changeset_size`.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct FileRevs {
     revs: i64,
     small_revs: i64,
 }
 
 /// A file and an author who changed it.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(PartialEq, Eq, Hash, Clone)]
 struct Authorship {
     path: String,
     author: String,
 }
 
 /// Two files (in sorted order) changed in the same commit.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(PartialEq, Eq, Hash, Clone)]
 struct Pair {
     a: String,
     b: String,
+}
+
+impl Pair {
+    fn ordered(x: String, y: String) -> Option<Pair> {
+        if x == y {
+            None
+        } else if x < y {
+            Some(Pair { a: x, b: y })
+        } else {
+            Some(Pair { a: y, b: x })
+        }
+    }
 }
 
 #[derive(Default)]
@@ -57,18 +70,116 @@ struct Counts {
     pairs: HashMap<Pair, i64>,
 }
 
+impl Counts {
+    fn apply_rename(&mut self, old: &str, new: &str) {
+        if old == new {
+            return;
+        }
+        if let Some(old_r) = self.revs.remove(old) {
+            let dst = self.revs.entry(new.to_string()).or_default();
+            dst.revs += old_r.revs;
+            dst.small_revs += old_r.small_revs;
+        }
+        let author_moves: Vec<(Authorship, i64)> = self
+            .authors
+            .iter()
+            .filter(|(k, _)| k.path == old)
+            .map(|(k, &v)| (k.clone(), v))
+            .collect();
+        for (k, v) in author_moves {
+            self.authors.remove(&k);
+            *self
+                .authors
+                .entry(Authorship {
+                    path: new.to_string(),
+                    author: k.author,
+                })
+                .or_default() += v;
+        }
+        let pair_moves: Vec<(Pair, i64)> = self
+            .pairs
+            .iter()
+            .filter(|(p, _)| p.a == old || p.b == old)
+            .map(|(p, &v)| (p.clone(), v))
+            .collect();
+        for (p, v) in pair_moves {
+            self.pairs.remove(&p);
+            let other = if p.a == old { p.b } else { p.a };
+            if let Some(np) = Pair::ordered(new.to_string(), other) {
+                *self.pairs.entry(np).or_default() += v;
+            }
+        }
+    }
+}
+
+fn migrate_sqlite_rename(tx: &Transaction<'_>, old: &str, new: &str) -> Result<()> {
+    if old == new {
+        return Ok(());
+    }
+    if let Some((revs, small_revs)) = tx
+        .query_row(
+            "SELECT revs, small_revs FROM file_revs WHERE path = ?1",
+            [old],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .optional()?
+    {
+        tx.execute("DELETE FROM file_revs WHERE path = ?1", [old])?;
+        tx.execute(
+            "INSERT INTO file_revs(path, revs, small_revs) VALUES (?1, ?2, ?3)
+             ON CONFLICT(path) DO UPDATE SET revs = revs + excluded.revs, small_revs = small_revs + excluded.small_revs",
+            params![new, revs, small_revs],
+        )?;
+    }
+    let author_rows: Vec<(String, i64)> = {
+        let mut stmt = tx.prepare("SELECT author, revs FROM author_revs WHERE path = ?1")?;
+        stmt.query_map([old], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    if !author_rows.is_empty() {
+        tx.execute("DELETE FROM author_revs WHERE path = ?1", [old])?;
+        let mut ins = tx.prepare_cached(
+            "INSERT INTO author_revs(path, author, revs) VALUES (?1, ?2, ?3)
+             ON CONFLICT(path, author) DO UPDATE SET revs = revs + excluded.revs",
+        )?;
+        for (author, revs) in author_rows {
+            ins.execute(params![new, author, revs])?;
+        }
+    }
+    let pair_rows: Vec<(String, String, i64)> = {
+        let mut stmt = tx.prepare("SELECT a, b, shared FROM pair_revs WHERE a = ?1 OR b = ?1")?;
+        stmt.query_map([old], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    if !pair_rows.is_empty() {
+        tx.execute("DELETE FROM pair_revs WHERE a = ?1 OR b = ?1", [old])?;
+        let mut ins = tx.prepare_cached(
+            "INSERT INTO pair_revs(a, b, shared) VALUES (?1, ?2, ?3)
+             ON CONFLICT(a, b) DO UPDATE SET shared = shared + excluded.shared",
+        )?;
+        for (a, b, shared) in pair_rows {
+            let other = if a == old { b } else { a };
+            if let Some(p) = Pair::ordered(new.to_string(), other) {
+                ins.execute(params![p.a, p.b, shared])?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Add commits reachable from HEAD that are not yet counted.
 pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
     let mut git = repo.open_git()?;
     let head = match git.head_id() {
         Ok(id) => id.detach(),
-        // Unborn HEAD: no commits yet.
         Err(_) if git.head()?.is_unborn() => return Ok(HistoryReport::default()),
         Err(e) => return Err(e).context("reading HEAD"),
     };
     let params_key = format!(
-        "{}|{:?}",
-        repo.config.coupling.max_changeset_size, repo.config.history.exclude_authors
+        "{}|{:?}|{}",
+        repo.config.coupling.max_changeset_size,
+        repo.config.history.exclude_authors,
+        repo.config.history.max_commits
     );
     let last: Option<gix::ObjectId> = store
         .meta("history_head")?
@@ -86,26 +197,50 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
         _ => false,
     };
 
+    let shallow = git.is_shallow().unwrap_or(false);
     let index = git.index_or_empty()?;
     let cache = git.compute_object_cache_size_for_tree_diffs(&index);
     git.object_cache_size_if_unset(cache);
     let mailmap = git.open_mailmap();
-    let max = usize::try_from(repo.config.coupling.max_changeset_size)?;
+    let max_files = usize::try_from(repo.config.coupling.max_changeset_size)?;
+    let max_commits = repo.config.history.max_commits;
 
     let mut walk = git.rev_walk([head]);
     if incremental && let Some(old) = last {
         walk = walk.with_hidden([old]);
     }
-    let mut counts = Counts::default();
-    let mut commits = 0;
-    let empty = git.empty_tree();
+
+    // Collect non-merge commit IDs + parents, bounding initial walk by `max_commits`, then process
+    // oldest-first so rename migrations flow forward chronologically.
+    let mut commit_list: Vec<(gix::ObjectId, Option<gix::ObjectId>)> = Vec::new();
+    let mut capped = false;
     for info in walk.all()? {
         let info = info?;
         let parents: Vec<gix::ObjectId> = info.parent_ids().map(gix::Id::detach).collect();
         if parents.len() > 1 {
             continue;
         }
-        let commit = info.object()?;
+        if !incremental && max_commits > 0 && commit_list.len() >= max_commits {
+            capped = true;
+            break;
+        }
+        commit_list.push((info.id, parents.first().copied()));
+    }
+    commit_list.reverse();
+
+    let mut counts = Counts::default();
+    let mut sqlite_renames: Vec<(String, String)> = Vec::new();
+    let mut commits = 0;
+    let empty = git.empty_tree();
+    let rewrites = gix::diff::Rewrites {
+        copies: None,
+        percentage: Some(0.5),
+        limit: 1000,
+        ..Default::default()
+    };
+
+    for (cid, parent_id) in commit_list {
+        let commit = git.find_commit(cid)?;
         let author = commit.author()?;
         let resolved = mailmap.resolve(author);
         let identity = format!("{} <{}>", resolved.name, resolved.email);
@@ -114,27 +249,59 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
         }
         let name = resolved.name.to_string();
         let tree = commit.tree()?;
-        let parent_tree = match parents.first() {
-            Some(p) => git.find_commit(*p)?.tree()?,
+        let parent_tree = match parent_id {
+            Some(p) => git.find_commit(p)?.tree()?,
             None => empty.clone(),
         };
         let mut files: BTreeSet<String> = BTreeSet::new();
+        let mut commit_renames: Vec<(String, String)> = Vec::new();
         parent_tree
             .changes()?
             .options(|o| {
-                o.track_path().track_rewrites(None);
+                o.track_path().track_rewrites(Some(rewrites));
             })
             .for_each_to_obtain_tree(&tree, |change| {
-                if !change.entry_mode().is_tree() {
-                    files.insert(change.location().to_string());
+                use gix::object::tree::diff::Change;
+                match change {
+                    Change::Rewrite {
+                        source_location,
+                        source_id,
+                        location,
+                        id,
+                        entry_mode,
+                        copy: false,
+                        ..
+                    } => {
+                        if !entry_mode.is_tree() {
+                            let old = source_location.to_string();
+                            let new = location.to_string();
+                            commit_renames.push((old, new.clone()));
+                            // Pure identical `git mv` migrates history without inflating authorship.
+                            if source_id != id {
+                                files.insert(new);
+                            }
+                        }
+                    }
+                    other => {
+                        if !other.entry_mode().is_tree() {
+                            files.insert(other.location().to_string());
+                        }
+                    }
                 }
                 Ok(std::ops::ControlFlow::Continue(()))
             })?;
+
+        for (old, new) in commit_renames {
+            counts.apply_rename(&old, &new);
+            if incremental {
+                sqlite_renames.push((old, new));
+            }
+        }
         if files.is_empty() {
             continue;
         }
         commits += 1;
-        let small = files.len() <= max;
+        let small = files.len() <= max_files;
         for f in &files {
             let e = counts.revs.entry(f.clone()).or_default();
             e.revs += 1;
@@ -153,21 +320,36 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
             let v: Vec<&String> = files.iter().collect();
             for (i, a) in v.iter().enumerate() {
                 for b in &v[i + 1..] {
-                    *counts
-                        .pairs
-                        .entry(Pair {
-                            a: (*a).clone(),
-                            b: (*b).clone(),
-                        })
-                        .or_default() += 1;
+                    if let Some(pair) = Pair::ordered((*a).clone(), (*b).clone()) {
+                        *counts.pairs.entry(pair).or_default() += 1;
+                    }
                 }
             }
         }
     }
 
+    let mut note_parts = Vec::new();
+    if shallow {
+        note_parts.push(
+            "git history is shallow; commit counts and logical coupling are partial".to_string(),
+        );
+    }
+    if capped {
+        note_parts.push(format!(
+            "history walk capped at {max_commits} commits (`[history].max_commits`)"
+        ));
+    }
+    let history_note = (!note_parts.is_empty()).then(|| note_parts.join("; "));
+
     store.write(|tx| {
         if !incremental {
-            tx.execute_batch("DELETE FROM file_revs; DELETE FROM author_revs; DELETE FROM pair_revs;")?;
+            tx.execute_batch(
+                "DELETE FROM file_revs; DELETE FROM author_revs; DELETE FROM pair_revs;",
+            )?;
+        } else {
+            for (old, new) in &sqlite_renames {
+                migrate_sqlite_rename(tx, old, new)?;
+            }
         }
         let mut revs = tx.prepare_cached(
             "INSERT INTO file_revs(path, revs, small_revs) VALUES (?1, ?2, ?3)
@@ -191,7 +373,10 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
         }
         set_meta(tx, "history_head", &head.to_string())?;
         set_meta(tx, "history_params", &params_key)?;
-        delete_meta(tx, "history_note")?;
+        match &history_note {
+            Some(n) => set_meta(tx, "history_note", n)?,
+            None => delete_meta(tx, "history_note")?,
+        }
         Ok(())
     })?;
     Ok(HistoryReport {
@@ -258,26 +443,34 @@ pub struct Coupled {
     pub strength: Strength,
 }
 
-/// Files logically coupled to `path`, strongest first.
-pub fn coupled(conn: &Connection, path: &str, c: &Coupling) -> Result<Vec<Coupled>> {
+/// Files logically coupled to `path` (including non-code files such as `.sql`, `.json`, `.proto`,
+/// and `.mdx` that still exist in the work tree), strongest first.
+pub fn coupled(
+    conn: &Connection,
+    repo_root: &Path,
+    path: &str,
+    c: &Coupling,
+) -> Result<Vec<Coupled>> {
     let mut stmt = conn.prepare(
         "SELECT other, shared, ra.small_revs, rb.small_revs FROM (
              SELECT b AS other, shared FROM pair_revs WHERE a = ?1
              UNION ALL SELECT a AS other, shared FROM pair_revs WHERE b = ?1
-         ) JOIN file_revs ra ON ra.path = ?1 JOIN file_revs rb ON rb.path = other
-         JOIN files f ON f.path = other",
+         ) JOIN file_revs ra ON ra.path = ?1 JOIN file_revs rb ON rb.path = other",
     )?;
     let mut rows = stmt.query([path])?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
+        let other: String = r.get(0)?;
         let revisions = PairRevisions {
             shared: r.get(1)?,
             revs_a: r.get(2)?,
             revs_b: r.get(3)?,
         };
-        if let Some(strength) = Strength::of(&revisions, c) {
+        if let Some(strength) = Strength::of(&revisions, c)
+            && repo_root.join(&other).is_file()
+        {
             out.push(Coupled {
-                path: r.get(0)?,
+                path: other,
                 strength,
             });
         }
@@ -333,7 +526,6 @@ mod tests {
 
     #[test]
     fn degree_matches_code_maat() {
-        // 5 shared revisions, 6 and 8 revisions: 5 / 7 = 71.4% -> 71.
         assert_eq!(degree(5, 6, 8), 71);
         assert_eq!(degree(4, 4, 4), 100);
         assert_eq!(degree(0, 0, 0), 0);

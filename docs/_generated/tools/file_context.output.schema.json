@@ -172,6 +172,13 @@
     "parsed": {
       "type": "boolean"
     },
+    "unparsed_reason": {
+      "description": "Why parsing failed when `parsed` is false (`flow`, `syntax error`, `non-utf8`).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "imports": {
       "type": "array",
       "items": {
@@ -198,13 +205,13 @@
       }
     },
     "transitive_dependents": {
-      "description": "Files that depend on this file at any depth.",
+      "description": "Files that depend on this file at any depth (propagating dependency edges).",
       "type": "integer",
       "format": "uint",
       "minimum": 0
     },
     "tests": {
-      "description": "Test files that depend on this file at any depth, or sit beside it with the same stem.",
+      "description": "Test files that depend on this file at any depth, sit beside it with the same stem, or\ninline unit tests in this file.",
       "type": "array",
       "items": {
         "type": "string"
@@ -236,7 +243,7 @@
       "format": "int64"
     },
     "co_changes": {
-      "description": "Files that change in the same commits (code-maat logical coupling).",
+      "description": "Files that change in the same commits (code-maat logical coupling, including non-code files).",
       "type": "array",
       "items": {
         "$ref": "#/$defs/Coupled"
@@ -258,6 +265,7 @@
     "package",
     "generated",
     "parsed",
+    "unparsed_reason",
     "imports",
     "external_imports",
     "unresolved_imports",

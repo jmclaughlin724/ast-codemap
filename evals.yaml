@@ -2,11 +2,12 @@ questions:
   - id: config-required
     question: Does codemap work in a repository without a .codemap.toml, and how do I create one?
     expected:
-      - codemap works only in repositories with a .codemap.toml at the work-tree root
-      - codemap init writes the file with the recommended values
-      - without the file the CLI and MCP tools stop with an error, and the hooks stay silent
+      - codemap works in repositories with a .codemap.toml at the work-tree root or a gitignored .codemap/config.toml
+      - codemap init writes .codemap.toml (and codemap init --local writes .codemap/config.toml) with the recommended values
+      - without a config file the CLI and MCP tools stop with an error, and the hooks stay silent
     routes:
       - /quickstart
+      - /usage-guide
   - id: init-overwrite
     question: Will codemap init overwrite an existing .codemap.toml?
     expected:
@@ -16,7 +17,7 @@ questions:
   - id: config-optional-keys
     question: Can I leave keys out of .codemap.toml or add my own?
     expected:
-      - every key is required
+      - omitted keys fall back to their recommended values
       - an unknown key is an error
     routes:
       - /configuration
@@ -30,7 +31,7 @@ questions:
   - id: pagerank-defaults
     question: How does codemap rank files in the repository map, and with which parameters?
     expected:
-      - personalized PageRank over the import graph
+      - weighted personalized PageRank over the import graph
       - alpha 0.85, max_iter 100, tol 0.000001, the networkx pagerank defaults
       - focus puts the personalization on the named files or directories
     routes:
@@ -39,10 +40,11 @@ questions:
   - id: index-location
     question: Where does codemap store its index, and is it committed?
     expected:
-      - in the .codemap/ directory at the work-tree root, as a SQLite database (index-v1.sqlite3)
+      - in the .codemap/ directory at the work-tree root, as a SQLite database (index-v2.sqlite3)
       - .codemap/ has a .gitignore that ignores everything in it, so nothing is committed
     routes:
       - /configuration
+      - /usage-guide
   - id: boundary-rules
     question: How do I stop src/ui from importing src/db?
     expected:
@@ -50,6 +52,21 @@ questions:
       - violations appear in diagnostics and after an edit that adds one
     routes:
       - /configuration
+      - /usage-guide
+  - id: exclude-vs-gitattributes
+    question: When should I use exclude in .codemap.toml versus linguist-generated in .gitattributes?
+    expected:
+      - exclude skips files completely so they are never parsed or indexed
+      - linguist-generated or linguist-vendored in .gitattributes keeps files in the import graph so edges resolve while hiding them from repo_map and SessionStart hubs
+    routes:
+      - /usage-guide
+      - /configuration
+  - id: ci-architectural-gate
+    question: How can I enforce zero import cycles and boundary violations in CI with codemap?
+    expected:
+      - run codemap diagnostics --json and assert cycles, boundary_violations, and codeowners_errors are empty (for example with jq -e)
+    routes:
+      - /usage-guide
   - id: codeowners-rules
     question: Which CODEOWNERS file does codemap read, and which rule wins when several match?
     expected:
@@ -61,39 +78,60 @@ questions:
   - id: python-type-imports
     question: How does codemap tell type-only Python imports apart, and do they count toward import cycles?
     expected:
-      - imports only under if TYPE_CHECKING are type-only, found by running ruff analyze graph with analyze.type-checking-imports on and off
+      - imports under if TYPE_CHECKING are detected natively in the Python AST as type-only
       - import cycles count only load-time edges, so type-only imports never form a cycle
     routes:
       - /how-it-works
-  - id: python-without-ruff
-    question: What happens to Python files when ruff is not installed?
+      - /usage-guide
+  - id: python-and-go-requirements
+    question: Do Python or Go import edges require external tools like ruff or go on PATH?
     expected:
-      - Python files still get definitions
-      - diagnostics reports that their import edges are unavailable
+      - no, both Python and Go import resolution are built in and need no external tools on PATH
     routes:
       - /quickstart
+      - /how-it-works
   - id: pre-edit-context
-    question: What does codemap add before Claude edits a file?
+    question: What does codemap add before Claude edits a file, and how fast are repeat edits?
     expected:
       - once per file per session, on PreToolUse for Write and Edit
       - the files that import it, the tests that depend on it, its CODEOWNERS owners, its main developer, and files that usually change with it
+      - repeat edits in the same session short-circuit via hook_seen in ~4 ms without walking the work tree
     routes:
       - /hooks
+      - /benchmarks
   - id: post-edit-problems
     question: What does codemap report after an edit?
     expected:
       - it re-indexes the edited file
-      - it reports only problems the edit added, such as unresolved relative imports and boundary-rule violations
+      - it reports only problems the edit added, such as broken internal imports and boundary-rule violations
     routes:
       - /hooks
   - id: impact-base
     question: How do I see what my branch affects compared with main, including tests and reviewers?
     expected:
       - codemap impact --base main, or the impact MCP tool with base
-      - it lists every file that imports the changed files at any depth, the tests among them, and the CODEOWNERS reviewers
+      - it lists every file that depends on the changed files at any depth, the tests among them, and the CODEOWNERS reviewers
     routes:
       - /quickstart
       - /mcp-tools
+      - /usage-guide
+  - id: benchmark-react-speed
+    question: How fast is codemap on a large monorepo like facebook/react?
+    expected:
+      - cold full sync of 4,584 source files takes under 1 second (~868 ms) and unchanged resync takes ~36 ms
+      - graph load and PageRank take ~7.6 ms, SessionStart takes ~176 ms, repeat pre-edit takes ~4 ms, and post-edit takes ~10 ms
+    routes:
+      - /benchmarks
+  - id: multi-agent-install
+    question: How do I install codemap in Claude Code, OpenAI Codex, Google Antigravity, and Hermes Agent?
+    expected:
+      - Claude Code supports --plugin-dir or claude plugin marketplace add jmclaughlin724/code-map && claude plugin install codemap@code-map
+      - OpenAI Codex supports codex plugin marketplace add jmclaughlin724/code-map && codex plugin add codemap@code-map or codex mcp add
+      - Google Antigravity supports agy plugin validate and agy plugin install using .antigravity-plugin/plugin.json, mcp_config.json, and hooks.json
+      - Hermes Agent supports hermes plugins install jmclaughlin724/code-map && hermes plugins enable codemap using Agent Plugins v1 plugin.json and mcp.json
+    routes:
+      - /integrations
+      - /quickstart
   - id: type-errors
     question: Does codemap report type errors?
     expected:

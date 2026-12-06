@@ -24,6 +24,7 @@ pub mod lang {
 
 /// Cross-file resolution for languages whose imports are not resolved during extraction.
 pub mod resolve {
+    pub mod go;
     pub mod python;
     pub mod rust;
 }

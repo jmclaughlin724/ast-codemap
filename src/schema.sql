@@ -7,15 +7,17 @@ CREATE TABLE IF NOT EXISTS meta (
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS files (
-    id        INTEGER PRIMARY KEY,
-    path      TEXT NOT NULL UNIQUE,   -- work-tree relative, '/'-separated
-    lang      TEXT NOT NULL,
-    mtime_ns  INTEGER NOT NULL,
-    size      INTEGER NOT NULL,
-    hash      BLOB NOT NULL,          -- blake3 of the content
-    parsed    INTEGER NOT NULL,       -- 0 when the file is not UTF-8 or the parser gave up
-    generated INTEGER NOT NULL DEFAULT 0, -- linguist-generated / linguist-vendored
-    package   TEXT                    -- manifest (package.json, Cargo.toml, ...) that owns the file
+    id              INTEGER PRIMARY KEY,
+    path            TEXT NOT NULL UNIQUE,   -- work-tree relative, '/'-separated
+    lang            TEXT NOT NULL,
+    mtime_ns        INTEGER NOT NULL,
+    size            INTEGER NOT NULL,
+    hash            BLOB NOT NULL,          -- blake3 of the content
+    parsed          INTEGER NOT NULL,       -- 0 when the file is not UTF-8 or the parser gave up
+    unparsed_reason TEXT,                   -- why parsed = 0 (non-utf8, flow, syntax error)
+    generated       INTEGER NOT NULL DEFAULT 0, -- linguist-generated / linguist-vendored
+    has_tests       INTEGER NOT NULL DEFAULT 0, -- inline unit tests (e.g. Rust #[cfg(test)])
+    package         TEXT                    -- manifest (package.json, Cargo.toml, ...) that owns the file
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS symbols (
@@ -53,20 +55,42 @@ CREATE TABLE IF NOT EXISTS imports (
     target    TEXT,                   -- resolved work-tree path, NULL when unresolved or external
     kind      TEXT NOT NULL,
     line      INTEGER NOT NULL,
-    external  INTEGER NOT NULL        -- 1 for packages outside the work tree
+    external  INTEGER NOT NULL,       -- 1 for packages outside the work tree
+    weight    INTEGER NOT NULL DEFAULT 1, -- imported/re-exported symbol count (min 1)
+    symbols   TEXT NOT NULL DEFAULT ''    -- newline-joined imported/re-exported names, or '*'
 ) STRICT;
 CREATE INDEX IF NOT EXISTS imports_src ON imports(src);
 CREATE INDEX IF NOT EXISTS imports_target ON imports(target);
 
--- Raw Rust module declarations and use trees; resolved into `imports` by resolve::rust.
+-- Raw Rust module declarations, use trees, qualified paths, and CARGO_BIN_EXE_ references;
+-- resolved into `imports` by resolve::rust.
 CREATE TABLE IF NOT EXISTS rust_items (
     file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-    kind    TEXT NOT NULL,            -- RustItemKind: 'mod' (file module declaration) or 'use'
+    kind    TEXT NOT NULL,            -- RustItemKind: 'mod', 'use', 'path', or 'bin_exe'
     inline  TEXT NOT NULL,            -- enclosing inline modules, '::'-joined ('' at file level)
     text    TEXT NOT NULL,
     line    INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS rust_items_file ON rust_items(file_id);
+
+-- Raw Python import statements; resolved into `imports` by resolve::python.
+CREATE TABLE IF NOT EXISTS python_items (
+    file_id   INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    module    TEXT NOT NULL,          -- dotted module path ('' for `from . import x`)
+    names     TEXT NOT NULL,          -- newline-joined imported names ('*' for wildcard, '' for plain import)
+    level     INTEGER NOT NULL,       -- 0 for absolute, >=1 for relative leading dots
+    type_only INTEGER NOT NULL,       -- 1 when inside `if TYPE_CHECKING:`
+    line      INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS python_items_file ON python_items(file_id);
+
+-- Raw Go import specs; resolved into `imports` by resolve::go.
+CREATE TABLE IF NOT EXISTS go_items (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    path    TEXT NOT NULL,            -- import string literal
+    line    INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS go_items_file ON go_items(file_id);
 
 -- Commit history (code-maat metrics). Paths are history paths, not file ids.
 CREATE TABLE IF NOT EXISTS file_revs (
@@ -90,7 +114,8 @@ CREATE INDEX IF NOT EXISTS pair_revs_b ON pair_revs(b);
 
 -- Files a PreToolUse note was already given for, per Claude Code session.
 CREATE TABLE IF NOT EXISTS hook_seen (
-    session_id TEXT NOT NULL,
-    path       TEXT NOT NULL,
+    session_id   TEXT NOT NULL,
+    path         TEXT NOT NULL,
+    with_history INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (session_id, path)
 ) STRICT;

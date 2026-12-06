@@ -1,5 +1,6 @@
 /target
-/scripts/codemap
+/scripts/codemap-bin
+/scripts/codemap-bin.exe
 node_modules/
 .blume/
 dist/

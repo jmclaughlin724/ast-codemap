@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Config",
-  "description": "`.codemap.toml` at the work-tree root. Every key is required and unknown keys are an error;\n`codemap init` writes it with the recommended values.",
+  "description": "`.codemap.toml` (or gitignored `.codemap/config.toml`) at the work-tree root. Omitted keys fall\nback to the recommended values; unknown keys are an error.",
   "type": "object",
   "properties": {
     "exclude": {
@@ -9,37 +9,50 @@
       "type": "array",
       "items": {
         "type": "string"
-      }
+      },
+      "default": []
     },
     "boundaries": {
       "description": "Import rules: files matching `from` must not import files matching `deny`.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/BoundaryRule"
-      }
+      },
+      "default": []
     },
     "coupling": {
-      "$ref": "#/$defs/Coupling"
+      "$ref": "#/$defs/Coupling",
+      "default": {
+        "min_revs": 5,
+        "min_shared_revs": 5,
+        "min_coupling": 30,
+        "max_coupling": 100,
+        "max_changeset_size": 30
+      }
     },
     "history": {
-      "$ref": "#/$defs/HistoryConfig"
+      "$ref": "#/$defs/HistoryConfig",
+      "default": {
+        "exclude_authors": [],
+        "max_commits": 10000
+      }
     },
     "session_start": {
-      "$ref": "#/$defs/SessionStartConfig"
+      "$ref": "#/$defs/SessionStartConfig",
+      "default": {
+        "hubs": 10
+      }
     },
     "pagerank": {
-      "$ref": "#/$defs/PageRankConfig"
+      "$ref": "#/$defs/PageRankConfig",
+      "default": {
+        "alpha": 0.85,
+        "max_iter": 100,
+        "tol": 1e-6
+      }
     }
   },
   "additionalProperties": false,
-  "required": [
-    "exclude",
-    "boundaries",
-    "coupling",
-    "history",
-    "session_start",
-    "pagerank"
-  ],
   "$defs": {
     "BoundaryRule": {
       "type": "object",
@@ -77,41 +90,39 @@
           "description": "Minimum average revisions of the pair.",
           "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "default": 5
         },
         "min_shared_revs": {
           "description": "Minimum commits that changed both files.",
           "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "default": 5
         },
         "min_coupling": {
           "description": "Minimum coupling degree in percent.",
           "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "default": 30
         },
         "max_coupling": {
           "description": "Maximum coupling degree in percent.",
           "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "default": 100
         },
         "max_changeset_size": {
           "description": "Commits that change more files than this are left out of coupling.",
           "type": "integer",
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "default": 30
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "min_revs",
-        "min_shared_revs",
-        "min_coupling",
-        "max_coupling",
-        "max_changeset_size"
-      ]
+      "additionalProperties": false
     },
     "HistoryConfig": {
       "type": "object",
@@ -121,13 +132,18 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "default": []
+        },
+        "max_commits": {
+          "description": "Maximum non-merge commits to walk on initial history build (0 means unlimited).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 10000
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "exclude_authors"
-      ]
+      "additionalProperties": false
     },
     "SessionStartConfig": {
       "type": "object",
@@ -136,13 +152,11 @@
           "description": "How many most-depended-on files the SessionStart context lists.",
           "type": "integer",
           "format": "uint",
-          "minimum": 0
+          "minimum": 0,
+          "default": 10
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "hubs"
-      ]
+      "additionalProperties": false
     },
     "PageRankConfig": {
       "description": "Personalized PageRank over the import graph, computed by power iteration as networkx `pagerank` does.",
@@ -151,26 +165,24 @@
         "alpha": {
           "description": "Damping factor.",
           "type": "number",
-          "format": "double"
+          "format": "double",
+          "default": 0.85
         },
         "max_iter": {
           "description": "Iteration limit; ranking fails if it has not converged by then.",
           "type": "integer",
           "format": "uint",
-          "minimum": 0
+          "minimum": 0,
+          "default": 100
         },
         "tol": {
           "description": "Convergence tolerance: iteration stops when the L1 change is below `tol` times the node count.",
           "type": "number",
-          "format": "double"
+          "format": "double",
+          "default": 1e-6
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "alpha",
-        "max_iter",
-        "tol"
-      ]
+      "additionalProperties": false
     }
   }
 }

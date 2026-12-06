@@ -1,0 +1,42 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c '\"${PLUGIN_ROOT:-.}/scripts/codemap\" hook --agent codex session-start'",
+            "commandWindows": "powershell -NoProfile -ExecutionPolicy Bypass -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex session-start",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c '\"${PLUGIN_ROOT:-.}/scripts/codemap\" hook --agent codex pre-edit'",
+            "commandWindows": "powershell -NoProfile -ExecutionPolicy Bypass -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex pre-edit",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c '\"${PLUGIN_ROOT:-.}/scripts/codemap\" hook --agent codex post-edit'",
+            "commandWindows": "powershell -NoProfile -ExecutionPolicy Bypass -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex post-edit",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

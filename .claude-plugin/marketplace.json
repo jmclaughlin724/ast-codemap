@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "code-map",
+  "description": "Repository code map plugin for Claude Code: import graph, ranked skeletons, change impact, CODEOWNERS, and logical coupling.",
+  "owner": {
+    "name": "jmclaughlin724"
+  },
+  "plugins": [
+    {
+      "name": "codemap",
+      "version": "0.2.0",
+      "description": "Repository code map: import graph, ranked declaration skeletons, impact of changes, CODEOWNERS and commit ownership, co-change coupling, and project commands.",
+      "source": "./"
+    }
+  ]
+}

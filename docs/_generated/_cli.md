@@ -35,7 +35,7 @@ Repository code map: import graph, ranked skeletons, impact, ownership, co-chang
 * `diagnostics` — Import cycles, boundary violations, unresolved imports, CODEOWNERS errors
 * `project` — Branch, changed files, languages, and manifests with scripts and entry points
 * `mcp` — Serve the MCP tools over stdio
-* `hook` — Handle a Claude Code hook event read from stdin
+* `hook` — Handle an agent lifecycle hook event read from stdin
 
 ###### **Options:**
 
@@ -48,7 +48,11 @@ Repository code map: import graph, ranked skeletons, impact, ownership, co-chang
 
 Write `.codemap.toml` with every setting at its recommended value
 
-**Usage:** `codemap init`
+**Usage:** `codemap init [OPTIONS]`
+
+###### **Options:**
+
+* `--local` — Write `.codemap/config.toml` (gitignored) instead of `.codemap.toml`
 
 
 
@@ -182,9 +186,9 @@ Serve the MCP tools over stdio
 
 ## `codemap hook`
 
-Handle a Claude Code hook event read from stdin
+Handle an agent lifecycle hook event read from stdin
 
-**Usage:** `codemap hook <ACTION>`
+**Usage:** `codemap hook [OPTIONS] <ACTION>`
 
 ###### **Arguments:**
 
@@ -203,6 +207,23 @@ Handle a Claude Code hook event read from stdin
     FileChanged (async): re-sync after HEAD or a watched configuration file changes
   - `session-end`:
     SessionEnd: forget the session's PreToolUse notes
+
+
+###### **Options:**
+
+* `--agent <AGENT>` — Agent harness wire format
+
+  Default value: `claude`
+
+  Possible values:
+  - `claude`:
+    Claude Code hook JSON wire format (default)
+  - `codex`:
+    OpenAI Codex CLI hook JSON wire format
+  - `antigravity`:
+    Google Antigravity lifecycle hook JSON wire format
+  - `hermes`:
+    Nous Hermes Agent shell-hook JSON wire format
 
 
 

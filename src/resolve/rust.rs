@@ -1,20 +1,11 @@
-//! Rust file edges from the module tree.
-//!
-//! Crate roots are the targets `cargo metadata --no-deps` reports (`src_path`). Module files follow
-//! the Rust Reference, "Module Source Filenames" (doc.rust-lang.org/reference/items/modules.html):
-//! `mod x;` in a crate root or `mod.rs` file maps to `x.rs` or `x/mod.rs` beside it, in any other
-//! file `f.rs` to `f/x.rs` or `f/x/mod.rs`, and each enclosing inline module (`mod a { mod x; }`)
-//! adds its name as a directory. `#[path]` attributes are not followed.
-//! A `use` path links to the deepest module file it names (`use crate::a::b::Item` → the file of
-//! `crate::a::b`), including paths into other workspace library crates; `self` and `super` count
-//! from the inline module the `use` is in.
+//! Rust file edges from the module tree, `use` paths, inline qualified paths, and
+//! `CARGO_BIN_EXE_<bin>` test references.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result};
 use cargo_metadata::Metadata;
 
 use crate::{
@@ -23,32 +14,51 @@ use crate::{
     store::ImportKind,
 };
 
+/// Result of querying `cargo metadata --no-deps` across all Cargo manifests in a work tree.
+/// Healthy workspaces still succeed when one manifest in a multi-workspace repo is broken.
+pub struct WorkspacesResult {
+    pub workspaces: Vec<Metadata>,
+    pub notes: Vec<String>,
+}
+
 /// `cargo metadata --no-deps` for every workspace reachable from `manifests` (work-tree relative
 /// Cargo.toml paths), one run per workspace.
-pub fn workspaces(root: &Path, manifests: &[&str]) -> Result<Vec<Metadata>> {
+pub fn workspaces(root: &Path, manifests: &[&str]) -> WorkspacesResult {
     let mut sorted: Vec<&str> = manifests.to_vec();
     sorted.sort_by_key(|m| (m.matches('/').count(), *m));
     let mut covered: HashSet<PathBuf> = HashSet::new();
     let mut out = Vec::new();
+    let mut notes = Vec::new();
     for manifest in sorted {
         let abs = root.join(manifest);
         if covered.contains(&abs) {
             continue;
         }
-        let meta = cargo_metadata::MetadataCommand::new()
+        match cargo_metadata::MetadataCommand::new()
             .manifest_path(&abs)
             .no_deps()
             .exec()
-            .with_context(|| format!("cargo metadata for {manifest}"))?;
-        covered.extend(
-            meta.packages
-                .iter()
-                .map(|p| p.manifest_path.clone().into_std_path_buf()),
-        );
-        covered.insert(meta.workspace_root.join("Cargo.toml").into_std_path_buf());
-        out.push(meta);
+        {
+            Ok(meta) => {
+                covered.extend(
+                    meta.packages
+                        .iter()
+                        .map(|p| p.manifest_path.clone().into_std_path_buf()),
+                );
+                covered.insert(meta.workspace_root.join("Cargo.toml").into_std_path_buf());
+                out.push(meta);
+            }
+            Err(e) => {
+                notes.push(format!(
+                    "Rust module edges unavailable for {manifest}: {e:#}"
+                ));
+            }
+        }
     }
-    Ok(out)
+    WorkspacesResult {
+        workspaces: out,
+        notes,
+    }
 }
 
 /// A crate as `use` paths name it: a cargo target inside the work tree.
@@ -60,28 +70,55 @@ pub struct Crate {
     pub root: String,
     /// Library or proc-macro target (nameable from other crates).
     pub lib: bool,
+    /// Binary target (nameable via `CARGO_BIN_EXE_<raw_name>`).
+    pub bin_name: Option<String>,
+    /// Per-package dependency name aliases (`use` ident -> target package crate name).
+    pub deps: Vec<(String, String)>,
 }
 
 pub fn crates(root: &Path, workspaces: &[Metadata]) -> Vec<Crate> {
     let mut out: Vec<Crate> = workspaces
         .iter()
         .flat_map(|w| &w.packages)
-        .flat_map(|p| &p.targets)
-        .filter_map(|t| {
-            Some(Crate {
-                name: t.name.replace('-', "_"),
-                root: t
-                    .src_path
-                    .as_std_path()
-                    .strip_prefix(root)
-                    .ok()
-                    .and_then(rel_string)?,
-                lib: t.is_lib() || t.is_proc_macro(),
+        .flat_map(|p| {
+            let mut deps: Vec<(String, String)> = p
+                .dependencies
+                .iter()
+                .map(|d| {
+                    let alias = d
+                        .rename
+                        .as_deref()
+                        .unwrap_or(d.name.as_str())
+                        .replace('-', "_");
+                    let actual = d.name.replace('-', "_");
+                    (alias, actual)
+                })
+                .collect();
+            // A package's own bin/test/bench/example targets can import its own lib target.
+            for t in &p.targets {
+                if t.is_lib() || t.is_proc_macro() {
+                    let lib_name = t.name.replace('-', "_");
+                    deps.push((lib_name.clone(), lib_name));
+                }
+            }
+            p.targets.iter().filter_map(move |t| {
+                Some(Crate {
+                    name: t.name.replace('-', "_"),
+                    root: t
+                        .src_path
+                        .as_std_path()
+                        .strip_prefix(root)
+                        .ok()
+                        .and_then(rel_string)?,
+                    lib: t.is_lib() || t.is_proc_macro(),
+                    bin_name: t.is_bin().then(|| t.name.clone()),
+                    deps: deps.clone(),
+                })
             })
         })
         .collect();
     out.sort_by(|a, b| a.root.cmp(&b.root));
-    out.dedup();
+    out.dedup_by(|a, b| a.root == b.root && a.name == b.name);
     out
 }
 
@@ -149,7 +186,7 @@ pub fn mod_candidates(file: &str, inline: &[String], name: &str, mod_rs: bool) -
     [join(format!("{name}.rs")), join(format!("{name}/mod.rs"))]
 }
 
-/// Resolve `mod` and `use` items into file edges.
+/// Resolve `mod`, `use`, inline `path`, and `CARGO_BIN_EXE_` items into file edges.
 pub fn link(files: &HashSet<String>, items: &[Item], crates: &[Crate]) -> Vec<Linked> {
     let roots: HashSet<&str> = crates.iter().map(|c| c.root.as_str()).collect();
     let mut by_file: HashMap<&str, Vec<&Item>> = HashMap::new();
@@ -157,13 +194,9 @@ pub fn link(files: &HashSet<String>, items: &[Item], crates: &[Crate]) -> Vec<Li
         by_file.entry(item.path.as_str()).or_default().push(item);
     }
 
-    // Walk each crate's module tree from its root. `file_of` maps every module (file modules and
-    // the inline modules inside them) to the file that holds it.
     let mut module_of: HashMap<String, Module> = HashMap::new();
     let mut file_of: HashMap<Module, String> = HashMap::new();
     let mut edges = Vec::new();
-    // A file reachable from two crates (for example lib.rs and main.rs both declaring `mod x;`)
-    // keeps the module path of the first crate that reaches it.
     for (krate, c) in crates.iter().enumerate() {
         let mut queue = VecDeque::from([Reached {
             file: c.root.clone(),
@@ -204,6 +237,8 @@ pub fn link(files: &HashSet<String>, items: &[Item], crates: &[Crate]) -> Vec<Li
                         kind: ImportKind::Mod,
                         line: i.item.line,
                         external: false,
+                        weight: 1,
+                        symbols: String::new(),
                     },
                 });
                 let path =
@@ -222,78 +257,177 @@ pub fn link(files: &HashSet<String>, items: &[Item], crates: &[Crate]) -> Vec<Li
         .filter(|(_, c)| c.lib)
         .map(|(i, c)| (c.name.as_str(), i))
         .collect();
-    for i in items.iter().filter(|i| i.item.kind == RustItemKind::Use) {
+    let bins: HashMap<&str, &str> = crates
+        .iter()
+        .filter_map(|c| c.bin_name.as_deref().map(|b| (b, c.root.as_str())))
+        .collect();
+
+    let resolve_lib = |krate_idx: usize, name: &str| -> Option<usize> {
+        if let Some(c) = crates.get(krate_idx)
+            && !c.deps.is_empty()
+            && let Some((_, actual)) = c.deps.iter().find(|(alias, _)| alias == name)
+            && let Some(&target_idx) = libs.get(actual.as_str())
+        {
+            return Some(target_idx);
+        }
+        libs.get(name).copied()
+    };
+
+    let mut seen_edges: HashSet<(i64, Option<String>, u32, String)> = HashSet::new();
+
+    for i in items {
+        match i.item.kind {
+            RustItemKind::Mod => continue,
+            RustItemKind::BinExe => {
+                if let Some(&bin_root) = bins.get(i.item.text.as_str())
+                    && files.contains(bin_root)
+                    && bin_root != i.path
+                {
+                    let key = (
+                        i.file_id,
+                        Some(bin_root.to_string()),
+                        i.item.line,
+                        i.item.text.clone(),
+                    );
+                    if seen_edges.insert(key) {
+                        edges.push(Linked {
+                            src: i.file_id,
+                            import: Import {
+                                specifier: format!("CARGO_BIN_EXE_{}", i.item.text),
+                                target: Some(bin_root.to_string()),
+                                kind: ImportKind::Use,
+                                line: i.item.line,
+                                external: false,
+                                weight: 1,
+                                symbols: "*".to_string(),
+                            },
+                        });
+                    }
+                }
+                continue;
+            }
+            RustItemKind::Use | RustItemKind::Path => {}
+        }
+
         let Some(file_module) = module_of.get(&i.path) else {
             continue;
         };
+        let is_path = i.item.kind == RustItemKind::Path;
         let here = file_module.child(&i.item.inline);
-        let segs: Vec<&str> = i.item.text.split("::").collect();
+        let leading_colon = i.item.text.starts_with("::");
+        let clean = i.item.text.trim_start_matches("::");
+        let segs: Vec<&str> = clean.split("::").filter(|s| !s.is_empty()).collect();
         let Some(first) = segs.first().copied() else {
             continue;
         };
         let supers = segs.iter().take_while(|s| **s == "super").count();
-        let (mut base, rest): (Module, &[&str]) = match first {
-            "crate" => (
-                Module {
-                    krate: here.krate,
-                    path: Vec::new(),
-                },
-                &segs[1..],
-            ),
-            "self" => (here.clone(), &segs[1..]),
-            "super" => {
-                let keep = here.path.len().saturating_sub(supers);
+        let (mut base, rest): (Module, &[&str]) = if leading_colon {
+            if let Some(lib_idx) = resolve_lib(here.krate, first) {
                 (
                     Module {
-                        krate: here.krate,
-                        path: here.path[..keep].to_vec(),
+                        krate: lib_idx,
+                        path: Vec::new(),
                     },
-                    &segs[supers..],
+                    &segs[1..],
                 )
-            }
-            name if file_of.contains_key(&here.child(&[name.to_string()])) => {
-                (here.clone(), &segs[..])
-            }
-            name if libs.contains_key(name) => (
-                Module {
-                    krate: libs[name],
-                    path: Vec::new(),
-                },
-                &segs[1..],
-            ),
-            _ => {
-                edges.push(Linked {
-                    src: i.file_id,
-                    import: Import {
-                        specifier: i.item.text.clone(),
-                        target: None,
-                        kind: ImportKind::Use,
-                        line: i.item.line,
-                        external: true,
-                    },
-                });
+            } else {
+                if !is_path {
+                    edges.push(Linked {
+                        src: i.file_id,
+                        import: Import {
+                            specifier: clean.to_string(),
+                            target: None,
+                            kind: ImportKind::Use,
+                            line: i.item.line,
+                            external: true,
+                            weight: 1,
+                            symbols: String::new(),
+                        },
+                    });
+                }
                 continue;
+            }
+        } else {
+            match first {
+                "crate" => (
+                    Module {
+                        krate: here.krate,
+                        path: Vec::new(),
+                    },
+                    &segs[1..],
+                ),
+                "self" => (here.clone(), &segs[1..]),
+                "super" => {
+                    let keep = here.path.len().saturating_sub(supers);
+                    (
+                        Module {
+                            krate: here.krate,
+                            path: here.path[..keep].to_vec(),
+                        },
+                        &segs[supers..],
+                    )
+                }
+                name if file_of.contains_key(&here.child(&[name.to_string()])) => {
+                    (here.clone(), &segs[..])
+                }
+                name if resolve_lib(here.krate, name).is_some() => (
+                    Module {
+                        krate: resolve_lib(here.krate, name).unwrap(),
+                        path: Vec::new(),
+                    },
+                    &segs[1..],
+                ),
+                _ => {
+                    if !is_path {
+                        edges.push(Linked {
+                            src: i.file_id,
+                            import: Import {
+                                specifier: clean.to_string(),
+                                target: None,
+                                kind: ImportKind::Use,
+                                line: i.item.line,
+                                external: true,
+                                weight: 1,
+                                symbols: String::new(),
+                            },
+                        });
+                    }
+                    continue;
+                }
             }
         };
         let mut target = file_of.get(&base).cloned();
-        for s in rest {
+        let mut consumed = 0usize;
+        for (idx, s) in rest.iter().enumerate() {
+            if *s == "*" {
+                break;
+            }
             base.path.push((*s).to_string());
             match file_of.get(&base) {
-                Some(f) => target = Some(f.clone()),
+                Some(f) => {
+                    target = Some(f.clone());
+                    consumed = idx + 1;
+                }
                 None => break,
             }
         }
+        let trailing_sym = rest.get(consumed).copied().unwrap_or_default().to_string();
         if let Some(t) = target.filter(|t| *t != i.path) {
-            edges.push(Linked {
-                src: i.file_id,
-                import: Import {
-                    specifier: i.item.text.clone(),
-                    target: Some(t),
-                    kind: ImportKind::Use,
-                    line: i.item.line,
-                    external: false,
-                },
-            });
+            let key = (i.file_id, Some(t.clone()), i.item.line, clean.to_string());
+            if seen_edges.insert(key) {
+                edges.push(Linked {
+                    src: i.file_id,
+                    import: Import {
+                        specifier: clean.to_string(),
+                        target: Some(t),
+                        kind: ImportKind::Use,
+                        line: i.item.line,
+                        external: false,
+                        weight: 1,
+                        symbols: trailing_sym,
+                    },
+                });
+            }
         }
     }
     edges
@@ -331,7 +465,6 @@ mod tests {
             mod_candidates("src/a/mod.rs", none, "b", true),
             ["src/a/b.rs".to_string(), "src/a/b/mod.rs".to_string()]
         );
-        // Reference example: `mod inline { mod inner; }` in src/a/b.rs is src/a/b/inline/inner.rs.
         assert_eq!(
             mod_candidates("src/a/b.rs", &["inline".to_string()], "inner", false),
             [
@@ -346,13 +479,14 @@ mod tests {
     }
 
     #[test]
-    fn links_mods_uses_inline_modules_and_workspace_crates() {
+    fn links_mods_uses_paths_bin_exe_and_workspace_crates() {
         let files: HashSet<String> = [
             "core/src/lib.rs",
             "core/src/a.rs",
             "core/src/a/b.rs",
             "core/src/lang/js.rs",
             "cli/src/main.rs",
+            "cli/tests/it.rs",
         ]
         .map(String::from)
         .into();
@@ -361,11 +495,22 @@ mod tests {
                 name: "core".into(),
                 root: "core/src/lib.rs".into(),
                 lib: true,
+                bin_name: None,
+                deps: Vec::new(),
             },
             Crate {
                 name: "cli".into(),
                 root: "cli/src/main.rs".into(),
                 lib: false,
+                bin_name: Some("cli".into()),
+                deps: vec![("core".into(), "core".into())],
+            },
+            Crate {
+                name: "it".into(),
+                root: "cli/tests/it.rs".into(),
+                lib: false,
+                bin_name: None,
+                deps: vec![("core".into(), "core".into())],
             },
         ];
         let items = vec![
@@ -397,6 +542,21 @@ mod tests {
                 "core::a::b::Deep",
             ),
             item(5, "cli/src/main.rs", RustItemKind::Use, &[], "std::io"),
+            item(
+                6,
+                "cli/tests/it.rs",
+                RustItemKind::Path,
+                &[],
+                "core::a::helper",
+            ),
+            item(
+                6,
+                "cli/tests/it.rs",
+                RustItemKind::Path,
+                &[],
+                "Config::default",
+            ),
+            item(6, "cli/tests/it.rs", RustItemKind::BinExe, &[], "cli"),
         ];
         let edges = link(&files, &items, &crates);
         let got: Vec<String> = edges
@@ -418,10 +578,15 @@ mod tests {
             "1 a::b::Deep Some(\"core/src/a/b.rs\") use",
             "5 core::a::b::Deep Some(\"core/src/a/b.rs\") use",
             "5 std::io None use",
+            "6 core::a::helper Some(\"core/src/a.rs\") use",
+            "6 CARGO_BIN_EXE_cli Some(\"cli/src/main.rs\") use",
         ] {
             assert!(got.iter().any(|g| g == want), "missing {want:?} in {got:?}");
         }
-        // `use super::Thing` inside `mod tests {}` in a.rs names a.rs itself: no edge to lib.rs.
+        assert!(
+            !got.iter().any(|g| g.contains("Config::default")),
+            "{got:?}"
+        );
         assert!(
             !got.iter().any(|g| g.starts_with("2 super::Thing")),
             "{got:?}"

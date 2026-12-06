@@ -8,15 +8,19 @@
           "type": "string"
         },
         "rank": {
-          "description": "PageRank of the file in the import graph (personalized to `focus` when given).",
+          "description": "Weighted PageRank of the file in the import graph (personalized to `focus` when given).",
           "type": "number",
           "format": "double"
         },
         "lang": {
           "type": "string"
         },
+        "entry_point": {
+          "description": "True when a manifest declares this file as a repository entry point (bin, lib, main, exports).",
+          "type": "boolean"
+        },
         "skeleton": {
-          "description": "TypeScript: the file's isolated declarations (`.d.ts`). Other languages: exported definitions.",
+          "description": "Declaration skeleton (clean TypeScript `.d.ts` or structural exported declarations).",
           "type": "string"
         },
         "truncated": {
@@ -28,6 +32,7 @@
         "path",
         "rank",
         "lang",
+        "entry_point",
         "skeleton",
         "truncated"
       ]
@@ -45,10 +50,23 @@
       }
     },
     "indexed_files": {
-      "description": "Files in the index (generated and vendored files are not listed).",
+      "description": "Files in the map (parsed, non-generated source files).",
       "type": "integer",
       "format": "uint",
       "minimum": 0
+    },
+    "unparsed_files": {
+      "description": "Indexed source files that failed to parse and are excluded from the map.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "entry_points": {
+      "description": "Manifest-declared entry-point files (bin/lib/main/exports) in the work tree.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
     "files": {
       "type": "array",
@@ -82,6 +100,8 @@
     "root",
     "focus",
     "indexed_files",
+    "unparsed_files",
+    "entry_points",
     "files",
     "omitted_files",
     "import_cycles",

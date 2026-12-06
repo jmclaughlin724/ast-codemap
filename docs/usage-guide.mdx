@@ -1,0 +1,225 @@
+---
+title: Repository implementation and usage guide
+description: How to adopt, configure, and use codemap effectively across TypeScript, Rust, Python, and Go repos, Claude Code workflows, and CI pipelines.
+sidebar:
+  label: Usage guide
+  order: 4
+related:
+  - /configuration
+  - /mcp-tools
+  - /hooks
+  - /benchmarks
+---
+
+This guide covers how to set up codemap properly in any repository — from personal zero-footprint indexing to team-wide architectural boundaries and CI enforcement — and how to get the highest signal out of it in daily Claude Code sessions.
+
+## 1. Choose committed vs. local configuration
+
+codemap looks for configuration in two places at the git work-tree root, in priority order:
+
+1. **`.codemap.toml`** — created by `codemap init`, intended to be committed to git.
+2. **`.codemap/config.toml`** — created by `codemap init --local`, permanently gitignored via `.codemap/.gitignore`.
+
+If both files exist, `.codemap.toml` wins.
+
+<FileTree>
+
+- my-repo/
+  - .codemap.toml (optional committed team config)
+  - .codemap/
+    - .gitignore (ignores everything in .codemap/)
+    - config.toml (optional local-only config from --local)
+    - config.schema.json (JSON Schema for Taplo completion)
+    - index-v2.sqlite3 (SQLite index + FTS5 + git history cache)
+
+</FileTree>
+
+- **Use `codemap init` (committed)** when your team wants shared `exclude` rules, architectural `[[boundaries]]`, bot author exclusions in `[history]`, and deterministic `codemap diagnostics` checks in CI.
+- **Use `codemap init --local`** when evaluating codemap, working in an open-source repository you do not own, or adding structural maps to a repo whose maintainers prefer no extra root dotfiles.
+
+:::tip[Pre-warming large repositories]
+The first `SessionStart` hook indexes the source tree automatically (~870 ms on `facebook/react`'s 4,584 source files) and kicks off commit-history indexing asynchronously. On repositories with tens of thousands of commits, running `codemap index --full` once after `codemap init` warms both the source index and commit history immediately.
+:::
+
+## 2. Configure per language and monorepo layout
+
+codemap indexes mixed-language repositories seamlessly in a single database. Each language ecosystem has specific behaviors worth knowing when structuring a repo:
+
+<Tabs>
+  <Tab title="TypeScript & JavaScript">
+    - **Path aliases & workspaces**: `oxc_resolver` automatically discovers the nearest `tsconfig.json` (following `extends`), resolves `compilerOptions.paths`, Node `package.json` `#imports`, workspace packages, and ESM `.js` → `.ts`/`.tsx`/`.d.ts` (`.mjs` → `.mts`, `.cjs` → `.cts`) extension aliases.
+    - **Automatic re-linking**: Creating, deleting, or renaming a target file automatically re-resolves sibling importers on the next sync, and `SessionStart` registers `tsconfig*.json` in `watchPaths` so alias edits trigger a resync.
+    - **JSX in `.js` & Flow codebases**: JSX is enabled for `.js`, `.mjs`, and `.cjs` files. Files with a `@flow` pragma fall back to TSX parsing when standard JS fails; files using Flow-only syntax that TSX cannot parse are recorded under `diagnostics.unparsed_files` with `reason: "flow"` rather than silently dropped.
+    - **Pure re-export barrels**: Barrel files (`index.ts` that only re-export symbols) are recognized during transitive `impact` queries. If module A imports `foo` from a barrel and you edit `bar.ts`, codemap excludes A from `bar.ts`'s transitive blast radius.
+    - **Recognized tests**: Files under `__tests__/`, `tests/`, or `test/`, or named `*.test.*`, `*.spec.*`, or `*-test.*` (matched on the full multi-dot stem, so `auth.service.ts` matches `auth.service.spec.ts` without cross-matching `auth.controller.spec.ts`).
+  </Tab>
+
+  <Tab title="Rust">
+    - **Workspace & target discovery**: codemap runs `cargo metadata --no-deps` for each `Cargo.toml` workspace root and maps every library, binary, example, benchmark, and integration test target.
+    - **Inline modules & tests**: `mod` declarations (including `#[path = "..."]`), `use` trees, inline qualified paths (`crate::foo::Bar`, `dep_crate::baz`), and `CARGO_BIN_EXE_` integration test references are all resolved into the import graph.
+    - **Accurate blast radius**: `mod` containment edges link `lib.rs` to submodules for navigation and cycles, but do **not** inflate transitive `impact` across unrelated siblings that only import a different symbol from `lib.rs`.
+    - **Inline `#[cfg(test)]`**: Source files containing inline `#[cfg(test)]` modules are flagged (`has_tests = 1`) and automatically surfaced as tests in `file_context` and `impact`.
+  </Tab>
+
+  <Tab title="Python">
+    - **Zero external dependencies**: Import resolution runs natively over the `tree-sitter-python` AST with no `ruff` or Python interpreter required on `PATH`.
+    - **Layout support**: Handles flat layouts, `src/` layouts, `__init__.py` packages, `.pyi` type stubs, and PEP 420 implicit namespace packages.
+    - **Type-only imports**: Imports guarded by `if TYPE_CHECKING:` (or `if typing.TYPE_CHECKING:`) are tagged as `type_only` so they remain visible in `file_context` while never triggering false import cycles in `diagnostics`.
+    - **Manifests**: Reads `pyproject.toml` (`[project.scripts]`, Poetry, PDM, Hatch) and exposes scripts and entry points in `project_info`.
+  </Tab>
+
+  <Tab title="Go">
+    - **Zero external dependencies**: Native resolver parses `go.mod` and multi-module `go.work` workspaces directly — no `go` toolchain required on `PATH`.
+    - **Import classification**: Imports matching a workspace module path resolve to every non-test `.go` file in the target package; missing intra-module packages appear in `diagnostics.unresolved_imports`; third-party and standard-library paths are recorded as external imports.
+    - **Package tests**: `*_test.go` files automatically receive edges to same-package production `.go` files so `file_context` and `impact` always surface the relevant Go tests.
+    - **Export visibility**: Follows Go's identifier-case rule (uppercase exported, lowercase unexported) for `repo_map` skeletons and `symbol_search`.
+  </Tab>
+</Tabs>
+
+## 3. Filter noise: `exclude` vs. `.gitattributes`
+
+Not every file in a repository should influence rankings or appear in `repo_map`. codemap gives you two complementary controls:
+
+- **Drop completely with `exclude` in `.codemap.toml`**: Use this for vendored snapshots, test fixture corpora, build artifacts not in `.gitignore`, or archived directories that should never be parsed or indexed.
+- **Hide from rankings with `.gitattributes`**: Mark generated code (Protobuf stubs, OpenAPI clients, Prisma/GraphQL codegen, minified bundles) as `linguist-generated` or `linguist-vendored`. codemap **still parses and links imports** into those files so edges do not break, while keeping them out of `repo_map` skeletons and `SessionStart` top hubs.
+
+<CodeGroup>
+
+```toml .codemap.toml
+# Completely skip fixture corpora and legacy snapshots
+exclude = [
+  "fixtures/**",
+  "testdata/**",
+  "legacy/**",
+]
+```
+
+```text .gitattributes
+# Keep in the import graph, hide from repo_map and SessionStart hubs
+src/generated/** linguist-generated=true
+**/*.pb.go linguist-generated=true
+vendor/** linguist-vendored=true
+```
+
+</CodeGroup>
+
+## 4. Enforce architectural boundaries
+
+Use `[[boundaries]]` in `.codemap.toml` to encode layering rules that hold across languages. Glob patterns are work-tree relative and `*` does not cross `/` (use `**` for nested directories):
+
+```toml .codemap.toml
+[[boundaries]]
+name = "ui-no-db"
+from = ["src/ui/**"]
+deny = ["src/db/**"]
+
+[[boundaries]]
+name = "domain-is-pure"
+from = ["packages/domain/src/**"]
+deny = ["packages/web/**", "packages/cli/**", "packages/infra/**"]
+
+[[boundaries]]
+name = "no-test-imports-in-prod"
+from = ["src/**"]
+deny = ["tests/**", "**/__fixtures__/**"]
+```
+
+Once configured, violations surface in two places automatically:
+1. **Immediately on edit**: The `PostToolUse` hook re-indexes the edited file in ~10 ms and warns Claude Code only if that edit *introduced* a new violation.
+2. **Across the repository**: `codemap diagnostics` (CLI and MCP) lists every violation with file path, line number, target, and rule name.
+
+## 5. Tune history, bots, and ownership
+
+Commit history powers three signals: **hotspots** (most frequently edited files), **main developer** (`main-dev-by-revs`), and **logical coupling** (files that routinely change in the same commits — including non-code files like `.sql` migrations, `.proto` schemas, `.json` configs, and `.mdx` docs).
+
+```toml .codemap.toml
+[history]
+exclude_authors = [
+  "dependabot[bot]",
+  "renovate[bot]",
+  "github-actions[bot]",
+]
+max_commits = 10000
+
+[coupling]
+min_revs = 5
+min_shared_revs = 5
+min_coupling = 30
+max_coupling = 100
+max_changeset_size = 30
+```
+
+- **Exclude automation bots**: Add bots to `[history].exclude_authors` so automated lockfile or formatting sweeps do not skew `main_developer` or pollute co-change pairs.
+- **Cap initial walks on massive histories**: `[history].max_commits` defaults to `10_000` (set `0` for unlimited). Subsequent syncs walk incrementally from the stored `history_head` SHA.
+- **Rename continuity**: `git mv` renames are tracked chronologically oldest-first so authorship and co-change coupling carry forward cleanly to the new filename.
+- **Shallow clones**: In CI or `--depth 1` clones, codemap detects the shallow repository and includes a `history_note` explaining why coupling/hotspots are sparse. Run `git fetch --unshallow` (or fetch sufficient depth) if you need history metrics in CI.
+- **CODEOWNERS**: Place your ownership file at `.github/CODEOWNERS`, `CODEOWNERS`, or `docs/CODEOWNERS` (checked in that order, under 3 MB). Invalid patterns or malformed owners appear in `diagnostics.codeowners_errors`.
+
+## 6. Daily workflows (Claude Code, CLI, and CI)
+
+```mermaid
+flowchart LR
+  I["codemap init / --local"] --> SS["SessionStart (auto hubs & scripts)"]
+  SS --> RM["repo_map --focus (orient in 1 call)"]
+  RM --> PRE["PreToolUse / file_context (tests + coupling)"]
+  PRE --> ED["Edit / Write"]
+  ED --> POST["PostToolUse (~10 ms delta check)"]
+  POST --> IMP["impact --base main (PR blast radius)"]
+  IMP --> CI["CI: diagnostics --json"]
+```
+
+### Orienting in an unfamiliar area
+
+At the start of a Claude Code session, `SessionStart` already injects the current branch, uncommitted files, package manifests with runnable scripts, top depended-on hubs, and diagnostic counts. To drill into a specific subsystem without reading dozens of full source files, call `repo_map` with `focus`:
+
+```bash
+codemap map --focus packages/billing/src --max-chars 20000
+```
+
+`focus` biases personalized PageRank toward that directory so its internal hubs and direct dependencies rise to the top with compact declaration skeletons.
+
+### Editing high-fan-in modules safely
+
+Before Claude Code runs `Edit` or `Write`, the `PreToolUse` hook automatically injects the file's direct and transitive dependent counts, related tests, `CODEOWNERS`, main developer, and logically coupled files once per session. For a deep refactor, call `file_context` first to inspect the full lists and verify whether any co-changing `.sql`, schema, or config files need matching updates.
+
+### Pre-PR blast radius and reviewer checks
+
+Before opening a pull request, inspect the full branch impact against your base branch:
+
+```bash
+codemap impact --base main
+```
+
+This returns every file affected directly or transitively (with hop depth), every test file covering those affected paths (including Rust inline `#[cfg(test)]` modules), and the deduplicated `CODEOWNERS` reviewers for the touched surface.
+
+### Running codemap as a CI architectural gate
+
+Because `codemap diagnostics --json` requires no language servers or test execution, it runs in under 200 ms even on multi-thousand-file monorepos — making it ideal as a fast pull-request check:
+
+```yaml .github/workflows/codemap-check.yml
+name: Architectural diagnostics
+on: [pull_request]
+
+jobs:
+  codemap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install codemap
+        run: cargo install --git https://github.com/jmclaughlin724/code-map.git --locked
+      - name: Enforce boundaries, cycles, and CODEOWNERS validity
+        run: |
+          out=$(codemap diagnostics --json)
+          echo "$out" | jq '{
+            cycles: (.cycles | length),
+            boundary_violations: (.boundary_violations | length),
+            codeowners_errors: (.codeowners_errors | length)
+          }'
+          echo "$out" | jq -e '
+            (.cycles | length) == 0 and
+            (.boundary_violations | length) == 0 and
+            (.codeowners_errors | length) == 0
+          ' > /dev/null
+```
+
+See the [Benchmarks page](/benchmarks) for measured latencies and token-reduction findings on real repositories, or jump to [Configuration](/configuration) for the complete `.codemap.toml` schema.

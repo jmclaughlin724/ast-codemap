@@ -24,13 +24,14 @@ impl Fixture {
             repo: TempDir::new().unwrap(),
             home: TempDir::new().unwrap(),
         };
+        std::fs::write(f.home.path().join("empty.gitconfig"), "").unwrap();
         f.git(&["init", "-q", "-b", "main"]);
         f
     }
 
     /// The work tree as codemap reports it (macOS temporary directories sit behind a symlink).
     fn root(&self) -> PathBuf {
-        self.repo.path().canonicalize().unwrap()
+        dunce::canonicalize(self.repo.path()).unwrap()
     }
 
     fn write(&self, rel: &str, text: &str) {
@@ -42,9 +43,16 @@ impl Fixture {
     fn isolate<'c>(&self, cmd: &'c mut Command) -> &'c mut Command {
         cmd.current_dir(self.repo.path())
             .env("HOME", self.home.path())
+            .env("USERPROFILE", self.home.path())
             .env_remove("XDG_CACHE_HOME")
             .env_remove("CLAUDE_PROJECT_DIR")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("CODEX_PROJECT_DIR")
+            .env_remove("CODEMAP_PROJECT_DIR")
+            .env_remove("PLUGIN_ROOT")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                self.home.path().join("empty.gitconfig"),
+            )
             .env("GIT_CONFIG_NOSYSTEM", "1")
     }
 
@@ -56,7 +64,7 @@ impl Fixture {
         let email = format!("{}@example.com", author.to_lowercase());
         let out = self
             .isolate(&mut Command::new("git"))
-            .args(["-c", "commit.gpgsign=false"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
             .args(args)
             .env("GIT_AUTHOR_NAME", author)
             .env("GIT_AUTHOR_EMAIL", &email)
@@ -244,7 +252,7 @@ fn repo_map_cuts_the_first_skeleton_to_fit_a_small_budget() {
     full["files"] = json!([]);
     let header = serde_json::to_string(&full).unwrap().len();
     // Room for the header and all but the last character of the top-ranked file.
-    let budget = header + serde_json::to_string(&first).unwrap().len();
+    let budget = header + serde_json::to_string(&first).unwrap().len() - 1;
     let map = f.json(&["map", "--max-chars", &budget.to_string()]);
     let files = map["files"].as_array().unwrap();
     assert_eq!(files.len(), 1);
@@ -336,11 +344,15 @@ fn init_writes_the_config_once_and_keeps_the_index_out_of_git() {
         &std::fs::read_to_string(f.repo.path().join(".codemap/config.schema.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(schema["required"].as_array().unwrap().len(), 6, "{schema}");
+    assert_eq!(
+        schema["properties"].as_object().unwrap().len(),
+        6,
+        "{schema}"
+    );
     let again = f.codemap(&["init"], "");
     assert_eq!(again.status.code(), Some(1));
     f.json(&["index"]);
-    assert!(f.repo.path().join(".codemap/index-v1.sqlite3").is_file());
+    assert!(f.repo.path().join(".codemap/index-v2.sqlite3").is_file());
     let status = Command::new("git")
         .args(["status", "--porcelain"])
         .current_dir(f.repo.path())
@@ -529,18 +541,19 @@ fn go_exports_follow_identifier_case() {
     assert_eq!(hits["hits"][0]["exported"], false);
 }
 
-/// Needs `ruff` on PATH (decision 4: Python edges come from `ruff analyze graph`).
+/// Native Python import resolution (no `ruff` required on PATH): exact line numbers,
+/// `if TYPE_CHECKING:` type-only classification, external imports, and broken relative imports.
 #[test]
-fn python_edges_from_ruff() {
+fn python_edges_native_without_ruff() {
     let f = Fixture::new();
     f.write(
         "pyproject.toml",
-        "[project]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+        "[project]\nname = \"fixture\"\nversion = \"0.1.0\"\n\n[tool.poe.tasks]\ntest = \"pytest\"\n",
     );
     f.write("pkg/__init__.py", "");
     f.write(
         "pkg/a.py",
-        "from pkg import b\n\n\ndef run():\n    return b.value\n",
+        "import json\nfrom pkg import b\nfrom .missing import x\n\n\ndef run():\n    return b.value\n",
     );
     f.write("pkg/b.py", "value = 1\n");
     f.write(
@@ -553,8 +566,33 @@ fn python_edges_from_ruff() {
     f.write("pkg/right.py", "from pkg import left\n");
     f.init();
     f.commit_all("Ada", "initial");
-    let d = f.json(&["diagnostics"]);
-    assert_eq!(d["index_notes"], json!([]), "ruff must be installed");
+    // Strip PATH so ruff cannot possibly be found, proving resolution is 100% native.
+    let out = f
+        .isolate(&mut Command::new(env!("CARGO_BIN_EXE_codemap")))
+        .env("PATH", "")
+        .args(["--json", "diagnostics"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(d["index_notes"], json!([]));
+    assert_eq!(d["import_cycles"], json!([["pkg/left.py", "pkg/right.py"]]));
+    assert_eq!(
+        d["unresolved_imports"],
+        json!([{"path": "pkg/a.py", "specifier": ".missing", "line": 3}])
+    );
+
+    let a = f.json(&["context", "pkg/a.py"]);
+    assert_eq!(strings(&a["external_imports"]), ["json"]);
+    assert_eq!(
+        a["imports"],
+        json!([{"path": "pkg/b.py", "kind": "python", "line": 2}])
+    );
+
     let b = f.json(&["context", "pkg/b.py"]);
     let dependents: Vec<&str> = b["dependents"]
         .as_array()
@@ -564,13 +602,233 @@ fn python_edges_from_ruff() {
         .collect();
     assert!(dependents.contains(&"pkg/a.py"), "{dependents:?}");
     assert_eq!(strings(&b["tests"]), ["pkg/test_a.py"]);
-    // models -> views only under `if TYPE_CHECKING:`, so models <-> views is not a load-time cycle.
-    assert_eq!(d["import_cycles"], json!([["pkg/left.py", "pkg/right.py"]]));
+
     let views = f.json(&["context", "pkg/views.py"]);
     assert_eq!(
         views["dependents"],
-        json!([{"path": "pkg/models.py", "kind": "python_type", "line": 0}])
+        json!([{"path": "pkg/models.py", "kind": "python_type", "line": 6}])
     );
+
+    let proj = f.json(&["project"]);
+    assert_eq!(proj["manifests"][0]["scripts"][0]["name"], "test");
+}
+
+#[test]
+fn go_imports_cycles_boundaries_tests_and_manifest_metadata() {
+    let f = Fixture::new();
+    f.write("go.mod", "module example.com/app\n\ngo 1.23\n");
+    f.write(
+        "cmd/app/main.go",
+        "package main\n\nimport (\n\t\"fmt\"\n\t\"example.com/app/internal/auth\"\n\t\"example.com/app/internal/missing\"\n)\n\nfunc main() { fmt.Println(auth.Check()) }\n",
+    );
+    f.write(
+        "internal/auth/token.go",
+        "package auth\n\nimport \"example.com/app/internal/db\"\n\nfunc Check() bool { return db.Ok() }\n",
+    );
+    f.write(
+        "internal/auth/token_test.go",
+        "package auth\n\nimport \"testing\"\n\nfunc TestCheck(t *testing.T) { Check() }\n",
+    );
+    f.write(
+        "internal/db/db.go",
+        "package db\n\nfunc Ok() bool { return true }\n",
+    );
+    f.init();
+    let cfg = std::fs::read_to_string(f.repo.path().join(".codemap.toml")).unwrap();
+    f.write(
+        ".codemap.toml",
+        &format!(
+            "{}\n[[boundaries]]\nname = \"auth-no-db\"\nfrom = [\"internal/auth/**\"]\ndeny = [\"internal/db/**\"]\n",
+            cfg.replace("boundaries = []\n", "")
+        ),
+    );
+    f.commit_all("Ada", "initial");
+
+    let d = f.json(&["diagnostics"]);
+    assert_eq!(
+        d["boundary_violations"],
+        json!([{"rule": "auth-no-db", "from": "internal/auth/token.go", "to": "internal/db/db.go", "line": 3}])
+    );
+    assert_eq!(
+        d["unresolved_imports"],
+        json!([{"path": "cmd/app/main.go", "specifier": "example.com/app/internal/missing", "line": 6}])
+    );
+
+    let imp = f.json(&["impact", "internal/db/db.go"]);
+    assert!(
+        strings(&imp["tests"]).contains(&"internal/auth/token_test.go".to_string()),
+        "{imp}"
+    );
+    let proj = f.json(&["project"]);
+    assert_eq!(proj["manifests"][0]["name"], "example.com/app");
+    assert_eq!(
+        proj["manifests"][0]["entry_points"],
+        json!(["main: cmd/app"])
+    );
+}
+
+#[test]
+fn incremental_js_sync_and_mcp_stay_accurate_on_file_create_and_delete() {
+    let f = Fixture::new();
+    f.write("a.ts", "import { b } from './b';\nexport const a = b;\n");
+    f.write("x.ts", "import { c } from './c';\nexport const x = c;\n");
+    f.write("c.ts", "export const c = 1;\n");
+    f.init();
+    f.commit_all("Ada", "t0");
+
+    let d0 = f.json(&["diagnostics"]);
+    assert_eq!(
+        d0["unresolved_imports"],
+        json!([{"path": "a.ts", "specifier": "./b", "line": 1}])
+    );
+
+    // Create b.ts and delete c.ts without touching a.ts or x.ts.
+    f.write("b.ts", "export const b = 2;\n");
+    std::fs::remove_file(f.repo.path().join("c.ts")).unwrap();
+
+    let d1 = f.json(&["diagnostics"]);
+    assert_eq!(
+        d1["unresolved_imports"],
+        json!([{"path": "x.ts", "specifier": "./c", "line": 1}])
+    );
+    let b = f.json(&["context", "b.ts"]);
+    assert_eq!(b["dependents"][0]["path"], "a.ts");
+    let x = f.json(&["context", "x.ts"]);
+    assert_eq!(x["imports"], json!([]));
+    assert_eq!(
+        x["unresolved_imports"],
+        json!([{"path": "x.ts", "specifier": "./c", "line": 1}])
+    );
+}
+
+#[test]
+fn init_local_mode_and_partial_config_and_graceful_malformed_config_hooks() {
+    let f = Fixture::new();
+    f.write("a.ts", "export const a = 1;\n");
+    f.commit_all("Ada", "initial");
+
+    // Local gitignored config works without touching git status.
+    let init_local = f.codemap(&["init", "--local"], "");
+    assert!(init_local.status.success());
+    assert!(f.repo.path().join(".codemap/config.toml").is_file());
+    let status = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(f.repo.path())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&status.stdout), "");
+
+    // Empty / partial config defaults omitted keys cleanly.
+    f.write(".codemap/config.toml", "exclude = []\n");
+    let map = f.json(&["map"]);
+    assert_eq!(map["indexed_files"], 1);
+
+    // Malformed config does not crash hooks with exit code 1; SessionStart surfaces the error.
+    f.write(".codemap.toml", "not valid toml ===\n");
+    let start = f
+        .hook(
+            "session-start",
+            &json!({"hook_event_name": "SessionStart", "session_id": "s1", "transcript_path": "/t", "cwd": f.root(), "source": "startup"}),
+        )
+        .unwrap();
+    assert!(
+        start["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("configuration error")
+    );
+    let pre = f.hook(
+        "pre-edit",
+        &json!({"hook_event_name": "PreToolUse", "session_id": "s1", "transcript_path": "/t", "cwd": f.root(), "tool_name": "Edit",
+                "tool_use_id": "u1", "tool_input": {"file_path": f.root().join("a.ts"), "old_string": "1", "new_string": "2"}}),
+    );
+    assert_eq!(pre, None);
+}
+
+#[test]
+fn logical_coupling_includes_non_code_files_and_rename_preserves_history() {
+    let f = Fixture::new();
+    f.write("src/store.ts", "export const v = 0;\n");
+    f.write("src/schema.sql", "-- v0\n");
+    f.init();
+    f.commit_all("Ada", "init");
+    for i in 1..6 {
+        f.write("src/store.ts", &format!("export const v = {i};\n"));
+        f.write("src/schema.sql", &format!("-- v{i}\n"));
+        f.commit_all("Ada", &format!("rev {i}"));
+    }
+    // Pure `git mv` by Bob must preserve Ada's 6 revisions and schema.sql coupling without
+    // crowning Bob as main developer.
+    f.git_as("Bob", &["mv", "src/store.ts", "src/db_store.ts"]);
+    f.git_as("Bob", &["commit", "-q", "-m", "rename store"]);
+
+    let ctx = f.json(&["context", "src/db_store.ts"]);
+    assert_eq!(ctx["revisions"], 6);
+    assert_eq!(ctx["main_developer"]["name"], "Ada");
+    assert_eq!(ctx["main_developer"]["ownership"], 100);
+    assert_eq!(ctx["co_changes"][0]["path"], "src/schema.sql");
+    assert_eq!(ctx["co_changes"][0]["degree"], 100);
+}
+
+#[test]
+fn rust_mod_edges_do_not_inflate_impact_and_inline_tests_are_reported() {
+    let f = Fixture::new();
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    f.write(
+        "src/lib.rs",
+        "pub struct RootErr;\npub mod leaf;\npub mod caller;\n",
+    );
+    f.write(
+        "src/leaf.rs",
+        "pub fn leaf() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn ok() { super::leaf(); }\n}\n",
+    );
+    f.write(
+        "src/caller.rs",
+        "use crate::RootErr;\npub fn make() -> RootErr { RootErr }\n",
+    );
+    f.init();
+    f.commit_all("Ada", "initial");
+
+    let imp = f.json(&["impact", "src/leaf.rs"]);
+    assert_eq!(
+        imp["dependents"],
+        json!([]),
+        "`mod leaf;` in lib.rs must not pull caller.rs into leaf.rs impact: {imp}"
+    );
+    assert_eq!(strings(&imp["tests"]), ["src/leaf.rs"]);
+}
+
+#[test]
+fn multi_dot_same_stem_tests_do_not_cross_match_siblings() {
+    let f = Fixture::new();
+    f.write("src/auth.service.ts", "export const svc = 1;\n");
+    f.write("src/auth.service.spec.ts", "export const t1 = 1;\n");
+    f.write("src/auth.controller.spec.ts", "export const t2 = 1;\n");
+    f.init();
+    f.commit_all("Ada", "initial");
+
+    let c = f.json(&["context", "src/auth.service.ts"]);
+    assert_eq!(strings(&c["tests"]), ["src/auth.service.spec.ts"]);
+}
+
+#[test]
+fn unparsed_files_are_reported_in_diagnostics() {
+    let f = Fixture::new();
+    f.write("good.ts", "export const ok = 1;\n");
+    f.write("bad.ts", "export function (((\n");
+    f.init();
+    f.commit_all("Ada", "initial");
+
+    let d = f.json(&["diagnostics"]);
+    assert_eq!(
+        d["unparsed_files"],
+        json!([{"path": "bad.ts", "reason": "syntax error"}])
+    );
+    let m = f.json(&["map"]);
+    assert_eq!(m["unparsed_files"], 1);
 }
 
 #[test]
@@ -796,6 +1054,215 @@ fn cli_fails_outside_a_git_work_tree() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("is not inside a git work tree"));
 }
 
+#[test]
+fn codex_hook_adapter_matches_strict_codex_wire_format() {
+    let f = typescript();
+    let root = f.root();
+    let run = |action: &str, payload: &Value| -> Option<Value> {
+        let out = f.codemap(&["hook", "--agent", "codex", action], &payload.to_string());
+        assert!(
+            out.status.success(),
+            "codex hook {action}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8(out.stdout).unwrap();
+        if text.trim().is_empty() {
+            None
+        } else {
+            Some(serde_json::from_str(&text).unwrap())
+        }
+    };
+
+    let ss = run(
+        "session-start",
+        &json!({"hook_event_name": "SessionStart", "session_id": "thr_1", "transcript_path": null, "cwd": root, "source": "startup"}),
+    )
+    .unwrap();
+    assert_eq!(ss["continue"], true);
+    let hso = ss["hookSpecificOutput"].as_object().unwrap();
+    assert_eq!(hso.get("hookEventName"), Some(&json!("SessionStart")));
+    assert!(
+        !hso.contains_key("watchPaths"),
+        "Codex rejects unknown watchPaths field: {ss}"
+    );
+    assert!(
+        hso["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("codemap indexed 8 source files")
+    );
+
+    let pre = run(
+        "pre-edit",
+        &json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "thr_1",
+            "transcript_path": null,
+            "cwd": root,
+            "tool_name": "apply_patch",
+            "tool_input": {"input": "*** Begin Patch\n*** Update File: src/db/query.ts\n@@\n*** End Patch\n"}
+        }),
+    )
+    .unwrap();
+    assert_eq!(pre["continue"], true);
+    assert_eq!(pre["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    assert!(
+        pre["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("src/db/query.ts")
+    );
+
+    f.write("src/a.ts", "import { missing } from './does-not-exist';\n");
+    let post = run(
+        "post-edit",
+        &json!({
+            "hook_event_name": "PostToolUse",
+            "session_id": "thr_1",
+            "cwd": root,
+            "tool_name": "apply_patch",
+            "tool_input": {"input": "*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch"}
+        }),
+    )
+    .unwrap();
+    assert_eq!(post["continue"], true);
+    assert_eq!(post["hookSpecificOutput"]["hookEventName"], "PostToolUse");
+    assert!(
+        post["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("./does-not-exist")
+    );
+}
+
+#[test]
+fn antigravity_hook_adapter_emits_inject_steps_and_json_noop() {
+    let f = typescript();
+    let root = f.root();
+    let run = |action: &str, payload: &Value| -> Value {
+        let out = f.codemap(
+            &["hook", "--agent", "antigravity", action],
+            &payload.to_string(),
+        );
+        assert!(
+            out.status.success(),
+            "antigravity hook {action}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("Antigravity hooks must always emit JSON")
+    };
+
+    let ss = run(
+        "session-start",
+        &json!({"conversationId": "conv-1", "workspacePaths": [root], "hookEventName": "SessionStart"}),
+    );
+    let msg = ss["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(msg.contains("codemap indexed 8 source files"), "{msg}");
+
+    let post = run(
+        "post-edit",
+        &json!({
+            "conversationId": "conv-1",
+            "cwd": root,
+            "hookEventName": "PostToolUse",
+            "toolCall": {"id": "t1", "name": "edit_file", "args": {"Path": root.join("src/a.ts")}}
+        }),
+    );
+    assert_eq!(post, json!({}));
+
+    let elsewhere = TempDir::new().unwrap();
+    let noop = run(
+        "session-start",
+        &json!({"conversationId": "conv-2", "cwd": elsewhere.path(), "hookEventName": "SessionStart"}),
+    );
+    assert_eq!(noop, json!({}));
+}
+
+#[test]
+fn hermes_hook_adapter_deduplicates_session_context_and_reindexes() {
+    let f = typescript();
+    let root = f.root();
+    let run = |action: &str, payload: &Value| -> Value {
+        let out = f.codemap(&["hook", "--agent", "hermes", action], &payload.to_string());
+        assert!(
+            out.status.success(),
+            "hermes hook {action}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("Hermes hooks must always emit JSON")
+    };
+
+    let payload =
+        json!({"hook_event_name": "pre_llm_call", "session_id": "hermes-s1", "cwd": root});
+    let first = run("session-start", &payload);
+    assert!(
+        first["context"]
+            .as_str()
+            .unwrap()
+            .contains("codemap indexed 8 source files")
+    );
+    let second = run("session-start", &payload);
+    assert_eq!(second, json!({}));
+
+    let post = run(
+        "post-edit",
+        &json!({
+            "hook_event_name": "post_tool_call",
+            "session_id": "hermes-s1",
+            "cwd": root,
+            "tool_name": "write_file",
+            "tool_input": {"path": "src/a.ts"}
+        }),
+    );
+    assert_eq!(post, json!({}));
+}
+
+#[test]
+fn mcp_requires_explicit_repo_when_spawned_inside_plugin_root() {
+    let f = typescript();
+    let root = f.root();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codemap"));
+    f.isolate(&mut cmd)
+        .env("PLUGIN_ROOT", &root)
+        .env_remove("CODEMAP_PROJECT_DIR")
+        .env_remove("CODEX_PROJECT_DIR")
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let requests = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "plugin-test", "version": "0"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "project_info", "arguments": {}}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "project_info", "arguments": {"repo": root}}}),
+    ];
+    for req in &requests {
+        writeln!(stdin, "{req}").unwrap();
+    }
+    drop(stdin);
+    let stdout = child.stdout.take().unwrap();
+    let responses: Vec<Value> = BufReader::new(stdout)
+        .lines()
+        .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+        .collect();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(responses[1]["result"]["isError"], true);
+    assert!(
+        responses[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("pass the workspace path in the `repo` argument"),
+        "{}",
+        responses[1]
+    );
+    assert_ne!(responses[2]["result"]["isError"], true, "{}", responses[2]);
+}
+
 /// The reference pages' generated inputs in `docs/_generated/`: the `.codemap.toml` JSON Schema,
 /// each MCP tool's input and output schemas from `tools/list`, and the CLI reference from the
 /// clap definition (clap-markdown). Fails when they are stale; `CODEMAP_UPDATE_DOCS=1 cargo test
@@ -868,5 +1335,190 @@ fn docs_reference_is_current() {
     assert!(
         stale.is_empty(),
         "stale docs reference files (rerun with CODEMAP_UPDATE_DOCS=1): {stale:?}"
+    );
+}
+
+#[test]
+fn plugin_manifests_and_versions_are_consistent() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let version = env!("CARGO_PKG_VERSION");
+
+    for required in [
+        "LICENSE",
+        "README.md",
+        "assets/logo.svg",
+        "assets/icon.png",
+        ".claude-plugin/icon.png",
+        "scripts/codemap",
+        "scripts/codemap.cmd",
+        "scripts/codemap.ps1",
+        "skills/codemap/SKILL.md",
+    ] {
+        assert!(
+            root.join(required).is_file(),
+            "missing required file {required}"
+        );
+    }
+
+    for icon in [".claude-plugin/icon.png", "assets/icon.png"] {
+        let bytes = std::fs::read(root.join(icon)).unwrap();
+        assert!(
+            bytes.len() >= 24 && &bytes[..8] == b"\x89PNG\r\n\x1a\n",
+            "{icon} must be a valid PNG"
+        );
+        let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+        assert_eq!(width, height, "{icon} must be square");
+        assert!(
+            (512..=2048).contains(&width),
+            "{icon} dimensions {width}x{height} must be within 512..=2048"
+        );
+    }
+
+    for versioned in [
+        "plugin.json",
+        ".claude-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+        ".antigravity-plugin/plugin.json",
+    ] {
+        let raw = std::fs::read_to_string(root.join(versioned)).unwrap();
+        let val: Value = serde_json::from_str(&raw)
+            .unwrap_or_else(|e| panic!("invalid JSON in {versioned}: {e}"));
+        assert_eq!(
+            val["version"].as_str(),
+            Some(version),
+            "{versioned} version must match Cargo.toml ({version})"
+        );
+    }
+
+    let claude_mp: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join(".claude-plugin/marketplace.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        claude_mp["plugins"][0]["version"].as_str(),
+        Some(version),
+        ".claude-plugin/marketplace.json plugin version must match Cargo.toml"
+    );
+
+    for json_file in [
+        "mcp.json",
+        ".mcp.json",
+        "mcp_config.json",
+        "hooks.json",
+        "hooks/hooks.json",
+        "hooks/codex-hooks.json",
+        ".agents/plugins/marketplace.json",
+    ] {
+        let raw = std::fs::read_to_string(root.join(json_file)).unwrap();
+        let _: Value = serde_json::from_str(&raw)
+            .unwrap_or_else(|e| panic!("invalid JSON in {json_file}: {e}"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn launcher_downloads_and_verifies_prebuilt_release_archive() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        ("macos", "x86_64") => "x86_64-apple-darwin",
+        ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
+        ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
+        other => panic!("unsupported unix test target: {other:?}"),
+    };
+    let version = env!("CARGO_PKG_VERSION");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    // Build a fake release directory with a real tar.gz archive and SHA256SUMS.
+    let release_dir = TempDir::new().unwrap();
+    let stage = release_dir.path().join(format!("codemap-{target}"));
+    std::fs::create_dir_all(&stage).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_codemap"), stage.join("codemap")).unwrap();
+    let archive = format!("codemap-{target}.tar.gz");
+    let tar = Command::new("tar")
+        .current_dir(release_dir.path())
+        .args(["-czf", &archive, &format!("codemap-{target}")])
+        .output()
+        .unwrap();
+    assert!(
+        tar.status.success(),
+        "tar failed: {}",
+        String::from_utf8_lossy(&tar.stderr)
+    );
+
+    let sha_out = Command::new("sh")
+        .current_dir(release_dir.path())
+        .args([
+            "-c",
+            &format!(
+                "if command -v sha256sum >/dev/null 2>&1; then sha256sum '{archive}'; else shasum -a 256 '{archive}'; fi"
+            ),
+        ])
+        .output()
+        .unwrap();
+    assert!(sha_out.status.success());
+    let sums_path = release_dir.path().join("SHA256SUMS");
+    std::fs::write(&sums_path, &sha_out.stdout).unwrap();
+
+    // Stage an isolated plugin install with no target/ and no cargo/codemap on PATH.
+    let plugin = TempDir::new().unwrap();
+    let data = TempDir::new().unwrap();
+    std::fs::create_dir_all(plugin.path().join("scripts")).unwrap();
+    std::fs::copy(
+        root.join("scripts/codemap"),
+        plugin.path().join("scripts/codemap"),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        plugin.path().join("scripts/codemap"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::copy(root.join("Cargo.toml"), plugin.path().join("Cargo.toml")).unwrap();
+
+    let base_url = format!("file://{}", release_dir.path().display());
+    let run_launcher = || {
+        Command::new(plugin.path().join("scripts/codemap"))
+            .arg("--version")
+            .env("PATH", "/usr/bin:/bin")
+            .env("PLUGIN_DATA", data.path())
+            .env("CODEMAP_RELEASE_BASE_URL", &base_url)
+            .env_remove("CODEMAP_NO_DOWNLOAD")
+            .env_remove("CODEMAP_BUILD_FROM_SOURCE")
+            .output()
+            .unwrap()
+    };
+
+    let ok = run_launcher();
+    assert!(
+        ok.status.success(),
+        "launcher download failed: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ok.stdout).trim(),
+        format!("codemap {version}")
+    );
+    assert!(
+        data.path()
+            .join(format!("bin/v{version}/codemap"))
+            .is_file(),
+        "launcher should cache downloaded binary under PLUGIN_DATA/bin/v{version}/codemap"
+    );
+
+    // Corrupt SHA256SUMS, wipe cached binary, and assert tampered archive is rejected.
+    std::fs::remove_dir_all(data.path().join("bin")).unwrap();
+    std::fs::write(&sums_path, format!("{}  {archive}\n", "0".repeat(64))).unwrap();
+    let bad = run_launcher();
+    assert!(
+        !bad.status.success(),
+        "launcher must reject archive with mismatched SHA-256"
+    );
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("SHA-256 verification failed"),
+        "expected SHA-256 error on stderr, got: {}",
+        String::from_utf8_lossy(&bad.stderr)
     );
 }

@@ -1,6 +1,7 @@
 //! Keeps the index in step with the work tree: walk (gitignore-aware), stat, hash, extract in
-//! parallel, write in one transaction, then the cross-file passes (Rust module tree, Python edges
-//! from ruff, owning manifest, linguist-generated attributes).
+//! parallel, write in one transaction, then the cross-file passes (JS/TS re-resolution, Rust
+//! module/use/path linking, native Python and Go import resolution, owning manifest, and
+//! linguist-generated attributes).
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -15,8 +16,8 @@ use serde::Serialize;
 
 use crate::{
     lang::{js, tags},
-    repo::{Lang, Repo, rel_string},
-    resolve::{python, rust},
+    repo::{self, Lang, Repo, rel_string},
+    resolve::{go, python, rust},
     store::{ImportKind, Store, delete_meta, get_meta, set_meta},
 };
 
@@ -52,7 +53,9 @@ impl Lines {
             .starts
             .get(i + 1)
             .map_or(src.len(), |e| e.saturating_sub(1));
-        src.get(start..end).unwrap_or_default()
+        src.get(start..end)
+            .unwrap_or_default()
+            .trim_end_matches('\r')
     }
 }
 
@@ -72,6 +75,8 @@ pub struct Import {
     pub kind: ImportKind,
     pub line: u32,
     pub external: bool,
+    pub weight: u32,
+    pub symbols: String,
 }
 
 #[derive(
@@ -81,10 +86,12 @@ pub struct Import {
 pub enum RustItemKind {
     Mod,
     Use,
+    Path,
+    BinExe,
 }
 
-/// A `mod name;` declaration or one path of a `use` declaration, with the inline modules
-/// (`mod a { mod b { ... } }`) it sits in, outermost first.
+/// A `mod name;` declaration, expanded `use` path, inline qualified path, or `CARGO_BIN_EXE_`
+/// reference, with the inline modules (`mod a { mod b { ... } }`) enclosing it, outermost first.
 #[derive(Debug, PartialEq, Eq)]
 pub struct RustItem {
     pub kind: RustItemKind,
@@ -93,22 +100,47 @@ pub struct RustItem {
     pub line: u32,
 }
 
+/// A raw Python `import` or `from ... import ...` statement.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PythonItem {
+    pub module: String,
+    pub names: Vec<String>,
+    pub level: u32,
+    pub type_only: bool,
+    pub line: u32,
+}
+
+/// A raw Go `import` spec.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GoItem {
+    pub path: String,
+    pub line: u32,
+}
+
 pub struct Extracted {
     pub parsed: bool,
+    pub unparsed_reason: Option<String>,
+    pub has_tests: bool,
     pub symbols: Vec<Symbol>,
     pub imports: Vec<Import>,
     pub skeleton: Option<String>,
     pub rust_items: Vec<RustItem>,
+    pub python_items: Vec<PythonItem>,
+    pub go_items: Vec<GoItem>,
 }
 
 impl Extracted {
-    pub fn unparsed() -> Extracted {
+    pub fn unparsed(reason: &str) -> Extracted {
         Extracted {
             parsed: false,
+            unparsed_reason: Some(reason.to_string()),
+            has_tests: false,
             symbols: Vec::new(),
             imports: Vec::new(),
             skeleton: None,
             rust_items: Vec::new(),
+            python_items: Vec::new(),
+            go_items: Vec::new(),
         }
     }
 }
@@ -127,6 +159,12 @@ impl Extractors {
         })
     }
 
+    /// Clear `oxc_resolver`'s cached filesystem and tsconfig state. Must be called when no
+    /// concurrent resolution is in progress.
+    pub fn clear_cache(&self) {
+        self.resolver.clear_cache();
+    }
+
     fn extract(
         &self,
         lang: Lang,
@@ -136,7 +174,7 @@ impl Extractors {
         worker: &mut tags::Worker,
     ) -> Result<Extracted> {
         let Ok(src) = std::str::from_utf8(bytes) else {
-            return Ok(Extracted::unparsed());
+            return Ok(Extracted::unparsed("non-utf8"));
         };
         match lang {
             Lang::TypeScript | Lang::JavaScript => js::extract(abs, root, src, &self.resolver),
@@ -149,11 +187,13 @@ impl Extractors {
 pub struct SyncReport {
     /// Source files in the index after the sync.
     pub files: usize,
+    /// Indexed source files that failed to parse (`parsed = 0`).
+    pub unparsed: usize,
     /// Files extracted in this sync.
     pub extracted: usize,
     /// Files removed from the index in this sync.
     pub removed: usize,
-    /// Conditions that limit the index, such as a missing `ruff` or `cargo`.
+    /// Conditions that limit the index, such as failed cargo metadata or shallow git history.
     pub notes: Vec<String>,
 }
 
@@ -193,7 +233,7 @@ impl ManifestKind {
             "package.json" => ManifestKind::Npm,
             "Cargo.toml" => ManifestKind::Cargo,
             "pyproject.toml" => ManifestKind::Python,
-            "go.mod" => ManifestKind::Go,
+            "go.mod" | "go.work" => ManifestKind::Go,
             _ => return None,
         })
     }
@@ -214,10 +254,23 @@ pub struct Manifest {
     stamp: String,
 }
 
+pub struct ConfigFile {
+    pub rel: String,
+    stamp: String,
+}
+
 pub struct Scan {
     candidates: Vec<Candidate>,
     pub manifests: Vec<Manifest>,
+    /// `tsconfig*.json` and `jsconfig.json` files discovered during the walk.
+    pub ts_configs: Vec<ConfigFile>,
     notes: Vec<String>,
+}
+
+fn is_ts_config_name(name: &str) -> bool {
+    name == "tsconfig.json"
+        || name == "jsconfig.json"
+        || (name.starts_with("tsconfig.") && name.ends_with(".json"))
 }
 
 fn stamp(meta: &std::fs::Metadata) -> Result<Stamp> {
@@ -244,7 +297,8 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
     let walker = ignore::WalkBuilder::new(&repo.root)
         .overrides(overrides.build()?)
         .build();
-    let (mut candidates, mut manifests, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut candidates, mut manifests, mut ts_configs, mut notes) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for entry in walker {
         let entry = match entry {
             Ok(e) => e,
@@ -277,6 +331,11 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
                 kind,
                 stamp: format!("{rel}:{}:{}", stamp.mtime_ns, stamp.size),
             });
+        } else if is_ts_config_name(name) {
+            ts_configs.push(ConfigFile {
+                rel: rel.clone(),
+                stamp: format!("{rel}:{}:{}", stamp.mtime_ns, stamp.size),
+            });
         }
         if let Some(lang) = Lang::from_path(&abs) {
             candidates.push(Candidate {
@@ -287,9 +346,12 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
             });
         }
     }
+    manifests.sort_by(|a, b| a.rel.cmp(&b.rel));
+    ts_configs.sort_by(|a, b| a.rel.cmp(&b.rel));
     Ok(Scan {
         candidates,
         manifests,
+        ts_configs,
         notes,
     })
 }
@@ -304,7 +366,8 @@ enum Work {
         lang: Lang,
         stamp: Stamp,
         hash: Vec<u8>,
-        x: Extracted,
+        is_new: bool,
+        x: Box<Extracted>,
     },
     Vanished(String),
 }
@@ -335,6 +398,17 @@ fn gitattributes_stamp(repo: &Repo) -> String {
 
 /// Bring the index up to date with the work tree. Unchanged files cost one `stat`.
 pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncReport> {
+    Ok(sync_with_scan(repo, store, ex)?.0)
+}
+
+/// Bring the index up to date and return both the [`SyncReport`] and the [`Scan`] so callers such
+/// as `SessionStart` can reuse the discovered manifests and config files without walking again.
+pub fn sync_with_scan(
+    repo: &Repo,
+    store: &mut Store,
+    ex: &Extractors,
+) -> Result<(SyncReport, Scan)> {
+    repo::ensure_config_schema(&repo.root)?;
     let scan = scan(repo)?;
     let mut existing: HashMap<String, Stored> = HashMap::new();
     {
@@ -371,6 +445,43 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
         })
         .collect();
 
+    let manifests_fp = fingerprint(scan.manifests.iter().map(|m| m.stamp.as_str()));
+    let cargo_fp = fingerprint(
+        scan.manifests
+            .iter()
+            .filter(|m| m.kind == ManifestKind::Cargo)
+            .map(|m| m.stamp.as_str()),
+    );
+    let go_fp = fingerprint(
+        scan.manifests
+            .iter()
+            .filter(|m| m.kind == ManifestKind::Go)
+            .map(|m| m.stamp.as_str()),
+    );
+    let py_fp = fingerprint(
+        scan.manifests
+            .iter()
+            .filter(|m| m.kind == ManifestKind::Python)
+            .map(|m| m.stamp.as_str()),
+    );
+    let js_cfg_fp = fingerprint(
+        scan.manifests
+            .iter()
+            .filter(|m| m.kind == ManifestKind::Npm)
+            .map(|m| m.stamp.as_str())
+            .chain(scan.ts_configs.iter().map(|c| c.stamp.as_str())),
+    );
+    let attrs_fp = gitattributes_stamp(repo);
+    let aux_fp =
+        fingerprint([manifests_fp.as_str(), js_cfg_fp.as_str(), attrs_fp.as_str()].into_iter());
+    let aux_changed = store.meta("aux_fingerprint")?.as_deref() != Some(aux_fp.as_str());
+    let js_cfg_changed =
+        store.meta("js_config_fingerprint")?.as_deref() != Some(js_cfg_fp.as_str());
+
+    if !removed.is_empty() || !changed.is_empty() || aux_changed {
+        ex.clear_cache();
+    }
+
     let root = repo.root.as_path();
     let work: Vec<Work> = changed
         .par_iter()
@@ -383,10 +494,8 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
                 Err(e) => return Err(e).with_context(|| format!("reading {}", c.rel)),
             };
             let hash = blake3::hash(&bytes).as_bytes().to_vec();
-            if existing
-                .get(&c.rel)
-                .is_some_and(|stored| stored.hash == hash)
-            {
+            let stored = existing.get(&c.rel);
+            if stored.is_some_and(|s| s.hash == hash) {
                 return Ok(Work::Touch {
                     rel: c.rel.clone(),
                     stamp: c.stamp,
@@ -400,27 +509,19 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
                 lang: c.lang,
                 stamp: c.stamp,
                 hash,
-                x,
+                is_new: stored.is_none(),
+                x: Box::new(x),
             })
         })
         .collect::<Result<_>>()?;
 
-    let manifests_fp = fingerprint(scan.manifests.iter().map(|m| m.stamp.as_str()));
-    let cargo_fp = fingerprint(
-        scan.manifests
-            .iter()
-            .filter(|m| m.kind == ManifestKind::Cargo)
-            .map(|m| m.stamp.as_str()),
-    );
-    let attrs_fp = gitattributes_stamp(repo);
-    let aux_fp = fingerprint([manifests_fp.as_str(), attrs_fp.as_str()].into_iter());
-    let aux_changed = store.meta("aux_fingerprint")?.as_deref() != Some(aux_fp.as_str());
-
     let mut report = SyncReport {
-        notes: scan.notes,
+        notes: scan.notes.clone(),
         ..SyncReport::default()
     };
     let mut touched_langs: HashSet<Lang> = HashSet::new();
+    let mut all_removed = removed.clone();
+    let mut added_js_any = false;
     for lang in removed.iter().filter_map(|p| Lang::from_path(Path::new(p))) {
         touched_langs.insert(lang);
     }
@@ -439,6 +540,10 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
                 }
                 Work::Vanished(rel) => {
                     tx.execute("DELETE FROM files WHERE path = ?1", [rel])?;
+                    if let Some(lang) = Lang::from_path(Path::new(rel)) {
+                        touched_langs.insert(lang);
+                    }
+                    all_removed.push(rel.clone());
                     report.removed += 1;
                 }
                 Work::Extract {
@@ -446,10 +551,14 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
                     lang,
                     stamp,
                     hash,
+                    is_new,
                     x,
                 } => {
                     write_file(tx, rel, *lang, *stamp, hash, x)?;
                     touched_langs.insert(*lang);
+                    if *is_new && matches!(lang, Lang::TypeScript | Lang::JavaScript) {
+                        added_js_any = true;
+                    }
                     report.extracted += 1;
                 }
             }
@@ -459,6 +568,19 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
     report.removed += removed.len();
 
     if structural || aux_changed {
+        let removed_js: Vec<String> = all_removed
+            .iter()
+            .filter(|p| {
+                matches!(
+                    Lang::from_path(Path::new(p)),
+                    Some(Lang::TypeScript | Lang::JavaScript)
+                )
+            })
+            .cloned()
+            .collect();
+        if js_cfg_changed || added_js_any || !removed_js.is_empty() {
+            relink_js(repo, store, ex, &removed_js, added_js_any, js_cfg_changed)?;
+        }
         let cargo_changed = store.meta("cargo_fingerprint")?.as_deref() != Some(cargo_fp.as_str());
         if touched_langs.contains(&Lang::Rust) || cargo_changed {
             link_rust(
@@ -470,24 +592,39 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncRepor
                 }),
             )?;
         }
-        if touched_langs.contains(&Lang::Python) {
-            python_edges(repo, store, None)?;
+        let py_changed = store.meta("python_fingerprint")?.as_deref() != Some(py_fp.as_str());
+        if touched_langs.contains(&Lang::Python) || py_changed {
+            link_python(store, &scan.manifests, &py_fp)?;
+        }
+        let go_changed = store.meta("go_fingerprint")?.as_deref() != Some(go_fp.as_str());
+        if touched_langs.contains(&Lang::Go) || go_changed {
+            link_go(repo, store, &scan.manifests, &go_fp)?;
         }
         assign_packages(store, &scan.manifests, None)?;
         mark_generated(repo, store, None)?;
-        store.write(|tx| set_meta(tx, "aux_fingerprint", &aux_fp))?;
+        store.write(|tx| {
+            set_meta(tx, "aux_fingerprint", &aux_fp)?;
+            set_meta(tx, "js_config_fingerprint", &js_cfg_fp)?;
+            Ok(())
+        })?;
     }
     report.notes.extend(index_notes(store.conn())?);
     report.files = store
         .conn()
         .query_row("SELECT count(*) FROM files", [], |r| r.get::<_, i64>(0))?
         .try_into()?;
-    Ok(report)
+    report.unparsed = store
+        .conn()
+        .query_row("SELECT count(*) FROM files WHERE parsed = 0", [], |r| {
+            r.get::<_, i64>(0)
+        })?
+        .try_into()?;
+    Ok((report, scan))
 }
 
-/// Notes recorded by the cross-file passes (missing tools, failed metadata).
+/// Notes recorded by the cross-file and history passes (failed metadata, shallow history, etc.).
 pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
-    ["rust_note", "python_note"]
+    ["rust_note", "python_note", "history_note"]
         .iter()
         .filter_map(|k| get_meta(conn, k).transpose())
         .collect()
@@ -502,25 +639,44 @@ fn write_file(
     x: &Extracted,
 ) -> Result<i64> {
     let id: i64 = tx.query_row(
-        "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(path) DO UPDATE SET lang = excluded.lang, mtime_ns = excluded.mtime_ns, size = excluded.size,
-             hash = excluded.hash, parsed = excluded.parsed
+        "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed, unparsed_reason, has_tests)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(path) DO UPDATE SET
+             lang = excluded.lang,
+             mtime_ns = excluded.mtime_ns,
+             size = excluded.size,
+             hash = excluded.hash,
+             parsed = excluded.parsed,
+             unparsed_reason = excluded.unparsed_reason,
+             has_tests = excluded.has_tests
          RETURNING id",
-        params![rel, lang, stamp.mtime_ns, stamp.size, hash, x.parsed],
+        params![
+            rel,
+            lang,
+            stamp.mtime_ns,
+            stamp.size,
+            hash,
+            x.parsed,
+            x.unparsed_reason,
+            x.has_tests
+        ],
         |r| r.get(0),
     )?;
     tx.execute("DELETE FROM symbols WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM skeletons WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM rust_items WHERE file_id = ?1", [id])?;
-    // Python and Rust edges come from the cross-file passes, which rewrite them.
+    tx.execute("DELETE FROM python_items WHERE file_id = ?1", [id])?;
+    tx.execute("DELETE FROM go_items WHERE file_id = ?1", [id])?;
+    // Python, Rust, and Go edges come from their cross-file passes, which rewrite them.
     tx.execute(
-        "DELETE FROM imports WHERE src = ?1 AND kind NOT IN (?2, ?3, ?4, ?5)",
+        "DELETE FROM imports WHERE src = ?1 AND kind NOT IN (?2, ?3, ?4, ?5, ?6)",
         params![
             id,
             ImportKind::Python,
             ImportKind::PythonType,
             ImportKind::Mod,
-            ImportKind::Use
+            ImportKind::Use,
+            ImportKind::Go
         ],
     )?;
     let mut sym = tx.prepare_cached("INSERT INTO symbols(file_id, name, kind, line, end_line, exported, signature) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
@@ -535,7 +691,9 @@ fn write_file(
             s.signature
         ])?;
     }
-    let mut imp = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
+    let mut imp = tx.prepare_cached(
+        "INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?;
     for i in &x.imports {
         imp.execute(params![
             id,
@@ -543,7 +701,9 @@ fn write_file(
             i.target,
             i.kind,
             i.line,
-            i.external
+            i.external,
+            i.weight,
+            i.symbols
         ])?;
     }
     if let Some(s) = &x.skeleton {
@@ -552,11 +712,11 @@ fn write_file(
             params![id, s],
         )?;
     }
-    let mut item = tx.prepare_cached(
+    let mut ritem = tx.prepare_cached(
         "INSERT INTO rust_items(file_id, kind, inline, text, line) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     for i in &x.rust_items {
-        item.execute(params![
+        ritem.execute(params![
             id,
             <&str>::from(i.kind),
             i.inline.join("::"),
@@ -564,12 +724,104 @@ fn write_file(
             i.line
         ])?;
     }
+    let mut pitem = tx.prepare_cached(
+        "INSERT INTO python_items(file_id, module, names, level, type_only, line) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?;
+    for i in &x.python_items {
+        pitem.execute(params![
+            id,
+            i.module,
+            i.names.join("\n"),
+            i.level,
+            i.type_only,
+            i.line
+        ])?;
+    }
+    let mut gitem =
+        tx.prepare_cached("INSERT INTO go_items(file_id, path, line) VALUES (?1, ?2, ?3)")?;
+    for i in &x.go_items {
+        gitem.execute(params![id, i.path, i.line])?;
+    }
     Ok(id)
 }
 
-/// Rebuild Rust `mod`/`use` edges from the module tree. With `refresh`, crate roots are read
-/// again from `cargo metadata` and cached under that Cargo.toml fingerprint; otherwise the cached
-/// roots are used.
+/// Re-resolve affected JS/TS imports in `imports` after files are created/deleted or
+/// `package.json` / `tsconfig*.json` changes.
+fn relink_js(
+    repo: &Repo,
+    store: &mut Store,
+    ex: &Extractors,
+    removed: &[String],
+    added_any: bool,
+    full_relink: bool,
+) -> Result<()> {
+    let removed_set: HashSet<&str> = removed.iter().map(String::as_str).collect();
+    struct Pending {
+        rowid: i64,
+        src_path: String,
+        specifier: String,
+        kind: ImportKind,
+        line: u32,
+        weight: u32,
+        symbols: String,
+    }
+    let mut pending = Vec::new();
+    {
+        let mut stmt = store.conn().prepare(
+            "SELECT i.rowid, f.path, i.specifier, i.target, i.kind, i.line, i.external, i.weight, i.symbols
+             FROM imports i JOIN files f ON f.id = i.src
+             WHERE i.kind IN ('static', 'type', 're_export', 'dynamic', 'require')",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let target: Option<String> = r.get(3)?;
+            let external: bool = r.get(6)?;
+            let needs = full_relink
+                || (added_any && target.is_none() && !external)
+                || target.as_deref().is_some_and(|t| removed_set.contains(t));
+            if needs {
+                pending.push(Pending {
+                    rowid: r.get(0)?,
+                    src_path: r.get(1)?,
+                    specifier: r.get(2)?,
+                    kind: r.get(4)?,
+                    line: r.get(5)?,
+                    weight: r.get(7)?,
+                    symbols: r.get(8)?,
+                });
+            }
+        }
+    }
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let updates: Vec<(i64, Option<String>, bool)> = pending
+        .par_iter()
+        .map(|p| {
+            let abs = repo.root.join(&p.src_path);
+            let resolved = js::resolve_specifier(
+                &p.specifier,
+                p.kind,
+                p.line,
+                p.weight,
+                p.symbols.clone(),
+                &abs,
+                &repo.root,
+                &ex.resolver,
+            );
+            (p.rowid, resolved.target, resolved.external)
+        })
+        .collect();
+    store.write(|tx| {
+        let mut upd =
+            tx.prepare_cached("UPDATE imports SET target = ?2, external = ?3 WHERE rowid = ?1")?;
+        for (rowid, target, external) in updates {
+            upd.execute(params![rowid, target, external])?;
+        }
+        Ok(())
+    })
+}
+
 /// The Cargo manifests to read again with `cargo metadata`, and their fingerprint.
 struct CargoRefresh<'a> {
     manifests: &'a [Manifest],
@@ -591,13 +843,9 @@ fn link_rust(repo: &Repo, store: &mut Store, refresh: Option<CargoRefresh<'_>>) 
                 .filter(|m| m.kind == ManifestKind::Cargo)
                 .map(|m| m.rel.as_str())
                 .collect();
-            match rust::workspaces(&repo.root, &cargo) {
-                Ok(p) => (p, None),
-                Err(e) => (
-                    Vec::new(),
-                    Some(format!("Rust module edges unavailable: {e:#}")),
-                ),
-            }
+            let res = rust::workspaces(&repo.root, &cargo);
+            let note = (!res.notes.is_empty()).then(|| res.notes.join("; "));
+            (res.workspaces, note)
         }
         None => (cached_workspaces(store.conn())?, store.meta("rust_note")?),
     };
@@ -632,10 +880,10 @@ fn link_rust(repo: &Repo, store: &mut Store, refresh: Option<CargoRefresh<'_>>) 
     let edges = rust::link(&files, &items, &crates);
     store.write(|tx| {
         tx.execute("DELETE FROM imports WHERE kind IN (?1, ?2)", params![ImportKind::Mod, ImportKind::Use])?;
-        let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
+        let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
         for e in &edges {
             let i = &e.import;
-            ins.execute(params![e.src, i.specifier, i.target, i.kind, i.line, i.external])?;
+            ins.execute(params![e.src, i.specifier, i.target, i.kind, i.line, i.external, i.weight, i.symbols])?;
         }
         if let Some(r) = &refresh {
             set_meta(tx, "cargo_fingerprint", r.fingerprint)?;
@@ -649,52 +897,102 @@ fn link_rust(repo: &Repo, store: &mut Store, refresh: Option<CargoRefresh<'_>>) 
     })
 }
 
-/// Python edges from `ruff analyze graph`: the whole tree when `file` is `None`, else that file.
-fn python_edges(repo: &Repo, store: &mut Store, file: Option<&str>) -> Result<()> {
-    let files: Vec<String> = file.map(|f| vec![f.to_string()]).unwrap_or_default();
-    let outcome = python::graph(&repo.root, (!files.is_empty()).then_some(files.as_slice()));
-    let mut ids: HashMap<String, i64> = HashMap::new();
+/// Native Python cross-file resolution from `python_items`.
+fn link_python(store: &mut Store, manifests: &[Manifest], py_fp: &str) -> Result<()> {
+    let conn = store.conn();
+    let files: HashSet<String> = conn
+        .prepare("SELECT path FROM files WHERE lang = ?1")?
+        .query_map([Lang::Python], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut items = Vec::new();
     {
-        let mut stmt = store
-            .conn()
-            .prepare("SELECT path, id FROM files WHERE lang = ?1")?;
-        let mut rows = stmt.query([Lang::Python])?;
+        let mut stmt = conn.prepare(
+            "SELECT f.id, f.path, p.module, p.names, p.level, p.type_only, p.line
+             FROM python_items p JOIN files f ON f.id = p.file_id",
+        )?;
+        let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
-            ids.insert(r.get(0)?, r.get(1)?);
+            let names_raw: String = r.get(3)?;
+            items.push(python::Item {
+                file_id: r.get(0)?,
+                path: r.get(1)?,
+                item: PythonItem {
+                    module: r.get(2)?,
+                    names: names_raw
+                        .lines()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                    level: r.get(4)?,
+                    type_only: r.get(5)?,
+                    line: r.get(6)?,
+                },
+            });
         }
     }
+    let py_manifests: Vec<&str> = manifests
+        .iter()
+        .filter(|m| m.kind == ManifestKind::Python)
+        .map(|m| m.rel.as_str())
+        .collect();
+    let edges = python::link(&files, &items, &py_manifests);
     store.write(|tx| {
-        match outcome {
-            Ok(python::Outcome::Edges(edges)) => {
-                let kinds = params![ImportKind::Python, ImportKind::PythonType];
-                match file {
-                    Some(f) => tx.execute(
-                        "DELETE FROM imports WHERE kind IN (?1, ?2) AND src = (SELECT id FROM files WHERE path = ?3)",
-                        params![ImportKind::Python, ImportKind::PythonType, f],
-                    )?,
-                    None => tx.execute("DELETE FROM imports WHERE kind IN (?1, ?2)", kinds)?,
-                };
-                let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external) VALUES (?1, ?2, ?2, ?3, 0, 0)")?;
-                for (src, targets) in &edges.all {
-                    let Some(id) = ids.get(src) else { continue };
-                    let load_time = edges.load_time.get(src);
-                    for t in targets {
-                        let kind = if load_time.is_some_and(|l| l.contains(t)) { ImportKind::Python } else { ImportKind::PythonType };
-                        ins.execute(params![id, t, kind])?;
-                    }
-                }
-                delete_meta(tx, "python_note")?;
-            }
-            Ok(python::Outcome::NotInstalled) => {
-                set_meta(tx, "python_note", "Python import edges unavailable: ruff is not on PATH (install ruff to enable them)")?;
-            }
-            Err(e) => set_meta(tx, "python_note", &format!("Python import edges unavailable: {e:#}"))?,
+        tx.execute(
+            "DELETE FROM imports WHERE kind IN (?1, ?2)",
+            params![ImportKind::Python, ImportKind::PythonType],
+        )?;
+        let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
+        for e in &edges {
+            let i = &e.import;
+            ins.execute(params![e.src, i.specifier, i.target, i.kind, i.line, i.external, i.weight, i.symbols])?;
         }
+        set_meta(tx, "python_fingerprint", py_fp)?;
+        delete_meta(tx, "python_note")?;
         Ok(())
     })
 }
 
-/// Set `files.package` to the nearest manifest of the file's ecosystem.
+/// Native Go cross-file resolution from `go.mod` / `go.work` and `go_items`.
+fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) -> Result<()> {
+    let conn = store.conn();
+    let files: Vec<(i64, String)> = conn
+        .prepare("SELECT id, path FROM files WHERE lang = ?1 ORDER BY path")?
+        .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut items = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT f.id, f.path, g.path, g.line FROM go_items g JOIN files f ON f.id = g.file_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            items.push(go::Item {
+                file_id: r.get(0)?,
+                path: r.get(1)?,
+                import_path: r.get(2)?,
+                line: r.get(3)?,
+            });
+        }
+    }
+    let go_mods: Vec<&str> = manifests
+        .iter()
+        .filter(|m| m.kind == ManifestKind::Go && m.rel.ends_with("go.mod"))
+        .map(|m| m.rel.as_str())
+        .collect();
+    let modules = go::discover_modules(&repo.root, &go_mods);
+    let edges = go::link(&files, &items, &modules);
+    store.write(|tx| {
+        tx.execute("DELETE FROM imports WHERE kind = ?1", [ImportKind::Go])?;
+        let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
+        for e in &edges {
+            let i = &e.import;
+            ins.execute(params![e.src, i.specifier, i.target, i.kind, i.line, i.external, i.weight, i.symbols])?;
+        }
+        set_meta(tx, "go_fingerprint", go_fp)?;
+        Ok(())
+    })
+}
+
 /// A manifest's directory and ecosystem.
 #[derive(PartialEq, Eq, Hash)]
 struct ManifestKey {
@@ -732,6 +1030,9 @@ fn file_rows(conn: &Connection, only: Option<&str>) -> Result<Vec<FileRow>> {
 fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>) -> Result<()> {
     let mut by_dir: HashMap<ManifestKey, String> = HashMap::new();
     for m in manifests {
+        if m.rel.ends_with("go.work") {
+            continue;
+        }
         let dir = m
             .rel
             .rsplit_once('/')
@@ -802,7 +1103,7 @@ fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<
     })
 }
 
-/// Problems codemap reports for one file: broken relative imports and boundary-rule violations.
+/// Problems codemap reports for one file: broken internal imports and boundary-rule violations.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Problem {
     Unresolved { specifier: String },
@@ -816,16 +1117,28 @@ pub struct LineProblem {
     pub line: u32,
 }
 
+/// Import kinds that report unresolved internal imports when `target` is `None` and `external = 0`.
+pub fn is_unresolved_import(kind: ImportKind) -> bool {
+    !matches!(kind, ImportKind::Mod | ImportKind::Use)
+}
+
 pub fn file_problems(conn: &Connection, repo: &Repo, path: &str) -> Result<BTreeSet<LineProblem>> {
     let mut out = BTreeSet::new();
     let mut stmt = conn.prepare(
-        "SELECT i.specifier, i.target, i.line, i.external, i.kind FROM imports i JOIN files f ON f.id = i.src WHERE f.path = ?1",
+        "SELECT i.specifier, i.target, i.line, i.external, i.kind, tf.id
+         FROM imports i
+         JOIN files f ON f.id = i.src
+         LEFT JOIN files tf ON tf.path = i.target
+         WHERE f.path = ?1",
     )?;
     let mut rows = stmt.query([path])?;
     while let Some(r) = rows.next()? {
         let line: u32 = r.get(2)?;
-        match r.get::<_, Option<String>>(1)? {
-            Some(t) => {
+        let kind: ImportKind = r.get(4)?;
+        let target: Option<String> = r.get(1)?;
+        let target_indexed: Option<i64> = r.get(5)?;
+        match target {
+            Some(t) if target_indexed.is_some() || repo.root.join(&t).is_file() => {
                 for rule in repo.config.violated_rules(path, &t) {
                     out.insert(LineProblem {
                         problem: Problem::Boundary {
@@ -836,7 +1149,7 @@ pub fn file_problems(conn: &Connection, repo: &Repo, path: &str) -> Result<BTree
                     });
                 }
             }
-            None if !r.get::<_, bool>(3)? && is_js_import(r.get(4)?) => {
+            Some(_) if is_unresolved_import(kind) => {
                 out.insert(LineProblem {
                     problem: Problem::Unresolved {
                         specifier: r.get(0)?,
@@ -844,21 +1157,18 @@ pub fn file_problems(conn: &Connection, repo: &Repo, path: &str) -> Result<BTree
                     line,
                 });
             }
-            None => {}
+            None if !r.get::<_, bool>(3)? && is_unresolved_import(kind) => {
+                out.insert(LineProblem {
+                    problem: Problem::Unresolved {
+                        specifier: r.get(0)?,
+                    },
+                    line,
+                });
+            }
+            _ => {}
         }
     }
     Ok(out)
-}
-
-pub fn is_js_import(kind: ImportKind) -> bool {
-    matches!(
-        kind,
-        ImportKind::Static
-            | ImportKind::Type
-            | ImportKind::ReExport
-            | ImportKind::Dynamic
-            | ImportKind::Require
-    )
 }
 
 /// Re-extract one edited file (PostToolUse) and return the problems it gained.
@@ -880,16 +1190,28 @@ pub fn sync_file(
         .query_row("SELECT id FROM files WHERE path = ?1", [&rel], |r| r.get(0))
         .optional()?;
     let before = file_problems(store.conn(), repo, &rel)?;
-    // New files go through a full sync so every ignore rule applies; so do Rust files before the
-    // crate roots are cached.
-    let needs_walk =
-        known.is_none() || (lang == Lang::Rust && store.meta("cargo_workspaces")?.is_none());
+    // New files go through a full sync so every ignore rule applies and importers re-resolve; so
+    // do Rust/Python/Go files before their manifest fingerprints are cached.
+    let needs_walk = known.is_none()
+        || (lang == Lang::Rust && store.meta("cargo_workspaces")?.is_none())
+        || (lang == Lang::Python && store.meta("python_fingerprint")?.is_none())
+        || (lang == Lang::Go && store.meta("go_fingerprint")?.is_none());
     if needs_walk {
         sync(repo, store, ex)?;
     } else {
+        ex.clear_cache();
         match std::fs::read(abs) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 store.write(|tx| Ok(tx.execute("DELETE FROM files WHERE path = ?1", [&rel])?))?;
+                match lang {
+                    Lang::TypeScript | Lang::JavaScript => {
+                        relink_js(repo, store, ex, std::slice::from_ref(&rel), false, false)?;
+                    }
+                    Lang::Rust => link_rust(repo, store, None)?,
+                    Lang::Python | Lang::Go => {
+                        sync(repo, store, ex)?;
+                    }
+                }
             }
             Err(e) => return Err(e).with_context(|| format!("reading {rel}")),
             Ok(bytes) => {
@@ -899,8 +1221,17 @@ pub fn sync_file(
                 store.write(|tx| write_file(tx, &rel, lang, stamp, &hash, &x))?;
                 match lang {
                     Lang::Rust => link_rust(repo, store, None)?,
-                    Lang::Python => python_edges(repo, store, Some(&rel))?,
-                    _ => {}
+                    Lang::Python => {
+                        let scan = scan(repo)?;
+                        let py_fp = store.meta("python_fingerprint")?.unwrap_or_default();
+                        link_python(store, &scan.manifests, &py_fp)?;
+                    }
+                    Lang::Go => {
+                        let scan = scan(repo)?;
+                        let go_fp = store.meta("go_fingerprint")?.unwrap_or_default();
+                        link_go(repo, store, &scan.manifests, &go_fp)?;
+                    }
+                    Lang::TypeScript | Lang::JavaScript => {}
                 }
                 mark_generated(repo, store, Some(&rel))?;
             }
@@ -944,5 +1275,10 @@ mod tests {
         );
         assert_eq!(l.text(src, 3), "bc");
         assert_eq!(l.text(src, 6), "d");
+
+        let crlf = "fn a() {}\r\nfn b() {}\r\n";
+        let lc = Lines::new(crlf);
+        assert_eq!(lc.text(crlf, 0), "fn a() {}");
+        assert_eq!(lc.text(crlf, 11), "fn b() {}");
     }
 }

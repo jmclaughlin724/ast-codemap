@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" fill="none">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="960" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1220"/>
+      <stop offset="100%" stop-color="#111C2E"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="960" height="420" rx="16" fill="url(#bg2)"/>
+  <text x="32" y="40" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="20" font-weight="700">Measured Context Savings &amp; Speed (facebook/react · 4,584 Source Files)</text>
+  <text x="32" y="62" fill="#94A3B8" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13">Apple M4 Max (14 cores, 36 GB RAM) • Rust 1.98 LTO release • Criterion 0.8.2 baseline v0-2-0</text>
+
+  <!-- Left panel: Context Savings -->
+  <rect x="28" y="84" width="444" height="308" rx="12" fill="#162235" stroke="#263750" stroke-width="1.5"/>
+  <text x="48" y="112" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700">Context Payload Reduction (Manual Read vs. codemap)</text>
+
+  <!-- Row 1 -->
+  <text x="48" y="144" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">1. React Compiler Entrypoint (8 files)</text>
+  <text x="452" y="144" text-anchor="end" fill="#2DD4BF" font-family="ui-monospace, monospace" font-size="12" font-weight="700">8.3x smaller</text>
+  <rect x="48" y="152" width="380" height="12" rx="4" fill="#334155"/>
+  <rect x="48" y="152" width="46" height="12" rx="4" fill="#14B8A6"/>
+  <text x="48" y="179" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Manual: 96.5 KB (8 reads)  •  codemap map --focus: 11.7 KB (1 call)</text>
+
+  <!-- Row 2 -->
+  <text x="48" y="208" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">2. Full code-map/src Architecture (19 files)</text>
+  <text x="452" y="208" text-anchor="end" fill="#2DD4BF" font-family="ui-monospace, monospace" font-size="12" font-weight="700">17.5x smaller</text>
+  <rect x="48" y="216" width="380" height="12" rx="4" fill="#334155"/>
+  <rect x="48" y="216" width="22" height="12" rx="4" fill="#14B8A6"/>
+  <text x="48" y="243" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Manual: 382.5 KB (19 reads)  •  codemap map: 21.8 KB (1 call, 18 ms)</text>
+
+  <!-- Row 3 -->
+  <text x="48" y="272" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">3. Pre-Edit Risk &amp; 7 Tests for Pipeline.ts</text>
+  <text x="452" y="272" text-anchor="end" fill="#2DD4BF" font-family="ui-monospace, monospace" font-size="12" font-weight="700">89x smaller</text>
+  <rect x="48" y="280" width="380" height="12" rx="4" fill="#334155"/>
+  <rect x="48" y="280" width="6" height="12" rx="3" fill="#14B8A6"/>
+  <text x="48" y="307" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Direct callers: 81.6 KB (1.69 MB transitive)  •  PreToolUse hook: 915 B</text>
+
+  <!-- Row 4 -->
+  <text x="48" y="336" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">4. Multi-File Impact (graph.rs + render.rs)</text>
+  <text x="452" y="336" text-anchor="end" fill="#2DD4BF" font-family="ui-monospace, monospace" font-size="12" font-weight="700">145x smaller</text>
+  <rect x="48" y="344" width="380" height="12" rx="4" fill="#334155"/>
+  <rect x="48" y="344" width="4" height="12" rx="2" fill="#14B8A6"/>
+  <text x="48" y="371" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">6 affected files: 91.2 KB  •  codemap impact: 627 B (4 tests, 17 ms)</text>
+
+  <!-- Right panel: Criterion Latencies -->
+  <rect x="488" y="84" width="444" height="308" rx="12" fill="#162235" stroke="#263750" stroke-width="1.5"/>
+  <text x="508" y="112" fill="#5EEAD4" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700">Criterion Latencies on facebook/react (Log-Scaled Visual)</text>
+
+  <!-- Bar items -->
+  <text x="508" y="142" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">CODEOWNERS (7,280 files × 612 rules)</text>
+  <rect x="508" y="149" width="24" height="14" rx="4" fill="#38BDF8"/>
+  <text x="540" y="160" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">3.01 ms</text>
+
+  <text x="508" y="182" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Hook: pre-edit repeat (hook_seen fast-path)</text>
+  <rect x="508" y="189" width="32" height="14" rx="4" fill="#2DD4BF"/>
+  <text x="548" y="200" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">4.08 ms</text>
+
+  <text x="508" y="222" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Graph load + weighted PageRank (6,238 edges)</text>
+  <rect x="508" y="229" width="54" height="14" rx="4" fill="#38BDF8"/>
+  <text x="570" y="240" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">7.58 ms</text>
+
+  <text x="508" y="262" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Hook: post-edit single-file re-index (Pipeline.ts)</text>
+  <rect x="508" y="269" width="68" height="14" rx="4" fill="#2DD4BF"/>
+  <text x="584" y="280" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">9.93 ms</text>
+
+  <text x="508" y="302" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Incremental unchanged resync (4,584 stat calls)</text>
+  <rect x="508" y="309" width="136" height="14" rx="4" fill="#A78BFA"/>
+  <text x="652" y="320" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">36.36 ms</text>
+
+  <text x="508" y="342" fill="#E2E8F0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Hook: SessionStart (single-scan + 148 watches)</text>
+  <rect x="508" y="349" width="235" height="14" rx="4" fill="#FBBF24"/>
+  <text x="751" y="360" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="12" font-weight="700">175.61 ms</text>
+
+  <text x="508" y="380" fill="#94A3B8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Cold full index (4,584 files): 868.25 ms (~5,280 files/s) • 60 commits history: 10.03 ms</text>
+</svg>

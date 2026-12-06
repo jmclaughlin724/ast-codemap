@@ -16,6 +16,7 @@ use std::{
 
 use codemap::{
     graph::Graph,
+    history,
     inventory::{self, Extractors},
     owners::CodeOwners,
     repo::{self, Repo},
@@ -55,7 +56,7 @@ fn corpus() -> PathBuf {
         );
     }
     if !dir.join(repo::CONFIG_FILE).is_file() {
-        repo::init(&dir).expect("codemap init in the corpus");
+        repo::init(&dir, false).expect("codemap init in the corpus");
     }
     dir
 }
@@ -175,10 +176,10 @@ fn hook(action: &str, input: &str) {
 }
 
 fn hooks(c: &mut Criterion) {
-    let dir = corpus().canonicalize().expect("resolving the corpus");
+    let dir = dunce::canonicalize(corpus()).expect("resolving the corpus");
     let cwd = dir.display().to_string();
     let file = dir
-        .join("packages/react/src/ReactHooks.js")
+        .join("compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts")
         .display()
         .to_string();
     let base = serde_json::json!({"session_id": "bench", "transcript_path": "/t", "cwd": cwd});
@@ -216,5 +217,47 @@ fn hooks(c: &mut Criterion) {
     hook("session-end", &session_end);
 }
 
-criterion_group!(benches, codeowners, index, hooks);
+/// Multi-commit history benchmark over a synthetic 60-commit fixture (the React corpus is a
+/// `--depth 1` shallow clone).
+fn history_bench(c: &mut Criterion) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench/history-fixture");
+    if !dir.join(".git").is_dir() {
+        std::fs::create_dir_all(&dir).expect("creating history fixture");
+        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["config", "user.name", "Bench"]);
+        git(&dir, &["config", "user.email", "bench@example.com"]);
+        git(&dir, &["config", "commit.gpgsign", "false"]);
+        repo::init(&dir, false).expect("init history fixture");
+        for i in 0..60 {
+            let f1 = dir.join(format!("src/mod_{}.ts", i % 6));
+            let f2 = dir.join(format!("src/schema_{}.sql", i % 6));
+            std::fs::create_dir_all(f1.parent().unwrap()).unwrap();
+            std::fs::write(&f1, format!("export const v = {i};\n")).unwrap();
+            std::fs::write(&f2, format!("-- rev {i}\n")).unwrap();
+            git(&dir, &["add", "-A"]);
+            git(&dir, &["commit", "-q", "-m", &format!("commit {i}")]);
+        }
+    }
+    let repo = Repo::discover(&dir)
+        .expect("discover history fixture")
+        .expect("git work tree");
+    let mut store = Store::open(&repo.db_path).expect("opening index");
+    let mut group = c.benchmark_group("history");
+    group.sample_size(10);
+    group.bench_function("full_60_commits", |b| {
+        b.iter_custom(|iters| {
+            let mut total = Duration::ZERO;
+            for _ in 0..iters {
+                inventory::reset(&mut store).expect("reset");
+                let start = Instant::now();
+                black_box(history::update(&repo, &mut store).expect("history update"));
+                total += start.elapsed();
+            }
+            total
+        })
+    });
+    group.finish();
+}
+
+criterion_group!(benches, codeowners, index, hooks, history_bench);
 criterion_main!(benches);

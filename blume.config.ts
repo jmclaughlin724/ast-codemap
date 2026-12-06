@@ -30,9 +30,11 @@ export default defineConfig({
   search: {
     popular: [
       { href: "/quickstart", icon: "rocket", label: "Quickstart" },
+      { href: "/integrations", icon: "plug", label: "Integrations" },
+      { href: "/usage-guide", icon: "book-open", label: "Usage guide" },
       { href: "/configuration", icon: "settings", label: "Configuration" },
       { href: "/mcp-tools", icon: "wrench", label: "MCP tools" },
-      { href: "/hooks", icon: "zap", label: "Hooks" },
+      { href: "/benchmarks", icon: "gauge", label: "Benchmarks" },
     ],
   },
   changelog: {
@@ -47,7 +49,7 @@ export default defineConfig({
   agents: {
     llmsTxt: {
       details:
-        "Use codemap when an agent needs a repository's structure before editing it: which files matter most, what imports a file, what a change affects, its tests and owners, files that change together, import cycles, and project commands. It runs as a Claude Code plugin (MCP tools plus hooks) or as the `codemap` CLI, and needs a `.codemap.toml` at the work-tree root (`codemap init` writes one). Definitions, references, and type errors come from the LSP tool instead.",
+        "Use codemap when an agent needs a repository's structure before editing it: which files matter most, what imports a file, what a change affects, its tests and owners, files that change together (including non-code files), import cycles, boundary violations, and project commands. It indexes TypeScript, JavaScript, Rust, Python, and Go natively, ships native plugin, MCP, skill, and hook bundles for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent plus the `codemap` CLI, and activates in git work trees with a `.codemap.toml` (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`). Definitions, references, and type errors come from the host's LSP tool instead.",
     },
     // The plugin's own skill, published as the site's skill (same name as the site title).
     skills: "./skills",
@@ -56,7 +58,7 @@ export default defineConfig({
   seo: {
     software: {
       license: "MIT",
-      operatingSystem: "macOS, Linux",
+      operatingSystem: "macOS, Linux, Windows",
       price: 0,
       sameAs: [repository],
     },
@@ -67,10 +69,10 @@ export default defineConfig({
           enabled: true,
           provider: anthropic({ model: "claude-sonnet-5-5" }),
           suggestions: [
-            { label: "How do I install codemap?", icon: "rocket" },
-            { label: "What does .codemap.toml configure?", icon: "settings" },
-            { label: "Which MCP tool shows what a change affects?", icon: "wrench" },
-            { label: "What do the hooks add to a session?", icon: "zap" },
+            { label: "How do I set up codemap in a repository?", icon: "rocket" },
+            { label: "How do I enforce architectural boundaries?", icon: "settings" },
+            { label: "Which MCP tool shows what a branch affects?", icon: "wrench" },
+            { label: "How fast is codemap on a large monorepo?", icon: "gauge" },
           ],
           instructions:
             "You are the codemap docs assistant. codemap is a Rust tool; answer from these docs, and say when the docs do not cover something.",

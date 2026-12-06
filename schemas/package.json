@@ -8,7 +8,7 @@
     "generate:package-json": "curl -fsSL https://raw.githubusercontent.com/SchemaStore/schemastore/5e3e9063eb6dc7aec2bbe2cbbf851533610af7b7/src/schemas/json/package.json -o schemastore-package.schema.json"
   },
   "devDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.332",
+    "@anthropic-ai/claude-agent-sdk": "0.3.337",
     "ts-json-schema-generator": "2.10.0"
   }
 }

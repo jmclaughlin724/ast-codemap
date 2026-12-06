@@ -55,8 +55,13 @@ impl std::fmt::Display for IndexOutput {
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Mcp => return mcp::serve(),
-        Command::Hook { action } => {
-            return hooks::run(action, &mut io::stdin().lock(), &mut io::stdout().lock());
+        Command::Hook { agent, action } => {
+            return hooks::run(
+                agent,
+                action,
+                &mut io::stdin().lock(),
+                &mut io::stdout().lock(),
+            );
         }
         _ => {}
     }
@@ -64,8 +69,8 @@ fn run(cli: Cli) -> Result<()> {
         Some(r) => r.clone(),
         None => std::env::current_dir().context("reading the working directory")?,
     };
-    if let Command::Init = cli.command {
-        let path = repo::init(&start)?;
+    if let Command::Init { local } = cli.command {
+        let path = repo::init(&start, local)?;
         println!("wrote {}", path.display());
         return Ok(());
     }
@@ -138,7 +143,7 @@ fn run(cli: Cli) -> Result<()> {
             &render::diagnostics(&ctx, path_prefix.as_deref(), max_chars)?,
         ),
         Command::Project { max_chars } => emit(json, &render::project_info(&ctx, max_chars)?),
-        Command::Init | Command::Mcp | Command::Hook { .. } => Ok(()),
+        Command::Init { .. } | Command::Mcp | Command::Hook { .. } => Ok(()),
     }
 }
 

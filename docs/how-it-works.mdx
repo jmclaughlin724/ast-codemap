@@ -1,29 +1,107 @@
 ---
-title: How it works
-description: How codemap finds imports and definitions in each language, ranks files, reads history and owners, and stores its index.
+title: Architecture and how codemap works
+description: How codemap performs incremental sync, single-pass AST extraction, cross-file import resolution, weighted PageRank, rename-aware coupling, and SQLite indexing.
 sidebar:
-  order: 7
+  label: How it works
+  order: 9
+related:
+  - /benchmarks
+  - /configuration
+  - /usage-guide
 ---
 
-## Languages
+codemap is designed around a single engineering constraint: every query and Claude Code hook must be **fast enough to run synchronously on every turn** without a background daemon, language server warmup, or stale cache.
 
-| Language | Definitions | Import edges |
+## Incremental sync pipeline
+
+Every CLI command, MCP tool call, and modifying hook runs `inventory::sync` before reading from SQLite:
+
+```mermaid
+flowchart LR
+  W["1. Work-Tree Walk (ignore + exclude)"] --> S{"2. (mtime, size) unchanged?"}
+  S -->|Yes (~36 ms / 4,584 files)| SKIP["Skip read & parse"]
+  S -->|No| H{"3. blake3 hash unchanged?"}
+  H -->|Yes| META["Update mtime/size only"]
+  H -->|No| AST["4. Parallel rayon Single-Pass AST"]
+  AST --> RES["5. Cross-File Resolvers (JS/TS, Rust, Py, Go)"]
+  RES --> TX["6. Atomic SQLite WAL Transaction"]
+```
+
+1. **Work-tree walk (`ignore`)**: Walks the git work tree respecting `.gitignore`, `.git/info/exclude`, and `.codemap.toml`'s `exclude` globs, capturing `(mtime_ns, size)` from filesystem metadata.
+2. **`stat` short-circuit**: If a file's `(mtime_ns, size)` matches the stored row in SQLite, codemap skips reading the file completely — an unchanged 4,584-file repository verifies in ~36 ms.
+3. **Content hashing (`blake3`)**: When metadata changes (for example after a `git checkout` or `touch`), codemap hashes the file with `blake3`; if the digest matches the stored hash, only `(mtime_ns, size)` is updated without re-parsing.
+4. **Parallel AST extraction (`rayon`)**: Changed or new files are parsed in parallel across CPU cores to extract symbols, declaration skeletons, and raw import items.
+5. **Cross-file resolution**:
+   - **TypeScript / JavaScript (`relink_js`)**: When files are added, deleted, or renamed — or when `tsconfig*.json` changes — `oxc_resolver`'s cache is cleared and affected importers are re-resolved so newly created targets resolve immediately and deleted targets surface as unresolved.
+   - **Rust, Python, and Go**: Resolved across the full file table using `resolve::rust`, `resolve::python`, and `resolve::go`.
+6. **Atomic SQLite write**: All updated files, symbols, skeletons, and edges are committed inside a single WAL-mode write transaction.
+
+## Language extractors and declaration skeletons
+
+| Language | Definitions & skeletons | Module & import resolution |
 | --- | --- | --- |
-| TypeScript, JavaScript | oxc: top-level bindings, and for TypeScript the isolated-declarations `.d.ts` text as each file's skeleton | oxc's module record, resolved with `oxc_resolver` (tsconfig paths included). `import type` edges, `import()`, and `require()` are recorded with their kind. |
-| Rust | tree-sitter tags | The module tree from each `cargo metadata` target, following the Rust Reference's module file rules (inline modules included), and `use` paths to the deepest module file they name. |
-| Python | tree-sitter tags | `ruff analyze graph`, run with `analyze.type-checking-imports` on and off: imports only under `if TYPE_CHECKING:` are type-only. |
-| Go | tree-sitter tags | None. Go is recognized by `go.mod`. |
+| **TypeScript & JavaScript** | `oxc` parses top-level bindings, CommonJS `module.exports`/`exports.*`, and class methods (`kind = "method"`), with JSX enabled in `.js`/`.mjs`/`.cjs`. Files with a `@flow` pragma retry as TSX when JS parsing fails; remaining Flow-only syntax is recorded with `unparsed_reason = "flow"`. TypeScript skeletons use diagnostic-aware `oxc_isolated_declarations` (stripping comments and `import` declarations, falling back to clean source headers whenever return types are inferred so fabricated `: {}` stubs are never emitted). | `oxc`'s module record plus dynamic `import()` and `require()` (including `createRequire`, ignoring parameter-shadowed `require`), resolved via `oxc_resolver` with `tsconfig.json` `paths`, Node `#imports`, and ESM `.js` → `.ts`/`.tsx`/`.d.ts` (`.mjs` → `.mts`, `.cjs` → `.cts`) extension aliases. |
+| **Rust** | Single-pass `tree-sitter-rust` AST cursor extracts normalized multi-line signatures, native symbol kinds (`struct`, `enum`, `trait`, `const`, `static`, `type`, `fn`, `method`), `impl`-grouped structural skeletons, and inline `#[cfg(test)]` flags (`has_tests = 1`). | Builds each crate's module tree from `cargo metadata --no-deps` targets (`lib`, `bin`, `example`, `bench`, `test`), resolving `mod` (including `#[path = "..."]`), `use` trees, leading `::` paths, inline qualified paths (`crate::...`, `dep::...`), per-package dependency aliases, and `CARGO_BIN_EXE_` integration-test edges. |
+| **Python** | Single-pass `tree-sitter-python` AST cursor extracts complete multi-line signatures, `class`/`method`/`function`/`variable` kinds, and class-grouped skeletons. | Native AST resolver over flat and `src/` layouts (`__init__.py`, `.pyi`, PEP 420 namespace packages) with exact line numbers, external package classification, broken relative imports, and AST-detected `if TYPE_CHECKING:` type-only edges. |
+| **Go** | Single-pass `tree-sitter-go` AST cursor extracts exported and unexported `struct`, `interface`, `method`, `function`, `const`, and `var` definitions with structural skeletons. | Native `go.mod` and `go.work` workspace resolver mapping intra-module package imports, external packages, broken intra-module imports, and same-package `*_test.go` test edges. |
 
-Import cycles count only load-time edges, so type-only imports, `import()`, and Rust module edges never form a cycle.
+## Import graph, edge weights, and transitive precision
 
-## Ranking
+Edges stored in the `imports` table carry a `kind`, a `weight` (the number of imported or re-exported symbols, minimum `1`), and the imported `symbols` list:
 
-`repo_map` ranks files with personalized PageRank over the import graph, computed by power iteration the way networkx `pagerank` does, with the `[pagerank]` values from `.codemap.toml`. A `focus` puts the personalization on the files or directories you name.
+- **Load-time import cycles**: Tarjan's strongly connected components algorithm runs strictly over load-time edges (`static`, `re_export`, `require`, `use`, `python`, `go`). Type-only imports (`import type`, `if TYPE_CHECKING:`), dynamic `import()`, and Rust `mod` declarations never produce false cycles.
+- **Pure re-export barrel filtering**: During reverse reachability (`file_context` and `impact`), if an intermediate file is a pure re-export barrel (`index.ts` whose outgoing edges are re-exports), codemap checks whether the downstream consumer's imported symbol set intersects the symbols re-exported from the changed target. Disjoint consumers are pruned, preventing barrel files from falsely marking an entire monorepo as impacted.
+- **Rust `mod` containment**: `mod foo;` in `lib.rs` links `lib.rs` to `foo.rs` structurally, but `mod` edges do not propagate transitive reverse reachability across `lib.rs` to unrelated callers that never import `foo`.
 
-## History and owners
+```mermaid
+flowchart LR
+  A["Changed: auth.js (exports AuthBadge)"] --> B["Pure Barrel: shared/index.ts"]
+  B -->|"imports AuthBadge (match)"| C["Included: web/app.tsx -> app.spec.ts"]
+  B -.->|"imports add (disjoint)"| D["Pruned: web/calc_view.ts"]
+```
 
-Commit history is read with gix. Logical coupling follows code-maat's `coupling` analysis with the `[coupling]` thresholds, and the main developer is the author with the most commits touching a file (code-maat's `main-dev-by-revs`). CODEOWNERS follows GitHub's rules: the first of `.github/CODEOWNERS`, `CODEOWNERS`, and `docs/CODEOWNERS` is used, the last matching pattern wins, paths are case-sensitive, and a file of 3 MB or more is not loaded. Files marked `linguist-generated` or `linguist-vendored` in `.gitattributes` stay out of the map.
+## Weighted personalized PageRank
 
-## The index
+`repo_map` ranks files using weighted personalized PageRank over the import graph, implemented with power iteration matching NetworkX's `pagerank(weight='weight')`:
 
-The index is a SQLite database in `.codemap/`, with full-text search over definition names. A sync costs one `stat` per unchanged file and re-extracts only files whose contents changed.
+- Parameters (`alpha = 0.85`, `max_iter = 100`, `tol = 1e-6`) come from `[pagerank]` in `.codemap.toml`.
+- Outgoing edges are weighted by `imports.weight` (multi-symbol imports transfer proportionally more authority than single-symbol imports), and dangling nodes redistribute mass uniformly (or according to `focus`).
+- Passing `focus` (one or more files or directory prefixes) concentrates the personalization vector on those paths so local hubs and direct dependencies surface first.
+- Files flagged `linguist-generated` or `linguist-vendored` in `.gitattributes` remain in the graph so edges stay intact, but are excluded from `repo_map` skeletons and `SessionStart` hubs.
+
+## Commit history, rename continuity, and logical coupling
+
+Commit history is read directly from `.git` using `gix` (no `git` subprocesses):
+
+- **Bounded initial walk + incremental updates**: The first run walks at most `[history].max_commits` non-merge commits (default `10,000`; `0` for unlimited), skipping authors listed in `[history].exclude_authors`. Later runs walk only commits between the stored `history_head` and `HEAD`.
+- **Chronological rename tracking**: Commits are processed oldest-first with `gix` `blob-diff` rename detection. When a file is renamed via `git mv`, its accumulated rows in `file_revs`, `author_revs`, and `pair_revs` migrate forward to the new path so ownership and co-change history are preserved.
+- **Code-maat metrics**:
+  - **Main developer**: Author with the highest commit count touching a path (`main-dev-by-revs`).
+  - **Logical coupling**: For non-merge commits touching at most `max_changeset_size` files (default `30`), co-change degree is `round(shared_revs / avg(revs_a, revs_b) * 100)`, filtered by `min_revs`, `min_shared_revs`, `min_coupling`, and `max_coupling`. Live non-code files (`.sql`, `.json`, `.proto`, `.mdx`, configs) are included alongside source files.
+- **Shallow clones**: If the repository is shallow (`.git/shallow` exists), codemap records a `history_note` in `ownership` and `file_context` rather than silently implying low churn.
+
+## CODEOWNERS matching engine
+
+codemap follows GitHub's documented `CODEOWNERS` specification:
+
+- Loads the first existing file of `.github/CODEOWNERS`, `CODEOWNERS`, and `docs/CODEOWNERS` (refusing files of 3 MB or larger).
+- Evaluates rules **last-match-wins**, case-sensitively, supporting `\ `-escaped spaces, anchored directory patterns, and directory wildcards like `/packages/foo*/`.
+- Validates owner syntax (`@user`, `@org/team`, or email addresses) and reports syntax or owner errors in `diagnostics.codeowners_errors`.
+- Compiles rules into a dual matcher: a single `globset::GlobSet` prefilter handles standard glob rules in ~3 ms across 7,000+ tracked files, with `regress` ECMAScript regexes handling any pattern requiring advanced syntax.
+
+## SQLite v2 index layout
+
+All state lives in `.codemap/index-v2.sqlite3` in WAL mode with `STRICT` tables (stale `index-v1.sqlite3` caches are deleted automatically):
+
+| Table | Purpose |
+| --- | --- |
+| `meta` | Schema metadata and incremental `history_head` commit SHA |
+| `files` | Indexed paths, language, `(mtime_ns, size)`, `blake3` hash, parse status, `unparsed_reason`, `generated`, `has_tests`, owning manifest |
+| `symbols`, `symbols_fts` | Extracted declarations plus an `FTS5` trigram index for sub-millisecond substring search (`symbol_search`) |
+| `skeletons` | Cached declaration skeletons rendered into `repo_map` |
+| `imports` | Resolved internal edges, external package imports, unresolved specifiers, edge `kind`, `weight`, and imported `symbols` |
+| `rust_items`, `python_items`, `go_items` | Per-file raw AST import records used for fast cross-file re-resolution |
+| `file_revs`, `author_revs`, `pair_revs` | `code-maat` revision counts, per-author touches, and co-change pair counts |
+| `hook_seen` | Per-session deduplication state (`session_id`, `path`, `with_history`) powering the ~4 ms `PreToolUse` fast-path |
+
+See [Benchmarks](/benchmarks) for measured throughput, latency, and SQLite storage metrics on `facebook/react` and `codemap` itself.

@@ -2,7 +2,7 @@
 //! structured output, the CLI's `--json` output, and (through `Display`) the CLI's text output.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt,
     path::Path,
 };
@@ -15,10 +15,10 @@ use serde::Serialize;
 use crate::{
     graph::Graph,
     history::{self, Coupled, Developer},
-    inventory::{index_notes, is_js_import},
+    inventory::{index_notes, is_unresolved_import},
     owners::{CodeOwners, Owned, OwnersError},
     project::{self, GitState, ManifestInfo},
-    repo::{Lang, Repo, is_test_path, rel_string},
+    repo::{Lang, Repo, base_stem, file_stem, is_test_path, rel_string},
     store::{ImportKind, Store},
 };
 
@@ -63,7 +63,7 @@ fn under(path: &str, prefix: Option<&str>) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Fitting output under a character budget.
+// Fitting output under a character budget (measured in Unicode characters).
 
 trait Shrink {
     fn sizes(&self) -> Vec<usize>;
@@ -73,7 +73,7 @@ trait Shrink {
 impl<T: Serialize> Shrink for Vec<T> {
     fn sizes(&self) -> Vec<usize> {
         self.iter()
-            .map(|v| serde_json::to_string(v).map_or(0, |s| s.len() + 1))
+            .map(|v| serde_json::to_string(v).map_or(0, |s| s.chars().count() + 1))
             .collect()
     }
     fn keep(&mut self, n: usize) {
@@ -82,7 +82,7 @@ impl<T: Serialize> Shrink for Vec<T> {
 }
 
 fn json_len<T: Serialize>(value: &T) -> usize {
-    serde_json::to_string(value).map_or(0, |s| s.len())
+    serde_json::to_string(value).map_or(0, |s| s.chars().count())
 }
 
 /// Drop trailing items from the largest of `lists` until a value whose JSON form is `total` chars
@@ -121,10 +121,12 @@ fn fit(total: usize, max: usize, mut lists: Vec<&mut dyn Shrink>) -> bool {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct MapFile {
     pub path: String,
-    /// PageRank of the file in the import graph (personalized to `focus` when given).
+    /// Weighted PageRank of the file in the import graph (personalized to `focus` when given).
     pub rank: f64,
     pub lang: String,
-    /// TypeScript: the file's isolated declarations (`.d.ts`). Other languages: exported definitions.
+    /// True when a manifest declares this file as a repository entry point (bin, lib, main, exports).
+    pub entry_point: bool,
+    /// Declaration skeleton (clean TypeScript `.d.ts` or structural exported declarations).
     pub skeleton: String,
     /// The skeleton was cut at a line boundary to fit `max_chars`.
     pub truncated: bool,
@@ -134,8 +136,12 @@ pub struct MapFile {
 pub struct RepoMap {
     pub root: String,
     pub focus: Vec<String>,
-    /// Files in the index (generated and vendored files are not listed).
+    /// Files in the map (parsed, non-generated source files).
     pub indexed_files: usize,
+    /// Indexed source files that failed to parse and are excluded from the map.
+    pub unparsed_files: usize,
+    /// Manifest-declared entry-point files (bin/lib/main/exports) in the work tree.
+    pub entry_points: Vec<String>,
     pub files: Vec<MapFile>,
     /// Ranked files left out to stay under the character budget.
     pub omitted_files: usize,
@@ -145,16 +151,15 @@ pub struct RepoMap {
 }
 
 fn skeleton(conn: &Connection, id: i64) -> Result<String> {
-    if let Some(s) = conn
-        .query_row("SELECT text FROM skeletons WHERE file_id = ?1", [id], |r| {
-            r.get::<_, String>(0)
-        })
-        .optional()?
     {
-        return Ok(s);
+        let mut stmt = conn.prepare_cached("SELECT text FROM skeletons WHERE file_id = ?1")?;
+        if let Some(s) = stmt.query_row([id], |r| r.get::<_, String>(0)).optional()? {
+            return Ok(s);
+        }
     }
-    let mut stmt =
-        conn.prepare("SELECT signature, exported FROM symbols WHERE file_id = ?1 ORDER BY line")?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT signature, exported FROM symbols WHERE file_id = ?1 ORDER BY line",
+    )?;
     let mut all: Vec<String> = Vec::new();
     let mut exported: Vec<String> = Vec::new();
     let mut rows = stmt.query([id])?;
@@ -169,8 +174,7 @@ fn skeleton(conn: &Connection, id: i64) -> Result<String> {
 }
 
 /// The file with the longest leading run of skeleton lines whose JSON fits in `budget` chars, or
-/// `None` when not even one line fits. Aider's repo map likewise fills its token budget by binary
-/// search over ranked definitions rather than dropping whole files.
+/// `None` when not even one line fits.
 fn cut_to_fit(file: MapFile, budget: usize) -> Result<Option<MapFile>> {
     let full = file.skeleton;
     let lines: Vec<&str> = full.lines().collect();
@@ -181,12 +185,11 @@ fn cut_to_fit(file: MapFile, budget: usize) -> Result<Option<MapFile>> {
     };
     let mut fits = |k: usize| -> Result<bool> {
         cut.skeleton = lines[..k].join("\n");
-        Ok(serde_json::to_string(&cut)?.len() < budget)
+        Ok(serde_json::to_string(&cut)?.chars().count() <= budget)
     };
     if lines.len() < 2 || !fits(1)? {
         return Ok(None);
     }
-    // fits(lo) holds; the whole skeleton (hi lines) does not.
     let (mut lo, mut hi) = (1, lines.len());
     while hi - lo > 1 {
         let mid = lo + (hi - lo) / 2;
@@ -223,6 +226,8 @@ pub fn repo_map(ctx: &Ctx<'_>, focus: &[String], max_chars: Option<usize>) -> Re
     }
     let ranks = graph.rank(&seeds, &ctx.repo.config.pagerank)?;
     let rank_of = |p: &str| graph.node(p).map_or(0.0, |i| ranks[i]);
+    let entry_points = project::entry_point_files(ctx.repo, ctx.store)?;
+    let entry_set: HashSet<String> = entry_points.iter().cloned().collect();
     let mut rows: Vec<MapRow> = Vec::new();
     {
         let mut stmt = ctx
@@ -239,31 +244,45 @@ pub fn repo_map(ctx: &Ctx<'_>, focus: &[String], max_chars: Option<usize>) -> Re
             });
         }
     }
+    let unparsed_files: usize = ctx
+        .conn()
+        .query_row("SELECT count(*) FROM files WHERE parsed = 0", [], |r| {
+            r.get::<_, i64>(0)
+        })?
+        .try_into()?;
     rows.sort_by(|a, b| b.rank.total_cmp(&a.rank).then_with(|| a.path.cmp(&b.path)));
-    let diagnostics = diagnostics(ctx, None, Some(usize::MAX))?;
+    let diagnostics = diagnostics_with_graph(ctx, Some(&graph), None, Some(usize::MAX))?;
     let mut map = RepoMap {
         root: ctx.repo.root.display().to_string(),
         focus,
         indexed_files: rows.len(),
+        unparsed_files,
+        entry_points,
         files: Vec::new(),
         omitted_files: 0,
         import_cycles: diagnostics.import_cycles.len(),
         boundary_violations: diagnostics.boundary_violations.len(),
         unresolved_imports: diagnostics.unresolved_imports.len(),
     };
-    let mut used = serde_json::to_string(&map)?.len();
+    let mut used = json_len(&map);
     for row in &rows {
         let file = MapFile {
             rank: row.rank,
+            entry_point: entry_set.contains(row.path.as_str()),
             path: row.path.clone(),
             lang: row.lang.to_string(),
             skeleton: skeleton(ctx.conn(), row.id)?,
             truncated: false,
         };
-        let size = serde_json::to_string(&file)?.len() + 1;
+        let comma = usize::from(!map.files.is_empty());
+        let size = json_len(&file) + comma;
         if used + size > max {
-            map.files
-                .extend(cut_to_fit(file, max.saturating_sub(used))?);
+            // Set provisional omitted_files before measuring remaining budget so digit growth cannot
+            // push the final JSON past `max`.
+            map.omitted_files = rows.len().saturating_sub(map.files.len() + 1);
+            let current_used = json_len(&map);
+            let avail = max.saturating_sub(current_used + comma);
+            map.files.extend(cut_to_fit(file, avail)?);
             map.omitted_files = rows.len() - map.files.len();
             break;
         }
@@ -291,6 +310,12 @@ pub struct UnresolvedImport {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+pub struct UnparsedFile {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct SymbolOut {
     pub name: String,
     pub kind: String,
@@ -308,20 +333,23 @@ pub struct FileContext {
     /// Marked `linguist-generated` or `linguist-vendored` in .gitattributes.
     pub generated: bool,
     pub parsed: bool,
+    /// Why parsing failed when `parsed` is false (`flow`, `syntax error`, `non-utf8`).
+    pub unparsed_reason: Option<String>,
     pub imports: Vec<Dep>,
     pub external_imports: Vec<String>,
     pub unresolved_imports: Vec<UnresolvedImport>,
     /// Files that import this file directly.
     pub dependents: Vec<Dep>,
-    /// Files that depend on this file at any depth.
+    /// Files that depend on this file at any depth (propagating dependency edges).
     pub transitive_dependents: usize,
-    /// Test files that depend on this file at any depth, or sit beside it with the same stem.
+    /// Test files that depend on this file at any depth, sit beside it with the same stem, or
+    /// inline unit tests in this file.
     pub tests: Vec<String>,
     pub codeowners: Option<Owned>,
     pub main_developer: Option<Developer>,
     /// Non-merge commits touching the file.
     pub revisions: i64,
-    /// Files that change in the same commits (code-maat logical coupling).
+    /// Files that change in the same commits (code-maat logical coupling, including non-code files).
     pub co_changes: Vec<Coupled>,
     pub symbols: Vec<SymbolOut>,
     pub truncated: bool,
@@ -329,32 +357,47 @@ pub struct FileContext {
 
 fn same_stem_tests(conn: &Connection, path: &str) -> Result<Vec<String>> {
     let (dir, name) = path.rsplit_once('/').map_or(("", path), |(d, n)| (d, n));
-    let stem = name.split('.').next().unwrap_or(name);
-    let mut stmt = conn.prepare("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")?;
+    let target_stem = file_stem(name);
     let like = |s: &str| {
         s.replace('\\', "\\\\")
             .replace('%', "\\%")
             .replace('_', "\\_")
     };
-    let pattern = if dir.is_empty() {
-        "%".to_string()
+    let mut patterns = Vec::new();
+    if dir.is_empty() {
+        patterns.push("%".to_string());
     } else {
-        format!("{}/%", like(dir))
-    };
-    let rows: Vec<String> = stmt
-        .query_map([pattern], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(rows
-        .into_iter()
-        .filter(|p| {
-            let (d, n) = p.rsplit_once('/').map_or(("", p.as_str()), |(d, n)| (d, n));
-            if d != dir || !is_test_path(p) || p == path {
-                return false;
+        patterns.push(format!("{}/%", like(dir)));
+        patterns.push("tests/%".to_string());
+        patterns.push("test/%".to_string());
+    }
+    let mut found = BTreeSet::new();
+    let mut stmt = conn.prepare("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")?;
+    for pat in patterns {
+        let rows: Vec<String> = stmt
+            .query_map([pat], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for p in rows {
+            if p == path || !is_test_path(&p) {
+                continue;
             }
-            let s = n.split('.').next().unwrap_or(n);
-            s == stem || s == format!("test_{stem}") || s == format!("{stem}_test")
-        })
-        .collect())
+            let (d, n) = p.rsplit_once('/').map_or(("", p.as_str()), |(d, n)| (d, n));
+            let dir_ok = d == dir
+                || d == format!("{dir}/__tests__")
+                || d == format!("{dir}/tests")
+                || d == format!("{dir}/test")
+                || (dir.is_empty() && matches!(d, "__tests__" | "tests" | "test"))
+                || d == "tests"
+                || d == "test";
+            if !dir_ok {
+                continue;
+            }
+            if base_stem(n) == target_stem {
+                found.insert(p);
+            }
+        }
+    }
+    Ok(found.into_iter().collect())
 }
 
 /// The `files` row of one file.
@@ -364,6 +407,8 @@ struct IndexedFile {
     package: Option<String>,
     generated: bool,
     parsed: bool,
+    unparsed_reason: Option<String>,
+    has_tests: bool,
 }
 
 pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Result<FileContext> {
@@ -372,7 +417,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
     let conn = ctx.conn();
     let file: Option<IndexedFile> = conn
         .query_row(
-            "SELECT id, lang, package, generated, parsed FROM files WHERE path = ?1",
+            "SELECT id, lang, package, generated, parsed, unparsed_reason, has_tests FROM files WHERE path = ?1",
             [&rel],
             |r| {
                 Ok(IndexedFile {
@@ -381,6 +426,8 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
                     package: r.get(2)?,
                     generated: r.get(3)?,
                     parsed: r.get(4)?,
+                    unparsed_reason: r.get(5)?,
+                    has_tests: r.get(6)?,
                 })
             },
         )
@@ -391,6 +438,8 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         package,
         generated,
         parsed,
+        unparsed_reason,
+        has_tests,
     }) = file
     else {
         bail!(
@@ -402,36 +451,53 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
     let mut unresolved = Vec::new();
     let mut seen = HashSet::new();
     {
-        let mut stmt = conn.prepare("SELECT specifier, target, kind, line, external FROM imports WHERE src = ?1 ORDER BY line, specifier")?;
+        let mut stmt = conn.prepare(
+            "SELECT i.specifier, i.target, i.kind, i.line, i.external, tf.id
+             FROM imports i
+             LEFT JOIN files tf ON tf.path = i.target
+             WHERE i.src = ?1
+             ORDER BY i.line, i.specifier",
+        )?;
         let mut rows = stmt.query([id])?;
         while let Some(r) = rows.next()? {
             let specifier: String = r.get(0)?;
+            let target: Option<String> = r.get(1)?;
             let kind: ImportKind = r.get(2)?;
             let line: u32 = r.get(3)?;
             let ext: bool = r.get(4)?;
-            match r.get::<_, Option<String>>(1)? {
-                Some(t) if seen.insert(t.clone()) => imports.push(Dep {
-                    path: t,
-                    kind: kind.to_string(),
-                    line,
-                }),
-                Some(_) => {}
-                None if ext => {
-                    external.insert(specifier);
+            let target_indexed: Option<i64> = r.get(5)?;
+            match target {
+                Some(t) if target_indexed.is_some() || ctx.repo.root.join(&t).is_file() => {
+                    if seen.insert(t.clone()) {
+                        imports.push(Dep {
+                            path: t,
+                            kind: kind.to_string(),
+                            line,
+                        });
+                    }
                 }
-                None if is_js_import(kind) => unresolved.push(UnresolvedImport {
+                Some(_) if is_unresolved_import(kind) => unresolved.push(UnresolvedImport {
                     path: rel.clone(),
                     specifier,
                     line,
                 }),
-                None => {}
+                None if ext => {
+                    external.insert(specifier);
+                }
+                None if is_unresolved_import(kind) => unresolved.push(UnresolvedImport {
+                    path: rel.clone(),
+                    specifier,
+                    line,
+                }),
+                _ => {}
             }
         }
     }
     let mut dependents = Vec::new();
     {
-        let mut stmt =
-            conn.prepare("SELECT s.path, i.kind, i.line FROM imports i JOIN files s ON s.id = i.src WHERE i.target = ?1 ORDER BY s.path, i.line")?;
+        let mut stmt = conn.prepare(
+            "SELECT s.path, i.kind, i.line FROM imports i JOIN files s ON s.id = i.src WHERE i.target = ?1 ORDER BY s.path, i.line",
+        )?;
         let mut seen = HashSet::new();
         let mut rows = stmt.query([&rel])?;
         while let Some(r) = rows.next()? {
@@ -456,8 +522,13 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         .filter(|p| is_test_path(p))
         .collect();
     tests.extend(same_stem_tests(conn, &rel)?);
+    if has_tests {
+        tests.insert(rel.clone());
+    }
     let symbols = {
-        let mut stmt = conn.prepare("SELECT name, kind, line, exported, signature FROM symbols WHERE file_id = ?1 ORDER BY line, name")?;
+        let mut stmt = conn.prepare(
+            "SELECT name, kind, line, exported, signature FROM symbols WHERE file_id = ?1 ORDER BY line, name",
+        )?;
         stmt.query_map([id], |r| {
             Ok(SymbolOut {
                 name: r.get(0)?,
@@ -476,6 +547,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         package,
         generated,
         parsed,
+        unparsed_reason,
         imports,
         external_imports: external.into_iter().collect(),
         unresolved_imports: unresolved,
@@ -485,7 +557,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         codeowners,
         main_developer: history::main_developer(conn, &rel)?,
         revisions: history::revisions(conn, &rel)?,
-        co_changes: history::coupled(conn, &rel, &ctx.repo.config.coupling)?,
+        co_changes: history::coupled(conn, &ctx.repo.root, &rel, &ctx.repo.config.coupling)?,
         symbols,
         truncated: false,
     };
@@ -516,6 +588,7 @@ pub struct SymbolHit {
     pub kind: String,
     pub line: u32,
     pub exported: bool,
+    pub generated: bool,
     pub signature: String,
 }
 
@@ -527,7 +600,7 @@ pub struct SymbolHits {
 }
 
 /// Definitions whose name contains `query` (FTS5 trigram index; case-insensitive). Exact name
-/// matches come first, then exported definitions, then BM25 rank.
+/// matches come first, then non-generated files, then exported definitions, then BM25 rank.
 pub fn symbol_search(
     ctx: &Ctx<'_>,
     query: &str,
@@ -547,22 +620,21 @@ pub fn symbol_search(
             kind: r.get(2)?,
             line: r.get(3)?,
             exported: r.get(4)?,
-            signature: r.get(5)?,
+            generated: r.get(5)?,
+            signature: r.get(6)?,
         })
     };
     let hits: Vec<SymbolHit> = if q.chars().count() >= 3 {
-        // FTS5 string syntax: a double-quoted phrase with embedded quotes doubled.
         let phrase = format!("\"{}\"", q.replace('"', "\"\""));
         let mut stmt = ctx.conn().prepare(
-            "SELECT f.path, s.name, s.kind, s.line, s.exported, s.signature
+            "SELECT f.path, s.name, s.kind, s.line, s.exported, f.generated, s.signature
              FROM symbols_fts JOIN symbols s ON s.id = symbols_fts.rowid JOIN files f ON f.id = s.file_id
              WHERE symbols_fts MATCH ?1 AND (?2 IS NULL OR s.kind = ?2)
-             ORDER BY lower(s.name) = lower(?3) DESC, s.exported DESC, bm25(symbols_fts), f.path, s.line LIMIT ?4",
+             ORDER BY f.generated ASC, lower(s.name) = lower(?3) DESC, s.exported DESC, bm25(symbols_fts), f.path, s.line LIMIT ?4",
         )?;
         stmt.query_map(params![phrase, kind, q, limit], map)?
             .collect::<rusqlite::Result<_>>()?
     } else {
-        // Trigram queries need at least three characters; shorter ones scan names.
         let like = format!(
             "%{}%",
             q.replace('\\', "\\\\")
@@ -570,9 +642,10 @@ pub fn symbol_search(
                 .replace('_', "\\_")
         );
         let mut stmt = ctx.conn().prepare(
-            "SELECT f.path, s.name, s.kind, s.line, s.exported, s.signature FROM symbols s JOIN files f ON f.id = s.file_id
+            "SELECT f.path, s.name, s.kind, s.line, s.exported, f.generated, s.signature
+             FROM symbols s JOIN files f ON f.id = s.file_id
              WHERE s.name LIKE ?1 ESCAPE '\\' AND (?2 IS NULL OR s.kind = ?2)
-             ORDER BY lower(s.name) = lower(?3) DESC, s.exported DESC, length(s.name), f.path, s.line LIMIT ?4",
+             ORDER BY f.generated ASC, lower(s.name) = lower(?3) DESC, s.exported DESC, length(s.name), f.path, s.line LIMIT ?4",
         )?;
         stmt.query_map(params![like, kind, q, limit], map)?
             .collect::<rusqlite::Result<_>>()?
@@ -609,7 +682,7 @@ pub struct Impact {
     /// Changed files that are not indexed source files (docs, configs, ...).
     pub changed_not_indexed: Vec<String>,
     pub dependents: Vec<Dependent>,
-    /// Test files among the changed files and their dependents.
+    /// Test files among the changed files and their dependents (including files with inline tests).
     pub tests: Vec<String>,
     /// CODEOWNERS owners of the changed files.
     pub reviewers: Vec<String>,
@@ -652,10 +725,15 @@ pub fn impact(
             depth: r.depth,
         })
         .collect();
+    let inline_tested: HashSet<String> = ctx
+        .conn()
+        .prepare("SELECT path FROM files WHERE has_tests = 1")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     let tests: BTreeSet<String> = changed
         .iter()
         .chain(dependents.iter().map(|d| &d.path))
-        .filter(|p| is_test_path(p))
+        .filter(|p| is_test_path(p) || inline_tested.contains(p.as_str()))
         .cloned()
         .collect();
     let owners = CodeOwners::load(&ctx.repo.root)?;
@@ -697,6 +775,7 @@ pub fn impact(
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct FileOwnership {
     pub path: String,
+    pub generated: bool,
     pub revisions: i64,
     pub codeowners: Option<Owned>,
     pub main_developer: Option<Developer>,
@@ -716,7 +795,7 @@ pub struct Ownership {
     pub codeowners_file: Option<String>,
     /// Files by revision count, most changed first (code-maat hotspots).
     pub files: Vec<FileOwnership>,
-    /// Logically coupled file pairs, strongest first.
+    /// Logically coupled file pairs (including non-code files), strongest first.
     pub couplings: Vec<CoupledPair>,
     pub truncated: bool,
 }
@@ -727,31 +806,77 @@ pub fn ownership(
     max_chars: Option<usize>,
 ) -> Result<Ownership> {
     let conn = ctx.conn();
+    let max = max_chars.unwrap_or(DEFAULT_MAX_CHARS);
     let prefix = prefix.and_then(|p| normalize_path(ctx.repo, p));
     let owners = CodeOwners::load(&ctx.repo.root)?;
     let mut files = Vec::new();
+    let mut pre_truncated = false;
+    // Cap raw rows materialized for huge repos when `max_chars` is finite (avoids N*JSON bloat).
+    let file_row_cap = if max == usize::MAX {
+        usize::MAX
+    } else {
+        (max / 60).max(200)
+    };
     {
-        let mut stmt = conn.prepare("SELECT f.path, coalesce(r.revs, 0) FROM files f LEFT JOIN file_revs r ON r.path = f.path ORDER BY coalesce(r.revs, 0) DESC, f.path")?;
+        let mut stmt = conn.prepare(
+            "WITH top_author AS (
+                 SELECT path, author, revs,
+                        ROW_NUMBER() OVER (PARTITION BY path ORDER BY revs DESC, author ASC) AS rn
+                 FROM author_revs
+             )
+             SELECT f.path, f.generated, coalesce(r.revs, 0) AS total_revs, ta.author, ta.revs
+             FROM files f
+             LEFT JOIN file_revs r ON r.path = f.path
+             LEFT JOIN top_author ta ON ta.path = f.path AND ta.rn = 1
+             ORDER BY total_revs DESC, f.path",
+        )?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             let path: String = r.get(0)?;
-            if under(&path, prefix.as_deref()) {
-                files.push(FileOwnership {
-                    codeowners: owners.as_ref().and_then(|o| o.owners_of(&path)),
-                    main_developer: history::main_developer(conn, &path)?,
-                    revisions: r.get(1)?,
-                    path,
-                });
+            if !under(&path, prefix.as_deref()) {
+                continue;
             }
+            if files.len() >= file_row_cap {
+                pre_truncated = true;
+                break;
+            }
+            let total_revs: i64 = r.get(2)?;
+            let author: Option<String> = r.get(3)?;
+            let author_revs: Option<i64> = r.get(4)?;
+            let main_developer = match (author, author_revs) {
+                (Some(name), Some(revisions)) if total_revs > 0 => Some(Developer {
+                    name,
+                    revisions,
+                    total_revisions: total_revs,
+                    ownership: revisions * 100 / total_revs,
+                }),
+                _ => None,
+            };
+            files.push(FileOwnership {
+                codeowners: owners.as_ref().and_then(|o| o.owners_of(&path)),
+                main_developer,
+                generated: r.get(1)?,
+                revisions: total_revs,
+                path,
+            });
         }
     }
     let c = &ctx.repo.config.coupling;
     let mut couplings: Vec<CoupledPair> = Vec::new();
+    let mut exists_cache: HashMap<String, bool> = HashMap::new();
+    let mut exists = |p: &str| -> bool {
+        if let Some(&ok) = exists_cache.get(p) {
+            return ok;
+        }
+        let ok = ctx.repo.root.join(p).is_file();
+        exists_cache.insert(p.to_string(), ok);
+        ok
+    };
     {
         let mut stmt = conn.prepare(
             "SELECT p.a, p.b, p.shared, ra.small_revs, rb.small_revs FROM pair_revs p
              JOIN file_revs ra ON ra.path = p.a JOIN file_revs rb ON rb.path = p.b
-             JOIN files fa ON fa.path = p.a JOIN files fb ON fb.path = p.b WHERE p.shared >= ?1",
+             WHERE p.shared >= ?1",
         )?;
         let mut rows = stmt.query([i64::from(c.min_shared_revs)])?;
         while let Some(r) = rows.next()? {
@@ -765,7 +890,10 @@ pub fn ownership(
                 revs_a: r.get(3)?,
                 revs_b: r.get(4)?,
             };
-            if let Some(strength) = history::Strength::of(&revisions, c) {
+            if let Some(strength) = history::Strength::of(&revisions, c)
+                && exists(&a)
+                && exists(&b)
+            {
                 couplings.push(CoupledPair { a, b, strength });
             }
         }
@@ -781,14 +909,10 @@ pub fn ownership(
         codeowners_file: owners.map(|o| o.file),
         files,
         couplings,
-        truncated: false,
+        truncated: pre_truncated,
     };
     let total = json_len(&out);
-    out.truncated = fit(
-        total,
-        max_chars.unwrap_or(DEFAULT_MAX_CHARS),
-        vec![&mut out.files, &mut out.couplings],
-    );
+    out.truncated |= fit(total, max, vec![&mut out.files, &mut out.couplings]);
     Ok(out)
 }
 
@@ -806,13 +930,16 @@ pub struct BoundaryViolation {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Diagnostics {
     pub path_prefix: Option<String>,
-    /// Load-time import cycles (type-only imports and `import()` excluded).
+    /// Load-time import cycles (type-only imports, `import()`, and Rust `mod` edges excluded).
     pub import_cycles: Vec<Vec<String>>,
     pub boundary_violations: Vec<BoundaryViolation>,
-    /// Relative JavaScript/TypeScript imports that do not resolve to a file.
+    /// Internal imports (relative JS/TS, TS path aliases, Python relative, Go intra-module) that do
+    /// not resolve to a file.
     pub unresolved_imports: Vec<UnresolvedImport>,
+    /// Source files that failed to parse (`parsed = 0`), with the reason.
+    pub unparsed_files: Vec<UnparsedFile>,
     pub codeowners_errors: Vec<OwnersError>,
-    /// Conditions that limit the index (missing ruff, failed cargo metadata, skipped paths).
+    /// Conditions that limit the index (failed cargo metadata, shallow git history, skipped paths).
     pub index_notes: Vec<String>,
     pub truncated: bool,
 }
@@ -822,10 +949,26 @@ pub fn diagnostics(
     prefix: Option<&str>,
     max_chars: Option<usize>,
 ) -> Result<Diagnostics> {
+    diagnostics_with_graph(ctx, None, prefix, max_chars)
+}
+
+pub fn diagnostics_with_graph(
+    ctx: &Ctx<'_>,
+    shared_graph: Option<&Graph>,
+    prefix: Option<&str>,
+    max_chars: Option<usize>,
+) -> Result<Diagnostics> {
     let conn = ctx.conn();
     let prefix = prefix.and_then(|p| normalize_path(ctx.repo, p));
     let pre = prefix.as_deref();
-    let graph = Graph::load(conn)?;
+    let owned_graph;
+    let graph = match shared_graph {
+        Some(g) => g,
+        None => {
+            owned_graph = Graph::load(conn)?;
+            &owned_graph
+        }
+    };
     let import_cycles: Vec<Vec<String>> = graph
         .cycles()
         .into_iter()
@@ -834,24 +977,27 @@ pub fn diagnostics(
     let mut boundary_violations = Vec::new();
     let mut unresolved_imports = Vec::new();
     {
-        let mut stmt = conn.prepare("SELECT f.path, i.specifier, i.target, i.kind, i.line, i.external FROM imports i JOIN files f ON f.id = i.src ORDER BY f.path, i.line")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, ImportKind>(3)?,
-                r.get::<_, u32>(4)?,
-                r.get::<_, bool>(5)?,
-            ))
-        })?;
-        for row in rows {
-            let (from, specifier, target, kind, line, external) = row?;
+        let mut stmt = conn.prepare(
+            "SELECT f.path, i.specifier, i.target, i.kind, i.line, i.external, tf.id
+             FROM imports i
+             JOIN files f ON f.id = i.src
+             LEFT JOIN files tf ON tf.path = i.target
+             ORDER BY f.path, i.line",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let from: String = r.get(0)?;
             if !under(&from, pre) {
                 continue;
             }
+            let specifier: String = r.get(1)?;
+            let target: Option<String> = r.get(2)?;
+            let kind: ImportKind = r.get(3)?;
+            let line: u32 = r.get(4)?;
+            let external: bool = r.get(5)?;
+            let target_indexed: Option<i64> = r.get(6)?;
             match target {
-                Some(to) => {
+                Some(to) if target_indexed.is_some() || ctx.repo.root.join(&to).is_file() => {
                     for rule in ctx.repo.config.violated_rules(&from, &to) {
                         boundary_violations.push(BoundaryViolation {
                             rule: rule.to_string(),
@@ -861,22 +1007,46 @@ pub fn diagnostics(
                         });
                     }
                 }
-                None if !external && is_js_import(kind) => {
+                Some(_) if is_unresolved_import(kind) => {
                     unresolved_imports.push(UnresolvedImport {
                         path: from,
                         specifier,
                         line,
-                    })
+                    });
                 }
-                None => {}
+                None if !external && is_unresolved_import(kind) => {
+                    unresolved_imports.push(UnresolvedImport {
+                        path: from,
+                        specifier,
+                        line,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut unparsed_files = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT path, coalesce(unparsed_reason, 'parse error') FROM files WHERE parsed = 0 ORDER BY path",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let path: String = r.get(0)?;
+            if under(&path, pre) {
+                unparsed_files.push(UnparsedFile {
+                    path,
+                    reason: r.get(1)?,
+                });
             }
         }
     }
     let mut out = Diagnostics {
-        path_prefix: prefix.clone(),
+        path_prefix: prefix,
         import_cycles,
         boundary_violations,
         unresolved_imports,
+        unparsed_files,
         codeowners_errors: CodeOwners::load(&ctx.repo.root)?
             .map(|c| c.errors)
             .unwrap_or_default(),
@@ -890,6 +1060,7 @@ pub fn diagnostics(
         vec![
             &mut out.unresolved_imports,
             &mut out.boundary_violations,
+            &mut out.unparsed_files,
             &mut out.import_cycles,
             &mut out.codeowners_errors,
         ],
@@ -954,22 +1125,28 @@ fn truncated(f: &mut fmt::Formatter<'_>, t: bool) -> fmt::Result {
 
 impl fmt::Display for RepoMap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {} files ranked", self.root, self.indexed_files)?;
+        if self.unparsed_files > 0 {
+            write!(f, " ({} unparsed)", self.unparsed_files)?;
+        }
         writeln!(
             f,
-            "{}: {} files ranked; {} import cycles, {} boundary violations, {} unresolved imports",
-            self.root,
-            self.indexed_files,
-            self.import_cycles,
-            self.boundary_violations,
-            self.unresolved_imports
+            "; {} import cycles, {} boundary violations, {} unresolved imports",
+            self.import_cycles, self.boundary_violations, self.unresolved_imports
         )?;
+        list(f, "entry points", &self.entry_points)?;
         for file in &self.files {
             writeln!(
                 f,
-                "\n## {} ({}, rank {:.5}{})",
+                "\n## {} ({}, rank {:.5}{}{})",
                 file.path,
                 file.lang,
                 file.rank,
+                if file.entry_point {
+                    ", entry point"
+                } else {
+                    ""
+                },
                 if file.truncated { ", truncated" } else { "" }
             )?;
             for line in file.skeleton.lines() {
@@ -985,13 +1162,20 @@ impl fmt::Display for RepoMap {
 
 impl fmt::Display for FileContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let parse_note = if self.parsed {
+            String::new()
+        } else if let Some(r) = &self.unparsed_reason {
+            format!(", not parsed: {r}")
+        } else {
+            ", not parsed".to_string()
+        };
         writeln!(
             f,
             "{} ({}{}{})",
             self.path,
             self.lang,
             if self.generated { ", generated" } else { "" },
-            if self.parsed { "" } else { ", not parsed" }
+            parse_note
         )?;
         if let Some(p) = &self.package {
             writeln!(f, "package: {p}")?;
@@ -1088,12 +1272,13 @@ impl fmt::Display for SymbolHits {
         for h in &self.hits {
             writeln!(
                 f,
-                "{}:{} {} {}{}",
+                "{}:{} {} {}{}{}",
                 h.path,
                 h.line,
                 h.kind,
                 h.name,
-                if h.exported { " (exported)" } else { "" }
+                if h.exported { " (exported)" } else { "" },
+                if h.generated { " [generated]" } else { "" }
             )?;
             for line in h.signature.lines() {
                 writeln!(f, "    {line}")?;
@@ -1108,7 +1293,12 @@ impl fmt::Display for Impact {
         if let Some(b) = &self.base {
             writeln!(f, "compared with {b}")?;
         }
+        if self.changed.is_empty() && self.changed_not_indexed.is_empty() {
+            writeln!(f, "no changes")?;
+            return Ok(());
+        }
         list(f, "changed", &self.changed)?;
+        list(f, "changed (not indexed)", &self.changed_not_indexed)?;
         list(
             f,
             "dependents",
@@ -1140,8 +1330,9 @@ impl fmt::Display for Ownership {
                 .map(|d| format!("{} {}%", d.name, d.ownership));
             writeln!(
                 f,
-                "{} — {} commits; codeowners: {}; main developer: {}",
+                "{}{} — {} commits; codeowners: {}; main developer: {}",
                 o.path,
+                if o.generated { " [generated]" } else { "" },
                 o.revisions,
                 owners.unwrap_or("-".into()),
                 dev.unwrap_or("-".into())
@@ -1196,6 +1387,15 @@ impl fmt::Display for Diagnostics {
         )?;
         list(
             f,
+            "unparsed files",
+            &self
+                .unparsed_files
+                .iter()
+                .map(|u| format!("{} ({})", u.path, u.reason))
+                .collect::<Vec<_>>(),
+        )?;
+        list(
+            f,
             "CODEOWNERS errors",
             &self
                 .codeowners_errors
@@ -1207,6 +1407,7 @@ impl fmt::Display for Diagnostics {
         if self.import_cycles.is_empty()
             && self.boundary_violations.is_empty()
             && self.unresolved_imports.is_empty()
+            && self.unparsed_files.is_empty()
             && self.codeowners_errors.is_empty()
         {
             writeln!(f, "no diagnostics")?;
@@ -1249,6 +1450,9 @@ impl fmt::Display for ProjectInfo {
                     .map(|r| format!(", runner {r}"))
                     .unwrap_or_default()
             )?;
+            if let Some(err) = &m.error {
+                writeln!(f, "  error: {err}")?;
+            }
             list(
                 f,
                 "scripts",

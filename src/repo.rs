@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 
 /// The configuration file at the root of every work tree codemap indexes.
 pub const CONFIG_FILE: &str = ".codemap.toml";
+/// Optional gitignored local configuration file inside `.codemap/`.
+pub const LOCAL_CONFIG_FILE: &str = ".codemap/config.toml";
 /// Per-repository directory for the index and the config's JSON Schema.
 pub const STATE_DIR: &str = ".codemap";
 const CONFIG_SCHEMA_FILE: &str = "config.schema.json";
@@ -51,29 +53,29 @@ impl std::error::Error for MissingConfig {}
 /// The git repository containing `start`, or `None` when `start` is not inside one.
 fn discover_git(start: &Path) -> Result<Option<gix::Repository>> {
     use gix::discover::upwards::Error as Up;
-    if let Err(e) = gix::discover::upwards(start) {
-        let none = matches!(
-            e.downcast_any_ref::<Up>(),
-            Some(
-                Up::NoGitRepository { .. }
-                    | Up::NoGitRepositoryWithinCeiling { .. }
-                    | Up::NoGitRepositoryWithinFs { .. }
-            )
-        );
-        if none {
-            return Ok(None);
+    match gix::discover(start) {
+        Ok(repo) => Ok(Some(repo)),
+        Err(e)
+            if matches!(
+                e.downcast_any_ref::<Up>(),
+                Some(
+                    Up::NoGitRepository { .. }
+                        | Up::NoGitRepositoryWithinCeiling { .. }
+                        | Up::NoGitRepositoryWithinFs { .. }
+                )
+            ) =>
+        {
+            Ok(None)
         }
-        return Err(e)
-            .with_context(|| format!("discovering a git repository from {}", start.display()));
+        Err(e) => {
+            Err(e).with_context(|| format!("discovering a git repository from {}", start.display()))
+        }
     }
-    gix::discover(start)
-        .map(Some)
-        .with_context(|| format!("opening the git repository at {}", start.display()))
 }
 
 fn work_tree_root(git: &gix::Repository) -> Result<Option<PathBuf>> {
     git.workdir()
-        .map(|w| fs::canonicalize(w).with_context(|| format!("resolving {}", w.display())))
+        .map(|w| dunce::canonicalize(w).with_context(|| format!("resolving {}", w.display())))
         .transpose()
 }
 
@@ -87,10 +89,10 @@ impl Repo {
         let Some(root) = work_tree_root(&git)? else {
             return Ok(None);
         };
-        let git_dir = fs::canonicalize(git.git_dir())
+        let git_dir = dunce::canonicalize(git.git_dir())
             .with_context(|| format!("resolving {}", git.git_dir().display()))?;
         let config = Config::load(&root)?;
-        let state = prepare_state_dir(&root)?;
+        let state = prepare_state_dir(&root, false)?;
         Ok(Some(Repo {
             db_path: state.join(format!("index-v{}.sqlite3", crate::store::SCHEMA_VERSION)),
             root,
@@ -104,7 +106,7 @@ impl Repo {
     pub fn relative(&self, abs: &Path) -> Option<String> {
         let parent = abs.parent()?;
         let name = abs.file_name()?;
-        let canonical = fs::canonicalize(parent).ok()?.join(name);
+        let canonical = dunce::canonicalize(parent).ok()?.join(name);
         let rel = canonical.strip_prefix(&self.root).ok()?;
         rel_string(rel)
     }
@@ -114,16 +116,27 @@ impl Repo {
     }
 }
 
-/// Write `.codemap.toml` at the root of the work tree containing `start`, with every key set to
-/// [`Config::recommended`]. Never overwrites an existing file.
-pub fn init(start: &Path) -> Result<PathBuf> {
+/// Write `.codemap.toml` (or `.codemap/config.toml` when `local` is true) at the root of the
+/// work tree containing `start`, with every key set to [`Config::recommended`]. Never overwrites
+/// an existing file.
+pub fn init(start: &Path, local: bool) -> Result<PathBuf> {
     let not_a_work_tree = || anyhow!("{} is not inside a git work tree", start.display());
     let git = discover_git(start)?.ok_or_else(not_a_work_tree)?;
     let root = work_tree_root(&git)?.ok_or_else(not_a_work_tree)?;
-    prepare_state_dir(&root)?;
-    let path = root.join(CONFIG_FILE);
+    prepare_state_dir(&root, true)?;
+    let (path, schema_ref) = if local {
+        (
+            root.join(LOCAL_CONFIG_FILE),
+            format!("./{CONFIG_SCHEMA_FILE}"),
+        )
+    } else {
+        (
+            root.join(CONFIG_FILE),
+            format!("./{STATE_DIR}/{CONFIG_SCHEMA_FILE}"),
+        )
+    };
     let text = format!(
-        "#:schema ./{STATE_DIR}/{CONFIG_SCHEMA_FILE}\n{}",
+        "#:schema {schema_ref}\n{}",
         toml::to_string_pretty(&Config::recommended())
             .context("serializing the recommended config")?
     );
@@ -136,10 +149,16 @@ pub fn init(start: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Ensure `.codemap/config.schema.json` matches the current [`Config`] schema.
+pub fn ensure_config_schema(root: &Path) -> Result<()> {
+    prepare_state_dir(root, true)?;
+    Ok(())
+}
+
 /// Create `.codemap/` with a `.gitignore` that ignores everything in it, as ruff does for its cache
-/// directory (ruff crates/ruff/src/cache.rs, `init`), and keep the config's JSON Schema there current
-/// for the `#:schema` directive `codemap init` writes (Taplo, "The schema Directive").
-fn prepare_state_dir(root: &Path) -> Result<PathBuf> {
+/// directory (ruff crates/ruff/src/cache.rs, `init`), clean up stale v1 index files, and optionally
+/// refresh the config's JSON Schema for Taplo's `#:schema` directive.
+fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
     let dir = root.join(STATE_DIR);
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     match OpenOptions::new()
@@ -151,10 +170,20 @@ fn prepare_state_dir(root: &Path) -> Result<PathBuf> {
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e).with_context(|| format!("creating {}/.gitignore", dir.display())),
     }
-    let schema = serde_json::to_string_pretty(&schemars::schema_for!(Config))?;
+    for stale in [
+        "index-v1.sqlite3",
+        "index-v1.sqlite3-wal",
+        "index-v1.sqlite3-shm",
+        "index-v1.lock",
+    ] {
+        let _ = fs::remove_file(dir.join(stale));
+    }
     let path = dir.join(CONFIG_SCHEMA_FILE);
-    if fs::read_to_string(&path).ok().as_deref() != Some(schema.as_str()) {
-        fs::write(&path, schema).with_context(|| format!("writing {}", path.display()))?;
+    if write_schema || !path.is_file() {
+        let schema = serde_json::to_string_pretty(&schemars::schema_for!(Config))?;
+        if fs::read_to_string(&path).ok().as_deref() != Some(schema.as_str()) {
+            fs::write(&path, schema).with_context(|| format!("writing {}", path.display()))?;
+        }
     }
     Ok(dir)
 }
@@ -203,28 +232,61 @@ impl Lang {
     }
 }
 
+/// File stem without its final extension (`auth.service.ts` -> `auth.service`).
+pub fn file_stem(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(s, _)| s)
+}
+
+/// Strip test naming affixes from a file name (`auth.service.spec.ts` -> `auth.service`,
+/// `test_models.py` -> `models`, `models_test.go` -> `models`).
+pub fn base_stem(name: &str) -> &str {
+    let stem = file_stem(name);
+    for suffix in [".test", ".spec", "_test", "-test"] {
+        if let Some(s) = stem.strip_suffix(suffix) {
+            return s;
+        }
+    }
+    for prefix in ["test_", "test-"] {
+        if let Some(s) = stem.strip_prefix(prefix) {
+            return s;
+        }
+    }
+    stem
+}
+
 /// Test-file conventions documented by each ecosystem's default test discovery:
-/// Jest `testMatch` / Vitest `include` (`*.test.*`, `*.spec.*`, `__tests__/`), pytest
-/// (`test_*.py`, `*_test.py`), Go (`*_test.go`), and Cargo integration tests (`tests/`).
+/// Jest / Vitest / Node test runner (`*.test.*`, `*.spec.*`, `*_test.*`, `*-test.*`,
+/// `test_*.*`, `test-*.*`, `__tests__/`, `test/`, `tests/`), pytest (`test_*.py`, `*_test.py`,
+/// `conftest.py`), Go (`*_test.go`), and Cargo integration tests (`tests/`).
 pub fn is_test_path(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let in_dir = |d: &str| path.starts_with(&format!("{d}/")) || path.contains(&format!("/{d}/"));
-    let stem = name.split('.').next().unwrap_or(name);
+    let stem = file_stem(name);
     match Lang::from_path(Path::new(name)) {
         Some(Lang::TypeScript | Lang::JavaScript) => {
-            name.contains(".test.") || name.contains(".spec.") || in_dir("__tests__")
+            stem.ends_with(".test")
+                || stem.ends_with(".spec")
+                || stem.ends_with("_test")
+                || stem.ends_with("-test")
+                || stem.starts_with("test_")
+                || stem.starts_with("test-")
+                || in_dir("__tests__")
+                || in_dir("test")
+                || in_dir("tests")
         }
-        Some(Lang::Python) => stem.starts_with("test_") || stem.ends_with("_test"),
+        Some(Lang::Python) => {
+            stem.starts_with("test_") || stem.ends_with("_test") || name == "conftest.py"
+        }
         Some(Lang::Go) => name.ends_with("_test.go"),
         Some(Lang::Rust) => in_dir("tests"),
         None => false,
     }
 }
 
-/// `.codemap.toml` at the work-tree root. Every key is required and unknown keys are an error;
-/// `codemap init` writes it with the recommended values.
+/// `.codemap.toml` (or gitignored `.codemap/config.toml`) at the work-tree root. Omitted keys fall
+/// back to the recommended values; unknown keys are an error.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Glob patterns (gitignore-style, relative to the root) to leave out of the index.
     pub exclude: Vec<String>,
@@ -240,6 +302,12 @@ pub struct Config {
     excluded_authors: Option<GlobSet>,
 }
 
+impl Default for Config {
+    fn default() -> Self {
+        Config::recommended()
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoundaryRule {
@@ -252,7 +320,7 @@ pub struct BoundaryRule {
 
 /// Logical-coupling thresholds, as code-maat's `coupling` analysis defines them.
 #[derive(Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Clone, Copy)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Coupling {
     /// Minimum average revisions of the pair.
     pub min_revs: u32,
@@ -266,23 +334,52 @@ pub struct Coupling {
     pub max_changeset_size: u32,
 }
 
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct HistoryConfig {
-    /// Glob patterns matched against `Name <email>` (after .mailmap) for commits to leave out.
-    pub exclude_authors: Vec<String>,
+impl Default for Coupling {
+    fn default() -> Self {
+        Coupling {
+            min_revs: 5,
+            min_shared_revs: 5,
+            min_coupling: 30,
+            max_coupling: 100,
+            max_changeset_size: 30,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
+pub struct HistoryConfig {
+    /// Glob patterns matched against `Name <email>` (after .mailmap) for commits to leave out.
+    pub exclude_authors: Vec<String>,
+    /// Maximum non-merge commits to walk on initial history build (0 means unlimited).
+    pub max_commits: usize,
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        HistoryConfig {
+            exclude_authors: Vec::new(),
+            max_commits: 10_000,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct SessionStartConfig {
     /// How many most-depended-on files the SessionStart context lists.
     pub hubs: usize,
 }
 
+impl Default for SessionStartConfig {
+    fn default() -> Self {
+        SessionStartConfig { hubs: 10 }
+    }
+}
+
 /// Personalized PageRank over the import graph, computed by power iteration as networkx `pagerank` does.
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone, Copy)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct PageRankConfig {
     /// Damping factor.
     pub alpha: f64,
@@ -290,6 +387,16 @@ pub struct PageRankConfig {
     pub max_iter: usize,
     /// Convergence tolerance: iteration stops when the L1 change is below `tol` times the node count.
     pub tol: f64,
+}
+
+impl Default for PageRankConfig {
+    fn default() -> Self {
+        PageRankConfig {
+            alpha: 0.85,
+            max_iter: 100,
+            tol: 1e-6,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -320,33 +427,45 @@ impl Config {
         Config {
             exclude: Vec::new(),
             boundaries: Vec::new(),
-            coupling: Coupling {
-                min_revs: 5,
-                min_shared_revs: 5,
-                min_coupling: 30,
-                max_coupling: 100,
-                max_changeset_size: 30,
-            },
-            history: HistoryConfig {
-                exclude_authors: Vec::new(),
-            },
-            session_start: SessionStartConfig { hubs: 10 },
-            pagerank: PageRankConfig {
-                alpha: 0.85,
-                max_iter: 100,
-                tol: 1e-6,
-            },
+            coupling: Coupling::default(),
+            history: HistoryConfig::default(),
+            session_start: SessionStartConfig::default(),
+            pagerank: PageRankConfig::default(),
             compiled: Vec::new(),
             excluded_authors: None,
         }
     }
 
+    /// The path of the config file in `root` (`.codemap.toml` or `.codemap/config.toml`).
+    pub fn find_path(root: &Path) -> Option<PathBuf> {
+        let primary = root.join(CONFIG_FILE);
+        if primary.is_file() {
+            return Some(primary);
+        }
+        let local = root.join(LOCAL_CONFIG_FILE);
+        if local.is_file() {
+            return Some(local);
+        }
+        None
+    }
+
     pub fn load(root: &Path) -> Result<Config> {
-        let path = root.join(CONFIG_FILE);
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Err(MissingConfig { path }.into()),
-            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        let primary = root.join(CONFIG_FILE);
+        let (path, text) = match fs::read_to_string(&primary) {
+            Ok(text) => (primary, text),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                let local = root.join(LOCAL_CONFIG_FILE);
+                match fs::read_to_string(&local) {
+                    Ok(text) => (local, text),
+                    Err(e2) if e2.kind() == ErrorKind::NotFound => {
+                        return Err(MissingConfig { path: primary }.into());
+                    }
+                    Err(e2) => {
+                        return Err(e2).with_context(|| format!("reading {}", local.display()));
+                    }
+                }
+            }
+            Err(e) => return Err(e).with_context(|| format!("reading {}", primary.display())),
         };
         let mut config: Config =
             toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
@@ -390,31 +509,39 @@ mod tests {
     #[test]
     fn test_conventions() {
         assert!(is_test_path("src/ui/card.test.ts"));
+        assert!(is_test_path("src/ui/card-test.js"));
+        assert!(is_test_path("src/ui/card_test.ts"));
         assert!(is_test_path("src/__tests__/card.ts"));
+        assert!(is_test_path("test/card.ts"));
         assert!(is_test_path("pkg/test_models.py"));
         assert!(is_test_path("pkg/models_test.py"));
+        assert!(is_test_path("pkg/foo.bar_test.py"));
+        assert!(is_test_path("pkg/conftest.py"));
         assert!(is_test_path("cmd/main_test.go"));
         assert!(is_test_path("tests/cli.rs"));
         assert!(is_test_path("crates/a/tests/it.rs"));
         assert!(!is_test_path("src/ui/card.ts"));
         assert!(!is_test_path("src/contest.py"));
         assert!(!is_test_path("src/lib.rs"));
+        assert_eq!(base_stem("auth.service.spec.ts"), "auth.service");
+        assert_eq!(base_stem("auth.controller.spec.ts"), "auth.controller");
+        assert_eq!(base_stem("test_models.py"), "models");
+        assert_eq!(base_stem("foo.bar_test.py"), "foo.bar");
     }
 
     #[test]
-    fn config_rejects_unknown_keys() {
+    fn config_rejects_unknown_keys_and_defaults_omitted_keys() {
         let err = toml::from_str::<Config>("hub = 3").unwrap_err();
         assert!(err.to_string().contains("unknown field"), "{err}");
         let recommended = toml::to_string(&Config::recommended()).unwrap();
         let without_pagerank = recommended.replace("[pagerank]", "[unused]");
         let err = toml::from_str::<Config>(&without_pagerank).unwrap_err();
         assert!(err.to_string().contains("unknown field `unused`"), "{err}");
-        let missing = recommended.split("[pagerank]").next().unwrap();
-        let err = toml::from_str::<Config>(missing).unwrap_err();
-        assert!(
-            err.to_string().contains("missing field `pagerank`"),
-            "{err}"
-        );
+        let partial: Config = toml::from_str("").unwrap();
+        assert_eq!(partial.coupling, Coupling::default());
+        assert_eq!(partial.history.max_commits, 10_000);
+        assert_eq!(partial.session_start.hubs, 10);
+        assert!((partial.pagerank.alpha - 0.85).abs() < 1e-12);
     }
 
     #[test]

@@ -1,0 +1,26 @@
+#:schema ./.codemap/config.schema.json
+exclude = []
+
+[[boundaries]]
+name = "core-no-interfaces"
+from = ["src/lang/**", "src/resolve/**", "src/store.rs", "src/graph.rs"]
+deny = ["src/cli.rs", "src/mcp.rs", "src/hooks.rs", "src/main.rs"]
+
+[coupling]
+min_revs = 5
+min_shared_revs = 5
+min_coupling = 30
+max_coupling = 100
+max_changeset_size = 30
+
+[history]
+exclude_authors = []
+max_commits = 10000
+
+[session_start]
+hubs = 10
+
+[pagerank]
+alpha = 0.85
+max_iter = 100
+tol = 0.000001

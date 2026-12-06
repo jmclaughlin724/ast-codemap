@@ -1,10 +1,11 @@
-//! Claude Code hook handlers (`codemap hook <action>`), wired in `hooks/hooks.json`.
+//! Lifecycle hook handlers (`codemap hook [--agent <agent>] <action>`).
 //!
-//! Wire format per code.claude.com/docs/en/hooks: JSON on stdin with `hook_event_name`; output is
-//! nothing, or exactly one JSON object on stdout with `hookSpecificOutput`. Input and output types
-//! are generated from the Agent SDK's TypeScript declarations (see `generated`). `additionalContext` is
-//! capped at 10,000 characters, so every note is built to stay under it. Outside a git work tree
-//! the handlers do nothing.
+//! Supports Claude Code (`--agent claude`, default), OpenAI Codex (`--agent codex`), Google
+//! Antigravity (`--agent antigravity`), and Nous Hermes Agent (`--agent hermes`). Claude Code
+//! input/output types are generated from `@anthropic-ai/claude-agent-sdk` (see `generated`).
+//! `additionalContext` is capped at 10,000 characters, so every note is built to stay under it.
+//! Outside a git work tree or without `.codemap.toml` (or `.codemap/config.toml`), the handlers
+//! stay silent (or emit `{}` where the harness requires a JSON object on stdout).
 
 use std::{
     io::{Read, Write},
@@ -12,8 +13,10 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 
 use crate::{
     generated::{
@@ -26,12 +29,26 @@ use crate::{
     owners::LOCATIONS,
     project,
     render::{self, Ctx},
-    repo::{MissingConfig, Repo},
+    repo::{CONFIG_FILE, LOCAL_CONFIG_FILE, MissingConfig, Repo},
     store::Store,
 };
 
 /// Claude Code's limit for `additionalContext` (hooks.md, "JSON output").
 pub const CONTEXT_LIMIT: usize = 10_000;
+
+/// Agent harness whose hook JSON wire format `codemap hook` reads and writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum HookAgent {
+    /// Claude Code hook JSON wire format (default).
+    #[default]
+    Claude,
+    /// OpenAI Codex CLI hook JSON wire format.
+    Codex,
+    /// Google Antigravity lifecycle hook JSON wire format.
+    Antigravity,
+    /// Nous Hermes Agent shell-hook JSON wire format.
+    Hermes,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Action {
@@ -73,7 +90,7 @@ fn bounded(lines: impl IntoIterator<Item = String>, limit: usize) -> String {
 fn joined(items: &[String], budget: usize) -> String {
     let mut out = String::new();
     for (i, item) in items.iter().enumerate() {
-        if !out.is_empty() && out.len() + item.len() + 2 > budget {
+        if !out.is_empty() && out.chars().count() + item.chars().count() + 2 > budget {
             return format!("{out}, and {} more", items.len() - i);
         }
         if !out.is_empty() {
@@ -90,12 +107,25 @@ fn parse<T: DeserializeOwned>(raw: &str) -> Result<T> {
     serde_json::from_str(raw).context("parsing hook input")
 }
 
-/// The configured repository containing `cwd`; `None` outside a git work tree or without a
-/// `.codemap.toml`, where the hooks stay silent.
-fn configured(cwd: &str) -> Result<Option<Repo>> {
-    match Repo::discover(Path::new(cwd)) {
-        Err(e) if e.downcast_ref::<MissingConfig>().is_some() => Ok(None),
-        other => other,
+enum Configured {
+    Repo(Box<Repo>),
+    None,
+    InvalidConfig { cwd: PathBuf, message: String },
+}
+
+/// Discover the configured repository containing `cwd`. Outside a git work tree or without a
+/// config file returns `Configured::None`; a malformed config file returns `InvalidConfig` so
+/// hooks degrade gracefully instead of crashing every tool use.
+fn configured(cwd: &str) -> Result<Configured> {
+    let p = Path::new(cwd);
+    match Repo::discover(p) {
+        Ok(Some(repo)) => Ok(Configured::Repo(Box::new(repo))),
+        Ok(None) => Ok(Configured::None),
+        Err(e) if e.downcast_ref::<MissingConfig>().is_some() => Ok(Configured::None),
+        Err(e) => Ok(Configured::InvalidConfig {
+            cwd: p.to_path_buf(),
+            message: format!("{e:#}"),
+        }),
     }
 }
 
@@ -116,53 +146,202 @@ fn edited_file(tool_name: &str, tool_input: &serde_json::Value) -> Result<Option
     })
 }
 
-pub fn run(action: Action, stdin: &mut impl Read, stdout: &mut impl Write) -> Result<()> {
+fn is_config_file(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    s.ends_with(CONFIG_FILE) || s.ends_with(LOCAL_CONFIG_FILE)
+}
+
+fn resolve_tool_path(cwd: &str, raw: &str) -> PathBuf {
+    let p = PathBuf::from(raw);
+    if p.is_absolute() {
+        p
+    } else {
+        Path::new(cwd).join(p)
+    }
+}
+
+/// Extract the first target file from a Codex `apply_patch` payload (`*** Update File:` / `*** Add File:`).
+fn patch_file_path(text: &str) -> Option<&str> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        for prefix in ["*** Update File:", "*** Add File:", "*** Delete File:"] {
+            if let Some(rest) = trimmed.strip_prefix(prefix) {
+                let path = rest.trim();
+                if !path.is_empty() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Extract the edited file path from Codex, Antigravity, or Hermes tool inputs.
+fn generic_edited_file(cwd: &str, tool_input: Option<&Value>) -> Option<PathBuf> {
+    let val = tool_input?;
+    if let Some(s) = val.as_str() {
+        return patch_file_path(s).map(|p| resolve_tool_path(cwd, p));
+    }
+    let obj = val.as_object()?;
+    for key in ["file_path", "Path", "path", "TargetFile"] {
+        if let Some(s) = obj.get(key).and_then(Value::as_str)
+            && !s.is_empty()
+        {
+            return Some(resolve_tool_path(cwd, s));
+        }
+    }
+    for key in ["input", "patch", "diff"] {
+        if let Some(s) = obj.get(key).and_then(Value::as_str)
+            && let Some(p) = patch_file_path(s)
+        {
+            return Some(resolve_tool_path(cwd, p));
+        }
+    }
+    None
+}
+
+fn write_json(stdout: &mut impl Write, value: &Value) -> Result<()> {
+    serde_json::to_writer(&mut *stdout, value)?;
+    stdout.flush()?;
+    Ok(())
+}
+
+pub fn run(
+    agent: HookAgent,
+    action: Action,
+    stdin: &mut impl Read,
+    stdout: &mut impl Write,
+) -> Result<()> {
     let mut raw = String::new();
     stdin
         .read_to_string(&mut raw)
         .context("reading hook input")?;
+    match agent {
+        HookAgent::Claude => run_claude(action, &raw, stdout),
+        HookAgent::Codex => run_codex(action, &raw, stdout),
+        HookAgent::Antigravity => run_antigravity(action, &raw, stdout),
+        HookAgent::Hermes => run_hermes(action, &raw, stdout),
+    }
+}
+
+fn run_claude(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
     let output = match action {
         Action::SessionStart | Action::History => {
-            let input: hooks::SessionStartHookInput = parse(&raw)?;
-            let Some(repo) = configured(&input.cwd)? else {
-                return Ok(());
-            };
-            let mut store = Store::open(&repo.db_path)?;
-            if action == Action::History {
-                history::update(&repo, &mut store)?;
-                None
-            } else {
-                Some(session_start(&repo, &mut store)?)
+            let input: hooks::SessionStartHookInput = parse(raw)?;
+            match configured(&input.cwd)? {
+                Configured::None => return Ok(()),
+                Configured::InvalidConfig { cwd, message } => {
+                    if action == Action::SessionStart {
+                        let watch = vec![cwd.join(CONFIG_FILE).display().to_string()];
+                        Some(Specific::SessionStartHookSpecificOutput(
+                            hooks::SessionStartHookSpecificOutput {
+                                additional_context: Some(bounded(
+                                    [format!("codemap configuration error: {message}")],
+                                    CONTEXT_LIMIT,
+                                )),
+                                hook_event_name:
+                                    hooks::SessionStartHookSpecificOutputHookEventName::SessionStart,
+                                initial_user_message: None,
+                                reload_skills: None,
+                                session_title: None,
+                                watch_paths: watch,
+                            },
+                        ))
+                    } else {
+                        None
+                    }
+                }
+                Configured::Repo(repo) => {
+                    let mut store = Store::open(&repo.db_path)?;
+                    if action == Action::History {
+                        history::update(&repo, &mut store)?;
+                        None
+                    } else {
+                        let (text, watch) = session_start_summary(&repo, &mut store)?;
+                        Some(Specific::SessionStartHookSpecificOutput(
+                            hooks::SessionStartHookSpecificOutput {
+                                additional_context: Some(text),
+                                hook_event_name:
+                                    hooks::SessionStartHookSpecificOutputHookEventName::SessionStart,
+                                initial_user_message: None,
+                                reload_skills: None,
+                                session_title: None,
+                                watch_paths: watch,
+                            },
+                        ))
+                    }
+                }
             }
         }
         Action::PreEdit => {
-            let input: hooks::PreToolUseHookInput = parse(&raw)?;
-            let Some(repo) = configured(&input.cwd)? else {
+            let input: hooks::PreToolUseHookInput = parse(raw)?;
+            let Configured::Repo(repo) = configured(&input.cwd)? else {
                 return Ok(());
             };
             let Some(file) = edited_file(&input.tool_name, &input.tool_input)? else {
                 return Ok(());
             };
-            pre_edit(
+            pre_edit_text(
                 &repo,
                 &mut Store::open(&repo.db_path)?,
                 &input.session_id,
                 &file,
             )?
+            .map(|text| {
+                Specific::PreToolUseHookSpecificOutput(hooks::PreToolUseHookSpecificOutput {
+                    additional_context: Some(text),
+                    hook_event_name: hooks::PreToolUseHookSpecificOutputHookEventName::PreToolUse,
+                    permission_decision: None,
+                    permission_decision_reason: None,
+                    updated_input: serde_json::Map::new(),
+                })
+            })
         }
         Action::PostEdit => {
-            let input: hooks::PostToolUseHookInput = parse(&raw)?;
-            let Some(repo) = configured(&input.cwd)? else {
-                return Ok(());
-            };
+            let input: hooks::PostToolUseHookInput = parse(raw)?;
             let Some(file) = edited_file(&input.tool_name, &input.tool_input)? else {
                 return Ok(());
             };
-            post_edit(&repo, &mut Store::open(&repo.db_path)?, &file)?
+            match configured(&input.cwd)? {
+                Configured::None => return Ok(()),
+                Configured::InvalidConfig { message, .. } => {
+                    if is_config_file(&file) {
+                        Some(Specific::PostToolUseHookSpecificOutput(
+                            hooks::PostToolUseHookSpecificOutput {
+                                additional_context: Some(bounded(
+                                    [format!("codemap configuration error: {message}")],
+                                    CONTEXT_LIMIT,
+                                )),
+                                classifier_context: None,
+                                hook_event_name:
+                                    hooks::PostToolUseHookSpecificOutputHookEventName::PostToolUse,
+                                updated_mcp_tool_output: None,
+                                updated_tool_output: None,
+                            },
+                        ))
+                    } else {
+                        None
+                    }
+                }
+                Configured::Repo(repo) => {
+                    post_edit_text(&repo, &mut Store::open(&repo.db_path)?, &file)?.map(|text| {
+                        Specific::PostToolUseHookSpecificOutput(
+                            hooks::PostToolUseHookSpecificOutput {
+                                additional_context: Some(text),
+                                classifier_context: None,
+                                hook_event_name:
+                                    hooks::PostToolUseHookSpecificOutputHookEventName::PostToolUse,
+                                updated_mcp_tool_output: None,
+                                updated_tool_output: None,
+                            },
+                        )
+                    })
+                }
+            }
         }
         Action::FileChanged => {
-            let input: hooks::FileChangedHookInput = parse(&raw)?;
-            let Some(repo) = configured(&input.cwd)? else {
+            let input: hooks::FileChangedHookInput = parse(raw)?;
+            let Configured::Repo(repo) = configured(&input.cwd)? else {
                 return Ok(());
             };
             let mut store = Store::open(&repo.db_path)?;
@@ -171,8 +350,8 @@ pub fn run(action: Action, stdin: &mut impl Read, stdout: &mut impl Write) -> Re
             None
         }
         Action::SessionEnd => {
-            let input: hooks::SessionEndHookInput = parse(&raw)?;
-            let Some(repo) = configured(&input.cwd)? else {
+            let input: hooks::SessionEndHookInput = parse(raw)?;
+            let Configured::Repo(repo) = configured(&input.cwd)? else {
                 return Ok(());
             };
             Store::open(&repo.db_path)?.write(|tx| {
@@ -195,19 +374,345 @@ pub fn run(action: Action, stdin: &mut impl Read, stdout: &mut impl Write) -> Re
     Ok(())
 }
 
-fn session_start(repo: &Repo, store: &mut Store) -> Result<Specific> {
-    let report = inventory::sync(repo, store, &Extractors::new()?)?;
+#[derive(Deserialize)]
+struct CodexHookInput {
+    cwd: String,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    tool_input: Option<Value>,
+}
+
+fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
+    let input: CodexHookInput = parse(raw)?;
+    let session_id = input.session_id.as_deref().unwrap_or("codex");
+    let out: Option<Value> = match action {
+        Action::SessionStart => match configured(&input.cwd)? {
+            Configured::None => None,
+            Configured::InvalidConfig { message, .. } => Some(json!({
+                "continue": true,
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": bounded([format!("codemap configuration error: {message}")], CONTEXT_LIMIT),
+                }
+            })),
+            Configured::Repo(repo) => {
+                let mut store = Store::open(&repo.db_path)?;
+                let (text, _watch) = session_start_summary(&repo, &mut store)?;
+                if store.meta("history_head")?.is_some() {
+                    let _ = history::update(&repo, &mut store);
+                }
+                Some(json!({
+                    "continue": true,
+                    "hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": text,
+                    }
+                }))
+            }
+        },
+        Action::History => {
+            if let Configured::Repo(repo) = configured(&input.cwd)? {
+                let mut store = Store::open(&repo.db_path)?;
+                history::update(&repo, &mut store)?;
+            }
+            None
+        }
+        Action::PreEdit => {
+            let Configured::Repo(repo) = configured(&input.cwd)? else {
+                return Ok(());
+            };
+            let Some(file) = generic_edited_file(&input.cwd, input.tool_input.as_ref()) else {
+                return Ok(());
+            };
+            pre_edit_text(&repo, &mut Store::open(&repo.db_path)?, session_id, &file)?.map(|text| {
+                json!({
+                    "continue": true,
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "additionalContext": text,
+                    }
+                })
+            })
+        }
+        Action::PostEdit => {
+            let Some(file) = generic_edited_file(&input.cwd, input.tool_input.as_ref()) else {
+                return Ok(());
+            };
+            match configured(&input.cwd)? {
+                Configured::None => None,
+                Configured::InvalidConfig { message, .. } => is_config_file(&file).then(|| {
+                    json!({
+                        "continue": true,
+                        "hookSpecificOutput": {
+                            "hookEventName": "PostToolUse",
+                            "additionalContext": bounded([format!("codemap configuration error: {message}")], CONTEXT_LIMIT),
+                        }
+                    })
+                }),
+                Configured::Repo(repo) => {
+                    post_edit_text(&repo, &mut Store::open(&repo.db_path)?, &file)?.map(|text| {
+                        json!({
+                            "continue": true,
+                            "hookSpecificOutput": {
+                                "hookEventName": "PostToolUse",
+                                "additionalContext": text,
+                            }
+                        })
+                    })
+                }
+            }
+        }
+        Action::FileChanged => {
+            if let Configured::Repo(repo) = configured(&input.cwd)? {
+                let mut store = Store::open(&repo.db_path)?;
+                inventory::sync(&repo, &mut store, &Extractors::new()?)?;
+                history::update(&repo, &mut store)?;
+            }
+            None
+        }
+        Action::SessionEnd => {
+            if let Configured::Repo(repo) = configured(&input.cwd)? {
+                Store::open(&repo.db_path)?.write(|tx| {
+                    Ok(tx.execute("DELETE FROM hook_seen WHERE session_id = ?1", [session_id])?)
+                })?;
+            }
+            None
+        }
+    };
+    if let Some(value) = out {
+        write_json(stdout, &value)?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AntigravityToolCall {
+    #[serde(default)]
+    args: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AntigravityHookInput {
+    #[serde(default)]
+    conversation_id: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    workspace_paths: Vec<String>,
+    #[serde(default)]
+    tool_call: Option<AntigravityToolCall>,
+}
+
+fn run_antigravity(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
+    let input: AntigravityHookInput = parse(raw)?;
+    let cwd = input
+        .cwd
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or_else(|| input.workspace_paths.first().map(String::as_str))
+        .unwrap_or("");
+    let session_id = input.conversation_id.as_deref().unwrap_or("antigravity");
+    let response = match action {
+        Action::PreEdit => json!({ "decision": "allow" }),
+        Action::SessionStart => {
+            if cwd.is_empty() {
+                json!({})
+            } else {
+                match configured(cwd)? {
+                    Configured::None => json!({}),
+                    Configured::InvalidConfig { message, .. } => json!({
+                        "injectSteps": [{
+                            "systemMessage": {
+                                "systemMessage": bounded([format!("codemap configuration error: {message}")], CONTEXT_LIMIT),
+                            }
+                        }]
+                    }),
+                    Configured::Repo(repo) => {
+                        let mut store = Store::open(&repo.db_path)?;
+                        let (text, _watch) = session_start_summary(&repo, &mut store)?;
+                        if store.meta("history_head")?.is_some() {
+                            let _ = history::update(&repo, &mut store);
+                        }
+                        json!({
+                            "injectSteps": [{
+                                "systemMessage": {
+                                    "systemMessage": text,
+                                }
+                            }]
+                        })
+                    }
+                }
+            }
+        }
+        Action::PostEdit => {
+            if !cwd.is_empty()
+                && let Some(file) =
+                    generic_edited_file(cwd, input.tool_call.as_ref().and_then(|t| t.args.as_ref()))
+                && let Configured::Repo(repo) = configured(cwd)?
+            {
+                let mut store = Store::open(&repo.db_path)?;
+                let _ = inventory::sync_file(&repo, &mut store, &Extractors::new()?, &file);
+            }
+            json!({})
+        }
+        Action::History => {
+            if !cwd.is_empty()
+                && let Configured::Repo(repo) = configured(cwd)?
+            {
+                let mut store = Store::open(&repo.db_path)?;
+                history::update(&repo, &mut store)?;
+            }
+            json!({})
+        }
+        Action::FileChanged => {
+            if !cwd.is_empty()
+                && let Configured::Repo(repo) = configured(cwd)?
+            {
+                let mut store = Store::open(&repo.db_path)?;
+                inventory::sync(&repo, &mut store, &Extractors::new()?)?;
+                history::update(&repo, &mut store)?;
+            }
+            json!({})
+        }
+        Action::SessionEnd => {
+            if !cwd.is_empty()
+                && let Configured::Repo(repo) = configured(cwd)?
+            {
+                Store::open(&repo.db_path)?.write(|tx| {
+                    Ok(tx.execute("DELETE FROM hook_seen WHERE session_id = ?1", [session_id])?)
+                })?;
+            }
+            json!({})
+        }
+    };
+    write_json(stdout, &response)
+}
+
+const HERMES_SESSION_MARKER: &str = "__hermes_session_start__";
+
+#[derive(Deserialize)]
+struct HermesHookInput {
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    tool_input: Option<Value>,
+}
+
+fn run_hermes(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
+    let input: HermesHookInput = parse(raw)?;
+    let cwd = input.cwd.as_deref().unwrap_or("");
+    let session_id = input.session_id.as_deref().unwrap_or("");
+    let response = match action {
+        Action::SessionStart => {
+            if cwd.is_empty() {
+                json!({})
+            } else {
+                match configured(cwd)? {
+                    Configured::None => json!({}),
+                    Configured::InvalidConfig { message, .. } => json!({
+                        "context": bounded([format!("codemap configuration error: {message}")], CONTEXT_LIMIT),
+                    }),
+                    Configured::Repo(repo) => {
+                        let mut store = Store::open(&repo.db_path)?;
+                        if !session_id.is_empty() {
+                            let seen: Option<i64> = store
+                                .conn()
+                                .query_row(
+                                    "SELECT 1 FROM hook_seen WHERE session_id = ?1 AND path = ?2",
+                                    params![session_id, HERMES_SESSION_MARKER],
+                                    |r| r.get(0),
+                                )
+                                .optional()?;
+                            if seen.is_some() {
+                                return write_json(stdout, &json!({}));
+                            }
+                        }
+                        let (text, _watch) = session_start_summary(&repo, &mut store)?;
+                        if store.meta("history_head")?.is_some() {
+                            let _ = history::update(&repo, &mut store);
+                        }
+                        if !session_id.is_empty() {
+                            store.write(|tx| {
+                                tx.execute(
+                                    "INSERT INTO hook_seen(session_id, path, with_history) VALUES (?1, ?2, 1)
+                                     ON CONFLICT(session_id, path) DO NOTHING",
+                                    params![session_id, HERMES_SESSION_MARKER],
+                                )?;
+                                Ok(())
+                            })?;
+                        }
+                        json!({ "context": text })
+                    }
+                }
+            }
+        }
+        Action::PostEdit => {
+            if !cwd.is_empty()
+                && let Some(file) = generic_edited_file(cwd, input.tool_input.as_ref())
+                && let Configured::Repo(repo) = configured(cwd)?
+            {
+                let mut store = Store::open(&repo.db_path)?;
+                let _ = inventory::sync_file(&repo, &mut store, &Extractors::new()?, &file);
+            }
+            json!({})
+        }
+        Action::PreEdit => json!({}),
+        Action::History => {
+            if !cwd.is_empty()
+                && let Configured::Repo(repo) = configured(cwd)?
+            {
+                let mut store = Store::open(&repo.db_path)?;
+                history::update(&repo, &mut store)?;
+            }
+            json!({})
+        }
+        Action::FileChanged => {
+            if !cwd.is_empty()
+                && let Configured::Repo(repo) = configured(cwd)?
+            {
+                let mut store = Store::open(&repo.db_path)?;
+                inventory::sync(&repo, &mut store, &Extractors::new()?)?;
+                history::update(&repo, &mut store)?;
+            }
+            json!({})
+        }
+        Action::SessionEnd => {
+            if !cwd.is_empty()
+                && !session_id.is_empty()
+                && let Configured::Repo(repo) = configured(cwd)?
+            {
+                Store::open(&repo.db_path)?.write(|tx| {
+                    Ok(tx.execute("DELETE FROM hook_seen WHERE session_id = ?1", [session_id])?)
+                })?;
+            }
+            json!({})
+        }
+    };
+    write_json(stdout, &response)
+}
+
+fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<String>)> {
+    // One filesystem scan and one graph load feed sync, manifests, hubs, diagnostics, and watches.
+    let (report, scan) = inventory::sync_with_scan(repo, store, &Extractors::new()?)?;
     let ctx = Ctx { repo, store };
     let git = project::git_state(repo)?;
-    let manifests = project::manifests(repo, store)?;
-    // Each line gets an equal share of the context limit: header, git, changes, hubs, counts,
-    // notes, tools, and one line per manifest.
+    let manifests = project::manifests_from_scan(repo, store, &scan.manifests)?;
     let share = CONTEXT_LIMIT / (7 + manifests.len());
-    let mut lines = vec![format!(
-        "codemap indexed {} source files in {}.",
+    let mut header = format!(
+        "codemap indexed {} source files in {}",
         report.files,
         repo.root.display()
-    )];
+    );
+    if report.unparsed > 0 {
+        header.push_str(&format!(" ({} unparsed)", report.unparsed));
+    }
+    header.push('.');
+    let mut lines = vec![header];
     match (&git.branch, &git.head) {
         (Some(b), Some(h)) => lines.push(format!("Branch {b} at {h}.")),
         (None, Some(h)) => lines.push(format!("Detached HEAD at {h}.")),
@@ -245,7 +750,7 @@ fn session_start(repo: &Repo, store: &mut Store) -> Result<Specific> {
     if !graph.is_empty() {
         let ranks = graph.rank(&[], &repo.config.pagerank)?;
         let mut order: Vec<usize> = (0..graph.len())
-            .filter(|&i| !graph.dependents_of(i).is_empty())
+            .filter(|&i| !graph.generated[i] && !graph.propagating_dependents_of(i).is_empty())
             .collect();
         order.sort_by(|a, b| ranks[*b].total_cmp(&ranks[*a]).then(a.cmp(b)));
         let hubs: Vec<String> = order
@@ -255,7 +760,7 @@ fn session_start(repo: &Repo, store: &mut Store) -> Result<Specific> {
                 format!(
                     "{} ({} importers)",
                     graph.paths[i],
-                    graph.dependents_of(i).len()
+                    graph.propagating_dependents_of(i).len()
                 )
             })
             .collect();
@@ -263,53 +768,69 @@ fn session_start(repo: &Repo, store: &mut Store) -> Result<Specific> {
             lines.push(format!("Most depended-on files: {}.", hubs.join(", ")));
         }
     }
-    let d = render::diagnostics(&ctx, None, Some(usize::MAX))?;
-    lines.push(format!(
+    let d = render::diagnostics_with_graph(&ctx, Some(&graph), None, Some(usize::MAX))?;
+    let mut diag_line = format!(
         "Import cycles: {}. Boundary violations: {}. Unresolved relative imports: {}.",
         d.import_cycles.len(),
         d.boundary_violations.len(),
         d.unresolved_imports.len()
-    ));
+    );
+    if !d.unparsed_files.is_empty() {
+        diag_line.push_str(&format!(" Unparsed files: {}.", d.unparsed_files.len()));
+    }
+    lines.push(diag_line);
     for note in &d.index_notes {
         lines.push(format!("{note}."));
     }
     lines.push(
         "The codemap MCP tools (repo_map, file_context, symbol_search, impact, ownership, diagnostics, project_info) answer questions about structure, dependents, tests, owners, co-changing files, and project commands; the LSP tool answers definitions, references, and type errors.".into(),
     );
-    let mut watch: Vec<String> = vec![
-        repo.git_dir.join("HEAD").display().to_string(),
-        repo.root.join(".codemap.toml").display().to_string(),
-    ];
+    let mut watch: Vec<String> = vec![repo.git_dir.join("HEAD").display().to_string()];
+    if let Some(cfg) = crate::repo::Config::find_path(&repo.root) {
+        watch.push(cfg.display().to_string());
+    } else {
+        watch.push(repo.root.join(CONFIG_FILE).display().to_string());
+    }
     for rel in LOCATIONS.iter().chain([".gitattributes"].iter()) {
         let p = repo.root.join(rel);
         if p.is_file() {
             watch.push(p.display().to_string());
         }
     }
-    for m in inventory::scan(repo)?.manifests {
+    for m in &scan.manifests {
         watch.push(repo.root.join(&m.rel).display().to_string());
     }
-    Ok(Specific::SessionStartHookSpecificOutput(
-        hooks::SessionStartHookSpecificOutput {
-            additional_context: Some(bounded(lines, CONTEXT_LIMIT)),
-            hook_event_name: hooks::SessionStartHookSpecificOutputHookEventName::SessionStart,
-            initial_user_message: None,
-            reload_skills: None,
-            session_title: None,
-            watch_paths: watch,
-        },
-    ))
+    for ts in &scan.ts_configs {
+        watch.push(repo.root.join(&ts.rel).display().to_string());
+    }
+    Ok((bounded(lines, CONTEXT_LIMIT), watch))
 }
 
-fn pre_edit(
+fn pre_edit_text(
     repo: &Repo,
     store: &mut Store,
     session_id: &str,
     file: &Path,
-) -> Result<Option<Specific>> {
+) -> Result<Option<String>> {
     let Some(rel) = repo.relative(file) else {
         return Ok(None);
     };
+    let history_ready = store.meta("history_head")?.is_some();
+    let seen_with_history: Option<bool> = store
+        .conn()
+        .query_row(
+            "SELECT with_history FROM hook_seen WHERE session_id = ?1 AND path = ?2",
+            params![session_id, &rel],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let history_only = match seen_with_history {
+        Some(true) => return Ok(None),
+        Some(false) if !history_ready => return Ok(None),
+        Some(false) => true,
+        None => false,
+    };
+    inventory::sync(repo, store, &Extractors::new()?)?;
     let indexed: bool =
         store
             .conn()
@@ -320,39 +841,40 @@ fn pre_edit(
     if !indexed {
         return Ok(None);
     }
-    let first = store.write(|tx| {
-        Ok(tx.execute(
-            "INSERT OR IGNORE INTO hook_seen(session_id, path) VALUES (?1, ?2)",
-            params![session_id, rel],
-        )? == 1)
+    let history_ready = store.meta("history_head")?.is_some();
+    store.write(|tx| {
+        tx.execute(
+            "INSERT INTO hook_seen(session_id, path, with_history) VALUES (?1, ?2, ?3)
+             ON CONFLICT(session_id, path) DO UPDATE SET with_history = excluded.with_history",
+            params![session_id, &rel, history_ready],
+        )?;
+        Ok(())
     })?;
-    if !first {
-        return Ok(None);
-    }
     let ctx = Ctx { repo, store };
     let fc = render::file_context(&ctx, &rel, Some(usize::MAX))?;
-    // Header plus up to five facts share the context limit equally.
     let share = CONTEXT_LIMIT / 6;
     let mut facts = Vec::new();
-    if !fc.dependents.is_empty() {
-        let paths: Vec<String> = fc.dependents.iter().map(|d| d.path.clone()).collect();
-        facts.push(format!(
-            "{} files import it directly ({} at any depth): {}",
-            paths.len(),
-            fc.transitive_dependents,
-            joined(&paths, share)
-        ));
-    }
-    if !fc.tests.is_empty() {
-        facts.push(format!(
-            "tests that depend on it: {}",
-            joined(&fc.tests, share)
-        ));
-    }
-    if let Some(o) = &fc.codeowners
-        && !o.owners.is_empty()
-    {
-        facts.push(format!("CODEOWNERS: {}", o.owners.join(" ")));
+    if !history_only {
+        if !fc.dependents.is_empty() {
+            let paths: Vec<String> = fc.dependents.iter().map(|d| d.path.clone()).collect();
+            facts.push(format!(
+                "{} files import it directly ({} at any depth): {}",
+                paths.len(),
+                fc.transitive_dependents,
+                joined(&paths, share)
+            ));
+        }
+        if !fc.tests.is_empty() {
+            facts.push(format!(
+                "tests that depend on it: {}",
+                joined(&fc.tests, share)
+            ));
+        }
+        if let Some(o) = &fc.codeowners
+            && !o.owners.is_empty()
+        {
+            facts.push(format!("CODEOWNERS: {}", o.owners.join(" ")));
+        }
     }
     if let Some(d) = &fc.main_developer {
         facts.push(format!(
@@ -379,18 +901,10 @@ fn pre_edit(
             .chain(facts.into_iter().map(|f| format!("- {f}"))),
         CONTEXT_LIMIT,
     );
-    Ok(Some(Specific::PreToolUseHookSpecificOutput(
-        hooks::PreToolUseHookSpecificOutput {
-            additional_context: Some(text),
-            hook_event_name: hooks::PreToolUseHookSpecificOutputHookEventName::PreToolUse,
-            permission_decision: None,
-            permission_decision_reason: None,
-            updated_input: serde_json::Map::new(),
-        },
-    )))
+    Ok(Some(text))
 }
 
-fn post_edit(repo: &Repo, store: &mut Store, file: &Path) -> Result<Option<Specific>> {
+fn post_edit_text(repo: &Repo, store: &mut Store, file: &Path) -> Result<Option<String>> {
     let Some(rel) = repo.relative(file) else {
         return Ok(None);
     };
@@ -412,15 +926,7 @@ fn post_edit(repo: &Repo, store: &mut Store, file: &Path) -> Result<Option<Speci
         std::iter::once(format!("codemap: the edit to {rel} added import problems:")).chain(lines),
         CONTEXT_LIMIT,
     );
-    Ok(Some(Specific::PostToolUseHookSpecificOutput(
-        hooks::PostToolUseHookSpecificOutput {
-            additional_context: Some(text),
-            classifier_context: None,
-            hook_event_name: hooks::PostToolUseHookSpecificOutputHookEventName::PostToolUse,
-            updated_mcp_tool_output: None,
-            updated_tool_output: None,
-        },
-    )))
+    Ok(Some(text))
 }
 
 #[cfg(test)]

@@ -166,6 +166,10 @@
     },
     "McpServerProvenance": {
       "properties": {
+        "built_in": {
+          "const": true,
+          "type": "boolean"
+        },
         "name": {
           "type": "string"
         },

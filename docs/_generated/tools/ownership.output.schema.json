@@ -7,6 +7,9 @@
         "path": {
           "type": "string"
         },
+        "generated": {
+          "type": "boolean"
+        },
         "revisions": {
           "type": "integer",
           "format": "int64"
@@ -34,6 +37,7 @@
       },
       "required": [
         "path",
+        "generated",
         "revisions",
         "codeowners",
         "main_developer"
@@ -143,7 +147,7 @@
       }
     },
     "couplings": {
-      "description": "Logically coupled file pairs, strongest first.",
+      "description": "Logically coupled file pairs (including non-code files), strongest first.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/CoupledPair"

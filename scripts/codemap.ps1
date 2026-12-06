@@ -1,0 +1,228 @@
+# Auto-bootstrapping Windows launcher for codemap across Claude Code, Codex, Antigravity, and Hermes.
+# All download/build output goes to stderr so MCP stdio and hook stdout stay pure JSON.
+$ErrorActionPreference = "Stop"
+
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Root = Split-Path -Parent $ScriptDir
+
+$BundledBin = Join-Path $ScriptDir "codemap-bin.exe"
+if (Test-Path -LiteralPath $BundledBin -PathType Leaf) {
+  & $BundledBin @args
+  exit $LASTEXITCODE
+}
+
+function Test-FreshBinary {
+  param([string]$BinPath)
+  if (-not (Test-Path -LiteralPath $BinPath -PathType Leaf)) {
+    return $false
+  }
+  $binTime = (Get-Item -LiteralPath $BinPath).LastWriteTimeUtc
+  foreach ($rel in @("Cargo.toml", "Cargo.lock", "build.rs")) {
+    $p = Join-Path $Root $rel
+    if ((Test-Path -LiteralPath $p -PathType Leaf) -and ((Get-Item -LiteralPath $p).LastWriteTimeUtc -gt $binTime)) {
+      return $false
+    }
+  }
+  $srcDir = Join-Path $Root "src"
+  if (Test-Path -LiteralPath $srcDir -PathType Container) {
+    $newer = Get-ChildItem -LiteralPath $srcDir -Recurse -File | Where-Object { $_.LastWriteTimeUtc -gt $binTime } | Select-Object -First 1
+    if ($null -ne $newer) {
+      return $false
+    }
+  }
+  return $true
+}
+
+$LocalBin = Join-Path $Root "target\release\codemap.exe"
+if (Test-FreshBinary $LocalBin) {
+  & $LocalBin @args
+  exit $LASTEXITCODE
+}
+
+if ($env:PLUGIN_DATA) {
+  $DataDir = $env:PLUGIN_DATA
+} elseif ($env:CLAUDE_PLUGIN_DATA) {
+  $DataDir = $env:CLAUDE_PLUGIN_DATA
+} elseif ($env:LOCALAPPDATA) {
+  $DataDir = Join-Path $env:LOCALAPPDATA "codemap"
+} else {
+  $DataDir = Join-Path $HOME ".cache\codemap"
+}
+
+$CacheBin = Join-Path $DataDir "target\release\codemap.exe"
+if (Test-FreshBinary $CacheBin) {
+  & $CacheBin @args
+  exit $LASTEXITCODE
+}
+
+$PkgVer = ""
+$CargoToml = Join-Path $Root "Cargo.toml"
+if (Test-Path -LiteralPath $CargoToml -PathType Leaf) {
+  foreach ($line in (Get-Content -LiteralPath $CargoToml)) {
+    if ($line -match '^version = "([^"]+)"') {
+      $PkgVer = $Matches[1]
+      break
+    }
+  }
+}
+
+function Get-WindowsTarget {
+  $arch = ""
+  try {
+    $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+  } catch {
+    $arch = $env:PROCESSOR_ARCHITECTURE
+  }
+  switch -Regex ($arch) {
+    '^(Arm64|ARM64)$' { return "aarch64-pc-windows-msvc" }
+    '^(X64|AMD64)$' { return "x86_64-pc-windows-msvc" }
+    default { return $null }
+  }
+}
+
+function Get-RemoteFile {
+  param([string]$Url, [string]$Dest)
+  $uri = [Uri]$Url
+  if ($uri.IsFile) {
+    Copy-Item -LiteralPath $uri.LocalPath -Destination $Dest -Force
+    return
+  }
+  try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  } catch {}
+  $headers = @{}
+  $token = if ($env:CODEMAP_GITHUB_TOKEN) { $env:CODEMAP_GITHUB_TOKEN } elseif ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } else { $env:GH_TOKEN }
+  if ($token -and $Url.StartsWith("https://github.com/")) {
+    $headers["Authorization"] = "Bearer $token"
+  }
+  $params = @{
+    Uri = $Url
+    OutFile = $Dest
+    TimeoutSec = 30
+    Headers = $headers
+  }
+  if ($PSVersionTable.PSVersion.Major -lt 6) {
+    $params["UseBasicParsing"] = $true
+  }
+  Invoke-WebRequest @params | Out-Null
+}
+
+function Try-DownloadRelease {
+  if (-not $PkgVer) { return $false }
+  $target = Get-WindowsTarget
+  if (-not $target) { return $false }
+
+  $archive = "codemap-$target.zip"
+  $baseUrl = if ($env:CODEMAP_RELEASE_BASE_URL) {
+    $env:CODEMAP_RELEASE_BASE_URL.TrimEnd("/")
+  } else {
+    "https://github.com/jmclaughlin724/code-map/releases/download/v$PkgVer"
+  }
+  $releaseDir = Join-Path $DataDir "bin\v$PkgVer"
+  $releaseBin = Join-Path $releaseDir "codemap.exe"
+  $tmpDir = Join-Path $DataDir "tmp.$PID"
+
+  New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+  New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
+
+  try {
+    $archivePath = Join-Path $tmpDir $archive
+    $sumsPath = Join-Path $tmpDir "SHA256SUMS"
+    Get-RemoteFile "$baseUrl/$archive" $archivePath
+    Get-RemoteFile "$baseUrl/SHA256SUMS" $sumsPath
+
+    $expected = $null
+    foreach ($line in (Get-Content -LiteralPath $sumsPath)) {
+      if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
+        if ($Matches[2] -eq $archive) {
+          $expected = $Matches[1].ToLowerInvariant()
+          break
+        }
+      }
+    }
+    $actual = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if (-not $expected -or $expected -ne $actual) {
+      [Console]::Error.WriteLine("codemap: SHA-256 verification failed for $archive (expected $expected, got $actual)")
+      if ($env:CODEMAP_RELEASE_BASE_URL) {
+        exit 1
+      }
+      return $false
+    }
+
+    Expand-Archive -LiteralPath $archivePath -DestinationPath $tmpDir -Force
+    $extracted = Join-Path $tmpDir "codemap-$target\codemap.exe"
+    if (-not (Test-Path -LiteralPath $extracted -PathType Leaf)) {
+      return $false
+    }
+    Move-Item -LiteralPath $extracted -Destination $releaseBin -Force
+    return $true
+  } catch {
+    return $false
+  } finally {
+    if (Test-Path -LiteralPath $tmpDir) {
+      Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
+$CargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
+$ActiveLocalBuild = $false
+if ($env:CODEMAP_BUILD_FROM_SOURCE) {
+  $ActiveLocalBuild = $true
+} elseif ((Test-Path -LiteralPath (Join-Path $Root "target") -PathType Container) -and ($null -ne $CargoCmd)) {
+  $ActiveLocalBuild = $true
+}
+
+if (-not $ActiveLocalBuild) {
+  $ReleaseBin = Join-Path $DataDir "bin\v$PkgVer\codemap.exe"
+  if ($PkgVer -and (Test-Path -LiteralPath $ReleaseBin -PathType Leaf)) {
+    & $ReleaseBin @args
+    exit $LASTEXITCODE
+  }
+
+  $FoundCmd = Get-Command codemap.exe -ErrorAction SilentlyContinue
+  if ($null -ne $FoundCmd -and $FoundCmd.Source -ne $BundledBin) {
+    $verOut = (& $FoundCmd.Source --version 2>$null)
+    if (-not $PkgVer -or ($verOut -eq "codemap $PkgVer")) {
+      & $FoundCmd.Source @args
+      exit $LASTEXITCODE
+    }
+  }
+
+  if (-not $env:CODEMAP_NO_DOWNLOAD) {
+    if (Try-DownloadRelease) {
+      & $ReleaseBin @args
+      exit $LASTEXITCODE
+    }
+  }
+}
+
+if ($null -eq $CargoCmd) {
+  [Console]::Error.WriteLine("codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/code-map/releases")
+  exit 1
+}
+
+$RootWritable = $false
+try {
+  $probe = Join-Path $Root ".codemap_write_probe.$PID"
+  [IO.File]::WriteAllText($probe, "")
+  Remove-Item -LiteralPath $probe -Force
+  $RootWritable = $true
+} catch {
+  $RootWritable = $false
+}
+
+if ($RootWritable) {
+  & cmd.exe /c "cargo build --release --quiet --manifest-path `"$CargoToml`" 1>&2"
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  & $LocalBin @args
+  exit $LASTEXITCODE
+} else {
+  $CacheTarget = Join-Path $DataDir "target"
+  New-Item -ItemType Directory -Path $CacheTarget -Force | Out-Null
+  $env:CARGO_TARGET_DIR = $CacheTarget
+  & cmd.exe /c "cargo build --release --quiet --manifest-path `"$CargoToml`" 1>&2"
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  & $CacheBin @args
+  exit $LASTEXITCODE
+}

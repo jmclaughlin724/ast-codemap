@@ -1,11 +1,22 @@
 ---
-title: Configuration
-description: Every key of the required .codemap.toml, generated from codemap's own config type, and where the index and schema live.
+title: Configuration reference (.codemap.toml)
+description: Every key in .codemap.toml or local .codemap/config.toml, precedence rules, defaults, Taplo JSON Schema support, and .codemap directory layout.
 sidebar:
-  order: 3
+  label: Configuration
+  order: 5
+related:
+  - /usage-guide
+  - /quickstart
+  - /how-it-works
 ---
 
-Each indexed work tree has a `.codemap.toml` at its root. Every key is required and an unknown key is an error, so the file always says exactly how the repository is indexed. `codemap init` writes it with the recommended values:
+Each indexed git work tree requires either a `.codemap.toml` at its root (`codemap init`) or a gitignored local config at `.codemap/config.toml` (`codemap init --local`). If both exist, `.codemap.toml` takes precedence.
+
+## Defaults and strict validation
+
+Every configuration key is optional in your file — any omitted key falls back to its recommended value so existing configs stay valid across upgrades. Unknown keys are rejected with a clear error (`deny_unknown_fields`) to catch typos immediately.
+
+`codemap init` writes every key explicitly at its recommended value:
 
 ```toml .codemap.toml
 #:schema ./.codemap/config.schema.json
@@ -21,6 +32,7 @@ max_changeset_size = 30
 
 [history]
 exclude_authors = []
+max_commits = 10000
 
 [session_start]
 hubs = 10
@@ -31,19 +43,23 @@ max_iter = 100
 tol = 0.000001
 ```
 
-The coupling values are code-maat's documented defaults, and the PageRank values are networkx `pagerank`'s.
+The `[coupling]` defaults match `code-maat`'s documented `coupling` thresholds, and the `[pagerank]` defaults match NetworkX's `pagerank` parameters.
 
 ## Keys
 
-The tables below are generated from the JSON Schema of codemap's config type.
+The tables below are generated directly from the JSON Schema of codemap's Rust `Config` type.
 
 <AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="Config" />
 
+### `exclude`
+
+Work-tree-relative glob patterns skipped completely during indexing. Use `exclude` for vendored snapshots, fixture corpora, or build outputs not listed in `.gitignore`. To keep generated files in the import graph while hiding them from `repo_map` and `SessionStart` hubs, mark them `linguist-generated` in `.gitattributes` instead (see the [Usage guide](/usage-guide)).
+
 ### `boundaries`
 
-Each rule forbids files matching `from` to import files matching `deny`. Globs are relative to the work-tree root, and `*` does not cross a `/`. Violations appear in `diagnostics` and after an edit that adds one.
+Each rule forbids files matching `from` from importing files matching `deny`. Globs are relative to the work-tree root, and `*` does not cross a `/`. Violations appear in `diagnostics` and immediately in the `PostToolUse` hook when an edit introduces one.
 
-```toml
+```toml .codemap.toml
 [[boundaries]]
 name = "ui-no-db"
 from = ["src/ui/**"]
@@ -54,24 +70,44 @@ deny = ["src/db/**"]
 
 ### `coupling`
 
+Controls which co-changing file pairs qualify as logically coupled in `file_context`, `ownership`, and `PreToolUse` notes. Commits touching more than `max_changeset_size` files are excluded from co-change counts so sweeping mechanical refactors do not create false coupling.
+
 <AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="Coupling" />
 
 ### `history`
+
+Controls commit-history traversal via `gix`. `exclude_authors` filters automated bots by author name or email (case-insensitive exact match). `max_commits` caps the initial history walk (`10_000` by default; `0` means unlimited) so multi-decade monorepos index quickly while incremental syncs stay exact.
 
 <AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="HistoryConfig" />
 
 ### `session_start`
 
+Controls how many top depended-on non-generated files (`hubs`, default `10`) the `SessionStart` hook lists in its injected context.
+
 <AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="SessionStartConfig" />
 
 ### `pagerank`
+
+Parameters for weighted personalized PageRank over the import graph (`alpha`, `max_iter`, and convergence `tol`).
 
 <AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="PageRankConfig" />
 
 ## The `.codemap/` directory
 
-codemap keeps its SQLite index (`index-v1.sqlite3`) and the config's JSON Schema (`config.schema.json`) in `.codemap/` beside `.codemap.toml`. It writes a `.gitignore` there that ignores everything in the directory, so nothing in it is committed. The `#:schema` line at the top of `.codemap.toml` points editors that use Taplo at that schema for completion and validation.
+codemap stores its SQLite v2 index (`index-v2.sqlite3`), the config's JSON Schema (`config.schema.json`), and any `--local` config (`config.toml`) inside `.codemap/` at the work-tree root:
 
-## The full schema
+<FileTree>
+
+- .codemap/
+  - .gitignore (ignores `*`, preventing any cache file from being committed)
+  - config.schema.json (JSON Schema referenced by `#:schema` for Taplo completion)
+  - config.toml (only present when initialized with `codemap init --local`)
+  - index-v2.sqlite3 (SQLite WAL database + FTS5 trigram symbol index)
+
+</FileTree>
+
+Stale `index-v1.sqlite3` files from earlier versions are removed automatically when `index-v2.sqlite3` is created. The `#:schema` directive at the top of `.codemap.toml` gives editors running Taplo live autocomplete and inline validation.
+
+## Full JSON Schema
 
 <include>./_generated/config.schema.json</include>

@@ -1,7 +1,17 @@
 {
   "name": "codemap",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Repository code map for Claude Code: import graph, ranked declaration skeletons, impact of changes, CODEOWNERS and commit ownership, co-change coupling, and project commands.",
   "author": { "name": "jmclaughlin724" },
-  "license": "MIT"
+  "homepage": "https://jmclaughlin724.github.io/code-map",
+  "repository": "https://github.com/jmclaughlin724/code-map",
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "network": {
+    "hosts": [
+      "github.com",
+      "objects.githubusercontent.com",
+      "release-assets.githubusercontent.com"
+    ]
+  }
 }

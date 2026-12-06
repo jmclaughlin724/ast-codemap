@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "codemap": {
+      "command": "./scripts/codemap",
+      "args": ["mcp"]
+    }
+  }
+}

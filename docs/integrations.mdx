@@ -1,0 +1,296 @@
+---
+title: Agent integrations (Claude, Codex, AGY, Hermes)
+description: Install and configure codemap across Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent using native plugins, MCP, skills, and hooks.
+sidebar:
+  label: Integrations
+  order: 3
+related:
+  - /quickstart
+  - /usage-guide
+  - /hooks
+  - /mcp-tools
+---
+
+One repository and one compiled Rust binary ship native, zero-collision plugin, MCP, skill, and lifecycle hook configurations for **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**.
+
+## Verified CLI and SDK versions
+
+All manifests, wire schemas, and validation gates were tested against the latest current releases of each platform:
+
+| Platform | Verified CLI / Runtime | Applicable SDK / Spec | Manifests shipped in `code-map` |
+| --- | --- | --- | --- |
+| **Claude Code** | `claude 2.1.337` | `@anthropic-ai/claude-agent-sdk@0.3.337` | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json`, `hooks/hooks.json`, `skills/codemap/SKILL.md` |
+| **OpenAI Codex** | `@openai/codex@0.174.0` | `@openai/codex-sdk@0.174.0` | `.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`, `mcp.json`, `hooks/codex-hooks.json`, `skills/codemap/SKILL.md` |
+| **Google Antigravity** | Antigravity `v2.38.0` / `agy 1.0.1` | `https://antigravity.google/schemas/v1/plugin.json` | `.antigravity-plugin/plugin.json`, `mcp_config.json`, `hooks.json`, `assets/logo.svg`, `skills/codemap/SKILL.md` |
+| **Nous Hermes Agent** | Hermes Agent `v0.23.6` | Portable **Agent Plugins v1.0.0** (`agent-plugins.org`) | `plugin.json`, `mcp.json`, `skills/codemap/SKILL.md` (+ optional shell hooks in `~/.hermes/config.yaml`) |
+
+## Capability comparison
+
+| Feature | Claude Code | OpenAI Codex | Google Antigravity | Hermes Agent |
+| --- | --- | --- | --- | --- |
+| **1-command plugin install** | `claude plugin install` or `--plugin-dir` | `codex plugin marketplace add` + `add` | `agy plugin install <path>` | `hermes plugins install` + `enable` |
+| **7 read-only MCP tools** | Yes (`.mcp.json`) | Yes (`mcp.json` or `codex mcp add`) | Yes (`mcp_config.json`) | Yes (`mcp.json` or `config.yaml`) |
+| **Progressive skill (`SKILL.md`)** | Auto-loaded (`skills/codemap/`) | Auto-loaded (`skills/codemap/`) | Auto-loaded (`/codemap`) | Auto-loaded (`skills_list`) |
+| **SessionStart context injection** | `additionalContext` + `watchPaths` | `additionalContext` (strict 2-field wire) | `injectSteps` (`systemMessage`) | `pre_llm_call` (`context`, once per session) |
+| **Edit-loop hooks** | `PreToolUse` + `PostToolUse` (`Write\|Edit`) | `PreToolUse` + `PostToolUse` (`Write\|Edit\|apply_patch`) | `PostToolUse` (`edit_file\|write_file`, live sync) | `post_tool_call` (`write_file\|patch`, live sync) |
+| **Workspace root resolution** | `CLAUDE_PROJECT_DIR` (automatic) | `CODEX_PROJECT_DIR` / `cwd` / `repo` arg | `PLUGIN_ROOT` guard → pass `repo` arg | `PLUGIN_ROOT` guard → pass `repo` arg |
+
+:::note[Automatic `PLUGIN_ROOT` workspace guard]
+When Antigravity, Hermes, or Codex launches a plugin's stdio MCP server (`scripts/codemap mcp`), the server process often runs with `cwd == PLUGIN_ROOT` (inside `~/.gemini/config/plugins/codemap` or `~/.hermes/plugins/codemap`). `codemap mcp` detects when `cwd == PLUGIN_ROOT` without `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR` and prompts the model to pass the target workspace path in the `repo` argument rather than accidentally indexing the plugin's own install directory.
+:::
+
+## Setup by agent
+
+Install the Rust CLI once (`cargo install --path .` from a clone of `code-map`) so `codemap init` is on your `PATH`, then follow the tab for your agent.
+
+<Tabs>
+  <Tab title="Claude Code & Desktop">
+    ### Option A — Marketplace install (recommended)
+
+    Add this repository as a Claude Code plugin marketplace and install `codemap`:
+
+    ```bash
+    claude plugin marketplace add jmclaughlin724/code-map
+    claude plugin install codemap@code-map
+    ```
+
+    ### Option B — Local checkout (`--plugin-dir`)
+
+    ```bash
+    claude --plugin-dir /path/to/code-map
+    ```
+
+    The tracked launcher `scripts/codemap` builds `target/release/codemap` on first invocation (redirecting Cargo output to `stderr`), starts `codemap mcp`, and registers all six Claude Code [lifecycle hooks](/hooks).
+
+    ### Option C — Standalone MCP (Claude Code or Claude Desktop)
+
+    ```bash
+    claude mcp add --transport stdio codemap -- codemap mcp
+    ```
+
+    For Claude Desktop (`claude_desktop_config.json`), point at the installed `codemap` binary on `PATH` and pass `repo` in tool calls (or set `CODEMAP_PROJECT_DIR`):
+
+    ```json claude_desktop_config.json
+    {
+      "mcpServers": {
+        "codemap": {
+          "command": "codemap",
+          "args": ["mcp"]
+        }
+      }
+    }
+    ```
+
+    ### Validate locally
+
+    ```bash
+    claude plugin validate /path/to/code-map
+    ```
+  </Tab>
+
+  <Tab title="OpenAI Codex">
+    ### Option A — Codex plugin marketplace (recommended)
+
+    Register the repository's `.agents/plugins/marketplace.json` and install the `.codex-plugin/plugin.json` bundle:
+
+    ```bash
+    codex plugin marketplace add jmclaughlin724/code-map
+    codex plugin add codemap@code-map
+    ```
+
+    For a local checkout, pass the directory path instead:
+
+    ```bash
+    codex plugin marketplace add /path/to/code-map
+    codex plugin add codemap@code-map
+    ```
+
+    ### Option B — Standalone MCP + hooks
+
+    Register the stdio MCP server in `~/.codex/config.toml` via the CLI:
+
+    ```bash
+    codex mcp add codemap -- codemap mcp
+    ```
+
+    Or declare it directly in `~/.codex/config.toml` (or project-local `.codex/config.toml`):
+
+    ```toml ~/.codex/config.toml
+    [mcp_servers.codemap]
+    command = "codemap"
+    args = ["mcp"]
+    ```
+
+    To wire lifecycle hooks into a project (`.codex/hooks.json`) or globally (`~/.codex/hooks.json`), use `--agent codex` (which omits Claude-only fields like `watchPaths` and parses `apply_patch` `*** Update File:` headers):
+
+    ```json .codex/hooks.json
+    {
+      "hooks": {
+        "SessionStart": [
+          {
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex session-start", "timeout": 30 }
+            ]
+          }
+        ],
+        "PreToolUse": [
+          {
+            "matcher": "Write|Edit|apply_patch",
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex pre-edit", "timeout": 15 }
+            ]
+          }
+        ],
+        "PostToolUse": [
+          {
+            "matcher": "Write|Edit|apply_patch",
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex post-edit", "timeout": 15 }
+            ]
+          }
+        ]
+      }
+    }
+    ```
+  </Tab>
+
+  <Tab title="Google Antigravity">
+    ### Option A — Antigravity plugin install (recommended)
+
+    `code-map` ships `.antigravity-plugin/plugin.json` (`https://antigravity.google/schemas/v1/plugin.json`), `mcp_config.json`, `hooks.json`, `assets/logo.svg`, and `skills/codemap/SKILL.md`. Validate and install directly with `agy`:
+
+    ```bash
+    git clone {{repository}}.git
+    cd code-map
+    agy plugin validate .
+    agy plugin install .
+    agy plugin list
+    ```
+
+    Once enabled, Antigravity automatically:
+    - Exposes all seven `codemap` MCP tools via `mcp_config.json` (`./scripts/codemap mcp`, resolving to `scripts/codemap.cmd` on Windows).
+    - Loads `skills/codemap/SKILL.md` progressively (and exposes `/codemap`).
+    - Injects repository context at `SessionStart` via `injectSteps` and re-indexes edited files after `edit_file`/`write_file` via `hooks.json` (`codemap hook --agent antigravity ...`).
+
+    ### Option B — Standalone global MCP (`~/.gemini/config/mcp_config.json`)
+
+    ```json ~/.gemini/config/mcp_config.json
+    {
+      "mcpServers": {
+        "codemap": {
+          "command": "codemap",
+          "args": ["mcp"]
+        }
+      }
+    }
+    ```
+
+    ### Multi-tool CI validation check
+
+    Following Antigravity's multi-tool repository guidelines, filter expected warnings on files meant for other harnesses (`.mcp.json`, `mcp.json`, `plugin.json`):
+
+    ```bash
+    agy plugin validate --json . | jq -e '
+      .manifest as $manifest |
+      [.findings[] | select(
+        .severity == "error" or (
+          .severity == "warning" and
+          (.file != ".mcp.json" and .file != "mcp.json" and .file != "AGENTS.md") and
+          (.file != "plugin.json" or $manifest == "plugin.json")
+        )
+      )] | length == 0
+    '
+    ```
+  </Tab>
+
+  <Tab title="Hermes Agent">
+    ### Option A — Portable Agent Plugins v1 install (recommended)
+
+    `code-map` ships a strict **Agent Plugins v1.0.0** root manifest (`plugin.json` + `mcp.json` + `skills/codemap/SKILL.md`) validated by `hermes plugins validate`. Portable packages install disabled by default until you enable them:
+
+    ```bash
+    hermes plugins install jmclaughlin724/code-map
+    hermes plugins enable codemap
+    hermes plugins list
+    ```
+
+    ### Option B — Standalone MCP in `~/.hermes/config.yaml`
+
+    ```yaml ~/.hermes/config.yaml
+    mcp_servers:
+      codemap:
+        command: "codemap"
+        args: ["mcp"]
+    ```
+
+    Or import an existing Claude Code MCP setup directly:
+
+    ```bash
+    hermes import-agent claude-code
+    ```
+
+    ### Optional — Hermes shell hooks (`~/.hermes/config.yaml`)
+
+    Hermes supports shell-script hooks across CLI, gateway, TUI, and Desktop sessions. Wire `pre_llm_call` (`codemap hook --agent hermes session-start` — injects once per `session_id` via `hook_seen`, then returns `{}` in ~3 ms on subsequent turns) and `post_tool_call` (`codemap hook --agent hermes post-edit`):
+
+    ```yaml ~/.hermes/config.yaml
+    hooks:
+      pre_llm_call:
+        - command: "codemap hook --agent hermes session-start"
+          timeout: 30
+      post_tool_call:
+        - matcher: "write_file|patch"
+          command: "codemap hook --agent hermes post-edit"
+          timeout: 15
+    ```
+
+    Verify consent, JSON validity, and timing with Hermes's built-in hook doctor:
+
+    ```bash
+    hermes hooks doctor
+    hermes hooks test pre_llm_call
+    ```
+  </Tab>
+</Tabs>
+
+## How all four manifests coexist cleanly
+
+Every agent harness reads its own manifest paths without colliding on disk:
+
+<FileTree>
+
+- code-map/
+  - plugin.json (Portable Agent Plugins v1.0.0 — Hermes)
+  - mcp.json (Portable Agent Plugins v1.0.0 stdio MCP — Hermes & Codex)
+  - mcp_config.json (Antigravity stdio MCP)
+  - hooks.json (Antigravity lifecycle hooks)
+  - .mcp.json (Claude Code stdio MCP)
+  - README.md (Shared plugin overview & docs)
+  - assets/
+    - logo.svg (1:1 square vector icon for Antigravity)
+    - icon.png (1024×1024 RGBA PNG icon for Codex logo and composerIcon)
+  - scripts/
+    - codemap (Auto-bootstrapping POSIX launcher with SHA-256 release download)
+    - codemap.cmd (Fast Windows batch entrypoint)
+    - codemap.ps1 (Auto-bootstrapping Windows PowerShell launcher with SHA-256 release download)
+  - skills/
+    - codemap/
+      - SKILL.md (Shared Agent Skills v1 instructions)
+  - hooks/
+    - hooks.json (Claude Code lifecycle hooks)
+    - codex-hooks.json (OpenAI Codex lifecycle hooks with Unix `command` + Windows `commandWindows`)
+  - .claude-plugin/
+    - plugin.json (Claude Code plugin manifest with `icon` and `network.hosts`)
+    - icon.png (1024×1024 RGBA PNG icon for Claude Code Plugin Directory)
+    - marketplace.json (Claude Code single-plugin marketplace)
+  - .codex-plugin/
+    - plugin.json (OpenAI Codex plugin manifest)
+  - .agents/
+    - plugins/
+      - marketplace.json (OpenAI Codex marketplace catalog)
+  - .antigravity-plugin/
+    - plugin.json (Google Antigravity plugin manifest)
+
+</FileTree>
+
+After installing the plugin in your agent, initialize any target repository with `codemap init` or `codemap init --local` — see the [Usage guide](/usage-guide) for configuration and workflow recipes.

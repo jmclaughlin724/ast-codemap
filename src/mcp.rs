@@ -3,7 +3,8 @@
 //! output schema, and reports failures as tool errors (`isError`) that Claude can act on.
 
 use std::{
-    path::PathBuf,
+    collections::HashMap,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -27,21 +28,27 @@ use crate::{
 };
 
 const INSTRUCTIONS: &str = "\
-codemap indexes the current git work tree (TypeScript, JavaScript, Rust, Python, Go) and its commit history. \
+codemap indexes a git work tree (TypeScript, JavaScript, Rust, Python, Go) and its commit history. \
 Use it for questions about structure and change risk: which files matter most (repo_map), what imports a file and what it \
 imports, its tests, owners, and co-changing files (file_context), what a change affects and who reviews it (impact), \
-CODEOWNERS and commit ownership and logically coupled files (ownership), import cycles, boundary-rule violations and broken \
-relative imports (diagnostics), and manifests, scripts, and entry points (project_info). symbol_search finds definitions by \
-name substring. For a symbol's references, call hierarchy, types, and type errors, use the LSP tool instead. \
-Every tool takes an optional `repo` (any path inside the target repository; default: the session's project directory) and \
-`max_chars` (default 50000).";
+CODEOWNERS and commit ownership and logically coupled files (ownership), import cycles, boundary-rule violations, broken \
+internal imports, and unparsed files (diagnostics), and manifests, scripts, and entry points (project_info). symbol_search \
+finds definitions by name substring. For a symbol's references, call hierarchy, types, and type errors, use the LSP tool \
+instead. Every tool takes an optional `repo` (any path inside the target repository; pass the workspace path explicitly \
+when running as a global plugin across workspaces) and `max_chars` (default 50000).";
+
+/// Per-repository sync locks: index sync and history sync are decoupled so read-only structural
+/// tools never wait behind a cold-start git history walk.
+struct RepoLocks {
+    index: Mutex<()>,
+    history: Mutex<()>,
+}
 
 #[derive(Clone)]
 pub struct CodeMap {
-    default_root: PathBuf,
+    default_root: Option<PathBuf>,
     extractors: Arc<Extractors>,
-    /// One sync at a time per server; parallel reads wait for it instead of re-parsing.
-    sync_lock: Arc<Mutex<()>>,
+    locks: Arc<Mutex<HashMap<PathBuf, Arc<RepoLocks>>>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -67,7 +74,7 @@ pub struct PathArgs {
 pub struct SymbolArgs {
     /// Substring of the definition name (case-insensitive).
     pub query: String,
-    /// Only definitions of this kind (function, class, method, interface, type, enum, variable, module, ...).
+    /// Only definitions of this kind (function, method, class, struct, enum, trait, interface, type, const, static, variable, module, macro).
     pub kind: Option<String>,
     pub limit: Option<usize>,
     pub repo: Option<String>,
@@ -106,12 +113,27 @@ enum Needs {
 }
 
 impl CodeMap {
-    pub fn new(default_root: PathBuf) -> Result<CodeMap> {
+    pub fn new(default_root: Option<PathBuf>) -> Result<CodeMap> {
         Ok(CodeMap {
             default_root,
             extractors: Arc::new(Extractors::new()?),
-            sync_lock: Arc::new(Mutex::new(())),
+            locks: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    fn repo_locks(&self, root: &Path) -> Result<Arc<RepoLocks>> {
+        let mut map = self
+            .locks
+            .lock()
+            .map_err(|_| anyhow!("repository lock table poisoned"))?;
+        Ok(Arc::clone(map.entry(root.to_path_buf()).or_insert_with(
+            || {
+                Arc::new(RepoLocks {
+                    index: Mutex::new(()),
+                    history: Mutex::new(()),
+                })
+            },
+        )))
     }
 
     async fn run<T: Send + 'static>(
@@ -125,26 +147,46 @@ impl CodeMap {
                 let p = PathBuf::from(r);
                 if p.is_absolute() {
                     p
+                } else if let Some(root) = &self.default_root {
+                    root.join(p)
                 } else {
-                    self.default_root.join(p)
+                    return Err(
+                        "relative `repo` path requires a project working directory; pass an absolute path in `repo` or set CODEMAP_PROJECT_DIR"
+                            .into(),
+                    );
                 }
             }
-            None => self.default_root.clone(),
+            None => match &self.default_root {
+                Some(root) => root.clone(),
+                None => {
+                    return Err(
+                        "no target repository specified: pass the workspace path in the `repo` argument (for example `\"/path/to/repo\"`), or set CODEMAP_PROJECT_DIR"
+                            .into(),
+                    );
+                }
+            },
         };
         let extractors = Arc::clone(&self.extractors);
-        let lock = Arc::clone(&self.sync_lock);
+        let server = self.clone();
         let task = tokio::task::spawn_blocking(move || -> Result<T> {
             let repo = Repo::discover(&start)?
                 .ok_or_else(|| anyhow!("{} is not inside a git work tree", start.display()))?;
+            let repo_locks = server.repo_locks(&repo.root)?;
             let mut store = Store::open(&repo.db_path)?;
             {
-                let _guard = lock
+                let _guard = repo_locks
+                    .index
                     .lock()
                     .map_err(|_| anyhow!("a previous sync panicked"))?;
+                extractors.clear_cache();
                 inventory::sync(&repo, &mut store, &extractors)?;
-                if matches!(needs, Needs::IndexAndHistory) {
-                    history::update(&repo, &mut store)?;
-                }
+            }
+            if matches!(needs, Needs::IndexAndHistory) {
+                let _guard = repo_locks
+                    .history
+                    .lock()
+                    .map_err(|_| anyhow!("a previous history update panicked"))?;
+                history::update(&repo, &mut store)?;
             }
             f(&Ctx {
                 repo: &repo,
@@ -162,7 +204,7 @@ impl CodeMap {
 #[tool_router]
 impl CodeMap {
     #[tool(
-        description = "Files ranked by importance in the import graph (PageRank, optionally centered on `focus`), each with its declaration skeleton (TypeScript .d.ts or exported definitions), plus counts of import cycles, boundary violations, and unresolved imports.",
+        description = "Files ranked by weighted importance in the import graph (PageRank, optionally centered on `focus`), each with its declaration skeleton, plus entry points and counts of import cycles, boundary violations, unresolved imports, and unparsed files.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn repo_map(
@@ -176,7 +218,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "One file's imports, external packages, unresolved imports, direct and transitive dependents, related tests, CODEOWNERS owners, main developer by commits, files that change in the same commits, and its definitions.",
+        description = "One file's imports, external packages, unresolved imports, direct and transitive dependents, related tests, CODEOWNERS owners, main developer by commits, files that change in the same commits (including non-code files), and its definitions.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn file_context(
@@ -190,7 +232,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Definitions (functions, classes, methods, types, ...) whose name contains the query, with file, line, and signature. For references to a symbol, use the LSP tool.",
+        description = "Definitions (functions, methods, classes, structs, enums, traits, types, ...) whose name contains the query, with file, line, and signature. For references to a symbol, use the LSP tool.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn symbol_search(
@@ -204,7 +246,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "What a change affects: every file that imports the changed files at any depth, the tests among them, and the CODEOWNERS reviewers. Defaults to the work tree's uncommitted changes; `base` adds the changes since the merge base with that revision.",
+        description = "What a change affects: every file that depends on the changed files at any depth, the tests among them, and the CODEOWNERS reviewers. Defaults to the work tree's uncommitted changes; `base` adds the changes since the merge base with that revision.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn impact(
@@ -218,7 +260,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Ownership and change history: files by commit count (hotspots) with CODEOWNERS owners and main developer, and logically coupled file pairs (code-maat coupling).",
+        description = "Ownership and change history: files by commit count (hotspots) with CODEOWNERS owners and main developer, and logically coupled file pairs (code-maat coupling, including non-code files).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn ownership(
@@ -232,7 +274,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Repository-level problems: load-time import cycles, .codemap.toml boundary-rule violations, relative imports that do not resolve, CODEOWNERS syntax errors, and index limitations. Type and syntax errors come from the LSP tool.",
+        description = "Repository-level problems: load-time import cycles, .codemap.toml boundary-rule violations, internal imports that do not resolve, unparsed source files, CODEOWNERS syntax errors, and index limitations. Type and syntax errors come from the LSP tool.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn diagnostics(
@@ -246,7 +288,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Branch, HEAD, changed files, file counts per language, and every manifest (package.json, Cargo.toml, pyproject.toml, go.mod) with its runner, scripts, entry points, and workspace members.",
+        description = "Branch, HEAD, changed files, file counts per language, and every manifest (package.json, Cargo.toml, pyproject.toml, go.mod, go.work) with its runner, scripts, entry points, and workspace members.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn project_info(
@@ -264,8 +306,6 @@ impl CodeMap {
 impl ServerHandler for CodeMap {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            // `Implementation::from_build_env` expands `env!` inside rmcp and so names rmcp itself
-            // (rmcp 3.12.0 src/model.rs:1722); `Implementation::new` takes this crate's values.
             .with_server_info(Implementation::new(
                 env!("CARGO_PKG_NAME"),
                 env!("CARGO_PKG_VERSION"),
@@ -274,13 +314,39 @@ impl ServerHandler for CodeMap {
     }
 }
 
-/// Serve MCP over stdio until the client disconnects. The default repository is
-/// `CLAUDE_PROJECT_DIR`, which Claude Code sets for stdio servers, else the working directory.
+fn resolve_default_root() -> Result<Option<PathBuf>> {
+    for var in [
+        "CODEMAP_PROJECT_DIR",
+        "CLAUDE_PROJECT_DIR",
+        "CODEX_PROJECT_DIR",
+    ] {
+        if let Some(d) = std::env::var_os(var)
+            && !d.is_empty()
+        {
+            return Ok(Some(PathBuf::from(d)));
+        }
+    }
+    let cwd = std::env::current_dir().context("reading the working directory")?;
+    if let Some(plugin_root) = std::env::var_os("PLUGIN_ROOT")
+        && !plugin_root.is_empty()
+    {
+        let plugin_path = PathBuf::from(plugin_root);
+        let cwd_canon = dunce::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
+        let plugin_canon =
+            dunce::canonicalize(&plugin_path).unwrap_or_else(|_| plugin_path.clone());
+        if cwd_canon == plugin_canon {
+            return Ok(None);
+        }
+    }
+    Ok(Some(cwd))
+}
+
+/// Serve MCP over stdio until the client disconnects. The default repository comes from
+/// `CODEMAP_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, or `CODEX_PROJECT_DIR`, else the working
+/// directory (unless the server was launched inside `PLUGIN_ROOT`, in which case callers pass
+/// the workspace path in `repo`).
 pub fn serve() -> Result<()> {
-    let root = match std::env::var_os("CLAUDE_PROJECT_DIR") {
-        Some(d) => PathBuf::from(d),
-        None => std::env::current_dir().context("reading the working directory")?,
-    };
+    let root = resolve_default_root()?;
     let server = CodeMap::new(root)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -301,7 +367,6 @@ mod tests {
 
     #[test]
     fn instructions_fit_claude_code_limit() {
-        // Claude Code cuts server instructions after 4,096 characters (mcp.md, tool search).
         assert!(INSTRUCTIONS.len() < 4096, "{}", INSTRUCTIONS.len());
     }
 }

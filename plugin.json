@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "codemap",
+  "version": "0.2.0",
+  "description": "Repository code map: import graph, ranked declaration skeletons, change impact, CODEOWNERS and commit ownership, logical coupling, and project commands.",
+  "author": {
+    "name": "jmclaughlin724"
+  },
+  "homepage": "https://jmclaughlin724.github.io/code-map",
+  "repository": "https://github.com/jmclaughlin724/code-map",
+  "license": "MIT",
+  "keywords": [
+    "codemap",
+    "mcp",
+    "ast",
+    "pagerank",
+    "codeowners",
+    "impact-analysis",
+    "refactoring"
+  ]
+}

@@ -1,0 +1,141 @@
+---
+title: Benchmarks and performance results
+description: Measured Criterion benchmarks on facebook/react (4,584 files), SQLite storage footprint, CLI query latencies, and empirical agent context-window savings.
+sidebar:
+  label: Benchmarks
+  order: 10
+related:
+  - /how-it-works
+  - /hooks
+  - /usage-guide
+---
+
+Every latency, index size, and token-efficiency number on this page is measured directly from codemap {{version}} using the Criterion benchmark harness (`benches/codemap.rs`) and release binary (`target/release/codemap`) — never estimated.
+
+<Frame caption="Empirical context-window payload reduction and Criterion latencies on facebook/react (4,584 files) and code-map.">
+  ![codemap measured context savings and Criterion latencies](./images/value-and-speed.svg)
+</Frame>
+
+## Test environment and methodology
+
+| Parameter | Value |
+| --- | --- |
+| **Hardware** | Apple M4 Max (14 cores), 36 GB RAM, macOS arm64 |
+| **Toolchain & build** | Rust 1.98, `release` profile (`lto = "thin"`, `codegen-units = 1`) |
+| **Benchmark harness** | Criterion 0.8.2 (`cargo bench --bench codemap -- --save-baseline v0-2-0`) |
+| **Primary corpus** | `facebook/react` at pinned commit `edae846a9a17442c00429f2b15375afbfa0376c9` |
+| **Secondary corpora** | `code-map` itself (Rust + TypeScript) and a synthetic 60-commit `history-fixture` |
+
+To reproduce these benchmarks on your own machine or compare changes against a saved baseline:
+
+```bash
+cargo bench --bench codemap -- --save-baseline before
+# make changes
+cargo bench --bench codemap -- --baseline before
+```
+
+`benches/codemap.rs` fetches `facebook/react` at the pinned commit into `target/bench/react` once on first run, generates a 612-rule `CODEOWNERS` fixture (one rule per directory with tracked files, plus `*.md`), and measures both in-process operations and full subprocess `codemap hook` invocations exactly as Claude Code executes them.
+
+## Corpus anatomy and SQLite footprint
+
+Indexing `facebook/react` (a mixed JavaScript, Flow, TypeScript, and Rust monorepo) and `code-map` itself produces the following SQLite v2 indexes (`.codemap/index-v2.sqlite3`):
+
+| Metric | `facebook/react` | `code-map` |
+| --- | --- | --- |
+| **Git-tracked files** | 7,280 | 75 |
+| **Indexed source files** | 4,584 | 23 |
+| **Language breakdown** | 3,909 JS, 553 TS, 122 Rust | 22 Rust, 1 TS |
+| **Parse success rate** | 4,200 / 4,584 (**91.6%**) | 23 / 23 (**100%**) |
+| **Unparsed breakdown** | 323 Flow-only (`flow`), 61 syntax-error test fixtures | 0 |
+| **Extracted symbols** | 18,772 | 533 |
+| **Declaration skeletons** | 2,664 | 22 |
+| **Resolved internal edges** | 6,238 | 153 |
+| **External package imports** | 4,496 | 231 |
+| **Unresolved internal specifiers** | 771 | 0 |
+| **SQLite index size on disk** | **11.99 MiB** (2.7 KB / file) | **0.43 MiB** |
+
+:::info[Flow and JSX coverage on React]
+On `facebook/react`, codemap parses **100%** of TypeScript files (553/553), **100%** of Rust files (122/122, including 15 with inline `#[cfg(test)]`), and **90.2%** of JavaScript files (3,525/3,909) thanks to JSX-in-`.js` parsing and TSX fallback for `@flow` files. The remaining 323 Flow-only files are tagged explicitly with `unparsed_reason = "flow"` in `diagnostics`.
+:::
+
+## Criterion microbenchmarks
+
+All nine benchmarks from `benches/codemap.rs` measured on baseline `v0-2-0`:
+
+| Benchmark | Point estimate | Median | 95% confidence interval | What it measures |
+| --- | --- | --- | --- | --- |
+| `index/first_sync` | **868.25 ms** | 778.29 ms | 779.21 – 949.02 ms | Cold full index of 4,584 files from an empty DB (~5,280 files/sec) |
+| `index/resync_unchanged` | **36.36 ms** | 36.29 ms | 35.57 – 37.37 ms | Full work-tree `stat` verification across 4,584 files (~126,000 files/sec) |
+| `graph/load_and_pagerank` | **7.58 ms** | 7.20 ms | 7.37 – 7.91 ms | Loading 4,584 nodes & 6,238 weighted edges + personalized PageRank |
+| `codeowners/parse` | **3.26 ms** | 3.19 ms | 3.19 – 3.33 ms | Compiling 612 `CODEOWNERS` rules into `GlobSet` + regex fallback |
+| `codeowners/owners_of_every_tracked_file` | **3.01 ms** | 2.98 ms | 2.99 – 3.04 ms | Resolving owners for all 7,280 tracked files (~0.41 µs/file) |
+| `hooks/session_start` | **175.61 ms** | 171.98 ms | 173.29 – 178.11 ms | Full `codemap hook session-start` subprocess on `facebook/react` |
+| `hooks/pre_edit_repeat` | **4.08 ms** | 3.98 ms | 3.99 – 4.18 ms | Full `codemap hook pre-edit` subprocess on an already-seen file |
+| `hooks/post_edit_unchanged` | **9.93 ms** | 8.78 ms | 9.40 – 10.54 ms | Full `codemap hook post-edit` subprocess re-checking `Pipeline.ts` |
+| `history/full_60_commits` | **10.03 ms** | 11.25 ms | 8.80 – 11.43 ms | `gix` walk + rename tracking + SQLite coupling write (~6,000 commits/sec) |
+
+### Key performance drivers
+
+- **Cold indexing under 1 second on React**: `rayon` parallelizes AST extraction across cores while committing all rows inside one SQLite WAL transaction, sustaining over 5,200 source files per second.
+- **Zero-overhead repeat edits (`4.08 ms`)**: `pre_edit` checks `hook_seen` before walking the work tree. Once a file has been annotated in the current session, subsequent `Edit`/`Write` calls exit in 4 ms (process startup + a single SQLite primary-key lookup).
+- **Sub-10 ms post-edit verification (`9.93 ms`)**: `post_edit` re-indexes only the single edited file instead of rescanning the entire 4,584-file repository, so broken internal imports and boundary violations appear immediately without slowing down Claude Code's edit loop.
+- **Single-scan `SessionStart` (`175.61 ms`)**: `session-start` walks the work tree once to sync, collect manifests, and register `watchPaths` (148 watched paths on React), while delegating commit history to the asynchronous `history` hook.
+
+## End-to-end CLI query latencies
+
+Median and p95 wall-clock timings across 10 warm subprocess invocations of `target/release/codemap` (each timing includes OS process startup, incremental `stat` sync, query execution, and serialization):
+
+<Tabs>
+  <Tab title="facebook/react (4,584 files)">
+    | Command | Median | p95 | Output size |
+    | --- | --- | --- | --- |
+    | `codemap symbols compileProgram --json` | **138.6 ms** | 174.4 ms | 416 B |
+    | `codemap impact .../Entrypoint/Pipeline.ts --json` | **173.6 ms** | 199.9 ms | 15,709 B |
+    | `codemap context .../Entrypoint/Pipeline.ts --json` | **175.8 ms** | 199.8 ms | 8,858 B |
+    | `codemap diagnostics --json` | **178.0 ms** | 208.3 ms | 59,328 B |
+    | `codemap map --json` | **184.3 ms** | 213.6 ms | 50,835 B |
+    | `codemap map --focus .../Entrypoint --json` | **202.3 ms** | 255.1 ms | 50,934 B |
+    | `codemap project --json` | **536.0 ms** | 820.7 ms | 73,009 B |
+
+    *`project` is slower on React because it inspects all workspace manifests and runs `cargo metadata` for React Compiler's Rust sub-crate.*
+  </Tab>
+
+  <Tab title="code-map (23 files)">
+    | Command | Median | p95 | Output size |
+    | --- | --- | --- | --- |
+    | `codemap impact src/graph.rs src/render.rs --json` | **17.2 ms** | 22.0 ms | 627 B |
+    | `codemap map --json` | **18.3 ms** | 33.9 ms | 24,383 B |
+    | `codemap diagnostics --json` | **19.5 ms** | 30.0 ms | 200 B |
+    | `codemap symbols PageRank --json` | **19.9 ms** | 28.9 ms | 806 B |
+    | `codemap owners --json` | **26.5 ms** | 34.2 ms | 6,103 B |
+    | `codemap context src/store.rs --json` | **29.9 ms** | 35.5 ms | 5,796 B |
+    | `codemap project --json` | **54.0 ms** | 60.1 ms | 5,023 B |
+  </Tab>
+</Tabs>
+
+:::note[MCP server overhead is even lower]
+Inside a running Claude Code session, `codemap mcp` stays resident over stdio, eliminating subprocess startup and keeping `Extractors` warm in memory. Read-only structural queries execute in SQLite/RAM right after the ~36 ms `stat` sync on React (~1–2 ms on smaller repos).
+:::
+
+## Empirical agent context and token-efficiency findings
+
+Speed is only half the story — the main win in an AI coding session is avoiding multi-turn `Glob`/`Grep`/`Read` exploration loops that burn tens of thousands of context tokens and still miss transitive dependents or non-code co-changes.
+
+The table below compares raw file payloads against exact measured `codemap` outputs across four concrete engineering tasks on `facebook/react` and `code-map`:
+
+| Task | Manual exploration baseline | With codemap | Reduction | Tool turns saved |
+| --- | --- | --- | --- | --- |
+| **1. Orient in `babel-plugin-react-compiler/src/Entrypoint`** | Reading all 8 files in `Entrypoint/` (`3,246` lines = **96,462 B**; full compiler `src/` is 1,985 files / 2.48 MB) | `SessionStart` (9,909 chars, automatic) + `repo_map(focus=".../Entrypoint", max_chars=12000)` (**11,659 B**) | **8.3× smaller** than reading `Entrypoint/` alone | 7+ `Glob`/`Read` turns → **1 call** |
+| **2. Orient across all of `code-map/src`** | Reading all 19 Rust source files (`10,826` lines = **382,548 B**) | `SessionStart` (2,140 chars, automatic) + `codemap map` (**21,832 B** text / 24,383 B JSON) | **17.5× smaller** (94.3% less context) | 19 `Read` calls → **1 call** |
+| **3. Pre-edit blast radius & tests for `Pipeline.ts` (React)** | Reading 4 direct importers (**81,630 B**) or chasing 117 transitive dependents (**1,693,516 B**) + locating 7 test files | `PreToolUse` automatic note (**915 chars**) or `file_context` (**8,858 B**) | **89× smaller** via hook (**1,850×** vs. transitive cone) | Multi-hop `Grep` + `Read` → **0 calls** (hook) |
+| **4. Multi-file change impact (`src/graph.rs` + `src/render.rs`)** | Grepping and inspecting 6 affected files (**91,246 B**) to discover which inline and integration tests apply | `codemap impact src/graph.rs src/render.rs` (**627 B**, surfacing `src/graph.rs`, `src/hooks.rs`, `src/mcp.rs`, `tests/cli.rs`) | **145× smaller** | 6+ searches/reads → **1 call** (17.2 ms) |
+
+### What codemap catches that manual Grep misses
+
+Measured on these same repositories, three failure modes routinely slip past text search during agent edits:
+
+1. **Transitive test coverage**: For `Pipeline.ts` in React Compiler, `PreToolUse` immediately surfaces all **7 test files** (`CodegenReactiveFunction-test.ts`, `DisjointSet-test.ts`, `Logger-test.ts`, `parseConfigPragma-test.ts`, `test-e2e.ts`, `test-internal-files.ts`, `test-rust-port.ts`) in a 915-character note — including tests several hops away that never mention `"Pipeline"` directly.
+2. **Inline Rust unit tests vs. integration tests**: For `src/graph.rs` + `src/render.rs` in `code-map`, `impact` identifies both inline `#[cfg(test)]` modules (`src/graph.rs`, `src/hooks.rs`, `src/mcp.rs`) and integration tests (`tests/cli.rs`) without pulling unrelated `lib.rs` callers into the blast radius.
+3. **Non-code logical coupling and architectural boundaries**: Text search cannot discover that editing a TypeScript model historically requires updating a `.sql` migration or `.proto` schema, nor enforce cross-directory `[[boundaries]]` immediately after a `Write`/`Edit`.
+
+Ready to enable codemap in your repository? Follow the [Quickstart](/quickstart) or the [Usage guide](/usage-guide).

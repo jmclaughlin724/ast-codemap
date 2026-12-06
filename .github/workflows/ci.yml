@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy, rustfmt
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test
+      - name: Verify launcher & self-diagnostics (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          test -x scripts/codemap
+          cargo build --release --locked
+          out=$(./scripts/codemap diagnostics --json)
+          echo "$out" | jq -e '
+            (.import_cycles | length) == 0 and
+            (.boundary_violations | length) == 0 and
+            (.unresolved_imports | length) == 0 and
+            (.unparsed_files | length) == 0 and
+            (.codeowners_errors | length) == 0
+          ' > /dev/null
+      - name: Verify launcher & self-diagnostics (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          $ver = (& cmd /c scripts\codemap.cmd --version)
+          if ($LASTEXITCODE -ne 0 -or $ver -notmatch '^codemap ') {
+            throw "codemap.cmd --version failed: $ver"
+          }
+          $raw = & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/codemap.ps1 diagnostics --json
+          if ($LASTEXITCODE -ne 0) {
+            throw "codemap.ps1 diagnostics failed with exit code $LASTEXITCODE"
+          }
+          $diag = $raw | ConvertFrom-Json
+          if (
+            $diag.import_cycles.Count -ne 0 -or
+            $diag.boundary_violations.Count -ne 0 -or
+            $diag.unresolved_imports.Count -ne 0 -or
+            $diag.unparsed_files.Count -ne 0 -or
+            $diag.codeowners_errors.Count -ne 0
+          ) {
+            throw "Unexpected diagnostics findings: $raw"
+          }
+
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Doctor, check, validate, build, and audit docs
+        run: npm run doctor && npm run check && npm run validate && npm run build && npm run audit

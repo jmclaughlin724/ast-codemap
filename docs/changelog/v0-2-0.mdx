@@ -1,0 +1,22 @@
+---
+title: 0.2.0
+description: Native Python and Go resolvers, single-pass tree-sitter extraction, SQLite v2 index, Flow/JSX support, weighted PageRank, and faster hooks.
+type: changelog
+date: 2026-12-06
+changelog:
+  version: 0.2.0
+  category: Features
+---
+
+A major architecture, accuracy, and performance release across language resolution, graph precision, commit history, configuration, and Claude Code hooks.
+
+## Highlights
+
+- **Native zero-subprocess Python & Go resolvers**: Replaced external `ruff` and missing Go resolution with built-in AST resolvers supporting Python flat/`src/` layouts, `__init__.py`, `.pyi`, PEP 420 namespaces, and `if TYPE_CHECKING:`, plus Go `go.mod`/`go.work` workspaces and same-package `*_test.go` edges.
+- **Single-pass `tree-sitter` extraction**: Replaced double-parsing `tree-sitter-tags` with single-pass AST cursors for Rust, Python, and Go, emitting normalized multi-line signatures, native symbol kinds (`struct`, `enum`, `trait`, `const`, `static`, `method`), `impl`/class-grouped skeletons, and Rust inline `#[cfg(test)]` detection.
+- **TypeScript & JavaScript accuracy**: Enabled JSX in `.js`/`.mjs`/`.cjs`, TSX fallback for `@flow` files (`91.6%` overall parse rate on `facebook/react`), ESM `.js` → `.ts`/`.tsx` extension aliases, `tsconfig.json` `paths` + `#imports`, CommonJS `module.exports`/`createRequire`, diagnostic-aware TS skeletons without fabricated `: {}` return types, and automatic cross-file re-linking (`relink_js`).
+- **Higher-precision graph & ranking**: Weighted personalized PageRank over imported symbol counts, pure re-export barrel filtering during transitive `impact`, Rust `mod` containment excluded from transitive blast-radius inflation, and `linguist-generated` filtering in `repo_map` and `SessionStart` hubs.
+- **History, coupling & CODEOWNERS**: Chronological `git mv` rename migration preserving authorship and co-change coupling, live non-code files (`.sql`, `.json`, `.proto`, `.mdx`) in coupling results, `[history].max_commits` cap (`10,000` default) with shallow-clone `history_note`, and `CODEOWNERS` escaped-space, directory-wildcard, and owner validation.
+- **Zero-footprint local config & faster hooks**: Added `codemap init --local` (`.codemap/config.toml`), defaulted omitted config keys while rejecting unknown keys, upgraded to SQLite v2 (`index-v2.sqlite3`), split per-repo MCP `index`/`history` locks, single-scan `SessionStart` (`175.6 ms` on React), `hook_seen` fast-path on `PreToolUse` (`4.08 ms`), and a tracked auto-building plugin launcher (`scripts/codemap`).
+- **Multi-agent packaging & adapters**: Shipped native plugin, marketplace, MCP, skill, and lifecycle hook support for **Claude Code (`2.1.337` / SDK `0.3.337`)**, **OpenAI Codex (`0.174.0`)**, **Google Antigravity (`v2.38.0` / `agy 1.0.1`)**, and **Nous Hermes Agent (`v0.23.6` / Agent Plugins v1.0.0)** via `codemap hook --agent <claude|codex|antigravity|hermes>`, `PLUGIN_ROOT`-safe MCP workspace discovery, 1024×1024 PNG directory icons, and `network.hosts` declarations.
+- **Cross-platform prebuilt binaries & native Windows support**: Added `dunce::canonicalize` and CRLF-safe line handling for Windows, native `scripts/codemap.cmd` + `scripts/codemap.ps1` launchers, Codex `commandWindows` hook entries, checksum-verified GitHub Release binary auto-download (`aarch64`/`x86_64` macOS, Linux, and Windows), and `crates.io`-ready `Cargo.toml` metadata.

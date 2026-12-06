@@ -1,13 +1,38 @@
 ---
-title: MCP tools
-description: The seven read-only tools the codemap MCP server offers, with their arguments and results generated from the server's own tool list.
+title: MCP server tools reference
+description: The seven read-only tools served by codemap mcp over stdio — arguments, output schemas, concurrency, budgeting, and when to call each tool.
 sidebar:
-  order: 4
+  label: MCP tools
+  order: 6
+related:
+  - /hooks
+  - /usage-guide
+  - /cli
 ---
 
-The plugin starts `codemap mcp`, which serves these tools over stdio. Every tool is read-only, takes an optional `repo` (any path inside the repository; the default is the session's project directory) and `max_chars` (the size of the JSON result, 50,000 characters by default), and returns structured content that matches its output schema. Before answering, each call brings the index up to date with the work tree.
+The Claude Code plugin launches `codemap mcp`, which serves seven read-only tools over stdio using structured JSON output schemas.
 
-Each tool's description, arguments, and result below are generated from the server's `tools/list` answer.
+## Common behavior
+
+- **Always fresh**: Before answering, every tool brings the work-tree index up to date via an incremental `stat` sync (~36 ms across 4,584 files when unchanged).
+- **Split concurrency locks**: Inside the long-lived MCP server, each repository holds separate `index` and `history` locks. Fast structural calls (`repo_map`, `symbol_search`, `diagnostics`, `impact`) never block while a commit-history update is running.
+- **Repository targeting**: Every tool accepts an optional `repo` path (any file or directory inside a configured git work tree). When `CODEMAP_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, or `CODEX_PROJECT_DIR` is set — or when the server runs inside a workspace — `repo` defaults to that directory; when launched inside `PLUGIN_ROOT` as a global plugin (Antigravity, Hermes, Codex), callers pass the workspace path explicitly in `repo` (see [Agent integrations](/integrations)).
+- **Bounded responses**: Every tool accepts `max_chars` (default `50,000`), truncating lower-priority entries cleanly — and trimming declaration skeletons when necessary — so responses never overflow the agent's context window.
+- **Complements LSP**: codemap answers structure, blast radius, tests, ownership, and history. For exact go-to-definition, symbol references, call hierarchy, or compiler/type errors, use Claude Code's built-in LSP tool.
+
+## Tool selection guide
+
+| Question | Tool | Key inputs |
+| --- | --- | --- |
+| Which files matter most here, and what do they export? | `repo_map` | `focus`, `max_chars` |
+| What imports this file, what tests cover it, and what changes with it? | `file_context` | `path` |
+| Where is a symbol matching substring `X` defined? | `symbol_search` | `query`, `kind`, `exported_only` |
+| What does my diff or branch break, which tests run, and who reviews it? | `impact` | `paths` or `base` |
+| Which files churn most, who owns them, and what co-changes? | `ownership` | `path_prefix` |
+| Are there import cycles, boundary violations, or broken imports? | `diagnostics` | `repo` |
+| What branch, changed files, manifests, scripts, and entry points exist? | `project_info` | `repo` |
+
+Each tool's description, arguments, and result below are generated directly from the server's `tools/list` response.
 
 ## `repo_map`
 

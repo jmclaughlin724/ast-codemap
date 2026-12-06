@@ -4,14 +4,11 @@
 //! * the last matching pattern wins, and a pattern with no owners leaves its files unowned;
 //! * `#` starts a comment (also after the owners); `!` negation, `[ ]` ranges, and `\#` escapes
 //!   are not supported, and lines using them are skipped as errors;
+//! * `\ ` escapes spaces in file patterns, and every owner must be `@user`, `@org/team`, or an email;
 //! * patterns follow gitignore rules (matched with the `ignore` crate's gitignore matcher), except
-//!   that a pattern whose last segment has a wildcard owns matching files only, not the contents
-//!   of matching directories: `docs/*` owns `docs/a.md` but not `docs/build-app/b.md`.
-//!
-//! The rules are compiled into two gitignore matchers, one per way of matching, so a lookup costs
-//! one matcher pass per path component rather than one per rule. A gitignore matcher reports the
-//! last pattern that matches (git-scm.com/docs/gitignore: "a later line overrides an earlier one"),
-//! and of the two matchers' answers the rule written later wins.
+//!   that a non-directory pattern whose last segment has `*` or `?` (other than `**`) owns matching
+//!   files only, not the contents of matching directories (`docs/*` owns `docs/a.md` but not
+//!   `docs/build-app/b.md`, while `/packages/foo*/` owns everything under matching directories).
 
 use std::{collections::HashMap, path::Path};
 
@@ -88,7 +85,7 @@ pub struct OwnersError {
 pub struct CodeOwners {
     pub file: String,
     rules: Vec<Rule>,
-    /// Patterns whose last segment has `*` or `?`: matched against the file itself.
+    /// Patterns whose last segment has `*` or `?` (not ending with `/` or `**`): matched against the file only.
     files_only: Group,
     /// Every other pattern: matched against the file and the directories that contain it.
     with_parents: Group,
@@ -103,15 +100,77 @@ pub struct Owned {
     pub pattern: String,
 }
 
-/// Cut a `#` comment that starts the line or follows whitespace.
+/// Cut a `#` comment that starts the line or follows unescaped whitespace.
 fn strip_comment(raw: &str) -> &str {
     let bytes = raw.as_bytes();
     let cut = bytes
         .iter()
         .enumerate()
-        .find(|&(i, &b)| b == b'#' && (i == 0 || bytes[i - 1].is_ascii_whitespace()))
+        .find(|&(i, &b)| {
+            b == b'#'
+                && (i == 0
+                    || (bytes[i - 1].is_ascii_whitespace() && (i < 2 || bytes[i - 2] != b'\\')))
+        })
         .map(|(i, _)| i);
     cut.and_then(|i| raw.get(..i)).unwrap_or(raw)
+}
+
+/// Parse a CODEOWNERS line into `(pattern_for_matcher, display_pattern, owners)`, respecting
+/// `\ `-escaped spaces in the pattern.
+fn split_rule(line: &str) -> Option<(String, Vec<String>)> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let mut pattern = String::new();
+    let mut chars = trimmed.char_indices().peekable();
+    let mut rest_start = trimmed.len();
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '\\'
+            && let Some(&(_, next_ch)) = chars.peek()
+            && next_ch == ' '
+        {
+            pattern.push(' ');
+            chars.next();
+            continue;
+        }
+        if ch.is_whitespace() {
+            rest_start = idx;
+            break;
+        }
+        pattern.push(ch);
+    }
+    if pattern.is_empty() {
+        return None;
+    }
+    let owners: Vec<String> = trimmed[rest_start..]
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    Some((pattern, owners))
+}
+
+/// GitHub CODEOWNERS requires every owner to be `@username`, `@org/team`, or `local@domain`.
+fn valid_owner(token: &str) -> bool {
+    if let Some(handle) = token.strip_prefix('@') {
+        if handle.is_empty() || handle.contains('@') {
+            return false;
+        }
+        let valid_part = |p: &str| {
+            !p.is_empty()
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        if let Some((org, team)) = handle.split_once('/') {
+            !team.contains('/') && valid_part(org) && valid_part(team)
+        } else {
+            valid_part(handle)
+        }
+    } else if let Some((local, domain)) = token.split_once('@') {
+        !local.is_empty() && !domain.is_empty() && !domain.contains('@') && domain.contains('.')
+    } else {
+        false
+    }
 }
 
 impl CodeOwners {
@@ -151,14 +210,9 @@ impl CodeOwners {
         let mut with_parents = GroupBuilder::new();
         for (i, raw) in text.lines().enumerate() {
             let line = strip_comment(raw).trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let mut parts = line.split_whitespace();
-            let Some(pattern) = parts.next() else {
+            let Some((pattern, owners)) = split_rule(line) else {
                 continue;
             };
-            let owners: Vec<String> = parts.map(str::to_string).collect();
             let error = |message: &str| OwnersError {
                 file: file.to_string(),
                 line: i + 1,
@@ -180,25 +234,25 @@ impl CodeOwners {
                 ));
                 continue;
             }
-            let last = pattern
-                .trim_end_matches('/')
-                .rsplit('/')
-                .next()
-                .unwrap_or(pattern);
-            let group = if last.contains('*') || last.contains('?') {
+            if let Some(bad) = owners.iter().find(|o| !valid_owner(o)) {
+                errors.push(error(&format!(
+                    "invalid owner {bad:?}; expected @user, @org/team, or email"
+                )));
+                continue;
+            }
+            let dir_only = pattern.ends_with('/');
+            let last = pattern.rsplit('/').next().unwrap_or(&pattern);
+            let group = if !dir_only && last != "**" && (last.contains('*') || last.contains('?')) {
                 &mut files_only
             } else {
                 &mut with_parents
             };
-            if let Err(e) = group.builder.add_line(None, pattern) {
+            if let Err(e) = group.builder.add_line(None, &pattern) {
                 errors.push(error(&format!("invalid pattern: {e}")));
                 continue;
             }
-            group.rule_of.insert(pattern.to_string(), rules.len());
-            rules.push(Rule {
-                pattern: pattern.to_string(),
-                owners,
-            });
+            group.rule_of.insert(pattern.clone(), rules.len());
+            rules.push(Rule { pattern, owners });
         }
         let files_only = files_only.build(file, &mut errors);
         let with_parents = with_parents.build(file, &mut errors);
@@ -245,8 +299,6 @@ impl CodeOwners {
 mod tests {
     use super::*;
 
-    /// The example CODEOWNERS file from GitHub's "About code owners", with the paths its comments
-    /// say each rule covers.
     const GITHUB_EXAMPLE: &str = "\
 # This is a comment.
 *       @global-owner1 @global-owner2
@@ -278,7 +330,6 @@ apps/ @octocat
         assert_eq!(owners(&co, "src/a/b.js"), ["@js-owner"]);
         assert_eq!(owners(&co, "main.go"), ["docs@example.com"]);
         assert_eq!(owners(&co, "notes/x.txt"), ["@octo-org/octocats"]);
-        // `/docs/` comes after `docs/*`, so it wins for files directly under docs/.
         assert_eq!(owners(&co, "docs/getting-started.md"), ["@doctocat"]);
         assert_eq!(
             owners(&co, "docs/build-app/troubleshooting.md"),
@@ -286,14 +337,9 @@ apps/ @octocat
         );
         assert_eq!(owners(&co, "scripts/deploy.sh"), ["@doctocat", "@octocat"]);
         assert_eq!(owners(&co, "deeply/nested/logs/a.txt"), ["@octocat"]);
-        assert_eq!(
-            owners(&co, "build/logs/a.log"),
-            ["@octocat"],
-            "**/logs comes after /build/logs/"
-        );
+        assert_eq!(owners(&co, "build/logs/a.log"), ["@octocat"]);
         assert_eq!(owners(&co, "lib/apps/x.rb"), ["@octocat"]);
         assert_eq!(owners(&co, "apps/web/x.rb"), ["@octocat"]);
-        // `/apps/github` with no owners leaves that subdirectory unowned.
         assert!(owners(&co, "apps/github/x.rb").is_empty());
         assert_eq!(
             co.owners_of("apps/github/x.rb").unwrap().pattern,
@@ -302,10 +348,27 @@ apps/ @octocat
     }
 
     #[test]
-    fn trailing_wildcard_does_not_own_nested_files() {
-        let co = CodeOwners::parse("CODEOWNERS", "docs/* docs@example.com\n");
+    fn trailing_wildcard_does_not_own_nested_files_but_dir_wildcard_does() {
+        let co = CodeOwners::parse(
+            "CODEOWNERS",
+            "docs/* docs@example.com\n/packages/foo*/ @org/foo\n",
+        );
+        assert!(co.errors.is_empty(), "{:?}", co.errors);
         assert_eq!(owners(&co, "docs/getting-started.md"), ["docs@example.com"]);
         assert!(co.owners_of("docs/build-app/troubleshooting.md").is_none());
+        assert_eq!(owners(&co, "packages/foobar/index.ts"), ["@org/foo"]);
+        assert_eq!(owners(&co, "packages/foobar/sub/a.ts"), ["@org/foo"]);
+    }
+
+    #[test]
+    fn escaped_spaces_and_owner_validation() {
+        let co = CodeOwners::parse(
+            "CODEOWNERS",
+            "docs/getting\\ started.md @docs\nmy folder/ @bad\n",
+        );
+        assert_eq!(owners(&co, "docs/getting started.md"), ["@docs"]);
+        assert_eq!(co.errors.len(), 1, "{:?}", co.errors);
+        assert_eq!(co.errors[0].line, 2);
     }
 
     #[test]
@@ -317,20 +380,17 @@ apps/ @octocat
 
     #[test]
     fn the_later_rule_wins_across_both_kinds_of_pattern() {
-        // `docs/*` is matched against the file only, `/docs/` against the file and its parents.
         let co = CodeOwners::parse("CODEOWNERS", "/docs/ @dir\ndocs/* @files\n");
         assert_eq!(owners(&co, "docs/a.md"), ["@files"]);
         assert_eq!(owners(&co, "docs/deep/b.md"), ["@dir"]);
         let co = CodeOwners::parse("CODEOWNERS", "docs/* @files\n/docs/ @dir\n");
         assert_eq!(owners(&co, "docs/a.md"), ["@dir"]);
-        // The same pattern twice: the later line decides.
         let co = CodeOwners::parse("CODEOWNERS", "*.rs @first\n*.rs @second\n");
         assert_eq!(owners(&co, "src/lib.rs"), ["@second"]);
     }
 
     #[test]
     fn paths_are_case_sensitive() {
-        // "CODEOWNERS paths are case sensitive, because GitHub uses a case sensitive file system."
         let co = CodeOwners::parse("CODEOWNERS", "/Docs/ @docs\n");
         assert!(co.owners_of("docs/a.md").is_none());
         assert_eq!(owners(&co, "Docs/a.md"), ["@docs"]);

@@ -49,7 +49,7 @@
       }
     },
     "tests": {
-      "description": "Test files among the changed files and their dependents.",
+      "description": "Test files among the changed files and their dependents (including files with inline tests).",
       "type": "array",
       "items": {
         "type": "string"

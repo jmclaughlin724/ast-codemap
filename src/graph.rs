@@ -1,10 +1,10 @@
-//! The file import graph: cycles (petgraph's Tarjan SCC), reverse reachability for impact, and
-//! ranking by personalized PageRank.
+//! The file import graph: cycles (petgraph's Tarjan SCC), reverse reachability for impact (with
+//! Rust `mod` containment exclusion and pure-barrel symbol filtering), and weighted personalized
+//! PageRank.
 //!
-//! PageRank follows networkx `pagerank` (dangling mass spread by the personalization vector,
-//! convergence when the L1 change is below N * tol) with the `[pagerank]` values from
-//! `.codemap.toml`. It is a power iteration over the edge list because petgraph's `page_rank` is
-//! O(n·|V|²·|E|).
+//! PageRank follows networkx `pagerank` (`weight='weight'`, dangling mass spread by the
+//! personalization vector, convergence when the L1 change is below N * tol) with the `[pagerank]`
+//! values from `.codemap.toml`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -14,12 +14,17 @@ use rusqlite::Connection;
 
 use crate::{repo::PageRankConfig, store::ImportKind};
 
-/// A deduplicated file-to-file import; `load_time` when any import between the two is load-time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// A deduplicated file-to-file import.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Edge {
     pub from: usize,
     pub to: usize,
+    /// True when any import between `from` and `to` executes at module load time.
     pub load_time: bool,
+    /// False only when every edge between `from` and `to` is a Rust `mod` containment declaration.
+    pub propagates: bool,
+    /// Weighted edge strength for PageRank (load-time/use symbols = 1.0 each, type-only = 0.5).
+    pub weight: f64,
 }
 
 /// A file found by [`Graph::reverse_reachable`], `depth` import steps from the nearest seed.
@@ -31,63 +36,181 @@ pub struct Reached {
 
 pub struct Graph {
     pub paths: Vec<String>,
+    /// True for files marked `linguist-generated` or `linguist-vendored`.
+    pub generated: Vec<bool>,
     index: HashMap<String, usize>,
     /// `out[u]` = the edges from `u`.
     out: Vec<Vec<Edge>>,
+    /// `rev[v]` = all nodes with any edge `u -> v`.
     rev: Vec<Vec<usize>>,
+    /// `rev_prop[v]` = nodes with a propagating dependency edge `u -> v` (excludes `mod`-only).
+    rev_prop: Vec<Vec<usize>>,
+    /// Nodes that define no local non-module symbols and only re-export from other files.
+    pure_barrels: HashSet<usize>,
+    /// For a barrel `b -> target`: symbols that `b` re-exports from `target` (`"*"` = wildcard).
+    barrel_reexports: HashMap<(usize, usize), HashSet<String>>,
+    /// For an importer `u -> v`: symbols that `u` requests from `v` (`"*"` = wildcard/opaque).
+    imported_symbols: HashMap<(usize, usize), HashSet<String>>,
+}
+
+fn parse_symbols(raw: &str) -> HashSet<String> {
+    raw.lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 impl Graph {
     pub fn load(conn: &Connection) -> Result<Graph> {
-        let paths: Vec<String> = conn
-            .prepare("SELECT path FROM files ORDER BY path")?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+        let mut paths: Vec<String> = Vec::new();
+        let mut generated: Vec<bool> = Vec::new();
+        let mut file_ids: Vec<i64> = Vec::new();
+        {
+            let mut stmt = conn.prepare("SELECT id, path, generated FROM files ORDER BY path")?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                file_ids.push(r.get(0)?);
+                paths.push(r.get(1)?);
+                generated.push(r.get(2)?);
+            }
+        }
         let index: HashMap<String, usize> = paths
             .iter()
             .enumerate()
             .map(|(i, p)| (p.clone(), i))
             .collect();
-        let mut stmt = conn.prepare("SELECT s.path, i.target, i.kind FROM imports i JOIN files s ON s.id = i.src WHERE i.target IS NOT NULL")?;
+        let id_to_node: HashMap<i64, usize> = file_ids
+            .iter()
+            .enumerate()
+            .map(|(node, &id)| (id, node))
+            .collect();
+
+        // Files that have non-module symbol definitions are not pure re-export barrels.
+        let mut has_local_defs: HashSet<usize> = HashSet::new();
+        {
+            let mut stmt =
+                conn.prepare("SELECT DISTINCT file_id FROM symbols WHERE kind != 'module'")?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                if let Some(&node) = id_to_node.get(&r.get::<_, i64>(0)?) {
+                    has_local_defs.insert(node);
+                }
+            }
+        }
+
+        let mut stmt = conn.prepare(
+            "SELECT s.path, i.target, i.kind, i.weight, i.symbols
+             FROM imports i JOIN files s ON s.id = i.src
+             WHERE i.target IS NOT NULL",
+        )?;
         let mut edges: Vec<Edge> = Vec::new();
-        for edge in stmt.query_map([], |r| {
-            let from = index.get(&r.get::<_, String>(0)?).copied();
-            let to = index.get(&r.get::<_, String>(1)?).copied();
-            let load_time = r.get::<_, ImportKind>(2)?.is_load_time();
-            Ok(from.zip(to).map(|(from, to)| Edge {
+        let mut barrel_reexports: HashMap<(usize, usize), HashSet<String>> = HashMap::new();
+        let mut imported_symbols: HashMap<(usize, usize), HashSet<String>> = HashMap::new();
+        let mut has_reexport_out: HashSet<usize> = HashSet::new();
+
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let from_path: String = r.get(0)?;
+            let to_path: String = r.get(1)?;
+            let kind: ImportKind = r.get(2)?;
+            let raw_weight: u32 = r.get(3)?;
+            let syms_raw: String = r.get(4)?;
+            let (Some(&from), Some(&to)) = (index.get(&from_path), index.get(&to_path)) else {
+                continue;
+            };
+            if from == to {
+                continue;
+            }
+            let base = f64::from(raw_weight.max(1));
+            let weight = match kind {
+                ImportKind::Type | ImportKind::PythonType => 0.5 * base,
+                ImportKind::Mod => 0.25,
+                _ => base,
+            };
+            let propagates = kind != ImportKind::Mod;
+            edges.push(Edge {
                 from,
                 to,
-                load_time,
-            }))
-        })? {
-            edges.extend(edge?.filter(|e| e.from != e.to));
+                load_time: kind.is_load_time(),
+                propagates,
+                weight,
+            });
+            let syms = parse_symbols(&syms_raw);
+            if kind == ImportKind::ReExport {
+                has_reexport_out.insert(from);
+                let entry = barrel_reexports.entry((from, to)).or_default();
+                if syms.is_empty() {
+                    entry.insert("*".to_string());
+                } else {
+                    entry.extend(syms.iter().cloned());
+                }
+            }
+            if propagates {
+                let entry = imported_symbols.entry((from, to)).or_default();
+                if syms.is_empty() {
+                    entry.insert("*".to_string());
+                } else {
+                    entry.extend(syms);
+                }
+            }
         }
-        Ok(Graph::from_edges(paths, index, edges))
+
+        let pure_barrels: HashSet<usize> = has_reexport_out
+            .into_iter()
+            .filter(|n| !has_local_defs.contains(n))
+            .collect();
+
+        Ok(Graph::from_parts(
+            paths,
+            generated,
+            index,
+            edges,
+            pure_barrels,
+            barrel_reexports,
+            imported_symbols,
+        ))
     }
 
-    fn from_edges(
+    fn from_parts(
         paths: Vec<String>,
+        generated: Vec<bool>,
         index: HashMap<String, usize>,
         mut edges: Vec<Edge>,
+        pure_barrels: HashSet<usize>,
+        barrel_reexports: HashMap<(usize, usize), HashSet<String>>,
+        imported_symbols: HashMap<(usize, usize), HashSet<String>>,
     ) -> Graph {
-        // Sorted with `load_time: true` last for each pair, so the kept (first) edge absorbs it.
-        edges.sort();
+        edges.sort_by(|a, b| a.from.cmp(&b.from).then_with(|| a.to.cmp(&b.to)));
         edges.dedup_by(|later, kept| {
             let same = later.from == kept.from && later.to == kept.to;
-            kept.load_time |= same && later.load_time;
+            if same {
+                kept.load_time |= later.load_time;
+                kept.propagates |= later.propagates;
+                kept.weight += later.weight;
+            }
             same
         });
         let mut out = vec![Vec::new(); paths.len()];
         let mut rev = vec![Vec::new(); paths.len()];
+        let mut rev_prop = vec![Vec::new(); paths.len()];
         for e in edges {
             out[e.from].push(e);
             rev[e.to].push(e.from);
+            if e.propagates {
+                rev_prop[e.to].push(e.from);
+            }
         }
         Graph {
             paths,
+            generated,
             index,
             out,
             rev,
+            rev_prop,
+            pure_barrels,
+            barrel_reexports,
+            imported_symbols,
         }
     }
 
@@ -105,6 +228,10 @@ impl Graph {
 
     pub fn dependents_of(&self, node: usize) -> &[usize] {
         &self.rev[node]
+    }
+
+    pub fn propagating_dependents_of(&self, node: usize) -> &[usize] {
+        &self.rev_prop[node]
     }
 
     pub fn dependencies_of(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
@@ -135,30 +262,57 @@ impl Graph {
         cycles
     }
 
-    /// Every file that transitively imports one of `seeds`, with its BFS depth (seeds excluded).
+    /// True when an edit reaching pure barrel `barrel` from `origin` should propagate to `consumer`.
+    fn barrel_propagates(&self, origin: usize, barrel: usize, consumer: usize) -> bool {
+        if !self.pure_barrels.contains(&barrel) {
+            return true;
+        }
+        let Some(reexported) = self.barrel_reexports.get(&(barrel, origin)) else {
+            return true;
+        };
+        if reexported.is_empty() || reexported.contains("*") {
+            return true;
+        }
+        let Some(consumed) = self.imported_symbols.get(&(consumer, barrel)) else {
+            return true;
+        };
+        if consumed.is_empty() || consumed.contains("*") {
+            return true;
+        }
+        reexported.iter().any(|s| consumed.contains(s))
+    }
+
+    /// Every file that transitively depends on one of `seeds`, with its BFS depth (seeds excluded).
+    /// Traverses only propagating dependency edges (excluding Rust `mod`-only containment) and
+    /// skips unrelated consumers across pure re-export barrels when symbol sets are disjoint.
     pub fn reverse_reachable(&self, seeds: &[usize]) -> Vec<Reached> {
         let mut seen: HashSet<usize> = seeds.iter().copied().collect();
-        let mut queue: VecDeque<Reached> = seeds
+        let mut queue: VecDeque<(Reached, Option<usize>)> = seeds
             .iter()
-            .map(|&node| Reached { node, depth: 0 })
+            .map(|&node| (Reached { node, depth: 0 }, None))
             .collect();
         let mut out = Vec::new();
-        while let Some(r) = queue.pop_front() {
-            for &node in &self.rev[r.node] {
-                if seen.insert(node) {
+        while let Some((r, prev)) = queue.pop_front() {
+            for &next_node in &self.rev_prop[r.node] {
+                if let Some(origin) = prev
+                    && !self.barrel_propagates(origin, r.node, next_node)
+                {
+                    continue;
+                }
+                if seen.insert(next_node) {
                     let next = Reached {
-                        node,
+                        node: next_node,
                         depth: r.depth + 1,
                     };
                     out.push(next);
-                    queue.push_back(next);
+                    queue.push_back((next, Some(r.node)));
                 }
             }
         }
         out
     }
 
-    /// Personalized PageRank. `focus` empty means uniform personalization.
+    /// Weighted personalized PageRank. `focus` empty means uniform personalization.
     pub fn rank(&self, focus: &[usize], cfg: &PageRankConfig) -> Result<Vec<f64>> {
         let n = self.len();
         if n == 0 {
@@ -175,18 +329,24 @@ impl Graph {
                 .collect()
         };
         let mut x = vec![1.0 / nf; n];
-        let dangling: Vec<usize> = (0..n).filter(|&u| self.out[u].is_empty()).collect();
+        let out_weights: Vec<f64> = self
+            .out
+            .iter()
+            .map(|outs| outs.iter().map(|e| e.weight).sum())
+            .collect();
+        let dangling: Vec<usize> = (0..n).filter(|&u| out_weights[u] <= 0.0).collect();
         for _ in 0..cfg.max_iter {
             let last = x;
             x = vec![0.0; n];
             let dangle: f64 = cfg.alpha * dangling.iter().map(|&u| last[u]).sum::<f64>();
             for (u, outs) in self.out.iter().enumerate() {
-                if outs.is_empty() {
+                let total_w = out_weights[u];
+                if total_w <= 0.0 {
                     continue;
                 }
-                let share = cfg.alpha * last[u] / f64::from(u32::try_from(outs.len())?);
+                let mass = cfg.alpha * last[u] / total_w;
                 for e in outs {
-                    x[e.to] += share;
+                    x[e.to] += mass * e.weight;
                 }
             }
             for (i, xi) in x.iter_mut().enumerate() {
@@ -208,12 +368,21 @@ mod tests {
 
     fn graph(paths: &[&str], edges: &[Edge]) -> Graph {
         let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+        let generated = vec![false; paths.len()];
         let index = paths
             .iter()
             .enumerate()
             .map(|(i, p)| (p.clone(), i))
             .collect();
-        Graph::from_edges(paths, index, edges.to_vec())
+        Graph::from_parts(
+            paths,
+            generated,
+            index,
+            edges.to_vec(),
+            HashSet::new(),
+            HashMap::new(),
+            HashMap::new(),
+        )
     }
 
     fn edge(from: usize, to: usize, load_time: bool) -> Edge {
@@ -221,6 +390,8 @@ mod tests {
             from,
             to,
             load_time,
+            propagates: true,
+            weight: 1.0,
         }
     }
 
@@ -230,16 +401,38 @@ mod tests {
 
     #[test]
     fn pagerank_matches_closed_form_two_node_case() {
-        // A -> B, B dangling, uniform personalization:
-        // x_A = 0.15/2 + 0.85 * x_B / 2, x_A + x_B = 1  =>  x_A = 0.5 / 1.425.
         let r = rank(&graph(&["a", "b"], &[edge(0, 1, true)]), &[]);
         assert!((r[0] - 0.5 / 1.425).abs() < 1e-5, "{r:?}");
         assert!((r.iter().sum::<f64>() - 1.0).abs() < 1e-9);
     }
 
     #[test]
+    fn weighted_pagerank_favors_heavier_edges() {
+        let g = graph(
+            &["app", "heavy", "light"],
+            &[
+                Edge {
+                    from: 0,
+                    to: 1,
+                    load_time: true,
+                    propagates: true,
+                    weight: 5.0,
+                },
+                Edge {
+                    from: 0,
+                    to: 2,
+                    load_time: false,
+                    propagates: true,
+                    weight: 0.5,
+                },
+            ],
+        );
+        let r = rank(&g, &[]);
+        assert!(r[1] > r[2], "{r:?}");
+    }
+
+    #[test]
     fn personalization_moves_rank_toward_focus() {
-        // a -> c, b -> d: focusing on a ranks c above d.
         let g = graph(&["a", "b", "c", "d"], &[edge(0, 2, true), edge(1, 3, true)]);
         let uniform = rank(&g, &[]);
         assert!((uniform[2] - uniform[3]).abs() < 1e-9);
@@ -267,21 +460,69 @@ mod tests {
             &["a", "b"],
             &[edge(0, 1, false), edge(0, 1, true), edge(1, 0, true)],
         );
-        assert_eq!(g.out[0], vec![edge(0, 1, true)]);
+        assert_eq!(g.out[0].len(), 1);
+        assert!(g.out[0][0].load_time);
         assert_eq!(g.cycles().len(), 1);
     }
 
     #[test]
-    fn reverse_reachability_reports_depths() {
+    fn reverse_reachability_reports_depths_and_skips_non_propagating_mod_edges() {
         let g = graph(
-            &["lib", "mid", "top", "other"],
-            &[edge(1, 0, true), edge(2, 1, true)],
+            &["leaf", "lib", "caller"],
+            &[
+                Edge {
+                    from: 1,
+                    to: 0,
+                    load_time: false,
+                    propagates: false,
+                    weight: 0.25,
+                },
+                edge(2, 1, true),
+            ],
+        );
+        assert!(g.reverse_reachable(&[0]).is_empty());
+        assert_eq!(
+            g.reverse_reachable(&[1]),
+            vec![Reached { node: 2, depth: 1 }]
+        );
+    }
+
+    #[test]
+    fn pure_barrel_filters_disjoint_symbol_consumers() {
+        let paths = ["a.ts", "b.ts", "index.ts", "uses_a.ts", "uses_b.ts"]
+            .map(String::from)
+            .to_vec();
+        let index: HashMap<String, usize> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.clone(), i))
+            .collect();
+        let edges = vec![
+            edge(2, 0, true), // index -> a
+            edge(2, 1, true), // index -> b
+            edge(3, 2, true), // uses_a -> index
+            edge(4, 2, true), // uses_b -> index
+        ];
+        let g = Graph::from_parts(
+            paths,
+            vec![false; 5],
+            index,
+            edges,
+            HashSet::from([2]),
+            HashMap::from([
+                ((2, 0), HashSet::from(["A".to_string()])),
+                ((2, 1), HashSet::from(["B".to_string()])),
+            ]),
+            HashMap::from([
+                ((3, 2), HashSet::from(["A".to_string()])),
+                ((4, 2), HashSet::from(["B".to_string()])),
+            ]),
         );
         let mut r = g.reverse_reachable(&[0]);
         r.sort();
         assert_eq!(
             r,
-            vec![Reached { node: 1, depth: 1 }, Reached { node: 2, depth: 2 }]
+            vec![Reached { node: 2, depth: 1 }, Reached { node: 3, depth: 2 }]
         );
     }
 }

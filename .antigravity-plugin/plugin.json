@@ -1,0 +1,28 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "codemap",
+  "displayName": "codemap",
+  "version": "0.2.0",
+  "description": "Index a git work tree's imports, declarations, tests, CODEOWNERS, and commit coupling to map architecture and change blast radius.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Map the core architectural hubs of this repository with codemap",
+    "Analyze the transitive blast radius and tests affected by my current branch",
+    "Check this repository for import cycles and architectural boundary violations"
+  ],
+  "author": {
+    "name": "jmclaughlin724",
+    "url": "https://github.com/jmclaughlin724/code-map"
+  },
+  "homepage": "https://jmclaughlin724.github.io/code-map",
+  "repository": "https://github.com/jmclaughlin724/code-map",
+  "license": "MIT",
+  "keywords": [
+    "codemap",
+    "mcp",
+    "architecture",
+    "pagerank",
+    "impact-analysis",
+    "codeowners"
+  ]
+}

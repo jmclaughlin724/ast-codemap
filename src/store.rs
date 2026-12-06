@@ -11,7 +11,7 @@ use rusqlite::{
 use crate::repo::Lang;
 
 /// Part of the database file name (see `repo::index_path`).
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 pub struct Store {
     conn: Connection,
@@ -139,9 +139,10 @@ pub enum ImportKind {
     Use,
     /// Python import resolved by `ruff analyze graph`.
     Python,
-    /// Python import that `ruff analyze graph` reports only with `analyze.type-checking-imports`
-    /// on (an `if TYPE_CHECKING:` import).
+    /// Python import that only executes under `if TYPE_CHECKING:`.
     PythonType,
+    /// Go package import resolved from `go.mod` / `go.work`.
+    Go,
 }
 
 impl ImportKind {
@@ -150,7 +151,11 @@ impl ImportKind {
     pub fn is_load_time(self) -> bool {
         matches!(
             self,
-            ImportKind::Static | ImportKind::ReExport | ImportKind::Require | ImportKind::Python
+            ImportKind::Static
+                | ImportKind::ReExport
+                | ImportKind::Require
+                | ImportKind::Python
+                | ImportKind::Go
         )
     }
 }

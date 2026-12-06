@@ -27,7 +27,11 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Command {
     /// Write `.codemap.toml` with every setting at its recommended value.
-    Init,
+    Init {
+        /// Write `.codemap/config.toml` (gitignored) instead of `.codemap.toml`.
+        #[arg(long)]
+        local: bool,
+    },
     /// Bring the index and commit history up to date.
     Index {
         /// Drop the index and rebuild it.
@@ -86,6 +90,11 @@ pub enum Command {
     },
     /// Serve the MCP tools over stdio.
     Mcp,
-    /// Handle a Claude Code hook event read from stdin.
-    Hook { action: hooks::Action },
+    /// Handle an agent lifecycle hook event read from stdin.
+    Hook {
+        /// Agent harness wire format.
+        #[arg(long, value_enum, default_value_t = hooks::HookAgent::Claude)]
+        agent: hooks::HookAgent,
+        action: hooks::Action,
+    },
 }
