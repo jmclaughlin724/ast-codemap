@@ -112,27 +112,117 @@ cargo bench --bench codemap
 
 ### Set up with your AI agent
 
-Copy and paste this prompt into **Claude Code**, **OpenAI Codex**, **Google Antigravity**, **Nous Hermes Agent**, or any coding agent to install `codemap`, register its plugin/MCP server, and index your repository automatically (use GitHub's copy button in the top-right corner of the block):
+Expand your coding agent below and click GitHub's copy button in the top-right corner of the prompt block:
+
+<details open>
+<summary><img src="public/agents/claude.svg" alt="" width="18" height="18" align="center" />&nbsp; <strong>Claude Code</strong> — copy setup prompt</summary>
 
 ```text
-Install and configure `codemap` (https://github.com/jmclaughlin724/code-map) for this repository:
+Install and configure `codemap` (https://github.com/jmclaughlin724/code-map) in Claude Code for this repository:
 
 1. Install the `codemap` CLI onto PATH at the user level if `codemap --version` is not already available:
    - If `cargo` is installed: run `cargo install code-map`.
    - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/code-map/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
 
-2. Enable the `codemap` plugin or MCP server for your own agent harness — default to **user-level** scope (install once; hooks stay silent in uninitialized repos), unless I asked for project-committed team scope:
-   - Claude Code: `claude plugin marketplace add jmclaughlin724/code-map && claude plugin install --scope user codemap@code-map` (use `--scope project` to share via `.claude/settings.json`, or `--scope local` for this repo only; if using standalone MCP, pass `claude mcp add --scope user --transport stdio codemap -- codemap mcp`)
-   - OpenAI Codex: `codex plugin marketplace add jmclaughlin724/code-map && codex plugin add codemap@code-map` (user-level `~/.codex/`; for team-shared repo config, add `[mcp_servers.codemap]` to `.codex/config.toml` and hooks to `.codex/hooks.json`)
-   - Google Antigravity: clone `https://github.com/jmclaughlin724/code-map.git` to `~/.local/share/code-map` (or pull latest if present) and run `agy plugin install ~/.local/share/code-map`
-   - Nous Hermes Agent: `hermes plugins install jmclaughlin724/code-map && hermes plugins enable codemap`
-   - Any other MCP-capable agent: register a user-level stdio MCP server running `codemap mcp`
+2. Enable the `codemap` Claude Code plugin at **user-level** scope (install once; lifecycle hooks stay silent in uninitialized repos), unless I asked for project-committed team scope:
+   - Run `claude plugin marketplace add jmclaughlin724/code-map && claude plugin install --scope user codemap@code-map`.
+   - (Use `--scope project` only if sharing enablement via `.claude/settings.json`, or `--scope local` for this repo privately. If configuring standalone MCP instead of the plugin, run `claude mcp add --scope user --transport stdio codemap -- codemap mcp`.)
 
-3. Activate and verify `codemap` in this specific git project:
-   - If neither `.codemap.toml` nor `.codemap/config.toml` exists at the repository root, ask whether to create a team-shared `.codemap.toml` (`codemap init`) or a personal gitignored config (`codemap init --local`; use `--local` if running non-interactively).
+3. Activate and verify `codemap` in this git project:
+   - If neither `.codemap.toml` nor `.codemap/config.toml` exists at the repository root, ask whether to create a team-shared `.codemap.toml` (`codemap init`) or a personal gitignored config (`codemap init --local`; default to `--local` if running non-interactively).
    - Run `codemap index --full`, `codemap map`, and `codemap diagnostics` to build the index and confirm setup succeeded.
-   - Reference https://jmclaughlin724.github.io/code-map/llms.txt if you need configuration or tool details.
+   - Reference https://jmclaughlin724.github.io/code-map/llms.txt if you need configuration or MCP tool details.
 ```
+
+</details>
+
+<details>
+<summary><img src="public/agents/codex.svg" alt="" width="18" height="18" align="center" />&nbsp; <strong>OpenAI Codex</strong> — copy setup prompt</summary>
+
+```text
+Install and configure `codemap` (https://github.com/jmclaughlin724/code-map) in OpenAI Codex for this repository:
+
+1. Install the `codemap` CLI onto PATH at the user level if `codemap --version` is not already available:
+   - If `cargo` is installed: run `cargo install code-map`.
+   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/code-map/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
+
+2. Enable the `codemap` OpenAI Codex plugin at **user-level** scope (`~/.codex/` — install once; lifecycle hooks stay silent in uninitialized repos), unless I asked for project-committed team scope:
+   - Run `codex plugin marketplace add jmclaughlin724/code-map && codex plugin add codemap@code-map`.
+   - (If the Codex plugin CLI is unavailable, register standalone MCP via `codex mcp add codemap -- codemap mcp`. For project-committed team config, declare `[mcp_servers.codemap]` in `.codex/config.toml` and `codemap hook --agent codex` entries in `.codex/hooks.json`.)
+
+3. Activate and verify `codemap` in this git project:
+   - If neither `.codemap.toml` nor `.codemap/config.toml` exists at the repository root, ask whether to create a team-shared `.codemap.toml` (`codemap init`) or a personal gitignored config (`codemap init --local`; default to `--local` if running non-interactively).
+   - Run `codemap index --full`, `codemap map`, and `codemap diagnostics` to build the index and confirm setup succeeded.
+   - Reference https://jmclaughlin724.github.io/code-map/llms.txt if you need configuration or MCP tool details.
+```
+
+</details>
+
+<details>
+<summary><img src="public/agents/antigravity.svg" alt="" width="18" height="18" align="center" />&nbsp; <strong>Google Antigravity</strong> — copy setup prompt</summary>
+
+```text
+Install and configure `codemap` (https://github.com/jmclaughlin724/code-map) in Google Antigravity for this repository:
+
+1. Install the `codemap` CLI onto PATH at the user level if `codemap --version` is not already available:
+   - If `cargo` is installed: run `cargo install code-map`.
+   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/code-map/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
+
+2. Install the `codemap` Antigravity plugin into your **user-level** profile (`~/.gemini/config/plugins/` — install once; hooks stay silent in uninitialized repos):
+   - Clone `https://github.com/jmclaughlin724/code-map.git` to `~/.local/share/code-map` (or `git -C ~/.local/share/code-map pull --ff-only` if already present), then run `agy plugin install ~/.local/share/code-map`.
+   - (If `agy` CLI is not on PATH, register `"codemap": { "command": "codemap", "args": ["mcp"] }` under `"mcpServers"` in `~/.gemini/config/mcp_config.json`. Pass this workspace's path in the `repo` argument when calling `codemap` MCP tools.)
+
+3. Activate and verify `codemap` in this git project:
+   - If neither `.codemap.toml` nor `.codemap/config.toml` exists at the repository root, ask whether to create a team-shared `.codemap.toml` (`codemap init`) or a personal gitignored config (`codemap init --local`; default to `--local` if running non-interactively).
+   - Run `codemap index --full`, `codemap map`, and `codemap diagnostics` to build the index and confirm setup succeeded.
+   - Reference https://jmclaughlin724.github.io/code-map/llms.txt if you need configuration or MCP tool details.
+```
+
+</details>
+
+<details>
+<summary><img src="public/agents/hermes.svg" alt="" width="18" height="18" align="center" />&nbsp; <strong>Nous Hermes Agent</strong> — copy setup prompt</summary>
+
+```text
+Install and configure `codemap` (https://github.com/jmclaughlin724/code-map) in Nous Hermes Agent for this repository:
+
+1. Install the `codemap` CLI onto PATH at the user level if `codemap --version` is not already available:
+   - If `cargo` is installed: run `cargo install code-map`.
+   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/code-map/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
+
+2. Install and enable the portable Agent Plugins v1 `codemap` package at the **user level** (`~/.hermes/` — install once; hooks stay silent in uninitialized repos):
+   - Run `hermes plugins install jmclaughlin724/code-map && hermes plugins enable codemap`.
+   - (Optionally wire `pre_llm_call` -> `codemap hook --agent hermes session-start` and `post_tool_call` (`write_file|patch`) -> `codemap hook --agent hermes post-edit` in `~/.hermes/config.yaml`, then verify with `hermes hooks doctor`. Pass this workspace's path in the `repo` argument when calling `codemap` MCP tools.)
+
+3. Activate and verify `codemap` in this git project:
+   - If neither `.codemap.toml` nor `.codemap/config.toml` exists at the repository root, ask whether to create a team-shared `.codemap.toml` (`codemap init`) or a personal gitignored config (`codemap init --local`; default to `--local` if running non-interactively).
+   - Run `codemap index --full`, `codemap map`, and `codemap diagnostics` to build the index and confirm setup succeeded.
+   - Reference https://jmclaughlin724.github.io/code-map/llms.txt if you need configuration or MCP tool details.
+```
+
+</details>
+
+<details>
+<summary><img src="public/agents/mcp.svg" alt="" width="18" height="18" align="center" />&nbsp; <strong>Other MCP Agents</strong> (Cursor, Windsurf, Cline, Zed, Claude Desktop) — copy setup prompt</summary>
+
+```text
+Install and configure `codemap` (https://github.com/jmclaughlin724/code-map) via MCP for this repository:
+
+1. Install the `codemap` CLI onto PATH at the user level if `codemap --version` is not already available:
+   - If `cargo` is installed: run `cargo install code-map`.
+   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/code-map/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
+
+2. Register `codemap` as a **user-level** stdio MCP server in your coding agent's MCP configuration (install once; `codemap` activates only in initialized repositories), unless I asked for a project-committed MCP config:
+   - Command: `codemap`, Args: `["mcp"]` (for example `{ "mcpServers": { "codemap": { "command": "codemap", "args": ["mcp"] } } }`).
+   - Pass this workspace's root path in the `repo` argument when calling `codemap` MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `owners`, `commands`, `diagnostics`).
+
+3. Activate and verify `codemap` in this git project:
+   - If neither `.codemap.toml` nor `.codemap/config.toml` exists at the repository root, ask whether to create a team-shared `.codemap.toml` (`codemap init`) or a personal gitignored config (`codemap init --local`; default to `--local` if running non-interactively).
+   - Run `codemap index --full`, `codemap map`, and `codemap diagnostics` to build the index and confirm setup succeeded.
+   - Reference https://jmclaughlin724.github.io/code-map/llms.txt if you need configuration or MCP tool details.
+```
+
+</details>
 
 ### User-level vs. project-level scope
 

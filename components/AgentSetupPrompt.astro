@@ -4,43 +4,138 @@ interface Props {
 }
 
 const { compact = false } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const uid = "cmp-" + Math.random().toString(36).slice(2, 8);
 
-const PROMPT_TEXT = `Install and configure \`codemap\` (https://github.com/jmclaughlin724/code-map) for this repository:
-
-1. Install the \`codemap\` CLI onto PATH at the user level if \`codemap --version\` is not already available:
+const STEP_1_CLI = `1. Install the \`codemap\` CLI onto PATH at the user level if \`codemap --version\` is not already available:
    - If \`cargo\` is installed: run \`cargo install code-map\`.
-   - Otherwise, download and SHA-256-verify the matching prebuilt archive (\`aarch64-apple-darwin\`, \`x86_64-apple-darwin\`, \`x86_64-unknown-linux-gnu\`, \`aarch64-unknown-linux-gnu\`, \`x86_64-pc-windows-msvc\`, or \`aarch64-pc-windows-msvc\`) against \`SHA256SUMS\` from https://github.com/jmclaughlin724/code-map/releases/latest into \`~/.local/bin\` (or \`%USERPROFILE%\\.local\\bin\` on Windows).
+   - Otherwise, download and SHA-256-verify the matching prebuilt archive (\`aarch64-apple-darwin\`, \`x86_64-apple-darwin\`, \`x86_64-unknown-linux-gnu\`, \`aarch64-unknown-linux-gnu\`, \`x86_64-pc-windows-msvc\`, or \`aarch64-pc-windows-msvc\`) against \`SHA256SUMS\` from https://github.com/jmclaughlin724/code-map/releases/latest into \`~/.local/bin\` (or \`%USERPROFILE%\\.local\\bin\` on Windows).`;
 
-2. Enable the \`codemap\` plugin or MCP server for your own agent harness — default to **user-level** scope (install once; hooks stay silent in uninitialized repos), unless I asked for project-committed team scope:
-   - Claude Code: \`claude plugin marketplace add jmclaughlin724/code-map && claude plugin install --scope user codemap@code-map\` (use \`--scope project\` to share via \`.claude/settings.json\`, or \`--scope local\` for this repo only; if using standalone MCP, pass \`claude mcp add --scope user --transport stdio codemap -- codemap mcp\`)
-   - OpenAI Codex: \`codex plugin marketplace add jmclaughlin724/code-map && codex plugin add codemap@code-map\` (user-level \`~/.codex/\`; for team-shared repo config, add \`[mcp_servers.codemap]\` to \`.codex/config.toml\` and hooks to \`.codex/hooks.json\`)
-   - Google Antigravity: clone \`https://github.com/jmclaughlin724/code-map.git\` to \`~/.local/share/code-map\` (or pull latest if present) and run \`agy plugin install ~/.local/share/code-map\`
-   - Nous Hermes Agent: \`hermes plugins install jmclaughlin724/code-map && hermes plugins enable codemap\`
-   - Any other MCP-capable agent: register a user-level stdio MCP server running \`codemap mcp\`
-
-3. Activate and verify \`codemap\` in this specific git project:
-   - If neither \`.codemap.toml\` nor \`.codemap/config.toml\` exists at the repository root, ask whether to create a team-shared \`.codemap.toml\` (\`codemap init\`) or a personal gitignored config (\`codemap init --local\`; use \`--local\` if running non-interactively).
+const STEP_3_VERIFY = `3. Activate and verify \`codemap\` in this git project:
+   - If neither \`.codemap.toml\` nor \`.codemap/config.toml\` exists at the repository root, ask whether to create a team-shared \`.codemap.toml\` (\`codemap init\`) or a personal gitignored config (\`codemap init --local\`; default to \`--local\` if running non-interactively).
    - Run \`codemap index --full\`, \`codemap map\`, and \`codemap diagnostics\` to build the index and confirm setup succeeded.
-   - Reference https://jmclaughlin724.github.io/code-map/llms.txt if you need configuration or tool details.`;
+   - Reference https://jmclaughlin724.github.io/code-map/llms.txt if you need configuration or MCP tool details.`;
+
+interface AgentPromptItem {
+  id: string;
+  name: string;
+  shortName: string;
+  badge: string;
+  icon: string;
+  file: string;
+  prompt: string;
+}
+
+const AGENTS: AgentPromptItem[] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    shortName: "Claude Code",
+    badge: "Plugin + 6 hooks",
+    icon: `${base}/agents/claude.svg`,
+    file: "setup-codemap-claude.prompt.txt",
+    prompt: `Install and configure \`codemap\` (https://github.com/jmclaughlin724/code-map) in Claude Code for this repository:
+
+${STEP_1_CLI}
+
+2. Enable the \`codemap\` Claude Code plugin at **user-level** scope (install once; lifecycle hooks stay silent in uninitialized repos), unless I asked for project-committed team scope:
+   - Run \`claude plugin marketplace add jmclaughlin724/code-map && claude plugin install --scope user codemap@code-map\`.
+   - (Use \`--scope project\` only if sharing enablement via \`.claude/settings.json\`, or \`--scope local\` for this repo privately. If configuring standalone MCP instead of the plugin, run \`claude mcp add --scope user --transport stdio codemap -- codemap mcp\`.)
+
+${STEP_3_VERIFY}`,
+  },
+  {
+    id: "codex",
+    name: "OpenAI Codex",
+    shortName: "OpenAI Codex",
+    badge: "Plugin + hooks",
+    icon: `${base}/agents/codex.svg`,
+    file: "setup-codemap-codex.prompt.txt",
+    prompt: `Install and configure \`codemap\` (https://github.com/jmclaughlin724/code-map) in OpenAI Codex for this repository:
+
+${STEP_1_CLI}
+
+2. Enable the \`codemap\` OpenAI Codex plugin at **user-level** scope (\`~/.codex/\` — install once; lifecycle hooks stay silent in uninitialized repos), unless I asked for project-committed team scope:
+   - Run \`codex plugin marketplace add jmclaughlin724/code-map && codex plugin add codemap@code-map\`.
+   - (If the Codex plugin CLI is unavailable, register standalone MCP via \`codex mcp add codemap -- codemap mcp\`. For project-committed team config, declare \`[mcp_servers.codemap]\` in \`.codex/config.toml\` and \`codemap hook --agent codex\` entries in \`.codex/hooks.json\`.)
+
+${STEP_3_VERIFY}`,
+  },
+  {
+    id: "antigravity",
+    name: "Google Antigravity",
+    shortName: "Antigravity",
+    badge: "agy plugin + hooks",
+    icon: `${base}/agents/antigravity.svg`,
+    file: "setup-codemap-antigravity.prompt.txt",
+    prompt: `Install and configure \`codemap\` (https://github.com/jmclaughlin724/code-map) in Google Antigravity for this repository:
+
+${STEP_1_CLI}
+
+2. Install the \`codemap\` Antigravity plugin into your **user-level** profile (\`~/.gemini/config/plugins/\` — install once; hooks stay silent in uninitialized repos):
+   - Clone \`https://github.com/jmclaughlin724/code-map.git\` to \`~/.local/share/code-map\` (or \`git -C ~/.local/share/code-map pull --ff-only\` if already present), then run \`agy plugin install ~/.local/share/code-map\`.
+   - (If \`agy\` CLI is not on PATH, register \`"codemap": { "command": "codemap", "args": ["mcp"] }\` under \`"mcpServers"\` in \`~/.gemini/config/mcp_config.json\`. Pass this workspace's path in the \`repo\` argument when calling \`codemap\` MCP tools.)
+
+${STEP_3_VERIFY}`,
+  },
+  {
+    id: "hermes",
+    name: "Nous Hermes Agent",
+    shortName: "Hermes Agent",
+    badge: "Agent Plugins v1",
+    icon: `${base}/agents/hermes.svg`,
+    file: "setup-codemap-hermes.prompt.txt",
+    prompt: `Install and configure \`codemap\` (https://github.com/jmclaughlin724/code-map) in Nous Hermes Agent for this repository:
+
+${STEP_1_CLI}
+
+2. Install and enable the portable Agent Plugins v1 \`codemap\` package at the **user level** (\`~/.hermes/\` — install once; hooks stay silent in uninitialized repos):
+   - Run \`hermes plugins install jmclaughlin724/code-map && hermes plugins enable codemap\`.
+   - (Optionally wire \`pre_llm_call\` -> \`codemap hook --agent hermes session-start\` and \`post_tool_call\` (\`write_file|patch\`) -> \`codemap hook --agent hermes post-edit\` in \`~/.hermes/config.yaml\`, then verify with \`hermes hooks doctor\`. Pass this workspace's path in the \`repo\` argument when calling \`codemap\` MCP tools.)
+
+${STEP_3_VERIFY}`,
+  },
+  {
+    id: "mcp",
+    name: "Other MCP Agents",
+    shortName: "Other MCP",
+    badge: "Cursor · Windsurf · Zed",
+    icon: `${base}/agents/mcp.svg`,
+    file: "setup-codemap-mcp.prompt.txt",
+    prompt: `Install and configure \`codemap\` (https://github.com/jmclaughlin724/code-map) via MCP for this repository:
+
+${STEP_1_CLI}
+
+2. Register \`codemap\` as a **user-level** stdio MCP server in your coding agent's MCP configuration (install once; \`codemap\` activates only in initialized repositories), unless I asked for a project-committed MCP config:
+   - Command: \`codemap\`, Args: \`["mcp"]\` (for example \`{ "mcpServers": { "codemap": { "command": "codemap", "args": ["mcp"] } } }\`).
+   - Pass this workspace's root path in the \`repo\` argument when calling \`codemap\` MCP tools (\`repo_map\`, \`file_context\`, \`impact\`, \`symbol_search\`, \`owners\`, \`commands\`, \`diagnostics\`).
+
+${STEP_3_VERIFY}`,
+  },
+];
+
+const initial = AGENTS[0];
 ---
 
 <section
-  class="co-card co-paper not-prose my-6 overflow-hidden p-5 sm:p-6"
-  aria-label="AI agent setup prompt"
+  class="cm-agent-prompt co-card co-paper not-prose my-6 overflow-hidden p-5 sm:p-6"
+  aria-label="AI agent setup prompts"
   data-cm-prompt-root
-  data-cm-prompt-text={PROMPT_TEXT}
+  data-cm-uid={uid}
 >
+  <script type="application/json" data-cm-prompt-json set:html={JSON.stringify(AGENTS)} />
+
   <div class="flex flex-wrap items-start justify-between gap-4">
     <div class="min-w-0 flex-1">
       <p class="co-label m-0 flex items-center gap-2">
         <span class="co-dot-brand" aria-hidden="true"></span>
-        <span>AI Agent Setup Prompt</span>
+        <span>AI Agent Setup Prompts</span>
       </p>
       <p class="m-0 mt-2 font-display text-[19px] leading-snug font-[600] tracking-[-0.02em] text-foreground">
-        Paste into your AI agent to install &amp; configure codemap
+        Copy the setup prompt for your coding agent
       </p>
-      <p class="co-body m-0 mt-1.5 max-w-[60ch] text-[14px]">
-        Give this prompt to Claude Code, OpenAI Codex, Google Antigravity, Nous Hermes Agent, or any MCP-capable coding agent to install the binary, enable the integration, and index your repository automatically.
+      <p class="co-body m-0 mt-1.5 max-w-[62ch] text-[14px]">
+        Select your coding agent below to copy a tailored prompt that installs the codemap binary, enables its user-level integration, and initializes your repository.
       </p>
     </div>
 
@@ -48,12 +143,22 @@ const PROMPT_TEXT = `Install and configure \`codemap\` (https://github.com/jmcla
       type="button"
       data-cm-prompt-copy
       class="co-btn co-btn-ink shrink-0"
-      aria-label="Copy AI agent setup prompt"
+      aria-label={`Copy ${initial.shortName} setup prompt`}
     >
+      <img
+        src={initial.icon}
+        alt=""
+        aria-hidden="true"
+        width="16"
+        height="16"
+        data-no-zoom
+        data-cm-prompt-active-icon
+        class="pointer-events-none size-4 shrink-0 select-none"
+      />
       <svg
         viewBox="0 0 24 24"
-        width="15"
-        height="15"
+        width="14"
+        height="14"
         fill="none"
         stroke="currentColor"
         stroke-width="2"
@@ -67,8 +172,8 @@ const PROMPT_TEXT = `Install and configure \`codemap\` (https://github.com/jmcla
       </svg>
       <svg
         viewBox="0 0 24 24"
-        width="15"
-        height="15"
+        width="14"
+        height="14"
         fill="none"
         stroke="currentColor"
         stroke-width="2.2"
@@ -80,8 +185,45 @@ const PROMPT_TEXT = `Install and configure \`codemap\` (https://github.com/jmcla
       >
         <path d="M20 6 9 17l-5-5"></path>
       </svg>
-      <span data-cm-prompt-label>Copy prompt</span>
+      <span data-cm-prompt-label>Copy {initial.shortName} prompt</span>
     </button>
+  </div>
+
+  <div
+    role="tablist"
+    aria-label="Choose coding agent"
+    class="mt-4 flex flex-wrap gap-2"
+  >
+    {AGENTS.map((agent, idx) => (
+      <button
+        type="button"
+        role="tab"
+        id={`${uid}-tab-${agent.id}`}
+        aria-selected={idx === 0 ? "true" : "false"}
+        aria-controls={`${uid}-panel`}
+        tabindex={idx === 0 ? 0 : -1}
+        data-cm-agent-tab={agent.id}
+        class="cm-agent-tab flex min-w-0 flex-[1_1_195px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left transition-all"
+      >
+        <img
+          src={agent.icon}
+          alt=""
+          aria-hidden="true"
+          width="20"
+          height="20"
+          data-no-zoom
+          class="pointer-events-none size-5 shrink-0 select-none"
+        />
+        <span class="min-w-0 flex-1">
+          <span class="block truncate font-display text-[13px] leading-tight font-[600] text-foreground">
+            {agent.name}
+          </span>
+          <span class="co-mono mt-0.5 block truncate text-[10.5px] leading-tight text-muted-foreground">
+            {agent.badge}
+          </span>
+        </span>
+      </button>
+    ))}
   </div>
 
   <details open={!compact} class="group/ap mt-4">
@@ -100,23 +242,73 @@ const PROMPT_TEXT = `Install and configure \`codemap\` (https://github.com/jmcla
       >
         <path d="m9 18 6-6-6-6"></path>
       </svg>
-      <span>View prompt text</span>
+      <span data-cm-prompt-summary-label>View {initial.shortName} prompt text</span>
     </summary>
 
-    <div class="mt-3 overflow-hidden rounded-[12px] border border-terminal-line bg-terminal text-terminal-foreground shadow-[0_18px_40px_-28px_rgb(0_0_0/0.55)]">
-      <div class="flex items-center justify-between gap-3 border-b border-terminal-line px-4 py-2">
-        <span class="co-mono text-[11.5px] text-terminal-muted">setup-codemap.prompt.txt</span>
-        <span class="co-mono text-[11px] text-terminal-muted">3 steps · works with or without Rust</span>
+    <div
+      id={`${uid}-panel`}
+      role="tabpanel"
+      aria-labelledby={`${uid}-tab-${initial.id}`}
+      data-cm-prompt-panel
+      class="mt-3 overflow-hidden rounded-[12px] border border-terminal-line bg-terminal text-terminal-foreground shadow-[0_18px_40px_-28px_rgb(0_0_0/0.55)]"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-terminal-line px-4 py-2">
+        <span class="co-mono inline-flex min-w-0 items-center gap-2 text-[11.5px] text-terminal-foreground">
+          <img
+            src={initial.icon}
+            alt=""
+            aria-hidden="true"
+            width="14"
+            height="14"
+            data-no-zoom
+            data-cm-prompt-term-icon
+            class="pointer-events-none size-3.5 shrink-0 select-none"
+          />
+          <span class="truncate" data-cm-prompt-file>{initial.file}</span>
+        </span>
+        <div class="flex items-center gap-3">
+          <span class="co-mono hidden text-[11px] text-terminal-muted sm:inline">
+            3 steps · user-level default
+          </span>
+          <button
+            type="button"
+            data-cm-prompt-term-copy
+            class="co-mono inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] border border-terminal-line bg-white/[0.04] px-2.5 py-1 text-[11.5px] text-terminal-foreground transition-colors hover:bg-white/[0.1]"
+            aria-label={`Copy ${initial.shortName} setup prompt`}
+          >
+            <span data-cm-prompt-term-copy-label>Copy</span>
+          </button>
+        </div>
       </div>
       <div
-        class="co-mono max-h-[260px] overflow-auto px-4 py-3.5 text-[12.5px] leading-[1.68] whitespace-pre-wrap text-terminal-foreground"
+        data-cm-prompt-body
+        class="co-mono max-h-[280px] overflow-auto px-4 py-3.5 text-[12.5px] leading-[1.68] whitespace-pre-wrap text-terminal-foreground"
         tabindex="0"
         role="region"
         aria-label="Copyable AI agent setup prompt text"
-      >{PROMPT_TEXT}</div>
+      >{initial.prompt}</div>
     </div>
   </details>
 </section>
+
+<style is:global>
+  .cm-agent-prompt .cm-agent-tab[aria-selected="false"] {
+    background: rgb(from var(--co-ink) r g b / 0.035);
+    box-shadow: inset 0 0 0 1px var(--border);
+  }
+  .cm-agent-prompt .cm-agent-tab[aria-selected="false"]:hover {
+    background: rgb(from var(--co-ink) r g b / 0.065);
+    box-shadow: inset 0 0 0 1px rgb(from var(--co-ink) r g b / 0.22);
+  }
+  .cm-agent-prompt .cm-agent-tab[aria-selected="true"] {
+    background: var(--popover);
+    box-shadow: inset 0 0 0 1.5px var(--brand), 0 8px 20px -14px rgb(from var(--co-shadow) r g b / 0.45);
+  }
+  .cm-agent-prompt .cm-agent-tab:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+</style>
 
 <script is:inline>
 (() => {
@@ -125,29 +317,104 @@ const PROMPT_TEXT = `Install and configure \`codemap\` (https://github.com/jmcla
       if (root.dataset.cmPromptReady === "1") return;
       root.dataset.cmPromptReady = "1";
 
-      const btn = root.querySelector("[data-cm-prompt-copy]");
-      const label = root.querySelector("[data-cm-prompt-label]");
+      const dataEl = root.querySelector("[data-cm-prompt-json]");
+      if (!dataEl) return;
+
+      let agents = [];
+      try {
+        agents = JSON.parse(dataEl.textContent || "[]");
+      } catch {
+        return;
+      }
+      if (!agents.length) return;
+
+      const uid = root.getAttribute("data-cm-uid") || "";
+      const tabs = Array.from(root.querySelectorAll("[data-cm-agent-tab]"));
+      const copyBtn = root.querySelector("[data-cm-prompt-copy]");
+      const copyLabel = root.querySelector("[data-cm-prompt-label]");
       const copyIcon = root.querySelector("[data-cm-prompt-icon-copy]");
       const checkIcon = root.querySelector("[data-cm-prompt-icon-check]");
-      const text = root.getAttribute("data-cm-prompt-text") || "";
-      let timer = 0;
+      const activeIcon = root.querySelector("[data-cm-prompt-active-icon]");
+      const summaryLabel = root.querySelector("[data-cm-prompt-summary-label]");
+      const panel = root.querySelector("[data-cm-prompt-panel]");
+      const termIcon = root.querySelector("[data-cm-prompt-term-icon]");
+      const termFile = root.querySelector("[data-cm-prompt-file]");
+      const termCopyBtn = root.querySelector("[data-cm-prompt-term-copy]");
+      const termCopyLabel = root.querySelector("[data-cm-prompt-term-copy-label]");
+      const bodyEl = root.querySelector("[data-cm-prompt-body]");
 
-      btn?.addEventListener("click", async () => {
+      let activeAgent = agents[0];
+      let copyTimer = 0;
+
+      function resetCopyState() {
+        window.clearTimeout(copyTimer);
+        if (copyLabel) copyLabel.textContent = `Copy ${activeAgent.shortName} prompt`;
+        if (copyBtn) copyBtn.setAttribute("aria-label", `Copy ${activeAgent.shortName} setup prompt`);
+        copyIcon?.classList.remove("hidden");
+        checkIcon?.classList.add("hidden");
+        if (termCopyLabel) termCopyLabel.textContent = "Copy";
+        if (termCopyBtn) termCopyBtn.setAttribute("aria-label", `Copy ${activeAgent.shortName} setup prompt`);
+      }
+
+      function selectAgent(agentId, focusTab) {
+        const next = agents.find((a) => a.id === agentId);
+        if (!next) return;
+        activeAgent = next;
+
+        tabs.forEach((tab) => {
+          const isSelected = tab.getAttribute("data-cm-agent-tab") === next.id;
+          tab.setAttribute("aria-selected", isSelected ? "true" : "false");
+          tab.setAttribute("tabindex", isSelected ? "0" : "-1");
+          if (isSelected && focusTab) tab.focus();
+        });
+
+        if (activeIcon) activeIcon.setAttribute("src", next.icon);
+        if (termIcon) termIcon.setAttribute("src", next.icon);
+        if (termFile) termFile.textContent = next.file;
+        if (summaryLabel) summaryLabel.textContent = `View ${next.shortName} prompt text`;
+        if (panel && uid) panel.setAttribute("aria-labelledby", `${uid}-tab-${next.id}`);
+        if (bodyEl) bodyEl.textContent = next.prompt;
+
+        resetCopyState();
+      }
+
+      async function handleCopy() {
         try {
-          await navigator.clipboard.writeText(text);
+          await navigator.clipboard.writeText(activeAgent.prompt);
         } catch {
           return;
         }
-        if (label) label.textContent = "Copied prompt";
+        if (copyLabel) copyLabel.textContent = `Copied ${activeAgent.shortName} prompt`;
         copyIcon?.classList.add("hidden");
         checkIcon?.classList.remove("hidden");
-        window.clearTimeout(timer);
-        timer = window.setTimeout(() => {
-          if (label) label.textContent = "Copy prompt";
-          copyIcon?.classList.remove("hidden");
-          checkIcon?.classList.add("hidden");
-        }, 1800);
+        if (termCopyLabel) termCopyLabel.textContent = "Copied";
+
+        window.clearTimeout(copyTimer);
+        copyTimer = window.setTimeout(resetCopyState, 1800);
+      }
+
+      tabs.forEach((tab, idx) => {
+        tab.addEventListener("click", () => {
+          const id = tab.getAttribute("data-cm-agent-tab");
+          if (id) selectAgent(id, false);
+        });
+
+        tab.addEventListener("keydown", (e) => {
+          let nextIdx = -1;
+          if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+          else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+          else if (e.key === "Home") nextIdx = 0;
+          else if (e.key === "End") nextIdx = tabs.length - 1;
+          if (nextIdx >= 0) {
+            e.preventDefault();
+            const id = tabs[nextIdx].getAttribute("data-cm-agent-tab");
+            if (id) selectAgent(id, true);
+          }
+        });
       });
+
+      copyBtn?.addEventListener("click", handleCopy);
+      termCopyBtn?.addEventListener("click", handleCopy);
     });
   }
 
