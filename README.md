@@ -67,14 +67,6 @@ Instead of guessing from synthetic prompts, we benchmarked how a default agent s
   <img alt="Criterion microbenchmark latencies for codemap on facebook/react" src="docs/images/chart-latencies.svg" width="1040" />
 </picture>
 
-| Engineering Task | Default Agent (`Glob` / `Grep` / `Read`) | With `codemap` | Accuracy Gain | Context & Turn Gain |
-| --- | --- | --- | --- | --- |
-| **1. Find everything affected by editing `Pipeline.ts`** *(117 true dependents)* | `Grep "Pipeline"` returns 39–40 files (**32 false alarms**, **110 missed**) → **17.9% precision · 6.0% recall · 9.0% F1** | `codemap impact` / `PreToolUse` hook follows real AST imports → **117 / 117 found · 0 false alarms** (**100% F1**) | **+91.0 pts F1** | **89× smaller** via hook (`915 B` vs `81.6 KB` direct callers; `0` extra turns) |
-| **2. Find which tests cover `Pipeline.ts`** *(7 true suites)* | `Glob "*pipeline*test*"` finds **0 / 7** (`0%`). `Grep "Pipeline"` in tests finds **3 / 7** (`42.9%` recall, 1 false positive) | Surfaces all **7 / 7** covering suites including multi-hop tests (**100% precision · 100% recall**) | **+57.1 pts recall** (vs Grep) | Automatic before first edit (**0 manual searches**) |
-| **3. Orient in an unfamiliar package** *(`babel-plugin-react-compiler/src`, 131 files / 1.68 MB)* | Heuristic `Glob` (`*index*`, `*Entrypoint*`) hits only **2 / 10** core hubs (**20% recall · 14.8% F1**) | `codemap map --focus` ranks all **10 / 10** real hubs with compact outlines (**100% recall**) | **+80.0 pts recall** | **38× smaller** than package (`44.3 KB` vs `1.68 MB`; `3.9×` smaller than raw top 10) |
-| **4. Find where a symbol is defined** *(`Environment` / `lower` in React)* | `Grep` dumps **1,071–1,627 noisy lines** (`140–232 KB`) across 262–301 files (**3.5–4.1% definition precision**) | `codemap symbols` returns **38 / 67 exact declarations** (`11.1–23.0 KB`, **100% precision**) | **+96 pts precision** | **10.1×–12.7× smaller** in **1.1–3.9 ms** |
-| **5. Catch hidden non-code co-changes** *(6 `.ts` ↔ `.sql` pairs across 60 commits)* | `Grep` across `.ts` finds **0 / 6** coupled `.sql` migrations (**0% recall**) | `codemap owners` / `file_context` surfaces **6 / 6** pairs (**100% F1**) in **0.6 ms** | **+100 pts F1** | Instant via `gix` history (even across `git mv` renames) |
-
 ### Interactive drill-downs
 
 <details>
@@ -105,7 +97,7 @@ Instead of guessing from synthetic prompts, we benchmarked how a default agent s
 <summary><strong>4. Reproduce every benchmark number on your own machine</strong></summary>
 
 ```bash
-# Head-to-head accuracy, precision/recall/F1, and payload comparison (auto-fetches pinned React commit)
+# Head-to-head accuracy and payload comparison (auto-fetches pinned React commit)
 cargo run --release --example agent_vs_codemap
 
 # Full Criterion microbenchmark suite (cold sync, resync, PageRank, CODEOWNERS, hooks, history)

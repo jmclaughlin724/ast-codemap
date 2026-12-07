@@ -171,7 +171,7 @@
         <text x="496" y="101" text-anchor="middle" class="gl">{"{ CalcBtn }"}</text>
         <rect x="560" y="84" width="324" height="54" rx="10" class="vp-gnode" id="cm-vp-n-disjoint" />
         <text x="578" y="108" class="gt">calc_view.ts</text>
-        <text x="868" y="114" text-anchor="end" class="gbadge" id="cm-vp-b-disjoint">PRUNED · 0 FP</text>
+        <text x="868" y="114" text-anchor="end" class="gbadge" id="cm-vp-b-disjoint">PRUNED · 0 NOISE</text>
         <text x="578" y="126" class="gs">Imports disjoint symbol CalcBtn</text>
 
         <!-- Type-only import -->
@@ -291,7 +291,7 @@
       $("cm-vp-n-disjoint").setAttribute("class", "vp-gnode " + (naive ? "is-fp" : "is-pruned"));
       $("cm-vp-e-disjoint").setAttribute("class", "vp-gedge " + (naive ? "is-fp" : "is-pruned"));
       $("cm-vp-b-disjoint").setAttribute("class", "gbadge " + (naive ? "is-fp" : ""));
-      $("cm-vp-b-disjoint").textContent = naive ? "FALSE ALARM" : "PRUNED · 0 FP";
+      $("cm-vp-b-disjoint").textContent = naive ? "FALSE ALARM" : "PRUNED · 0 NOISE";
 
       $("cm-vp-n-type").setAttribute("class", "vp-gnode " + (naive ? "is-fp" : "is-pruned"));
       $("cm-vp-e-type").setAttribute("class", "vp-gedge " + (naive ? "is-fp" : "is-pruned"));

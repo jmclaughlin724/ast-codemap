@@ -104,13 +104,13 @@ const integrationsHref = `${base}/integrations`;
   <dl class="co-hairgrid m-0 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" aria-label="Measured codemap metrics">
     <div class="flex flex-col justify-between gap-2 p-5">
       <dt class="co-label flex items-center justify-between">
-        <span>Blast Radius &amp; Tests</span>
-        <span class="text-brand-ink">+91.0 pts</span>
+        <span>Blast Radius</span>
+        <span class="text-brand-ink">vs 7 / 117 Grep</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        100.0% F1
+        117 / 117
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">117 / 117 callers &amp; 7 / 7 test suites</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Every dependent &amp; 7 / 7 test suites found (0 false alarms)</p>
     </div>
 
     <div class="flex flex-col justify-between gap-2 p-5">
@@ -175,7 +175,7 @@ const integrationsHref = `${base}/integrations`;
         <svg viewBox="0 0 760 228" class="block h-auto w-full min-w-[580px]" role="img" aria-label="Agent turn trace comparing Glob/Grep detours against codemap direct graph query">
           <!-- Top lane: Without codemap -->
           <text x="12" y="20" class="cm-svg-mono" fill="var(--dim)">WITHOUT CODEMAP · GLOB / GREP / READ</text>
-          <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def">8–15 TURNS · 81.6 KB · 9.0% F1</text>
+          <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def">8–15 TURNS · 81.6 KB · 7 / 117 FOUND</text>
 
           <path d="M148 64 H206" fill="none" stroke="var(--foreground)" stroke-opacity="0.28" stroke-width="1.4" stroke-dasharray="4 4" />
           <path d="M356 54 H390 V46 H420" fill="none" stroke="var(--warning)" stroke-width="1.5" stroke-dasharray="4 4" />
@@ -205,7 +205,7 @@ const integrationsHref = `${base}/integrations`;
 
           <!-- Bottom lane: With codemap -->
           <text x="12" y="136" class="cm-svg-mono" fill="var(--brand-ink)">WITH CODEMAP · AST + SQLITE GRAPH</text>
-          <text x="748" y="136" text-anchor="end" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-t-cm">1 HOOK · 915 B · 100.0% F1</text>
+          <text x="748" y="136" text-anchor="end" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-t-cm">1 HOOK · 915 B · 117 / 117 FOUND</text>
 
           <path d="M148 182 H206" fill="none" stroke="var(--foreground)" stroke-opacity="0.4" stroke-width="1.6" />
           <path d="M356 182 H414" fill="none" stroke="var(--brand)" stroke-width="1.8" />
@@ -241,7 +241,7 @@ const integrationsHref = `${base}/integrations`;
 
       <div>
         <p class="m-0 font-display text-[44px] leading-none font-[560] tracking-[-0.045em] text-panel-foreground" id="cm-vo-stage-big">
-          100.0% F1
+          117 / 117
         </p>
         <p class="m-0 mt-2 text-[14px] leading-relaxed text-panel-foreground/75" id="cm-vo-stage-cm-note">
           PreToolUse injects all 117 callers, 7/7 covering test suites, CODEOWNERS, and .sql co-changes in 915 bytes.
@@ -251,13 +251,13 @@ const integrationsHref = `${base}/integrations`;
       <div class="space-y-2 border-t border-white/15 pt-4">
         <div class="flex items-center justify-between text-[12px]">
           <span class="co-mono text-panel-foreground/60">Default Glob/Grep</span>
-          <span class="co-mono text-warning" id="cm-vo-stage-def-val">9.0% F1</span>
+          <span class="co-mono text-warning" id="cm-vo-stage-def-val">7 / 117 (6%)</span>
         </div>
         <div class="h-1.5 overflow-hidden rounded-full bg-white/12">
-          <div id="cm-vo-stage-def-bar" class="h-full bg-warning transition-[width] duration-500" style="width:9%"></div>
+          <div id="cm-vo-stage-def-bar" class="h-full bg-warning transition-[width] duration-500" style="width:6%"></div>
         </div>
         <p class="m-0 text-[12px] leading-snug text-panel-foreground/60" id="cm-vo-stage-def-note">
-          32 false positives and 110 missed indirect callers behind index.ts.
+          32 false alarms and 110 missed indirect callers behind index.ts.
         </p>
       </div>
     </div>
@@ -440,7 +440,7 @@ const integrationsHref = `${base}/integrations`;
           { t: "ok", s: "117 / 117 transitive dependents found (0 false positives)" },
           { t: "ok", s: "7 / 7 covering test suites (incl. 4 indirect via index.ts)" },
           { t: "brand", s: "PreToolUse payload: 915 B (89x smaller than 81.6 KB Grep)" },
-          { t: "done", s: "100.0% F1 vs 9.0% Grep · 4.1 ms · exit 0" },
+          { t: "done", s: "All 117 callers & 7 test suites vs 7/117 Grep · 4.1 ms" },
         ],
       },
       {
@@ -464,7 +464,7 @@ const integrationsHref = `${base}/integrations`;
           { t: "ok", s: "1. HIR/HIR.ts · 2. CompilerError.ts · 3. Utils/Result.ts" },
           { t: "ok", s: "4. HIR/Environment.ts · 5. HIR/Types.ts (10/10 hubs)" },
           { t: "brand", s: "44.3 KB public outlines vs 1.68 MB raw source (38x smaller)" },
-          { t: "done", s: "100% hub recall vs 20% Glob heuristic · exit 0" },
+          { t: "done", s: "10 / 10 core hubs vs 2 / 10 Glob heuristic · exit 0" },
         ],
       },
       {
@@ -475,8 +475,8 @@ const integrationsHref = `${base}/integrations`;
           { t: "muted", s: "# gix chronological commit walk · rename tracking active" },
           { t: "ok", s: "6 / 6 coupled .ts <-> .sql migration pairs detected" },
           { t: "ok", s: "Renames tracked across git mv (history preserved)" },
-          { t: "brand", s: "Text Grep finds 0 / 6 non-code co-changes (0.0% recall)" },
-          { t: "done", s: "100.0% F1 in 0.6 ms from SQLite · exit 0" },
+          { t: "brand", s: "Text Grep finds 0 / 6 non-code co-changes" },
+          { t: "done", s: "6 / 6 pairs surfaced in 0.6 ms from SQLite · exit 0" },
         ],
       },
     ];
@@ -517,22 +517,22 @@ const integrationsHref = `${base}/integrations`;
     const STAGES = [
       {
         id: "orient", label: "01 Session", kicker: "01 · SESSIONSTART", lat: "175.6 ms",
-        tDef: "BLIND GLOB · 1.68 MB · 14.8% F1", tCm: "SESSION HOOK · 44.3 KB · 100% HUBS",
+        tDef: "BLIND GLOB · 1.68 MB · 2 / 10 HUBS", tCm: "SESSION HOOK · 44.3 KB · 10 / 10 HUBS",
         defN2: "17 filename guesses", defFp: "15 non-hub files", defFn: "8/10 hubs missed",
         defOut: "Wrong entrypoints", defSub: "2/10 hubs hit",
         cmOut: "Ranked Outlines", cmSub: "44.3 KB · 7.6 ms",
-        big: "100% Hubs", cmNote: "Weighted PageRank surfaces all 10/10 true architectural hubs in compact outlines (38x smaller than raw package).",
-        defVal: "14.8% F1", defPct: 15, defNote: "Heuristic Glob (*index*, *Entrypoint*) misses HIR.ts, CompilerError.ts, and Environment.ts.",
+        big: "10 / 10 Hubs", cmNote: "Weighted PageRank surfaces all 10/10 true architectural hubs in compact outlines (38x smaller than raw package).",
+        defVal: "2 / 10 (20%)", defPct: 20, defNote: "Heuristic Glob (*index*, *Entrypoint*) misses HIR.ts, CompilerError.ts, and Environment.ts.",
         hot: "cm-vo-n-db",
       },
       {
         id: "pre", label: "02 Pre-Edit", kicker: "02 · PRETOOLUSE", lat: "4.1 ms",
-        tDef: "8–15 TURNS · 81.6 KB · 9.0% F1", tCm: "1 HOOK · 915 B · 100.0% F1",
+        tDef: "8–15 TURNS · 81.6 KB · 7 / 117 FOUND", tCm: "1 HOOK · 915 B · 117 / 117 FOUND",
         defN2: "40 text matches", defFp: "32 false alarms", defFn: "110 missed callers",
         defOut: "Partial view", defSub: "4/7 tests missed",
         cmOut: "Pre-Edit Note", cmSub: "915 B · 4.1 ms",
-        big: "100.0% F1", cmNote: "PreToolUse injects all 117 callers, 7/7 covering test suites, CODEOWNERS, and .sql co-changes in 915 bytes.",
-        defVal: "9.0% F1", defPct: 9, defNote: "Grep returns 32 false positives while missing 110 indirect callers behind index.ts.",
+        big: "117 / 117", cmNote: "PreToolUse injects all 117 callers, 7/7 covering test suites, CODEOWNERS, and .sql co-changes in 915 bytes.",
+        defVal: "7 / 117 (6%)", defPct: 6, defNote: "Grep returns 32 false alarms while missing 110 indirect callers behind index.ts.",
         hot: "cm-vo-n-out",
       },
       {

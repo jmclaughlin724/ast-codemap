@@ -1,6 +1,6 @@
 ---
 title: Benchmarks and performance results
-description: Measured accuracy (Precision, Recall, F1), context savings, and latencies comparing default AI agent search vs. codemap on facebook/react.
+description: Measured accuracy, context payload savings, SQLite footprint, and query latencies comparing default AI agent search vs. codemap on facebook/react.
 mode: wide
 sidebar:
   label: Benchmarks
@@ -11,113 +11,20 @@ related:
   - /usage-guide
 ---
 
-Every accuracy, token-efficiency, index-size, and latency metric on this page is measured directly from codemap {{version}} using reproducible benchmarks in this repository (`examples/agent_vs_codemap.rs` and `benches/codemap.rs`) — never estimated.
-
-<BenchmarkDeck />
-
-<RunlitFigure
-  name="agent-vs-codemap-race"
-  alt="Default AI Agent Search vs. codemap on facebook/react"
-  caption="How a default AI agent's Glob/Grep/Read loop compares against codemap when researching a real change in facebook/react (4,584 source files)."
-/>
+Every accuracy, payload, index-size, and latency figure on this page is measured directly from codemap {{version}} using reproducible benchmarks in this repository (`examples/agent_vs_codemap.rs` and `benches/codemap.rs`) — never estimated.
 
 ## Default AI Agent Search vs. `codemap`
 
-By default, AI coding agents research repositories using `Glob`, `Grep`, and full-file `Read` calls. Those tools match **text patterns**, not **resolved code structure or commit history** — causing agents to read tens of thousands of noisy bytes while missing indirect callers, covering tests, core architectural hubs, and non-code co-changes.
+By default, AI coding agents research repositories with `Glob`, `Grep`, and full-file `Read` calls that match text patterns rather than resolved imports or git history. `examples/agent_vs_codemap.rs` runs five real engineering tasks head-to-head on **`facebook/react`** (4,584 source files, pinned at `edae846a9a`) and a 60-commit coupling fixture, alongside Criterion 0.8.2 engine microbenchmarks (`benches/codemap.rs`):
 
-To measure both **finding accuracy (Precision, Recall, F1)** and **context footprint** objectively, `examples/agent_vs_codemap.rs` evaluates five real engineering research tasks against **`facebook/react`** (4,584 source files, pinned at `edae846a9a`) and a 60-commit coupling fixture:
+<BenchmarkDeck />
 
-<RunlitFigure
-  name="chart-accuracy"
-  alt="Finding accuracy chart comparing default agent Glob/Grep search vs. codemap"
-  caption="Finding accuracy (F1 / Precision %) across five engineering tasks on facebook/react and a 60-commit coupling fixture."
-/>
-
-<RunlitFigure
-  name="chart-context-reduction"
-  alt="Context payload reduction chart comparing default agent search bytes vs. codemap"
-  caption="Context payload reduction (bytes sent to the agent) comparing default Glob/Grep reads against codemap."
-/>
-
-<RunlitFigure
-  name="chart-latencies"
-  alt="Criterion microbenchmark latencies for codemap on facebook/react"
-  caption="Criterion microbenchmark latencies for codemap across 4,584 source files in facebook/react."
-/>
-
-| Research Task | Default Agent (`Glob` / `Grep` / `Read`) | With `codemap` | Accuracy Delta | Context & Speed |
-| --- | --- | --- | --- | --- |
-| **1. Blast radius of `Entrypoint/Pipeline.ts`** *(117 true transitive dependents)* | `Grep "Pipeline"` repo-wide returns 40 files: **7 TP, 32 FP, 110 FN** (**17.9% prec · 6.0% recall · 9.0% F1**). Scoped to `compiler/`: 39 files (**18.4% prec · 6.0% recall · 9.0% F1**). | `codemap impact` resolves real AST edges: **117 / 117 TP, 0 FP** (**100% prec · 100% recall · 100% F1**) | **+91.0 pts F1** | **89× smaller** via `PreToolUse` hook (`915 B` vs `81.6 KB` direct callers / `1.69 MB` cone); **49.8 ms** in-process |
-| **2. Covering tests for `Entrypoint/Pipeline.ts`** *(7 true test suites)* | `Glob "*pipeline*test*"` hits 2 error fixtures: **0 / 7** (**0.0% F1**). `Grep "Pipeline"` in compiler tests hits 4 files: **3 / 7 TP, 1 FP** (**75.0% prec · 42.9% recall · 54.5% F1**). | `codemap impact` / `PreToolUse` hook surfaces all **7 / 7** covering suites (**100% F1**) | **+57.1 pts recall** (vs Grep) / **+100 pts** (vs Glob) | Delivered automatically before the first edit (**0 manual searches**) |
-| **3. Core architectural hubs in `babel-plugin-react-compiler/src`** *(131 non-test source files = 1.68 MB)* | Heuristic `Glob` (`*index*`, `*Entrypoint*`) returns 17 files: hits only **2 / 10** true PageRank hubs (**11.8% prec · 20.0% recall · 14.8% F1**). | `codemap map --focus` ranks **10 / 10** true hubs (**100% recall**) with compact outlines | **+80.0 pts recall** | **38.0× smaller** than package (`44.3 KB` outlines vs `1.68 MB`; **3.9× smaller** than raw top-10 files) in **49.0 ms** |
-| **4. Symbol definitions (`Environment` / `lower` in React)** | `Grep "Environment"`: **1,071 lines** (`140.4 KB`, **3.5% def precision**). `Grep "lower"`: **1,627 lines** (`231.6 KB`, **4.1% def precision**). | `codemap symbols`: **38** exact defs (`11.1 KB`) / **67** exact defs (`23.0 KB`), **100% declaration precision** | **+96 pts precision** | **12.7×** / **10.1× smaller** in **3.9 ms** / **1.1 ms** |
-| **5. Hidden non-code co-changes** *(6 `.ts` ↔ `.sql` pairs across 60 commits)* | `Grep` across `.ts` source files finds **0 / 6** coupled `.sql` files (**0.0% recall**). | `codemap owners` / `file_context` surfaces **6 / 6** coupled pairs (**100% prec · 100% recall · 100% F1**) | **+100 pts F1** | **0.6 ms** via `gix` commit history (survives `git mv` renames) |
-
-### Why default text search fails on these tasks
+### Why default text search misses these files
 
 1. **Indirect multi-hop dependents & covering tests**: In React Compiler, 4 of the 7 test suites covering `Pipeline.ts` (`CodegenReactiveFunction-test.ts`, `DisjointSet-test.ts`, `Logger-test.ts`, `parseConfigPragma-test.ts`) reach `Pipeline.ts` through `Entrypoint/index.ts` or shared test harnesses without ever containing the text `"Pipeline"`.
-2. **Barrel files & type-only imports**: `facebook/react` contains **1,321 `import type` statements**. Text search cannot distinguish runtime imports from compile-time type edges or prune unrelated consumers behind pure re-export `index.ts` barrels.
-3. **Architecture hubs aren't always named `index.ts`**: In `babel-plugin-react-compiler/src`, the highest-authority modules are `HIR/HIR.ts`, `CompilerError.ts`, `Utils/Result.ts`, `HIR/SourceLocation.ts`, `HIR/Environment.ts`, and `HIR/Types.ts` — none of which match filename heuristics like `*index*` or `*Entrypoint*`.
+2. **Barrel files & type-only imports**: `facebook/react` contains **1,321 `import type` statements**. Text search cannot separate runtime imports from compile-time type edges or prune unrelated consumers behind pure re-export `index.ts` barrels.
+3. **Architecture hubs aren't always named `index.ts`**: In `babel-plugin-react-compiler/src`, the most-imported modules are `HIR/HIR.ts`, `CompilerError.ts`, `Utils/Result.ts`, `HIR/SourceLocation.ts`, `HIR/Environment.ts`, and `HIR/Types.ts` — none of which match filename patterns like `*index*` or `*Entrypoint*`.
 4. **Non-code logical coupling**: SQL migrations, `.proto` schemas, and config files rarely share code identifiers with the application modules that must change alongside them.
-
-### Reproduce every benchmark locally
-
-```bash
-# 1. Head-to-head Default Agent Search vs. codemap accuracy & payload benchmark
-cargo run --release --example agent_vs_codemap
-
-# 2. Criterion microbenchmarks (cold sync, resync, PageRank, CODEOWNERS, hooks, history)
-cargo bench --bench codemap -- --save-baseline before
-```
-
----
-
-## Test environment and methodology
-
-| Parameter | Value |
-| --- | --- |
-| **Hardware** | Apple M4 Max (14 cores), 36 GB RAM, macOS arm64 |
-| **Toolchain & build** | Rust 1.100.1 (MSRV 1.98), `release` profile (`lto = "thin"`, `codegen-units = 1`) |
-| **Benchmark harnesses** | `examples/agent_vs_codemap.rs` + Criterion 0.8.2 (`benches/codemap.rs`) |
-| **Primary corpus** | `facebook/react` at pinned commit `edae846a9a17442c00429f2b15375afbfa0376c9` |
-| **Secondary corpora** | `code-map` itself (Rust + TypeScript) and a 60-commit `history-fixture` |
-
-Both `examples/agent_vs_codemap.rs` and `benches/codemap.rs` automatically fetch `facebook/react` at the pinned commit into `target/bench/react` on first run and generate the 60-commit `history-fixture` in `target/bench/history-fixture`.
-
-## Corpus anatomy and SQLite footprint
-
-Indexing `facebook/react` (a mixed JavaScript, Flow, TypeScript, and Rust monorepo) and `code-map` itself produces the following SQLite v2 indexes (`.codemap/index-v2.sqlite3`):
-
-| Metric | `facebook/react` | `code-map` |
-| --- | --- | --- |
-| **Git-tracked files** | 7,280 | 82 |
-| **Indexed source files** | 4,584 | 24 |
-| **Language breakdown** | 3,909 JS, 553 TS, 122 Rust | 23 Rust, 1 TS |
-| **Parse success rate** | 4,200 / 4,584 (**91.6%**) | 24 / 24 (**100%**) |
-| **Unparsed breakdown** | 323 Flow-only (`flow`), 61 syntax-error test fixtures | 0 |
-| **Extracted symbols** | 18,772 | 550+ |
-| **Resolved internal edges** | 6,238 | 158+ |
-| **SQLite index size on disk** | **11.99 MiB** (2.7 KB / file) | **0.44 MiB** |
-
-:::info[Flow and JSX coverage on React]
-On `facebook/react`, codemap parses **100%** of TypeScript files (553/553), **100%** of Rust files (122/122, including 15 with inline `#[cfg(test)]`), and **90.2%** of JavaScript files (3,525/3,909) thanks to JSX-in-`.js` parsing and TSX fallback for `@flow` files. The remaining 323 Flow-only files are tagged explicitly with `unparsed_reason = "flow"` in `diagnostics`.
-:::
-
-## Criterion microbenchmarks
-
-All nine benchmarks from `benches/codemap.rs` measured on baseline `v0-2-0`:
-
-| Benchmark | Point estimate | Median | 95% confidence interval | What it measures |
-| --- | --- | --- | --- | --- |
-| `index/first_sync` | **868.25 ms** | 778.29 ms | 779.21 – 949.02 ms | Cold full index of 4,584 files from an empty DB (~5,280 files/sec) |
-| `index/resync_unchanged` | **36.36 ms** | 36.29 ms | 35.57 – 37.37 ms | Full work-tree `stat` verification across 4,584 files (~126,000 files/sec) |
-| `graph/load_and_pagerank` | **7.58 ms** | 7.20 ms | 7.37 – 7.91 ms | Loading 4,584 nodes & 6,238 weighted edges + personalized PageRank |
-| `codeowners/parse` | **3.26 ms** | 3.19 ms | 3.19 – 3.33 ms | Compiling 612 `CODEOWNERS` rules into `GlobSet` + regex fallback |
-| `codeowners/owners_of_every_tracked_file` | **3.01 ms** | 2.98 ms | 2.99 – 3.04 ms | Resolving owners for all 7,280 tracked files (~0.41 µs/file) |
-| `hooks/session_start` | **175.61 ms** | 171.98 ms | 173.29 – 178.11 ms | Full `codemap hook session-start` subprocess on `facebook/react` |
-| `hooks/pre_edit_repeat` | **4.08 ms** | 3.98 ms | 3.99 – 4.18 ms | Full `codemap hook pre-edit` subprocess on an already-seen file |
-| `hooks/post_edit_unchanged` | **9.93 ms** | 8.78 ms | 9.40 – 10.54 ms | Full `codemap hook post-edit` subprocess re-checking `Pipeline.ts` |
-| `history/full_60_commits` | **10.03 ms** | 11.25 ms | 8.80 – 11.43 ms | `gix` walk + rename tracking + SQLite coupling write (~6,000 commits/sec) |
 
 ## End-to-end CLI query latencies
 
@@ -154,5 +61,44 @@ Median and p95 wall-clock timings across 10 warm subprocess invocations of `targ
 :::note[MCP server overhead is even lower]
 Inside a running Claude Code, Codex, Antigravity, or Hermes session, `codemap mcp` stays resident over stdio, eliminating subprocess startup and keeping parsers warm in memory. Structural queries run directly in SQLite/RAM right after the ~36 ms `stat` sync on React (~1–2 ms on smaller repos).
 :::
+
+## Corpus anatomy and SQLite footprint
+
+Indexing `facebook/react` (a mixed JavaScript, Flow, TypeScript, and Rust monorepo) and `code-map` itself produces the following SQLite v2 indexes (`.codemap/index-v2.sqlite3`):
+
+| Metric | `facebook/react` | `code-map` |
+| --- | --- | --- |
+| **Git-tracked files** | 7,280 | 82 |
+| **Indexed source files** | 4,584 | 24 |
+| **Language breakdown** | 3,909 JS, 553 TS, 122 Rust | 23 Rust, 1 TS |
+| **Parse success rate** | 4,200 / 4,584 (**91.6%**) | 24 / 24 (**100%**) |
+| **Unparsed breakdown** | 323 Flow-only (`flow`), 61 syntax-error test fixtures | 0 |
+| **Extracted symbols** | 18,772 | 550+ |
+| **Resolved internal edges** | 6,238 | 158+ |
+| **SQLite index size on disk** | **11.99 MiB** (2.7 KB / file) | **0.44 MiB** |
+
+:::info[Flow and JSX coverage on React]
+On `facebook/react`, codemap parses **100%** of TypeScript files (553/553), **100%** of Rust files (122/122, including 15 with inline `#[cfg(test)]`), and **90.2%** of JavaScript files (3,525/3,909) thanks to JSX-in-`.js` parsing and TSX fallback for `@flow` files. The remaining 323 Flow-only files are tagged explicitly with `unparsed_reason = "flow"` in `diagnostics`.
+:::
+
+## Test environment and methodology
+
+| Parameter | Value |
+| --- | --- |
+| **Hardware** | Apple M4 Max (14 cores), 36 GB RAM, macOS arm64 |
+| **Toolchain & build** | Rust 1.100.1 (MSRV 1.98), `release` profile (`lto = "thin"`, `codegen-units = 1`) |
+| **Benchmark harnesses** | `examples/agent_vs_codemap.rs` + Criterion 0.8.2 (`benches/codemap.rs`) |
+| **Primary corpus** | `facebook/react` at pinned commit `edae846a9a17442c00429f2b15375afbfa0376c9` |
+| **Secondary corpora** | `code-map` itself (Rust + TypeScript) and a 60-commit `history-fixture` |
+
+Both `examples/agent_vs_codemap.rs` and `benches/codemap.rs` automatically fetch `facebook/react` at the pinned commit into `target/bench/react` on first run and generate the 60-commit `history-fixture` in `target/bench/history-fixture`:
+
+```bash
+# 1. Head-to-head Default Agent Search vs. codemap accuracy & payload benchmark
+cargo run --release --example agent_vs_codemap
+
+# 2. Criterion microbenchmarks (cold sync, resync, PageRank, CODEOWNERS, hooks, history)
+cargo bench --bench codemap -- --save-baseline before
+```
 
 Ready to enable codemap in your repository? Follow the [Quickstart](/quickstart) or the [Usage guide](/usage-guide).

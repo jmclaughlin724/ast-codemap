@@ -25,7 +25,7 @@
   <!-- Header -->
   <rect x="28" y="26" width="7" height="7" fill="#F26A1B"/>
   <text x="44" y="33" class="lbl" fill="#75746C">BENCHMARK 01 · FACEBOOK/REACT</text>
-  <text x="28" y="58" class="h1" fill="#141414">Finding accuracy (F1 / Precision %)</text>
+  <text x="28" y="58" class="h1" fill="#141414">Finding accuracy across 5 tasks</text>
 
   <!-- Legend -->
   <rect x="694" y="34" width="10" height="10" rx="2" fill="#9A9890"/>
@@ -33,64 +33,64 @@
   <rect x="894" y="34" width="10" height="10" rx="2" fill="#F26A1B"/>
   <text x="912" y="43" class="lbl" fill="#B44708">CODEMAP</text>
 
-  <!-- Chart body: x=240..836 => 596px = 100% -->
+  <!-- Chart body: x=240..780 => 540px = 100% -->
   <rect x="28" y="74" width="984" height="292" rx="14" fill="#FAF9F6" stroke="#DCDAD2"/>
 
   <line x1="240" y1="88" x2="240" y2="336" stroke="#75746C" stroke-width="1.2"/>
-  <line x1="389" y1="88" x2="389" y2="336" stroke="#DCDAD2" stroke-dasharray="3 4"/>
-  <line x1="538" y1="88" x2="538" y2="336" stroke="#DCDAD2" stroke-dasharray="3 4"/>
-  <line x1="687" y1="88" x2="687" y2="336" stroke="#DCDAD2" stroke-dasharray="3 4"/>
-  <line x1="836" y1="88" x2="836" y2="336" stroke="#DCDAD2" stroke-dasharray="3 4"/>
+  <line x1="375" y1="88" x2="375" y2="336" stroke="#DCDAD2" stroke-dasharray="3 4"/>
+  <line x1="510" y1="88" x2="510" y2="336" stroke="#DCDAD2" stroke-dasharray="3 4"/>
+  <line x1="645" y1="88" x2="645" y2="336" stroke="#DCDAD2" stroke-dasharray="3 4"/>
+  <line x1="780" y1="88" x2="780" y2="336" stroke="#DCDAD2" stroke-dasharray="3 4"/>
 
   <!-- Row 1: Blast Radius -->
   <text x="48" y="110" class="t" fill="#141414">1. Blast Radius</text>
-  <text x="48" y="126" class="s" fill="#67665F">117 dependents</text>
-  <rect x="240" y="96" width="54" height="12" rx="4" fill="#9A9890"/>
-  <text x="304" y="106" class="m" fill="#5E5D57">9.0%</text>
-  <rect x="240" y="113" width="596" height="12" rx="4" fill="#F26A1B"/>
-  <text x="848" y="123" class="m" fill="#B44708">100.0%</text>
-  <text x="994" y="123" text-anchor="end" class="s" fill="#67665F">+91.0 pts</text>
+  <text x="48" y="126" class="s" fill="#67665F">Pipeline.ts</text>
+  <rect x="240" y="96" width="32" height="12" rx="4" fill="#9A9890"/>
+  <text x="282" y="106" class="m" fill="#5E5D57">6.0%</text>
+  <rect x="240" y="113" width="540" height="12" rx="4" fill="#F26A1B"/>
+  <text x="792" y="123" class="m" fill="#B44708">100%</text>
+  <text x="994" y="123" text-anchor="end" class="s" fill="#67665F">7/117 vs 117/117</text>
 
   <!-- Row 2: Covering Tests -->
   <text x="48" y="159" class="t" fill="#141414">2. Covering Tests</text>
-  <text x="48" y="175" class="s" fill="#67665F">7 test suites</text>
-  <rect x="240" y="145" width="325" height="12" rx="4" fill="#9A9890"/>
-  <text x="575" y="155" class="m" fill="#5E5D57">54.5%</text>
-  <rect x="240" y="162" width="596" height="12" rx="4" fill="#F26A1B"/>
-  <text x="848" y="172" class="m" fill="#B44708">100.0%</text>
-  <text x="994" y="172" text-anchor="end" class="s" fill="#67665F">+45.5 pts</text>
+  <text x="48" y="175" class="s" fill="#67665F">Pipeline.ts</text>
+  <rect x="240" y="145" width="232" height="12" rx="4" fill="#9A9890"/>
+  <text x="482" y="155" class="m" fill="#5E5D57">42.9%</text>
+  <rect x="240" y="162" width="540" height="12" rx="4" fill="#F26A1B"/>
+  <text x="792" y="172" class="m" fill="#B44708">100%</text>
+  <text x="994" y="172" text-anchor="end" class="s" fill="#67665F">3/7 vs 7/7 suites</text>
 
   <!-- Row 3: Core Hubs -->
   <text x="48" y="208" class="t" fill="#141414">3. Core Hubs</text>
-  <text x="48" y="224" class="s" fill="#67665F">PageRank top 10</text>
-  <rect x="240" y="194" width="88" height="12" rx="4" fill="#9A9890"/>
-  <text x="338" y="204" class="m" fill="#5E5D57">14.8%</text>
-  <rect x="240" y="211" width="596" height="12" rx="4" fill="#F26A1B"/>
-  <text x="848" y="221" class="m" fill="#B44708">100.0%</text>
-  <text x="994" y="221" text-anchor="end" class="s" fill="#67665F">+85.2 pts</text>
+  <text x="48" y="224" class="s" fill="#67665F">compiler/src</text>
+  <rect x="240" y="194" width="108" height="12" rx="4" fill="#9A9890"/>
+  <text x="358" y="204" class="m" fill="#5E5D57">20.0%</text>
+  <rect x="240" y="211" width="540" height="12" rx="4" fill="#F26A1B"/>
+  <text x="792" y="221" class="m" fill="#B44708">100%</text>
+  <text x="994" y="221" text-anchor="end" class="s" fill="#67665F">2/10 vs 10/10 hubs</text>
 
   <!-- Row 4: Symbol Defs -->
   <text x="48" y="257" class="t" fill="#141414">4. Symbol Defs</text>
-  <text x="48" y="273" class="s" fill="#67665F">exact AST decls</text>
-  <rect x="240" y="243" width="21" height="12" rx="4" fill="#9A9890"/>
-  <text x="271" y="253" class="m" fill="#5E5D57">3.5%</text>
-  <rect x="240" y="260" width="596" height="12" rx="4" fill="#F26A1B"/>
-  <text x="848" y="270" class="m" fill="#B44708">100.0%</text>
-  <text x="994" y="270" text-anchor="end" class="s" fill="#67665F">+96.5 pts</text>
+  <text x="48" y="273" class="s" fill="#67665F">Environment</text>
+  <rect x="240" y="243" width="19" height="12" rx="4" fill="#9A9890"/>
+  <text x="269" y="253" class="m" fill="#5E5D57">3.5%</text>
+  <rect x="240" y="260" width="540" height="12" rx="4" fill="#F26A1B"/>
+  <text x="792" y="270" class="m" fill="#B44708">100%</text>
+  <text x="994" y="270" text-anchor="end" class="s" fill="#67665F">38/1,071 vs 38</text>
 
   <!-- Row 5: Git Co-Changes -->
   <text x="48" y="306" class="t" fill="#141414">5. .sql Co-Changes</text>
   <text x="48" y="322" class="s" fill="#67665F">60 commits · gix</text>
   <rect x="240" y="292" width="6" height="12" rx="3" fill="#9A9890"/>
   <text x="256" y="302" class="m" fill="#5E5D57">0.0%</text>
-  <rect x="240" y="309" width="596" height="12" rx="4" fill="#F26A1B"/>
-  <text x="848" y="319" class="m" fill="#B44708">100.0%</text>
-  <text x="994" y="319" text-anchor="end" class="s" fill="#67665F">+100 pts</text>
+  <rect x="240" y="309" width="540" height="12" rx="4" fill="#F26A1B"/>
+  <text x="792" y="319" class="m" fill="#B44708">100%</text>
+  <text x="994" y="319" text-anchor="end" class="s" fill="#67665F">0/6 vs 6/6 pairs</text>
 
   <!-- X-axis ticks -->
   <text x="240" y="354" text-anchor="middle" class="s" fill="#75746C">0%</text>
-  <text x="389" y="354" text-anchor="middle" class="s" fill="#75746C">25%</text>
-  <text x="538" y="354" text-anchor="middle" class="s" fill="#75746C">50%</text>
-  <text x="687" y="354" text-anchor="middle" class="s" fill="#75746C">75%</text>
-  <text x="836" y="354" text-anchor="middle" class="s" fill="#75746C">100%</text>
+  <text x="375" y="354" text-anchor="middle" class="s" fill="#75746C">25%</text>
+  <text x="510" y="354" text-anchor="middle" class="s" fill="#75746C">50%</text>
+  <text x="645" y="354" text-anchor="middle" class="s" fill="#75746C">75%</text>
+  <text x="780" y="354" text-anchor="middle" class="s" fill="#75746C">100%</text>
 </svg>
