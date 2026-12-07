@@ -17,7 +17,7 @@ Get codemap {{version}} running in **Claude Code, OpenAI Codex, Google Antigravi
   items={[
     { label: "Install", value: "cargo install code-map", note: "Or zero-toolchain prebuilt plugin binaries" },
     { label: "Languages", value: "TS · JS · Rust · Py · Go", note: "Built-in AST & resolvers · zero daemons" },
-    { label: "Activation", value: "Opt-in per repo", note: "codemap init or codemap init --local" },
+    { label: "Scope Model", value: "User plugin · Per-repo init", note: "Install once globally; opt in per project" },
   ]}
 />
 
@@ -35,6 +35,15 @@ Get codemap {{version}} running in **Claude Code, OpenAI Codex, Google Antigravi
 :::note
 TypeScript, JavaScript, Python, and Go extraction and module resolution are built directly into the binary — no Node.js runtime, `ruff`, or `go` toolchain is required on `PATH`.
 :::
+
+## User-level vs. project-level setup
+
+codemap intentionally separates **where you install the plugin** from **which repositories you index**:
+
+| Layer | Recommended Default | When to Use Project / Team Scope |
+| --- | --- | --- |
+| **1. CLI & Agent Plugin / MCP** | **User level** (`cargo install code-map`, `claude plugin install --scope user`, `~/.codex/`, `agy`, `hermes`) — install once per machine. Hooks exit silently with zero token or disk overhead in uninitialized folders. | **Project level** (`claude plugin install --scope project`, `.mcp.json`, or `.codex/config.toml` + `.codex/hooks.json`) when teammates cloning a repo should inherit the integration automatically, or `--scope local` to test in one repo privately. |
+| **2. Repository Indexing** | **`codemap init --local`** (gitignored `.codemap/config.toml`) for personal evaluation or open-source repos you do not own. | **`codemap init`** (committed `.codemap.toml`) when your team shares `exclude` globs, `[[boundaries]]` rules, and `codemap diagnostics` in CI. |
 
 ## Install and load the plugin
 
@@ -56,12 +65,12 @@ TypeScript, JavaScript, Python, and Go extraction and module resolution are buil
     <Tabs>
       <Tab title="Claude Code">
         ```bash
-        # Local checkout
-        claude --plugin-dir /path/to/code-map
-
-        # Or install from this repo's marketplace
+        # Recommended: install once at the user level
         claude plugin marketplace add jmclaughlin724/code-map
-        claude plugin install codemap@code-map
+        claude plugin install --scope user codemap@code-map
+
+        # Or --scope project (team .claude/settings.json) / --scope local (this repo only)
+        # Or load a local checkout directly: claude --plugin-dir /path/to/code-map
         ```
       </Tab>
       <Tab title="OpenAI Codex">

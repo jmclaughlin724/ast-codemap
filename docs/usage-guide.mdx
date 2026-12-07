@@ -15,6 +15,8 @@ This guide covers how to set up codemap properly in any repository — from pers
 
 ## 1. Choose committed vs. local configuration
 
+While the `codemap` binary and agent plugin are typically installed once at the **user level** (hooks stay completely silent in uninitialized repos — see [Choosing user-level vs. project-level scope](/integrations#choosing-user-level-vs-project-level-scope)), indexing is enabled **per repository**.
+
 codemap looks for configuration in two places at the git work-tree root, in priority order:
 
 1. **`.codemap.toml`** — created by `codemap init`, intended to be committed to git.

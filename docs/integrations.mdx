@@ -39,6 +39,17 @@ All manifests, wire schemas, and validation gates were tested against the latest
 When Antigravity, Hermes, or Codex launches a plugin's stdio MCP server (`scripts/codemap mcp`), the server process often runs with `cwd == PLUGIN_ROOT` (inside `~/.gemini/config/plugins/codemap` or `~/.hermes/plugins/codemap`). `codemap mcp` detects when `cwd == PLUGIN_ROOT` without `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR` and prompts the model to pass the target workspace path in the `repo` argument rather than accidentally indexing the plugin's own install directory.
 :::
 
+## Choosing user-level vs. project-level scope
+
+**Default to user-level installation** for the `codemap` CLI and your agent plugin: because `codemap` activates only in git work trees containing `.codemap.toml` or `.codemap/config.toml`, hooks exit silently (`0` tokens, `0` indexing) everywhere else. Use project-level plugin/MCP config only when you want teammates cloning a repository to inherit the integration automatically.
+
+| Agent | User-level (install once, recommended) | Project-level (shared in git) |
+| --- | --- | --- |
+| **Claude Code** | `claude plugin install --scope user codemap@code-map` or `claude mcp add --scope user ...` (`~/.claude/settings.json`) | `claude plugin install --scope project codemap@code-map` (`.claude/settings.json`) or `--scope project` MCP (`.mcp.json`); `--scope local` for gitignored single-repo testing |
+| **OpenAI Codex** | `codex plugin add codemap@code-map` or `codex mcp add ...` (`~/.codex/config.toml` & `~/.codex/hooks.json`) | Commit `.codex/config.toml` (`[mcp_servers.codemap]`) and `.codex/hooks.json` inside the repository |
+| **Google Antigravity** | `agy plugin install` (`~/.gemini/config/plugins/codemap`, workspace passed via `repo`) | Commit `.codemap.toml` via `codemap init` so workspace tools & hooks activate for the team |
+| **Nous Hermes Agent** | `hermes plugins install` (`~/.hermes/plugins/codemap` & `~/.hermes/config.yaml`) | Commit `.codemap.toml` via `codemap init` so workspace queries share team rules |
+
 ## Setup by agent
 
 <AgentSetupPrompt compact />
@@ -49,11 +60,11 @@ Or install manually: install the Rust CLI once (`cargo install code-map`, or `ca
   <Tab title="Claude Code & Desktop">
     ### Option A — Marketplace install (recommended)
 
-    Add this repository as a Claude Code plugin marketplace and install `codemap`:
+    Add this repository as a Claude Code plugin marketplace and install `codemap` at the user level (default), or pass `--scope project` to commit enablement in `.claude/settings.json` for teammates (`--scope local` for a single repo privately):
 
     ```bash
     claude plugin marketplace add jmclaughlin724/code-map
-    claude plugin install codemap@code-map
+    claude plugin install --scope user codemap@code-map
     ```
 
     ### Option B — Local checkout (`--plugin-dir`)
@@ -66,8 +77,10 @@ Or install manually: install the Rust CLI once (`cargo install code-map`, or `ca
 
     ### Option C — Standalone MCP (Claude Code or Claude Desktop)
 
+    `claude mcp add` defaults to `--scope local` (current folder only), so pass `--scope user` to make `codemap` available across all your repositories, or `--scope project` to write a shared `.mcp.json`:
+
     ```bash
-    claude mcp add --transport stdio codemap -- codemap mcp
+    claude mcp add --scope user --transport stdio codemap -- codemap mcp
     ```
 
     For Claude Desktop (`claude_desktop_config.json`), point at the installed `codemap` binary on `PATH` and pass `repo` in tool calls (or set `CODEMAP_PROJECT_DIR`):

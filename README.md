@@ -117,22 +117,27 @@ Copy and paste this prompt into **Claude Code**, **OpenAI Codex**, **Google Anti
 ```text
 Install and configure `codemap` (https://github.com/jmclaughlin724/code-map) for this repository:
 
-1. Install the `codemap` CLI onto PATH if `codemap --version` is not already available:
+1. Install the `codemap` CLI onto PATH at the user level if `codemap --version` is not already available:
    - If `cargo` is installed: run `cargo install code-map`.
    - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/code-map/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
 
-2. Enable the `codemap` plugin or MCP server for your own agent harness:
-   - Claude Code: `claude plugin marketplace add jmclaughlin724/code-map && claude plugin install codemap@code-map`
-   - OpenAI Codex: `codex plugin marketplace add jmclaughlin724/code-map && codex plugin add codemap@code-map`
+2. Enable the `codemap` plugin or MCP server for your own agent harness — default to **user-level** scope (install once; hooks stay silent in uninitialized repos), unless I asked for project-committed team scope:
+   - Claude Code: `claude plugin marketplace add jmclaughlin724/code-map && claude plugin install --scope user codemap@code-map` (use `--scope project` to share via `.claude/settings.json`, or `--scope local` for this repo only; if using standalone MCP, pass `claude mcp add --scope user --transport stdio codemap -- codemap mcp`)
+   - OpenAI Codex: `codex plugin marketplace add jmclaughlin724/code-map && codex plugin add codemap@code-map` (user-level `~/.codex/`; for team-shared repo config, add `[mcp_servers.codemap]` to `.codex/config.toml` and hooks to `.codex/hooks.json`)
    - Google Antigravity: clone `https://github.com/jmclaughlin724/code-map.git` to `~/.local/share/code-map` (or pull latest if present) and run `agy plugin install ~/.local/share/code-map`
    - Nous Hermes Agent: `hermes plugins install jmclaughlin724/code-map && hermes plugins enable codemap`
-   - Any other MCP-capable agent: register a stdio MCP server running `codemap mcp`
+   - Any other MCP-capable agent: register a user-level stdio MCP server running `codemap mcp`
 
-3. Initialize and verify `codemap` in the current git work tree:
-   - If neither `.codemap.toml` nor `.codemap/config.toml` exists at the repository root, ask whether to create a shared `.codemap.toml` (`codemap init`) or a gitignored local config (`codemap init --local`; use `--local` if running non-interactively).
+3. Activate and verify `codemap` in this specific git project:
+   - If neither `.codemap.toml` nor `.codemap/config.toml` exists at the repository root, ask whether to create a team-shared `.codemap.toml` (`codemap init`) or a personal gitignored config (`codemap init --local`; use `--local` if running non-interactively).
    - Run `codemap index --full`, `codemap map`, and `codemap diagnostics` to build the index and confirm setup succeeded.
    - Reference https://jmclaughlin724.github.io/code-map/llms.txt if you need configuration or tool details.
 ```
+
+### User-level vs. project-level scope
+
+- **Install the CLI & plugin once at the user level (recommended):** `codemap` is strictly opt-in per repo — in any directory without `.codemap.toml` or `.codemap/config.toml`, lifecycle hooks exit silently with zero token or disk overhead. Use project-scoped plugin/MCP configs (`claude plugin install --scope project`, `.mcp.json`, or `.codex/config.toml` + `.codex/hooks.json`) only when you want teammates cloning a repo to inherit the integration automatically.
+- **Activate indexing per project:** Run `codemap init` (commits `.codemap.toml` for team-shared boundaries, excludes, and CI) or `codemap init --local` (writes gitignored `.codemap/config.toml` for personal or OSS use with zero repo footprint).
 
 ### Manual CLI & plugin install
 
@@ -153,12 +158,12 @@ Then enable the plugin in your agent of choice:
 #### Claude Code
 
 ```bash
-# Install from this repository's marketplace
+# Recommended: install once at the user level
 claude plugin marketplace add jmclaughlin724/code-map
-claude plugin install codemap@code-map
+claude plugin install --scope user codemap@code-map
 
-# Or load a local checkout directly
-claude --plugin-dir /path/to/code-map
+# Or --scope project (shared in git) / --scope local (this repo only)
+# Or load a local checkout directly: claude --plugin-dir /path/to/code-map
 ```
 
 #### OpenAI Codex
