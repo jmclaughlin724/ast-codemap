@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "code-map",
-  "description": "Repository code map plugin for Claude Code: import graph, ranked skeletons, change impact, CODEOWNERS, and logical coupling.",
+  "description": "Give Claude Code instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
   "owner": {
     "name": "jmclaughlin724"
   },
@@ -9,7 +9,7 @@
     {
       "name": "codemap",
       "version": "0.2.1",
-      "description": "Repository code map: import graph, ranked declaration skeletons, impact of changes, CODEOWNERS and commit ownership, co-change coupling, and project commands.",
+      "description": "Give AI coding agents instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
       "source": "./"
     }
   ]

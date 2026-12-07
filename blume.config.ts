@@ -22,7 +22,7 @@ const version = pkg.version;
 export default defineConfig({
   title: "codemap",
   description:
-    "A repository map for Claude Code, Codex, Antigravity, and Hermes: an MCP server, hooks, and CLI indexing imports, definitions, owners, and history.",
+    "Give AI coding agents instant AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes across Claude, Codex, Antigravity, and Hermes.",
   github: { owner: "jmclaughlin724", repo: "code-map", branch: "master" },
   lastModified: "git",
   variables: { version, repository },

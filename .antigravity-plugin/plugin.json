@@ -3,7 +3,7 @@
   "name": "codemap",
   "displayName": "codemap",
   "version": "0.2.1",
-  "description": "Index a git work tree's imports, declarations, tests, CODEOWNERS, and commit coupling to map architecture and change blast radius.",
+  "description": "Give Antigravity instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Map the core architectural hubs of this repository with codemap",

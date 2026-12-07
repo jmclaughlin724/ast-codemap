@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 390" width="1040" height="390" role="img" aria-label="Finding accuracy chart comparing Default Agent Glob/Grep search versus codemap across 5 engineering tasks on facebook/react">
+  <defs>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="vice" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff4d8d"/>
+      <stop offset="52%" stop-color="#ff7a3d"/>
+      <stop offset="100%" stop-color="#ffb800"/>
+    </linearGradient>
+    <linearGradient id="cyanGold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#00f0ff"/>
+      <stop offset="100%" stop-color="#ffb800"/>
+    </linearGradient>
+    <style>
+      .h1 { font: italic 900 22px/1 'Barlow Condensed', system-ui, -apple-system, sans-serif; fill: #f8fafc; letter-spacing: 0.04em; text-transform: uppercase; }
+      .t  { font: 700 13.5px/1 Inter, system-ui, sans-serif; fill: #f8fafc; }
+      .s  { font: 600 11.5px/1 'JetBrains Mono', ui-monospace, monospace; fill: #94a3b8; }
+      .m  { font: 700 12.5px/1 'JetBrains Mono', ui-monospace, monospace; }
+      .grow { transform-box: fill-box; transform-origin: left center; animation: barIn 0.95s cubic-bezier(0.22,1,0.36,1) both; }
+      @keyframes barIn { from { transform: scaleX(0.06); } to { transform: scaleX(1); } }
+      @media (prefers-reduced-motion: reduce) { .grow { animation: none; } }
+    </style>
+  </defs>
+
+  <rect width="1040" height="390" rx="16" fill="#070913"/>
+  <rect width="1040" height="390" rx="16" fill="url(#grid)"/>
+  <rect x="0.75" y="0.75" width="1038.5" height="388.5" rx="15.5" fill="none" stroke="#00f0ff" stroke-opacity="0.35" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="28" y="22" width="6" height="26" rx="3" fill="url(#vice)"/>
+  <text x="46" y="42" class="h1">FINDING ACCURACY (F1 / PRECISION %)</text>
+  <rect x="690" y="24" width="12" height="12" rx="3" fill="#ff4d8d"/>
+  <text x="710" y="34" class="s">DEFAULT (GLOB/GREP)</text>
+  <rect x="884" y="24" width="12" height="12" rx="3" fill="#00f0ff"/>
+  <text x="904" y="34" class="s" fill="#00f0ff">CODEMAP</text>
+
+  <!-- Chart area: x=240..836 => width=596px = 100% -->
+  <rect x="28" y="64" width="984" height="300" rx="12" fill="#0b0f1d" stroke="#1e293b"/>
+
+  <line x1="240" y1="80" x2="240" y2="334" stroke="#475569" stroke-width="1.2"/>
+  <line x1="389" y1="80" x2="389" y2="334" stroke="#1e293b" stroke-dasharray="4 4"/>
+  <line x1="538" y1="80" x2="538" y2="334" stroke="#1e293b" stroke-dasharray="4 4"/>
+  <line x1="687" y1="80" x2="687" y2="334" stroke="#1e293b" stroke-dasharray="4 4"/>
+  <line x1="836" y1="80" x2="836" y2="334" stroke="#1e293b" stroke-dasharray="4 4"/>
+
+  <!-- Row 1: Blast Radius 9.0% vs 100% -->
+  <text x="48" y="103" class="t">1. Blast Radius</text>
+  <text x="48" y="120" class="s">117 dependents</text>
+  <rect x="240" y="88" width="54" height="13" rx="6.5" fill="#ff4d8d" class="grow"/>
+  <text x="304" y="99" class="m" fill="#ff8db5">9.0%</text>
+  <rect x="240" y="106" width="596" height="13" rx="6.5" fill="url(#cyanGold)" class="grow"/>
+  <text x="848" y="117" class="m" fill="#00f0ff">100.0%</text>
+  <text x="994" y="117" text-anchor="end" class="s" fill="#ffb800">+91.0 pts</text>
+
+  <!-- Row 2: Covering Tests 54.5% vs 100% -->
+  <text x="48" y="153" class="t">2. Covering Tests</text>
+  <text x="48" y="170" class="s">7 test suites</text>
+  <rect x="240" y="138" width="325" height="13" rx="6.5" fill="#ff4d8d" class="grow"/>
+  <text x="575" y="149" class="m" fill="#ff8db5">54.5%</text>
+  <rect x="240" y="156" width="596" height="13" rx="6.5" fill="url(#cyanGold)" class="grow"/>
+  <text x="848" y="167" class="m" fill="#00f0ff">100.0%</text>
+  <text x="994" y="167" text-anchor="end" class="s" fill="#ffb800">+45.5 pts</text>
+
+  <!-- Row 3: Core Hubs 14.8% vs 100% -->
+  <text x="48" y="203" class="t">3. Core Hubs</text>
+  <text x="48" y="220" class="s">PageRank top 10</text>
+  <rect x="240" y="188" width="88" height="13" rx="6.5" fill="#ff4d8d" class="grow"/>
+  <text x="338" y="199" class="m" fill="#ff8db5">14.8%</text>
+  <rect x="240" y="206" width="596" height="13" rx="6.5" fill="url(#cyanGold)" class="grow"/>
+  <text x="848" y="217" class="m" fill="#00f0ff">100.0%</text>
+  <text x="994" y="217" text-anchor="end" class="s" fill="#ffb800">+85.2 pts</text>
+
+  <!-- Row 4: Symbol Defs 3.5% vs 100% -->
+  <text x="48" y="253" class="t">4. Symbol Defs</text>
+  <text x="48" y="270" class="s">exact AST decls</text>
+  <rect x="240" y="238" width="21" height="13" rx="6.5" fill="#ff4d8d" class="grow"/>
+  <text x="271" y="249" class="m" fill="#ff8db5">3.5%</text>
+  <rect x="240" y="256" width="596" height="13" rx="6.5" fill="url(#cyanGold)" class="grow"/>
+  <text x="848" y="267" class="m" fill="#00f0ff">100.0%</text>
+  <text x="994" y="267" text-anchor="end" class="s" fill="#ffb800">+96.5 pts</text>
+
+  <!-- Row 5: Git Co-Changes 0.0% vs 100% -->
+  <text x="48" y="303" class="t">5. .sql Co-Changes</text>
+  <text x="48" y="320" class="s">60 commits · gix</text>
+  <rect x="240" y="288" width="6" height="13" rx="3" fill="#ff4d8d"/>
+  <text x="256" y="299" class="m" fill="#ff8db5">0.0%</text>
+  <rect x="240" y="306" width="596" height="13" rx="6.5" fill="url(#cyanGold)" class="grow"/>
+  <text x="848" y="317" class="m" fill="#00f0ff">100.0%</text>
+  <text x="994" y="317" text-anchor="end" class="s" fill="#ffb800">+100 pts</text>
+
+  <!-- X-axis ticks -->
+  <text x="240" y="352" text-anchor="middle" class="s">0%</text>
+  <text x="389" y="352" text-anchor="middle" class="s">25%</text>
+  <text x="538" y="352" text-anchor="middle" class="s">50%</text>
+  <text x="687" y="352" text-anchor="middle" class="s">75%</text>
+  <text x="836" y="352" text-anchor="middle" class="s">100%</text>
+</svg>

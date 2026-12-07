@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 275" width="1040" height="275" role="img" aria-label="Context payload reduction chart comparing Default Agent search bytes versus codemap">
+  <defs>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="vice" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff4d8d"/>
+      <stop offset="52%" stop-color="#ff7a3d"/>
+      <stop offset="100%" stop-color="#ffb800"/>
+    </linearGradient>
+    <style>
+      .h1 { font: italic 900 22px/1 'Barlow Condensed', system-ui, -apple-system, sans-serif; fill: #f8fafc; letter-spacing: 0.04em; text-transform: uppercase; }
+      .t  { font: 700 13.5px/1 Inter, system-ui, sans-serif; fill: #f8fafc; }
+      .s  { font: 600 11.5px/1 'JetBrains Mono', ui-monospace, monospace; fill: #94a3b8; }
+      .m  { font: 700 12.5px/1 'JetBrains Mono', ui-monospace, monospace; }
+      .grow { transform-box: fill-box; transform-origin: left center; animation: barIn 0.9s cubic-bezier(0.22,1,0.36,1) both; }
+      @keyframes barIn { from { transform: scaleX(0.06); } to { transform: scaleX(1); } }
+      @media (prefers-reduced-motion: reduce) { .grow { animation: none; } }
+    </style>
+  </defs>
+
+  <rect width="1040" height="275" rx="16" fill="#070913"/>
+  <rect width="1040" height="275" rx="16" fill="url(#grid)"/>
+  <rect x="0.75" y="0.75" width="1038.5" height="273.5" rx="15.5" fill="none" stroke="#ffb800" stroke-opacity="0.42" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="28" y="22" width="6" height="26" rx="3" fill="url(#vice)"/>
+  <text x="46" y="42" class="h1">CONTEXT PAYLOAD REDUCTION (BYTES)</text>
+  <rect x="812" y="20" width="200" height="26" rx="13" fill="#231a05" stroke="#ffb800" stroke-opacity="0.6"/>
+  <text x="912" y="37" text-anchor="middle" class="m" fill="#ffb800">12.7× – 89× SMALLER</text>
+
+  <!-- Chart body -->
+  <rect x="28" y="64" width="984" height="186" rx="12" fill="#0b0f1d" stroke="#1e293b"/>
+
+  <!-- Row 1: Blast Radius -->
+  <text x="48" y="102" class="t">Blast Radius</text>
+  <text x="48" y="119" class="s">Pipeline.ts callers</text>
+  <rect x="240" y="86" width="470" height="13" rx="6.5" fill="#ff4d8d" class="grow"/>
+  <text x="724" y="97" class="m" fill="#ff8db5">81.6 KB</text>
+  <text x="994" y="97" text-anchor="end" class="s">Grep direct</text>
+  <rect x="240" y="105" width="6" height="13" rx="3" fill="#00f0ff"/>
+  <text x="258" y="116" class="m" fill="#00f0ff">915 B (89× smaller)</text>
+  <text x="994" y="116" text-anchor="end" class="s" fill="#00f0ff">PreToolUse hook</text>
+
+  <line x1="48" y1="132" x2="994" y2="132" stroke="#1e293b"/>
+
+  <!-- Row 2: Package Orientation -->
+  <text x="48" y="160" class="t">Package Orientation</text>
+  <text x="48" y="177" class="s">131 compiler files</text>
+  <rect x="240" y="144" width="470" height="13" rx="6.5" fill="#ff4d8d" class="grow"/>
+  <text x="724" y="155" class="m" fill="#ff8db5">1.68 MB</text>
+  <text x="994" y="155" text-anchor="end" class="s">Raw source</text>
+  <rect x="240" y="163" width="12" height="13" rx="6" fill="#00f0ff"/>
+  <text x="264" y="174" class="m" fill="#00f0ff">44.3 KB (38× smaller)</text>
+  <text x="994" y="174" text-anchor="end" class="s" fill="#00f0ff">codemap map</text>
+
+  <line x1="48" y1="190" x2="994" y2="190" stroke="#1e293b"/>
+
+  <!-- Row 3: Symbol Lookup -->
+  <text x="48" y="218" class="t">Symbol Lookup</text>
+  <text x="48" y="235" class="s">Environment defs</text>
+  <rect x="240" y="202" width="470" height="13" rx="6.5" fill="#ff4d8d" class="grow"/>
+  <text x="724" y="213" class="m" fill="#ff8db5">140.4 KB</text>
+  <text x="994" y="213" text-anchor="end" class="s">1,071 Grep lines</text>
+  <rect x="240" y="221" width="37" height="13" rx="6.5" fill="#00f0ff" class="grow"/>
+  <text x="288" y="232" class="m" fill="#00f0ff">11.1 KB (12.7× smaller)</text>
+  <text x="994" y="232" text-anchor="end" class="s" fill="#00f0ff">38 AST decls</text>
+</svg>

@@ -1,10 +1,10 @@
 # codemap
 
-**Give your AI coding agent an instant, accurate map of your repository.**
+**Stop letting AI coding agents burn tokens on blind `Glob`/`Grep` guesswork — give them instant, 100%-accurate repo context (blast radius, covering tests, architecture hubs, `CODEOWNERS`, and git co-changes) in one local Rust binary.**
 
-By default, AI coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**) research code the slow way: they guess filenames (`Glob`), scan text (`Grep`), and read whole files one by one (`Read`). Text search cannot understand real imports, path aliases (`@/...`), barrel re-exports (`index.ts`), indirect tests, or git commit history — so agents burn tens of thousands of tokens on noisy hits while **missing 57–94% of the files and tests a change actually affects**.
+By default, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** research repositories by guessing filenames (`Glob`), scanning raw text (`Grep`), and reading whole files (`Read`). Text search misses real imports, path aliases (`@/...`), barrel re-exports (`index.ts`), multi-hop tests, and git commit history — burning tens of thousands of tokens while **missing 57–94% of affected files and tests**.
 
-**`codemap`** fixes that with one fast, local Rust binary. It parses your **TypeScript, JavaScript, Rust, Python, and Go** code plus your git history into a local SQLite map, keeps it fresh in milliseconds, and hands your agent exact answers automatically.
+**`codemap`** parses your **TypeScript, JavaScript, Rust, Python, and Go** code plus `.git` history into a local SQLite index, stays fresh in milliseconds, and delivers exact answers automatically via **lifecycle hooks, 7 read-only MCP tools, and a CLI**.
 
 ![Animated comparison: Default AI Agent Search vs. codemap on facebook/react](docs/images/agent-vs-codemap-race.svg)
 
@@ -24,11 +24,15 @@ You don't need a background server, cloud account, or external language plugins.
 
 ---
 
-## Default AI Agent Search vs. `codemap` (Measured Accuracy & Speed)
+## Default AI Agent Search vs. `codemap`
 
 Instead of guessing from synthetic prompts, we benchmarked how a default agent searches (`Glob` + `Grep` + `Read`) directly against `codemap` on **`facebook/react`** (4,584 source files, pinned at `edae846a9a`) and a 60-commit coupling repository:
 
-![Animated accuracy, context savings, and speed benchmark comparing default agent search vs. codemap](docs/images/value-and-speed.svg)
+![Finding accuracy chart comparing default agent Glob/Grep search vs. codemap](docs/images/chart-accuracy.svg)
+
+![Context payload reduction chart comparing default agent search bytes vs. codemap](docs/images/chart-context-reduction.svg)
+
+![Criterion microbenchmark latencies for codemap on facebook/react](docs/images/chart-latencies.svg)
 
 | Engineering Task | Default Agent (`Glob` / `Grep` / `Read`) | With `codemap` | Accuracy Gain | Context & Turn Gain |
 | --- | --- | --- | --- | --- |
@@ -38,7 +42,7 @@ Instead of guessing from synthetic prompts, we benchmarked how a default agent s
 | **4. Find where a symbol is defined** *(`Environment` / `lower` in React)* | `Grep` dumps **1,071–1,627 noisy lines** (`140–232 KB`) across 262–301 files (**3.5–4.1% definition precision**) | `codemap symbols` returns **38 / 67 exact declarations** (`11.1–23.0 KB`, **100% precision**) | **+96 pts precision** | **10.1×–12.7× smaller** in **1.1–3.9 ms** |
 | **5. Catch hidden non-code co-changes** *(6 `.ts` ↔ `.sql` pairs across 60 commits)* | `Grep` across `.ts` finds **0 / 6** coupled `.sql` migrations (**0% recall**) | `codemap owners` / `file_context` surfaces **6 / 6** pairs (**100% F1**) in **0.6 ms** | **+100 pts F1** | Instant via `gix` history (even across `git mv` renames) |
 
-### Interactive drill-downs (click to inspect what default search misses)
+### Interactive drill-downs
 
 <details>
 <summary><strong>1. Why Grep misses 94% of blast radius and 57% of tests on <code>Pipeline.ts</code></strong></summary>
