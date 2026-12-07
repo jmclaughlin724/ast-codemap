@@ -198,7 +198,11 @@ if (-not $ActiveLocalBuild) {
 }
 
 if ($null -eq $CargoCmd) {
-  [Console]::Error.WriteLine("codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/code-map/releases")
+  if ($PkgVer) {
+    [Console]::Error.WriteLine("codemap: prebuilt v$PkgVer binary unavailable (if v$PkgVer was just tagged, GitHub Release assets may still be publishing at https://github.com/jmclaughlin724/code-map/releases/tag/v$PkgVer) and cargo is not on PATH; install Rust (https://rustup.rs) or run ``cargo install code-map``")
+  } else {
+    [Console]::Error.WriteLine("codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/code-map/releases")
+  }
   exit 1
 }
 

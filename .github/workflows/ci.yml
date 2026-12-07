@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   rust:
@@ -43,6 +44,9 @@ jobs:
             (.unparsed_files | length) == 0 and
             (.codeowners_errors | length) == 0
           ' > /dev/null
+      - name: Verify crates.io package (dry-run)
+        if: runner.os == 'Linux'
+        run: cargo publish --dry-run --locked
       - name: Verify launcher & self-diagnostics (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

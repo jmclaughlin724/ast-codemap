@@ -1,0 +1,21 @@
+{
+  "version": "0.3.0",
+  "benchmarks_sha256": "54716f9e6c754a0ec4f2efa0765426fd83e60459562e8727ed3677547a3b8ee9",
+  "cards": [
+    {
+      "file": "social-card.png",
+      "width": 1200,
+      "height": 630
+    },
+    {
+      "file": "benchmarks-card.png",
+      "width": 1200,
+      "height": 630
+    },
+    {
+      "file": "github-social-preview.png",
+      "width": 1280,
+      "height": 640
+    }
+  ]
+}

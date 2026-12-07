@@ -174,7 +174,11 @@ if [ "$ACTIVE_LOCAL_BUILD" -eq 0 ]; then
 fi
 
 if ! command -v cargo >/dev/null 2>&1; then
-  echo "codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/code-map/releases" >&2
+  if [ -n "$PKG_VER" ]; then
+    echo "codemap: prebuilt v${PKG_VER} binary unavailable (if v${PKG_VER} was just tagged, GitHub Release assets may still be publishing at https://github.com/jmclaughlin724/code-map/releases/tag/v${PKG_VER}) and cargo is not on PATH; install Rust (https://rustup.rs) or run \`cargo install code-map\`" >&2
+  else
+    echo "codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/code-map/releases" >&2
+  fi
   exit 1
 fi
 

@@ -8,6 +8,7 @@
  * Uses takumi-js (already installed by Blume) + Hanken Grotesk & IBM Plex Mono fonts.
  */
 
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
@@ -19,9 +20,12 @@ const OUT_DIR = join(REPO_ROOT, "public", "og");
 
 const cargoPkg = parseToml(readFileSync(join(REPO_ROOT, "Cargo.toml"), "utf8")).package;
 const VERSION = `v${cargoPkg.version}`;
-const BENCH = JSON.parse(
-  readFileSync(join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json"), "utf8")
+const BENCH_RAW = readFileSync(
+  join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json"),
+  "utf8"
 );
+const BENCH = JSON.parse(BENCH_RAW);
+const BENCH_SHA256 = createHash("sha256").update(BENCH_RAW, "utf8").digest("hex");
 
 function svgDataUri(relPath) {
   const raw = readFileSync(join(REPO_ROOT, relPath), "utf8");
@@ -889,6 +893,15 @@ async function main() {
     writeFileSync(outPath, buf);
     console.log(`✓ Generated ${outPath} (${spec.width}×${spec.height}, ${(buf.length / 1024).toFixed(1)} KB)`);
   }
+
+  const manifest = {
+    version: cargoPkg.version,
+    benchmarks_sha256: BENCH_SHA256,
+    cards: specs.map(({ file, width, height }) => ({ file, width, height })),
+  };
+  const manifestPath = join(OUT_DIR, "manifest.json");
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  console.log(`✓ Wrote ${manifestPath} (v${manifest.version}, sha256=${BENCH_SHA256.slice(0, 12)}…)`);
 }
 
 main().catch((err) => {

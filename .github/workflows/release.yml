@@ -6,18 +6,65 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v0.3.0)"
+        required: false
+        type: string
+        default: ""
       publish_crate:
         description: "Publish current Cargo.toml version to crates.io"
         required: false
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
 
 jobs:
+  preflight:
+    name: Verify tag & version
+    runs-on: ubuntu-latest
+    outputs:
+      checkout_ref: ${{ steps.resolve.outputs.checkout_ref }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      version: ${{ steps.verify.outputs.version }}
+    steps:
+      - name: Resolve release ref
+        id: resolve
+        run: |
+          tag="${{ inputs.tag }}"
+          if [ -z "$tag" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            tag="${{ github.ref_name }}"
+          fi
+          if [ -n "$tag" ]; then
+            echo "release_tag=${tag}" >> "$GITHUB_OUTPUT"
+            echo "checkout_ref=refs/tags/${tag}" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_tag=" >> "$GITHUB_OUTPUT"
+            echo "checkout_ref=${{ github.ref }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Checkout target ref
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.resolve.outputs.checkout_ref }}
+      - name: Verify Cargo.toml version matches release tag
+        id: verify
+        run: |
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ -z "$ver" ]; then
+            echo "::error::Could not parse package version from Cargo.toml"
+            exit 1
+          fi
+          tag="${{ steps.resolve.outputs.release_tag }}"
+          if [ -n "$tag" ] && [ "$tag" != "v${ver}" ]; then
+            echo "::error::Release tag '${tag}' does not match Cargo.toml version 'v${ver}'"
+            exit 1
+          fi
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build (${{ matrix.target }})
+    needs: preflight
     strategy:
       fail-fast: false
       matrix:
@@ -25,25 +72,33 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             archive: tar.gz
+            smoke_test: true
           - os: macos-latest
             target: x86_64-apple-darwin
             archive: tar.gz
+            smoke_test: false
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
+            smoke_test: true
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             archive: tar.gz
+            smoke_test: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: zip
+            smoke_test: true
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
             archive: zip
+            smoke_test: true
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.preflight.outputs.checkout_ref }}
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
@@ -51,6 +106,25 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Smoke-test native binary version (Unix)
+        if: matrix.archive == 'tar.gz' && matrix.smoke_test
+        shell: bash
+        run: |
+          got=$("./target/${{ matrix.target }}/release/codemap" --version)
+          expected="codemap ${{ needs.preflight.outputs.version }}"
+          if [ "$got" != "$expected" ]; then
+            echo "::error::Binary version mismatch: got '$got', expected '$expected'"
+            exit 1
+          fi
+      - name: Smoke-test native binary version (Windows)
+        if: matrix.archive == 'zip' && matrix.smoke_test
+        shell: pwsh
+        run: |
+          $got = (& ".\target\${{ matrix.target }}\release\codemap.exe" --version).Trim()
+          $expected = "codemap ${{ needs.preflight.outputs.version }}"
+          if ($got -ne $expected) {
+            throw "Binary version mismatch: got '$got', expected '$expected'"
+          }
       - name: Package tar.gz archive
         if: matrix.archive == 'tar.gz'
         shell: bash
@@ -77,8 +151,8 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [preflight, build]
+    if: needs.preflight.outputs.release_tag != ''
     runs-on: ubuntu-latest
     steps:
       - name: Download artifacts
@@ -86,13 +160,21 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Generate SHA-256 checksums
+      - name: Verify all 6 platform archives & generate SHA-256 checksums
         run: |
           cd dist
-          sha256sum *.tar.gz *.zip > SHA256SUMS
+          count=$(ls -1 codemap-*.tar.gz codemap-*.zip | wc -l | tr -d ' ')
+          if [ "$count" -ne 6 ]; then
+            echo "::error::Expected 6 platform archives, found ${count}"
+            ls -la
+            exit 1
+          fi
+          sha256sum codemap-*.tar.gz codemap-*.zip > SHA256SUMS
+          cat SHA256SUMS
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ needs.preflight.outputs.release_tag }}
           files: |
             dist/*.tar.gz
             dist/*.zip
@@ -101,8 +183,8 @@ jobs:
 
   crates-io:
     name: Publish to crates.io
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_crate == true)
+    needs: [preflight, build]
+    if: needs.preflight.outputs.release_tag != '' || (github.event_name == 'workflow_dispatch' && inputs.publish_crate == true)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -110,11 +192,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.preflight.outputs.checkout_ref }}
       - name: Check if version is already on crates.io
         id: check
         run: |
-          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          ver="${{ needs.preflight.outputs.version }}"
           code=$(curl -sS -o /dev/null -w "%{http_code}" -H "User-Agent: code-map-release-workflow" "https://crates.io/api/v1/crates/code-map/${ver}")
           if [ "$code" = "200" ]; then
             echo "::notice::code-map v${ver} is already published on crates.io; skipping."
@@ -146,3 +229,17 @@ jobs:
             exit 0
           fi
           cargo publish --locked
+
+  sync-docs:
+    name: Deploy docs after release
+    needs: [preflight, release, crates-io]
+    if: always() && needs.preflight.outputs.release_tag != '' && needs.release.result == 'success' && (needs.crates-io.result == 'success' || needs.crates-io.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Trigger GitHub Pages deploy on master
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run docs.yml --repo "${{ github.repository }}" --ref master

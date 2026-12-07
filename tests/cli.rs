@@ -1657,6 +1657,257 @@ fn plugin_manifests_and_versions_are_consistent() {
         let _: Value = serde_json::from_str(&raw)
             .unwrap_or_else(|e| panic!("invalid JSON in {json_file}: {e}"));
     }
+
+    // Cargo.lock root package entry must stay synced with Cargo.toml so `--locked` succeeds in CI/release.
+    let lock_raw = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    let lock: toml::Value = toml::from_str(&lock_raw).expect("Cargo.lock must be valid TOML");
+    let lock_ver = lock["package"]
+        .as_array()
+        .expect("Cargo.lock [[package]] array")
+        .iter()
+        .find(|p| p.get("name").and_then(toml::Value::as_str) == Some("code-map"))
+        .and_then(|p| p.get("version").and_then(toml::Value::as_str));
+    assert_eq!(
+        lock_ver,
+        Some(version),
+        "Cargo.lock code-map version must match Cargo.toml ({version})"
+    );
+
+    // Astro header/footer fallback versions must match Cargo.toml.
+    let expected_fallback = format!("return \"{version}\";");
+    for astro in ["components/Logo.astro", "components/Footer.astro"] {
+        let raw = std::fs::read_to_string(root.join(astro)).unwrap();
+        assert!(
+            raw.contains(&expected_fallback),
+            "{astro} fallback version must contain `{expected_fallback}`"
+        );
+    }
+
+    // Release changelog page must exist with valid version frontmatter and Blume SEO description length.
+    let changelog_rel = format!("docs/changelog/v{}.mdx", version.replace('.', "-"));
+    let changelog_raw = std::fs::read_to_string(root.join(&changelog_rel))
+        .unwrap_or_else(|e| panic!("missing changelog {changelog_rel} for v{version}: {e}"));
+    assert!(
+        changelog_raw.contains(&format!("version: {version}")),
+        "{changelog_rel} frontmatter must declare `version: {version}`"
+    );
+    let desc = changelog_raw
+        .lines()
+        .find_map(|l| l.strip_prefix("description:"))
+        .map(|s| s.trim().trim_matches('"').trim_matches('\''))
+        .unwrap_or_else(|| panic!("{changelog_rel} frontmatter missing description:"));
+    assert!(
+        (70..=155).contains(&desc.chars().count()),
+        "{changelog_rel} description must be 70..=155 chars for blume audit (got {}): {desc}",
+        desc.chars().count()
+    );
+
+    // Open Graph manifest and PNG cards must match Cargo.toml version and exact dimensions.
+    let og_manifest_raw = std::fs::read_to_string(root.join("public/og/manifest.json"))
+        .expect("missing public/og/manifest.json (run `npm run og`)");
+    let og_manifest: Value = serde_json::from_str(&og_manifest_raw).unwrap();
+    assert_eq!(
+        og_manifest["version"].as_str(),
+        Some(version),
+        "public/og/manifest.json version must match Cargo.toml ({version}); re-run `npm run og`"
+    );
+    let cards = og_manifest["cards"]
+        .as_array()
+        .expect("public/og/manifest.json cards array");
+    assert_eq!(cards.len(), 3, "expected 3 Open Graph cards in manifest");
+    for card in cards {
+        let file = card["file"].as_str().unwrap();
+        let exp_w = u32::try_from(card["width"].as_u64().unwrap()).unwrap();
+        let exp_h = u32::try_from(card["height"].as_u64().unwrap()).unwrap();
+        let bytes = std::fs::read(root.join("public/og").join(file))
+            .unwrap_or_else(|e| panic!("missing public/og/{file}: {e}"));
+        assert!(
+            bytes.len() >= 24 && &bytes[..8] == b"\x89PNG\r\n\x1a\n",
+            "public/og/{file} must be a valid PNG"
+        );
+        let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+        assert_eq!(
+            (width, height),
+            (exp_w, exp_h),
+            "public/og/{file} dimensions must be {exp_w}x{exp_h}"
+        );
+    }
+}
+
+fn fmt_with_commas(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn first_semver(s: &str) -> Option<String> {
+    for raw in s.split(|c: char| !c.is_ascii_alphanumeric() && c != '.') {
+        let trimmed = raw.trim_start_matches('v').trim_matches('.');
+        let parts: Vec<&str> = trimmed.split('.').collect();
+        if parts.len() == 3
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+#[test]
+fn docs_and_diagrams_match_engine_capabilities() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let current_db = format!("index-v{}.sqlite3", codemap::store::SCHEMA_VERSION);
+
+    for rel in [
+        "README.md",
+        "docs/configuration.mdx",
+        "docs/how-it-works.mdx",
+        "docs/benchmarks.mdx",
+        "evals.yaml",
+    ] {
+        let raw = std::fs::read_to_string(root.join(rel)).unwrap();
+        assert!(
+            raw.contains(&current_db),
+            "{rel} must reference current SQLite schema `{current_db}`"
+        );
+    }
+
+    let mut active_files: Vec<PathBuf> = [
+        "README.md",
+        "blume.config.ts",
+        "evals.yaml",
+        "skills/codemap/SKILL.md",
+    ]
+    .into_iter()
+    .map(|p| root.join(p))
+    .collect();
+    for (dir, ext) in [
+        ("components", "astro"),
+        ("docs", "mdx"),
+        ("docs/images", "svg"),
+    ] {
+        for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some(ext) {
+                active_files.push(path);
+            }
+        }
+    }
+
+    for path in &active_files {
+        let rel = path.strip_prefix(root).unwrap().display().to_string();
+        let raw = std::fs::read_to_string(path).unwrap();
+        for (idx, line) in raw.lines().enumerate() {
+            let line_no = idx + 1;
+            for old_ver in 1..codemap::store::SCHEMA_VERSION {
+                assert!(
+                    !line.contains(&format!("SQLite v{old_ver}")),
+                    "{rel}:{line_no} references stale `SQLite v{old_ver}`: {line}"
+                );
+                let old_db = format!("index-v{old_ver}.sqlite3");
+                if line.contains(&old_db) {
+                    let lower = line.to_ascii_lowercase();
+                    assert!(
+                        line.contains(&current_db) || lower.contains("stale"),
+                        "{rel}:{line_no} references stale `{old_db}` outside a cleanup note: {line}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Every Lang variant in codemap::repo::Lang::ALL must appear in key docs and site metadata.
+    for rel in [
+        "README.md",
+        "docs/index.mdx",
+        "docs/how-it-works.mdx",
+        "docs/usage-guide.mdx",
+        "skills/codemap/SKILL.md",
+        "blume.config.ts",
+        "components/VisualOverview.astro",
+    ] {
+        let raw = std::fs::read_to_string(root.join(rel)).unwrap();
+        for &lang in codemap::repo::Lang::ALL {
+            let name = lang.display_name();
+            assert!(
+                raw.contains(name),
+                "{rel} is missing supported language `{name}` from codemap::repo::Lang::ALL"
+            );
+        }
+    }
+
+    // Benchmark JSON integrity and docs/benchmarks.mdx parity.
+    let bench_raw =
+        std::fs::read_to_string(root.join("docs/_generated/headless-agent-benchmarks.json"))
+            .unwrap();
+    let bench: Value = serde_json::from_str(&bench_raw).unwrap();
+    let bench_mdx = std::fs::read_to_string(root.join("docs/benchmarks.mdx")).unwrap();
+
+    for key in ["blast_radius", "package_map", "symbol_lookup"] {
+        let tok = bench["payloads"][key]["codemap_tokens_o200k"]
+            .as_u64()
+            .unwrap_or(0);
+        assert!(tok > 0, "payloads.{key}.codemap_tokens_o200k must be > 0");
+        let formatted = fmt_with_commas(tok);
+        assert!(
+            bench_mdx.contains(&formatted),
+            "docs/benchmarks.mdx missing payloads.{key}.codemap_tokens_o200k (`{formatted}`)"
+        );
+    }
+
+    for agent_id in ["claude", "codex", "antigravity", "hermes"] {
+        let ag = &bench["agents"][agent_id];
+        let cli_ver = ag["cli_version"].as_str().unwrap_or_default();
+        let semver = first_semver(cli_ver)
+            .unwrap_or_else(|| panic!("no semver in agents.{agent_id}.cli_version: {cli_ver}"));
+        assert!(
+            bench_mdx.contains(&semver),
+            "docs/benchmarks.mdx missing agents.{agent_id} CLI version `{semver}` (from `{cli_ver}`)"
+        );
+        for (task_name, task) in ag["tasks"].as_object().unwrap() {
+            if task
+                .get("quota_limited")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            for mode in ["default", "codemap"] {
+                let run = &task[mode];
+                let total = run["total_tokens"].as_u64().unwrap();
+                let fresh = run["fresh_tokens"].as_u64().unwrap();
+                assert!(
+                    total >= fresh,
+                    "agents.{agent_id}.{task_name}.{mode}: total ({total}) < fresh ({fresh})"
+                );
+                if let (Some(fi), Some(ci), Some(out)) = (
+                    run.get("fresh_input_tokens").and_then(Value::as_u64),
+                    run.get("cached_input_tokens").and_then(Value::as_u64),
+                    run.get("output_tokens").and_then(Value::as_u64),
+                ) {
+                    assert_eq!(
+                        fresh,
+                        fi + out,
+                        "agents.{agent_id}.{task_name}.{mode}: fresh_tokens != fresh_input + output"
+                    );
+                    assert_eq!(
+                        total,
+                        fresh + ci,
+                        "agents.{agent_id}.{task_name}.{mode}: total_tokens != fresh + cached_input"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[cfg(unix)]

@@ -4,6 +4,9 @@
 node_modules/
 .blume/
 dist/
+.envrc
+.env
+.env.*
 .env.local
 docs/_generated/types/
 .DS_Store

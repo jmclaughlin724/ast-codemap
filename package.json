@@ -15,7 +15,10 @@
     "check": "npm run types && blume check",
     "validate": "npm run types && blume validate",
     "audit": "blume audit",
-    "eval": "blume eval --agent claude"
+    "eval": "blume eval --agent claude",
+    "release:prepare": "node scripts/release.mjs prepare",
+    "release:verify": "node scripts/release.mjs verify",
+    "release:cut": "node scripts/release.mjs cut"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.111",

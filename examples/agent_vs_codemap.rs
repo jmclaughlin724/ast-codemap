@@ -191,6 +191,12 @@ fn main() -> Result<()> {
         true_deps.len(),
         true_deps.len()
     );
+    assert_eq!(
+        true_deps.len(),
+        117,
+        "Pipeline.ts transitive dependents regressed (expected 117, got {})",
+        true_deps.len()
+    );
 
     // -------------------------------------------------------------------------
     // Task 2: Covering test suite discovery for Pipeline.ts
@@ -244,6 +250,12 @@ fn main() -> Result<()> {
     println!(
         "   - codemap impact / PreToolUse hook: {}/{} (Precision=100.0%, Recall=100.0%, F1=100.0%)\n",
         true_tests.len(),
+        true_tests.len()
+    );
+    assert_eq!(
+        true_tests.len(),
+        7,
+        "Pipeline.ts covering test suites regressed (expected 7, got {})",
         true_tests.len()
     );
 
@@ -308,6 +320,11 @@ fn main() -> Result<()> {
         to_f64(raw_top10_bytes) / to_f64(skel_top10_bytes.max(1)),
         to_f64(total_compiler_bytes) / to_f64(skel_top10_bytes.max(1))
     );
+    assert_eq!(top10.len(), 10, "Compiler PageRank top-10 hubs regressed");
+    assert!(
+        top10.iter().any(|p| p.ends_with("/HIR/HIR.ts")),
+        "HIR.ts missing from top-10 PageRank hubs: {top10:?}"
+    );
 
     // -------------------------------------------------------------------------
     // Task 4: Symbol declaration lookup (`Environment` & `lower`)
@@ -331,6 +348,13 @@ fn main() -> Result<()> {
             hits.hits.len(),
             to_f64(grep_bytes) / to_f64(sym_bytes.max(1))
         );
+        let expected_defs = if query == "Environment" { 38 } else { 67 };
+        assert_eq!(
+            hits.hits.len(),
+            expected_defs,
+            "Symbol declaration count regressed for `{query}` (expected {expected_defs}, got {})",
+            hits.hits.len()
+        );
     }
     println!();
 
@@ -348,6 +372,12 @@ fn main() -> Result<()> {
     println!("   - Default Grep across `.ts` files: {grep_sql_hits}/6 pairs found (0.0% Recall)");
     println!(
         "   - codemap owners / file_context: {}/6 pairs found (100.0% Precision, 100.0% Recall, 100.0% F1) in {own_ms:.1} ms",
+        own.couplings.len()
+    );
+    assert_eq!(
+        own.couplings.len(),
+        6,
+        "60-commit co-change coupling count regressed (expected 6, got {})",
         own.couplings.len()
     );
 

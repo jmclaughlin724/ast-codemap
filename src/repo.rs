@@ -224,6 +224,26 @@ pub enum Lang {
 }
 
 impl Lang {
+    pub const ALL: &'static [Lang] = &[
+        Lang::TypeScript,
+        Lang::JavaScript,
+        Lang::Rust,
+        Lang::Python,
+        Lang::Go,
+        Lang::Sql,
+    ];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Lang::TypeScript => "TypeScript",
+            Lang::JavaScript => "JavaScript",
+            Lang::Rust => "Rust",
+            Lang::Python => "Python",
+            Lang::Go => "Go",
+            Lang::Sql => "SQL",
+        }
+    }
+
     pub fn from_path(path: &Path) -> Option<Lang> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match ext.as_str() {
