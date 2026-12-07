@@ -103,7 +103,7 @@
   <text x="1060" y="290" text-anchor="end" class="m" fill="#34B374">9.9 ms</text>
   <text x="798" y="307" class="s" fill="#A09F97">Cycles · boundaries · broken refs</text>
 
-  <!-- Footer Strip: 4 Native Agent Hosts -->
+  <!-- Footer Strip: Native Agent Hosts -->
   <rect x="28" y="358" width="1064" height="42" rx="10" fill="#0A0A09" stroke="#262624"/>
   <text x="48" y="383" class="lbl" fill="#9A9991">NATIVE HOSTS</text>
   <rect x="164" y="368" width="136" height="22" rx="6" fill="#1F1F1D" stroke="#262624"/>

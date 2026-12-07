@@ -72,7 +72,7 @@
   <!-- Stage 4: Dark terminal panel -->
   <rect x="864" y="84" width="228" height="228" rx="14" fill="#151515" stroke="#2A2A28" stroke-width="1.2"/>
   <text x="882" y="110" class="lbl" fill="#F26A1B">04 · DELIVERY</text>
-  <text x="882" y="134" class="h2" fill="#E9E7E1">4 Agent Hosts + CI</text>
+  <text x="882" y="134" class="h2" fill="#E9E7E1">Agent Hosts + CI</text>
   <rect x="882" y="150" width="192" height="34" rx="8" fill="#292927" stroke="#2A2A28"/>
   <text x="896" y="171" class="t" fill="#E9E7E1">7 Read-Only MCP Tools</text>
   <rect x="882" y="192" width="192" height="34" rx="8" fill="#292927" stroke="#2A2A28"/>
