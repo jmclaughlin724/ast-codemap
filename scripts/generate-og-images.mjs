@@ -67,7 +67,7 @@ function fmtTok(n) {
 }
 
 function getBlastRadiusRows() {
-  const order = ["codex", "hermes", "claude", "antigravity"];
+  const order = ["antigravity", "codex", "hermes", "claude"];
   const shortNames = {
     codex: "Codex",
     hermes: "Hermes",
@@ -93,7 +93,8 @@ function getBlastRadiusRows() {
         speed,
       };
     })
-    .filter(Boolean);
+    .filter(Boolean)
+    .sort((a, b) => b.pct - a.pct);
 }
 
 function agentBarRow(row, compact = false) {
@@ -215,7 +216,8 @@ function agentBarRow(row, compact = false) {
 function buildMainSocialCard({ width, height, padX, padY }) {
   const rows = getBlastRadiusRows();
   const brTokDef = BENCH.payloads?.blast_radius?.default_tokens_o200k ?? 19899;
-  const brTokCm = BENCH.payloads?.blast_radius?.codemap_tokens_o200k ?? 209;
+  const brTokCm = BENCH.payloads?.blast_radius?.codemap_tokens_o200k ?? 455;
+  const brBytesCm = ((BENCH.payloads?.blast_radius?.codemap_bytes ?? 2070) / 1000).toFixed(1);
   const brRatio = Math.round(brTokDef / Math.max(1, brTokCm));
 
   const agentPills = [
@@ -227,8 +229,8 @@ function buildMainSocialCard({ width, height, padX, padY }) {
   ];
 
   const kpis = [
-    { value: "117 / 117", label: "Blast radius", sub: "vs 7/117 Grep" },
-    { value: `${brRatio}×`, label: "Fewer hook tok", sub: `${brTokCm} tok · 915 B` },
+    { value: "148 / 148", label: "Blast radius", sub: "vs 12/148 Grep" },
+    { value: `${brRatio}×`, label: "Fewer hook tok", sub: `${brTokCm} tok · ${brBytesCm} KB` },
     { value: "36.4 ms", label: "Stat sync", sub: "4,584 files" },
   ];
 
@@ -536,13 +538,28 @@ function buildMainSocialCard({ width, height, padX, padY }) {
 function buildBenchmarksCard() {
   const rows = getBlastRadiusRows();
   const hermesAgg = BENCH.agents.hermes.aggregate;
+  const claudeAgg = BENCH.agents.claude.aggregate;
   const codexAgg = BENCH.agents.codex.aggregate;
+  const agyAgg = BENCH.agents.antigravity.aggregate;
+
+  const brPayloadRatio = (
+    (BENCH.payloads?.blast_radius?.default_tokens_o200k ?? 19899) /
+    Math.max(1, BENCH.payloads?.blast_radius?.codemap_tokens_o200k ?? 455)
+  ).toFixed(1);
+  const mapPayloadRatio = Math.round(
+    (BENCH.payloads?.package_map?.default_tokens_o200k ?? 378667) /
+      Math.max(1, BENCH.payloads?.package_map?.codemap_tokens_o200k ?? 2436)
+  );
+  const symPayloadRatio = (
+    (BENCH.payloads?.symbol_lookup?.default_tokens_o200k ?? 33258) /
+    Math.max(1, BENCH.payloads?.symbol_lookup?.codemap_tokens_o200k ?? 1161)
+  ).toFixed(1);
 
   const accuracyTasks = [
-    { label: "Blast Radius", defPct: 6.0, defTxt: "7/117", cmTxt: "117/117" },
-    { label: "Covering Tests", defPct: 42.9, defTxt: "3/7", cmTxt: "7/7" },
+    { label: "Blast Radius", defPct: 8.1, defTxt: "12/148", cmTxt: "148/148" },
+    { label: "Covering Tests", defPct: 14.3, defTxt: "3/21", cmTxt: "21/21" },
     { label: "Core Hubs", defPct: 20.0, defTxt: "2/10", cmTxt: "10/10" },
-    { label: "Symbol Defs", defPct: 3.5, defTxt: "3.5%", cmTxt: "38/38" },
+    { label: "Symbol Defs", defPct: 3.2, defTxt: "3.2%", cmTxt: "34/34" },
     { label: "Git Co-Changes", defPct: 0.0, defTxt: "0/6", cmTxt: "6/6" },
   ];
 
@@ -681,11 +698,11 @@ function buildBenchmarksCard() {
                 },
                 children: [
                   text(
-                    `Multi-task totals: Hermes -${hermesAgg.total_reduction_pct}% (${fmtTok(hermesAgg.default_total_tokens)} -> ${fmtTok(hermesAgg.codemap_total_tokens)}) · Codex -${codexAgg.total_reduction_pct}%`,
+                    `Multi-task: Hermes -${hermesAgg.total_reduction_pct}% · Claude -${claudeAgg.total_reduction_pct}% · Codex -${codexAgg.total_reduction_pct}% · Agy -${agyAgg.total_reduction_pct}%`,
                     {
                       color: PALETTE.muted,
                       fontFamily: MONO,
-                      fontSize: 11,
+                      fontSize: 10.5,
                       fontWeight: 500,
                     }
                   ),
@@ -726,7 +743,7 @@ function buildBenchmarksCard() {
                     fontWeight: 600,
                     letterSpacing: "0.05em",
                   }),
-                  text("100% vs. 0–43%", {
+                  text("100% vs. 0–20%", {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
                     fontSize: 11,
@@ -811,10 +828,10 @@ function buildBenchmarksCard() {
                   marginTop: 8,
                 },
                 children: [
-                  text("Payload tokens: 95× Blast · 34× Map · 9.8× Symbols", {
+                  text(`Payload tokens: ${brPayloadRatio}× Blast · ${mapPayloadRatio}× Map · ${symPayloadRatio}× Symbols`, {
                     color: PALETTE.muted,
                     fontFamily: MONO,
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontWeight: 500,
                   }),
                 ],

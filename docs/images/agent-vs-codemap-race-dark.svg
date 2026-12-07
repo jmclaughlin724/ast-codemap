@@ -32,7 +32,7 @@
   <!-- TOP LANE: Default Agent -->
   <rect x="28" y="84" width="1064" height="162" rx="14" fill="#151514" stroke="#2C2C29" stroke-width="1.2"/>
   <text x="48" y="110" class="lbl" fill="#8C8B83">WITHOUT CODEMAP · GLOB / GREP / READ</text>
-  <text x="1070" y="110" text-anchor="end" class="s" fill="#D99B26">7 / 117 found  ·  81.6 KB  ·  8–15 turns</text>
+  <text x="1070" y="110" text-anchor="end" class="s" fill="#D99B26">12 / 148 found  ·  81.6 KB  ·  9–26 calls</text>
 
   <rect x="48" y="128" width="144" height="62" rx="10" fill="#1C1C1A" stroke="#2C2C29"/>
   <text x="120" y="154" text-anchor="middle" class="t" fill="#ECEBE5">Edit Pipeline.ts</text>
@@ -48,18 +48,18 @@
   <path d="M420 172 H456 V182 H490" fill="none" stroke="#6E6D66" stroke-width="1.5" stroke-dasharray="4 4"/>
 
   <rect x="490" y="118" width="214" height="36" rx="8" fill="#262013" stroke="#D99B26" stroke-dasharray="3 3"/>
-  <text x="597" y="140" text-anchor="middle" class="s" fill="#D99B26">32 false alarms (docs/noise)</text>
+  <text x="597" y="140" text-anchor="middle" class="s" fill="#D99B26">27 false alarms (docs/noise)</text>
 
   <rect x="490" y="164" width="214" height="36" rx="8" fill="#1C1C1A" stroke="#2C2C29" stroke-dasharray="3 3"/>
-  <text x="597" y="186" text-anchor="middle" class="s" fill="#A09F97">110 missed behind index.ts</text>
+  <text x="597" y="186" text-anchor="middle" class="s" fill="#A09F97">136 missed behind index.ts</text>
 
   <path d="M704 136 H732 V159 H758" fill="none" stroke="#D99B26" stroke-width="1.6" stroke-dasharray="4 4"/>
 
   <rect x="758" y="122" width="314" height="106" rx="10" fill="#1C1C1A" stroke="#2C2C29"/>
   <text x="776" y="146" class="lbl" fill="#8C8B83">DEPENDENTS FOUND</text>
-  <text x="1054" y="150" text-anchor="end" class="big" fill="#B5B4AC">6.0%</text>
+  <text x="1054" y="150" text-anchor="end" class="big" fill="#B5B4AC">8.1%</text>
   <rect x="776" y="160" width="278" height="8" rx="4" fill="#242422"/>
-  <rect x="776" y="160" width="17" height="8" rx="4" fill="#6E6D66"/>
+  <rect x="776" y="160" width="23" height="8" rx="4" fill="#6E6D66"/>
   <text x="776" y="191" class="lbl" fill="#8C8B83">CONTEXT SENT</text>
   <text x="1054" y="191" text-anchor="end" class="m" fill="#D99B26">81.6 KB+</text>
   <rect x="776" y="201" width="278" height="8" rx="4" fill="#242422"/>
@@ -69,7 +69,7 @@
   <rect x="28" y="262" width="1064" height="174" rx="14" fill="#151514" stroke="#F26A1B" stroke-opacity="0.6" stroke-width="1.4"/>
   <rect x="48" y="280" width="6" height="6" fill="#F26A1B"/>
   <text x="62" y="287" class="lbl" fill="#FF8A47">WITH CODEMAP · LOCAL RUST AST + SQLITE GRAPH</text>
-  <text x="1070" y="287" text-anchor="end" class="s" fill="#FF8A47">117 / 117 found  ·  915 B (89× smaller)  ·  1 hook</text>
+  <text x="1070" y="287" text-anchor="end" class="s" fill="#FF8A47">148 / 148 found  ·  2.1 KB (43.7× fewer tok)  ·  1 hook</text>
 
   <rect x="48" y="306" width="144" height="72" rx="10" fill="#1C1C1A" stroke="#ECEBE5" stroke-width="1.4"/>
   <text x="120" y="336" text-anchor="middle" class="t" fill="#ECEBE5">Edit Pipeline.ts</text>
@@ -79,17 +79,17 @@
 
   <rect x="254" y="306" width="184" height="72" rx="10" fill="#1C1C1A" stroke="#F26A1B" stroke-width="1.4"/>
   <text x="346" y="333" text-anchor="middle" class="t" fill="#ECEBE5">SQLite v3 Graph</text>
-  <text x="346" y="352" text-anchor="middle" class="s" fill="#A09F97">6,238 AST edges</text>
+  <text x="346" y="352" text-anchor="middle" class="s" fill="#A09F97">8,380 AST edges</text>
   <text x="346" y="368" text-anchor="middle" class="s" fill="#FF8A47">barrel symbol filter</text>
 
   <path d="M438 328 H466 V320 H494" fill="none" stroke="#F26A1B" stroke-width="2"/>
   <path d="M438 356 H466 V366 H494" fill="none" stroke="#34B374" stroke-width="2"/>
 
   <rect x="494" y="302" width="210" height="36" rx="8" fill="#2A1C14" stroke="#F26A1B" stroke-opacity="0.75"/>
-  <text x="599" y="324" text-anchor="middle" class="s" fill="#FF8A47">117 / 117 callers (0 noise)</text>
+  <text x="599" y="324" text-anchor="middle" class="s" fill="#FF8A47">148 / 148 callers (0 noise)</text>
 
   <rect x="494" y="348" width="210" height="36" rx="8" fill="#13261C" stroke="#34B374" stroke-opacity="0.7"/>
-  <text x="599" y="370" text-anchor="middle" class="s" fill="#34B374">7 / 7 test suites + owners</text>
+  <text x="599" y="370" text-anchor="middle" class="s" fill="#34B374">21 / 21 test suites + owners</text>
 
   <path d="M704 342 H758" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
 
@@ -100,7 +100,7 @@
   <rect x="776" y="342" width="278" height="8" rx="4" fill="#1F1F1D"/>
   <rect x="776" y="342" width="278" height="8" rx="4" fill="#F26A1B"/>
   <text x="776" y="376" class="lbl" fill="#9A9991">CONTEXT SENT</text>
-  <text x="1054" y="376" text-anchor="end" class="m" fill="#F26A1B">915 B (89× smaller)</text>
+  <text x="1054" y="376" text-anchor="end" class="m" fill="#F26A1B">2.1 KB · 455 tok (44×)</text>
   <rect x="776" y="387" width="278" height="8" rx="4" fill="#1F1F1D"/>
   <rect x="776" y="387" width="6" height="8" rx="3" fill="#34B374"/>
 </svg>

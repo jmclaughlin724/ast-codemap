@@ -190,6 +190,7 @@ impl Extractors {
         self.resolver.clear_cache();
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn extract(
         &self,
         lang: Lang,
@@ -197,13 +198,16 @@ impl Extractors {
         root: &Path,
         bytes: &[u8],
         sql_dialect: SqlDialect,
+        js_workspaces: &js::WorkspaceMap,
         worker: &mut tags::Worker,
     ) -> Result<Extracted> {
         let Ok(src) = std::str::from_utf8(bytes) else {
             return Ok(Extracted::unparsed("non-utf8"));
         };
         match lang {
-            Lang::TypeScript | Lang::JavaScript => js::extract(abs, root, src, &self.resolver),
+            Lang::TypeScript | Lang::JavaScript => {
+                js::extract(abs, root, src, &self.resolver, js_workspaces)
+            }
             Lang::Rust | Lang::Python | Lang::Go => tags::extract(lang, src, &self.tags, worker),
             Lang::Sql => Ok(sql::extract(src, sql_dialect)),
         }
@@ -430,6 +434,61 @@ fn gitattributes_stamp(repo: &Repo) -> String {
     s
 }
 
+fn build_js_workspaces_from_rels(root: &Path, mut rels: Vec<&str>) -> js::WorkspaceMap {
+    let is_fixture = |rel: &str| {
+        rel.starts_with("fixtures/")
+            || rel.contains("/fixtures/")
+            || rel.starts_with("examples/")
+            || rel.contains("/examples/")
+            || rel.contains("/__tests__/")
+    };
+    rels.sort_by(|a, b| {
+        is_fixture(a)
+            .cmp(&is_fixture(b))
+            .then_with(|| a.matches('/').count().cmp(&b.matches('/').count()))
+            .then_with(|| a.cmp(b))
+    });
+    let mut map = js::WorkspaceMap::new();
+    for rel in rels {
+        let abs = root.join(rel);
+        let Ok(raw) = std::fs::read_to_string(&abs) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        let Some(name) = val.get("name").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        if let Some(dir) = abs.parent() {
+            map.entry(name.to_string())
+                .or_insert_with(|| dir.to_path_buf());
+        }
+    }
+    map
+}
+
+fn build_js_workspaces(root: &Path, manifests: &[Manifest]) -> js::WorkspaceMap {
+    let rels: Vec<&str> = manifests
+        .iter()
+        .filter(|m| m.kind == ManifestKind::Npm)
+        .map(|m| m.rel.as_str())
+        .collect();
+    build_js_workspaces_from_rels(root, rels)
+}
+
+fn build_js_workspaces_from_db(root: &Path, conn: &Connection) -> Result<js::WorkspaceMap> {
+    let rels: Vec<String> = conn
+        .prepare("SELECT DISTINCT package FROM files WHERE package LIKE '%package.json'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let refs: Vec<&str> = rels.iter().map(String::as_str).collect();
+    Ok(build_js_workspaces_from_rels(root, refs))
+}
+
 /// Bring the index up to date with the work tree. Unchanged files cost one `stat`.
 pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncReport> {
     Ok(sync_with_scan(repo, store, ex)?.0)
@@ -521,6 +580,17 @@ pub fn sync_with_scan(
         ex.clear_cache();
     }
 
+    let js_workspaces = if changed
+        .iter()
+        .any(|c| matches!(c.lang, Some(Lang::TypeScript | Lang::JavaScript)))
+        || js_cfg_changed
+        || !removed.is_empty()
+    {
+        build_js_workspaces(&repo.root, &scan.manifests)
+    } else {
+        js::WorkspaceMap::new()
+    };
+
     let root = repo.root.as_path();
     let work: Vec<Work> = changed
         .par_iter()
@@ -549,7 +619,15 @@ pub fn sync_with_scan(
                 });
             }
             let x = ex
-                .extract(lang, &c.abs, root, &bytes, sql_dialect, worker)
+                .extract(
+                    lang,
+                    &c.abs,
+                    root,
+                    &bytes,
+                    sql_dialect,
+                    &js_workspaces,
+                    worker,
+                )
                 .with_context(|| format!("extracting {}", c.rel))?;
             Ok(Work::Extract {
                 rel: c.rel.clone(),
@@ -631,7 +709,20 @@ pub fn sync_with_scan(
             )?)
         };
         if js_cfg_changed || added_any || !all_removed.is_empty() {
-            relink_js(repo, store, ex, &all_removed, added_any, js_cfg_changed)?;
+            let ws = if js_workspaces.is_empty() {
+                build_js_workspaces(&repo.root, &scan.manifests)
+            } else {
+                js_workspaces
+            };
+            relink_js(
+                repo,
+                store,
+                ex,
+                &ws,
+                &all_removed,
+                added_any,
+                js_cfg_changed,
+            )?;
         }
         let cargo_changed = store.meta("cargo_fingerprint")?.as_deref() != Some(cargo_fp.as_str());
         if touched_langs.contains(&Lang::Rust)
@@ -848,6 +939,7 @@ fn relink_js(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
+    js_workspaces: &js::WorkspaceMap,
     removed: &[String],
     added_any: bool,
     full_relink: bool,
@@ -905,6 +997,7 @@ fn relink_js(
                 &abs,
                 &repo.root,
                 &ex.resolver,
+                js_workspaces,
             );
             (p.rowid, resolved.target, resolved.external)
         })
@@ -1426,12 +1519,18 @@ pub fn sync_file(
                 Ok(bytes) => {
                     let st = stamp(&std::fs::metadata(abs)?)?;
                     let hash = blake3::hash(&bytes).as_bytes().to_vec();
+                    let js_workspaces = if matches!(lang, Lang::TypeScript | Lang::JavaScript) {
+                        build_js_workspaces_from_db(&repo.root, store.conn())?
+                    } else {
+                        js::WorkspaceMap::new()
+                    };
                     let x = ex.extract(
                         lang,
                         abs,
                         &repo.root,
                         &bytes,
                         repo.config.sql.dialect,
+                        &js_workspaces,
                         &mut tags::Worker::new(),
                     )?;
                     store.write(|tx| write_file(tx, &rel, lang, st, &hash, &x))?;

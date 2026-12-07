@@ -39,16 +39,16 @@
   <rect x="46" y="186" width="288" height="10" rx="5" fill="#9A9890"/>
 
   <text x="46" y="224" class="lbl" fill="#75746C">PUBLIC OUTLINES</text>
-  <text x="334" y="224" text-anchor="end" class="m" fill="#B44708">44.3 KB (38×)</text>
+  <text x="334" y="224" text-anchor="end" class="m" fill="#B44708">9.4 KB (179×)</text>
   <rect x="46" y="234" width="288" height="10" rx="5" fill="#E5E3DB"/>
-  <rect x="46" y="234" width="12" height="10" rx="5" fill="#F26A1B"/>
+  <rect x="46" y="234" width="6" height="10" rx="3" fill="#F26A1B"/>
 
   <text x="46" y="272" class="lbl" fill="#75746C">PRE-EDIT HOOK NOTE</text>
-  <text x="334" y="272" text-anchor="end" class="m" fill="#23935A">915 B (89×)</text>
+  <text x="334" y="272" text-anchor="end" class="m" fill="#23935A">2.1 KB · 455 tok (44×)</text>
   <rect x="46" y="282" width="288" height="10" rx="5" fill="#E5E3DB"/>
   <rect x="46" y="282" width="6" height="10" rx="3" fill="#23935A"/>
 
-  <text x="46" y="322" class="s" fill="#67665F">oxc · tree-sitter · gix · CODEOWNERS</text>
+  <text x="46" y="322" class="s" fill="#67665F">oxc · tree-sitter · sqlparser · gix</text>
 
   <!-- Connector 1 -> 2 -->
   <path d="M354 213 H396" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
@@ -57,7 +57,7 @@
   <rect x="396" y="84" width="328" height="258" rx="14" fill="#FAF9F6" stroke="#DCDAD2" stroke-width="1.2"/>
   <rect x="414" y="102" width="68" height="22" rx="6" fill="#FCEEE5"/>
   <text x="448" y="117" text-anchor="middle" class="lbl" fill="#B44708">STEP 02</text>
-  <text x="414" y="146" class="h2" fill="#141414">Local SQLite WAL graph</text>
+  <text x="414" y="146" class="h2" fill="#141414">Local SQLite v3 WAL graph</text>
 
   <rect x="414" y="162" width="292" height="114" rx="10" fill="#FFFFFF" stroke="#DCDAD2"/>
   <line x1="472" y1="219" x2="554" y2="190" stroke="#141414" stroke-opacity="0.45" stroke-width="1.6"/>
@@ -77,7 +77,7 @@
   <text x="414" y="302" class="m" fill="#B44708">36.4 ms</text>
   <text x="488" y="302" class="s" fill="#67665F">stat sync (4,584 files)</text>
   <text x="414" y="324" class="m" fill="#141414">7.6 ms</text>
-  <text x="488" y="324" class="s" fill="#67665F">PageRank · 6,238 edges</text>
+  <text x="488" y="324" class="s" fill="#67665F">PageRank · 8,380 edges</text>
 
   <!-- Connector 2 -> 3 -->
   <path d="M724 213 H766" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>

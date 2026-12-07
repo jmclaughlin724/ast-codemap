@@ -15,7 +15,7 @@ related:
 <SpecStrip
   items={[
     { label: "SessionStart", value: "175.6 ms briefing", note: "Hubs, scripts, owners, diagnostics" },
-    { label: "PreToolUse", value: "4.1 ms · 915 B", note: "Blast radius, covering tests, .sql pairs" },
+    { label: "PreToolUse", value: "4.1 ms · ≤ 2 KB", note: "Blast radius, covering tests, .sql pairs" },
     { label: "PostToolUse", value: "9.9 ms guard", note: "Load-time cycles & [[boundaries]]" },
   ]}
 />
@@ -32,7 +32,7 @@ sequenceDiagram
 
   CC->>CM: SessionStart (session-start)
   CM->>DB: Single-scan sync + hubs + diagnostics
-  CM-->>CC: additionalContext (<=10k chars) + watchPaths
+  CM-->>CC: additionalContext (<=2.4k chars) + watchPaths
   CC->>CM: SessionStart async (history)
   CM->>DB: Background gix commit walk + rename tracking
 
@@ -61,7 +61,7 @@ sequenceDiagram
 
 | Event | Action | Budget | What it does |
 | --- | --- | --- | --- |
-| `SessionStart` | `session-start` | `<= 10,000` chars | Runs a single work-tree scan (`sync` + manifest/config discovery), then injects the current branch, uncommitted files, manifests with runnable scripts, top `[session_start].hubs` non-generated files, and counts of import cycles, boundary violations, unresolved imports, and unparsed files. Also returns `watchPaths`. |
+| `SessionStart` | `session-start` | `<= 2,400` chars | Runs a single work-tree scan (`sync` + manifest/config discovery), then injects a priority-ordered briefing: branch/dirty state, top `[session_start].hubs` non-generated files, diagnostics counts (with unparsed reason breakdown), exact MCP tool signatures, and up to 6 non-fixture manifests with runnable scripts. Also returns `watchPaths`. |
 | `SessionStart` | `history` | Async (silent) | Runs asynchronously in the background so startup never blocks on git history, bringing `file_revs`, `author_revs`, and `pair_revs` up to date. |
 | `PreToolUse` (`Write`, `Edit`) | `pre-edit` | `<= 2,000` chars | Checks `hook_seen` first — if the file was already annotated in this session (and history hasn't newly finished), returns silently in ~4 ms without scanning the tree. Otherwise syncs and injects direct/transitive dependents, related tests, `CODEOWNERS`, main developer, and logically coupled files. If `history` finishes after the first edit, the next edit injects only the newly available history facts. |
 | `PostToolUse` (`Write`, `Edit`) | `post-edit` | `<= 2,000` chars | Re-indexes only the edited file (~10 ms on `facebook/react`) and reports strictly the problems **that edit introduced**: broken internal imports, boundary-rule violations, unparsed syntax errors, or `.codemap.toml` parse errors when editing the config file itself. |

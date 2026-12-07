@@ -1279,10 +1279,203 @@ fn mcp_server_lists_read_only_tools_and_returns_structured_content() {
         diagnostics["structuredContent"]["import_cycles"],
         json!([["src/a.ts", "src/b.ts"]])
     );
+    let diag_text = diagnostics["content"][0]["text"].as_str().unwrap();
+    assert!(
+        diag_text.contains("import cycles:") && diag_text.contains("src/a.ts"),
+        "MCP content[0].text must be compact readable text: {diag_text}"
+    );
+    assert!(
+        diag_text.chars().count() <= 9_500,
+        "MCP inline text must stay under 9500 chars"
+    );
     assert!(
         responses[3]["result"]["isError"] == true,
         "{}",
         responses[3]
+    );
+}
+
+#[test]
+fn repo_map_focus_filters_files_and_bounds_giant_skeletons() {
+    let f = Fixture::new();
+    let big_types: String = (0..120)
+        .map(|i| {
+            format!(
+                "export type BigRecord{i} = {{ fieldA: string; fieldB: number; index: {i} }};\n"
+            )
+        })
+        .collect();
+    f.write("packages/other/shared.ts", "export const shared = 1;\n");
+    f.write("packages/core/src/big.ts", &big_types);
+    f.write(
+        "packages/core/src/mid.ts",
+        "import { shared } from '../../other/shared';\nimport type { BigRecord0 } from './big';\nexport const mid = (x: BigRecord0) => [x, shared];\n",
+    );
+    f.write(
+        "packages/core/src/leaf.ts",
+        "import { mid } from './mid';\nimport type { BigRecord1 } from './big';\nexport const leaf = (x: BigRecord1) => [x, mid];\n",
+    );
+    f.init();
+    f.commit_all("Ada", "initial");
+
+    let map = f.json(&[
+        "map",
+        "--focus",
+        "packages/core/src",
+        "--limit",
+        "3",
+        "--max-chars",
+        "8000",
+    ]);
+    let files = map["files"].as_array().unwrap();
+    assert_eq!(
+        files.len(),
+        3,
+        "all 3 in-focus files must fit despite giant big.ts skeleton: {map}"
+    );
+    assert!(
+        files.iter().all(|m| m["path"]
+            .as_str()
+            .unwrap()
+            .starts_with("packages/core/src/")),
+        "focus must filter out packages/other/shared.ts: {map}"
+    );
+    let big = files
+        .iter()
+        .find(|m| m["path"] == "packages/core/src/big.ts")
+        .unwrap();
+    assert_eq!(
+        big["truncated"], true,
+        "giant skeleton must be fairly capped: {big}"
+    );
+    assert_eq!(
+        big["importers"], 2,
+        "MapFile must include direct importer counts: {big}"
+    );
+    assert_eq!(
+        big["transitive_dependents"], 2,
+        "MapFile must include transitive counts: {big}"
+    );
+}
+
+#[test]
+fn symbol_search_filters_exported_and_path_prefix_and_excludes_require_bindings() {
+    let f = Fixture::new();
+    f.write(
+        "pkg/a/env.js",
+        "const depEnv = require('./other');\nfunction privateEnv() { return depEnv; }\nfunction PublicEnv() {}\nmodule.exports = { PublicEnv };\n",
+    );
+    f.write("pkg/a/other.js", "module.exports = 1;\n");
+    f.write(
+        "pkg/b/env.ts",
+        "export class BetaEnv {}\nconst localBetaEnv = 1;\n",
+    );
+    f.init();
+    f.commit_all("Ada", "initial");
+
+    let all = f.json(&["symbols", "Env"]);
+    let names: Vec<&str> = all["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        !names.contains(&"depEnv"),
+        "require binding must be excluded: {names:?}"
+    );
+    assert_eq!(all["total_hits"], 4, "{all}");
+
+    let exp = f.json(&["symbols", "Env", "--exported-only"]);
+    assert_eq!(exp["total_hits"], 2, "{exp}");
+    assert!(
+        exp["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|h| h["exported"] == true)
+    );
+
+    let scoped = f.json(&[
+        "symbols",
+        "Env",
+        "--path-prefix",
+        "pkg/b",
+        "--exported-only",
+    ]);
+    assert_eq!(scoped["total_hits"], 1, "{scoped}");
+    assert_eq!(scoped["hits"][0]["name"], "BetaEnv");
+}
+
+#[test]
+fn js_workspace_packages_resolve_without_node_modules_in_impact() {
+    let f = Fixture::new();
+    f.write(
+        "packages/shared/package.json",
+        r#"{"name":"@acme/shared","exports":{".":"./src/index.ts"}}"#,
+    );
+    f.write("packages/shared/src/index.ts", "export const token = 42;\n");
+    f.write("packages/app/package.json", r#"{"name":"@acme/app"}"#);
+    f.write(
+        "packages/app/src/main.ts",
+        "import { token } from '@acme/shared';\nexport const run = () => token;\n",
+    );
+    f.write(
+        "packages/app/src/main.test.ts",
+        "import { run } from './main';\nrun();\n",
+    );
+    f.init();
+    f.commit_all("Ada", "initial");
+
+    let imp = f.json(&["impact", "packages/shared/src/index.ts"]);
+    assert_eq!(imp["total_dependents"], 2, "{imp}");
+    assert_eq!(imp["direct_dependents"], 1, "{imp}");
+    assert_eq!(imp["total_tests"], 1, "{imp}");
+    assert_eq!(strings(&imp["tests"]), ["packages/app/src/main.test.ts"]);
+}
+
+#[test]
+fn session_start_preserves_hubs_and_mcp_guidance_with_many_fixture_manifests() {
+    let f = typescript();
+    for i in 0..30 {
+        f.write(
+            &format!("fixtures/demo-{i:02}/package.json"),
+            &format!(
+                r#"{{"name":"demo-{i:02}","scripts":{{"build":"echo {i}","test":"echo {i}"}}}}"#
+            ),
+        );
+    }
+    f.commit_all("Ada", "add 30 fixture manifests");
+    let root = f.root();
+    let out = f
+        .hook(
+            "session-start",
+            &json!({"hook_event_name": "SessionStart", "session_id": "s-fix", "transcript_path": "/t", "cwd": root, "source": "startup"}),
+        )
+        .unwrap();
+    let ctx = out["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        ctx.chars().count() <= 2_400,
+        "SessionStart must stay lean (<= 2400 chars), got {}: {ctx}",
+        ctx.chars().count()
+    );
+    assert!(
+        ctx.contains("Most depended-on files:"),
+        "hubs must not be pushed out by fixture manifests: {ctx}"
+    );
+    assert!(
+        ctx.contains("Import cycles: 1."),
+        "diagnostics must not be pushed out: {ctx}"
+    );
+    assert!(
+        ctx.contains("repo_map("),
+        "MCP tool argument guide must be present: {ctx}"
+    );
+    assert!(
+        ctx.contains("more manifests"),
+        "omitted fixture manifests should be summarized: {ctx}"
     );
 }
 
@@ -1620,6 +1813,7 @@ fn plugin_manifests_and_versions_are_consistent() {
 
     for versioned in [
         "plugin.json",
+        "server.json",
         ".claude-plugin/plugin.json",
         ".codex-plugin/plugin.json",
         ".antigravity-plugin/plugin.json",
@@ -1648,6 +1842,7 @@ fn plugin_manifests_and_versions_are_consistent() {
         "mcp.json",
         ".mcp.json",
         "mcp_config.json",
+        "glama.json",
         "hooks.json",
         "hooks/hooks.json",
         "hooks/codex-hooks.json",

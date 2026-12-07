@@ -27,7 +27,7 @@
   <text x="44" y="31" class="lbl" fill="#75746C">BENCHMARK 02 · CONTEXT FOOTPRINT</text>
   <text x="28" y="55" class="h1" fill="#141414">Context payload reduction (bytes)</text>
   <rect x="810" y="24" width="202" height="28" rx="8" fill="#FCEEE5" stroke="#F26A1B" stroke-opacity="0.5"/>
-  <text x="911" y="42" text-anchor="middle" class="m" fill="#B44708">12.7× – 89× smaller</text>
+  <text x="911" y="42" text-anchor="middle" class="m" fill="#B44708">25× – 179× smaller</text>
 
   <!-- Chart body -->
   <rect x="28" y="70" width="984" height="184" rx="14" fill="#FAF9F6" stroke="#DCDAD2"/>
@@ -38,8 +38,8 @@
   <rect x="240" y="92" width="470" height="12" rx="4" fill="#9A9890"/>
   <text x="724" y="102" class="m" fill="#5E5D57">81.6 KB</text>
   <text x="994" y="102" text-anchor="end" class="s" fill="#67665F">Grep direct</text>
-  <rect x="240" y="110" width="6" height="12" rx="3" fill="#F26A1B"/>
-  <text x="258" y="120" class="m" fill="#B44708">915 B (89× smaller)</text>
+  <rect x="240" y="110" width="12" height="12" rx="3" fill="#F26A1B"/>
+  <text x="264" y="120" class="m" fill="#B44708">2.1 KB (39.4× bytes · 43.7× tok)</text>
   <text x="994" y="120" text-anchor="end" class="s" fill="#B44708">PreToolUse hook</text>
 
   <line x1="48" y1="135" x2="994" y2="135" stroke="#DCDAD2"/>
@@ -50,9 +50,9 @@
   <rect x="240" y="148" width="470" height="12" rx="4" fill="#9A9890"/>
   <text x="724" y="158" class="m" fill="#5E5D57">1.68 MB</text>
   <text x="994" y="158" text-anchor="end" class="s" fill="#67665F">Raw source</text>
-  <rect x="240" y="166" width="12" height="12" rx="4" fill="#F26A1B"/>
-  <text x="264" y="176" class="m" fill="#B44708">44.3 KB (38× smaller)</text>
-  <text x="994" y="176" text-anchor="end" class="s" fill="#B44708">codemap map</text>
+  <rect x="240" y="166" width="4" height="12" rx="2" fill="#F26A1B"/>
+  <text x="256" y="176" class="m" fill="#B44708">9.4 KB (179× bytes · 155× tok)</text>
+  <text x="994" y="176" text-anchor="end" class="s" fill="#B44708">codemap map --focus</text>
 
   <line x1="48" y1="191" x2="994" y2="191" stroke="#DCDAD2"/>
 
@@ -60,9 +60,9 @@
   <text x="48" y="218" class="t" fill="#141414">Symbol Lookup</text>
   <text x="48" y="234" class="s" fill="#67665F">Environment defs</text>
   <rect x="240" y="204" width="470" height="12" rx="4" fill="#9A9890"/>
-  <text x="724" y="214" class="m" fill="#5E5D57">140.4 KB</text>
+  <text x="724" y="214" class="m" fill="#5E5D57">141.5 KB</text>
   <text x="994" y="214" text-anchor="end" class="s" fill="#67665F">1,071 Grep lines</text>
-  <rect x="240" y="222" width="37" height="12" rx="4" fill="#F26A1B"/>
-  <text x="288" y="232" class="m" fill="#B44708">11.1 KB (12.7× smaller)</text>
-  <text x="994" y="232" text-anchor="end" class="s" fill="#B44708">38 AST decls</text>
+  <rect x="240" y="222" width="19" height="12" rx="4" fill="#F26A1B"/>
+  <text x="271" y="232" class="m" fill="#B44708">5.7 KB (25× bytes · 28.6× tok)</text>
+  <text x="994" y="232" text-anchor="end" class="s" fill="#B44708">34 AST decls</text>
 </svg>

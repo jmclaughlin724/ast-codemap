@@ -202,11 +202,17 @@
       }
     },
     "dependents": {
-      "description": "Files that import this file directly.",
+      "description": "Files that import this file directly (may be truncated to fit `max_chars`).",
       "type": "array",
       "items": {
         "$ref": "#/$defs/Dep"
       }
+    },
+    "direct_dependents": {
+      "description": "Total direct importers before truncation.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
     },
     "transitive_dependents": {
       "description": "Files that depend on this file at any depth (propagating dependency edges).",
@@ -254,10 +260,17 @@
       }
     },
     "symbols": {
+      "description": "Definitions in this file (may be truncated to fit `max_chars`).",
       "type": "array",
       "items": {
         "$ref": "#/$defs/SymbolOut"
       }
+    },
+    "total_symbols": {
+      "description": "Total definitions in this file before truncation.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
     },
     "truncated": {
       "type": "boolean"
@@ -274,6 +287,7 @@
     "external_imports",
     "unresolved_imports",
     "dependents",
+    "direct_dependents",
     "transitive_dependents",
     "tests",
     "codeowners",
@@ -281,6 +295,7 @@
     "revisions",
     "co_changes",
     "symbols",
+    "total_symbols",
     "truncated"
   ]
 }

@@ -1,1 +1,1 @@
-Definitions (functions, methods, classes, structs, enums, traits, types, ...) whose name contains the query, with file, line, and signature. For references to a symbol, use the LSP tool.
+Pure AST definitions (functions, methods, classes, structs, enums, traits, interfaces, types, variables, SQL tables/views — excluding ESM imports and CommonJS require bindings) whose name contains `query`, with file, line, and compact signature. Supports `kind`, `path_prefix`, `exported_only`, and `limit`. For references to a symbol, use the LSP tool.

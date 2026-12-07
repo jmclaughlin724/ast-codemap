@@ -16,6 +16,18 @@
         "null"
       ]
     },
+    "path_prefix": {
+      "description": "Only definitions in files under this directory (relative to the repository root).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "exported_only": {
+      "description": "Only exported / public definitions.",
+      "type": "boolean",
+      "default": false
+    },
     "limit": {
       "type": [
         "integer",
@@ -31,6 +43,7 @@
       ]
     },
     "max_chars": {
+      "description": "Upper bound on structured result size in characters (default 16000; omit unless truncated).",
       "type": [
         "integer",
         "null"

@@ -35,10 +35,15 @@ Install the `codemap` CLI and agent plugin once at the **user level** — hooks 
     Install the `codemap` binary onto your `PATH` from crates.io (or download a SHA-256-verified archive from [GitHub Releases]({{repository}}/releases)):
 
     ```bash
-    cargo install code-map
+    # macOS / Linux (prebuilt SHA-256-verified binary — no Rust toolchain required)
+    curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.sh | sh
 
-    # Or build from a local checkout:
-    # git clone {{repository}}.git && cd code-map && cargo install --path .
+    # Windows PowerShell:
+    # irm https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.ps1 | iex
+
+    # Or install via Cargo / cargo-binstall:
+    cargo install code-map
+    # cargo binstall code-map
     ```
 
     Only `git` is required at runtime (`cargo` is needed only when indexing Rust workspaces). When using a native agent plugin, the tracked launchers (`scripts/codemap`, `scripts/codemap.cmd`, `scripts/codemap.ps1`) also auto-download the matching prebuilt release binary with no Rust toolchain required.

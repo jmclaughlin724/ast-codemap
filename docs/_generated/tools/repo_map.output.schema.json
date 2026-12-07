@@ -12,6 +12,18 @@
           "type": "number",
           "format": "double"
         },
+        "importers": {
+          "description": "Files that directly depend on this file (propagating import edges).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "transitive_dependents": {
+          "description": "Files that depend on this file at any depth (propagating import edges).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
         "lang": {
           "type": "string"
         },
@@ -24,13 +36,15 @@
           "type": "string"
         },
         "truncated": {
-          "description": "The skeleton was cut at a line boundary to fit `max_chars`.",
+          "description": "The skeleton was cut at a line boundary to fit the file or response budget.",
           "type": "boolean"
         }
       },
       "required": [
         "path",
         "rank",
+        "importers",
+        "transitive_dependents",
         "lang",
         "entry_point",
         "skeleton",
@@ -50,19 +64,28 @@
       }
     },
     "indexed_files": {
-      "description": "Files in the map (parsed, non-generated source files).",
+      "description": "Files in the map scope (parsed, non-generated source files).",
       "type": "integer",
       "format": "uint",
       "minimum": 0
     },
     "unparsed_files": {
-      "description": "Indexed source files that failed to parse and are excluded from the map.",
+      "description": "Indexed source files in scope that failed to parse and are excluded from the map.",
       "type": "integer",
       "format": "uint",
       "minimum": 0
     },
+    "unparsed_reasons": {
+      "description": "Counts of unparsed source files in scope grouped by failure reason (`flow`, `syntax error`, ...).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
+      }
+    },
     "entry_points": {
-      "description": "Manifest-declared entry-point files (bin/lib/main/exports) in the work tree.",
+      "description": "Manifest-declared entry-point files (bin/lib/main/exports) in scope.",
       "type": "array",
       "items": {
         "type": "string"
@@ -75,7 +98,7 @@
       }
     },
     "omitted_files": {
-      "description": "Ranked files left out to stay under the character budget.",
+      "description": "Ranked files left out to stay under `limit` or `max_chars`.",
       "type": "integer",
       "format": "uint",
       "minimum": 0
@@ -101,6 +124,7 @@
     "focus",
     "indexed_files",
     "unparsed_files",
+    "unparsed_reasons",
     "entry_points",
     "files",
     "omitted_files",

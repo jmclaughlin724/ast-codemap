@@ -3,7 +3,9 @@
 //! output schema, and reports failures as tool errors (`isError`) that Claude can act on.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
+    fmt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -11,13 +13,16 @@ use std::{
 use anyhow::{Context, Result, anyhow};
 use rmcp::{
     ServerHandler, ServiceExt,
-    handler::server::wrapper::{Json, Parameters},
-    model::{Implementation, ServerCapabilities, ServerConfig},
+    handler::server::{tool::IntoCallToolResult, wrapper::Parameters},
+    model::{
+        CallToolResponse, CallToolResult, ContentBlock, Implementation, ServerCapabilities,
+        ServerConfig,
+    },
     tool, tool_handler, tool_router,
     transport::stdio,
 };
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     history,
@@ -27,16 +32,82 @@ use crate::{
     store::Store,
 };
 
+/// Default `max_chars` for `repo_map` over MCP (keeps structured JSON compact and prevents bloat).
+const MCP_REPO_MAP_DEFAULT_MAX_CHARS: usize = 10_000;
+/// Default `limit` for `repo_map` over MCP when the caller omits `limit`.
+const MCP_REPO_MAP_DEFAULT_LIMIT: usize = 15;
+/// Default `max_chars` for non-map MCP tools (enough for full impact/symbols without bloat).
+const MCP_DEFAULT_MAX_CHARS: usize = 16_000;
+/// Upper bound on caller-supplied `max_chars` over MCP so one tool call cannot flood context.
+const MCP_MAX_CHARS_CAP: usize = 25_000;
+/// Upper bound on `result.content[0].text` so MCP hosts with ~10 KB inline limits never spill
+/// responses to disk and force an extra `read_file` turn.
+const MCP_INLINE_TEXT_LIMIT: usize = 9_500;
+
+/// MCP tool result wrapper: advertises `outputSchema` via `JsonSchema` and populates
+/// `structuredContent` with the exact typed JSON object, while emitting token-dense `Display`
+/// text in `content[0].text` capped under `MCP_INLINE_TEXT_LIMIT` to prevent host file-spillover.
+struct McpOut<T>(T);
+
+impl<T: JsonSchema> JsonSchema for McpOut<T> {
+    fn schema_name() -> Cow<'static, str> {
+        T::schema_name()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        T::json_schema(generator)
+    }
+}
+
+fn cap_inline_text(text: String, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text;
+    }
+    let footer = "\n...(inline output capped at 9500 chars; narrow with focus/path_prefix/limit)";
+    let budget = limit.saturating_sub(footer.chars().count());
+    let mut out = String::new();
+    let mut used = 0usize;
+    for line in text.lines() {
+        let len = line.chars().count();
+        let extra = if out.is_empty() { len } else { len + 1 };
+        if used + extra > budget {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(line);
+        used += extra;
+    }
+    out.push_str(footer);
+    out
+}
+
+impl<T: Serialize + JsonSchema + fmt::Display + 'static> IntoCallToolResult for McpOut<T> {
+    fn into_call_tool_result(self) -> std::result::Result<CallToolResponse, rmcp::ErrorData> {
+        let text = cap_inline_text(self.0.to_string(), MCP_INLINE_TEXT_LIMIT);
+        let value = serde_json::to_value(self.0).map_err(|e| {
+            rmcp::ErrorData::internal_error(
+                format!("Failed to serialize structured content: {e}"),
+                None,
+            )
+        })?;
+        let mut res = CallToolResult::structured(value);
+        res.content = vec![ContentBlock::text(text)];
+        Ok(res.into())
+    }
+}
+
 const INSTRUCTIONS: &str = "\
 codemap indexes a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, Go, and SQL, \
 plus metadata, CODEOWNERS, and commit history for every non-ignored file (including docs, glossaries, schemas, and configs). \
-Use it for questions about structure and change risk: which files matter most (repo_map), what imports a file and what it \
-imports, its tests, owners, and co-changing files (file_context, works on any non-ignored file), what a change affects and who reviews it (impact), \
-CODEOWNERS and commit ownership and logically coupled files across all tracked files (ownership), import cycles, boundary-rule violations, broken \
-internal imports, and unparsed files (diagnostics), and manifests, scripts, and entry points (project_info). symbol_search \
-finds definitions by name substring. For a symbol's references, call hierarchy, types, and type errors, use the LSP tool \
-instead. Every tool takes an optional `repo` (any path inside the target repository; pass the workspace path explicitly \
-when running as a global plugin across workspaces) and `max_chars` (default 50000).";
+Use it to answer structural questions in one call: repo_map (pass focus to filter to a directory/files and limit for top-N hubs; \
+each file already includes PageRank, direct/transitive dependent counts, and exported skeletons), file_context (imports, direct and \
+transitive dependents, tests, owners, co-changes, and symbols), impact (exact total_dependents, direct_dependents, depth-grouped \
+dependents, tests, and reviewers), symbol_search (pure AST definitions excluding imports and CommonJS require bindings; supports \
+kind, path_prefix, exported_only, limit), ownership, diagnostics, and project_info. For symbol references, call hierarchy, types, \
+and type errors, use the LSP tool instead. Pass `repo` explicitly when running as a global plugin across workspaces; omit `max_chars` \
+on first call so responses stay compact and inline without file spillover.";
 
 /// Per-repository sync locks: index sync and history sync are decoupled so read-only structural
 /// tools never wait behind a cold-start git history walk.
@@ -54,12 +125,14 @@ pub struct CodeMap {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RepoMapArgs {
-    /// Paths (files or directories) to center the ranking on; empty ranks the whole repository.
+    /// Paths (files or directories) to center ranking on and filter results to; empty ranks the whole repository.
     #[serde(default)]
     pub focus: Vec<String>,
+    /// Maximum number of ranked files to return (default 15 over MCP).
+    pub limit: Option<usize>,
     /// Any path inside the target git repository.
     pub repo: Option<String>,
-    /// Upper bound on the JSON result size in characters.
+    /// Upper bound on structured result size in characters (default 10000; omit unless truncated).
     pub max_chars: Option<usize>,
 }
 
@@ -68,6 +141,7 @@ pub struct PathArgs {
     /// File path, relative to the repository root or absolute.
     pub path: String,
     pub repo: Option<String>,
+    /// Upper bound on structured result size in characters (default 16000; omit unless truncated).
     pub max_chars: Option<usize>,
 }
 
@@ -77,8 +151,14 @@ pub struct SymbolArgs {
     pub query: String,
     /// Only definitions of this kind (function, method, class, struct, enum, trait, interface, type, const, static, variable, module, macro, table, view, materialized_view, procedure, trigger, index, sequence, schema, policy).
     pub kind: Option<String>,
+    /// Only definitions in files under this directory (relative to the repository root).
+    pub path_prefix: Option<String>,
+    /// Only exported / public definitions.
+    #[serde(default)]
+    pub exported_only: bool,
     pub limit: Option<usize>,
     pub repo: Option<String>,
+    /// Upper bound on structured result size in characters (default 16000; omit unless truncated).
     pub max_chars: Option<usize>,
 }
 
@@ -90,6 +170,7 @@ pub struct ImpactArgs {
     /// Also include changes between the merge base of this revision and HEAD (e.g. `main`).
     pub base: Option<String>,
     pub repo: Option<String>,
+    /// Upper bound on structured result size in characters (default 16000; omit unless truncated).
     pub max_chars: Option<usize>,
 }
 
@@ -98,12 +179,14 @@ pub struct PrefixArgs {
     /// Only files under this directory (relative to the repository root).
     pub path_prefix: Option<String>,
     pub repo: Option<String>,
+    /// Upper bound on structured result size in characters (default 16000; omit unless truncated).
     pub max_chars: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RepoArgs {
     pub repo: Option<String>,
+    /// Upper bound on structured result size in characters (default 16000; omit unless truncated).
     pub max_chars: Option<usize>,
 }
 
@@ -142,7 +225,7 @@ impl CodeMap {
         repo: Option<String>,
         needs: Needs,
         f: impl FnOnce(&Ctx<'_>) -> Result<T> + Send + 'static,
-    ) -> Result<Json<T>, String> {
+    ) -> Result<McpOut<T>, String> {
         let start = match repo {
             Some(r) => {
                 let p = PathBuf::from(r);
@@ -179,7 +262,6 @@ impl CodeMap {
                     .index
                     .lock()
                     .map_err(|_| anyhow!("a previous sync panicked"))?;
-                extractors.clear_cache();
                 inventory::sync(&repo, &mut store, &extractors)?;
             }
             if matches!(needs, Needs::IndexAndHistory) {
@@ -195,109 +277,136 @@ impl CodeMap {
             })
         });
         match task.await {
-            Ok(Ok(v)) => Ok(Json(v)),
+            Ok(Ok(v)) => Ok(McpOut(v)),
             Ok(Err(e)) => Err(format!("{e:#}")),
             Err(e) => Err(format!("codemap task failed: {e}")),
         }
     }
 }
 
+fn mcp_budget(requested: Option<usize>, default: usize) -> Option<usize> {
+    Some(requested.unwrap_or(default).min(MCP_MAX_CHARS_CAP))
+}
+
 #[tool_router]
 impl CodeMap {
     #[tool(
-        description = "Files ranked by weighted importance in the import graph (PageRank, optionally centered on `focus`), each with its declaration skeleton, plus entry points and counts of import cycles, boundary violations, unresolved imports, and unparsed files.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Files ranked by weighted importance in the import graph (PageRank, filtered to `focus` when given), each with direct/transitive dependent counts and a bounded declaration skeleton, plus scoped entry points and counts of import cycles, boundary violations, unresolved imports, and unparsed files.",
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = rmcp::handler::server::tool::schema_for_output::<render::RepoMap>()
     )]
     async fn repo_map(
         &self,
         Parameters(a): Parameters<RepoMapArgs>,
-    ) -> Result<Json<render::RepoMap>, String> {
+    ) -> Result<McpOut<render::RepoMap>, String> {
+        let limit = Some(a.limit.unwrap_or(MCP_REPO_MAP_DEFAULT_LIMIT));
+        let max_chars = mcp_budget(a.max_chars, MCP_REPO_MAP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::Index, move |c| {
-            render::repo_map(c, &a.focus, a.max_chars)
+            render::repo_map(c, &a.focus, limit, max_chars)
         })
         .await
     }
 
     #[tool(
         description = "One file's imports, external packages, unresolved imports, direct and transitive dependents, related tests, CODEOWNERS owners, main developer by commits, files that change in the same commits, and its definitions. Works on any non-ignored work-tree file (code, SQL, docs/glossaries, schemas, configs).",
-        annotations(read_only_hint = true, open_world_hint = false)
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = rmcp::handler::server::tool::schema_for_output::<render::FileContext>()
     )]
     async fn file_context(
         &self,
         Parameters(a): Parameters<PathArgs>,
-    ) -> Result<Json<render::FileContext>, String> {
+    ) -> Result<McpOut<render::FileContext>, String> {
+        let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::IndexAndHistory, move |c| {
-            render::file_context(c, &a.path, a.max_chars)
+            render::file_context(c, &a.path, max_chars)
         })
         .await
     }
 
     #[tool(
-        description = "Definitions (functions, methods, classes, structs, enums, traits, types, ...) whose name contains the query, with file, line, and signature. For references to a symbol, use the LSP tool.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Pure AST definitions (functions, methods, classes, structs, enums, traits, interfaces, types, variables, SQL tables/views — excluding ESM imports and CommonJS require bindings) whose name contains `query`, with file, line, and compact signature. Supports `kind`, `path_prefix`, `exported_only`, and `limit`. For references to a symbol, use the LSP tool.",
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = rmcp::handler::server::tool::schema_for_output::<render::SymbolHits>()
     )]
     async fn symbol_search(
         &self,
         Parameters(a): Parameters<SymbolArgs>,
-    ) -> Result<Json<render::SymbolHits>, String> {
+    ) -> Result<McpOut<render::SymbolHits>, String> {
+        let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::Index, move |c| {
-            render::symbol_search(c, &a.query, a.kind.as_deref(), a.limit, a.max_chars)
+            render::symbol_search(
+                c,
+                &a.query,
+                a.kind.as_deref(),
+                a.path_prefix.as_deref(),
+                a.exported_only,
+                a.limit,
+                max_chars,
+            )
         })
         .await
     }
 
     #[tool(
-        description = "What a change affects: every file that depends on the changed files at any depth, the tests among them, and the CODEOWNERS reviewers. Defaults to the work tree's uncommitted changes; `base` adds the changes since the merge base with that revision.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "What a change affects: exact total and direct dependent counts, depth-grouped files that depend on the changed files at any depth, all covering test suites, and CODEOWNERS reviewers. Defaults to uncommitted changes; `base` adds changes since the merge base with that revision.",
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = rmcp::handler::server::tool::schema_for_output::<render::Impact>()
     )]
     async fn impact(
         &self,
         Parameters(a): Parameters<ImpactArgs>,
-    ) -> Result<Json<render::Impact>, String> {
+    ) -> Result<McpOut<render::Impact>, String> {
+        let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::Index, move |c| {
-            render::impact(c, &a.paths, a.base.as_deref(), a.max_chars)
+            render::impact(c, &a.paths, a.base.as_deref(), max_chars)
         })
         .await
     }
 
     #[tool(
         description = "Ownership and change history across all non-ignored work-tree files (code, SQL, docs/glossaries, configs): files by commit count (hotspots) with CODEOWNERS owners and main developer, and logically coupled file pairs (code-maat coupling).",
-        annotations(read_only_hint = true, open_world_hint = false)
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = rmcp::handler::server::tool::schema_for_output::<render::Ownership>()
     )]
     async fn ownership(
         &self,
         Parameters(a): Parameters<PrefixArgs>,
-    ) -> Result<Json<render::Ownership>, String> {
+    ) -> Result<McpOut<render::Ownership>, String> {
+        let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::IndexAndHistory, move |c| {
-            render::ownership(c, a.path_prefix.as_deref(), a.max_chars)
+            render::ownership(c, a.path_prefix.as_deref(), max_chars)
         })
         .await
     }
 
     #[tool(
         description = "Repository-level problems: load-time import cycles, .codemap.toml boundary-rule violations, internal imports that do not resolve, unparsed source files, CODEOWNERS syntax errors, and index limitations. Type and syntax errors come from the LSP tool.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = rmcp::handler::server::tool::schema_for_output::<render::Diagnostics>()
     )]
     async fn diagnostics(
         &self,
         Parameters(a): Parameters<PrefixArgs>,
-    ) -> Result<Json<render::Diagnostics>, String> {
+    ) -> Result<McpOut<render::Diagnostics>, String> {
+        let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::Index, move |c| {
-            render::diagnostics(c, a.path_prefix.as_deref(), a.max_chars)
+            render::diagnostics(c, a.path_prefix.as_deref(), max_chars)
         })
         .await
     }
 
     #[tool(
         description = "Branch, HEAD, changed files, file counts per parsed language plus non-code tracked files, and every manifest (package.json, Cargo.toml, pyproject.toml, go.mod, go.work) with its runner, scripts, entry points, and workspace members.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        annotations(read_only_hint = true, open_world_hint = false),
+        output_schema = rmcp::handler::server::tool::schema_for_output::<render::ProjectInfo>()
     )]
     async fn project_info(
         &self,
         Parameters(a): Parameters<RepoArgs>,
-    ) -> Result<Json<render::ProjectInfo>, String> {
+    ) -> Result<McpOut<render::ProjectInfo>, String> {
+        let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::Index, move |c| {
-            render::project_info(c, a.max_chars)
+            render::project_info(c, max_chars)
         })
         .await
     }

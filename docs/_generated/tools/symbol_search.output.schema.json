@@ -44,6 +44,12 @@
     "query": {
       "type": "string"
     },
+    "total_hits": {
+      "description": "Total matching declarations before `limit` or `max_chars` truncation.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
     "hits": {
       "type": "array",
       "items": {
@@ -56,6 +62,7 @@
   },
   "required": [
     "query",
+    "total_hits",
     "hits",
     "truncated"
   ]

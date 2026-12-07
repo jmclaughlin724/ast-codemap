@@ -158,6 +158,7 @@ function cmdPrepare(version) {
 
   for (const rel of [
     "plugin.json",
+    "server.json",
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
     ".antigravity-plugin/plugin.json",

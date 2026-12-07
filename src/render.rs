@@ -123,12 +123,16 @@ pub struct MapFile {
     pub path: String,
     /// Weighted PageRank of the file in the import graph (personalized to `focus` when given).
     pub rank: f64,
+    /// Files that directly depend on this file (propagating import edges).
+    pub importers: usize,
+    /// Files that depend on this file at any depth (propagating import edges).
+    pub transitive_dependents: usize,
     pub lang: String,
     /// True when a manifest declares this file as a repository entry point (bin, lib, main, exports).
     pub entry_point: bool,
     /// Declaration skeleton (clean TypeScript `.d.ts` or structural exported declarations).
     pub skeleton: String,
-    /// The skeleton was cut at a line boundary to fit `max_chars`.
+    /// The skeleton was cut at a line boundary to fit the file or response budget.
     pub truncated: bool,
 }
 
@@ -136,14 +140,16 @@ pub struct MapFile {
 pub struct RepoMap {
     pub root: String,
     pub focus: Vec<String>,
-    /// Files in the map (parsed, non-generated source files).
+    /// Files in the map scope (parsed, non-generated source files).
     pub indexed_files: usize,
-    /// Indexed source files that failed to parse and are excluded from the map.
+    /// Indexed source files in scope that failed to parse and are excluded from the map.
     pub unparsed_files: usize,
-    /// Manifest-declared entry-point files (bin/lib/main/exports) in the work tree.
+    /// Counts of unparsed source files in scope grouped by failure reason (`flow`, `syntax error`, ...).
+    pub unparsed_reasons: BTreeMap<String, usize>,
+    /// Manifest-declared entry-point files (bin/lib/main/exports) in scope.
     pub entry_points: Vec<String>,
     pub files: Vec<MapFile>,
-    /// Ranked files left out to stay under the character budget.
+    /// Ranked files left out to stay under `limit` or `max_chars`.
     pub omitted_files: usize,
     pub import_cycles: usize,
     pub boundary_violations: usize,
@@ -203,6 +209,32 @@ fn cut_to_fit(file: MapFile, budget: usize) -> Result<Option<MapFile>> {
     Ok(Some(cut))
 }
 
+/// Trim a single file's skeleton to at most `cap` chars at a clean line boundary so one huge
+/// types file cannot starve lower-ranked hubs in a multi-file `repo_map`.
+fn trim_skeleton(skel: String, cap: usize) -> (String, bool) {
+    if skel.chars().count() <= cap {
+        return (skel, false);
+    }
+    let mut out = String::new();
+    let mut used = 0usize;
+    for line in skel.lines() {
+        let len = line.chars().count();
+        let extra = if out.is_empty() { len } else { len + 1 };
+        if used + extra > cap {
+            if out.is_empty() {
+                out = line.chars().take(cap).collect();
+            }
+            return (out, true);
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(line);
+        used += extra;
+    }
+    (out, false)
+}
+
 /// An indexed file with its rank, before its skeleton is read.
 struct MapRow {
     id: i64,
@@ -211,22 +243,35 @@ struct MapRow {
     rank: f64,
 }
 
-pub fn repo_map(ctx: &Ctx<'_>, focus: &[String], max_chars: Option<usize>) -> Result<RepoMap> {
+pub fn repo_map(
+    ctx: &Ctx<'_>,
+    focus: &[String],
+    limit: Option<usize>,
+    max_chars: Option<usize>,
+) -> Result<RepoMap> {
     let max = max_chars.unwrap_or(DEFAULT_MAX_CHARS);
     let graph = Graph::load(ctx.conn())?;
     let focus: Vec<String> = focus
         .iter()
         .filter_map(|f| normalize_path(ctx.repo, f))
         .collect();
-    let seeds: Vec<usize> = (0..graph.len())
-        .filter(|&i| focus.iter().any(|f| under(&graph.paths[i], Some(f))))
-        .collect();
+    let in_focus = |p: &str| focus.is_empty() || focus.iter().any(|f| under(p, Some(f)));
+    let seeds: Vec<usize> = if focus.is_empty() {
+        Vec::new()
+    } else {
+        (0..graph.len())
+            .filter(|&i| in_focus(&graph.paths[i]))
+            .collect()
+    };
     if !focus.is_empty() && seeds.is_empty() {
         bail!("no indexed file is under {}", focus.join(", "));
     }
     let ranks = graph.rank(&seeds, &ctx.repo.config.pagerank)?;
     let rank_of = |p: &str| graph.node(p).map_or(0.0, |i| ranks[i]);
-    let entry_points = project::entry_point_files(ctx.repo, ctx.store)?;
+    let entry_points: Vec<String> = project::entry_point_files(ctx.repo, ctx.store)?
+        .into_iter()
+        .filter(|p| in_focus(p))
+        .collect();
     let entry_set: HashSet<String> = entry_points.iter().cloned().collect();
     let mut rows: Vec<MapRow> = Vec::new();
     {
@@ -236,6 +281,9 @@ pub fn repo_map(ctx: &Ctx<'_>, focus: &[String], max_chars: Option<usize>) -> Re
         let mut q = stmt.query([])?;
         while let Some(r) = q.next()? {
             let path: String = r.get(1)?;
+            if !in_focus(&path) {
+                continue;
+            }
             rows.push(MapRow {
                 id: r.get(0)?,
                 rank: rank_of(&path),
@@ -244,37 +292,91 @@ pub fn repo_map(ctx: &Ctx<'_>, focus: &[String], max_chars: Option<usize>) -> Re
             });
         }
     }
-    let unparsed_files: usize = ctx
-        .conn()
-        .query_row(
-            "SELECT count(*) FROM files WHERE lang IS NOT NULL AND parsed = 0",
-            [],
-            |r| r.get::<_, i64>(0),
-        )?
-        .try_into()?;
+    let mut unparsed_files: usize = 0;
+    let mut unparsed_reasons: BTreeMap<String, usize> = BTreeMap::new();
+    {
+        let mut stmt = ctx.conn().prepare(
+            "SELECT path, coalesce(unparsed_reason, 'parse error') FROM files WHERE lang IS NOT NULL AND parsed = 0",
+        )?;
+        let mut q = stmt.query([])?;
+        while let Some(r) = q.next()? {
+            let path: String = r.get(0)?;
+            if in_focus(&path) {
+                unparsed_files += 1;
+                let reason: String = r.get(1)?;
+                *unparsed_reasons.entry(reason).or_insert(0) += 1;
+            }
+        }
+    }
     rows.sort_by(|a, b| b.rank.total_cmp(&a.rank).then_with(|| a.path.cmp(&b.path)));
-    let diagnostics = diagnostics_with_graph(ctx, Some(&graph), None, Some(usize::MAX))?;
+    let single_prefix = (focus.len() == 1).then(|| focus[0].as_str());
+    let diagnostics = diagnostics_with_graph(ctx, Some(&graph), single_prefix, Some(usize::MAX))?;
+    let import_cycles = if focus.len() > 1 {
+        diagnostics
+            .import_cycles
+            .iter()
+            .filter(|c| c.iter().any(|p| in_focus(p)))
+            .count()
+    } else {
+        diagnostics.import_cycles.len()
+    };
+    let boundary_violations = if focus.len() > 1 {
+        diagnostics
+            .boundary_violations
+            .iter()
+            .filter(|v| in_focus(&v.from))
+            .count()
+    } else {
+        diagnostics.boundary_violations.len()
+    };
+    let unresolved_imports = if focus.len() > 1 {
+        diagnostics
+            .unresolved_imports
+            .iter()
+            .filter(|u| in_focus(&u.path))
+            .count()
+    } else {
+        diagnostics.unresolved_imports.len()
+    };
     let mut map = RepoMap {
         root: ctx.repo.root.display().to_string(),
         focus,
         indexed_files: rows.len(),
         unparsed_files,
+        unparsed_reasons,
         entry_points,
         files: Vec::new(),
         omitted_files: 0,
-        import_cycles: diagnostics.import_cycles.len(),
-        boundary_violations: diagnostics.boundary_violations.len(),
-        unresolved_imports: diagnostics.unresolved_imports.len(),
+        import_cycles,
+        boundary_violations,
+        unresolved_imports,
     };
+    let cap_per_file = rows.len() > 1 && limit != Some(1) && max < usize::MAX;
+    let per_file_skel_max = (max / 8).clamp(500, 1_200);
     let mut used = json_len(&map);
     for row in &rows {
+        if limit.is_some_and(|l| map.files.len() >= l) {
+            map.omitted_files = rows.len() - map.files.len();
+            break;
+        }
+        let raw_skel = skeleton(ctx.conn(), row.id)?;
+        let (skel, pre_truncated) = if cap_per_file {
+            trim_skeleton(raw_skel, per_file_skel_max)
+        } else {
+            (raw_skel, false)
+        };
+        let node = graph.node(&row.path);
+        let importers = node.map_or(0, |n| graph.propagating_dependents_of(n).len());
+        let transitive_dependents = node.map_or(0, |n| graph.reverse_reachable(&[n]).len());
         let file = MapFile {
             rank: row.rank,
+            importers,
+            transitive_dependents,
             entry_point: entry_set.contains(row.path.as_str()),
             path: row.path.clone(),
             lang: row.lang.to_string(),
-            skeleton: skeleton(ctx.conn(), row.id)?,
-            truncated: false,
+            skeleton: skel,
+            truncated: pre_truncated,
         };
         let comma = usize::from(!map.files.is_empty());
         let size = json_len(&file) + comma;
@@ -342,8 +444,10 @@ pub struct FileContext {
     pub imports: Vec<Dep>,
     pub external_imports: Vec<String>,
     pub unresolved_imports: Vec<UnresolvedImport>,
-    /// Files that import this file directly.
+    /// Files that import this file directly (may be truncated to fit `max_chars`).
     pub dependents: Vec<Dep>,
+    /// Total direct importers before truncation.
+    pub direct_dependents: usize,
     /// Files that depend on this file at any depth (propagating dependency edges).
     pub transitive_dependents: usize,
     /// Test files that depend on this file at any depth, sit beside it with the same stem, or
@@ -355,7 +459,10 @@ pub struct FileContext {
     pub revisions: i64,
     /// Files that change in the same commits (code-maat logical coupling, including non-code files).
     pub co_changes: Vec<Coupled>,
+    /// Definitions in this file (may be truncated to fit `max_chars`).
     pub symbols: Vec<SymbolOut>,
+    /// Total definitions in this file before truncation.
+    pub total_symbols: usize,
     pub truncated: bool,
 }
 
@@ -545,6 +652,8 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let codeowners = CodeOwners::load(&ctx.repo.root)?.and_then(|c| c.owners_of(&rel));
+    let direct_dependents = dependents.len();
+    let total_symbols = symbols.len();
     let mut out = FileContext {
         path: rel.clone(),
         lang: lang.map(|l| l.to_string()),
@@ -556,6 +665,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         external_imports: external.into_iter().collect(),
         unresolved_imports: unresolved,
         dependents,
+        direct_dependents,
         transitive_dependents: reach.len(),
         tests: tests.into_iter().collect(),
         codeowners,
@@ -563,6 +673,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         revisions: history::revisions(conn, &rel)?,
         co_changes: history::coupled(conn, &rel, &ctx.repo.config.coupling)?,
         symbols,
+        total_symbols,
         truncated: false,
     };
     let total = json_len(&out);
@@ -599,6 +710,8 @@ pub struct SymbolHit {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SymbolHits {
     pub query: String,
+    /// Total matching declarations before `limit` or `max_chars` truncation.
+    pub total_hits: usize,
     pub hits: Vec<SymbolHit>,
     pub truncated: bool,
 }
@@ -609,6 +722,8 @@ pub fn symbol_search(
     ctx: &Ctx<'_>,
     query: &str,
     kind: Option<&str>,
+    path_prefix: Option<&str>,
+    exported_only: bool,
     limit: Option<usize>,
     max_chars: Option<usize>,
 ) -> Result<SymbolHits> {
@@ -616,7 +731,8 @@ pub fn symbol_search(
     if q.is_empty() {
         bail!("query must not be empty");
     }
-    let limit = i64::try_from(limit.unwrap_or(usize::MAX)).unwrap_or(i64::MAX);
+    let prefix = path_prefix.and_then(|p| normalize_path(ctx.repo, p));
+    let pre = prefix.as_deref();
     let map = |r: &rusqlite::Row<'_>| {
         Ok(SymbolHit {
             path: r.get(0)?,
@@ -628,15 +744,15 @@ pub fn symbol_search(
             signature: r.get(6)?,
         })
     };
-    let hits: Vec<SymbolHit> = if q.chars().count() >= 3 {
+    let mut hits: Vec<SymbolHit> = if q.chars().count() >= 3 {
         let phrase = format!("\"{}\"", q.replace('"', "\"\""));
         let mut stmt = ctx.conn().prepare(
             "SELECT f.path, s.name, s.kind, s.line, s.exported, f.generated, s.signature
              FROM symbols_fts JOIN symbols s ON s.id = symbols_fts.rowid JOIN files f ON f.id = s.file_id
-             WHERE symbols_fts MATCH ?1 AND (?2 IS NULL OR s.kind = ?2)
-             ORDER BY f.generated ASC, lower(s.name) = lower(?3) DESC, s.exported DESC, bm25(symbols_fts), f.path, s.line LIMIT ?4",
+             WHERE symbols_fts MATCH ?1 AND (?2 IS NULL OR s.kind = ?2) AND (?3 = 0 OR s.exported = 1)
+             ORDER BY f.generated ASC, lower(s.name) = lower(?4) DESC, s.exported DESC, bm25(symbols_fts), f.path, s.line",
         )?;
-        stmt.query_map(params![phrase, kind, q, limit], map)?
+        stmt.query_map(params![phrase, kind, i32::from(exported_only), q], map)?
             .collect::<rusqlite::Result<_>>()?
     } else {
         let like = format!(
@@ -648,19 +764,31 @@ pub fn symbol_search(
         let mut stmt = ctx.conn().prepare(
             "SELECT f.path, s.name, s.kind, s.line, s.exported, f.generated, s.signature
              FROM symbols s JOIN files f ON f.id = s.file_id
-             WHERE s.name LIKE ?1 ESCAPE '\\' AND (?2 IS NULL OR s.kind = ?2)
-             ORDER BY f.generated ASC, lower(s.name) = lower(?3) DESC, s.exported DESC, length(s.name), f.path, s.line LIMIT ?4",
+             WHERE s.name LIKE ?1 ESCAPE '\\' AND (?2 IS NULL OR s.kind = ?2) AND (?3 = 0 OR s.exported = 1)
+             ORDER BY f.generated ASC, lower(s.name) = lower(?4) DESC, s.exported DESC, length(s.name), f.path, s.line",
         )?;
-        stmt.query_map(params![like, kind, q, limit], map)?
+        stmt.query_map(params![like, kind, i32::from(exported_only), q], map)?
             .collect::<rusqlite::Result<_>>()?
     };
+    if pre.is_some() {
+        hits.retain(|h| under(&h.path, pre));
+    }
+    let total_hits = hits.len();
+    let mut limit_truncated = false;
+    if let Some(lim) = limit
+        && hits.len() > lim
+    {
+        hits.truncate(lim);
+        limit_truncated = true;
+    }
     let mut out = SymbolHits {
         query: q.to_string(),
+        total_hits,
         hits,
-        truncated: false,
+        truncated: limit_truncated,
     };
     let total = json_len(&out);
-    out.truncated = fit(
+    out.truncated |= fit(
         total,
         max_chars.unwrap_or(DEFAULT_MAX_CHARS),
         vec![&mut out.hits],
@@ -685,7 +813,13 @@ pub struct Impact {
     pub changed: Vec<String>,
     /// Changed files that are not indexed source files (docs, configs, ...).
     pub changed_not_indexed: Vec<String>,
+    /// Total files depending on `changed` at any depth (before truncation).
+    pub total_dependents: usize,
+    /// Files directly importing `changed` (depth == 1, before truncation).
+    pub direct_dependents: usize,
     pub dependents: Vec<Dependent>,
+    /// Total covering test files (before truncation).
+    pub total_tests: usize,
     /// Test files among the changed files and their dependents (including files with inline tests).
     pub tests: Vec<String>,
     /// CODEOWNERS owners of the changed files.
@@ -746,6 +880,10 @@ pub fn impact(
         .filter_map(|p| owners.as_ref()?.owners_of(p))
         .flat_map(|o| o.owners)
         .collect();
+    let total_dependents = dependents.len();
+    let direct_dependents = dependents.iter().filter(|d| d.depth == 1).count();
+    let tests_vec: Vec<String> = tests.into_iter().collect();
+    let total_tests = tests_vec.len();
     let mut out = Impact {
         base: base.map(str::to_string),
         changed_not_indexed: changed
@@ -754,8 +892,11 @@ pub fn impact(
             .cloned()
             .collect(),
         changed: changed.into_iter().collect(),
+        total_dependents,
+        direct_dependents,
         dependents,
-        tests: tests.into_iter().collect(),
+        total_tests,
+        tests: tests_vec,
         reviewers: reviewers.into_iter().collect(),
         truncated: false,
     };
@@ -1127,25 +1268,107 @@ fn truncated(f: &mut fmt::Formatter<'_>, t: bool) -> fmt::Result {
     }
 }
 
+/// Longest directory prefix shared by at least 60% of `paths` (when `>= 4` paths and prefix
+/// length >= 15 chars), used to avoid repeating 50-character monorepo prefixes on every line.
+fn dominant_dir_prefix(paths: &[&str]) -> Option<String> {
+    if paths.len() < 4 {
+        return None;
+    }
+    let threshold = (paths.len() * 6).div_ceil(10);
+    let mut prefix_segs: Vec<&str> = Vec::new();
+    loop {
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for &p in paths {
+            let mut segs = p.split('/');
+            let mut ok = true;
+            for &want in &prefix_segs {
+                if segs.next() != Some(want) {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if let Some(next) = segs.next()
+                && segs.next().is_some()
+            {
+                *counts.entry(next).or_insert(0) += 1;
+            }
+        }
+        let best = counts.into_iter().max_by_key(|&(_, c)| c);
+        match best {
+            Some((seg, count)) if count >= threshold => prefix_segs.push(seg),
+            _ => break,
+        }
+    }
+    let joined = prefix_segs.join("/");
+    (joined.len() >= 15).then_some(joined)
+}
+
+fn single_line_sig(sig: &str) -> String {
+    let mut out = String::with_capacity(sig.len().min(200));
+    let mut in_space = false;
+    for ch in sig.trim().chars() {
+        if ch.is_whitespace() {
+            if !in_space {
+                out.push(' ');
+                in_space = true;
+            }
+        } else {
+            out.push(ch);
+            in_space = false;
+        }
+    }
+    out
+}
+
 impl fmt::Display for RepoMap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {} files ranked", self.root, self.indexed_files)?;
+        write!(f, "{}", self.root)?;
+        if !self.focus.is_empty() {
+            write!(f, " [focus: {}]", self.focus.join(", "))?;
+        }
+        write!(f, ": {} parsed files", self.indexed_files)?;
         if self.unparsed_files > 0 {
-            write!(f, " ({} unparsed)", self.unparsed_files)?;
+            if self.unparsed_reasons.is_empty() {
+                write!(f, " ({} unparsed)", self.unparsed_files)?;
+            } else {
+                let breakdown: Vec<String> = self
+                    .unparsed_reasons
+                    .iter()
+                    .map(|(k, v)| format!("{v} {k}"))
+                    .collect();
+                write!(
+                    f,
+                    " ({} unparsed: {})",
+                    self.unparsed_files,
+                    breakdown.join(", ")
+                )?;
+            }
         }
         writeln!(
             f,
             "; {} import cycles, {} boundary violations, {} unresolved imports",
             self.import_cycles, self.boundary_violations, self.unresolved_imports
         )?;
-        list(f, "entry points", &self.entry_points)?;
-        for file in &self.files {
+        if !self.entry_points.is_empty() {
+            list(
+                f,
+                &format!("entry points ({})", self.entry_points.len()),
+                &self.entry_points,
+            )?;
+        }
+        for (idx, file) in self.files.iter().enumerate() {
             writeln!(
                 f,
-                "\n## {} ({}, rank {:.5}{}{})",
+                "\n## {}. {} ({}, rank {:.5}, {} direct / {} transitive dependents{}{})",
+                idx + 1,
                 file.path,
                 file.lang,
                 file.rank,
+                file.importers,
+                file.transitive_dependents,
                 if file.entry_point {
                     ", entry point"
                 } else {
@@ -1175,9 +1398,10 @@ impl fmt::Display for FileContext {
         };
         writeln!(
             f,
-            "{} ({}{}{})",
+            "{} ({}, {} commits{}{})",
             self.path,
             self.lang.as_deref().unwrap_or("non-code"),
+            self.revisions,
             if self.generated { ", generated" } else { "" },
             parse_note
         )?;
@@ -1186,33 +1410,53 @@ impl fmt::Display for FileContext {
         }
         list(
             f,
-            "imports",
+            &format!("imports ({})", self.imports.len()),
             &self
                 .imports
                 .iter()
-                .map(|d| format!("{} ({}, line {})", d.path, d.kind, d.line))
+                .map(|d| format!("{} ({}, L{})", d.path, d.kind, d.line))
                 .collect::<Vec<_>>(),
         )?;
-        list(f, "external imports", &self.external_imports)?;
+        if !self.external_imports.is_empty() {
+            writeln!(
+                f,
+                "external imports ({}): {}",
+                self.external_imports.len(),
+                self.external_imports.join(", ")
+            )?;
+        }
         list(
             f,
-            "unresolved imports",
+            &format!("unresolved imports ({})", self.unresolved_imports.len()),
             &self
                 .unresolved_imports
                 .iter()
-                .map(|u| format!("{} (line {})", u.specifier, u.line))
+                .map(|u| format!("{} (L{})", u.specifier, u.line))
                 .collect::<Vec<_>>(),
         )?;
+        let dep_title = if self.dependents.len() < self.direct_dependents {
+            format!(
+                "dependents ({} direct [showing {}], {} transitive)",
+                self.direct_dependents,
+                self.dependents.len(),
+                self.transitive_dependents
+            )
+        } else {
+            format!(
+                "dependents ({} direct, {} transitive)",
+                self.direct_dependents, self.transitive_dependents
+            )
+        };
         list(
             f,
-            &format!("dependents ({} transitive)", self.transitive_dependents),
+            &dep_title,
             &self
                 .dependents
                 .iter()
-                .map(|d| format!("{} ({})", d.path, d.kind))
+                .map(|d| format!("{} ({}, L{})", d.path, d.kind, d.line))
                 .collect::<Vec<_>>(),
         )?;
-        list(f, "tests", &self.tests)?;
+        list(f, &format!("tests ({})", self.tests.len()), &self.tests)?;
         if let Some(o) = &self.codeowners {
             writeln!(
                 f,
@@ -1234,7 +1478,7 @@ impl fmt::Display for FileContext {
         }
         list(
             f,
-            "changes together with",
+            &format!("changes together with ({})", self.co_changes.len()),
             &self
                 .co_changes
                 .iter()
@@ -1246,21 +1490,41 @@ impl fmt::Display for FileContext {
                 })
                 .collect::<Vec<_>>(),
         )?;
+        let sym_title = if self.symbols.len() < self.total_symbols {
+            format!(
+                "symbols ({} total, showing {})",
+                self.total_symbols,
+                self.symbols.len()
+            )
+        } else {
+            format!("symbols ({})", self.total_symbols)
+        };
         list(
             f,
-            "symbols",
+            &sym_title,
             &self
                 .symbols
                 .iter()
                 .map(|s| {
-                    format!(
-                        "{}:{} {} {}{}",
-                        self.path,
-                        s.line,
-                        s.kind,
-                        s.name,
-                        if s.exported { " (exported)" } else { "" }
-                    )
+                    let sig = single_line_sig(&s.signature);
+                    if sig.is_empty() {
+                        format!(
+                            "L{} {} {}{}",
+                            s.line,
+                            s.kind,
+                            s.name,
+                            if s.exported { " (exported)" } else { "" }
+                        )
+                    } else {
+                        format!(
+                            "L{} {} {}{} — {}",
+                            s.line,
+                            s.kind,
+                            s.name,
+                            if s.exported { " (exported)" } else { "" },
+                            sig
+                        )
+                    }
                 })
                 .collect::<Vec<_>>(),
         )?;
@@ -1272,20 +1536,48 @@ impl fmt::Display for SymbolHits {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.hits.is_empty() {
             writeln!(f, "no definitions match {:?}", self.query)?;
+            return Ok(());
         }
-        for h in &self.hits {
+        if self.hits.len() < self.total_hits {
             writeln!(
                 f,
-                "{}:{} {} {}{}{}",
-                h.path,
-                h.line,
-                h.kind,
-                h.name,
-                if h.exported { " (exported)" } else { "" },
-                if h.generated { " [generated]" } else { "" }
+                "{} symbol declarations matching {:?} (showing {}):",
+                self.total_hits,
+                self.query,
+                self.hits.len()
             )?;
-            for line in h.signature.lines() {
-                writeln!(f, "    {line}")?;
+        } else {
+            writeln!(
+                f,
+                "{} symbol declarations matching {:?}:",
+                self.total_hits, self.query
+            )?;
+        }
+        for h in &self.hits {
+            let sig = single_line_sig(&h.signature);
+            if sig.is_empty() {
+                writeln!(
+                    f,
+                    "{}:{} {} {}{}{}",
+                    h.path,
+                    h.line,
+                    h.kind,
+                    h.name,
+                    if h.exported { " (exported)" } else { "" },
+                    if h.generated { " [generated]" } else { "" }
+                )?;
+            } else {
+                writeln!(
+                    f,
+                    "{}:{} {} {}{}{} — {}",
+                    h.path,
+                    h.line,
+                    h.kind,
+                    h.name,
+                    if h.exported { " (exported)" } else { "" },
+                    if h.generated { " [generated]" } else { "" },
+                    sig
+                )?;
             }
         }
         truncated(f, self.truncated)
@@ -1301,19 +1593,73 @@ impl fmt::Display for Impact {
             writeln!(f, "no changes")?;
             return Ok(());
         }
-        list(f, "changed", &self.changed)?;
-        list(f, "changed (not indexed)", &self.changed_not_indexed)?;
         list(
             f,
-            "dependents",
-            &self
-                .dependents
-                .iter()
-                .map(|d| format!("{} (depth {})", d.path, d.depth))
-                .collect::<Vec<_>>(),
+            &format!("changed ({})", self.changed.len()),
+            &self.changed,
         )?;
-        list(f, "tests", &self.tests)?;
-        list(f, "reviewers", &self.reviewers)?;
+        list(
+            f,
+            &format!("changed (not indexed, {})", self.changed_not_indexed.len()),
+            &self.changed_not_indexed,
+        )?;
+        if self.total_dependents > 0 {
+            if self.dependents.len() < self.total_dependents {
+                writeln!(
+                    f,
+                    "dependents ({} total, {} direct; showing {}):",
+                    self.total_dependents,
+                    self.direct_dependents,
+                    self.dependents.len()
+                )?;
+            } else {
+                writeln!(
+                    f,
+                    "dependents ({} total, {} direct):",
+                    self.total_dependents, self.direct_dependents
+                )?;
+            }
+            let dep_paths: Vec<&str> = self.dependents.iter().map(|d| d.path.as_str()).collect();
+            let base = dominant_dir_prefix(&dep_paths);
+            let base_slash = base.as_deref().map(|b| format!("{b}/"));
+            if let Some(b) = &base {
+                writeln!(f, "  [base: {b}/]")?;
+            }
+            let mut by_depth: BTreeMap<u32, (Vec<&str>, Vec<&str>)> = BTreeMap::new();
+            for d in &self.dependents {
+                let entry = by_depth.entry(d.depth).or_default();
+                if let Some(bs) = &base_slash
+                    && let Some(rel) = d.path.strip_prefix(bs.as_str())
+                {
+                    entry.0.push(rel);
+                } else {
+                    entry.1.push(d.path.as_str());
+                }
+            }
+            for (depth, (under_base, other)) in by_depth {
+                let total_at_depth = under_base.len() + other.len();
+                let mut combined: Vec<String> = Vec::with_capacity(total_at_depth);
+                combined.extend(under_base.into_iter().map(str::to_string));
+                combined.extend(other.into_iter().map(|p| {
+                    if base.is_some() {
+                        format!("/{p}")
+                    } else {
+                        p.to_string()
+                    }
+                }));
+                writeln!(
+                    f,
+                    "  depth {depth} ({total_at_depth}): {}",
+                    combined.join(", ")
+                )?;
+            }
+        }
+        list(f, &format!("tests ({})", self.total_tests), &self.tests)?;
+        list(
+            f,
+            &format!("reviewers ({})", self.reviewers.len()),
+            &self.reviewers,
+        )?;
         truncated(f, self.truncated)
     }
 }

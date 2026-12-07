@@ -11,3 +11,4 @@ dist/
 docs/_generated/types/
 .DS_Store
 Thumbs.db
+.vscode/

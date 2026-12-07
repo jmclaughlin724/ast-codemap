@@ -1,1 +1,1 @@
-What a change affects: every file that depends on the changed files at any depth, the tests among them, and the CODEOWNERS reviewers. Defaults to the work tree's uncommitted changes; `base` adds the changes since the merge base with that revision.
+What a change affects: exact total and direct dependent counts, depth-grouped files that depend on the changed files at any depth, all covering test suites, and CODEOWNERS reviewers. Defaults to uncommitted changes; `base` adds changes since the merge base with that revision.
