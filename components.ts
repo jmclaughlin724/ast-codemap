@@ -13,5 +13,6 @@ export default defineComponents({
     VisualOverview: "./components/VisualOverview.astro",
     VisualPipelineChart: "./components/VisualPipelineChart.astro",
     BenchmarkDeck: "./components/BenchmarkDeck.astro",
+    AgentSetupPrompt: "./components/AgentSetupPrompt.astro",
   },
 });

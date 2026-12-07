@@ -11,7 +11,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/jmclaughlin724/code-map/ci.yml?branch=master&style=flat-square&labelColor=141414)](https://github.com/jmclaughlin724/code-map/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-141414?style=flat-square&labelColor=67665F)](LICENSE)
 
-[Documentation](https://jmclaughlin724.github.io/code-map/) &middot; [Quickstart](#install) &middot; [Benchmarks](#default-ai-agent-search-vs-codemap) &middot; [Releases](https://github.com/jmclaughlin724/code-map/releases)
+[Documentation](https://jmclaughlin724.github.io/code-map/) &middot; [AI Setup Prompt](#set-up-with-your-ai-agent) &middot; [Quickstart](#install) &middot; [Benchmarks](#default-ai-agent-search-vs-codemap) &middot; [Releases](https://github.com/jmclaughlin724/code-map/releases)
 
 **Stop letting AI coding agents burn tokens on blind `Glob`/`Grep` guesswork — give them instant, 100%-accurate repo context (blast radius, covering tests, architecture hubs, `CODEOWNERS`, and git co-changes) in one local Rust binary.**
 
@@ -110,6 +110,32 @@ cargo bench --bench codemap
 
 ## Install
 
+### Set up with your AI agent
+
+Copy and paste this prompt into **Claude Code**, **OpenAI Codex**, **Google Antigravity**, **Nous Hermes Agent**, or any coding agent to install `codemap`, register its plugin/MCP server, and index your repository automatically (use GitHub's copy button in the top-right corner of the block):
+
+```text
+Install and configure `codemap` (https://github.com/jmclaughlin724/code-map) for this repository:
+
+1. Install the `codemap` CLI onto PATH if `codemap --version` is not already available:
+   - If `cargo` is installed: run `cargo install code-map`.
+   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/code-map/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
+
+2. Enable the `codemap` plugin or MCP server for your own agent harness:
+   - Claude Code: `claude plugin marketplace add jmclaughlin724/code-map && claude plugin install codemap@code-map`
+   - OpenAI Codex: `codex plugin marketplace add jmclaughlin724/code-map && codex plugin add codemap@code-map`
+   - Google Antigravity: clone `https://github.com/jmclaughlin724/code-map.git` to `~/.local/share/code-map` (or pull latest if present) and run `agy plugin install ~/.local/share/code-map`
+   - Nous Hermes Agent: `hermes plugins install jmclaughlin724/code-map && hermes plugins enable codemap`
+   - Any other MCP-capable agent: register a stdio MCP server running `codemap mcp`
+
+3. Initialize and verify `codemap` in the current git work tree:
+   - If neither `.codemap.toml` nor `.codemap/config.toml` exists at the repository root, ask whether to create a shared `.codemap.toml` (`codemap init`) or a gitignored local config (`codemap init --local`; use `--local` if running non-interactively).
+   - Run `codemap index --full`, `codemap map`, and `codemap diagnostics` to build the index and confirm setup succeeded.
+   - Reference https://jmclaughlin724.github.io/code-map/llms.txt if you need configuration or tool details.
+```
+
+### Manual CLI & plugin install
+
 Prebuilt binaries for **macOS (Apple Silicon & Intel)**, **Linux (`x86_64` & `aarch64`)**, and **Windows (`x86_64` & `aarch64`)** are published on [GitHub Releases](https://github.com/jmclaughlin724/code-map/releases) with `SHA256SUMS`. When installed as an agent plugin, `scripts/codemap` (macOS/Linux) and `scripts/codemap.cmd` / `scripts/codemap.ps1` (Windows) automatically download and SHA-256-verify the matching release binary — **no Rust toolchain required** (falling back to `cargo build --release` when developing from source).
 
 To install the standalone `codemap` CLI onto your `PATH` (or grab a binary directly from [Releases](https://github.com/jmclaughlin724/code-map/releases)):
@@ -124,7 +150,7 @@ cargo install --git https://github.com/jmclaughlin724/code-map
 
 Then enable the plugin in your agent of choice:
 
-### Claude Code
+#### Claude Code
 
 ```bash
 # Install from this repository's marketplace
@@ -135,7 +161,7 @@ claude plugin install codemap@code-map
 claude --plugin-dir /path/to/code-map
 ```
 
-### OpenAI Codex
+#### OpenAI Codex
 
 ```bash
 # Install via Codex plugin marketplace
@@ -146,7 +172,7 @@ codex plugin add codemap@code-map
 codex mcp add codemap -- codemap mcp
 ```
 
-### Google Antigravity
+#### Google Antigravity
 
 ```bash
 # Validate and install local checkout as an Antigravity plugin
@@ -154,7 +180,7 @@ agy plugin validate /path/to/code-map
 agy plugin install /path/to/code-map
 ```
 
-### Nous Hermes Agent
+#### Nous Hermes Agent
 
 ```bash
 # Install as a portable Agent Plugins v1 package
