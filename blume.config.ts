@@ -45,6 +45,25 @@ export default defineConfig({
     },
   },
   navigation: {
+    sidebar: [
+      "/",
+      {
+        label: "Getting Started",
+        items: ["/quickstart", "/integrations"],
+      },
+      {
+        label: "Guides",
+        items: ["/usage-guide"],
+      },
+      {
+        label: "Reference",
+        items: ["/configuration", "/mcp-tools", "/hooks", "/cli"],
+      },
+      {
+        label: "Architecture",
+        items: ["/how-it-works", "/benchmarks"],
+      },
+    ],
     actions: [
       { href: "/benchmarks", label: "Benchmarks" },
       { href: "/changelog", label: "Changelog" },

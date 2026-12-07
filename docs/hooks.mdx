@@ -1,14 +1,13 @@
 ---
 title: Agent lifecycle hooks
 description: How codemap's hooks inject repository context at session start and catch regressions across Claude, Codex, Antigravity, and Hermes.
+icon: zap
 sidebar:
-  label: Hooks
-  order: 7
+  label: Lifecycle hooks
 related:
   - /integrations
   - /mcp-tools
   - /benchmarks
-  - /usage-guide
 ---
 
 `codemap hook [--agent <claude|codex|antigravity|hermes>] <action>` handles lifecycle events read from `stdin` and emits the exact wire JSON each agent harness expects. Claude Code input and output types are generated at build time from `@anthropic-ai/claude-agent-sdk@0.3.337`.
@@ -21,12 +20,7 @@ related:
   ]}
 />
 
-- **Claude Code (`--agent claude`, default)**: wired in `hooks/hooks.json` with `SessionStart` (`additionalContext` + `watchPaths`), async `history`, `PreToolUse` / `PostToolUse` on `Write|Edit`, `FileChanged`, and `SessionEnd`.
-- **OpenAI Codex (`--agent codex`)**: wired in `hooks/codex-hooks.json` (or `.codex/hooks.json`) with strict `additionalProperties: false` wire output (no `watchPaths` on `SessionStart`) and `apply_patch` `*** Update File:` path extraction.
-- **Google Antigravity (`--agent antigravity`)**: wired in root `hooks.json` with camelCase input parsing, `SessionStart` `injectSteps`, and `PostToolUse` live re-indexing on `edit_file|write_file` (returning `{}`).
-- **Nous Hermes Agent (`--agent hermes`)**: wired in `~/.hermes/config.yaml` (`pre_llm_call` once-per-session `{"context": ...}` + `post_tool_call` on `write_file|patch` returning `{}`).
-
-See [Agent integrations](/integrations) for complete per-agent installation and hook configs.
+`--agent` selects the wire format (`claude` default, `codex`, `antigravity`, or `hermes`) so each harness receives its exact hook schema — see [Agent integrations](/integrations#setup-by-agent) for installation and config files.
 
 ## Session lifecycle
 
@@ -102,5 +96,3 @@ You can invoke any hook action from the shell by piping an event payload on stdi
 printf '{"hook_event_name":"SessionStart","session_id":"test","transcript_path":"/tmp/t","cwd":"%s","source":"startup"}\n' "$PWD" \
   | codemap hook session-start | jq .
 ```
-
-See [Benchmarks](/benchmarks) for measured subprocess latencies of `session-start`, `pre-edit`, and `post-edit` on `facebook/react`.

@@ -2,16 +2,16 @@
 title: codemap, a repository map for AI coding agents
 description: Give AI coding agents instant, accurate repo context instead of blind Glob/Grep — MCP server, hooks, and CLI for Claude, Codex, Antigravity, and Hermes.
 mode: wide
+icon: compass
 sidebar:
   label: Introduction
-  order: 1
 ---
 
 **Stop letting AI coding agents burn tokens on blind `Glob`/`Grep` guesswork — give them instant, 100%-accurate repo context (blast radius, covering tests, architecture hubs, `CODEOWNERS`, and git co-changes) in one local Rust binary.**
 
-By default, AI coding agents explore a repository by guessing filenames (`Glob`), searching text (`Grep`), and reading full files (`Read`). Text search does not understand real imports, path aliases, barrel re-exports, indirect tests, or commit history — so agents burn tens of thousands of tokens while missing downstream files and tests a change actually affects.
+By default, AI coding agents explore repositories with filename guesses (`Glob`), raw text scans (`Grep`), and full-file reads (`Read`). Text search misses real imports, path aliases, barrel re-exports, indirect tests, and commit history — burning tens of thousands of tokens while missing downstream files and tests a change actually affects.
 
-**`codemap`** replaces that guesswork with a single local Rust binary that parses **TypeScript, JavaScript, Rust, Python, and Go** plus `.git` commit history into a local SQLite database, updates only changed files in milliseconds, and delivers answers automatically across **Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent**.
+**`codemap`** replaces that guesswork with a single local Rust binary that parses **TypeScript, JavaScript, Rust, Python, and Go** plus `.git` commit history into a local SQLite database, updates only changed files in milliseconds, and delivers answers automatically across **Claude Code, OpenAI Codex, Google Antigravity, Nous Hermes Agent**, and any stdio MCP client.
 
 <VisualOverview />
 
@@ -27,18 +27,6 @@ By default, AI coding agents explore a repository by guessing filenames (`Glob`)
   </Card>
 </CardGroup>
 
-## How it works
-
-1. **Indexes your repository once (< 1 second):** Reads source files, `CODEOWNERS`, and git commit history into a gitignored local file (`.codemap/index-v2.sqlite3`).
-2. **Stays fresh in milliseconds:** Checks file timestamps on every turn (~36 ms across 4,584 files in `facebook/react`); unchanged files are skipped and edited files re-index in ~10 ms.
-3. **Answers the questions text search gets wrong:** Surfaces the most important files as compact code outlines, traces real direct and multi-hop dependents, finds covering tests even several hops away, flags non-code `.sql`/config co-changes, and checks for import cycles or layer violations.
-
-<RunlitFigure
-  name="architecture-pipeline"
-  alt="How codemap works — 4-stage local Rust architecture pipeline"
-  caption="How codemap turns a git repository into a fast local map for Claude Code, Codex, Antigravity, Hermes, and CI."
-/>
-
 ## When to use codemap vs. LSP and Grep
 
 codemap complements — rather than duplicates — your agent's built-in tools. Pick the right layer for the question:
@@ -53,12 +41,14 @@ codemap complements — rather than duplicates — your agent's built-in tools. 
 
 ## Supported languages
 
-| Language | Parser & outlines | Module & test resolution | External tools required |
+Every supported ecosystem is indexed into the same local SQLite graph, including mixed-language monorepos. See [How it works](/how-it-works#language-extractors-and-module-resolvers) for AST parser and module-resolver internals.
+
+| Language | Workspaces & manifests | Test conventions | External tools required |
 | --- | --- | --- | --- |
-| **TypeScript / JavaScript** | `oxc` + diagnostic-aware `oxc_isolated_declarations` (JSX in `.js`, TSX fallback for `@flow`, CommonJS + ESM) | `oxc_resolver` (`tsconfig.json` `paths`, `#imports`, ESM `.js` to `.ts`/`.tsx` aliases, pure barrel filtering) | None |
-| **Rust** | Single-pass `tree-sitter-rust` AST (`struct`, `enum`, `trait`, `const`, `static`, `impl` outlines, inline `#[cfg(test)]`) | `cargo metadata` target trees, `mod` / `#[path]`, `use`, inline `crate::` paths, `CARGO_BIN_EXE_` test edges | `cargo` on `PATH` |
-| **Python** | Single-pass `tree-sitter-python` AST (multi-line signatures, class-grouped outlines) | Native AST resolver for root and `src/` layouts, `__init__.py`, `.pyi`, PEP 420 namespaces, `if TYPE_CHECKING:` | None |
-| **Go** | Single-pass `tree-sitter-go` AST (exported structs, interfaces, functions, methods) | Native `go.mod` and `go.work` resolver, intra-module packages, external/unresolved classification, `*_test.go` edges | None |
+| **TypeScript / JavaScript** | `package.json` workspaces & `#imports`, `tsconfig.json` `paths` | `__tests__/`, `*.test.*`, `*.spec.*`, `*-test.*` | None |
+| **Rust** | `Cargo.toml` workspaces & crate targets | `tests/`, inline `#[cfg(test)]`, `CARGO_BIN_EXE_` | `cargo` on `PATH` |
+| **Python** | `pyproject.toml` (PEP 621, Poetry, PDM, Hatch), `src/` & flat layouts | `tests/`, `test_*.py`, `*_test.py` | None |
+| **Go** | `go.mod` & multi-module `go.work` workspaces | Same-package `*_test.go` | None |
 
 ## Where to go next
 
@@ -67,14 +57,12 @@ codemap complements — rather than duplicates — your agent's built-in tools. 
     Copy the tailored setup prompt for your coding agent — or install codemap {{version}} manually in under two minutes.
   </Card>
   <Card title="Agent integrations" icon="plug" href="/integrations">
-    Install and validate codemap in Claude Code, Codex, Antigravity, and Hermes Agent.
+    Configure user-level or project-level plugins, standalone MCP, and hooks across supported coding agents.
   </Card>
   <Card title="Usage guide" icon="book-open" href="/usage-guide">
-    Roll out codemap in any repo: local vs. committed config, monorepos, boundaries, and CI gates.
+    Roll out codemap in real repositories: local vs. committed config, monorepos, boundaries, and CI gates.
   </Card>
   <Card title="Benchmarks" icon="gauge" href="/benchmarks">
     Measured accuracy, context payload savings, and latencies comparing default agent search vs. codemap.
   </Card>
 </CardGroup>
-
-Read [How it works](/how-it-works) for the end-to-end architecture and internals, review the [Configuration reference](/configuration) for every `.codemap.toml` key, or check the [Changelog](/changelog) for release notes.

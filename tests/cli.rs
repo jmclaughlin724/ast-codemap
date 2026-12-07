@@ -1317,6 +1317,7 @@ fn docs_reference_is_current() {
             .title("codemap CLI reference".to_string())
             .show_footer(false),
     )
+    .replacen("# codemap CLI reference\n\n", "", 1)
     .replace("\n###### ", "\n### ");
     expected.push(Generated {
         path: dir.join("_cli.md"),

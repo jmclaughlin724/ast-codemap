@@ -1,13 +1,13 @@
 ---
 title: Configuration reference (.codemap.toml)
 description: Every key in .codemap.toml or local .codemap/config.toml, precedence rules, defaults, Taplo JSON Schema support, and .codemap directory layout.
+icon: settings
 sidebar:
   label: Configuration
-  order: 5
 related:
   - /usage-guide
   - /quickstart
-  - /how-it-works
+  - /cli
 ---
 
 Each indexed git work tree requires either a `.codemap.toml` at its root (`codemap init`) or a gitignored local config at `.codemap/config.toml` (`codemap init --local`). If both exist, `.codemap.toml` takes precedence.
@@ -92,7 +92,7 @@ Parameters for weighted personalized PageRank over the import graph (`alpha`, `m
 
 <AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="PageRankConfig" />
 
-## The `.codemap/` directory
+## The `.codemap/` directory [#the-codemap-directory]
 
 codemap stores its SQLite v2 index (`index-v2.sqlite3`), the config's JSON Schema (`config.schema.json`), and any `--local` config (`config.toml`) inside `.codemap/` at the work-tree root:
 
@@ -110,4 +110,8 @@ Stale `index-v1.sqlite3` files from earlier versions are removed automatically w
 
 ## Full JSON Schema
 
+<Expandable title="View raw config.schema.json">
+
 <include>./_generated/config.schema.json</include>
+
+</Expandable>

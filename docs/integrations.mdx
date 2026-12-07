@@ -1,60 +1,22 @@
 ---
 title: Agent integrations
-description: Install and configure codemap across Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent using native plugins, MCP, skills, and hooks.
+description: Configure user-level or project-level codemap plugins, standalone MCP, skills, and lifecycle hooks across coding agent harnesses.
+icon: plug
 sidebar:
-  label: Integrations
-  order: 3
+  label: Agent integrations
 related:
   - /quickstart
-  - /usage-guide
   - /hooks
   - /mcp-tools
 ---
 
-One repository and one compiled Rust binary ship native, zero-collision plugin, MCP, skill, and lifecycle hook configurations for **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**.
-
-## Verified CLI and SDK versions
-
-All manifests, wire schemas, and validation gates were tested against the latest current releases of each platform:
-
-| Platform | Verified CLI / Runtime | Applicable SDK / Spec | Manifests shipped in `code-map` |
-| --- | --- | --- | --- |
-| **Claude Code** | `claude 2.1.337` | `@anthropic-ai/claude-agent-sdk@0.3.337` | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json`, `hooks/hooks.json`, `skills/codemap/SKILL.md` |
-| **OpenAI Codex** | `@openai/codex@0.174.0` | `@openai/codex-sdk@0.174.0` | `.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`, `mcp.json`, `hooks/codex-hooks.json`, `skills/codemap/SKILL.md` |
-| **Google Antigravity** | Antigravity `v2.38.0` / `agy 1.0.1` | `https://antigravity.google/schemas/v1/plugin.json` | `.antigravity-plugin/plugin.json`, `mcp_config.json`, `hooks.json`, `assets/logo.svg`, `skills/codemap/SKILL.md` |
-| **Nous Hermes Agent** | Hermes Agent `v0.23.6` | Portable **Agent Plugins v1.0.0** (`agent-plugins.org`) | `plugin.json`, `mcp.json`, `skills/codemap/SKILL.md` (+ optional shell hooks in `~/.hermes/config.yaml`) |
-
-## Capability comparison
-
-| Feature | Claude Code | OpenAI Codex | Google Antigravity | Hermes Agent |
-| --- | --- | --- | --- | --- |
-| **1-command plugin install** | `claude plugin install` or `--plugin-dir` | `codex plugin marketplace add` + `add` | `agy plugin install <path>` | `hermes plugins install` + `enable` |
-| **7 read-only MCP tools** | Yes (`.mcp.json`) | Yes (`mcp.json` or `codex mcp add`) | Yes (`mcp_config.json`) | Yes (`mcp.json` or `config.yaml`) |
-| **Progressive skill (`SKILL.md`)** | Auto-loaded (`skills/codemap/`) | Auto-loaded (`skills/codemap/`) | Auto-loaded (`/codemap`) | Auto-loaded (`skills_list`) |
-| **SessionStart context injection** | `additionalContext` + `watchPaths` | `additionalContext` (strict 2-field wire) | `injectSteps` (`systemMessage`) | `pre_llm_call` (`context`, once per session) |
-| **Edit-loop hooks** | `PreToolUse` + `PostToolUse` (`Write\|Edit`) | `PreToolUse` + `PostToolUse` (`Write\|Edit\|apply_patch`) | `PostToolUse` (`edit_file\|write_file`, live sync) | `post_tool_call` (`write_file\|patch`, live sync) |
-| **Workspace root resolution** | `CLAUDE_PROJECT_DIR` (automatic) | `CODEX_PROJECT_DIR` / `cwd` / `repo` arg | `PLUGIN_ROOT` guard → pass `repo` arg | `PLUGIN_ROOT` guard → pass `repo` arg |
-
-:::note[Automatic `PLUGIN_ROOT` workspace guard]
-When Antigravity, Hermes, or Codex launches a plugin's stdio MCP server (`scripts/codemap mcp`), the server process often runs with `cwd == PLUGIN_ROOT` (inside `~/.gemini/config/plugins/codemap` or `~/.hermes/plugins/codemap`). `codemap mcp` detects when `cwd == PLUGIN_ROOT` without `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR` and prompts the model to pass the target workspace path in the `repo` argument rather than accidentally indexing the plugin's own install directory.
-:::
-
-## Choosing user-level vs. project-level scope
-
-**Default to user-level installation** for the `codemap` CLI and your agent plugin: because `codemap` activates only in git work trees containing `.codemap.toml` or `.codemap/config.toml`, hooks exit silently (`0` tokens, `0` indexing) everywhere else. Use project-level plugin/MCP config only when you want teammates cloning a repository to inherit the integration automatically.
-
-| Agent | User-level (install once, recommended) | Project-level (shared in git) |
-| --- | --- | --- |
-| **Claude Code** | `claude plugin install --scope user codemap@code-map` or `claude mcp add --scope user ...` (`~/.claude/settings.json`) | `claude plugin install --scope project codemap@code-map` (`.claude/settings.json`) or `--scope project` MCP (`.mcp.json`); `--scope local` for gitignored single-repo testing |
-| **OpenAI Codex** | `codex plugin add codemap@code-map` or `codex mcp add ...` (`~/.codex/config.toml` & `~/.codex/hooks.json`) | Commit `.codex/config.toml` (`[mcp_servers.codemap]`) and `.codex/hooks.json` inside the repository |
-| **Google Antigravity** | `agy plugin install` (`~/.gemini/config/plugins/codemap`, workspace passed via `repo`) | Commit `.codemap.toml` via `codemap init` so workspace tools & hooks activate for the team |
-| **Nous Hermes Agent** | `hermes plugins install` (`~/.hermes/plugins/codemap` & `~/.hermes/config.yaml`) | Commit `.codemap.toml` via `codemap init` so workspace queries share team rules |
+One repository and one compiled Rust binary ship native, zero-collision plugin, MCP, skill, and lifecycle hook configurations for **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** — plus standard stdio MCP for any other MCP-capable client.
 
 ## Setup by agent
 
 <AgentSetupPrompt compact />
 
-Or install manually: install the Rust CLI once (`cargo install code-map`, or `cargo install --path .` from a clone of `code-map`) so `codemap init` is on your `PATH`, then follow the tab for your agent.
+To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#install-and-load-the-plugin)), then follow the tab for your agent harness:
 
 <Tabs>
   <Tab title="Claude Code & Desktop">
@@ -182,10 +144,7 @@ Or install manually: install the Rust CLI once (`cargo install code-map`, or `ca
     agy plugin list
     ```
 
-    Once enabled, Antigravity automatically:
-    - Exposes all seven `codemap` MCP tools via `mcp_config.json` (`./scripts/codemap mcp`, resolving to `scripts/codemap.cmd` on Windows).
-    - Loads `skills/codemap/SKILL.md` progressively (and exposes `/codemap`).
-    - Injects repository context at `SessionStart` via `injectSteps` and re-indexes edited files after `edit_file`/`write_file` via `hooks.json` (`codemap hook --agent antigravity ...`).
+    Once enabled, Antigravity automatically exposes all seven `codemap` MCP tools via `mcp_config.json`, loads `skills/codemap/SKILL.md` (`/codemap`), injects repository context at `SessionStart` via `injectSteps`, and re-indexes edited files after `edit_file`/`write_file` via `hooks.json`.
 
     ### Option B — Standalone global MCP (`~/.gemini/config/mcp_config.json`)
 
@@ -268,9 +227,50 @@ Or install manually: install the Rust CLI once (`cargo install code-map`, or `ca
   </Tab>
 </Tabs>
 
-## How agent manifests coexist cleanly
+:::note[Automatic `PLUGIN_ROOT` workspace guard]
+When Antigravity, Hermes, or Codex launches a plugin's stdio MCP server (`scripts/codemap mcp`), the server process often runs with `cwd == PLUGIN_ROOT` (inside `~/.gemini/config/plugins/codemap` or `~/.hermes/plugins/codemap`). `codemap mcp` detects when `cwd == PLUGIN_ROOT` without `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR` and prompts the model to pass the target workspace path in the `repo` argument rather than accidentally indexing the plugin's own install directory.
+:::
 
-Every agent harness reads its own manifest paths without colliding on disk:
+## Choosing user-level vs. project-level scope
+
+**Default to user-level installation** for the `codemap` CLI and your agent plugin: because `codemap` activates only in git work trees containing `.codemap.toml` or `.codemap/config.toml`, hooks exit silently (`0` tokens, `0` indexing) everywhere else. Use project-level plugin/MCP config only when you want teammates cloning a repository to inherit the integration automatically.
+
+| Agent | User-level (install once, recommended) | Project-level (shared in git) |
+| --- | --- | --- |
+| **Claude Code** | `claude plugin install --scope user codemap@code-map` or `claude mcp add --scope user ...` (`~/.claude/settings.json`) | `claude plugin install --scope project codemap@code-map` (`.claude/settings.json`) or `--scope project` MCP (`.mcp.json`); `--scope local` for gitignored single-repo testing |
+| **OpenAI Codex** | `codex plugin add codemap@code-map` or `codex mcp add ...` (`~/.codex/config.toml` & `~/.codex/hooks.json`) | Commit `.codex/config.toml` (`[mcp_servers.codemap]`) and `.codex/hooks.json` inside the repository |
+| **Google Antigravity** | `agy plugin install` (`~/.gemini/config/plugins/codemap`, workspace passed via `repo`) | Commit `.codemap.toml` via `codemap init` so workspace tools & hooks activate for the team |
+| **Nous Hermes Agent** | `hermes plugins install` (`~/.hermes/plugins/codemap` & `~/.hermes/config.yaml`) | Commit `.codemap.toml` via `codemap init` so workspace queries share team rules |
+
+## Capability and version matrix
+
+### Feature support by harness
+
+| Feature | Claude Code | OpenAI Codex | Google Antigravity | Hermes Agent |
+| --- | --- | --- | --- | --- |
+| **1-command plugin install** | `claude plugin install` or `--plugin-dir` | `codex plugin marketplace add` + `add` | `agy plugin install <path>` | `hermes plugins install` + `enable` |
+| **7 read-only MCP tools** | Yes (`.mcp.json`) | Yes (`mcp.json` or `codex mcp add`) | Yes (`mcp_config.json`) | Yes (`mcp.json` or `config.yaml`) |
+| **Progressive skill (`SKILL.md`)** | Auto-loaded (`skills/codemap/`) | Auto-loaded (`skills/codemap/`) | Auto-loaded (`/codemap`) | Auto-loaded (`skills_list`) |
+| **SessionStart context injection** | `additionalContext` + `watchPaths` | `additionalContext` (strict 2-field wire) | `injectSteps` (`systemMessage`) | `pre_llm_call` (`context`, once per session) |
+| **Edit-loop hooks** | `PreToolUse` + `PostToolUse` (`Write\|Edit`) | `PreToolUse` + `PostToolUse` (`Write\|Edit\|apply_patch`) | `PostToolUse` (`edit_file\|write_file`, live sync) | `post_tool_call` (`write_file\|patch`, live sync) |
+| **Workspace root resolution** | `CLAUDE_PROJECT_DIR` (automatic) | `CODEX_PROJECT_DIR` / `cwd` / `repo` arg | `PLUGIN_ROOT` guard → pass `repo` arg | `PLUGIN_ROOT` guard → pass `repo` arg |
+
+### Verified CLI and SDK versions
+
+All manifests, wire schemas, and validation gates were tested against the latest releases of each platform:
+
+| Platform | Verified CLI / Runtime | Applicable SDK / Spec | Manifests shipped in `code-map` |
+| --- | --- | --- | --- |
+| **Claude Code** | `claude 2.1.337` | `@anthropic-ai/claude-agent-sdk@0.3.337` | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json`, `hooks/hooks.json`, `skills/codemap/SKILL.md` |
+| **OpenAI Codex** | `@openai/codex@0.174.0` | `@openai/codex-sdk@0.174.0` | `.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`, `mcp.json`, `hooks/codex-hooks.json`, `skills/codemap/SKILL.md` |
+| **Google Antigravity** | Antigravity `v2.38.0` / `agy 1.0.1` | `https://antigravity.google/schemas/v1/plugin.json` | `.antigravity-plugin/plugin.json`, `mcp_config.json`, `hooks.json`, `assets/logo.svg`, `skills/codemap/SKILL.md` |
+| **Nous Hermes Agent** | Hermes Agent `v0.23.6` | Portable **Agent Plugins v1.0.0** (`agent-plugins.org`) | `plugin.json`, `mcp.json`, `skills/codemap/SKILL.md` (+ optional shell hooks in `~/.hermes/config.yaml`) |
+
+## Repository manifest layout
+
+Every agent harness reads its own manifest paths in `code-map` without colliding on disk:
+
+<Expandable title="View how multi-agent plugin manifests coexist on disk">
 
 <FileTree>
 
@@ -308,4 +308,4 @@ Every agent harness reads its own manifest paths without colliding on disk:
 
 </FileTree>
 
-After installing the plugin in your agent, initialize any target repository with `codemap init` or `codemap init --local` — see the [Usage guide](/usage-guide) for configuration and workflow recipes.
+</Expandable>

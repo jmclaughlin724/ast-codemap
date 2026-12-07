@@ -1,48 +1,28 @@
 ---
 title: Architecture and how codemap works
 description: How codemap performs incremental sync, single-pass AST extraction, cross-file import resolution, weighted PageRank, rename-aware coupling, and SQLite indexing.
-mode: wide
+icon: layers
 sidebar:
   label: How it works
-  order: 9
 related:
   - /benchmarks
   - /configuration
-  - /usage-guide
+  - /mcp-tools
 ---
 
 codemap is designed around a single engineering constraint: every query and agent hook must be **fast enough to run synchronously on every turn** without a background daemon, language server warmup, or stale cache.
 
-<VisualPipelineChart />
-
-## How it works
-
 <RunlitFigure
-  name="how-it-works-explainer"
-  alt="How codemap works in three steps"
-  caption="How codemap strips implementation bodies into a local SQLite graph and runs synchronously across every agent turn."
+  name="architecture-pipeline"
+  alt="How codemap works — 4-stage local Rust architecture pipeline"
+  caption="How codemap turns a git repository into a fast local SQLite graph for coding agents and CI."
 />
-
-Before diving into the internals below, here is the simple mental model of what happens every time your agent starts a session or edits a file:
-
-1. **Read only what changed:** Instead of re-scanning your entire repository, codemap checks each file's timestamp and size. If nothing changed, it does almost zero work (~36 ms for 4,584 files). If you edited one file, only that file is parsed (~10 ms).
-2. **Save a compact map, not full source code:** For each file, codemap stores its public outline (function, class, struct, and type signatures), the exact files it imports, its test status, its `CODEOWNERS` team, and which files historically change alongside it in git — all in one local SQLite file (`.codemap/index-v2.sqlite3`).
-3. **Answer structural questions directly:** When an agent needs to understand a folder, check what breaks before an edit, or find covering tests, codemap answers directly from the map — replacing 6–20 noisy `Glob`/`Grep`/`Read` turns with one exact response.
 
 ## Incremental sync pipeline
 
 Every CLI command, MCP tool call, and modifying hook runs `inventory::sync` before reading from SQLite:
 
-```mermaid
-flowchart LR
-  W["1. Walk Repo"] --> S{"2. Unchanged?"}
-  S -->|Yes · 36 ms| SKIP["Skip Parse"]
-  S -->|No| H{"3. Same Hash?"}
-  H -->|Yes| META["Update Meta"]
-  H -->|No| AST["4. Parallel AST"]
-  AST --> RES["5. Link Graph"]
-  RES --> TX["6. SQLite Write"]
-```
+<VisualPipelineChart />
 
 1. **Work-tree walk (`ignore`)**: Walks the git work tree respecting `.gitignore`, `.git/info/exclude`, and `.codemap.toml`'s `exclude` globs, capturing `(mtime_ns, size)` from filesystem metadata.
 2. **`stat` short-circuit**: If a file's `(mtime_ns, size)` matches the stored row in SQLite, codemap skips reading the file completely — an unchanged 4,584-file repository verifies in ~36 ms.
@@ -53,7 +33,7 @@ flowchart LR
    - **Rust, Python, and Go**: Resolved across the full file table using `resolve::rust`, `resolve::python`, and `resolve::go`.
 6. **Atomic SQLite write**: All updated files, symbols, skeletons, and edges are committed inside a single WAL-mode write transaction.
 
-## Language extractors and declaration skeletons
+## Language extractors and module resolvers [#language-extractors-and-module-resolvers]
 
 | Language | Definitions & skeletons | Module & import resolution |
 | --- | --- | --- |
@@ -69,13 +49,6 @@ Edges stored in the `imports` table carry a `kind`, a `weight` (the number of im
 - **Load-time import cycles**: Tarjan's strongly connected components algorithm runs strictly over load-time edges (`static`, `re_export`, `require`, `use`, `python`, `go`). Type-only imports (`import type`, `if TYPE_CHECKING:`), dynamic `import()`, and Rust `mod` declarations never produce false cycles.
 - **Pure re-export barrel filtering**: During reverse reachability (`file_context` and `impact`), if an intermediate file is a pure re-export barrel (`index.ts` whose outgoing edges are re-exports), codemap checks whether the downstream consumer's imported symbol set intersects the symbols re-exported from the changed target. Disjoint consumers are pruned, preventing barrel files from falsely marking an entire monorepo as impacted.
 - **Rust `mod` containment**: `mod foo;` in `lib.rs` links `lib.rs` to `foo.rs` structurally, but `mod` edges do not propagate transitive reverse reachability across `lib.rs` to unrelated callers that never import `foo`.
-
-```mermaid
-flowchart LR
-  A["Edit: auth.js"] --> B["Barrel: index.ts"]
-  B -->|AuthBadge match| C["Impacted: app.tsx + spec"]
-  B -.->|Disjoint symbol| D["Pruned: calc_view.ts"]
-```
 
 ## Weighted personalized PageRank
 
@@ -120,5 +93,3 @@ All state lives in `.codemap/index-v2.sqlite3` in WAL mode with `STRICT` tables 
 | `rust_items`, `python_items`, `go_items` | Per-file raw AST import records used for fast cross-file re-resolution |
 | `file_revs`, `author_revs`, `pair_revs` | `code-maat` revision counts, per-author touches, and co-change pair counts |
 | `hook_seen` | Per-session deduplication state (`session_id`, `path`, `with_history`) powering the ~4 ms `PreToolUse` fast-path |
-
-See [Benchmarks](/benchmarks) for measured throughput, latency, and SQLite storage metrics on `facebook/react` and `codemap` itself.

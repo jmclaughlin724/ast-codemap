@@ -1,13 +1,13 @@
 ---
 title: MCP server tools reference
 description: The seven read-only tools served by codemap mcp over stdio — arguments, output schemas, concurrency, budgeting, and when to call each tool.
+icon: wrench
 sidebar:
   label: MCP tools
-  order: 6
 related:
   - /hooks
-  - /usage-guide
   - /cli
+  - /integrations
 ---
 
 Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**) exposes these seven read-only tools via `codemap mcp` over stdio using structured JSON output schemas.
@@ -26,19 +26,19 @@ Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google A
 - **Split concurrency locks**: Inside the long-lived MCP server, each repository holds separate `index` and `history` locks. Fast structural calls (`repo_map`, `symbol_search`, `diagnostics`, `impact`) never block while a commit-history update is running.
 - **Repository targeting**: Every tool accepts an optional `repo` path (any file or directory inside a configured git work tree). When `CODEMAP_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, or `CODEX_PROJECT_DIR` is set — or when the server runs inside a workspace — `repo` defaults to that directory; when launched inside `PLUGIN_ROOT` as a global plugin (Antigravity, Hermes, Codex), callers pass the workspace path explicitly in `repo` (see [Agent integrations](/integrations)).
 - **Bounded responses**: Every tool accepts `max_chars` (default `50,000`), truncating lower-priority entries cleanly — and trimming declaration skeletons when necessary — so responses never overflow the agent's context window.
-- **Complements LSP**: codemap answers structure, blast radius, tests, ownership, and history. For exact go-to-definition, symbol references, call hierarchy, or compiler/type errors, use your agent or editor's built-in LSP tool.
+- **Complements LSP**: For go-to-definition, symbol references, or compiler diagnostics, use your host's LSP tool — see [When to use codemap vs. LSP and Grep](/#when-to-use-codemap-vs-lsp-and-grep).
 
 ## Tool selection guide
 
 | Question | Tool | Key inputs |
 | --- | --- | --- |
-| Which files matter most here, and what do they export? | `repo_map` | `focus`, `max_chars` |
-| What imports this file, what tests cover it, and what changes with it? | `file_context` | `path` |
-| Where is a symbol matching substring `X` defined? | `symbol_search` | `query`, `kind`, `exported_only` |
-| What does my diff or branch break, which tests run, and who reviews it? | `impact` | `paths` or `base` |
-| Which files churn most, who owns them, and what co-changes? | `ownership` | `path_prefix` |
-| Are there import cycles, boundary violations, or broken imports? | `diagnostics` | `repo` |
-| What branch, changed files, manifests, scripts, and entry points exist? | `project_info` | `repo` |
+| Which files matter most here, and what do they export? | [`repo_map`](#repo_map) | `focus`, `max_chars` |
+| What imports this file, what tests cover it, and what changes with it? | [`file_context`](#file_context) | `path` |
+| Where is a symbol matching substring `X` defined? | [`symbol_search`](#symbol_search) | `query`, `kind`, `exported_only` |
+| What does my diff or branch break, which tests run, and who reviews it? | [`impact`](#impact) | `paths` or `base` |
+| Which files churn most, who owns them, and what co-changes? | [`ownership`](#ownership) | `path_prefix` |
+| Are there import cycles, boundary violations, or broken imports? | [`diagnostics`](#diagnostics) | `repo` |
+| What branch, changed files, manifests, scripts, and entry points exist? | [`project_info`](#project_info) | `repo` |
 
 Each tool's description, arguments, and result below are generated directly from the server's `tools/list` response.
 

@@ -1,17 +1,16 @@
 ---
 title: Quickstart and installation
-description: Install codemap (prebuilt binary or source), load the plugin in Claude, Codex, Antigravity, or Hermes, initialize a repo, and run queries.
+description: Install codemap via an AI agent prompt or manually in three steps, activate a repository, and run your first structural queries.
+icon: rocket
 sidebar:
   label: Quickstart
-  order: 2
 related:
   - /integrations
   - /usage-guide
   - /configuration
-  - /mcp-tools
 ---
 
-Get codemap {{version}} running in **Claude Code, OpenAI Codex, Google Antigravity, or Nous Hermes Agent** — and on the command line — in under two minutes.
+Get codemap [{{version}}](/changelog) running in your coding agent — and on the command line — in under two minutes.
 
 <SpecStrip
   items={[
@@ -25,31 +24,15 @@ Get codemap {{version}} running in **Claude Code, OpenAI Codex, Google Antigravi
 
 <AgentSetupPrompt />
 
-## Requirements
+## Scope at a glance [#user-level-vs-project-level-setup]
 
-- **git** — codemap operates on git work trees and reads commit history via `gix`.
-- **Prebuilt binaries (recommended)** — plugin launchers (`scripts/codemap` on macOS/Linux and `scripts/codemap.cmd` / `scripts/codemap.ps1` on Windows) automatically download and SHA-256-verify prebuilt release binaries for `aarch64`/`x86_64` macOS, Linux, and Windows from [GitHub Releases]({{repository}}/releases) with zero Rust toolchain required.
-- **Rust toolchain** *(building from source or `cargo install`)* — pinned in `rust-toolchain.toml`, so `rustup` downloads the exact compiler automatically.
-- **cargo** *(Rust repositories only)* — Rust crate roots and workspace members are discovered via `cargo metadata`.
+Install the `codemap` CLI and agent plugin once at the **user level** — hooks exit silently with zero token or disk overhead in uninitialized folders. Then enable indexing **per repository** with `codemap init --local` (gitignored, zero repo footprint) or `codemap init` (committed `.codemap.toml` for team-shared rules and CI). See [Agent integrations](/integrations#choosing-user-level-vs-project-level-scope) for per-agent scope flags and team-shared plugin configs.
 
-:::note
-TypeScript, JavaScript, Python, and Go extraction and module resolution are built directly into the binary — no Node.js runtime, `ruff`, or `go` toolchain is required on `PATH`.
-:::
-
-## User-level vs. project-level setup
-
-codemap intentionally separates **where you install the plugin** from **which repositories you index**:
-
-| Layer | Recommended Default | When to Use Project / Team Scope |
-| --- | --- | --- |
-| **1. CLI & Agent Plugin / MCP** | **User level** (`cargo install code-map`, `claude plugin install --scope user`, `~/.codex/`, `agy`, `hermes`) — install once per machine. Hooks exit silently with zero token or disk overhead in uninitialized folders. | **Project level** (`claude plugin install --scope project`, `.mcp.json`, or `.codex/config.toml` + `.codex/hooks.json`) when teammates cloning a repo should inherit the integration automatically, or `--scope local` to test in one repo privately. |
-| **2. Repository Indexing** | **`codemap init --local`** (gitignored `.codemap/config.toml`) for personal evaluation or open-source repos you do not own. | **`codemap init`** (committed `.codemap.toml`) when your team shares `exclude` globs, `[[boundaries]]` rules, and `codemap diagnostics` in CI. |
-
-## Install and load the plugin
+## Manual installation [#install-and-load-the-plugin]
 
 <Steps>
   <Step title="Install the codemap CLI">
-    Install the `codemap` binary onto your `PATH` from crates.io (or build from a local checkout) so you can run `codemap init` and shell queries from any repository:
+    Install the `codemap` binary onto your `PATH` from crates.io (or download a SHA-256-verified archive from [GitHub Releases]({{repository}}/releases)):
 
     ```bash
     cargo install code-map
@@ -57,20 +40,18 @@ codemap intentionally separates **where you install the plugin** from **which re
     # Or build from a local checkout:
     # git clone {{repository}}.git && cd code-map && cargo install --path .
     ```
+
+    Only `git` is required at runtime (`cargo` is needed only when indexing Rust workspaces). When using a native agent plugin, the tracked launchers (`scripts/codemap`, `scripts/codemap.cmd`, `scripts/codemap.ps1`) also auto-download the matching prebuilt release binary with no Rust toolchain required.
   </Step>
 
-  <Step title="Load the plugin in your agent">
-    `code-map` ships native plugin manifests for **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**:
+  <Step title="Load the plugin in your agent (user level)">
+    Enable the native plugin once at the user level for your coding agent:
 
     <Tabs>
       <Tab title="Claude Code">
         ```bash
-        # Recommended: install once at the user level
         claude plugin marketplace add jmclaughlin724/code-map
         claude plugin install --scope user codemap@code-map
-
-        # Or --scope project (team .claude/settings.json) / --scope local (this repo only)
-        # Or load a local checkout directly: claude --plugin-dir /path/to/code-map
         ```
       </Tab>
       <Tab title="OpenAI Codex">
@@ -93,34 +74,28 @@ codemap intentionally separates **where you install the plugin** from **which re
       </Tab>
     </Tabs>
 
-    The tracked launchers (`scripts/codemap` on macOS/Linux, `scripts/codemap.cmd` and `scripts/codemap.ps1` on Windows) automatically download and SHA-256-verify the matching release binary (or build `target/release/codemap` locally when developing from source), start the `codemap` stdio MCP server, and wire up the agent's skill and [lifecycle hooks](/hooks). See [Agent integrations](/integrations) for standalone MCP and hook configs.
+    Need project-committed team scope (`--scope project`, `.codex/`), standalone stdio MCP (`codemap mcp`), or hook validation commands? See [Agent integrations](/integrations).
   </Step>
 
-  <Step title="Initialize a repository">
-    codemap activates only in git work trees that have either a committed `.codemap.toml` at the repository root or a gitignored `.codemap/config.toml`. Pick the mode that fits your repo:
+  <Step title="Initialize a repository and run your first queries">
+    Activate `codemap` in the git repository you want to index, then warm the index and run your first queries:
 
     <Tabs>
-      <Tab title="Committed (team)">
-        Writes `.codemap.toml` at the work-tree root so everyone on the team shares `exclude` globs, `[[boundaries]]` rules, and coupling thresholds:
-
-        ```bash
-        codemap init
-        ```
-      </Tab>
       <Tab title="Local (zero-footprint)">
-        Writes `.codemap/config.toml` inside the self-ignoring `.codemap/` directory — ideal for open-source contributions or repos where you do not want to commit extra dotfiles:
+        Writes gitignored `.codemap/config.toml` — ideal for personal use or open-source repositories you do not own:
 
         ```bash
         codemap init --local
         ```
       </Tab>
+      <Tab title="Committed (team)">
+        Writes `.codemap.toml` at the repository root so teammates share `exclude` globs, `[[boundaries]]`, and CI checks:
+
+        ```bash
+        codemap init
+        ```
+      </Tab>
     </Tabs>
-
-    `codemap init` writes every key at its recommended value and refuses to overwrite an existing file. It also creates `.codemap/.gitignore` (ignoring `*`) and `.codemap/config.schema.json` for editor completion. Any key omitted later falls back to its default, while unknown keys fail fast with an error — see [Configuration](/configuration).
-  </Step>
-
-  <Step title="Run your first queries">
-    Verify the index from your shell or start asking your coding agent architectural questions directly:
 
     ```bash
     codemap index --full             # pre-warm source index + full git history
@@ -133,11 +108,3 @@ codemap intentionally separates **where you install the plugin** from **which re
     Add `--json` to any CLI subcommand to emit the exact structured schema returned by the [MCP tools](/mcp-tools).
   </Step>
 </Steps>
-
-:::tip[Opt-in by design]
-Outside a git work tree, or in a repository without `.codemap.toml` or `.codemap/config.toml`, the CLI and MCP tools stop with a message pointing to `codemap init`, and lifecycle hooks stay completely silent.
-:::
-
-## Next steps
-
-Read the [Usage guide](/usage-guide) for multi-language setup recipes, boundary rules, and CI enforcement, or inspect the [CLI reference](/cli) for every command and flag in codemap {{version}}.

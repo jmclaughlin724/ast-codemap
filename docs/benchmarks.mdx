@@ -2,12 +2,12 @@
 title: Benchmarks and performance results
 description: Measured accuracy, context payload savings, SQLite footprint, and query latencies comparing default AI agent search vs. codemap on facebook/react.
 mode: wide
+icon: gauge
 sidebar:
   label: Benchmarks
-  order: 10
 related:
   - /how-it-works
-  - /hooks
+  - /quickstart
   - /usage-guide
 ---
 
@@ -19,12 +19,12 @@ By default, AI coding agents research repositories with `Glob`, `Grep`, and full
 
 <BenchmarkDeck />
 
-### Why default text search misses these files
+### Key structural takeaways
 
-1. **Indirect multi-hop dependents & covering tests**: In React Compiler, 4 of the 7 test suites covering `Pipeline.ts` (`CodegenReactiveFunction-test.ts`, `DisjointSet-test.ts`, `Logger-test.ts`, `parseConfigPragma-test.ts`) reach `Pipeline.ts` through `Entrypoint/index.ts` or shared test harnesses without ever containing the text `"Pipeline"`.
-2. **Barrel files & type-only imports**: `facebook/react` contains **1,321 `import type` statements**. Text search cannot separate runtime imports from compile-time type edges or prune unrelated consumers behind pure re-export `index.ts` barrels.
-3. **Architecture hubs aren't always named `index.ts`**: In `babel-plugin-react-compiler/src`, the most-imported modules are `HIR/HIR.ts`, `CompilerError.ts`, `Utils/Result.ts`, `HIR/SourceLocation.ts`, `HIR/Environment.ts`, and `HIR/Types.ts` — none of which match filename patterns like `*index*` or `*Entrypoint*`.
-4. **Non-code logical coupling**: SQL migrations, `.proto` schemas, and config files rarely share code identifiers with the application modules that must change alongside them.
+1. **Multi-hop indirection beats text matching**: Downstream callers and covering tests frequently import through re-export barrels (`index.ts`) or shared harnesses without ever containing the edited file's name.
+2. **Type-only and barrel awareness prevent false alarms**: Separating `import type` (1,321 statements in `facebook/react`) from load-time edges and pruning disjoint barrel consumers keeps blast radius and cycle checks exact — see [How it works](/how-it-works#import-graph-edge-weights-and-transitive-precision).
+3. **Import authority beats filename heuristics**: Weighted PageRank ranks the modules code actually depends on rather than files that happen to contain `index` or `Entrypoint` in their path.
+4. **Git history catches non-code coupling**: SQL migrations, `.proto` schemas, and configs share commit history with source files even when they share zero code identifiers.
 
 ## End-to-end CLI query latencies
 
@@ -45,7 +45,7 @@ Median and p95 wall-clock timings across 10 warm subprocess invocations of `targ
     *`project` is slower on React because it inspects all workspace manifests and runs `cargo metadata` for React Compiler's Rust sub-crate.*
   </Tab>
 
-  <Tab title="code-map (23 files)">
+  <Tab title="code-map (24 files)">
     | Command | Median | p95 | Output size |
     | --- | --- | --- | --- |
     | `codemap impact src/graph.rs src/render.rs --json` | **17.2 ms** | 22.0 ms | 627 B |
@@ -100,5 +100,3 @@ cargo run --release --example agent_vs_codemap
 # 2. Criterion microbenchmarks (cold sync, resync, PageRank, CODEOWNERS, hooks, history)
 cargo bench --bench codemap -- --save-baseline before
 ```
-
-Ready to enable codemap in your repository? Follow the [Quickstart](/quickstart) or the [Usage guide](/usage-guide).

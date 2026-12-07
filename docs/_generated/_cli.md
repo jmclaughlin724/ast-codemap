@@ -1,5 +1,3 @@
-# codemap CLI reference
-
 This document contains the help content for the `codemap` command-line program.
 
 **Command Overview:**
