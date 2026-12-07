@@ -1,5 +1,5 @@
 //! `codemap` command line: queries print text (or `--json`), `mcp` serves MCP over stdio, and
-//! `hook <action>` handles a Claude Code hook event on stdin.
+//! `hook <action>` handles an agent lifecycle hook event on stdin.
 
 use std::{
     io::{self, Write},

@@ -1,6 +1,6 @@
 ---
 title: Repository implementation and usage guide
-description: How to adopt, configure, and use codemap effectively across TypeScript, Rust, Python, and Go repos, Claude Code workflows, and CI pipelines.
+description: How to adopt, configure, and use codemap effectively across TypeScript, Rust, Python, and Go repos, AI coding agents, and CI pipelines.
 sidebar:
   label: Usage guide
   order: 4
@@ -11,7 +11,7 @@ related:
   - /benchmarks
 ---
 
-This guide covers how to set up codemap properly in any repository — from personal zero-footprint indexing to team-wide architectural boundaries and CI enforcement — and how to get the highest signal out of it in daily Claude Code sessions.
+This guide covers how to set up codemap properly in any repository — from personal zero-footprint indexing to team-wide architectural boundaries and CI enforcement — and how to get the highest signal out of it in daily **Claude Code, Codex, Antigravity, and Hermes** sessions.
 
 ## 1. Choose committed vs. local configuration
 
@@ -125,7 +125,7 @@ deny = ["tests/**", "**/__fixtures__/**"]
 ```
 
 Once configured, violations surface in two places automatically:
-1. **Immediately on edit**: The `PostToolUse` hook re-indexes the edited file in ~10 ms and warns Claude Code only if that edit *introduced* a new violation.
+1. **Immediately on edit**: The `PostToolUse` hook re-indexes the edited file in ~10 ms and warns the agent only if that edit *introduced* a new violation.
 2. **Across the repository**: `codemap diagnostics` (CLI and MCP) lists every violation with file path, line number, target, and rule name.
 
 ## 5. Tune history, bots, and ownership
@@ -155,7 +155,7 @@ max_changeset_size = 30
 - **Shallow clones**: In CI or `--depth 1` clones, codemap detects the shallow repository and includes a `history_note` explaining why coupling/hotspots are sparse. Run `git fetch --unshallow` (or fetch sufficient depth) if you need history metrics in CI.
 - **CODEOWNERS**: Place your ownership file at `.github/CODEOWNERS`, `CODEOWNERS`, or `docs/CODEOWNERS` (checked in that order, under 3 MB). Invalid patterns or malformed owners appear in `diagnostics.codeowners_errors`.
 
-## 6. Daily workflows (Claude Code, CLI, and CI)
+## 6. Daily workflows (AI agents, CLI, and CI)
 
 ```mermaid
 flowchart LR
@@ -170,7 +170,7 @@ flowchart LR
 
 ### Orienting in an unfamiliar area
 
-At the start of a Claude Code session, `SessionStart` already injects the current branch, uncommitted files, package manifests with runnable scripts, top depended-on hubs, and diagnostic counts. To drill into a specific subsystem without reading dozens of full source files, call `repo_map` with `focus`:
+At the start of an agent session (`SessionStart`), codemap already injects the current branch, uncommitted files, package manifests with runnable scripts, top depended-on hubs, and diagnostic counts. To drill into a specific subsystem without reading dozens of full source files, call `repo_map` with `focus`:
 
 ```bash
 codemap map --focus packages/billing/src --max-chars 20000
@@ -180,7 +180,7 @@ codemap map --focus packages/billing/src --max-chars 20000
 
 ### Editing high-fan-in modules safely
 
-Before Claude Code runs `Edit` or `Write`, the `PreToolUse` hook automatically injects the file's direct and transitive dependent counts, related tests, `CODEOWNERS`, main developer, and logically coupled files once per session. For a deep refactor, call `file_context` first to inspect the full lists and verify whether any co-changing `.sql`, schema, or config files need matching updates.
+Before your agent runs `Edit` or `Write`, the `PreToolUse` hook automatically injects the file's direct and transitive dependent counts, related tests, `CODEOWNERS`, main developer, and logically coupled files once per session. For a deep refactor, call `file_context` first to inspect the full lists and verify whether any co-changing `.sql`, schema, or config files need matching updates.
 
 ### Pre-PR blast radius and reviewer checks
 

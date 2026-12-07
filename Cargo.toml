@@ -1,6 +1,6 @@
 [package]
-name = "codemap"
-version = "0.2.0"
+name = "code-map"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -20,6 +20,14 @@ include = [
   "/LICENSE",
   "/README.md",
 ]
+
+[lib]
+name = "codemap"
+path = "src/lib.rs"
+
+[[bin]]
+name = "codemap"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"

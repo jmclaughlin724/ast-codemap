@@ -1316,7 +1316,8 @@ fn docs_reference_is_current() {
         &clap_markdown::MarkdownOptions::new()
             .title("codemap CLI reference".to_string())
             .show_footer(false),
-    );
+    )
+    .replace("\n###### ", "\n### ");
     expected.push(Generated {
         path: dir.join("_cli.md"),
         text: cli,

@@ -1,6 +1,6 @@
 {
   "name": "codemap",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Repository code map for Claude Code: import graph, ranked declaration skeletons, impact of changes, CODEOWNERS and commit ownership, co-change coupling, and project commands.",
   "author": { "name": "jmclaughlin724" },
   "homepage": "https://jmclaughlin724.github.io/code-map",

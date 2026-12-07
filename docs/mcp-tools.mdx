@@ -10,7 +10,7 @@ related:
   - /cli
 ---
 
-The Claude Code plugin launches `codemap mcp`, which serves seven read-only tools over stdio using structured JSON output schemas.
+Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**) exposes these seven read-only tools via `codemap mcp` over stdio using structured JSON output schemas.
 
 ## Common behavior
 
@@ -18,7 +18,7 @@ The Claude Code plugin launches `codemap mcp`, which serves seven read-only tool
 - **Split concurrency locks**: Inside the long-lived MCP server, each repository holds separate `index` and `history` locks. Fast structural calls (`repo_map`, `symbol_search`, `diagnostics`, `impact`) never block while a commit-history update is running.
 - **Repository targeting**: Every tool accepts an optional `repo` path (any file or directory inside a configured git work tree). When `CODEMAP_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, or `CODEX_PROJECT_DIR` is set — or when the server runs inside a workspace — `repo` defaults to that directory; when launched inside `PLUGIN_ROOT` as a global plugin (Antigravity, Hermes, Codex), callers pass the workspace path explicitly in `repo` (see [Agent integrations](/integrations)).
 - **Bounded responses**: Every tool accepts `max_chars` (default `50,000`), truncating lower-priority entries cleanly — and trimming declaration skeletons when necessary — so responses never overflow the agent's context window.
-- **Complements LSP**: codemap answers structure, blast radius, tests, ownership, and history. For exact go-to-definition, symbol references, call hierarchy, or compiler/type errors, use Claude Code's built-in LSP tool.
+- **Complements LSP**: codemap answers structure, blast radius, tests, ownership, and history. For exact go-to-definition, symbol references, call hierarchy, or compiler/type errors, use your agent or editor's built-in LSP tool.
 
 ## Tool selection guide
 

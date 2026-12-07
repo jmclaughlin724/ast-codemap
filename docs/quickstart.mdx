@@ -1,6 +1,6 @@
 ---
 title: Quickstart and installation
-description: Build codemap from source, load the Claude Code plugin, initialize a repository with committed or local config, and run your first queries.
+description: Install codemap (prebuilt binary or source), load the plugin in Claude, Codex, Antigravity, or Hermes, initialize a repo, and run queries.
 sidebar:
   label: Quickstart
   order: 2
@@ -11,7 +11,7 @@ related:
   - /mcp-tools
 ---
 
-Get codemap {{version}} running in Claude Code and on the command line in under two minutes.
+Get codemap {{version}} running in **Claude Code, OpenAI Codex, Google Antigravity, or Nous Hermes Agent** — and on the command line — in under two minutes.
 
 ## Requirements
 
@@ -98,7 +98,7 @@ TypeScript, JavaScript, Python, and Go extraction and module resolution are buil
   </Step>
 
   <Step title="Run your first queries">
-    Verify the index from your shell or start asking Claude Code architectural questions directly:
+    Verify the index from your shell or start asking your coding agent architectural questions directly:
 
     ```bash
     codemap index --full             # pre-warm source index + full git history
@@ -113,7 +113,7 @@ TypeScript, JavaScript, Python, and Go extraction and module resolution are buil
 </Steps>
 
 :::tip[Opt-in by design]
-Outside a git work tree, or in a repository without `.codemap.toml` or `.codemap/config.toml`, the CLI and MCP tools stop with a message pointing to `codemap init`, and the Claude Code hooks stay completely silent.
+Outside a git work tree, or in a repository without `.codemap.toml` or `.codemap/config.toml`, the CLI and MCP tools stop with a message pointing to `codemap init`, and lifecycle hooks stay completely silent.
 :::
 
 ## Next steps

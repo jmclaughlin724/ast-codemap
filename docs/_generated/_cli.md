@@ -23,7 +23,7 @@ Repository code map: import graph, ranked skeletons, impact, ownership, co-chang
 
 **Usage:** `codemap [OPTIONS] <COMMAND>`
 
-###### **Subcommands:**
+### **Subcommands:**
 
 * `init` — Write `.codemap.toml` with every setting at its recommended value
 * `index` — Bring the index and commit history up to date
@@ -37,7 +37,7 @@ Repository code map: import graph, ranked skeletons, impact, ownership, co-chang
 * `mcp` — Serve the MCP tools over stdio
 * `hook` — Handle an agent lifecycle hook event read from stdin
 
-###### **Options:**
+### **Options:**
 
 * `--root <PATH>` — Any path inside the git work tree to use (default: the current directory)
 * `--json` — Print JSON (the same schema as the MCP tools) instead of text
@@ -50,7 +50,7 @@ Write `.codemap.toml` with every setting at its recommended value
 
 **Usage:** `codemap init [OPTIONS]`
 
-###### **Options:**
+### **Options:**
 
 * `--local` — Write `.codemap/config.toml` (gitignored) instead of `.codemap.toml`
 
@@ -62,7 +62,7 @@ Bring the index and commit history up to date
 
 **Usage:** `codemap index [OPTIONS]`
 
-###### **Options:**
+### **Options:**
 
 * `--full` — Drop the index and rebuild it
 
@@ -74,7 +74,7 @@ Files ranked by importance with their declaration skeletons
 
 **Usage:** `codemap map [OPTIONS]`
 
-###### **Options:**
+### **Options:**
 
 * `--focus <PATH>` — Center the ranking on these files or directories
 * `--max-chars <N>`
@@ -87,11 +87,11 @@ One file's imports, dependents, tests, owners, co-changes, and definitions
 
 **Usage:** `codemap context [OPTIONS] <PATH>`
 
-###### **Arguments:**
+### **Arguments:**
 
 * `<PATH>`
 
-###### **Options:**
+### **Options:**
 
 * `--max-chars <N>`
 
@@ -103,11 +103,11 @@ Definitions whose name contains QUERY
 
 **Usage:** `codemap symbols [OPTIONS] <QUERY>`
 
-###### **Arguments:**
+### **Arguments:**
 
 * `<QUERY>`
 
-###### **Options:**
+### **Options:**
 
 * `--kind <KIND>`
 * `--limit <LIMIT>`
@@ -121,11 +121,11 @@ Files affected by a change, their tests, and reviewers (default: uncommitted cha
 
 **Usage:** `codemap impact [OPTIONS] [PATHS]...`
 
-###### **Arguments:**
+### **Arguments:**
 
 * `<PATHS>`
 
-###### **Options:**
+### **Options:**
 
 * `--base <REV>` — Also include changes since the merge base with this revision
 * `--max-chars <N>`
@@ -138,11 +138,11 @@ Hotspots, CODEOWNERS and commit ownership, and logically coupled files
 
 **Usage:** `codemap owners [OPTIONS] [PATH_PREFIX]`
 
-###### **Arguments:**
+### **Arguments:**
 
 * `<PATH_PREFIX>`
 
-###### **Options:**
+### **Options:**
 
 * `--max-chars <N>`
 
@@ -154,11 +154,11 @@ Import cycles, boundary violations, unresolved imports, CODEOWNERS errors
 
 **Usage:** `codemap diagnostics [OPTIONS] [PATH_PREFIX]`
 
-###### **Arguments:**
+### **Arguments:**
 
 * `<PATH_PREFIX>`
 
-###### **Options:**
+### **Options:**
 
 * `--max-chars <N>`
 
@@ -170,7 +170,7 @@ Branch, changed files, languages, and manifests with scripts and entry points
 
 **Usage:** `codemap project [OPTIONS]`
 
-###### **Options:**
+### **Options:**
 
 * `--max-chars <N>`
 
@@ -190,7 +190,7 @@ Handle an agent lifecycle hook event read from stdin
 
 **Usage:** `codemap hook [OPTIONS] <ACTION>`
 
-###### **Arguments:**
+### **Arguments:**
 
 * `<ACTION>`
 
@@ -209,7 +209,7 @@ Handle an agent lifecycle hook event read from stdin
     SessionEnd: forget the session's PreToolUse notes
 
 
-###### **Options:**
+### **Options:**
 
 * `--agent <AGENT>` — Agent harness wire format
 
