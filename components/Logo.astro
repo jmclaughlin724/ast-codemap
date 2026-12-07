@@ -1,0 +1,100 @@
+---
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+interface Props {
+  site: { title: string };
+  logo?: {
+    svg?: string;
+    light?: string;
+    dark?: string;
+    alt?: string;
+    href?: string;
+    text?: string;
+  } | null;
+  locale?: string;
+}
+
+function readCrateVersion(): string {
+  for (const candidate of [resolve(process.cwd(), "Cargo.toml"), resolve(process.cwd(), "../Cargo.toml")]) {
+    if (existsSync(candidate)) {
+      const m = readFileSync(candidate, "utf8").match(/^version\s*=\s*"([^"]+)"/m);
+      if (m?.[1]) return m[1];
+    }
+  }
+  return "0.2.1";
+}
+
+const { site, logo } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const rawHref = logo?.href ?? "/";
+const href = rawHref.startsWith("http")
+  ? rawHref
+  : `${base}${rawHref === "/" ? "/" : rawHref}`;
+const brandText = logo?.text ?? site.title ?? "codemap";
+const version = readCrateVersion();
+---
+
+<a
+  href={href}
+  class="group inline-flex min-w-0 items-center gap-2.5 text-foreground no-underline"
+  aria-label={`${brandText} home`}
+>
+  <svg
+    viewBox="0 0 32 32"
+    width="28"
+    height="28"
+    fill="none"
+    aria-hidden="true"
+    class="size-7 shrink-0"
+  >
+    <rect width="32" height="32" rx="8" fill="var(--mark)" />
+    <rect
+      x="0.5"
+      y="0.5"
+      width="31"
+      height="31"
+      rx="7.5"
+      stroke="#FFFFFF"
+      stroke-opacity="0.14"
+    />
+    <path
+      d="M8.5 10.5 L14.5 16 L8.5 21.5"
+      stroke="#FFFFFF"
+      stroke-width="2.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M14.5 16 L20.5 11.5"
+      stroke="#FFFFFF"
+      stroke-opacity="0.65"
+      stroke-width="1.6"
+      stroke-linecap="round"
+    />
+    <circle cx="21.5" cy="11" r="2" fill="#FFFFFF" />
+    <rect
+      x="17.5"
+      y="18.2"
+      width="7"
+      height="4"
+      rx="1.2"
+      fill="var(--brand)"
+      class="co-logo-caret"
+    />
+  </svg>
+  <span class="truncate font-display text-[17px] font-[600] tracking-[-0.03em] text-foreground">
+    {brandText}
+  </span>
+  <span class="co-mono hidden rounded-[5px] bg-[rgb(from_var(--co-ink)_r_g_b/0.06)] px-1.5 py-0.5 text-[10.5px] text-dim sm:inline-block">
+    v{version}
+  </span>
+</a>
+
+<style>
+  @media (prefers-reduced-motion: no-preference) {
+    a:hover .co-logo-caret {
+      animation: co-caret 1s steps(1) infinite;
+    }
+  }
+</style>

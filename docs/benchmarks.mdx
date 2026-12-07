@@ -13,11 +13,13 @@ related:
 
 Every accuracy, token-efficiency, index-size, and latency metric on this page is measured directly from codemap {{version}} using reproducible benchmarks in this repository (`examples/agent_vs_codemap.rs` and `benches/codemap.rs`) — never estimated.
 
-<LeonidaBenchmarkDeck />
+<BenchmarkDeck />
 
-<Frame caption="How a default AI agent's Glob/Grep/Read loop compares against codemap when researching a real change in facebook/react (4,584 source files).">
-  ![Animated comparison: Default AI Agent Search vs. codemap](./images/agent-vs-codemap-race.svg)
-</Frame>
+<RunlitFigure
+  name="agent-vs-codemap-race"
+  alt="Default AI Agent Search vs. codemap on facebook/react"
+  caption="How a default AI agent's Glob/Grep/Read loop compares against codemap when researching a real change in facebook/react (4,584 source files)."
+/>
 
 ## Default AI Agent Search vs. `codemap`
 
@@ -25,17 +27,23 @@ By default, AI coding agents research repositories using `Glob`, `Grep`, and ful
 
 To measure both **finding accuracy (Precision, Recall, F1)** and **context footprint** objectively, `examples/agent_vs_codemap.rs` evaluates five real engineering research tasks against **`facebook/react`** (4,584 source files, pinned at `edae846a9a`) and a 60-commit coupling fixture:
 
-<Frame caption="Finding accuracy (F1 / Precision %) across five engineering tasks on facebook/react and a 60-commit coupling fixture.">
-  ![Finding accuracy chart comparing default agent Glob/Grep search vs. codemap](./images/chart-accuracy.svg)
-</Frame>
+<RunlitFigure
+  name="chart-accuracy"
+  alt="Finding accuracy chart comparing default agent Glob/Grep search vs. codemap"
+  caption="Finding accuracy (F1 / Precision %) across five engineering tasks on facebook/react and a 60-commit coupling fixture."
+/>
 
-<Frame caption="Context payload reduction (bytes sent to the agent) comparing default Glob/Grep reads against codemap.">
-  ![Context payload reduction chart comparing default agent search bytes vs. codemap](./images/chart-context-reduction.svg)
-</Frame>
+<RunlitFigure
+  name="chart-context-reduction"
+  alt="Context payload reduction chart comparing default agent search bytes vs. codemap"
+  caption="Context payload reduction (bytes sent to the agent) comparing default Glob/Grep reads against codemap."
+/>
 
-<Frame caption="Criterion microbenchmark latencies for codemap across 4,584 source files in facebook/react.">
-  ![Criterion microbenchmark latencies for codemap on facebook/react](./images/chart-latencies.svg)
-</Frame>
+<RunlitFigure
+  name="chart-latencies"
+  alt="Criterion microbenchmark latencies for codemap on facebook/react"
+  caption="Criterion microbenchmark latencies for codemap across 4,584 source files in facebook/react."
+/>
 
 | Research Task | Default Agent (`Glob` / `Grep` / `Read`) | With `codemap` | Accuracy Delta | Context & Speed |
 | --- | --- | --- | --- | --- |

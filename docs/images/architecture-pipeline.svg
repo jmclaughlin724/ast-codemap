@@ -1,88 +1,83 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 340" width="1120" height="340" role="img" aria-label="codemap 4-stage local architecture pipeline">
   <defs>
-    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
-      <path d="M48 0H0V48" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    <pattern id="dots-pipe" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#141414" fill-opacity="0.10"/>
     </pattern>
-    <linearGradient id="vice" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#ff4d8d"/>
-      <stop offset="52%" stop-color="#ff7a3d"/>
-      <stop offset="100%" stop-color="#ffb800"/>
-    </linearGradient>
     <style>
-      .h1 { font: italic 900 24px/1 'Barlow Condensed', system-ui, -apple-system, sans-serif; fill: #f8fafc; letter-spacing: 0.04em; text-transform: uppercase; }
-      .h2 { font: italic 800 17px/1 'Barlow Condensed', system-ui, -apple-system, sans-serif; fill: #f8fafc; letter-spacing: 0.06em; text-transform: uppercase; }
-      .t  { font: 700 13px/1 Inter, system-ui, sans-serif; fill: #f8fafc; }
-      .s  { font: 600 11.5px/1 'JetBrains Mono', ui-monospace, monospace; fill: #94a3b8; }
-      .m  { font: 700 12px/1 'JetBrains Mono', ui-monospace, monospace; }
-      .flow { stroke-dasharray: 8 12; animation: march 1s linear infinite; }
-      @keyframes march { to { stroke-dashoffset: -40; } }
-      @media (prefers-reduced-motion: reduce) { .flow { animation: none; } }
+      .h1  { font: 600 22px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.025em; }
+      .h2  { font: 600 15px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.015em; }
+      .t   { font: 600 13.5px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; }
+      .s   { font: 500 11px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .lbl { font: 500 10.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.06em; }
+      .m   { font: 600 12.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .big { font: 600 26px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.03em; }
+
+      .flow-def { stroke-dasharray: 5 8; animation: march 2.2s linear infinite; }
+      .flow-cm  { stroke-dasharray: 6 10; animation: march 1.4s linear infinite; }
+      @keyframes march { to { stroke-dashoffset: -32; } }
+      @media (prefers-reduced-motion: reduce) { .flow-def, .flow-cm { animation: none; } }
     </style>
   </defs>
-
-  <rect width="1120" height="340" rx="16" fill="#070913"/>
-  <rect width="1120" height="340" rx="16" fill="url(#grid)"/>
-  <rect x="0.75" y="0.75" width="1118.5" height="338.5" rx="15.5" fill="none" stroke="#ff4d8d" stroke-opacity="0.24" stroke-width="1.5"/>
+  <rect width="1120" height="340" rx="18" fill="#F2F1EC"/>
+  <rect width="1120" height="340" rx="18" fill="url(#dots-pipe)"/>
+  <rect x="0.75" y="0.75" width="1118.5" height="338.5" rx="17.25" fill="none" stroke="#DCDAD2" stroke-width="1.2"/>
 
   <!-- Header -->
-  <rect x="28" y="22" width="6" height="28" rx="3" fill="url(#vice)"/>
-  <text x="46" y="43" class="h1">CODEMAP ARCHITECTURE PIPELINE</text>
-  <text x="1090" y="41" text-anchor="end" class="s" fill="#ffb800">SINGLE RUST BINARY · MACOS · LINUX · WINDOWS</text>
+  <rect x="28" y="28" width="7" height="7" fill="#F26A1B"/>
+  <text x="45" y="35" class="lbl" fill="#75746C">SINGLE RUST BINARY · MACOS · LINUX · WINDOWS</text>
+  <text x="28" y="63" class="h1" fill="#141414">codemap architecture pipeline</text>
 
   <!-- Stage 1 -->
-  <rect x="28" y="74" width="232" height="236" rx="14" fill="#0b0f1d" stroke="#00f0ff" stroke-opacity="0.5" stroke-width="1.5"/>
-  <text x="46" y="102" class="m" fill="#00f0ff">01 · INPUTS</text>
-  <text x="46" y="128" class="h2">GIT WORK TREE</text>
-  <rect x="46" y="146" width="196" height="34" rx="8" fill="#11162a" stroke="#00f0ff" stroke-opacity="0.28"/>
-  <text x="60" y="167" class="t">TS · JS · Rust · Py · Go</text>
-  <rect x="46" y="190" width="196" height="34" rx="8" fill="#11162a" stroke="#00f0ff" stroke-opacity="0.28"/>
-  <text x="60" y="211" class="t">.git Commit History</text>
-  <rect x="46" y="234" width="196" height="34" rx="8" fill="#11162a" stroke="#00f0ff" stroke-opacity="0.28"/>
-  <text x="60" y="255" class="t">CODEOWNERS + Config</text>
-  <text x="46" y="294" class="s" fill="#00f0ff">mtime stat: 36.4 ms</text>
+  <rect x="28" y="84" width="232" height="228" rx="14" fill="#FAF9F6" stroke="#DCDAD2" stroke-width="1.2"/>
+  <text x="46" y="110" class="lbl" fill="#B44708">01 · INPUTS</text>
+  <text x="46" y="134" class="h2" fill="#141414">Git Work Tree</text>
+  <rect x="46" y="150" width="196" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="60" y="171" class="t" fill="#141414">TS · JS · Rust · Py · Go</text>
+  <rect x="46" y="192" width="196" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="60" y="213" class="t" fill="#141414">.git Commit History</text>
+  <rect x="46" y="234" width="196" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="60" y="255" class="t" fill="#141414">CODEOWNERS + Config</text>
+  <text x="46" y="294" class="s" fill="#67665F">mtime stat: 36.4 ms</text>
 
-  <path d="M260 192 H304" fill="none" stroke="#00f0ff" stroke-opacity="0.35" stroke-width="3"/>
-  <path d="M260 192 H304" fill="none" stroke="#00f0ff" stroke-width="3" class="flow"/>
+  <path d="M260 198 H304" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
 
   <!-- Stage 2 -->
-  <rect x="304" y="74" width="236" height="236" rx="14" fill="#0b0f1d" stroke="#ffb800" stroke-opacity="0.5" stroke-width="1.5"/>
-  <text x="322" y="102" class="m" fill="#ffb800">02 · PARALLEL PARSE</text>
-  <text x="322" y="128" class="h2">RAYON + NATIVE AST</text>
-  <rect x="322" y="146" width="200" height="34" rx="8" fill="#11162a" stroke="#ffb800" stroke-opacity="0.3"/>
-  <text x="336" y="167" class="t">oxc + oxc_resolver</text>
-  <rect x="322" y="190" width="200" height="34" rx="8" fill="#11162a" stroke="#ffb800" stroke-opacity="0.3"/>
-  <text x="336" y="211" class="t">tree-sitter (Rs/Py/Go)</text>
-  <rect x="322" y="234" width="200" height="34" rx="8" fill="#11162a" stroke="#ffb800" stroke-opacity="0.3"/>
-  <text x="336" y="255" class="t">gix Rename Tracking</text>
-  <text x="322" y="294" class="s" fill="#ffb800">cold: 868 ms · edit: 10 ms</text>
+  <rect x="304" y="84" width="236" height="228" rx="14" fill="#FAF9F6" stroke="#DCDAD2" stroke-width="1.2"/>
+  <text x="322" y="110" class="lbl" fill="#B44708">02 · PARALLEL PARSE</text>
+  <text x="322" y="134" class="h2" fill="#141414">Rayon + Native AST</text>
+  <rect x="322" y="150" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="336" y="171" class="t" fill="#141414">oxc + oxc_resolver</text>
+  <rect x="322" y="192" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="336" y="213" class="t" fill="#141414">tree-sitter (Rs/Py/Go)</text>
+  <rect x="322" y="234" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="336" y="255" class="t" fill="#141414">gix Rename Tracking</text>
+  <text x="322" y="294" class="s" fill="#67665F">cold: 868 ms · edit: 10 ms</text>
 
-  <path d="M540 192 H584" fill="none" stroke="#ffb800" stroke-opacity="0.35" stroke-width="3"/>
-  <path d="M540 192 H584" fill="none" stroke="#ffb800" stroke-width="3" class="flow"/>
+  <path d="M540 198 H584" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
 
   <!-- Stage 3 -->
-  <rect x="584" y="74" width="236" height="236" rx="14" fill="#0b0f1d" stroke="#ff4d8d" stroke-opacity="0.5" stroke-width="1.5"/>
-  <text x="602" y="102" class="m" fill="#ff4d8d">03 · GRAPH ENGINE</text>
-  <text x="602" y="128" class="h2">SQLITE V2 WAL</text>
-  <rect x="602" y="146" width="200" height="34" rx="8" fill="#11162a" stroke="#ff4d8d" stroke-opacity="0.3"/>
-  <text x="616" y="167" class="t">Weighted PageRank</text>
-  <rect x="602" y="190" width="200" height="34" rx="8" fill="#11162a" stroke="#ff4d8d" stroke-opacity="0.3"/>
-  <text x="616" y="211" class="t">Barrel Symbol Filter</text>
-  <rect x="602" y="234" width="200" height="34" rx="8" fill="#11162a" stroke="#ff4d8d" stroke-opacity="0.3"/>
-  <text x="616" y="255" class="t">Tarjan Load-Time SCC</text>
-  <text x="602" y="294" class="s" fill="#ff8db5">11.99 MiB · 7.6 ms PR</text>
+  <rect x="584" y="84" width="236" height="228" rx="14" fill="#FAF9F6" stroke="#F26A1B" stroke-opacity="0.7" stroke-width="1.4"/>
+  <text x="602" y="110" class="lbl" fill="#B44708">03 · GRAPH ENGINE</text>
+  <text x="602" y="134" class="h2" fill="#141414">SQLite v2 WAL</text>
+  <rect x="602" y="150" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="616" y="171" class="t" fill="#141414">Weighted PageRank</text>
+  <rect x="602" y="192" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="616" y="213" class="t" fill="#141414">Barrel Symbol Filter</text>
+  <rect x="602" y="234" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="616" y="255" class="t" fill="#141414">Tarjan Load-Time SCC</text>
+  <text x="602" y="294" class="s" fill="#B44708">11.99 MiB · 7.6 ms PR</text>
 
-  <path d="M820 192 H864" fill="none" stroke="#ff4d8d" stroke-opacity="0.35" stroke-width="3"/>
-  <path d="M820 192 H864" fill="none" stroke="#ff4d8d" stroke-width="3" class="flow"/>
+  <path d="M820 198 H864" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
 
-  <!-- Stage 4 -->
-  <rect x="864" y="74" width="228" height="236" rx="14" fill="#0b0f1d" stroke="#a855f7" stroke-opacity="0.55" stroke-width="1.5"/>
-  <text x="882" y="102" class="m" fill="#c084fc">04 · DELIVERY</text>
-  <text x="882" y="128" class="h2">4 AGENT HOSTS + CI</text>
-  <rect x="882" y="146" width="192" height="34" rx="8" fill="#11162a" stroke="#a855f7" stroke-opacity="0.35"/>
-  <text x="896" y="167" class="t">7 Read-Only MCP Tools</text>
-  <rect x="882" y="190" width="192" height="34" rx="8" fill="#11162a" stroke="#a855f7" stroke-opacity="0.35"/>
-  <text x="896" y="211" class="t">3 Lifecycle Hooks</text>
-  <rect x="882" y="234" width="192" height="34" rx="8" fill="#11162a" stroke="#a855f7" stroke-opacity="0.35"/>
-  <text x="896" y="255" class="t">CLI · JSON · CI Gates</text>
-  <text x="882" y="294" class="s" fill="#c084fc">Claude·Codex·Agy·Hermes</text>
+  <!-- Stage 4: Dark terminal panel -->
+  <rect x="864" y="84" width="228" height="228" rx="14" fill="#151515" stroke="#2A2A28" stroke-width="1.2"/>
+  <text x="882" y="110" class="lbl" fill="#F26A1B">04 · DELIVERY</text>
+  <text x="882" y="134" class="h2" fill="#E9E7E1">4 Agent Hosts + CI</text>
+  <rect x="882" y="150" width="192" height="34" rx="8" fill="#292927" stroke="#2A2A28"/>
+  <text x="896" y="171" class="t" fill="#E9E7E1">7 Read-Only MCP Tools</text>
+  <rect x="882" y="192" width="192" height="34" rx="8" fill="#292927" stroke="#2A2A28"/>
+  <text x="896" y="213" class="t" fill="#E9E7E1">3 Lifecycle Hooks</text>
+  <rect x="882" y="234" width="192" height="34" rx="8" fill="#292927" stroke="#2A2A28"/>
+  <text x="896" y="255" class="t" fill="#E9E7E1">CLI · JSON · CI Gates</text>
+  <text x="882" y="294" class="s" fill="#9E9C94">Claude·Codex·Agy·Hermes</text>
 </svg>

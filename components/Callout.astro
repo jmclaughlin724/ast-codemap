@@ -1,0 +1,67 @@
+---
+interface Props {
+  type?: "info" | "warning" | "note" | "tip" | "check" | "success" | "danger";
+  title?: string;
+  icon?: unknown;
+  color?: string;
+}
+
+const { type = "note", title } = Astro.props;
+const kind = type === "check" ? "success" : type;
+
+const TONES = {
+  note: {
+    label: "Note",
+    bar: "bg-foreground/40",
+    tint: "bg-[rgb(from_var(--co-ink)_r_g_b/0.035)]",
+    ink: "text-foreground",
+  },
+  info: {
+    label: "Info",
+    bar: "bg-foreground/50",
+    tint: "bg-card shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.08)]",
+    ink: "text-foreground",
+  },
+  tip: {
+    label: "Tip",
+    bar: "bg-brand",
+    tint: "bg-brand-wash",
+    ink: "text-brand-ink",
+  },
+  warning: {
+    label: "Warning",
+    bar: "bg-warning",
+    tint: "bg-[rgb(from_var(--warning)_r_g_b/0.1)]",
+    ink: "text-foreground",
+  },
+  danger: {
+    label: "Danger",
+    bar: "bg-destructive",
+    tint: "bg-[rgb(from_var(--destructive)_r_g_b/0.09)]",
+    ink: "text-destructive",
+  },
+  success: {
+    label: "Verified",
+    bar: "bg-success",
+    tint: "bg-[rgb(from_var(--success)_r_g_b/0.09)]",
+    ink: "text-foreground",
+  },
+} as const;
+
+const tone = TONES[kind] ?? TONES.note;
+---
+
+<aside
+  role="note"
+  data-blume-callout={kind}
+  class={`not-prose relative my-6 overflow-hidden rounded-[12px] py-4 pr-5 pl-6 sm:pr-6 sm:pl-7 ${tone.tint}`}
+>
+  <span aria-hidden="true" class={`absolute inset-y-0 left-0 w-[3px] ${tone.bar}`} />
+  <p class={`m-0 flex items-center gap-2 font-display text-[13.5px] font-[600] tracking-[-0.005em] ${tone.ink}`}>
+    <span aria-hidden="true" class={`inline-block size-1.5 shrink-0 ${tone.bar}`} />
+    <span>{title ?? tone.label}</span>
+  </p>
+  <div class="mt-2 text-[14.5px] leading-[1.68] text-foreground/85 [&>*]:mt-2! [&>*]:mb-0! [&>:first-child]:mt-0! [&_code]:font-mono [&_code]:text-[0.84em] [&_a]:underline [&_a]:decoration-brand [&_a]:underline-offset-2">
+    <slot />
+  </div>
+</aside>

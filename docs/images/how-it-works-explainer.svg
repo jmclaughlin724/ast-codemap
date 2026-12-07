@@ -1,124 +1,118 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420" role="img" aria-label="How codemap works: incremental sync, 38x AST skeleton compression, and automatic agent hooks">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420" role="img" aria-label="How codemap works: AST body stripping, incremental SQLite WAL graph, and automatic agent hooks">
   <defs>
-    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
-      <path d="M48 0H0V48" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    <pattern id="dots-exp" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#141414" fill-opacity="0.10"/>
     </pattern>
-    <linearGradient id="vice" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#ff4d8d"/>
-      <stop offset="52%" stop-color="#ff7a3d"/>
-      <stop offset="100%" stop-color="#ffb800"/>
-    </linearGradient>
     <style>
-      .h1 { font: italic 900 24px/1 'Barlow Condensed', system-ui, -apple-system, sans-serif; fill: #f8fafc; letter-spacing: 0.04em; text-transform: uppercase; }
-      .h2 { font: italic 800 18px/1 'Barlow Condensed', system-ui, -apple-system, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; }
-      .t  { font: 700 13px/1 Inter, system-ui, sans-serif; fill: #f8fafc; }
-      .s  { font: 600 11.5px/1 'JetBrains Mono', ui-monospace, monospace; fill: #94a3b8; }
-      .m  { font: 700 13px/1 'JetBrains Mono', ui-monospace, monospace; }
-      .flow { stroke-dasharray: 7 11; animation: march 1.1s linear infinite; }
-      @keyframes march { to { stroke-dashoffset: -36; } }
-      @media (prefers-reduced-motion: reduce) { .flow { animation: none; } }
+      .h1  { font: 600 22px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.025em; }
+      .h2  { font: 600 15px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.015em; }
+      .t   { font: 600 13.5px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; }
+      .s   { font: 500 11px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .lbl { font: 500 10.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.06em; }
+      .m   { font: 600 12.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .big { font: 600 26px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.03em; }
+
+      .flow-def { stroke-dasharray: 5 8; animation: march 2.2s linear infinite; }
+      .flow-cm  { stroke-dasharray: 6 10; animation: march 1.4s linear infinite; }
+      @keyframes march { to { stroke-dashoffset: -32; } }
+      @media (prefers-reduced-motion: reduce) { .flow-def, .flow-cm { animation: none; } }
     </style>
   </defs>
-
-  <rect width="1120" height="420" rx="16" fill="#070913"/>
-  <rect width="1120" height="420" rx="16" fill="url(#grid)"/>
-  <rect x="0.75" y="0.75" width="1118.5" height="418.5" rx="15.5" fill="none" stroke="#ff4d8d" stroke-opacity="0.24" stroke-width="1.5"/>
+  <rect width="1120" height="420" rx="18" fill="#F2F1EC"/>
+  <rect width="1120" height="420" rx="18" fill="url(#dots-exp)"/>
+  <rect x="0.75" y="0.75" width="1118.5" height="418.5" rx="17.25" fill="none" stroke="#DCDAD2" stroke-width="1.2"/>
 
   <!-- Header -->
-  <rect x="28" y="22" width="6" height="28" rx="3" fill="url(#vice)"/>
-  <text x="46" y="43" class="h1">HOW CODEMAP WORKS IN 3 VISUAL STEPS</text>
-  <text x="1090" y="41" text-anchor="end" class="s" fill="#00f0ff">ZERO DAEMONS · 100% LOCAL</text>
+  <rect x="28" y="28" width="7" height="7" fill="#F26A1B"/>
+  <text x="45" y="35" class="lbl" fill="#75746C">HOW CODEMAP WORKS · 100% LOCAL · ZERO DAEMONS</text>
+  <text x="28" y="63" class="h1" fill="#141414">Three steps from git work tree to instant agent context</text>
 
-  <!-- CARD 1: Strip Bodies -> 38x Compression -->
-  <rect x="28" y="70" width="326" height="270" rx="14" fill="#0b0f1d" stroke="#00f0ff" stroke-opacity="0.5" stroke-width="1.5"/>
-  <rect x="46" y="88" width="68" height="22" rx="11" fill="#0a2733" stroke="#00f0ff"/>
-  <text x="80" y="103" text-anchor="middle" class="s" fill="#00f0ff">STEP 01</text>
-  <text x="46" y="136" class="h2" fill="#f8fafc">STRIP BODIES → OUTLINES</text>
+  <!-- CARD 1: Strip Bodies -->
+  <rect x="28" y="84" width="326" height="258" rx="14" fill="#FAF9F6" stroke="#DCDAD2" stroke-width="1.2"/>
+  <rect x="46" y="102" width="68" height="22" rx="6" fill="#FCEEE5"/>
+  <text x="80" y="117" text-anchor="middle" class="lbl" fill="#B44708">STEP 01</text>
+  <text x="46" y="146" class="h2" fill="#141414">Strip bodies into outlines</text>
 
-  <!-- Proportional compression chart -->
-  <text x="46" y="168" class="s">RAW PACKAGE (131 FILES)</text>
-  <text x="334" y="168" text-anchor="end" class="m" fill="#ff4d8d">1.68 MB</text>
-  <rect x="46" y="178" width="288" height="16" rx="8" fill="#1e293b"/>
-  <rect x="46" y="178" width="288" height="16" rx="8" fill="#ff4d8d"/>
+  <text x="46" y="176" class="lbl" fill="#75746C">RAW PACKAGE (131 FILES)</text>
+  <text x="334" y="176" text-anchor="end" class="m" fill="#5E5D57">1.68 MB</text>
+  <rect x="46" y="186" width="288" height="10" rx="5" fill="#E5E3DB"/>
+  <rect x="46" y="186" width="288" height="10" rx="5" fill="#9A9890"/>
 
-  <text x="46" y="222" class="s">PUBLIC OUTLINES</text>
-  <text x="334" y="222" text-anchor="end" class="m" fill="#00f0ff">44.3 KB (38×)</text>
-  <rect x="46" y="232" width="288" height="16" rx="8" fill="#1e293b"/>
-  <rect x="46" y="232" width="12" height="16" rx="6" fill="#00f0ff"/>
+  <text x="46" y="224" class="lbl" fill="#75746C">PUBLIC OUTLINES</text>
+  <text x="334" y="224" text-anchor="end" class="m" fill="#B44708">44.3 KB (38×)</text>
+  <rect x="46" y="234" width="288" height="10" rx="5" fill="#E5E3DB"/>
+  <rect x="46" y="234" width="12" height="10" rx="5" fill="#F26A1B"/>
 
-  <text x="46" y="276" class="s">PRE-EDIT HOOK NOTE</text>
-  <text x="334" y="276" text-anchor="end" class="m" fill="#ffb800">915 B (89×)</text>
-  <rect x="46" y="286" width="288" height="16" rx="8" fill="#1e293b"/>
-  <rect x="46" y="286" width="6" height="16" rx="3" fill="#ffb800"/>
+  <text x="46" y="272" class="lbl" fill="#75746C">PRE-EDIT HOOK NOTE</text>
+  <text x="334" y="272" text-anchor="end" class="m" fill="#23935A">915 B (89×)</text>
+  <rect x="46" y="282" width="288" height="10" rx="5" fill="#E5E3DB"/>
+  <rect x="46" y="282" width="6" height="10" rx="3" fill="#23935A"/>
 
-  <text x="46" y="324" class="s">oxc · tree-sitter · gix · CODEOWNERS</text>
+  <text x="46" y="322" class="s" fill="#67665F">oxc · tree-sitter · gix · CODEOWNERS</text>
 
   <!-- Connector 1 -> 2 -->
-  <path d="M354 205 H396" fill="none" stroke="#00f0ff" stroke-opacity="0.35" stroke-width="3"/>
-  <path d="M354 205 H396" fill="none" stroke="#00f0ff" stroke-width="3" class="flow"/>
+  <path d="M354 213 H396" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
 
-  <!-- CARD 2: Incremental Sync + Graph -->
-  <rect x="396" y="70" width="328" height="270" rx="14" fill="#0b0f1d" stroke="#ffb800" stroke-opacity="0.55" stroke-width="1.5"/>
-  <rect x="414" y="88" width="68" height="22" rx="11" fill="#231a05" stroke="#ffb800"/>
-  <text x="448" y="103" text-anchor="middle" class="s" fill="#ffb800">STEP 02</text>
-  <text x="414" y="136" class="h2" fill="#f8fafc">LOCAL SQLITE WAL GRAPH</text>
+  <!-- CARD 2: Incremental SQLite Graph -->
+  <rect x="396" y="84" width="328" height="258" rx="14" fill="#FAF9F6" stroke="#DCDAD2" stroke-width="1.2"/>
+  <rect x="414" y="102" width="68" height="22" rx="6" fill="#FCEEE5"/>
+  <text x="448" y="117" text-anchor="middle" class="lbl" fill="#B44708">STEP 02</text>
+  <text x="414" y="146" class="h2" fill="#141414">Local SQLite WAL graph</text>
 
-  <!-- Mini Node Graph inside Card 2 -->
-  <rect x="414" y="154" width="292" height="122" rx="10" fill="#11162a" stroke="#ffb800" stroke-opacity="0.25"/>
-  <line x1="472" y1="215" x2="554" y2="184" stroke="#00f0ff" stroke-width="2.2"/>
-  <line x1="472" y1="215" x2="554" y2="246" stroke="#a855f7" stroke-width="2.2"/>
-  <line x1="554" y1="184" x2="646" y2="215" stroke="#ffb800" stroke-width="2.2"/>
-  <line x1="554" y1="246" x2="646" y2="215" stroke="#ff4d8d" stroke-width="2" stroke-dasharray="4 4"/>
-  <circle cx="472" cy="215" r="22" fill="#0a2733" stroke="#00f0ff" stroke-width="2"/>
-  <text x="472" y="219" text-anchor="middle" class="s" fill="#00f0ff">AST</text>
-  <circle cx="554" cy="184" r="20" fill="#231a05" stroke="#ffb800" stroke-width="2"/>
-  <text x="554" y="188" text-anchor="middle" class="s" fill="#ffb800">PR</text>
-  <circle cx="554" cy="246" r="20" fill="#1e1640" stroke="#a855f7" stroke-width="2"/>
-  <text x="554" y="250" text-anchor="middle" class="s" fill="#c084fc">GIT</text>
-  <circle cx="646" cy="215" r="24" fill="#070913" stroke="url(#vice)" stroke-width="2.5"/>
-  <text x="646" y="219" text-anchor="middle" class="s" fill="#f8fafc">DB</text>
+  <rect x="414" y="162" width="292" height="114" rx="10" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <line x1="472" y1="219" x2="554" y2="190" stroke="#141414" stroke-opacity="0.45" stroke-width="1.6"/>
+  <line x1="472" y1="219" x2="554" y2="248" stroke="#141414" stroke-opacity="0.45" stroke-width="1.6"/>
+  <line x1="554" y1="190" x2="646" y2="219" stroke="#F26A1B" stroke-width="2"/>
+  <line x1="554" y1="248" x2="646" y2="219" stroke="#23935A" stroke-width="1.8" stroke-dasharray="4 3"/>
 
-  <text x="414" y="302" class="m" fill="#ffb800">36.4 ms</text>
-  <text x="492" y="302" class="s">stat sync (4,584 files)</text>
-  <text x="414" y="324" class="m" fill="#00f0ff">7.6 ms</text>
-  <text x="492" y="324" class="s">PageRank · 6,238 edges</text>
+  <circle cx="472" cy="219" r="20" fill="#FAF9F6" stroke="#141414" stroke-width="1.5"/>
+  <text x="472" y="223" text-anchor="middle" class="s" fill="#141414">AST</text>
+  <circle cx="554" cy="190" r="18" fill="#FCEEE5" stroke="#F26A1B" stroke-width="1.6"/>
+  <text x="554" y="194" text-anchor="middle" class="s" fill="#B44708">PR</text>
+  <circle cx="554" cy="248" r="18" fill="#E9F6EF" stroke="#23935A" stroke-width="1.6"/>
+  <text x="554" y="252" text-anchor="middle" class="s" fill="#23935A">GIT</text>
+  <circle cx="646" cy="219" r="22" fill="#151515" stroke="#F26A1B" stroke-width="2"/>
+  <text x="646" y="223" text-anchor="middle" class="s" fill="#E9E7E1">DB</text>
+
+  <text x="414" y="302" class="m" fill="#B44708">36.4 ms</text>
+  <text x="488" y="302" class="s" fill="#67665F">stat sync (4,584 files)</text>
+  <text x="414" y="324" class="m" fill="#141414">7.6 ms</text>
+  <text x="488" y="324" class="s" fill="#67665F">PageRank · 6,238 edges</text>
 
   <!-- Connector 2 -> 3 -->
-  <path d="M724 205 H766" fill="none" stroke="#ffb800" stroke-opacity="0.35" stroke-width="3"/>
-  <path d="M724 205 H766" fill="none" stroke="#ffb800" stroke-width="3" class="flow"/>
+  <path d="M724 213 H766" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
 
-  <!-- CARD 3: Automatic Hooks & Latency Chart -->
-  <rect x="766" y="70" width="326" height="270" rx="14" fill="#0b0f1d" stroke="#a855f7" stroke-opacity="0.55" stroke-width="1.5"/>
-  <rect x="784" y="88" width="68" height="22" rx="11" fill="#1e1640" stroke="#a855f7"/>
-  <text x="818" y="103" text-anchor="middle" class="s" fill="#c084fc">STEP 03</text>
-  <text x="784" y="136" class="h2" fill="#f8fafc">AUTOMATIC TURN HOOKS</text>
+  <!-- CARD 3: Automatic Turn Hooks -->
+  <rect x="766" y="84" width="326" height="258" rx="14" fill="#FAF9F6" stroke="#DCDAD2" stroke-width="1.2"/>
+  <rect x="784" y="102" width="68" height="22" rx="6" fill="#FCEEE5"/>
+  <text x="818" y="117" text-anchor="middle" class="lbl" fill="#B44708">STEP 03</text>
+  <text x="784" y="146" class="h2" fill="#141414">Automatic turn hooks</text>
 
-  <!-- Hook Timeline Latency Bars -->
-  <rect x="784" y="156" width="290" height="46" rx="8" fill="#11162a" stroke="#00f0ff" stroke-opacity="0.4"/>
-  <text x="798" y="176" class="t">SessionStart</text>
-  <text x="1060" y="176" text-anchor="end" class="m" fill="#00f0ff">175.6 ms</text>
-  <text x="798" y="194" class="s">Top hubs · commands · owners</text>
+  <rect x="784" y="162" width="290" height="46" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="798" y="182" class="t" fill="#141414">SessionStart</text>
+  <text x="1060" y="182" text-anchor="end" class="m" fill="#141414">175.6 ms</text>
+  <text x="798" y="199" class="s" fill="#67665F">Top hubs · commands · owners</text>
 
-  <rect x="784" y="212" width="290" height="46" rx="8" fill="#11162a" stroke="#ffb800" stroke-opacity="0.5"/>
-  <text x="798" y="232" class="t">PreToolUse</text>
-  <text x="1060" y="232" text-anchor="end" class="m" fill="#ffb800">4.1 ms</text>
-  <text x="798" y="250" class="s">Blast radius · tests · .sql pairs</text>
+  <rect x="784" y="216" width="290" height="46" rx="8" fill="#FFFFFF" stroke="#F26A1B" stroke-width="1.4"/>
+  <text x="798" y="236" class="t" fill="#141414">PreToolUse</text>
+  <text x="1060" y="236" text-anchor="end" class="m" fill="#B44708">4.1 ms</text>
+  <text x="798" y="253" class="s" fill="#67665F">Blast radius · tests · .sql pairs</text>
 
-  <rect x="784" y="268" width="290" height="46" rx="8" fill="#11162a" stroke="#ff4d8d" stroke-opacity="0.5"/>
-  <text x="798" y="288" class="t">PostToolUse</text>
-  <text x="1060" y="288" text-anchor="end" class="m" fill="#ff4d8d">9.9 ms</text>
-  <text x="798" y="306" class="s">Cycles · boundaries · broken refs</text>
+  <rect x="784" y="270" width="290" height="46" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="798" y="290" class="t" fill="#141414">PostToolUse</text>
+  <text x="1060" y="290" text-anchor="end" class="m" fill="#23935A">9.9 ms</text>
+  <text x="798" y="307" class="s" fill="#67665F">Cycles · boundaries · broken refs</text>
 
-  <!-- Footer: 4 Native Agent Hosts -->
-  <rect x="28" y="356" width="1064" height="44" rx="10" fill="#0b0f1d" stroke="#94a3b8" stroke-opacity="0.18"/>
-  <text x="48" y="383" class="s">NATIVE HOSTS:</text>
-  <rect x="166" y="366" width="144" height="24" rx="12" fill="#0a2733" stroke="#00f0ff" stroke-opacity="0.5"/>
-  <text x="238" y="382" text-anchor="middle" class="s" fill="#00f0ff">CLAUDE CODE</text>
-  <rect x="324" y="366" width="144" height="24" rx="12" fill="#231a05" stroke="#ffb800" stroke-opacity="0.5"/>
-  <text x="396" y="382" text-anchor="middle" class="s" fill="#ffb800">OPENAI CODEX</text>
-  <rect x="482" y="366" width="154" height="24" rx="12" fill="#2a0f2b" stroke="#ff4d8d" stroke-opacity="0.5"/>
-  <text x="559" y="382" text-anchor="middle" class="s" fill="#ff8db5">ANTIGRAVITY</text>
-  <rect x="650" y="366" width="144" height="24" rx="12" fill="#1e1640" stroke="#a855f7" stroke-opacity="0.5"/>
-  <text x="722" y="382" text-anchor="middle" class="s" fill="#c084fc">NOUS HERMES</text>
-  <text x="1070" y="383" text-anchor="end" class="s">TS · JS · RUST · PY · GO</text>
+  <!-- Footer Strip: 4 Native Agent Hosts -->
+  <rect x="28" y="358" width="1064" height="42" rx="10" fill="#151515" stroke="#2A2A28"/>
+  <text x="48" y="383" class="lbl" fill="#9E9C94">NATIVE HOSTS</text>
+  <rect x="164" y="368" width="136" height="22" rx="6" fill="#292927" stroke="#2A2A28"/>
+  <text x="232" y="383" text-anchor="middle" class="s" fill="#E9E7E1">Claude Code</text>
+  <rect x="312" y="368" width="136" height="22" rx="6" fill="#292927" stroke="#2A2A28"/>
+  <text x="380" y="383" text-anchor="middle" class="s" fill="#E9E7E1">OpenAI Codex</text>
+  <rect x="460" y="368" width="144" height="22" rx="6" fill="#292927" stroke="#2A2A28"/>
+  <text x="532" y="383" text-anchor="middle" class="s" fill="#E9E7E1">Antigravity</text>
+  <rect x="616" y="368" width="144" height="22" rx="6" fill="#292927" stroke="#2A2A28"/>
+  <text x="688" y="383" text-anchor="middle" class="s" fill="#E9E7E1">Hermes Agent</text>
+  <text x="1072" y="383" text-anchor="end" class="s" fill="#F26A1B">+ 7 MCP tools · CLI · CI</text>
 </svg>

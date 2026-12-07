@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 275" width="1040" height="275" role="img" aria-label="Context payload reduction chart comparing Default Agent search bytes versus codemap">
+  <defs>
+    <pattern id="dots-ctx" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#ECEBE5" fill-opacity="0.10"/>
+    </pattern>
+    <style>
+      .h1  { font: 600 22px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.025em; }
+      .h2  { font: 600 15px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.015em; }
+      .t   { font: 600 13.5px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; }
+      .s   { font: 500 11px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .lbl { font: 500 10.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.06em; }
+      .m   { font: 600 12.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .big { font: 600 26px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.03em; }
+
+      .flow-def { stroke-dasharray: 5 8; animation: march 2.2s linear infinite; }
+      .flow-cm  { stroke-dasharray: 6 10; animation: march 1.4s linear infinite; }
+      @keyframes march { to { stroke-dashoffset: -32; } }
+      @media (prefers-reduced-motion: reduce) { .flow-def, .flow-cm { animation: none; } }
+    </style>
+  </defs>
+  <rect width="1040" height="275" rx="18" fill="#0E0E0D"/>
+  <rect width="1040" height="275" rx="18" fill="url(#dots-ctx)"/>
+  <rect x="0.75" y="0.75" width="1038.5" height="273.5" rx="17.25" fill="none" stroke="#2C2C29" stroke-width="1.2"/>
+
+  <!-- Header -->
+  <rect x="28" y="24" width="7" height="7" fill="#F26A1B"/>
+  <text x="44" y="31" class="lbl" fill="#8C8B83">BENCHMARK 02 · CONTEXT FOOTPRINT</text>
+  <text x="28" y="55" class="h1" fill="#ECEBE5">Context payload reduction (bytes)</text>
+  <rect x="810" y="24" width="202" height="28" rx="8" fill="#2A1C14" stroke="#F26A1B" stroke-opacity="0.5"/>
+  <text x="911" y="42" text-anchor="middle" class="m" fill="#FF8A47">12.7× – 89× smaller</text>
+
+  <!-- Chart body -->
+  <rect x="28" y="70" width="984" height="184" rx="14" fill="#151514" stroke="#2C2C29"/>
+
+  <!-- Row 1: Blast Radius -->
+  <text x="48" y="106" class="t" fill="#ECEBE5">Blast Radius</text>
+  <text x="48" y="122" class="s" fill="#A09F97">Pipeline.ts callers</text>
+  <rect x="240" y="92" width="470" height="12" rx="4" fill="#6E6D66"/>
+  <text x="724" y="102" class="m" fill="#B5B4AC">81.6 KB</text>
+  <text x="994" y="102" text-anchor="end" class="s" fill="#A09F97">Grep direct</text>
+  <rect x="240" y="110" width="6" height="12" rx="3" fill="#F26A1B"/>
+  <text x="258" y="120" class="m" fill="#FF8A47">915 B (89× smaller)</text>
+  <text x="994" y="120" text-anchor="end" class="s" fill="#FF8A47">PreToolUse hook</text>
+
+  <line x1="48" y1="135" x2="994" y2="135" stroke="#2C2C29"/>
+
+  <!-- Row 2: Package Orientation -->
+  <text x="48" y="162" class="t" fill="#ECEBE5">Package Orientation</text>
+  <text x="48" y="178" class="s" fill="#A09F97">131 compiler files</text>
+  <rect x="240" y="148" width="470" height="12" rx="4" fill="#6E6D66"/>
+  <text x="724" y="158" class="m" fill="#B5B4AC">1.68 MB</text>
+  <text x="994" y="158" text-anchor="end" class="s" fill="#A09F97">Raw source</text>
+  <rect x="240" y="166" width="12" height="12" rx="4" fill="#F26A1B"/>
+  <text x="264" y="176" class="m" fill="#FF8A47">44.3 KB (38× smaller)</text>
+  <text x="994" y="176" text-anchor="end" class="s" fill="#FF8A47">codemap map</text>
+
+  <line x1="48" y1="191" x2="994" y2="191" stroke="#2C2C29"/>
+
+  <!-- Row 3: Symbol Lookup -->
+  <text x="48" y="218" class="t" fill="#ECEBE5">Symbol Lookup</text>
+  <text x="48" y="234" class="s" fill="#A09F97">Environment defs</text>
+  <rect x="240" y="204" width="470" height="12" rx="4" fill="#6E6D66"/>
+  <text x="724" y="214" class="m" fill="#B5B4AC">140.4 KB</text>
+  <text x="994" y="214" text-anchor="end" class="s" fill="#A09F97">1,071 Grep lines</text>
+  <rect x="240" y="222" width="37" height="12" rx="4" fill="#F26A1B"/>
+  <text x="288" y="232" class="m" fill="#FF8A47">11.1 KB (12.7× smaller)</text>
+  <text x="994" y="232" text-anchor="end" class="s" fill="#FF8A47">38 AST decls</text>
+</svg>

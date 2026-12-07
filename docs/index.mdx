@@ -33,9 +33,11 @@ By default, AI coding agents explore a repository by guessing filenames (`Glob`)
 2. **Stays fresh in milliseconds:** Checks file timestamps on every turn (~36 ms across 4,584 files in `facebook/react`); unchanged files are skipped and edited files re-index in ~10 ms.
 3. **Answers the questions text search gets wrong:** Surfaces the most important files as compact code outlines, traces real direct and multi-hop dependents, finds covering tests even several hops away, flags non-code `.sql`/config co-changes, and checks for import cycles or layer violations.
 
-<Frame caption="How codemap turns a git repository into a fast local map for Claude Code, Codex, Antigravity, Hermes, and CI.">
-  ![How codemap works — animated 4-stage pipeline](./images/architecture-pipeline.svg)
-</Frame>
+<RunlitFigure
+  name="architecture-pipeline"
+  alt="How codemap works — 4-stage local Rust architecture pipeline"
+  caption="How codemap turns a git repository into a fast local map for Claude Code, Codex, Antigravity, Hermes, and CI."
+/>
 
 ## When to use codemap vs. LSP and Grep
 

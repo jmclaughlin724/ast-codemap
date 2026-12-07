@@ -1,0 +1,87 @@
+---
+interface Props {
+  title?: string;
+  href?: string;
+  icon?: string;
+  img?: string;
+  horizontal?: boolean | string;
+  cta?: string;
+  arrow?: boolean | string;
+  type?: "info" | "warning" | "note" | "tip" | "check" | "danger";
+  color?: string;
+}
+
+const { arrow, cta, horizontal, href, icon, title } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const resolvedHref =
+  href === undefined
+    ? undefined
+    : href.startsWith("http") || href.startsWith("#") || href.startsWith(base + "/")
+      ? href
+      : `${base}${href.startsWith("/") ? href : `/${href}`}`;
+
+const external = resolvedHref !== undefined && resolvedHref.startsWith("http");
+const Tag = resolvedHref ? "a" : "div";
+const isHorizontal = horizontal === true || horizontal === "true";
+const showArrow = resolvedHref !== undefined && (arrow === undefined ? true : arrow === true || arrow === "true");
+
+const ICON_PATHS: Record<string, string> = {
+  wrench: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z",
+  zap: "M13 2 3 14h9l-1 8 10-12h-9l1-8z",
+  terminal: "M4 17l6-6-6-6M12 19h8",
+  rocket: "M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09zM12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z",
+  plug: "M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z",
+  gauge: "M12 14l4-4M3.34 19a10 10 0 1 1 17.32 0",
+  settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+};
+const iconPath = icon ? (ICON_PATHS[icon] ?? ICON_PATHS.terminal) : null;
+---
+
+<Tag
+  href={resolvedHref}
+  target={external ? "_blank" : undefined}
+  rel={external ? "noopener noreferrer" : undefined}
+  data-blume-card
+  class:list={[
+    "co-card group not-prose flex h-full flex-col gap-3 p-5 text-inherit no-underline! transition-[background-color,box-shadow] duration-200 hover:bg-popover",
+    resolvedHref && "hover:shadow-[inset_0_0_0_1px_var(--foreground)]",
+    isHorizontal && "sm:flex-row sm:items-center",
+  ]}
+>
+  <div class="flex items-start gap-3">
+    {iconPath && (
+      <span
+        aria-hidden="true"
+        class="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-foreground shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)] transition-colors duration-200 group-hover:bg-brand group-hover:text-brand-foreground"
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d={iconPath} />
+        </svg>
+      </span>
+    )}
+    <div class="min-w-0 flex-1">
+      {title && (
+        <p class="m-0! flex items-center gap-1.5 font-display text-[16px] font-[600] tracking-[-0.015em] text-foreground">
+          <span class="truncate">{title}</span>
+          {showArrow && (
+            <span
+              aria-hidden="true"
+              class="ml-auto text-dim transition-[color,transform] duration-200 group-hover:translate-x-0.5 group-hover:text-brand-ink"
+            >
+              &rarr;
+            </span>
+          )}
+        </p>
+      )}
+      <div class="mt-1.5 text-[13.5px] leading-[1.6] text-muted-foreground [&>:first-child]:mt-0! [&>:last-child]:mb-0!">
+        <slot />
+      </div>
+    </div>
+  </div>
+  {cta && (
+    <p class="mt-auto! mb-0! flex items-center gap-1.5 font-mono text-[12px] font-medium text-brand-ink">
+      <span>{cta}</span>
+      <span aria-hidden="true">&rarr;</span>
+    </p>
+  )}
+</Tag>

@@ -17,9 +17,11 @@ codemap is designed around a single engineering constraint: every query and agen
 
 ## How it works in plain English
 
-<Frame caption="How codemap strips implementation bodies into a local SQLite graph and runs synchronously across every agent turn.">
-  ![How codemap works step by step](./images/how-it-works-explainer.svg)
-</Frame>
+<RunlitFigure
+  name="how-it-works-explainer"
+  alt="How codemap works in three steps"
+  caption="How codemap strips implementation bodies into a local SQLite graph and runs synchronously across every agent turn."
+/>
 
 Before diving into the internals below, here is the simple mental model of what happens every time your agent starts a session or edits a file:
 

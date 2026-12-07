@@ -23,19 +23,43 @@ export default defineConfig({
   title: "codemap",
   description:
     "Give AI coding agents instant AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes across Claude, Codex, Antigravity, and Hermes.",
+  logo: {
+    image: "/logo.svg",
+    text: "codemap",
+    href: "/",
+  },
   github: { owner: "jmclaughlin724", repo: "code-map", branch: "master" },
   lastModified: "git",
   variables: { version, repository },
   theme: {
-    mode: "dark",
+    mode: "light",
     toggle: true,
     radius: "md",
-    accent: { light: "#BC0E54", dark: "#00F0FF" },
-    background: { light: "#FFF8EF", dark: "#070913" },
+    // Runlit's --brand-ink (#B44708, 4.83:1 on #F2F1EC) in light mode and --primary (#F26A1B, 6.30:1 on #0E0E0D) in dark mode
+    accent: { light: "#B44708", dark: "#F26A1B" },
+    background: { light: "#F2F1EC", dark: "#0E0E0D" },
     fonts: {
-      display: { name: "Barlow Condensed", weights: [500, 600, 800, 900] },
-      body: "inter",
-      mono: "jetbrains-mono",
+      display: { name: "Hanken Grotesk", weights: ["400..700"] },
+      body: { name: "Hanken Grotesk", weights: ["400..700"] },
+      mono: "ibm-plex-mono",
+    },
+  },
+  navigation: {
+    actions: [
+      { href: "/benchmarks", label: "Benchmarks" },
+      { href: "/changelog", label: "Changelog" },
+    ],
+    cta: { href: "/quickstart", label: "Quickstart" },
+  },
+  markdown: {
+    imageZoom: true,
+    code: {
+      icons: true,
+      // Dark terminal code blocks in both light and dark modes (Runlit's signature single dark object on warm paper)
+      theme: {
+        light: "github-dark",
+        dark: "github-dark",
+      },
     },
   },
   search: {
@@ -46,6 +70,15 @@ export default defineConfig({
       { href: "/configuration", icon: "settings", label: "Configuration" },
       { href: "/mcp-tools", icon: "wrench", label: "MCP tools" },
       { href: "/benchmarks", icon: "gauge", label: "Benchmarks" },
+    ],
+  },
+  footer: {
+    copyright: "© 2026 codemap · MIT License",
+    links: [
+      { label: "Quickstart", href: "/quickstart" },
+      { label: "MCP tools", href: "/mcp-tools" },
+      { label: "Benchmarks", href: "/benchmarks" },
+      { label: "Changelog", href: "/changelog" },
     ],
   },
   changelog: {
@@ -67,6 +100,17 @@ export default defineConfig({
     mcp: { enabled: server },
   },
   seo: {
+    og: {
+      enabled: true,
+      logo: "/logo.svg",
+      palette: {
+        accent: "#F26A1B",
+        background: "#141414",
+        foreground: "#F2F1EC",
+        muted: "#A09F97",
+        border: "#2C2C29",
+      },
+    },
     software: {
       license: "MIT",
       operatingSystem: "macOS, Linux, Windows",

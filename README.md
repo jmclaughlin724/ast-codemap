@@ -1,4 +1,17 @@
+<p>
+  <a href="https://jmclaughlin724.github.io/code-map">
+    <img src="assets/logo.svg" alt="codemap" width="44" height="44" />
+  </a>
+</p>
+
 # codemap
+
+[![crates.io](https://img.shields.io/crates/v/code-map?style=flat-square&color=F26A1B&labelColor=141414)](https://crates.io/crates/code-map)
+[![Docs](https://img.shields.io/badge/docs-live-141414?style=flat-square&labelColor=F26A1B)](https://jmclaughlin724.github.io/code-map/)
+[![CI](https://img.shields.io/github/actions/workflow/status/jmclaughlin724/code-map/ci.yml?branch=master&style=flat-square&labelColor=141414)](https://github.com/jmclaughlin724/code-map/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-141414?style=flat-square&labelColor=67665F)](LICENSE)
+
+[Documentation](https://jmclaughlin724.github.io/code-map/) &middot; [Quickstart](#install) &middot; [Benchmarks](#default-ai-agent-search-vs-codemap) &middot; [Releases](https://github.com/jmclaughlin724/code-map/releases)
 
 **Stop letting AI coding agents burn tokens on blind `Glob`/`Grep` guesswork — give them instant, 100%-accurate repo context (blast radius, covering tests, architecture hubs, `CODEOWNERS`, and git co-changes) in one local Rust binary.**
 
@@ -6,7 +19,11 @@ By default, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nou
 
 **`codemap`** parses your **TypeScript, JavaScript, Rust, Python, and Go** code plus `.git` history into a local SQLite index, stays fresh in milliseconds, and delivers exact answers automatically via **lifecycle hooks, 7 read-only MCP tools, and a CLI**.
 
-![Animated comparison: Default AI Agent Search vs. codemap on facebook/react](docs/images/agent-vs-codemap-race.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-vs-codemap-race-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/agent-vs-codemap-race.svg" />
+  <img alt="Head-to-head comparison: Default AI Agent Search vs. codemap on facebook/react" src="docs/images/agent-vs-codemap-race.svg" width="1120" />
+</picture>
 
 ---
 
@@ -18,7 +35,11 @@ You don't need a background server, cloud account, or external language plugins.
 2. **Updates only what changed in milliseconds** — Every time your agent asks a question or edits a file, `codemap` checks file timestamps (~36 ms across 4,584 files in `facebook/react`). Unchanged files are skipped; edited files re-index in ~10 ms.
 3. **Delivers answers automatically** — Lifecycle hooks brief your agent when a session starts, warn it before an edit (*who imports this file, which tests cover it, who owns it, and what `.sql`/config files usually change with it*), and check for broken imports or architecture violations right after every edit — alongside 7 read-only MCP tools and a full CLI.
 
-![Animated step-by-step visual explainer showing how codemap builds a local SQLite map and runs across every agent turn](docs/images/how-it-works-explainer.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-explainer-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/how-it-works-explainer.svg" />
+  <img alt="Step-by-step visual explainer showing how codemap builds a local SQLite map and runs across every agent turn" src="docs/images/how-it-works-explainer.svg" width="1120" />
+</picture>
 
 > **Works alongside LSP:** `codemap` answers repository structure, blast radius, tests, ownership, and commit history. Go-to-definition, symbol references, and compiler type errors still come from your editor or agent's LSP tool.
 
@@ -28,11 +49,23 @@ You don't need a background server, cloud account, or external language plugins.
 
 Instead of guessing from synthetic prompts, we benchmarked how a default agent searches (`Glob` + `Grep` + `Read`) directly against `codemap` on **`facebook/react`** (4,584 source files, pinned at `edae846a9a`) and a 60-commit coupling repository:
 
-![Finding accuracy chart comparing default agent Glob/Grep search vs. codemap](docs/images/chart-accuracy.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-accuracy-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/chart-accuracy.svg" />
+  <img alt="Finding accuracy chart comparing default agent Glob/Grep search vs. codemap" src="docs/images/chart-accuracy.svg" width="1040" />
+</picture>
 
-![Context payload reduction chart comparing default agent search bytes vs. codemap](docs/images/chart-context-reduction.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-context-reduction-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/chart-context-reduction.svg" />
+  <img alt="Context payload reduction chart comparing default agent search bytes vs. codemap" src="docs/images/chart-context-reduction.svg" width="1040" />
+</picture>
 
-![Criterion microbenchmark latencies for codemap on facebook/react](docs/images/chart-latencies.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-latencies-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/chart-latencies.svg" />
+  <img alt="Criterion microbenchmark latencies for codemap on facebook/react" src="docs/images/chart-latencies.svg" width="1040" />
+</picture>
 
 | Engineering Task | Default Agent (`Glob` / `Grep` / `Read`) | With `codemap` | Accuracy Gain | Context & Turn Gain |
 | --- | --- | --- | --- | --- |

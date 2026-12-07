@@ -1,0 +1,63 @@
+---
+import raceLight from "../docs/images/agent-vs-codemap-race.svg";
+import raceDark from "../docs/images/agent-vs-codemap-race-dark.svg";
+import explainerLight from "../docs/images/how-it-works-explainer.svg";
+import explainerDark from "../docs/images/how-it-works-explainer-dark.svg";
+import pipelineLight from "../docs/images/architecture-pipeline.svg";
+import pipelineDark from "../docs/images/architecture-pipeline-dark.svg";
+import accuracyLight from "../docs/images/chart-accuracy.svg";
+import accuracyDark from "../docs/images/chart-accuracy-dark.svg";
+import contextLight from "../docs/images/chart-context-reduction.svg";
+import contextDark from "../docs/images/chart-context-reduction-dark.svg";
+import latenciesLight from "../docs/images/chart-latencies.svg";
+import latenciesDark from "../docs/images/chart-latencies-dark.svg";
+
+const FIGURES = {
+  "agent-vs-codemap-race": { light: raceLight, dark: raceDark, width: 1120, height: 460 },
+  "how-it-works-explainer": { light: explainerLight, dark: explainerDark, width: 1120, height: 420 },
+  "architecture-pipeline": { light: pipelineLight, dark: pipelineDark, width: 1120, height: 340 },
+  "chart-accuracy": { light: accuracyLight, dark: accuracyDark, width: 1040, height: 390 },
+  "chart-context-reduction": { light: contextLight, dark: contextDark, width: 1040, height: 275 },
+  "chart-latencies": { light: latenciesLight, dark: latenciesDark, width: 1040, height: 350 },
+} as const;
+
+type FigureName = keyof typeof FIGURES;
+
+interface Props {
+  name: FigureName;
+  alt: string;
+  caption?: string;
+}
+
+const { name, alt, caption } = Astro.props;
+const fig = FIGURES[name];
+---
+
+<figure class="not-prose my-6">
+  <div class="co-card overflow-hidden p-3 sm:p-4">
+    <img
+      src={fig.light.src}
+      alt={alt}
+      width={fig.width}
+      height={fig.height}
+      loading="lazy"
+      decoding="async"
+      class="block h-auto w-full rounded-[12px] dark:hidden"
+    />
+    <img
+      src={fig.dark.src}
+      alt=""
+      aria-hidden="true"
+      width={fig.width}
+      height={fig.height}
+      loading="lazy"
+      decoding="async"
+      class="hidden h-auto w-full rounded-[12px] dark:block"
+    />
+  </div>
+  {caption && (
+    <figcaption class="mt-2.5 text-center text-[13px] leading-relaxed text-muted-foreground">
+      {caption}
+    </figcaption>
+  )}
+</figure>

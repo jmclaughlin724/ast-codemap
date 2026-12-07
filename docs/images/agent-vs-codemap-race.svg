@@ -1,122 +1,106 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 460" width="1120" height="460" role="img" aria-label="Default AI Agent Glob/Grep search versus codemap on facebook/react">
   <defs>
-    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
-      <path d="M48 0H0V48" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    <pattern id="dots-race" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#141414" fill-opacity="0.10"/>
     </pattern>
-    <linearGradient id="vice" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#ff4d8d"/>
-      <stop offset="52%" stop-color="#ff7a3d"/>
-      <stop offset="100%" stop-color="#ffb800"/>
-    </linearGradient>
-    <linearGradient id="cyanGold" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#00f0ff"/>
-      <stop offset="100%" stop-color="#ffb800"/>
-    </linearGradient>
     <style>
-      .h1 { font: italic 900 24px/1 'Barlow Condensed', system-ui, -apple-system, sans-serif; fill: #f8fafc; letter-spacing: 0.04em; text-transform: uppercase; }
-      .h2 { font: italic 800 17px/1 'Barlow Condensed', system-ui, -apple-system, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; }
-      .t  { font: 700 13px/1 Inter, system-ui, sans-serif; fill: #f8fafc; }
-      .s  { font: 600 11px/1 'JetBrains Mono', ui-monospace, monospace; fill: #94a3b8; }
-      .m  { font: 700 13px/1 'JetBrains Mono', ui-monospace, monospace; }
-      .big { font: 700 26px/1 'JetBrains Mono', ui-monospace, monospace; }
-      .flow-def { stroke-dasharray: 6 12; animation: march 1.4s linear infinite; }
-      .flow-cm  { stroke-dasharray: 8 10; animation: march 0.9s linear infinite; }
-      @keyframes march { to { stroke-dashoffset: -36; } }
-      @media (prefers-reduced-motion: reduce) {
-        .flow-def, .flow-cm { animation: none; }
-      }
+      .h1  { font: 600 22px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.025em; }
+      .h2  { font: 600 15px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.015em; }
+      .t   { font: 600 13.5px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; }
+      .s   { font: 500 11px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .lbl { font: 500 10.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.06em; }
+      .m   { font: 600 12.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .big { font: 600 26px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.03em; }
+
+      .flow-def { stroke-dasharray: 5 8; animation: march 2.2s linear infinite; }
+      .flow-cm  { stroke-dasharray: 6 10; animation: march 1.4s linear infinite; }
+      @keyframes march { to { stroke-dashoffset: -32; } }
+      @media (prefers-reduced-motion: reduce) { .flow-def, .flow-cm { animation: none; } }
     </style>
   </defs>
-
-  <!-- Canvas -->
-  <rect width="1120" height="460" rx="16" fill="#070913"/>
-  <rect width="1120" height="460" rx="16" fill="url(#grid)"/>
-  <rect x="0.75" y="0.75" width="1118.5" height="458.5" rx="15.5" fill="none" stroke="#ff4d8d" stroke-opacity="0.24" stroke-width="1.5"/>
+  <rect width="1120" height="460" rx="18" fill="#F2F1EC"/>
+  <rect width="1120" height="460" rx="18" fill="url(#dots-race)"/>
+  <rect x="0.75" y="0.75" width="1118.5" height="458.5" rx="17.25" fill="none" stroke="#DCDAD2" stroke-width="1.2"/>
 
   <!-- Header -->
-  <rect x="28" y="22" width="6" height="28" rx="3" fill="url(#vice)"/>
-  <text x="46" y="43" class="h1">DEFAULT AGENT SEARCH  VS.  CODEMAP</text>
-  <rect x="822" y="22" width="270" height="28" rx="14" fill="#11162a" stroke="#00f0ff" stroke-opacity="0.35"/>
-  <text x="957" y="40" text-anchor="middle" class="s" fill="#00f0ff">FACEBOOK/REACT · 4,584 FILES</text>
+  <rect x="28" y="29" width="7" height="7" fill="#F26A1B"/>
+  <text x="45" y="36" class="lbl" fill="#75746C">HEAD-TO-HEAD COMPARISON</text>
+  <text x="28" y="64" class="h1" fill="#141414">Default Agent Search vs. codemap</text>
+  <rect x="836" y="28" width="256" height="30" rx="8" fill="#FAF9F6" stroke="#DCDAD2"/>
+  <text x="964" y="47" text-anchor="middle" class="s" fill="#67665F">facebook/react · 4,584 files</text>
 
   <!-- TOP LANE: Default Agent -->
-  <rect x="28" y="68" width="1064" height="170" rx="14" fill="#0b0f1d" stroke="#ff4d8d" stroke-opacity="0.38" stroke-width="1.5"/>
-  <text x="48" y="96" class="h2" fill="#ff4d8d">DEFAULT AI AGENT · GLOB / GREP / READ</text>
-  <text x="1070" y="96" text-anchor="end" class="m" fill="#ff4d8d">9.0% F1  ·  81.6 KB  ·  8–15 TURNS</text>
+  <rect x="28" y="84" width="1064" height="162" rx="14" fill="#FAF9F6" stroke="#DCDAD2" stroke-width="1.2"/>
+  <text x="48" y="110" class="lbl" fill="#75746C">WITHOUT CODEMAP · GLOB / GREP / READ</text>
+  <text x="1070" y="110" text-anchor="end" class="s" fill="#B87A00">9.0% F1  ·  81.6 KB  ·  8–15 turns</text>
 
-  <!-- Node 1 -->
-  <rect x="48" y="114" width="144" height="62" rx="10" fill="#11162a" stroke="#ff4d8d" stroke-opacity="0.5"/>
-  <text x="120" y="140" text-anchor="middle" class="t">Edit Pipeline.ts</text>
-  <text x="120" y="160" text-anchor="middle" class="s">Grep "Pipeline"</text>
+  <rect x="48" y="128" width="144" height="62" rx="10" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="120" y="154" text-anchor="middle" class="t" fill="#141414">Edit Pipeline.ts</text>
+  <text x="120" y="173" text-anchor="middle" class="s" fill="#67665F">Grep "Pipeline"</text>
 
-  <path d="M192 145 H254" fill="none" stroke="#ff4d8d" stroke-opacity="0.35" stroke-width="2.5"/>
-  <path d="M192 145 H254" fill="none" stroke="#ff4d8d" stroke-width="2.5" class="flow-def"/>
+  <path d="M192 159 H254" fill="none" stroke="#9A9890" stroke-width="1.8" class="flow-def"/>
 
-  <!-- Node 2: Scatter -->
-  <rect x="254" y="114" width="166" height="62" rx="10" fill="#11162a" stroke="#ff4d8d" stroke-opacity="0.5"/>
-  <text x="337" y="140" text-anchor="middle" class="t">40 Text Matches</text>
-  <text x="337" y="160" text-anchor="middle" class="s">Regex only · no AST</text>
+  <rect x="254" y="128" width="166" height="62" rx="10" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="337" y="154" text-anchor="middle" class="t" fill="#141414">40 Text Matches</text>
+  <text x="337" y="173" text-anchor="middle" class="s" fill="#67665F">Regex only · no AST</text>
 
-  <!-- Fan-out to False Positives & Missed -->
-  <path d="M420 132 C455 132 455 122 492 122" fill="none" stroke="#ff4d8d" stroke-width="2.2" class="flow-def"/>
-  <path d="M420 158 C455 158 455 170 492 170" fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="4 4"/>
+  <path d="M420 146 H456 V136 H490" fill="none" stroke="#B87A00" stroke-width="1.6" stroke-dasharray="4 4"/>
+  <path d="M420 172 H456 V182 H490" fill="none" stroke="#9A9890" stroke-width="1.5" stroke-dasharray="4 4"/>
 
-  <rect x="492" y="102" width="212" height="38" rx="8" fill="#2a0f2b" stroke="#ff4d8d" stroke-opacity="0.7"/>
-  <text x="598" y="125" text-anchor="middle" class="m" fill="#ff8db5">32 FALSE ALARMS</text>
+  <rect x="490" y="118" width="214" height="36" rx="8" fill="#FBF4E4" stroke="#B87A00" stroke-dasharray="3 3"/>
+  <text x="597" y="140" text-anchor="middle" class="s" fill="#B87A00">32 false alarms (docs/noise)</text>
 
-  <rect x="492" y="150" width="212" height="38" rx="8" fill="#11162a" stroke="#64748b" stroke-dasharray="4 4"/>
-  <text x="598" y="173" text-anchor="middle" class="s">110 MISSED BEHIND index.ts</text>
+  <rect x="490" y="164" width="214" height="36" rx="8" fill="#FFFFFF" stroke="#DCDAD2" stroke-dasharray="3 3"/>
+  <text x="597" y="186" text-anchor="middle" class="s" fill="#67665F">110 missed behind index.ts</text>
 
-  <!-- Result bar (Default) -->
-  <path d="M704 122 C730 122 732 145 758 145" fill="none" stroke="#ff4d8d" stroke-opacity="0.6" stroke-width="2"/>
-  <rect x="758" y="110" width="314" height="106" rx="10" fill="#11162a" stroke="#ff4d8d" stroke-opacity="0.45"/>
-  <text x="776" y="136" class="s">F1 ACCURACY</text>
-  <text x="1054" y="138" text-anchor="end" class="big" fill="#ff4d8d">9.0%</text>
-  <rect x="776" y="148" width="278" height="12" rx="6" fill="#1e293b"/>
-  <rect x="776" y="148" width="25" height="12" rx="6" fill="#ff4d8d"/>
-  <text x="776" y="182" class="s">CONTEXT SENT</text>
-  <text x="1054" y="182" text-anchor="end" class="m" fill="#ff8db5">81.6 KB+</text>
-  <rect x="776" y="192" width="278" height="10" rx="5" fill="#1e293b"/>
-  <rect x="776" y="192" width="278" height="10" rx="5" fill="url(#vice)"/>
+  <path d="M704 136 H732 V159 H758" fill="none" stroke="#B87A00" stroke-width="1.6" stroke-dasharray="4 4"/>
+
+  <rect x="758" y="122" width="314" height="106" rx="10" fill="#FFFFFF" stroke="#DCDAD2"/>
+  <text x="776" y="146" class="lbl" fill="#75746C">F1 ACCURACY</text>
+  <text x="1054" y="150" text-anchor="end" class="big" fill="#5E5D57">9.0%</text>
+  <rect x="776" y="160" width="278" height="8" rx="4" fill="#E5E3DB"/>
+  <rect x="776" y="160" width="25" height="8" rx="4" fill="#9A9890"/>
+  <text x="776" y="191" class="lbl" fill="#75746C">CONTEXT SENT</text>
+  <text x="1054" y="191" text-anchor="end" class="m" fill="#B87A00">81.6 KB+</text>
+  <rect x="776" y="201" width="278" height="8" rx="4" fill="#E5E3DB"/>
+  <rect x="776" y="201" width="278" height="8" rx="4" fill="#B87A00"/>
 
   <!-- BOTTOM LANE: codemap -->
-  <rect x="28" y="254" width="1064" height="184" rx="14" fill="#0b0f1d" stroke="#00f0ff" stroke-opacity="0.55" stroke-width="1.5"/>
-  <text x="48" y="282" class="h2" fill="#00f0ff">WITH CODEMAP · LOCAL RUST AST + SQLITE GRAPH</text>
-  <text x="1070" y="282" text-anchor="end" class="m" fill="#00f0ff">100.0% F1  ·  915 B (89×)  ·  1 HOOK</text>
+  <rect x="28" y="262" width="1064" height="174" rx="14" fill="#FAF9F6" stroke="#F26A1B" stroke-opacity="0.6" stroke-width="1.4"/>
+  <rect x="48" y="280" width="6" height="6" fill="#F26A1B"/>
+  <text x="62" y="287" class="lbl" fill="#B44708">WITH CODEMAP · LOCAL RUST AST + SQLITE GRAPH</text>
+  <text x="1070" y="287" text-anchor="end" class="s" fill="#B44708">100.0% F1  ·  915 B (89× smaller)  ·  1 hook</text>
 
-  <!-- Node 1 -->
-  <rect x="48" y="302" width="144" height="72" rx="10" fill="#11162a" stroke="#00f0ff" stroke-opacity="0.55"/>
-  <text x="120" y="332" text-anchor="middle" class="t">Edit Pipeline.ts</text>
-  <text x="120" y="352" text-anchor="middle" class="s" fill="#00f0ff">PreToolUse 4.1 ms</text>
+  <rect x="48" y="306" width="144" height="72" rx="10" fill="#FFFFFF" stroke="#141414" stroke-width="1.4"/>
+  <text x="120" y="336" text-anchor="middle" class="t" fill="#141414">Edit Pipeline.ts</text>
+  <text x="120" y="356" text-anchor="middle" class="s" fill="#B44708">PreToolUse 4.1 ms</text>
 
-  <path d="M192 338 H254" fill="none" stroke="#00f0ff" stroke-opacity="0.35" stroke-width="2.5"/>
-  <path d="M192 338 H254" fill="none" stroke="#00f0ff" stroke-width="2.5" class="flow-cm"/>
+  <path d="M192 342 H254" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
 
-  <!-- Node 2 -->
-  <rect x="254" y="302" width="184" height="72" rx="10" fill="#11162a" stroke="#a855f7" stroke-opacity="0.7"/>
-  <text x="346" y="330" text-anchor="middle" class="t">SQLite v2 Graph</text>
-  <text x="346" y="350" text-anchor="middle" class="s">6,238 AST edges</text>
-  <text x="346" y="366" text-anchor="middle" class="s" fill="#a855f7">barrel symbol filter</text>
+  <rect x="254" y="306" width="184" height="72" rx="10" fill="#FFFFFF" stroke="#F26A1B" stroke-width="1.4"/>
+  <text x="346" y="333" text-anchor="middle" class="t" fill="#141414">SQLite v2 Graph</text>
+  <text x="346" y="352" text-anchor="middle" class="s" fill="#67665F">6,238 AST edges</text>
+  <text x="346" y="368" text-anchor="middle" class="s" fill="#B44708">barrel symbol filter</text>
 
-  <path d="M438 324 C468 324 468 316 496 316" fill="none" stroke="#00f0ff" stroke-width="2.5" class="flow-cm"/>
-  <path d="M438 352 C468 352 468 364 496 364" fill="none" stroke="#ffb800" stroke-width="2.5" class="flow-cm"/>
+  <path d="M438 328 H466 V320 H494" fill="none" stroke="#F26A1B" stroke-width="2"/>
+  <path d="M438 356 H466 V366 H494" fill="none" stroke="#23935A" stroke-width="2"/>
 
-  <rect x="496" y="298" width="208" height="36" rx="8" fill="#0a2733" stroke="#00f0ff"/>
-  <text x="600" y="321" text-anchor="middle" class="m" fill="#00f0ff">117 / 117 CALLERS</text>
+  <rect x="494" y="302" width="210" height="36" rx="8" fill="#FCEEE5" stroke="#F26A1B" stroke-opacity="0.75"/>
+  <text x="599" y="324" text-anchor="middle" class="s" fill="#B44708">117 / 117 callers (0 FP)</text>
 
-  <rect x="496" y="346" width="208" height="36" rx="8" fill="#1f1a0a" stroke="#ffb800"/>
-  <text x="600" y="369" text-anchor="middle" class="m" fill="#ffb800">7 / 7 TESTS + OWNERS</text>
+  <rect x="494" y="348" width="210" height="36" rx="8" fill="#E9F6EF" stroke="#23935A" stroke-opacity="0.7"/>
+  <text x="599" y="370" text-anchor="middle" class="s" fill="#23935A">7 / 7 test suites + owners</text>
 
-  <!-- Result bar (codemap) -->
-  <path d="M704 338 H758" fill="none" stroke="#00f0ff" stroke-width="2.5" class="flow-cm"/>
-  <rect x="758" y="300" width="314" height="118" rx="10" fill="#11162a" stroke="#00f0ff" stroke-opacity="0.6"/>
-  <text x="776" y="326" class="s">F1 ACCURACY</text>
-  <text x="1054" y="330" text-anchor="end" class="big" fill="#00f0ff">100.0%</text>
-  <rect x="776" y="340" width="278" height="12" rx="6" fill="#1e293b"/>
-  <rect x="776" y="340" width="278" height="12" rx="6" fill="url(#cyanGold)"/>
-  <text x="776" y="376" class="s">CONTEXT SENT</text>
-  <text x="1054" y="376" text-anchor="end" class="m" fill="#ffb800">915 B (89× SMALLER)</text>
-  <rect x="776" y="386" width="278" height="10" rx="5" fill="#1e293b"/>
-  <rect x="776" y="386" width="6" height="10" rx="3" fill="#00f0ff"/>
-  <text x="776" y="410" class="s" fill="#00f0ff">0 FALSE POSITIVES · 0 MANUAL TURNS</text>
+  <path d="M704 342 H758" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
+
+  <!-- Runlit Dark Terminal Summary Panel -->
+  <rect x="758" y="302" width="314" height="116" rx="12" fill="#151515" stroke="#2A2A28"/>
+  <text x="776" y="328" class="lbl" fill="#9E9C94">F1 ACCURACY</text>
+  <text x="1054" y="332" text-anchor="end" class="big" fill="#E9E7E1">100.0%</text>
+  <rect x="776" y="342" width="278" height="8" rx="4" fill="#292927"/>
+  <rect x="776" y="342" width="278" height="8" rx="4" fill="#F26A1B"/>
+  <text x="776" y="376" class="lbl" fill="#9E9C94">CONTEXT SENT</text>
+  <text x="1054" y="376" text-anchor="end" class="m" fill="#F26A1B">915 B (89× smaller)</text>
+  <rect x="776" y="387" width="278" height="8" rx="4" fill="#292927"/>
+  <rect x="776" y="387" width="6" height="8" rx="3" fill="#23935A"/>
 </svg>

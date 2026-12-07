@@ -1,0 +1,388 @@
+---
+---
+
+<div class="cm-rl-bd not-prose my-6 grid gap-5" id="cm-bd-root">
+  <!-- Section 1: Interactive 5-Task Head-to-Head Accuracy Deck -->
+  <section class="co-card grid gap-5 p-5 sm:p-6" aria-label="Interactive head-to-head accuracy benchmark">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="co-label m-0 flex items-center gap-2">
+          <span class="co-dot-brand" aria-hidden="true"></span>
+          <span>Head-to-Head &middot; facebook/react (4,584 files)</span>
+        </p>
+        <h2 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
+          Finding accuracy <span class="co-quiet">across 5 real tasks</span>
+        </h2>
+      </div>
+      <div
+        class="inline-flex flex-wrap gap-1 rounded-lg bg-background p-1 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]"
+        id="cm-bd-tabs"
+        role="tablist"
+        aria-label="Measured benchmark tasks"
+      ></div>
+    </div>
+
+    <!-- Interactive Runlit SVG Bar Chart -->
+    <div class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
+      <svg
+        class="block h-auto w-full min-w-[600px]"
+        id="cm-bd-acc-svg"
+        viewBox="0 0 900 228"
+        role="img"
+        aria-label="Grouped bar chart comparing F1 and precision accuracy of Default Glob/Grep search versus codemap across 5 engineering tasks"
+      ></svg>
+    </div>
+
+    <!-- Side-by-Side Hairline Comparison -->
+    <div class="co-hairgrid grid-cols-1 md:grid-cols-2">
+      <article class="flex flex-col justify-between gap-4 p-5">
+        <div class="flex items-baseline justify-between gap-3">
+          <span class="co-label">Default Agent &middot; Glob / Grep / Read</span>
+          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-muted-foreground" id="cm-bd-def-f1">9.0% F1</strong>
+        </div>
+        <p class="co-body m-0 text-[13.5px]" id="cm-bd-def-desc"></p>
+        <div class="h-1.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
+          <div id="cm-bd-def-bar" class="h-full bg-foreground/50 transition-[width] duration-500" style="width:9%"></div>
+        </div>
+        <dl class="m-0 grid grid-cols-3 gap-3 border-t border-border pt-3" id="cm-bd-def-stats"></dl>
+      </article>
+
+      <article class="flex flex-col justify-between gap-4 bg-panel! p-5 text-panel-foreground">
+        <div class="flex items-baseline justify-between gap-3">
+          <span class="co-label text-panel-foreground/65">With codemap &middot; AST + SQLite</span>
+          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-panel-foreground" id="cm-bd-cm-f1">100.0% F1</strong>
+        </div>
+        <p class="m-0 text-[13.5px] leading-relaxed text-panel-foreground/80" id="cm-bd-cm-desc"></p>
+        <div class="h-1.5 overflow-hidden rounded-full bg-white/15">
+          <div id="cm-bd-cm-bar" class="h-full bg-brand transition-[width] duration-500" style="width:100%"></div>
+        </div>
+        <dl class="m-0 grid grid-cols-3 gap-3 border-t border-white/15 pt-3" id="cm-bd-cm-stats"></dl>
+      </article>
+    </div>
+  </section>
+
+  <!-- Section 2: Vertical Context Payload Reduction + Repo Scale Simulator -->
+  <section class="co-card grid gap-5 p-5 sm:p-6" aria-label="Context payload reduction and scale estimator">
+    <div class="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <p class="co-label m-0 flex items-center gap-2">
+          <span class="co-dot-brand" aria-hidden="true"></span>
+          <span>Context Footprint &middot; Bytes Delivered</span>
+        </p>
+        <h2 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
+          12.7&times; to 89&times; <span class="co-quiet">smaller agent payloads</span>
+        </h2>
+      </div>
+      <div class="grid w-full max-w-[300px] gap-1">
+        <label for="cm-bd-repo-size" class="flex items-center justify-between text-[12px] text-muted-foreground">
+          <span>Simulate repository scale</span>
+          <output id="cm-bd-repo-out" class="co-mono font-medium text-foreground">4,584 files</output>
+        </label>
+        <input
+          class="co-range"
+          id="cm-bd-repo-size"
+          type="range"
+          min="200"
+          max="10000"
+          step="100"
+          value="4584"
+          style="--co-fill-pct:45%"
+        />
+      </div>
+    </div>
+
+    <!-- Single-column vertical stack -->
+    <div class="grid grid-cols-1 gap-4">
+      <div class="co-hairgrid grid-cols-1">
+        <div class="grid gap-2.5 p-4 sm:grid-cols-[160px_1fr] sm:items-center sm:gap-4">
+          <div>
+            <strong class="block font-display text-[14.5px] font-[600] text-foreground">Blast Radius</strong>
+            <span class="co-mono text-[11px] text-brand-ink">89&times; smaller</span>
+          </div>
+          <div class="space-y-2">
+            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
+              <span class="text-muted-foreground">Grep direct</span>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
+              <output class="co-mono text-right text-foreground">81.6 KB</output>
+            </div>
+            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
+              <span class="text-muted-foreground">PreToolUse hook</span>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand" style="width:1.4%"></span></div>
+              <output class="co-mono text-right text-brand-ink">915 B</output>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid gap-2.5 p-4 sm:grid-cols-[160px_1fr] sm:items-center sm:gap-4">
+          <div>
+            <strong class="block font-display text-[14.5px] font-[600] text-foreground">Package Map</strong>
+            <span class="co-mono text-[11px] text-brand-ink">38&times; smaller</span>
+          </div>
+          <div class="space-y-2">
+            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
+              <span class="text-muted-foreground">Raw 131 files</span>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
+              <output class="co-mono text-right text-foreground">1.68 MB</output>
+            </div>
+            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
+              <span class="text-muted-foreground">codemap map</span>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand" style="width:2.8%"></span></div>
+              <output class="co-mono text-right text-brand-ink">44.3 KB</output>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid gap-2.5 p-4 sm:grid-cols-[160px_1fr] sm:items-center sm:gap-4">
+          <div>
+            <strong class="block font-display text-[14.5px] font-[600] text-foreground">Symbol Lookup</strong>
+            <span class="co-mono text-[11px] text-brand-ink">12.7&times; smaller</span>
+          </div>
+          <div class="space-y-2">
+            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
+              <span class="text-muted-foreground">1,071 Grep lines</span>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
+              <output class="co-mono text-right text-foreground">140.4 KB</output>
+            </div>
+            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
+              <span class="text-muted-foreground">38 AST decls</span>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand" style="width:7.9%"></span></div>
+              <output class="co-mono text-right text-brand-ink">11.1 KB</output>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Linear scale readout strip -->
+      <dl class="co-hairgrid m-0 grid-cols-1 sm:grid-cols-3">
+        <div class="p-4">
+          <dt class="co-label">Estimated Stat Sync</dt>
+          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-sync">36 ms</dd>
+        </div>
+        <div class="p-4">
+          <dt class="co-label">Graph + PageRank</dt>
+          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-pr">7.6 ms</dd>
+        </div>
+        <div class="p-4">
+          <dt class="co-label">SQLite Index Size</dt>
+          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-db">12.0 MiB</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <!-- Section 3: Criterion Microbenchmarks Explorer -->
+  <section class="co-card grid gap-4 p-5 sm:p-6" aria-label="Criterion microbenchmark latencies">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="co-label m-0 flex items-center gap-2">
+          <span class="co-dot-brand" aria-hidden="true"></span>
+          <span>Criterion 0.8.2 &middot; Apple M4 Max &middot; Log Scale</span>
+        </p>
+        <h3 class="co-h2 m-0! mt-2! border-0! p-0! text-[20px]! sm:text-[23px]!">
+          Microbenchmark latencies
+        </h3>
+      </div>
+      <div class="w-full max-w-[300px]">
+        <label class="sr-only" for="cm-bd-filter">Filter Criterion benchmarks</label>
+        <input
+          class="co-field w-full"
+          id="cm-bd-filter"
+          type="search"
+          placeholder="Filter: hook, resync, pagerank, owners..."
+        />
+      </div>
+    </div>
+    <div class="grid gap-3" id="cm-bd-lat-bars"></div>
+  </section>
+</div>
+
+<style is:global>
+  .cm-rl-bd [role="tab"] {
+    position: relative;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font: 500 11.5px/1 var(--blume-font-mono);
+    color: var(--muted-foreground);
+    background: transparent;
+    border: 0;
+    transition: background-color 0.18s ease, color 0.18s ease;
+  }
+  .cm-rl-bd [role="tab"]:hover { color: var(--foreground); }
+  .cm-rl-bd [role="tab"][aria-selected="true"] {
+    background: var(--foreground);
+    color: var(--background);
+  }
+  .cm-rl-bd [role="tab"][aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 8px;
+    bottom: 2px;
+    border-bottom: 2px solid var(--brand);
+  }
+  .cm-rl-bd .bar-group { cursor: pointer; }
+  .cm-rl-bd .bar-bg { fill: transparent; stroke: transparent; stroke-width: 1.2; transition: fill 0.2s, stroke 0.2s; }
+  .cm-rl-bd .bar-group:hover .bar-bg,
+  .cm-rl-bd .bar-group.is-sel .bar-bg {
+    fill: rgb(from var(--co-ink) r g b / 0.04);
+    stroke: var(--brand);
+  }
+  .cm-rl-bd .axis-line { stroke: var(--border); stroke-width: 1; }
+  .cm-rl-bd .axis-t { font: 500 10.5px/1 var(--blume-font-mono); fill: var(--dim); }
+  .cm-rl-bd .cat-t { font: 600 12px/1 var(--blume-font-display); fill: var(--foreground); }
+  .cm-rl-bd .val-def { font: 500 11px/1 var(--blume-font-mono); fill: var(--muted-foreground); }
+  .cm-rl-bd .val-cm { font: 600 11px/1 var(--blume-font-mono); fill: var(--brand-ink); }
+  .cm-rl-bd dl dt { font: 500 10px/1.2 var(--blume-font-mono); text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.65; }
+  .cm-rl-bd dl dd { margin: 4px 0 0; font: 600 13.5px/1.2 var(--blume-font-mono); }
+</style>
+
+<script is:inline>
+(() => {
+  function initBenchmarkDeck() {
+    const root = document.getElementById("cm-bd-root");
+    if (!root || root.dataset.ready === "1") return;
+    root.dataset.ready = "1";
+
+    const $ = (id) => document.getElementById(id);
+    const TASKS = [
+      {
+        id: "impact", label: "01 Blast Radius", short: "Blast Radius",
+        def: { f1: "9.0% F1", pct: 9.0, desc: 'Grep "Pipeline" returns 40 files: 7 TP, 32 FP, 110 missed transitive dependents.', stats: [["Precision", "17.9%"], ["Recall", "6.0%"], ["Payload", "81.6 KB+"]] },
+        cm: { f1: "100.0% F1", pct: 100, desc: "codemap impact resolves all 117/117 transitive dependents with 0 false positives.", stats: [["Delta", "+91.0 pts"], ["Hook", "915 B (89x)"], ["Latency", "49.8 ms"]] },
+      },
+      {
+        id: "tests", label: "02 Tests", short: "Covering Tests",
+        def: { f1: "54.5% F1", pct: 54.5, desc: "Glob hits 0/7 suites; Grep hits 3/7 suites and misses 4 indirect suites behind barrels.", stats: [["Glob", "0.0%"], ["Grep", "42.9%"], ["Turns", "4-8"]] },
+        cm: { f1: "100.0% F1", pct: 100, desc: "PreToolUse automatically surfaces all 7/7 covering test suites before the first edit.", stats: [["Suites", "7 / 7"], ["Recall", "+57.1 pts"], ["Turns", "0"]] },
+      },
+      {
+        id: "hubs", label: "03 Core Hubs", short: "Core Hubs",
+        def: { f1: "14.8% F1", pct: 14.8, desc: "Heuristic Glob (*index*, *Entrypoint*) finds only 2/10 true PageRank architectural hubs.", stats: [["Recall", "20.0%"], ["Pkg Size", "1.68 MB"], ["False Hits", "15 files"]] },
+        cm: { f1: "100.0% F1", pct: 100, desc: "codemap map --focus ranks all 10/10 true PageRank hubs as compact declaration outlines.", stats: [["Recall", "10 / 10"], ["Outlines", "44.3 KB (38x)"], ["Latency", "49.0 ms"]] },
+      },
+      {
+        id: "symbols", label: "04 Symbols", short: "Symbol Defs",
+        def: { f1: "3.5% Prec", pct: 3.5, desc: 'Grep "Environment" dumps 1,071 noisy lines (140.4 KB); "lower" dumps 1,627 lines (231.6 KB).', stats: [["Def Prec", "3.5%"], ["Payload", "140.4 KB"], ["Noise", "96.5%"]] },
+        cm: { f1: "100.0% Prec", pct: 100, desc: "codemap symbols returns 38 exact AST definitions (11.1 KB) with zero comment or callsite noise.", stats: [["Exact Defs", "38 / 38"], ["Smaller", "12.7x"], ["Latency", "3.9 ms"]] },
+      },
+      {
+        id: "coupling", label: "05 Co-Changes", short: "Git Co-Changes",
+        def: { f1: "0.0% F1", pct: 0.0, desc: "Grep across .ts source finds 0/6 coupled .sql migrations that share no code identifiers.", stats: [["Pairs", "0 / 6"], ["Renames", "Broken"], ["Recall", "0.0%"]] },
+        cm: { f1: "100.0% F1", pct: 100, desc: "gix commit walk tracks renames chronologically and flags all 6/6 coupled .ts <-> .sql pairs.", stats: [["Pairs", "6 / 6"], ["Delta", "+100 pts"], ["Latency", "0.6 ms"]] },
+      },
+    ];
+
+    const MICRO = [
+      { name: "history/coupling_query", val: 0.6, ms: "0.6 ms", desc: "6/6 coupled .ts <-> .sql pairs from SQLite" },
+      { name: "codeowners/all_tracked", val: 3.01, ms: "3.01 ms", desc: "Owners resolved for all 7,280 git-tracked files" },
+      { name: "hooks/pre_edit_repeat", val: 4.08, ms: "4.08 ms", desc: "Full PreToolUse hook subprocess on seen file" },
+      { name: "graph/load_and_pagerank", val: 7.58, ms: "7.58 ms", desc: "4,584 nodes & 6,238 edges + personalized PageRank" },
+      { name: "hooks/post_edit_unchanged", val: 9.93, ms: "9.93 ms", desc: "PostToolUse cycle & boundary verification" },
+      { name: "history/full_60_commits", val: 10.03, ms: "10.03 ms", desc: "gix walk + rename tracking + SQLite write" },
+      { name: "index/resync_unchanged", val: 36.36, ms: "36.36 ms", desc: "Full work-tree stat verification (4,584 files)" },
+      { name: "hooks/session_start", val: 175.61, ms: "175.61 ms", desc: "Full SessionStart repo briefing on React" },
+      { name: "index/first_sync", val: 868.25, ms: "868.25 ms", desc: "Cold full AST + SQLite index (~5,280 files/s)" },
+    ];
+
+    function renderAccSvg(selectedId) {
+      const svg = $("cm-bd-acc-svg");
+      const baseY = 180, topY = 28, chartH = baseY - topY;
+      let html = [0, 25, 50, 75, 100]
+        .map((pct) => {
+          const y = baseY - (pct / 100) * chartH;
+          return `<line x1="48" y1="${y}" x2="884" y2="${y}" class="axis-line" stroke-dasharray="${pct ? "3 4" : "0"}" /><text x="40" y="${y + 4}" text-anchor="end" class="axis-t">${pct}%</text>`;
+        })
+        .join("");
+
+      const colW = 164;
+      TASKS.forEach((t, i) => {
+        const x0 = 58 + i * colW;
+        const defH = Math.max(4, (t.def.pct / 100) * chartH);
+        const cmH = (t.cm.pct / 100) * chartH;
+        const sel = t.id === selectedId;
+        html +=
+          `<g class="bar-group ${sel ? "is-sel" : ""}" data-bd-task="${t.id}" role="button" tabindex="0" aria-label="Select ${t.short}">` +
+            `<rect x="${x0}" y="10" width="150" height="208" rx="10" class="bar-bg" />` +
+            `<rect x="${x0 + 22}" y="${baseY - defH}" width="42" height="${defH}" rx="4" fill="var(--muted-foreground)" fill-opacity="0.55" />` +
+            `<text x="${x0 + 43}" y="${baseY - defH - 6}" text-anchor="middle" class="val-def">${t.def.pct.toFixed(1)}%</text>` +
+            `<rect x="${x0 + 82}" y="${baseY - cmH}" width="42" height="${cmH}" rx="4" fill="var(--brand)" />` +
+            `<text x="${x0 + 103}" y="${baseY - cmH - 6}" text-anchor="middle" class="val-cm">100%</text>` +
+            `<text x="${x0 + 75}" y="204" text-anchor="middle" class="cat-t">${t.short}</text>` +
+          `</g>`;
+      });
+      svg.innerHTML = html;
+    }
+
+    $("cm-bd-tabs").innerHTML = TASKS.map(
+      (t, i) => `<button type="button" role="tab" data-bd-task="${t.id}" aria-selected="${i === 0}">${t.label}</button>`
+    ).join("");
+
+    function selectTask(id) {
+      const t = TASKS.find((x) => x.id === id) || TASKS[0];
+      root.querySelectorAll("button[data-bd-task]").forEach((btn) => {
+        btn.setAttribute("aria-selected", String(btn.dataset.bdTask === t.id));
+      });
+      renderAccSvg(t.id);
+      $("cm-bd-def-f1").textContent = t.def.f1;
+      $("cm-bd-cm-f1").textContent = t.cm.f1;
+      $("cm-bd-def-desc").textContent = t.def.desc;
+      $("cm-bd-cm-desc").textContent = t.cm.desc;
+      $("cm-bd-def-bar").style.width = Math.max(2, t.def.pct) + "%";
+      $("cm-bd-cm-bar").style.width = t.cm.pct + "%";
+      $("cm-bd-def-stats").innerHTML = t.def.stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+      $("cm-bd-cm-stats").innerHTML = t.cm.stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+    }
+
+    function renderMicro(q = "") {
+      const term = q.trim().toLowerCase();
+      const filtered = MICRO.filter(
+        (m) => !term || m.name.toLowerCase().includes(term) || m.desc.toLowerCase().includes(term) || m.ms.toLowerCase().includes(term)
+      );
+      const maxLog = Math.log10(900 + 1);
+      $("cm-bd-lat-bars").innerHTML = filtered
+        .map((m) => {
+          const pct = Math.max(5, (Math.log10(m.val + 1) / maxLog) * 100);
+          const color = m.val < 15 ? "var(--brand)" : "var(--foreground)";
+          return (
+            `<div class="grid items-center gap-2 sm:grid-cols-[230px_1fr_72px] sm:gap-3">` +
+              `<div><code class="co-mono text-[12px] font-medium text-foreground">${m.name}</code><small class="block text-[11.5px] text-muted-foreground">${m.desc}</small></div>` +
+              `<div class="h-2.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><div class="h-full rounded-full transition-[width] duration-300" style="width:${pct.toFixed(1)}%;background:${color}"></div></div>` +
+              `<output class="co-mono text-right text-[12px] font-medium text-brand-ink">${m.ms}</output>` +
+            `</div>`
+          );
+        })
+        .join("");
+    }
+
+    function updateScale(files) {
+      $("cm-bd-repo-out").textContent = files.toLocaleString("en-US") + " files";
+      const pct = ((files - 200) / 9800) * 100;
+      $("cm-bd-repo-size").style.setProperty("--co-fill-pct", pct.toFixed(1) + "%");
+      $("cm-bd-sim-sync").textContent = `${Math.max(2, Math.round(files * 0.00793))} ms`;
+      $("cm-bd-sim-pr").textContent = `${Math.max(0.4, files * 0.00165).toFixed(1)} ms`;
+      $("cm-bd-sim-db").textContent = `${Math.max(0.4, files * 0.00262).toFixed(1)} MiB`;
+    }
+
+    root.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-bd-task]");
+      if (btn) selectTask(btn.dataset.bdTask);
+    });
+    root.addEventListener("keydown", (e) => {
+      const g = e.target.closest(".bar-group[data-bd-task]");
+      if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectTask(g.dataset.bdTask); }
+    });
+    $("cm-bd-filter")?.addEventListener("input", (e) => renderMicro(e.target.value));
+    $("cm-bd-repo-size")?.addEventListener("input", (e) => updateScale(Number(e.target.value)));
+
+    selectTask("impact");
+    renderMicro("");
+    updateScale(4584);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initBenchmarkDeck, { once: true });
+  } else {
+    initBenchmarkDeck();
+  }
+  document.addEventListener("astro:page-load", initBenchmarkDeck);
+})();
+</script>

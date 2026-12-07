@@ -12,6 +12,14 @@ related:
 
 Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**) exposes these seven read-only tools via `codemap mcp` over stdio using structured JSON output schemas.
 
+<SpecStrip
+  items={[
+    { label: "Transport", value: "stdio JSON-RPC", note: "Long-lived local process · zero network" },
+    { label: "Turn Freshness", value: "36.4 ms stat sync", note: "4,584 files · split index & history locks" },
+    { label: "Tool Surface", value: "7 read-only tools", note: "Bounded max_chars · structured JSON schemas" },
+  ]}
+/>
+
 ## Common behavior
 
 - **Always fresh**: Before answering, every tool brings the work-tree index up to date via an incremental `stat` sync (~36 ms across 4,584 files when unchanged).

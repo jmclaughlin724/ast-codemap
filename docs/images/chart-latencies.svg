@@ -1,77 +1,64 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 335" width="1040" height="335" role="img" aria-label="Criterion latency chart for codemap operations on facebook/react">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 350" width="1040" height="350" role="img" aria-label="Criterion microbenchmark latencies for codemap on facebook/react">
   <defs>
-    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
-      <path d="M48 0H0V48" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    <pattern id="dots-lat" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#141414" fill-opacity="0.10"/>
     </pattern>
-    <linearGradient id="vice" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#ff4d8d"/>
-      <stop offset="52%" stop-color="#ff7a3d"/>
-      <stop offset="100%" stop-color="#ffb800"/>
-    </linearGradient>
     <style>
-      .h1 { font: italic 900 22px/1 'Barlow Condensed', system-ui, -apple-system, sans-serif; fill: #f8fafc; letter-spacing: 0.04em; text-transform: uppercase; }
-      .t  { font: 700 13px/1 Inter, system-ui, sans-serif; fill: #f8fafc; }
-      .s  { font: 600 11.5px/1 'JetBrains Mono', ui-monospace, monospace; fill: #94a3b8; }
-      .m  { font: 700 13px/1 'JetBrains Mono', ui-monospace, monospace; }
-      .grow { transform-box: fill-box; transform-origin: left center; animation: barIn 0.9s cubic-bezier(0.22,1,0.36,1) both; }
-      @keyframes barIn { from { transform: scaleX(0.06); } to { transform: scaleX(1); } }
-      @media (prefers-reduced-motion: reduce) { .grow { animation: none; } }
+      .h1  { font: 600 22px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.025em; }
+      .h2  { font: 600 15px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.015em; }
+      .t   { font: 600 13.5px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; }
+      .s   { font: 500 11px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .lbl { font: 500 10.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.06em; }
+      .m   { font: 600 12.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .big { font: 600 26px/1 'Hanken Grotesk', Inter, -apple-system, system-ui, sans-serif; letter-spacing: -0.03em; }
+
+      .flow-def { stroke-dasharray: 5 8; animation: march 2.2s linear infinite; }
+      .flow-cm  { stroke-dasharray: 6 10; animation: march 1.4s linear infinite; }
+      @keyframes march { to { stroke-dashoffset: -32; } }
+      @media (prefers-reduced-motion: reduce) { .flow-def, .flow-cm { animation: none; } }
     </style>
   </defs>
-
-  <rect width="1040" height="335" rx="16" fill="#070913"/>
-  <rect width="1040" height="335" rx="16" fill="url(#grid)"/>
-  <rect x="0.75" y="0.75" width="1038.5" height="333.5" rx="15.5" fill="none" stroke="#a855f7" stroke-opacity="0.45" stroke-width="1.5"/>
+  <rect width="1040" height="350" rx="18" fill="#F2F1EC"/>
+  <rect width="1040" height="350" rx="18" fill="url(#dots-lat)"/>
+  <rect x="0.75" y="0.75" width="1038.5" height="348.5" rx="17.25" fill="none" stroke="#DCDAD2" stroke-width="1.2"/>
 
   <!-- Header -->
-  <rect x="28" y="22" width="6" height="26" rx="3" fill="url(#vice)"/>
-  <text x="46" y="42" class="h1">CRITERION LATENCIES · FACEBOOK/REACT (4,584 FILES)</text>
-  <rect x="852" y="20" width="160" height="26" rx="13" fill="#1e1640" stroke="#a855f7" stroke-opacity="0.6"/>
-  <text x="932" y="37" text-anchor="middle" class="s" fill="#c084fc">APPLE M4 MAX</text>
+  <rect x="28" y="24" width="7" height="7" fill="#F26A1B"/>
+  <text x="44" y="31" class="lbl" fill="#75746C">BENCHMARK 03 · CRITERION 0.8.2 · APPLE M4 MAX</text>
+  <text x="28" y="55" class="h1" fill="#141414">Latency distribution on facebook/react (log scale)</text>
+  <rect x="818" y="24" width="194" height="28" rx="8" fill="#FAF9F6" stroke="#DCDAD2"/>
+  <text x="915" y="42" text-anchor="middle" class="s" fill="#67665F">4,584 files · 11.99 MiB</text>
 
-  <!-- Chart body: x=310..910 => 600px = 40 ms scale -->
-  <rect x="28" y="64" width="984" height="246" rx="12" fill="#0b0f1d" stroke="#1e293b"/>
+  <!-- Chart body -->
+  <rect x="28" y="72" width="984" height="256" rx="14" fill="#FAF9F6" stroke="#DCDAD2"/>
+  <line x1="248" y1="88" x2="248" y2="314" stroke="#75746C" stroke-width="1.2"/>
 
-  <line x1="310" y1="78" x2="310" y2="282" stroke="#475569" stroke-width="1.2"/>
-  <line x1="460" y1="78" x2="460" y2="282" stroke="#1e293b" stroke-dasharray="4 4"/>
-  <line x1="610" y1="78" x2="610" y2="282" stroke="#1e293b" stroke-dasharray="4 4"/>
-  <line x1="760" y1="78" x2="760" y2="282" stroke="#1e293b" stroke-dasharray="4 4"/>
-  <line x1="910" y1="78" x2="910" y2="282" stroke="#1e293b" stroke-dasharray="4 4"/>
-
-  <!-- Row 1: 0.6 ms -->
-  <text x="48" y="103" class="t">Git Co-Changes (60 commits)</text>
-  <rect x="310" y="90" width="12" height="16" rx="8" fill="#ff4d8d" class="grow"/>
-  <text x="994" y="103" text-anchor="end" class="m" fill="#ff8db5">0.6 ms</text>
-
-  <!-- Row 2: 3.0 ms -->
-  <text x="48" y="137" class="t">CODEOWNERS (7,280 files)</text>
-  <rect x="310" y="124" width="45" height="16" rx="8" fill="#ff4d8d" class="grow"/>
-  <text x="994" y="137" text-anchor="end" class="m" fill="#ff8db5">3.0 ms</text>
-
-  <!-- Row 3: 4.1 ms -->
-  <text x="48" y="171" class="t">PreToolUse Hook (seen file)</text>
-  <rect x="310" y="158" width="62" height="16" rx="8" fill="#00f0ff" class="grow"/>
-  <text x="994" y="171" text-anchor="end" class="m" fill="#00f0ff">4.1 ms</text>
-
-  <!-- Row 4: 7.6 ms -->
-  <text x="48" y="205" class="t">PageRank (6,238 edges)</text>
-  <rect x="310" y="192" width="114" height="16" rx="8" fill="#00f0ff" class="grow"/>
-  <text x="994" y="205" text-anchor="end" class="m" fill="#00f0ff">7.6 ms</text>
-
-  <!-- Row 5: 9.9 ms -->
-  <text x="48" y="239" class="t">PostToolUse Architecture Guard</text>
-  <rect x="310" y="226" width="149" height="16" rx="8" fill="#a855f7" class="grow"/>
-  <text x="994" y="239" text-anchor="end" class="m" fill="#c084fc">9.9 ms</text>
-
-  <!-- Row 6: 36.4 ms -->
-  <text x="48" y="273" class="t">Work-Tree Stat Sync (4,584 files)</text>
-  <rect x="310" y="260" width="546" height="16" rx="8" fill="#ffb800" class="grow"/>
-  <text x="994" y="273" text-anchor="end" class="m" fill="#ffb800">36.4 ms</text>
-
-  <!-- X-axis ticks -->
-  <text x="310" y="299" text-anchor="middle" class="s">0 ms</text>
-  <text x="460" y="299" text-anchor="middle" class="s">10 ms</text>
-  <text x="610" y="299" text-anchor="middle" class="s">20 ms</text>
-  <text x="760" y="299" text-anchor="middle" class="s">30 ms</text>
-  <text x="910" y="299" text-anchor="middle" class="s">40 ms</text>
+  <text x="48" y="115" class="s" fill="#141414">history/coupling_query</text>
+  <rect x="248" y="104" width="28" height="14" rx="4" fill="#23935A"/>
+  <text x="288" y="115" class="m" fill="#141414">0.6 ms</text>
+  <text x="994" y="115" text-anchor="end" class="s" fill="#67665F">6/6 .ts ↔ .sql pairs</text>
+  <text x="48" y="148" class="s" fill="#141414">codeowners/all_tracked</text>
+  <rect x="248" y="137" width="104" height="14" rx="4" fill="#23935A"/>
+  <text x="364" y="148" class="m" fill="#141414">3.0 ms</text>
+  <text x="994" y="148" text-anchor="end" class="s" fill="#67665F">7,280 git-tracked files</text>
+  <text x="48" y="181" class="s" fill="#141414">hooks/pre_edit_repeat</text>
+  <rect x="248" y="170" width="132" height="14" rx="4" fill="#F26A1B"/>
+  <text x="392" y="181" class="m" fill="#B44708">4.1 ms</text>
+  <text x="994" y="181" text-anchor="end" class="s" fill="#67665F">PreToolUse fast-path</text>
+  <text x="48" y="214" class="s" fill="#141414">graph/load_and_pagerank</text>
+  <rect x="248" y="203" width="184" height="14" rx="4" fill="#F26A1B"/>
+  <text x="444" y="214" class="m" fill="#B44708">7.6 ms</text>
+  <text x="994" y="214" text-anchor="end" class="s" fill="#67665F">4,584 nodes · 6,238 edges</text>
+  <text x="48" y="247" class="s" fill="#141414">hooks/post_edit_check</text>
+  <rect x="248" y="236" width="214" height="14" rx="4" fill="#F26A1B"/>
+  <text x="474" y="247" class="m" fill="#B44708">9.9 ms</text>
+  <text x="994" y="247" text-anchor="end" class="s" fill="#67665F">Cycles + boundaries</text>
+  <text x="48" y="280" class="s" fill="#141414">index/resync_unchanged</text>
+  <rect x="248" y="269" width="342" height="14" rx="4" fill="#141414"/>
+  <text x="602" y="280" class="m" fill="#141414">36.4 ms</text>
+  <text x="994" y="280" text-anchor="end" class="s" fill="#67665F">~126,000 files/sec stat</text>
+  <text x="48" y="313" class="s" fill="#141414">index/first_sync (cold)</text>
+  <rect x="248" y="302" width="524" height="14" rx="4" fill="#9A9890"/>
+  <text x="784" y="313" class="m" fill="#141414">868.3 ms</text>
+  <text x="994" y="313" text-anchor="end" class="s" fill="#67665F">Full AST + SQLite WAL</text>
 </svg>
