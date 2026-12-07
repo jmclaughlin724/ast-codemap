@@ -55,10 +55,11 @@ export default defineConfig({
     imageZoom: true,
     code: {
       icons: true,
-      // Dark terminal code blocks in both light and dark modes (Runlit's signature single dark object on warm paper)
+      // Inline {:lang} code and print fallbacks use github-light-default, while
+      // fenced dark-terminal <pre> blocks read --shiki-dark (github-dark-default)
       theme: {
-        light: "github-dark",
-        dark: "github-dark",
+        light: "github-light-default",
+        dark: "github-dark-default",
       },
     },
   },

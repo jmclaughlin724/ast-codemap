@@ -127,7 +127,7 @@
   --blume-accent-foreground: #FFFFFF;
   --blume-action: var(--foreground);
   --blume-action-foreground: var(--background);
-  --blume-code-background: var(--terminal);
+  --blume-code-background: rgb(from var(--co-ink) r g b / 0.06);
   --blume-radius: 0.625rem;
   --blume-content-width: 46rem;
 
@@ -191,7 +191,7 @@
   --blume-accent-foreground: #0E0E0D;
   --blume-action: var(--brand);
   --blume-action-foreground: #0E0E0D;
-  --blume-code-background: var(--terminal);
+  --blume-code-background: rgb(from var(--co-ink) r g b / 0.085);
 
   accent-color: var(--brand);
 }
@@ -621,7 +621,7 @@ main h3,
 }
 
 /* Runlit editorial prose links: brand orange underline */
-.prose :where(a:not([data-blume-card], .blume-heading-anchor)) {
+.prose a:not([data-blume-card], .blume-heading-anchor) {
   color: var(--foreground);
   font-weight: 500;
   text-decoration-line: underline;
@@ -632,30 +632,64 @@ main h3,
   transition: color 0.15s ease;
 }
 
-.prose :where(a:not([data-blume-card], .blume-heading-anchor)):hover {
+.prose a:not([data-blume-card], .blume-heading-anchor):hover {
   color: var(--brand-ink);
 }
 
-/* Runlit InlineCode & Kbd (from prose-kit.tsx) */
-.prose :where(:not(pre) > code) {
+/* Keep heading anchor links clean without underline */
+.prose :is(h1, h2, h3, h4, h5, h6) a {
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: none;
+}
+
+/* Runlit InlineCode & Kbd (ported from nextjs-runlit-v1/src/components/blog/post/prose-kit.tsx)
+ * Specificity >= (0, 1, 2) so it cleanly overrides Blume's built-in inline code rule,
+ * and covers inline code inside not-prose MDX wrappers (Steps, Tabs, Callout, Card). */
+.prose :not(pre) > code:not(:where([class~="not-prose"] *)),
+:is([data-blume-step], [data-blume-tab-panel], [data-blume-callout], [data-blume-card]) :not(pre) > code {
   font-family: var(--blume-font-mono);
   font-size: 0.84em;
   font-weight: 500;
   color: var(--foreground);
-  background: rgb(from var(--co-ink) r g b / 0.055);
+  background: var(--blume-code-background);
   border-radius: 5px;
-  padding: 0.14em 0.42em;
-  box-shadow: inset 0 0 0 1px rgb(from var(--co-ink) r g b / 0.07);
+  padding: 0.12em 0.4em;
+  box-shadow: inset 0 0 0 1px rgb(from var(--co-ink) r g b / 0.075);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
-.prose :where(:not(pre) > code)::before,
-.prose :where(:not(pre) > code)::after {
+.prose :not(pre) > code::before,
+.prose :not(pre) > code::after,
+:is([data-blume-step], [data-blume-tab-panel], [data-blume-callout], [data-blume-card]) :not(pre) > code::before,
+:is([data-blume-step], [data-blume-tab-panel], [data-blume-callout], [data-blume-card]) :not(pre) > code::after {
   content: none !important;
 }
 
-.prose :where(kbd) {
+.prose :is(h1, h2, h3, h4) :not(pre) > code {
+  font-size: 0.85em;
+  font-weight: 560;
+  letter-spacing: -0.02em;
+  border-radius: 6px;
+  padding: 0.08em 0.34em;
+}
+
+.prose a:not([data-blume-card], .blume-heading-anchor) > code {
+  color: inherit;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+}
+
+.prose a:not([data-blume-card], .blume-heading-anchor):hover > code {
+  background: var(--brand-wash);
+  box-shadow: inset 0 0 0 1px rgb(from var(--brand) r g b / 0.28);
+}
+
+.prose kbd,
+:is([data-blume-step], [data-blume-tab-panel], [data-blume-callout]) kbd {
   font-family: var(--blume-font-mono);
   background: var(--card);
+  border: 0;
   color: var(--foreground);
   border-radius: 5px;
   padding: 0.12em 0.42em;
@@ -665,33 +699,124 @@ main h3,
     inset 0 0 0 1px rgb(from var(--co-ink) r g b / 0.12);
 }
 
-/* Runlit dark terminal code blocks — the single dark object on warm paper */
-.prose :where(pre),
-blume-tabs pre,
-.not-prose > div > pre {
+/* Runlit dark terminal code blocks — the single dark object on warm paper
+ * Covers ALL fenced blocks in prose, Steps (which wraps its slot in a <div>),
+ * Callout, and mixed prose+code Tab panels. Only code-switcher blume-tabs
+ * flush <pre> panels reset border/bg below because their outer container is
+ * already styled as var(--terminal). */
+.prose pre:not(.mermaid),
+blume-tabs [data-blume-tab-panel]:has(> :not(pre, template)) > pre:not(.mermaid) {
   color-scheme: dark;
   accent-color: var(--brand);
   background: var(--terminal) !important;
   border: 1px solid var(--terminal-line) !important;
   border-radius: 12px !important;
-  color: var(--terminal-foreground) !important;
-  box-shadow: 0 18px 40px -28px rgb(0 0 0 / 0.55);
+  color: var(--shiki-dark, var(--terminal-foreground)) !important;
+  box-shadow: 0 18px 40px -28px rgb(0 0 0 / 0.55) !important;
 }
 
-.prose :where(pre[data-language])::before {
+blume-tabs [data-blume-tab-panel]:has(> :not(pre, template)) > pre:not(.mermaid) {
+  margin: 1rem 0 0.25rem !important;
+}
+
+/* Restore Runlit 2.75rem terminal header bar on standalone blocks inside Steps & mixed Tabs */
+[data-blume-step] pre[data-language]:not(blume-tabs pre),
+blume-tabs [data-blume-tab-panel]:has(> :not(pre, template)) > pre[data-language] {
+  padding-top: 3.75rem !important;
+}
+
+[data-blume-step] pre[data-language]:not(blume-tabs pre)::before,
+blume-tabs [data-blume-tab-panel]:has(> :not(pre, template)) > pre[data-language]::before {
+  content: attr(data-language);
+}
+
+[data-blume-step] pre[data-language][data-title]:not(blume-tabs pre)::before,
+blume-tabs [data-blume-tab-panel]:has(> :not(pre, template)) > pre[data-language][data-title]::before {
+  content: attr(data-title);
+}
+
+.prose pre[data-language]::before {
   font-family: var(--blume-font-mono) !important;
   font-size: 12px !important;
   color: var(--terminal-muted) !important;
   border-bottom: 1px solid var(--terminal-line) !important;
 }
 
-.prose :where(pre) button[data-blume-copy],
-.prose :where(pre) button {
-  color: var(--terminal-muted);
+.prose > pre[data-language][data-icon]::after {
+  background-color: var(--terminal-muted) !important;
 }
 
-.prose :where(pre) button:hover {
-  color: var(--terminal-foreground);
+/* Force github-dark-default (--shiki-dark) tokens & dark-surface highlights on all dark terminal blocks */
+.prose pre.astro-code,
+blume-tabs pre.astro-code {
+  color: var(--shiki-dark, var(--terminal-foreground)) !important;
+  --blume-code-highlight: rgb(from var(--brand) r g b / 0.14);
+  --blume-code-highlight-border: var(--brand);
+  --blume-code-add: rgb(from var(--success) r g b / 0.18);
+  --blume-code-add-border: var(--success);
+  --blume-code-remove: rgb(from var(--destructive) r g b / 0.2);
+  --blume-code-remove-border: var(--destructive);
+  --blume-code-error: rgb(from var(--destructive) r g b / 0.2);
+  --blume-code-error-border: var(--destructive);
+  --blume-code-warning: rgb(from var(--warning) r g b / 0.18);
+  --blume-code-warning-border: var(--warning);
+  --blume-code-word: rgb(from var(--brand) r g b / 0.22);
+  --blume-code-word-border: rgb(from var(--brand) r g b / 0.65);
+}
+
+.prose pre.astro-code span,
+blume-tabs pre.astro-code span {
+  color: var(--shiki-dark, inherit);
+  font-style: var(--shiki-dark-font-style, inherit);
+  font-weight: var(--shiki-dark-font-weight, inherit);
+  text-decoration: var(--shiki-dark-text-decoration, inherit);
+}
+
+/* Dark terminal copy/ask chips, scrollbars, line numbers, and expand buttons
+ * Uses var(--terminal) at rest (matches Runlit code-block.tsx) with high-contrast
+ * terminal foreground tint (>= 7:1 WCAG AAA on --terminal in both themes). */
+.prose pre :is([data-blume-copy], [data-blume-ask]),
+blume-tabs [data-blume-tab-actions] :is([data-blume-copy], [data-blume-ask]) {
+  background-color: var(--terminal) !important;
+  color: color-mix(in oklab, var(--terminal-foreground) 76%, var(--terminal)) !important;
+  box-shadow: inset 0 0 0 1px var(--terminal-line);
+}
+
+.prose pre :is([data-blume-copy], [data-blume-ask]):hover,
+blume-tabs [data-blume-tab-actions] :is([data-blume-copy], [data-blume-ask]):hover {
+  background-color: color-mix(in oklab, var(--terminal) 84%, white) !important;
+  color: var(--terminal-foreground) !important;
+}
+
+.prose pre [data-blume-copy] svg.text-green-600,
+blume-tabs [data-blume-copy] svg.text-green-600 {
+  color: var(--brand-soft) !important;
+}
+
+.prose > pre[data-language] > :is([data-blume-copy], [data-blume-ask]),
+[data-blume-step] pre[data-language]:not(blume-tabs pre) > :is([data-blume-copy], [data-blume-ask]),
+blume-tabs [data-blume-tab-panel]:has(> :not(pre, template)) > pre[data-language] > :is([data-blume-copy], [data-blume-ask]) {
+  top: 0.4375rem !important;
+}
+
+.prose pre > code,
+blume-tabs pre > code {
+  scrollbar-color: var(--terminal-line) transparent !important;
+}
+
+.prose pre[data-line-numbers] .line::before,
+blume-tabs pre[data-line-numbers] .line::before {
+  color: rgb(from var(--terminal-muted) r g b / 0.65) !important;
+}
+
+.prose pre [data-blume-code-expand],
+blume-tabs pre [data-blume-code-expand] {
+  color: var(--terminal-muted) !important;
+}
+
+.prose pre [data-blume-code-expand]:hover,
+blume-tabs pre [data-blume-code-expand]:hover {
+  color: var(--terminal-foreground) !important;
 }
 
 /* Runlit DataTable styling for Markdown tables (.blume-table-scroll) */
@@ -714,6 +839,14 @@ blume-tabs pre,
   text-transform: uppercase;
   color: var(--muted-foreground);
   border-bottom: 1px solid rgb(from var(--co-ink) r g b / 0.09);
+}
+
+.blume-table-scroll th > code,
+.blume-table-scroll th :not(pre) > code {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 11.5px;
+  color: var(--foreground);
 }
 
 .blume-table-scroll tbody tr {
@@ -752,8 +885,9 @@ blume-tabs pre,
   box-shadow: inset 0 0 0 1px rgb(from var(--co-ink) r g b / 0.12) !important;
 }
 
-/* Blume Tabs & Pagination polished to Runlit hairline cards */
-blume-tabs:not([class=""]) {
+/* Blume Tabs: warm Runlit hairline card for prose/table/mixed tabs,
+ * and full Runlit dark terminal card for code-switcher Tabs & CodeGroup. */
+blume-tabs[class*="not-prose"] {
   border-radius: 14px !important;
   background: var(--card) !important;
   border: 0 !important;
@@ -769,6 +903,61 @@ blume-tabs [role="tab"] {
 blume-tabs [role="tab"][aria-selected="true"] {
   border-bottom-color: var(--brand) !important;
   color: var(--foreground) !important;
+}
+
+/* Code-switcher blume-tabs (CodeGroup & code-only Tabs) -> single dark terminal card */
+blume-tabs:has(> [data-blume-tab-content] > pre),
+blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))) {
+  color-scheme: dark;
+  background: var(--terminal) !important;
+  border: 1px solid var(--terminal-line) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 18px 40px -28px rgb(0 0 0 / 0.55) !important;
+}
+
+:is(
+  blume-tabs:has(> [data-blume-tab-content] > pre),
+  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
+) :is([data-blume-tablist], [data-blume-tab-actions]) {
+  border-bottom-color: var(--terminal-line) !important;
+}
+
+:is(
+  blume-tabs:has(> [data-blume-tab-content] > pre),
+  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
+) [role="tab"] {
+  color: var(--terminal-muted) !important;
+}
+
+:is(
+  blume-tabs:has(> [data-blume-tab-content] > pre),
+  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
+) [role="tab"]:hover,
+:is(
+  blume-tabs:has(> [data-blume-tab-content] > pre),
+  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
+) [role="tab"][aria-selected="true"] {
+  color: var(--terminal-foreground) !important;
+}
+
+:is(
+  blume-tabs:has(> [data-blume-tab-content] > pre),
+  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
+) select {
+  background: var(--terminal) !important;
+  border-color: var(--terminal-line) !important;
+  color: var(--terminal-foreground) !important;
+}
+
+:is(
+  blume-tabs:has(> [data-blume-tab-content] > pre),
+  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
+) pre {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+  box-shadow: none !important;
 }
 
 /* Pagination cards at foot of docs pages */
@@ -794,4 +983,27 @@ nav[aria-label="Pagination"] a:hover {
   padding: 1.25rem !important;
   box-shadow: none !important;
   color-scheme: light dark;
+}
+
+/* Print / PDF fallback: switch dark-terminal fences to light paper + github-light-default */
+@media print {
+  .prose pre.astro-code,
+  blume-tabs pre.astro-code,
+  blume-tabs:has(> [data-blume-tab-content] > pre),
+  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))) {
+    background: var(--card) !important;
+    border: 1px solid var(--border) !important;
+    color: var(--shiki-light, var(--foreground)) !important;
+    box-shadow: none !important;
+  }
+
+  .prose pre.astro-code span,
+  blume-tabs pre.astro-code span {
+    color: var(--shiki-light, inherit) !important;
+  }
+
+  .prose pre[data-language]::before {
+    color: var(--muted-foreground) !important;
+    border-bottom-color: var(--border) !important;
+  }
 }
