@@ -27,7 +27,7 @@ By default, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nou
 
 ---
 
-## How it works (in plain English)
+## How it works
 
 You don't need a background server, cloud account, or external language plugins. Everything runs locally on your machine in three simple steps:
 

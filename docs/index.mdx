@@ -27,7 +27,7 @@ By default, AI coding agents explore a repository by guessing filenames (`Glob`)
   </Card>
 </CardGroup>
 
-## How it works in plain English
+## How it works
 
 1. **Indexes your repository once (< 1 second):** Reads source files, `CODEOWNERS`, and git commit history into a gitignored local file (`.codemap/index-v2.sqlite3`).
 2. **Stays fresh in milliseconds:** Checks file timestamps on every turn (~36 ms across 4,584 files in `facebook/react`); unchanged files are skipped and edited files re-index in ~10 ms.
@@ -77,4 +77,4 @@ codemap complements — rather than duplicates — your agent's built-in tools. 
   </Card>
 </CardGroup>
 
-Read [How it works](/how-it-works) for a plain-English walkthrough plus deep internals, review the [Configuration reference](/configuration) for every `.codemap.toml` key, or check the [Changelog](/changelog) for release notes.
+Read [How it works](/how-it-works) for the end-to-end architecture and internals, review the [Configuration reference](/configuration) for every `.codemap.toml` key, or check the [Changelog](/changelog) for release notes.
