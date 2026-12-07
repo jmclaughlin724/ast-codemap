@@ -86,7 +86,10 @@ Prebuilt binaries for **macOS (Apple Silicon & Intel)**, **Linux (`x86_64` & `aa
 To install the standalone `codemap` CLI onto your `PATH` (or grab a binary directly from [Releases](https://github.com/jmclaughlin724/code-map/releases)):
 
 ```bash
-# Install directly from GitHub (installs the `codemap` binary from the `code-map` crate)
+# Install the `codemap` binary from crates.io
+cargo install code-map
+
+# Or install directly from GitHub
 cargo install --git https://github.com/jmclaughlin724/code-map
 ```
 

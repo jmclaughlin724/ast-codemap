@@ -27,13 +27,14 @@ TypeScript, JavaScript, Python, and Go extraction and module resolution are buil
 ## Install and load the plugin
 
 <Steps>
-  <Step title="Clone and install the CLI">
-    Build and install `codemap` onto your `PATH` so you can run `codemap init` and shell queries from any repository:
+  <Step title="Install the codemap CLI">
+    Install the `codemap` binary onto your `PATH` from crates.io (or build from a local checkout) so you can run `codemap init` and shell queries from any repository:
 
     ```bash
-    git clone {{repository}}.git
-    cd code-map
-    cargo install --path .
+    cargo install code-map
+
+    # Or build from a local checkout:
+    # git clone {{repository}}.git && cd code-map && cargo install --path .
     ```
   </Step>
 
