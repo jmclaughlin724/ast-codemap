@@ -15,9 +15,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 
 use crate::{
-    lang::{js, tags},
-    repo::{self, Lang, Repo, rel_string},
-    resolve::{go, python, rust},
+    lang::{js, sql, tags},
+    repo::{self, Lang, Repo, SqlDialect, rel_string},
+    resolve::{go, python, rust, sql as sql_res},
     store::{ImportKind, Store, delete_meta, get_meta, set_meta},
 };
 
@@ -88,6 +88,8 @@ pub enum RustItemKind {
     Use,
     Path,
     BinExe,
+    Include,
+    ManifestInclude,
 }
 
 /// A `mod name;` declaration, expanded `use` path, inline qualified path, or `CARGO_BIN_EXE_`
@@ -110,10 +112,31 @@ pub struct PythonItem {
     pub line: u32,
 }
 
-/// A raw Go `import` spec.
+/// A raw Go `import` spec or `//go:embed` pattern.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GoItem {
     pub path: String,
+    pub embed: bool,
+    pub line: u32,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, strum::Display, strum::EnumString, strum::IntoStaticStr,
+)]
+#[strum(serialize_all = "snake_case")]
+pub enum SqlItemKind {
+    Def,
+    Ref,
+    IncludeRel,
+    IncludeRoot,
+}
+
+/// A raw SQL catalog definition, catalog object reference, or script file include.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SqlItem {
+    pub kind: SqlItemKind,
+    pub schema: String,
+    pub name: String,
     pub line: u32,
 }
 
@@ -127,6 +150,7 @@ pub struct Extracted {
     pub rust_items: Vec<RustItem>,
     pub python_items: Vec<PythonItem>,
     pub go_items: Vec<GoItem>,
+    pub sql_items: Vec<SqlItem>,
 }
 
 impl Extracted {
@@ -141,6 +165,7 @@ impl Extracted {
             rust_items: Vec::new(),
             python_items: Vec::new(),
             go_items: Vec::new(),
+            sql_items: Vec::new(),
         }
     }
 }
@@ -171,6 +196,7 @@ impl Extractors {
         abs: &Path,
         root: &Path,
         bytes: &[u8],
+        sql_dialect: SqlDialect,
         worker: &mut tags::Worker,
     ) -> Result<Extracted> {
         let Ok(src) = std::str::from_utf8(bytes) else {
@@ -179,14 +205,17 @@ impl Extractors {
         match lang {
             Lang::TypeScript | Lang::JavaScript => js::extract(abs, root, src, &self.resolver),
             Lang::Rust | Lang::Python | Lang::Go => tags::extract(lang, src, &self.tags, worker),
+            Lang::Sql => Ok(sql::extract(src, sql_dialect)),
         }
     }
 }
 
 #[derive(Debug, Default, Serialize, schemars::JsonSchema)]
 pub struct SyncReport {
-    /// Source files in the index after the sync.
+    /// AST-indexed source files in the index after the sync.
     pub files: usize,
+    /// All non-ignored work-tree files tracked in the index after the sync.
+    pub tracked_files: usize,
     /// Indexed source files that failed to parse (`parsed = 0`).
     pub unparsed: usize,
     /// Files extracted in this sync.
@@ -213,7 +242,7 @@ struct Stored {
 struct Candidate {
     rel: String,
     abs: PathBuf,
-    lang: Lang,
+    lang: Option<Lang>,
     stamp: Stamp,
 }
 
@@ -238,12 +267,13 @@ impl ManifestKind {
         })
     }
 
-    fn for_lang(lang: Lang) -> ManifestKind {
+    fn for_lang(lang: Lang) -> Option<ManifestKind> {
         match lang {
-            Lang::TypeScript | Lang::JavaScript => ManifestKind::Npm,
-            Lang::Rust => ManifestKind::Cargo,
-            Lang::Python => ManifestKind::Python,
-            Lang::Go => ManifestKind::Go,
+            Lang::TypeScript | Lang::JavaScript => Some(ManifestKind::Npm),
+            Lang::Rust => Some(ManifestKind::Cargo),
+            Lang::Python => Some(ManifestKind::Python),
+            Lang::Go => Some(ManifestKind::Go),
+            Lang::Sql => None,
         }
     }
 }
@@ -337,14 +367,13 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
                 stamp: format!("{rel}:{}:{}", stamp.mtime_ns, stamp.size),
             });
         }
-        if let Some(lang) = Lang::from_path(&abs) {
-            candidates.push(Candidate {
-                rel,
-                abs,
-                lang,
-                stamp,
-            });
-        }
+        let lang = Lang::from_path(&abs);
+        candidates.push(Candidate {
+            rel,
+            abs,
+            lang,
+            stamp,
+        });
     }
     manifests.sort_by(|a, b| a.rel.cmp(&b.rel));
     ts_configs.sort_by(|a, b| a.rel.cmp(&b.rel));
@@ -360,6 +389,11 @@ enum Work {
     Touch {
         rel: String,
         stamp: Stamp,
+    },
+    TrackNonCode {
+        rel: String,
+        stamp: Stamp,
+        is_new: bool,
     },
     Extract {
         rel: String,
@@ -435,13 +469,18 @@ pub fn sync_with_scan(
         .filter(|p| !present.contains(p.as_str()))
         .cloned()
         .collect();
+    let sql_dialect = repo.config.sql.dialect;
+    let sql_dialect_str = sql_dialect.to_string();
+    let sql_dialect_changed =
+        store.meta("sql_dialect")?.as_deref() != Some(sql_dialect_str.as_str());
     let changed: Vec<&Candidate> = scan
         .candidates
         .iter()
         .filter(|c| {
-            existing
-                .get(&c.rel)
-                .is_none_or(|stored| stored.stamp != c.stamp)
+            (sql_dialect_changed && c.lang == Some(Lang::Sql))
+                || existing
+                    .get(&c.rel)
+                    .is_none_or(|stored| stored.stamp != c.stamp)
         })
         .collect();
 
@@ -486,6 +525,14 @@ pub fn sync_with_scan(
     let work: Vec<Work> = changed
         .par_iter()
         .map_init(tags::Worker::new, |worker, c| -> Result<Work> {
+            let stored = existing.get(&c.rel);
+            let Some(lang) = c.lang else {
+                return Ok(Work::TrackNonCode {
+                    rel: c.rel.clone(),
+                    stamp: c.stamp,
+                    is_new: stored.is_none(),
+                });
+            };
             let bytes = match std::fs::read(&c.abs) {
                 Ok(b) => b,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -494,19 +541,19 @@ pub fn sync_with_scan(
                 Err(e) => return Err(e).with_context(|| format!("reading {}", c.rel)),
             };
             let hash = blake3::hash(&bytes).as_bytes().to_vec();
-            let stored = existing.get(&c.rel);
-            if stored.is_some_and(|s| s.hash == hash) {
+            let force_sql = sql_dialect_changed && lang == Lang::Sql;
+            if !force_sql && stored.is_some_and(|s| s.hash == hash) {
                 return Ok(Work::Touch {
                     rel: c.rel.clone(),
                     stamp: c.stamp,
                 });
             }
             let x = ex
-                .extract(c.lang, &c.abs, root, &bytes, worker)
+                .extract(lang, &c.abs, root, &bytes, sql_dialect, worker)
                 .with_context(|| format!("extracting {}", c.rel))?;
             Ok(Work::Extract {
                 rel: c.rel.clone(),
-                lang: c.lang,
+                lang,
                 stamp: c.stamp,
                 hash,
                 is_new: stored.is_none(),
@@ -521,11 +568,13 @@ pub fn sync_with_scan(
     };
     let mut touched_langs: HashSet<Lang> = HashSet::new();
     let mut all_removed = removed.clone();
-    let mut added_js_any = false;
+    let mut added_any = false;
     for lang in removed.iter().filter_map(|p| Lang::from_path(Path::new(p))) {
         touched_langs.insert(lang);
     }
-    let structural = !removed.is_empty() || work.iter().any(|w| !matches!(w, Work::Touch { .. }));
+    let structural = !removed.is_empty()
+        || sql_dialect_changed
+        || work.iter().any(|w| !matches!(w, Work::Touch { .. }));
     store.write(|tx| {
         for path in &removed {
             tx.execute("DELETE FROM files WHERE path = ?1", [path])?;
@@ -537,6 +586,12 @@ pub fn sync_with_scan(
                         "UPDATE files SET mtime_ns = ?2, size = ?3 WHERE path = ?1",
                         params![rel, stamp.mtime_ns, stamp.size],
                     )?;
+                }
+                Work::TrackNonCode { rel, stamp, is_new } => {
+                    write_non_code_file(tx, rel, *stamp)?;
+                    if *is_new {
+                        added_any = true;
+                    }
                 }
                 Work::Vanished(rel) => {
                     tx.execute("DELETE FROM files WHERE path = ?1", [rel])?;
@@ -556,8 +611,8 @@ pub fn sync_with_scan(
                 } => {
                     write_file(tx, rel, *lang, *stamp, hash, x)?;
                     touched_langs.insert(*lang);
-                    if *is_new && matches!(lang, Lang::TypeScript | Lang::JavaScript) {
-                        added_js_any = true;
+                    if *is_new {
+                        added_any = true;
                     }
                     report.extracted += 1;
                 }
@@ -568,24 +623,25 @@ pub fn sync_with_scan(
     report.removed += removed.len();
 
     if structural || aux_changed {
-        let removed_js: Vec<String> = all_removed
-            .iter()
-            .filter(|p| {
-                matches!(
-                    Lang::from_path(Path::new(p)),
-                    Some(Lang::TypeScript | Lang::JavaScript)
-                )
-            })
-            .cloned()
-            .collect();
-        if js_cfg_changed || added_js_any || !removed_js.is_empty() {
-            relink_js(repo, store, ex, &removed_js, added_js_any, js_cfg_changed)?;
+        let has_lang = |store: &Store, lang: Lang| -> Result<bool> {
+            Ok(store.conn().query_row(
+                "SELECT EXISTS(SELECT 1 FROM files WHERE lang = ?1)",
+                [lang],
+                |r| r.get::<_, bool>(0),
+            )?)
+        };
+        if js_cfg_changed || added_any || !all_removed.is_empty() {
+            relink_js(repo, store, ex, &all_removed, added_any, js_cfg_changed)?;
         }
         let cargo_changed = store.meta("cargo_fingerprint")?.as_deref() != Some(cargo_fp.as_str());
-        if touched_langs.contains(&Lang::Rust) || cargo_changed {
+        if touched_langs.contains(&Lang::Rust)
+            || cargo_changed
+            || ((added_any || !all_removed.is_empty()) && has_lang(store, Lang::Rust)?)
+        {
             link_rust(
                 repo,
                 store,
+                &scan.manifests,
                 cargo_changed.then_some(CargoRefresh {
                     manifests: &scan.manifests,
                     fingerprint: &cargo_fp,
@@ -597,27 +653,47 @@ pub fn sync_with_scan(
             link_python(store, &scan.manifests, &py_fp)?;
         }
         let go_changed = store.meta("go_fingerprint")?.as_deref() != Some(go_fp.as_str());
-        if touched_langs.contains(&Lang::Go) || go_changed {
+        if touched_langs.contains(&Lang::Go)
+            || go_changed
+            || ((added_any || !all_removed.is_empty()) && has_lang(store, Lang::Go)?)
+        {
             link_go(repo, store, &scan.manifests, &go_fp)?;
+        }
+        if touched_langs.contains(&Lang::Sql)
+            || sql_dialect_changed
+            || ((added_any || !all_removed.is_empty()) && has_lang(store, Lang::Sql)?)
+        {
+            link_sql(store)?;
         }
         assign_packages(store, &scan.manifests, None)?;
         mark_generated(repo, store, None)?;
         store.write(|tx| {
             set_meta(tx, "aux_fingerprint", &aux_fp)?;
             set_meta(tx, "js_config_fingerprint", &js_cfg_fp)?;
+            set_meta(tx, "sql_dialect", &sql_dialect_str)?;
             Ok(())
         })?;
     }
     report.notes.extend(index_notes(store.conn())?);
     report.files = store
         .conn()
+        .query_row(
+            "SELECT count(*) FROM files WHERE lang IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )?
+        .try_into()?;
+    report.tracked_files = store
+        .conn()
         .query_row("SELECT count(*) FROM files", [], |r| r.get::<_, i64>(0))?
         .try_into()?;
     report.unparsed = store
         .conn()
-        .query_row("SELECT count(*) FROM files WHERE parsed = 0", [], |r| {
-            r.get::<_, i64>(0)
-        })?
+        .query_row(
+            "SELECT count(*) FROM files WHERE lang IS NOT NULL AND parsed = 0",
+            [],
+            |r| r.get::<_, i64>(0),
+        )?
         .try_into()?;
     Ok((report, scan))
 }
@@ -628,6 +704,26 @@ pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
         .iter()
         .filter_map(|k| get_meta(conn, k).transpose())
         .collect()
+}
+
+fn write_non_code_file(tx: &Transaction<'_>, rel: &str, stamp: Stamp) -> Result<i64> {
+    let empty: &[u8] = &[];
+    let id: i64 = tx.query_row(
+        "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed, unparsed_reason, has_tests)
+         VALUES (?1, NULL, ?2, ?3, ?4, 1, NULL, 0)
+         ON CONFLICT(path) DO UPDATE SET
+             lang = NULL,
+             mtime_ns = excluded.mtime_ns,
+             size = excluded.size,
+             hash = excluded.hash,
+             parsed = 1,
+             unparsed_reason = NULL,
+             has_tests = 0
+         RETURNING id",
+        params![rel, stamp.mtime_ns, stamp.size, empty],
+        |r| r.get(0),
+    )?;
+    Ok(id)
 }
 
 fn write_file(
@@ -667,18 +763,12 @@ fn write_file(
     tx.execute("DELETE FROM rust_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM python_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM go_items WHERE file_id = ?1", [id])?;
-    // Python, Rust, and Go edges come from their cross-file passes, which rewrite them.
-    tx.execute(
-        "DELETE FROM imports WHERE src = ?1 AND kind NOT IN (?2, ?3, ?4, ?5, ?6)",
-        params![
-            id,
-            ImportKind::Python,
-            ImportKind::PythonType,
-            ImportKind::Mod,
-            ImportKind::Use,
-            ImportKind::Go
-        ],
-    )?;
+    tx.execute("DELETE FROM sql_items WHERE file_id = ?1", [id])?;
+    // Only JS/TS populate `x.imports` directly; Rust, Python, Go, and SQL edges are rewritten by
+    // their cross-file `link_*` passes.
+    if matches!(lang, Lang::TypeScript | Lang::JavaScript) {
+        tx.execute("DELETE FROM imports WHERE src = ?1", [id])?;
+    }
     let mut sym = tx.prepare_cached("INSERT INTO symbols(file_id, name, kind, line, end_line, exported, signature) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
     for s in &x.symbols {
         sym.execute(params![
@@ -737,10 +827,17 @@ fn write_file(
             i.line
         ])?;
     }
-    let mut gitem =
-        tx.prepare_cached("INSERT INTO go_items(file_id, path, line) VALUES (?1, ?2, ?3)")?;
+    let mut gitem = tx.prepare_cached(
+        "INSERT INTO go_items(file_id, path, embed, line) VALUES (?1, ?2, ?3, ?4)",
+    )?;
     for i in &x.go_items {
-        gitem.execute(params![id, i.path, i.line])?;
+        gitem.execute(params![id, i.path, i.embed, i.line])?;
+    }
+    let mut sitem = tx.prepare_cached(
+        "INSERT INTO sql_items(file_id, kind, schema, name, line) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for i in &x.sql_items {
+        sitem.execute(params![id, <&str>::from(i.kind), i.schema, i.name, i.line])?;
     }
     Ok(id)
 }
@@ -834,7 +931,12 @@ pub fn cached_workspaces(conn: &Connection) -> Result<Vec<cargo_metadata::Metada
         .map_or(Ok(Vec::new()), |json| Ok(serde_json::from_str(&json)?))
 }
 
-fn link_rust(repo: &Repo, store: &mut Store, refresh: Option<CargoRefresh<'_>>) -> Result<()> {
+fn link_rust(
+    repo: &Repo,
+    store: &mut Store,
+    manifests: &[Manifest],
+    refresh: Option<CargoRefresh<'_>>,
+) -> Result<()> {
     let (workspaces, note) = match &refresh {
         Some(r) => {
             let cargo: Vec<&str> = r
@@ -855,6 +957,19 @@ fn link_rust(repo: &Repo, store: &mut Store, refresh: Option<CargoRefresh<'_>>) 
         .prepare("SELECT path FROM files WHERE lang = ?1")?
         .query_map([Lang::Rust], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    let all_files: HashSet<String> = conn
+        .prepare("SELECT path FROM files")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let cargo_manifest_dirs: Vec<String> = manifests
+        .iter()
+        .filter(|m| m.kind == ManifestKind::Cargo)
+        .map(|m| {
+            m.rel
+                .rsplit_once('/')
+                .map_or(String::new(), |(d, _)| d.to_string())
+        })
+        .collect();
     let mut items = Vec::new();
     {
         let mut stmt = conn.prepare("SELECT f.id, f.path, r.kind, r.inline, r.text, r.line FROM rust_items r JOIN files f ON f.id = r.file_id")?;
@@ -877,9 +992,12 @@ fn link_rust(repo: &Repo, store: &mut Store, refresh: Option<CargoRefresh<'_>>) 
             });
         }
     }
-    let edges = rust::link(&files, &items, &crates);
+    let edges = rust::link(&files, &all_files, &items, &crates, &cargo_manifest_dirs);
     store.write(|tx| {
-        tx.execute("DELETE FROM imports WHERE kind IN (?1, ?2)", params![ImportKind::Mod, ImportKind::Use])?;
+        tx.execute(
+            "DELETE FROM imports WHERE src IN (SELECT id FROM files WHERE lang = ?1)",
+            [Lang::Rust],
+        )?;
         let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
         for e in &edges {
             let i = &e.import;
@@ -938,8 +1056,8 @@ fn link_python(store: &mut Store, manifests: &[Manifest], py_fp: &str) -> Result
     let edges = python::link(&files, &items, &py_manifests);
     store.write(|tx| {
         tx.execute(
-            "DELETE FROM imports WHERE kind IN (?1, ?2)",
-            params![ImportKind::Python, ImportKind::PythonType],
+            "DELETE FROM imports WHERE src IN (SELECT id FROM files WHERE lang = ?1)",
+            [Lang::Python],
         )?;
         let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
         for e in &edges {
@@ -959,10 +1077,14 @@ fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) 
         .prepare("SELECT id, path FROM files WHERE lang = ?1 ORDER BY path")?
         .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    let all_files: BTreeSet<String> = conn
+        .prepare("SELECT path FROM files")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     let mut items = Vec::new();
     {
         let mut stmt = conn.prepare(
-            "SELECT f.id, f.path, g.path, g.line FROM go_items g JOIN files f ON f.id = g.file_id",
+            "SELECT f.id, f.path, g.path, g.embed, g.line FROM go_items g JOIN files f ON f.id = g.file_id",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
@@ -970,7 +1092,8 @@ fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) 
                 file_id: r.get(0)?,
                 path: r.get(1)?,
                 import_path: r.get(2)?,
-                line: r.get(3)?,
+                embed: r.get(3)?,
+                line: r.get(4)?,
             });
         }
     }
@@ -980,15 +1103,60 @@ fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) 
         .map(|m| m.rel.as_str())
         .collect();
     let modules = go::discover_modules(&repo.root, &go_mods);
-    let edges = go::link(&files, &items, &modules);
+    let edges = go::link(&files, &all_files, &items, &modules);
     store.write(|tx| {
-        tx.execute("DELETE FROM imports WHERE kind = ?1", [ImportKind::Go])?;
+        tx.execute(
+            "DELETE FROM imports WHERE src IN (SELECT id FROM files WHERE lang = ?1)",
+            [Lang::Go],
+        )?;
         let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
         for e in &edges {
             let i = &e.import;
             ins.execute(params![e.src, i.specifier, i.target, i.kind, i.line, i.external, i.weight, i.symbols])?;
         }
         set_meta(tx, "go_fingerprint", go_fp)?;
+        Ok(())
+    })
+}
+
+/// Cross-file SQL resolution from `sql_items`.
+fn link_sql(store: &mut Store) -> Result<()> {
+    let conn = store.conn();
+    let all_files: HashSet<String> = conn
+        .prepare("SELECT path FROM files")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut items = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT f.id, f.path, s.kind, s.schema, s.name, s.line
+             FROM sql_items s JOIN files f ON f.id = s.file_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            items.push(sql_res::Item {
+                file_id: r.get(0)?,
+                path: r.get(1)?,
+                item: SqlItem {
+                    kind: r.get::<_, String>(2)?.parse()?,
+                    schema: r.get(3)?,
+                    name: r.get(4)?,
+                    line: r.get(5)?,
+                },
+            });
+        }
+    }
+    let edges = sql_res::link(&all_files, &items);
+    store.write(|tx| {
+        tx.execute(
+            "DELETE FROM imports WHERE src IN (SELECT id FROM files WHERE lang = ?1)",
+            [Lang::Sql],
+        )?;
+        let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
+        for e in &edges {
+            let i = &e.import;
+            ins.execute(params![e.src, i.specifier, i.target, i.kind, i.line, i.external, i.weight, i.symbols])?;
+        }
         Ok(())
     })
 }
@@ -1004,7 +1172,7 @@ struct ManifestKey {
 struct FileRow {
     id: i64,
     path: String,
-    lang: Lang,
+    lang: Option<Lang>,
     package: Option<String>,
     generated: bool,
 }
@@ -1058,7 +1226,10 @@ fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>
     store.write(|tx| {
         let mut upd = tx.prepare_cached("UPDATE files SET package = ?2 WHERE id = ?1")?;
         for row in &rows {
-            let package = nearest(&row.path, ManifestKind::for_lang(row.lang));
+            let package = row
+                .lang
+                .and_then(ManifestKind::for_lang)
+                .and_then(|kind| nearest(&row.path, kind));
             if package != row.package {
                 upd.execute(params![row.id, package])?;
             }
@@ -1067,8 +1238,29 @@ fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>
     })
 }
 
+/// Default lockfiles treated as generated per GitHub Linguist (`generated.rb`) when
+/// `.gitattributes` leaves `linguist-generated` and `linguist-vendored` unspecified.
+fn is_linguist_default_generated(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    matches!(
+        name,
+        "package-lock.json"
+            | "npm-shrinkwrap.json"
+            | "pnpm-lock.yaml"
+            | "yarn.lock"
+            | "bun.lock"
+            | "bun.lockb"
+            | "Cargo.lock"
+            | "go.sum"
+            | "uv.lock"
+            | "poetry.lock"
+            | "pdm.lock"
+    )
+}
+
 /// Flag files that `.gitattributes` marks `linguist-generated` or `linguist-vendored`
-/// (GitHub Linguist overrides), read through gix's attribute stack.
+/// (GitHub Linguist overrides), read through gix's attribute stack, plus Linguist lockfile
+/// defaults when neither attribute is explicitly specified.
 fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<()> {
     use gix::attrs::StateRef;
     let git = repo.open_git()?;
@@ -1084,11 +1276,24 @@ fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<
         stack
             .at_entry(Path::new(&row.path), None)?
             .matching_attributes(&mut outcome);
-        let generated = outcome.iter_selected().any(|m| match m.assignment.state {
-            StateRef::Set => true,
-            StateRef::Value(v) => v.as_bstr() == "true",
-            StateRef::Unset | StateRef::Unspecified => false,
-        });
+        let mut explicit_true = false;
+        let mut explicit_false = false;
+        for m in outcome.iter_selected() {
+            match m.assignment.state {
+                StateRef::Set => explicit_true = true,
+                StateRef::Value(v) if v.as_bstr() == "true" => explicit_true = true,
+                StateRef::Unset => explicit_false = true,
+                StateRef::Value(v) if v.as_bstr() == "false" => explicit_false = true,
+                StateRef::Value(_) | StateRef::Unspecified => {}
+            }
+        }
+        let generated = if explicit_true {
+            true
+        } else if explicit_false {
+            false
+        } else {
+            is_linguist_default_generated(&row.path)
+        };
         if generated != row.generated {
             row.generated = generated;
             updates.push(row);
@@ -1119,7 +1324,7 @@ pub struct LineProblem {
 
 /// Import kinds that report unresolved internal imports when `target` is `None` and `external = 0`.
 pub fn is_unresolved_import(kind: ImportKind) -> bool {
-    !matches!(kind, ImportKind::Mod | ImportKind::Use)
+    !matches!(kind, ImportKind::Mod | ImportKind::Use | ImportKind::Sql)
 }
 
 pub fn file_problems(conn: &Connection, repo: &Repo, path: &str) -> Result<BTreeSet<LineProblem>> {
@@ -1138,7 +1343,7 @@ pub fn file_problems(conn: &Connection, repo: &Repo, path: &str) -> Result<BTree
         let target: Option<String> = r.get(1)?;
         let target_indexed: Option<i64> = r.get(5)?;
         match target {
-            Some(t) if target_indexed.is_some() || repo.root.join(&t).is_file() => {
+            Some(t) if target_indexed.is_some() => {
                 for rule in repo.config.violated_rules(path, &t) {
                     out.insert(LineProblem {
                         problem: Problem::Boundary {
@@ -1182,9 +1387,7 @@ pub fn sync_file(
     let Some(rel) = repo.relative(abs) else {
         return Ok(Vec::new());
     };
-    let Some(lang) = Lang::from_path(abs) else {
-        return Ok(Vec::new());
-    };
+    let lang = Lang::from_path(abs);
     let known: Option<i64> = store
         .conn()
         .query_row("SELECT id FROM files WHERE path = ?1", [&rel], |r| r.get(0))
@@ -1193,48 +1396,68 @@ pub fn sync_file(
     // New files go through a full sync so every ignore rule applies and importers re-resolve; so
     // do Rust/Python/Go files before their manifest fingerprints are cached.
     let needs_walk = known.is_none()
-        || (lang == Lang::Rust && store.meta("cargo_workspaces")?.is_none())
-        || (lang == Lang::Python && store.meta("python_fingerprint")?.is_none())
-        || (lang == Lang::Go && store.meta("go_fingerprint")?.is_none());
+        || (lang == Some(Lang::Rust) && store.meta("cargo_workspaces")?.is_none())
+        || (lang == Some(Lang::Python) && store.meta("python_fingerprint")?.is_none())
+        || (lang == Some(Lang::Go) && store.meta("go_fingerprint")?.is_none());
     if needs_walk {
         sync(repo, store, ex)?;
     } else {
         ex.clear_cache();
-        match std::fs::read(abs) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                store.write(|tx| Ok(tx.execute("DELETE FROM files WHERE path = ?1", [&rel])?))?;
-                match lang {
-                    Lang::TypeScript | Lang::JavaScript => {
-                        relink_js(repo, store, ex, std::slice::from_ref(&rel), false, false)?;
-                    }
-                    Lang::Rust => link_rust(repo, store, None)?,
-                    Lang::Python | Lang::Go => {
-                        sync(repo, store, ex)?;
-                    }
+        match lang {
+            None => match std::fs::metadata(abs) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    sync(repo, store, ex)?;
                 }
-            }
-            Err(e) => return Err(e).with_context(|| format!("reading {rel}")),
-            Ok(bytes) => {
-                let stamp = stamp(&std::fs::metadata(abs)?)?;
-                let hash = blake3::hash(&bytes).as_bytes().to_vec();
-                let x = ex.extract(lang, abs, &repo.root, &bytes, &mut tags::Worker::new())?;
-                store.write(|tx| write_file(tx, &rel, lang, stamp, &hash, &x))?;
-                match lang {
-                    Lang::Rust => link_rust(repo, store, None)?,
-                    Lang::Python => {
-                        let scan = scan(repo)?;
-                        let py_fp = store.meta("python_fingerprint")?.unwrap_or_default();
-                        link_python(store, &scan.manifests, &py_fp)?;
-                    }
-                    Lang::Go => {
-                        let scan = scan(repo)?;
-                        let go_fp = store.meta("go_fingerprint")?.unwrap_or_default();
-                        link_go(repo, store, &scan.manifests, &go_fp)?;
-                    }
-                    Lang::TypeScript | Lang::JavaScript => {}
+                Err(e) => return Err(e).with_context(|| format!("reading metadata of {rel}")),
+                Ok(meta) => {
+                    let st = stamp(&meta)?;
+                    store.write(|tx| {
+                        write_non_code_file(tx, &rel, st)?;
+                        Ok(())
+                    })?;
+                    mark_generated(repo, store, Some(&rel))?;
                 }
-                mark_generated(repo, store, Some(&rel))?;
-            }
+            },
+            Some(lang) => match std::fs::read(abs) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    sync(repo, store, ex)?;
+                }
+                Err(e) => return Err(e).with_context(|| format!("reading {rel}")),
+                Ok(bytes) => {
+                    let st = stamp(&std::fs::metadata(abs)?)?;
+                    let hash = blake3::hash(&bytes).as_bytes().to_vec();
+                    let x = ex.extract(
+                        lang,
+                        abs,
+                        &repo.root,
+                        &bytes,
+                        repo.config.sql.dialect,
+                        &mut tags::Worker::new(),
+                    )?;
+                    store.write(|tx| write_file(tx, &rel, lang, st, &hash, &x))?;
+                    match lang {
+                        Lang::Rust => {
+                            let scan = scan(repo)?;
+                            link_rust(repo, store, &scan.manifests, None)?;
+                        }
+                        Lang::Python => {
+                            let scan = scan(repo)?;
+                            let py_fp = store.meta("python_fingerprint")?.unwrap_or_default();
+                            link_python(store, &scan.manifests, &py_fp)?;
+                        }
+                        Lang::Go => {
+                            let scan = scan(repo)?;
+                            let go_fp = store.meta("go_fingerprint")?.unwrap_or_default();
+                            link_go(repo, store, &scan.manifests, &go_fp)?;
+                        }
+                        Lang::Sql => {
+                            link_sql(store)?;
+                        }
+                        Lang::TypeScript | Lang::JavaScript => {}
+                    }
+                    mark_generated(repo, store, Some(&rel))?;
+                }
+            },
         }
     }
     let after = file_problems(store.conn(), repo, &rel)?;

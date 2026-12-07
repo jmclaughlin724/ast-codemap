@@ -387,7 +387,7 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
     let mut out = BTreeSet::new();
     let indexed: BTreeSet<String> = store
         .conn()
-        .prepare("SELECT path FROM files WHERE generated = 0 AND parsed = 1")?
+        .prepare("SELECT path FROM files WHERE lang IS NOT NULL AND generated = 0 AND parsed = 1")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for w in cached_workspaces(store.conn())? {

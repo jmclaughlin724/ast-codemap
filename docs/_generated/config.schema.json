@@ -50,6 +50,12 @@
         "max_iter": 100,
         "tol": 1e-6
       }
+    },
+    "sql": {
+      "$ref": "#/$defs/SqlConfig",
+      "default": {
+        "dialect": "auto"
+      }
     }
   },
   "additionalProperties": false,
@@ -183,6 +189,33 @@
         }
       },
       "additionalProperties": false
+    },
+    "SqlConfig": {
+      "type": "object",
+      "properties": {
+        "dialect": {
+          "description": "SQL dialect for `.sql` / `.ddl` / `.pgsql` extraction (`auto` tries common dialects).",
+          "$ref": "#/$defs/SqlDialect",
+          "default": "auto"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SqlDialect": {
+      "description": "SQL dialect for `.sql` / `.ddl` / `.pgsql` parsing.",
+      "type": "string",
+      "enum": [
+        "auto",
+        "postgres",
+        "sqlite",
+        "mysql",
+        "bigquery",
+        "snowflake",
+        "duckdb",
+        "mssql",
+        "clickhouse",
+        "ansi"
+      ]
     }
   }
 }

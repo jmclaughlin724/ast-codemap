@@ -41,6 +41,9 @@ hubs = 10
 alpha = 0.85
 max_iter = 100
 tol = 0.000001
+
+[sql]
+dialect = "auto"
 ```
 
 The `[coupling]` defaults match `code-maat`'s documented `coupling` thresholds, and the `[pagerank]` defaults match NetworkX's `pagerank` parameters.
@@ -92,9 +95,15 @@ Parameters for weighted personalized PageRank over the import graph (`alpha`, `m
 
 <AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="PageRankConfig" />
 
+### `sql`
+
+Controls the SQL dialect used when parsing `.sql`, `.ddl`, and `.pgsql` files (`auto` default, or `postgres`, `sqlite`, `mysql`, `bigquery`, `snowflake`, `duckdb`, `mssql`, `clickhouse`, `ansi`). Changing `dialect` automatically re-extracts all SQL files on the next sync.
+
+<AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="SqlConfig" />
+
 ## The `.codemap/` directory [#the-codemap-directory]
 
-codemap stores its SQLite v2 index (`index-v2.sqlite3`), the config's JSON Schema (`config.schema.json`), and any `--local` config (`config.toml`) inside `.codemap/` at the work-tree root:
+codemap stores its SQLite v3 index (`index-v3.sqlite3`), the config's JSON Schema (`config.schema.json`), and any `--local` config (`config.toml`) inside `.codemap/` at the work-tree root:
 
 <FileTree>
 
@@ -102,11 +111,11 @@ codemap stores its SQLite v2 index (`index-v2.sqlite3`), the config's JSON Schem
   - .gitignore (ignores `*`, preventing any cache file from being committed)
   - config.schema.json (JSON Schema referenced by `#:schema` for Taplo completion)
   - config.toml (only present when initialized with `codemap init --local`)
-  - index-v2.sqlite3 (SQLite WAL database + FTS5 trigram symbol index)
+  - index-v3.sqlite3 (SQLite WAL database + FTS5 trigram symbol index)
 
 </FileTree>
 
-Stale `index-v1.sqlite3` files from earlier versions are removed automatically when `index-v2.sqlite3` is created. The `#:schema` directive at the top of `.codemap.toml` gives editors running Taplo live autocomplete and inline validation.
+Stale `index-v1.sqlite3` and `index-v2.sqlite3` files from earlier versions are removed automatically when `index-v3.sqlite3` is created. The `#:schema` directive at the top of `.codemap.toml` gives editors running Taplo live autocomplete and inline validation.
 
 ## Full JSON Schema
 

@@ -123,6 +123,11 @@
         "format": "int64"
       }
     },
+    "other_files": {
+      "description": "Non-ignored work-tree files without an AST extractor (docs, glossaries, configs, assets),\ntracked for `file_context`, `ownership`, `impact`, and `PreEdit`.",
+      "type": "integer",
+      "format": "int64"
+    },
     "manifests": {
       "type": "array",
       "items": {
@@ -137,6 +142,7 @@
     "root",
     "git",
     "languages",
+    "other_files",
     "manifests",
     "truncated"
   ]

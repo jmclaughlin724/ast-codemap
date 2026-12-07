@@ -9,16 +9,17 @@ CREATE TABLE IF NOT EXISTS meta (
 CREATE TABLE IF NOT EXISTS files (
     id              INTEGER PRIMARY KEY,
     path            TEXT NOT NULL UNIQUE,   -- work-tree relative, '/'-separated
-    lang            TEXT NOT NULL,
+    lang            TEXT,                   -- NULL for tracked non-AST work-tree files
     mtime_ns        INTEGER NOT NULL,
     size            INTEGER NOT NULL,
-    hash            BLOB NOT NULL,          -- blake3 of the content
+    hash            BLOB NOT NULL,          -- blake3 of the content (empty for non-AST files)
     parsed          INTEGER NOT NULL,       -- 0 when the file is not UTF-8 or the parser gave up
-    unparsed_reason TEXT,                   -- why parsed = 0 (non-utf8, flow, syntax error)
+    unparsed_reason TEXT,                   -- why parsed = 0 (non-utf8, flow, templated sql, syntax error)
     generated       INTEGER NOT NULL DEFAULT 0, -- linguist-generated / linguist-vendored
     has_tests       INTEGER NOT NULL DEFAULT 0, -- inline unit tests (e.g. Rust #[cfg(test)])
     package         TEXT                    -- manifest (package.json, Cargo.toml, ...) that owns the file
 ) STRICT;
+CREATE INDEX IF NOT EXISTS files_lang ON files(lang);
 
 CREATE TABLE IF NOT EXISTS symbols (
     id        INTEGER PRIMARY KEY,
@@ -84,13 +85,25 @@ CREATE TABLE IF NOT EXISTS python_items (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS python_items_file ON python_items(file_id);
 
--- Raw Go import specs; resolved into `imports` by resolve::go.
+-- Raw Go import specs and `//go:embed` patterns; resolved into `imports` by resolve::go.
 CREATE TABLE IF NOT EXISTS go_items (
     file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-    path    TEXT NOT NULL,            -- import string literal
+    path    TEXT NOT NULL,            -- import string literal or embed pattern
+    embed   INTEGER NOT NULL DEFAULT 0, -- 1 for `//go:embed`, 0 for `import`
     line    INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS go_items_file ON go_items(file_id);
+
+-- Raw SQL catalog definitions, catalog object references, and script file includes;
+-- resolved into `imports` by resolve::sql.
+CREATE TABLE IF NOT EXISTS sql_items (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    kind    TEXT NOT NULL,            -- SqlItemKind: 'def', 'ref', 'include_rel', or 'include_root'
+    schema  TEXT NOT NULL,            -- normalized lowercase schema qualifier ('' when unqualified)
+    name    TEXT NOT NULL,            -- normalized object name, or raw include path for include_*
+    line    INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS sql_items_file ON sql_items(file_id);
 
 -- Commit history (code-maat metrics). Paths are history paths, not file ids.
 CREATE TABLE IF NOT EXISTS file_revs (

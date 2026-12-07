@@ -156,7 +156,11 @@
       "type": "string"
     },
     "lang": {
-      "type": "string"
+      "description": "Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`, `sql`), or `None` for\ntracked non-AST work-tree files (docs, glossaries, configs, schemas, assets).",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "package": {
       "description": "Nearest manifest of the file's ecosystem.",

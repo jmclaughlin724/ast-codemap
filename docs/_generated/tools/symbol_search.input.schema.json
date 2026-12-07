@@ -10,7 +10,7 @@
       "type": "string"
     },
     "kind": {
-      "description": "Only definitions of this kind (function, method, class, struct, enum, trait, interface, type, const, static, variable, module, macro).",
+      "description": "Only definitions of this kind (function, method, class, struct, enum, trait, interface, type, const, static, variable, module, macro, table, view, materialized_view, procedure, trigger, index, sequence, schema, policy).",
       "type": [
         "string",
         "null"

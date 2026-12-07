@@ -24,3 +24,6 @@ hubs = 10
 alpha = 0.85
 max_iter = 100
 tol = 0.000001
+
+[sql]
+dialect = "auto"

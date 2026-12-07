@@ -10,6 +10,8 @@ use std::{
     path::Path,
 };
 
+use globset::GlobBuilder;
+
 use crate::{
     inventory::Import,
     repo::{is_test_path, rel_string},
@@ -31,11 +33,12 @@ pub struct GoWork {
     pub uses: Vec<String>,
 }
 
-/// A stored Go import item with its source file.
+/// A stored Go import or `//go:embed` item with its source file.
 pub struct Item {
     pub file_id: i64,
     pub path: String,
     pub import_path: String,
+    pub embed: bool,
     pub line: u32,
 }
 
@@ -214,8 +217,78 @@ pub fn main_packages(root: &Path, go_files: &[String], mod_dir: &str) -> Vec<Str
     dirs.into_iter().collect()
 }
 
-/// Resolve Go `import` specs and same-package `*_test.go` relationships into file edges.
-pub fn link(files: &[(i64, String)], items: &[Item], modules: &[(String, String)]) -> Vec<Linked> {
+fn resolve_go_embed(src_dir: &str, raw: &str, all_files: &BTreeSet<String>) -> Vec<String> {
+    let (include_hidden, pat) = raw
+        .strip_prefix("all:")
+        .map_or((false, raw), |rest| (true, rest));
+    if pat.is_empty()
+        || pat.starts_with('/')
+        || pat.split('/').any(|s| matches!(s, "" | "." | ".."))
+    {
+        return Vec::new();
+    }
+    let full = if src_dir.is_empty() {
+        pat.to_string()
+    } else {
+        format!("{src_dir}/{pat}")
+    };
+    if all_files.contains(&full) {
+        return vec![full];
+    }
+    let dir_prefix = format!("{full}/");
+    let has_dir_children = all_files.iter().any(|p| p.starts_with(&dir_prefix));
+    if has_dir_children {
+        return all_files
+            .iter()
+            .filter(|p| {
+                let Some(rel) = p.strip_prefix(&dir_prefix) else {
+                    return false;
+                };
+                include_hidden
+                    || !rel
+                        .split('/')
+                        .any(|seg| seg.starts_with('.') || seg.starts_with('_'))
+            })
+            .cloned()
+            .collect();
+    }
+    if pat.contains(['*', '?', '['])
+        && let Ok(glob) = GlobBuilder::new(&full).literal_separator(true).build()
+    {
+        let matcher = glob.compile_matcher();
+        return all_files
+            .iter()
+            .filter(|p| {
+                if !matcher.is_match(p.as_str()) {
+                    return false;
+                }
+                if include_hidden {
+                    return true;
+                }
+                let rel = if src_dir.is_empty() {
+                    p.as_str()
+                } else {
+                    p.strip_prefix(&format!("{src_dir}/")).unwrap_or(p.as_str())
+                };
+                !rel.split('/').zip(pat.split('/')).any(|(seg, pseg)| {
+                    (seg.starts_with('.') || seg.starts_with('_'))
+                        && !(pseg.starts_with('.') || pseg.starts_with('_'))
+                })
+            })
+            .cloned()
+            .collect();
+    }
+    Vec::new()
+}
+
+/// Resolve Go `import` specs, `//go:embed` directives, and same-package `*_test.go` relationships
+/// into file edges.
+pub fn link(
+    files: &[(i64, String)],
+    all_files: &BTreeSet<String>,
+    items: &[Item],
+    modules: &[(String, String)],
+) -> Vec<Linked> {
     let mut pkg_non_test: HashMap<String, Vec<String>> = HashMap::new();
     for (_, path) in files {
         if !is_test_path(path) {
@@ -258,6 +331,42 @@ pub fn link(files: &[(i64, String)], items: &[Item], modules: &[(String, String)
     }
 
     for item in items {
+        if item.embed {
+            let src_dir = item.path.rsplit_once('/').map_or("", |(d, _)| d);
+            let matched = resolve_go_embed(src_dir, &item.import_path, all_files);
+            if matched.is_empty() {
+                edges.push(Linked {
+                    src: item.file_id,
+                    import: Import {
+                        specifier: item.import_path.clone(),
+                        target: None,
+                        kind: ImportKind::Include,
+                        line: item.line,
+                        external: false,
+                        weight: 1,
+                        symbols: String::new(),
+                    },
+                });
+            } else {
+                for target in matched {
+                    if target != item.path {
+                        edges.push(Linked {
+                            src: item.file_id,
+                            import: Import {
+                                specifier: item.import_path.clone(),
+                                target: Some(target),
+                                kind: ImportKind::Include,
+                                line: item.line,
+                                external: false,
+                                weight: 1,
+                                symbols: String::new(),
+                            },
+                        });
+                    }
+                }
+            }
+            continue;
+        }
         let spec = item.import_path.as_str();
         let internal_dir = if spec.starts_with("./") || spec.starts_with("../") {
             let src_dir = item.path.rsplit_once('/').map_or("", |(d, _)| d);
@@ -367,23 +476,42 @@ mod tests {
                 file_id: 1,
                 path: "cmd/app/main.go".into(),
                 import_path: "example.com/app/internal/auth".into(),
+                embed: false,
                 line: 4,
             },
             Item {
                 file_id: 1,
                 path: "cmd/app/main.go".into(),
                 import_path: "example.com/app/internal/missing".into(),
+                embed: false,
                 line: 5,
             },
             Item {
                 file_id: 1,
                 path: "cmd/app/main.go".into(),
                 import_path: "fmt".into(),
+                embed: false,
                 line: 3,
             },
+            Item {
+                file_id: 1,
+                path: "cmd/app/main.go".into(),
+                import_path: "migrations/*.sql".into(),
+                embed: true,
+                line: 8,
+            },
         ];
+        let all_files: BTreeSet<String> = [
+            "cmd/app/main.go",
+            "cmd/app/migrations/001_init.sql",
+            "cmd/app/migrations/_hidden.sql",
+            "internal/auth/token.go",
+            "internal/auth/token_test.go",
+        ]
+        .map(String::from)
+        .into();
         let modules = vec![("example.com/app".to_string(), String::new())];
-        let edges = link(&files, &items, &modules);
+        let edges = link(&files, &all_files, &items, &modules);
         assert!(edges.iter().any(|e| {
             e.src == 1
                 && e.import.target.as_deref() == Some("internal/auth/token.go")
@@ -404,5 +532,16 @@ mod tests {
         assert!(edges.iter().any(|e| {
             e.src == 3 && e.import.target.as_deref() == Some("internal/auth/token.go")
         }));
+        assert!(edges.iter().any(|e| {
+            e.src == 1
+                && e.import.kind == ImportKind::Include
+                && e.import.target.as_deref() == Some("cmd/app/migrations/001_init.sql")
+        }));
+        assert!(
+            !edges
+                .iter()
+                .any(|e| { e.import.target.as_deref() == Some("cmd/app/migrations/_hidden.sql") }),
+            "without `all:`, `_`-prefixed files are excluded per pkg.go.dev/embed"
+        );
     }
 }

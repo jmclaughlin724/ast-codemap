@@ -24,29 +24,30 @@ Every CLI command, MCP tool call, and modifying hook runs `inventory::sync` befo
 
 <VisualPipelineChart />
 
-1. **Work-tree walk (`ignore`)**: Walks the git work tree respecting `.gitignore`, `.git/info/exclude`, and `.codemap.toml`'s `exclude` globs, capturing `(mtime_ns, size)` from filesystem metadata.
+1. **Work-tree walk (`ignore`)**: Walks the git work tree respecting `.gitignore`, `.git/info/exclude`, global git excludes, and `.codemap.toml`'s `exclude` globs, capturing `(mtime_ns, size)` for every non-ignored file. Non-AST files (docs, glossaries, configs, assets) are recorded as metadata-only rows (`lang = NULL`) without reading file contents, with `linguist-generated`/`linguist-vendored` attributes (plus GitHub Linguist lockfile defaults when unspecified) applied.
 2. **`stat` short-circuit**: If a file's `(mtime_ns, size)` matches the stored row in SQLite, codemap skips reading the file completely — an unchanged 4,584-file repository verifies in ~36 ms.
-3. **Content hashing (`blake3`)**: When metadata changes (for example after a `git checkout` or `touch`), codemap hashes the file with `blake3`; if the digest matches the stored hash, only `(mtime_ns, size)` is updated without re-parsing.
-4. **Parallel AST extraction (`rayon`)**: Changed or new files are parsed in parallel across CPU cores to extract symbols, declaration skeletons, and raw import items.
+3. **Content hashing (`blake3`)**: When metadata changes on an AST-supported source file (for example after a `git checkout` or `touch`), codemap hashes the file with `blake3`; if the digest matches the stored hash, only `(mtime_ns, size)` is updated without re-parsing.
+4. **Parallel AST extraction (`rayon`)**: Changed or new source files are parsed in parallel across CPU cores to extract symbols, declaration skeletons, and raw import items.
 5. **Cross-file resolution**:
    - **TypeScript / JavaScript (`relink_js`)**: When files are added, deleted, or renamed — or when `tsconfig*.json` changes — `oxc_resolver`'s cache is cleared and affected importers are re-resolved so newly created targets resolve immediately and deleted targets surface as unresolved.
-   - **Rust, Python, and Go**: Resolved across the full file table using `resolve::rust`, `resolve::python`, and `resolve::go`.
+   - **Rust, Python, Go, and SQL**: Resolved across the full file table using `resolve::rust`, `resolve::python`, `resolve::go`, and `resolve::sql`.
 6. **Atomic SQLite write**: All updated files, symbols, skeletons, and edges are committed inside a single WAL-mode write transaction.
 
 ## Language extractors and module resolvers [#language-extractors-and-module-resolvers]
 
 | Language | Definitions & skeletons | Module & import resolution |
 | --- | --- | --- |
-| **TypeScript & JavaScript** | `oxc` parses top-level bindings, CommonJS `module.exports`/`exports.*`, and class methods (`kind = "method"`), with JSX enabled in `.js`/`.mjs`/`.cjs`. Files with a `@flow` pragma retry as TSX when JS parsing fails; remaining Flow-only syntax is recorded with `unparsed_reason = "flow"`. TypeScript skeletons use diagnostic-aware `oxc_isolated_declarations` (stripping comments and `import` declarations, falling back to clean source headers whenever return types are inferred so fabricated `: {}` stubs are never emitted). | `oxc`'s module record plus dynamic `import()` and `require()` (including `createRequire`, ignoring parameter-shadowed `require`), resolved via `oxc_resolver` with `tsconfig.json` `paths`, Node `#imports`, and ESM `.js` → `.ts`/`.tsx`/`.d.ts` (`.mjs` → `.mts`, `.cjs` → `.cts`) extension aliases. |
-| **Rust** | Single-pass `tree-sitter-rust` AST cursor extracts normalized multi-line signatures, native symbol kinds (`struct`, `enum`, `trait`, `const`, `static`, `type`, `fn`, `method`), `impl`-grouped structural skeletons, and inline `#[cfg(test)]` flags (`has_tests = 1`). | Builds each crate's module tree from `cargo metadata --no-deps` targets (`lib`, `bin`, `example`, `bench`, `test`), resolving `mod` (including `#[path = "..."]`), `use` trees, leading `::` paths, inline qualified paths (`crate::...`, `dep::...`), per-package dependency aliases, and `CARGO_BIN_EXE_` integration-test edges. |
+| **TypeScript & JavaScript** | `oxc` parses top-level bindings, CommonJS `module.exports`/`exports.*`, and class methods (`kind = "method"`), with JSX enabled in `.js`/`.mjs`/`.cjs`. Files with a `@flow` pragma retry as TSX when JS parsing fails; remaining Flow-only syntax is recorded with `unparsed_reason = "flow"`. TypeScript skeletons use diagnostic-aware `oxc_isolated_declarations` (stripping comments and `import` declarations, falling back to clean source headers whenever return types are inferred so fabricated `: {}` stubs are never emitted). | `oxc`'s module record plus dynamic `import()` and `require()` (including `createRequire`, ignoring parameter-shadowed `require`), resolved via `oxc_resolver` with `tsconfig.json` `paths`, Node `#imports`, `?raw` query suffixes, and ESM `.js` → `.ts`/`.tsx`/`.d.ts` (`.mjs` → `.mts`, `.cjs` → `.cts`) extension aliases. |
+| **Rust** | Single-pass `tree-sitter-rust` AST cursor extracts normalized multi-line signatures, native symbol kinds (`struct`, `enum`, `trait`, `const`, `static`, `type`, `fn`, `method`), `impl`-grouped structural skeletons, and inline `#[cfg(test)]` flags (`has_tests = 1`). | Builds each crate's module tree from `cargo metadata --no-deps` targets (`lib`, `bin`, `example`, `bench`, `test`), resolving `mod` (including `#[path = "..."]`), `use` trees, leading `::` paths, inline qualified paths (`crate::...`, `dep::...`), per-package dependency aliases, `CARGO_BIN_EXE_` test edges, file-relative `include_str!`/`include_bytes!`, and `CARGO_MANIFEST_DIR`-relative `sqlx::query_file*!` edges. |
 | **Python** | Single-pass `tree-sitter-python` AST cursor extracts complete multi-line signatures, `class`/`method`/`function`/`variable` kinds, and class-grouped skeletons. | Native AST resolver over flat and `src/` layouts (`__init__.py`, `.pyi`, PEP 420 namespace packages) with exact line numbers, external package classification, broken relative imports, and AST-detected `if TYPE_CHECKING:` type-only edges. |
-| **Go** | Single-pass `tree-sitter-go` AST cursor extracts exported and unexported `struct`, `interface`, `method`, `function`, `const`, and `var` definitions with structural skeletons. | Native `go.mod` and `go.work` workspace resolver mapping intra-module package imports, external packages, broken intra-module imports, and same-package `*_test.go` test edges. |
+| **Go** | Single-pass `tree-sitter-go` AST cursor extracts exported and unexported `struct`, `interface`, `method`, `function`, `const`, and `var` definitions with structural skeletons. | Native `go.mod` and `go.work` workspace resolver mapping intra-module package imports, external packages, broken intra-module imports, same-package `*_test.go` test edges, and `//go:embed` file, glob, and `all:` directory directives. |
+| **SQL** | Pure-Rust `sqlparser` multi-dialect extractor (`auto` or configured `[sql].dialect`) over `.sql`, `.ddl`, and `.pgsql` with statement-level recovery, `psql`/SQLite/MySQL client-directive handling, and Jinja/dbt template detection (`unparsed_reason = "templated sql"`). Extracts DDL symbols (`table`, `view`, `materialized_view`, `function`, `procedure`, `type`, `trigger`, `index`, `sequence`, `schema`, `policy`) and column/constraint skeletons. | Resolves explicit script includes (`psql` `\ir`/`\i`, SQLite `.read`, MySQL `SOURCE`) as load-time `sql_include` edges and CTE-scope-aware catalog object references (`FROM`/`JOIN`, foreign keys, `ALTER TABLE`, indexes, triggers, policies, custom types, functions) as propagating `sql` edges. |
 
 ## Import graph, edge weights, and transitive precision
 
 Edges stored in the `imports` table carry a `kind`, a `weight` (the number of imported or re-exported symbols, minimum `1`), and the imported `symbols` list:
 
-- **Load-time import cycles**: Tarjan's strongly connected components algorithm runs strictly over load-time edges (`static`, `re_export`, `require`, `use`, `python`, `go`). Type-only imports (`import type`, `if TYPE_CHECKING:`), dynamic `import()`, and Rust `mod` declarations never produce false cycles.
+- **Load-time import cycles**: Tarjan's strongly connected components algorithm runs strictly over load-time edges (`static`, `re_export`, `require`, `python`, `go`, `include`, `sql_include`). Type-only imports (`import type`, `if TYPE_CHECKING:`), dynamic `import()`, declarative SQL catalog references (`sql`), and Rust `mod`/`use` declarations never produce false cycles.
 - **Pure re-export barrel filtering**: During reverse reachability (`file_context` and `impact`), if an intermediate file is a pure re-export barrel (`index.ts` whose outgoing edges are re-exports), codemap checks whether the downstream consumer's imported symbol set intersects the symbols re-exported from the changed target. Disjoint consumers are pruned, preventing barrel files from falsely marking an entire monorepo as impacted.
 - **Rust `mod` containment**: `mod foo;` in `lib.rs` links `lib.rs` to `foo.rs` structurally, but `mod` edges do not propagate transitive reverse reachability across `lib.rs` to unrelated callers that never import `foo`.
 
@@ -75,21 +76,21 @@ Commit history is read directly from `.git` using `gix` (no `git` subprocesses):
 codemap follows GitHub's documented `CODEOWNERS` specification:
 
 - Loads the first existing file of `.github/CODEOWNERS`, `CODEOWNERS`, and `docs/CODEOWNERS` (refusing files of 3 MB or larger).
-- Evaluates rules **last-match-wins**, case-sensitively, supporting `\ `-escaped spaces, anchored directory patterns, and directory wildcards like `/packages/foo*/`.
+- Evaluates rules **last-match-wins**, case-sensitively, supporting `\ `-escaped spaces, anchored directory patterns, and directory wildcards like `/packages/foo*/` across both file and every ancestor directory level.
 - Validates owner syntax (`@user`, `@org/team`, or email addresses) and reports syntax or owner errors in `diagnostics.codeowners_errors`.
-- Compiles rules into a dual matcher: a single `globset::GlobSet` prefilter handles standard glob rules in ~3 ms across 7,000+ tracked files, with `regress` ECMAScript regexes handling any pattern requiring advanced syntax.
+- Compiles rules into two `ignore::gitignore::Gitignore` matchers (`files_only` for single-segment wildcards like `docs/*`, and `with_parents` evaluated across the file and every ancestor directory taking the highest matching rule index).
 
-## SQLite v2 index layout
+## SQLite v3 index layout
 
-All state lives in `.codemap/index-v2.sqlite3` in WAL mode with `STRICT` tables (stale `index-v1.sqlite3` caches are deleted automatically):
+All state lives in `.codemap/index-v3.sqlite3` in WAL mode with `STRICT` tables (stale `index-v1.sqlite3` and `index-v2.sqlite3` caches are deleted automatically):
 
 | Table | Purpose |
 | --- | --- |
-| `meta` | Schema metadata and incremental `history_head` commit SHA |
-| `files` | Indexed paths, language, `(mtime_ns, size)`, `blake3` hash, parse status, `unparsed_reason`, `generated`, `has_tests`, owning manifest |
+| `meta` | Schema metadata, fingerprints, active `sql_dialect`, and incremental `history_head` commit SHA |
+| `files` | All non-ignored work-tree paths, nullable language (`NULL` for non-AST files), `(mtime_ns, size)`, `blake3` hash, parse status, `unparsed_reason`, `generated`, `has_tests`, owning manifest |
 | `symbols`, `symbols_fts` | Extracted declarations plus an `FTS5` trigram index for sub-millisecond substring search (`symbol_search`) |
 | `skeletons` | Cached declaration skeletons rendered into `repo_map` |
 | `imports` | Resolved internal edges, external package imports, unresolved specifiers, edge `kind`, `weight`, and imported `symbols` |
-| `rust_items`, `python_items`, `go_items` | Per-file raw AST import records used for fast cross-file re-resolution |
+| `rust_items`, `python_items`, `go_items`, `sql_items` | Per-file raw AST import/include/catalog records used for fast cross-file re-resolution |
 | `file_revs`, `author_revs`, `pair_revs` | `code-maat` revision counts, per-author touches, and co-change pair counts |
 | `hook_seen` | Per-session deduplication state (`session_id`, `path`, `with_history`) powering the ~4 ms `PreToolUse` fast-path |

@@ -175,6 +175,10 @@ fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
         "index-v1.sqlite3-wal",
         "index-v1.sqlite3-shm",
         "index-v1.lock",
+        "index-v2.sqlite3",
+        "index-v2.sqlite3-wal",
+        "index-v2.sqlite3-shm",
+        "index-v2.lock",
     ] {
         let _ = fs::remove_file(dir.join(stale));
     }
@@ -216,17 +220,19 @@ pub enum Lang {
     Rust,
     Python,
     Go,
+    Sql,
 }
 
 impl Lang {
     pub fn from_path(path: &Path) -> Option<Lang> {
-        let ext = path.extension()?.to_str()?;
-        Some(match ext {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        Some(match ext.as_str() {
             "ts" | "tsx" | "mts" | "cts" => Lang::TypeScript,
             "js" | "jsx" | "mjs" | "cjs" => Lang::JavaScript,
             "rs" => Lang::Rust,
             "py" | "pyi" => Lang::Python,
             "go" => Lang::Go,
+            "sql" | "ddl" | "pgsql" => Lang::Sql,
             _ => return None,
         })
     }
@@ -279,6 +285,14 @@ pub fn is_test_path(path: &str) -> bool {
         }
         Some(Lang::Go) => name.ends_with("_test.go"),
         Some(Lang::Rust) => in_dir("tests"),
+        Some(Lang::Sql) => {
+            stem.ends_with(".test")
+                || stem.ends_with("_test")
+                || stem.starts_with("test_")
+                || in_dir("tests")
+                || in_dir("test")
+                || in_dir("pgtap")
+        }
         None => false,
     }
 }
@@ -296,6 +310,7 @@ pub struct Config {
     pub history: HistoryConfig,
     pub session_start: SessionStartConfig,
     pub pagerank: PageRankConfig,
+    pub sql: SqlConfig,
     #[serde(skip)]
     compiled: Vec<CompiledBoundary>,
     #[serde(skip)]
@@ -399,6 +414,44 @@ impl Default for PageRankConfig {
     }
 }
 
+/// SQL dialect for `.sql` / `.ddl` / `.pgsql` parsing.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Deserialize,
+    Serialize,
+    JsonSchema,
+    strum::Display,
+    strum::EnumString,
+    strum::IntoStaticStr,
+)]
+#[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase")]
+pub enum SqlDialect {
+    #[default]
+    Auto,
+    Postgres,
+    Sqlite,
+    Mysql,
+    Bigquery,
+    Snowflake,
+    Duckdb,
+    Mssql,
+    Clickhouse,
+    Ansi,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SqlConfig {
+    /// SQL dialect for `.sql` / `.ddl` / `.pgsql` extraction (`auto` tries common dialects).
+    pub dialect: SqlDialect,
+}
+
 #[derive(Debug)]
 struct CompiledBoundary {
     name: String,
@@ -431,6 +484,7 @@ impl Config {
             history: HistoryConfig::default(),
             session_start: SessionStartConfig::default(),
             pagerank: PageRankConfig::default(),
+            sql: SqlConfig::default(),
             compiled: Vec::new(),
             excluded_authors: None,
         }

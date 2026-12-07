@@ -8,10 +8,7 @@
 //! * logical coupling (`coupling`): over commits with at most `max_changeset_size` files,
 //!   degree = shared revisions / average revisions of the pair × 100, filtered by `[coupling]`.
 
-use std::{
-    collections::{BTreeSet, HashMap},
-    path::Path,
-};
+use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -443,19 +440,17 @@ pub struct Coupled {
     pub strength: Strength,
 }
 
-/// Files logically coupled to `path` (including non-code files such as `.sql`, `.json`, `.proto`,
-/// and `.mdx` that still exist in the work tree), strongest first.
-pub fn coupled(
-    conn: &Connection,
-    repo_root: &Path,
-    path: &str,
-    c: &Coupling,
-) -> Result<Vec<Coupled>> {
+/// Files logically coupled to `path` (all non-ignored work-tree files currently tracked in
+/// `files`), strongest first.
+pub fn coupled(conn: &Connection, path: &str, c: &Coupling) -> Result<Vec<Coupled>> {
     let mut stmt = conn.prepare(
         "SELECT other, shared, ra.small_revs, rb.small_revs FROM (
              SELECT b AS other, shared FROM pair_revs WHERE a = ?1
              UNION ALL SELECT a AS other, shared FROM pair_revs WHERE b = ?1
-         ) JOIN file_revs ra ON ra.path = ?1 JOIN file_revs rb ON rb.path = other",
+         )
+         JOIN files f ON f.path = other
+         JOIN file_revs ra ON ra.path = ?1
+         JOIN file_revs rb ON rb.path = other",
     )?;
     let mut rows = stmt.query([path])?;
     let mut out = Vec::new();
@@ -466,9 +461,7 @@ pub fn coupled(
             revs_a: r.get(2)?,
             revs_b: r.get(3)?,
         };
-        if let Some(strength) = Strength::of(&revisions, c)
-            && repo_root.join(&other).is_file()
-        {
+        if let Some(strength) = Strength::of(&revisions, c) {
             out.push(Coupled {
                 path: other,
                 strength,

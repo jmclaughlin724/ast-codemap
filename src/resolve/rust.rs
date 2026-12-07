@@ -68,6 +68,8 @@ pub struct Crate {
     pub name: String,
     /// Root source file, work-tree relative.
     pub root: String,
+    /// Owning package's `Cargo.toml` directory, work-tree relative (`""` at repo root).
+    pub manifest_dir: String,
     /// Library or proc-macro target (nameable from other crates).
     pub lib: bool,
     /// Binary target (nameable via `CARGO_BIN_EXE_<raw_name>`).
@@ -101,6 +103,12 @@ pub fn crates(root: &Path, workspaces: &[Metadata]) -> Vec<Crate> {
                     deps.push((lib_name.clone(), lib_name));
                 }
             }
+            let manifest_dir = p
+                .manifest_path
+                .parent()
+                .and_then(|d| d.as_std_path().strip_prefix(root).ok())
+                .and_then(rel_string)
+                .unwrap_or_default();
             p.targets.iter().filter_map(move |t| {
                 Some(Crate {
                     name: t.name.replace('-', "_"),
@@ -110,6 +118,7 @@ pub fn crates(root: &Path, workspaces: &[Metadata]) -> Vec<Crate> {
                         .strip_prefix(root)
                         .ok()
                         .and_then(rel_string)?,
+                    manifest_dir: manifest_dir.clone(),
                     lib: t.is_lib() || t.is_proc_macro(),
                     bin_name: t.is_bin().then(|| t.name.clone()),
                     deps: deps.clone(),
@@ -186,8 +195,42 @@ pub fn mod_candidates(file: &str, inline: &[String], name: &str, mod_rs: bool) -
     [join(format!("{name}.rs")), join(format!("{name}/mod.rs"))]
 }
 
-/// Resolve `mod`, `use`, inline `path`, and `CARGO_BIN_EXE_` items into file edges.
-pub fn link(files: &HashSet<String>, items: &[Item], crates: &[Crate]) -> Vec<Linked> {
+fn normalize_rel_path(base_dir: &str, rel: &str) -> Option<String> {
+    let mut parts: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
+    for seg in rel.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s => parts.push(s),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+fn nearest_manifest_dir<'a>(path: &str, manifest_dirs: &'a [String]) -> &'a str {
+    let mut dir = path.rsplit_once('/').map_or("", |(d, _)| d);
+    loop {
+        if let Some(found) = manifest_dirs.iter().find(|d| d.as_str() == dir) {
+            return found.as_str();
+        }
+        if dir.is_empty() {
+            return "";
+        }
+        dir = dir.rsplit_once('/').map_or("", |(p, _)| p);
+    }
+}
+
+/// Resolve `mod`, `use`, inline `path`, `CARGO_BIN_EXE_`, `include_str!`/`include_bytes!`, and
+/// `sqlx::query_file*!` items into file edges.
+pub fn link(
+    files: &HashSet<String>,
+    all_files: &HashSet<String>,
+    items: &[Item],
+    crates: &[Crate],
+    cargo_manifest_dirs: &[String],
+) -> Vec<Linked> {
     let roots: HashSet<&str> = crates.iter().map(|c| c.root.as_str()).collect();
     let mut by_file: HashMap<&str, Vec<&Item>> = HashMap::new();
     for item in items {
@@ -303,6 +346,52 @@ pub fn link(files: &HashSet<String>, items: &[Item], crates: &[Crate]) -> Vec<Li
                             },
                         });
                     }
+                }
+                continue;
+            }
+            RustItemKind::Include => {
+                let src_dir = i.path.rsplit_once('/').map_or("", |(d, _)| d);
+                let target = normalize_rel_path(src_dir, &i.item.text)
+                    .filter(|t| *t != i.path && all_files.contains(t));
+                let key = (i.file_id, target.clone(), i.item.line, i.item.text.clone());
+                if seen_edges.insert(key) {
+                    edges.push(Linked {
+                        src: i.file_id,
+                        import: Import {
+                            specifier: i.item.text.clone(),
+                            target,
+                            kind: ImportKind::Include,
+                            line: i.item.line,
+                            external: false,
+                            weight: 1,
+                            symbols: String::new(),
+                        },
+                    });
+                }
+                continue;
+            }
+            RustItemKind::ManifestInclude => {
+                let manifest_dir = module_of
+                    .get(&i.path)
+                    .and_then(|m| crates.get(m.krate))
+                    .map(|c| c.manifest_dir.as_str())
+                    .unwrap_or_else(|| nearest_manifest_dir(&i.path, cargo_manifest_dirs));
+                let target = normalize_rel_path(manifest_dir, &i.item.text)
+                    .filter(|t| *t != i.path && all_files.contains(t));
+                let key = (i.file_id, target.clone(), i.item.line, i.item.text.clone());
+                if seen_edges.insert(key) {
+                    edges.push(Linked {
+                        src: i.file_id,
+                        import: Import {
+                            specifier: i.item.text.clone(),
+                            target,
+                            kind: ImportKind::Include,
+                            line: i.item.line,
+                            external: false,
+                            weight: 1,
+                            symbols: String::new(),
+                        },
+                    });
                 }
                 continue;
             }
@@ -494,6 +583,7 @@ mod tests {
             Crate {
                 name: "core".into(),
                 root: "core/src/lib.rs".into(),
+                manifest_dir: "core".into(),
                 lib: true,
                 bin_name: None,
                 deps: Vec::new(),
@@ -501,6 +591,7 @@ mod tests {
             Crate {
                 name: "cli".into(),
                 root: "cli/src/main.rs".into(),
+                manifest_dir: "cli".into(),
                 lib: false,
                 bin_name: Some("cli".into()),
                 deps: vec![("core".into(), "core".into())],
@@ -508,6 +599,7 @@ mod tests {
             Crate {
                 name: "it".into(),
                 root: "cli/tests/it.rs".into(),
+                manifest_dir: "cli".into(),
                 lib: false,
                 bin_name: None,
                 deps: vec![("core".into(), "core".into())],
@@ -557,8 +649,26 @@ mod tests {
                 "Config::default",
             ),
             item(6, "cli/tests/it.rs", RustItemKind::BinExe, &[], "cli"),
+            item(
+                1,
+                "core/src/lib.rs",
+                RustItemKind::Include,
+                &[],
+                "schema.sql",
+            ),
+            item(
+                5,
+                "cli/src/main.rs",
+                RustItemKind::ManifestInclude,
+                &[],
+                "queries/users.sql",
+            ),
         ];
-        let edges = link(&files, &items, &crates);
+        let mut all_files = files.clone();
+        all_files.insert("core/src/schema.sql".into());
+        all_files.insert("cli/queries/users.sql".into());
+        let manifest_dirs = vec!["core".into(), "cli".into()];
+        let edges = link(&files, &all_files, &items, &crates, &manifest_dirs);
         let got: Vec<String> = edges
             .iter()
             .map(|e| {
@@ -580,6 +690,8 @@ mod tests {
             "5 std::io None use",
             "6 core::a::helper Some(\"core/src/a.rs\") use",
             "6 CARGO_BIN_EXE_cli Some(\"cli/src/main.rs\") use",
+            "1 schema.sql Some(\"core/src/schema.sql\") include",
+            "5 queries/users.sql Some(\"cli/queries/users.sql\") include",
         ] {
             assert!(got.iter().any(|g| g == want), "missing {want:?} in {got:?}");
         }

@@ -67,7 +67,12 @@ impl Graph {
         let mut generated: Vec<bool> = Vec::new();
         let mut file_ids: Vec<i64> = Vec::new();
         {
-            let mut stmt = conn.prepare("SELECT id, path, generated FROM files ORDER BY path")?;
+            let mut stmt = conn.prepare(
+                "SELECT id, path, generated FROM files
+                 WHERE lang IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM imports i WHERE i.target = files.path)
+                 ORDER BY path",
+            )?;
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
                 file_ids.push(r.get(0)?);

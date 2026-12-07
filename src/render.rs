@@ -2,7 +2,7 @@
 //! structured output, the CLI's `--json` output, and (through `Display`) the CLI's text output.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fmt,
     path::Path,
 };
@@ -230,9 +230,9 @@ pub fn repo_map(ctx: &Ctx<'_>, focus: &[String], max_chars: Option<usize>) -> Re
     let entry_set: HashSet<String> = entry_points.iter().cloned().collect();
     let mut rows: Vec<MapRow> = Vec::new();
     {
-        let mut stmt = ctx
-            .conn()
-            .prepare("SELECT id, path, lang FROM files WHERE generated = 0 AND parsed = 1")?;
+        let mut stmt = ctx.conn().prepare(
+            "SELECT id, path, lang FROM files WHERE lang IS NOT NULL AND generated = 0 AND parsed = 1",
+        )?;
         let mut q = stmt.query([])?;
         while let Some(r) = q.next()? {
             let path: String = r.get(1)?;
@@ -246,9 +246,11 @@ pub fn repo_map(ctx: &Ctx<'_>, focus: &[String], max_chars: Option<usize>) -> Re
     }
     let unparsed_files: usize = ctx
         .conn()
-        .query_row("SELECT count(*) FROM files WHERE parsed = 0", [], |r| {
-            r.get::<_, i64>(0)
-        })?
+        .query_row(
+            "SELECT count(*) FROM files WHERE lang IS NOT NULL AND parsed = 0",
+            [],
+            |r| r.get::<_, i64>(0),
+        )?
         .try_into()?;
     rows.sort_by(|a, b| b.rank.total_cmp(&a.rank).then_with(|| a.path.cmp(&b.path)));
     let diagnostics = diagnostics_with_graph(ctx, Some(&graph), None, Some(usize::MAX))?;
@@ -327,7 +329,9 @@ pub struct SymbolOut {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct FileContext {
     pub path: String,
-    pub lang: String,
+    /// Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`, `sql`), or `None` for
+    /// tracked non-AST work-tree files (docs, glossaries, configs, schemas, assets).
+    pub lang: Option<String>,
     /// Nearest manifest of the file's ecosystem.
     pub package: Option<String>,
     /// Marked `linguist-generated` or `linguist-vendored` in .gitattributes.
@@ -403,7 +407,7 @@ fn same_stem_tests(conn: &Connection, path: &str) -> Result<Vec<String>> {
 /// The `files` row of one file.
 struct IndexedFile {
     id: i64,
-    lang: Lang,
+    lang: Option<Lang>,
     package: Option<String>,
     generated: bool,
     parsed: bool,
@@ -443,7 +447,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
     }) = file
     else {
         bail!(
-            "{rel} is not in the index (codemap indexes TypeScript, JavaScript, Rust, Python, and Go files that git does not ignore)"
+            "{rel} is not in the index (path does not exist or is excluded by gitignore / .codemap.toml)"
         )
     };
     let mut imports = Vec::new();
@@ -467,7 +471,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
             let ext: bool = r.get(4)?;
             let target_indexed: Option<i64> = r.get(5)?;
             match target {
-                Some(t) if target_indexed.is_some() || ctx.repo.root.join(&t).is_file() => {
+                Some(t) if target_indexed.is_some() => {
                     if seen.insert(t.clone()) {
                         imports.push(Dep {
                             path: t,
@@ -543,7 +547,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
     let codeowners = CodeOwners::load(&ctx.repo.root)?.and_then(|c| c.owners_of(&rel));
     let mut out = FileContext {
         path: rel.clone(),
-        lang: lang.to_string(),
+        lang: lang.map(|l| l.to_string()),
         package,
         generated,
         parsed,
@@ -557,7 +561,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         codeowners,
         main_developer: history::main_developer(conn, &rel)?,
         revisions: history::revisions(conn, &rel)?,
-        co_changes: history::coupled(conn, &ctx.repo.root, &rel, &ctx.repo.config.coupling)?,
+        co_changes: history::coupled(conn, &rel, &ctx.repo.config.coupling)?,
         symbols,
         truncated: false,
     };
@@ -863,19 +867,13 @@ pub fn ownership(
     }
     let c = &ctx.repo.config.coupling;
     let mut couplings: Vec<CoupledPair> = Vec::new();
-    let mut exists_cache: HashMap<String, bool> = HashMap::new();
-    let mut exists = |p: &str| -> bool {
-        if let Some(&ok) = exists_cache.get(p) {
-            return ok;
-        }
-        let ok = ctx.repo.root.join(p).is_file();
-        exists_cache.insert(p.to_string(), ok);
-        ok
-    };
     {
         let mut stmt = conn.prepare(
             "SELECT p.a, p.b, p.shared, ra.small_revs, rb.small_revs FROM pair_revs p
-             JOIN file_revs ra ON ra.path = p.a JOIN file_revs rb ON rb.path = p.b
+             JOIN files fa ON fa.path = p.a
+             JOIN files fb ON fb.path = p.b
+             JOIN file_revs ra ON ra.path = p.a
+             JOIN file_revs rb ON rb.path = p.b
              WHERE p.shared >= ?1",
         )?;
         let mut rows = stmt.query([i64::from(c.min_shared_revs)])?;
@@ -890,10 +888,7 @@ pub fn ownership(
                 revs_a: r.get(3)?,
                 revs_b: r.get(4)?,
             };
-            if let Some(strength) = history::Strength::of(&revisions, c)
-                && exists(&a)
-                && exists(&b)
-            {
+            if let Some(strength) = history::Strength::of(&revisions, c) {
                 couplings.push(CoupledPair { a, b, strength });
             }
         }
@@ -997,7 +992,7 @@ pub fn diagnostics_with_graph(
             let external: bool = r.get(5)?;
             let target_indexed: Option<i64> = r.get(6)?;
             match target {
-                Some(to) if target_indexed.is_some() || ctx.repo.root.join(&to).is_file() => {
+                Some(to) if target_indexed.is_some() => {
                     for rule in ctx.repo.config.violated_rules(&from, &to) {
                         boundary_violations.push(BoundaryViolation {
                             rule: rule.to_string(),
@@ -1028,7 +1023,7 @@ pub fn diagnostics_with_graph(
     let mut unparsed_files = Vec::new();
     {
         let mut stmt = conn.prepare(
-            "SELECT path, coalesce(unparsed_reason, 'parse error') FROM files WHERE parsed = 0 ORDER BY path",
+            "SELECT path, coalesce(unparsed_reason, 'parse error') FROM files WHERE lang IS NOT NULL AND parsed = 0 ORDER BY path",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
@@ -1076,6 +1071,9 @@ pub struct ProjectInfo {
     pub root: String,
     pub git: GitState,
     pub languages: BTreeMap<String, i64>,
+    /// Non-ignored work-tree files without an AST extractor (docs, glossaries, configs, assets),
+    /// tracked for `file_context`, `ownership`, `impact`, and `PreEdit`.
+    pub other_files: i64,
     pub manifests: Vec<ManifestInfo>,
     pub truncated: bool,
 }
@@ -1083,13 +1081,19 @@ pub struct ProjectInfo {
 pub fn project_info(ctx: &Ctx<'_>, max_chars: Option<usize>) -> Result<ProjectInfo> {
     let languages: BTreeMap<String, i64> = ctx
         .conn()
-        .prepare("SELECT lang, count(*) FROM files GROUP BY lang")?
+        .prepare("SELECT lang, count(*) FROM files WHERE lang IS NOT NULL GROUP BY lang")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    let other_files: i64 =
+        ctx.conn()
+            .query_row("SELECT count(*) FROM files WHERE lang IS NULL", [], |r| {
+                r.get(0)
+            })?;
     let mut out = ProjectInfo {
         root: ctx.repo.root.display().to_string(),
         git: project::git_state(ctx.repo)?,
         languages,
+        other_files,
         manifests: project::manifests(ctx.repo, ctx.store)?,
         truncated: false,
     };
@@ -1173,7 +1177,7 @@ impl fmt::Display for FileContext {
             f,
             "{} ({}{}{})",
             self.path,
-            self.lang,
+            self.lang.as_deref().unwrap_or("non-code"),
             if self.generated { ", generated" } else { "" },
             parse_note
         )?;
@@ -1435,6 +1439,9 @@ impl fmt::Display for ProjectInfo {
                 .collect::<Vec<_>>()
                 .join(", ")
         )?;
+        if self.other_files > 0 {
+            writeln!(f, "other tracked files: {}", self.other_files)?;
+        }
         for m in &self.manifests {
             writeln!(
                 f,

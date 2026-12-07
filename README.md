@@ -17,7 +17,7 @@
 
 By default, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** research repositories by guessing filenames (`Glob`), scanning raw text (`Grep`), and reading whole files (`Read`). Text search misses real imports, path aliases (`@/...`), barrel re-exports (`index.ts`), multi-hop tests, and git commit history — burning tens of thousands of tokens while **missing 57–94% of affected files and tests**.
 
-**`codemap`** parses your **TypeScript, JavaScript, Rust, Python, and Go** code plus `.git` history into a local SQLite index, stays fresh in milliseconds, and delivers exact answers automatically via **lifecycle hooks, 7 read-only MCP tools, and a CLI**.
+**`codemap`** parses your **TypeScript, JavaScript, Rust, Python, Go, and SQL** code — plus every non-ignored work-tree file for `CODEOWNERS`, ownership, and `.git` history — into a local SQLite index, stays fresh in milliseconds, and delivers exact answers automatically via **lifecycle hooks, 7 read-only MCP tools, and a CLI**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-vs-codemap-race-dark.svg" />
@@ -31,7 +31,7 @@ By default, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nou
 
 You don't need a background server, cloud account, or external language plugins. Everything runs locally on your machine in three simple steps:
 
-1. **Builds a local map in under a second** — `codemap` reads your source files, `CODEOWNERS`, and git commit history into a gitignored local file (`.codemap/index-v2.sqlite3`). Instead of storing full code bodies, it saves compact function/type outlines, real import connections, test links, and which files historically change together.
+1. **Builds a local map in under a second** — `codemap` reads your source files, `CODEOWNERS`, and git commit history into a gitignored local file (`.codemap/index-v3.sqlite3`). Instead of storing full code bodies, it saves compact function/type/DDL outlines, real import and SQL catalog connections, test links, and which files historically change together.
 2. **Updates only what changed in milliseconds** — Every time your agent asks a question or edits a file, `codemap` checks file timestamps (~36 ms across 4,584 files in `facebook/react`). Unchanged files are skipped; edited files re-index in ~10 ms.
 3. **Delivers answers automatically** — Lifecycle hooks brief your agent when a session starts, warn it before an edit (*who imports this file, which tests cover it, who owns it, and what `.sql`/config files usually change with it*), and check for broken imports or architecture violations right after every edit — alongside 7 read-only MCP tools and a full CLI.
 

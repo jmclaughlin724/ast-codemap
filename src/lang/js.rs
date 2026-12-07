@@ -307,6 +307,7 @@ fn extract_program<'a>(
         rust_items: Vec::new(),
         python_items: Vec::new(),
         go_items: Vec::new(),
+        sql_items: Vec::new(),
     })
 }
 

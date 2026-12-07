@@ -56,7 +56,9 @@ pub fn extract(lang: Lang, src: &str, configs: &Configs, worker: &mut Worker) ->
         Lang::Rust => &configs.rust,
         Lang::Python => &configs.python,
         Lang::Go => &configs.go,
-        Lang::TypeScript | Lang::JavaScript => anyhow::bail!("{lang} is extracted by oxc"),
+        Lang::TypeScript | Lang::JavaScript | Lang::Sql => {
+            anyhow::bail!("{lang} is not extracted by tree-sitter")
+        }
     };
     worker.parser.set_language(language)?;
     let Some(tree) = worker.parser.parse(src, None) else {
@@ -64,12 +66,21 @@ pub fn extract(lang: Lang, src: &str, configs: &Configs, worker: &mut Worker) ->
     };
     let lines = Lines::new(src);
     let root = tree.root_node();
-    match lang {
-        Lang::Rust => Ok(extract_rust(root, src, &lines)),
-        Lang::Python => Ok(extract_python(root, src, &lines)),
-        Lang::Go => Ok(extract_go(root, src, &lines)),
-        Lang::TypeScript | Lang::JavaScript => unreachable!(),
+    let out = match lang {
+        Lang::Rust => extract_rust(root, src, &lines),
+        Lang::Python => extract_python(root, src, &lines),
+        Lang::Go => extract_go(root, src, &lines),
+        Lang::TypeScript | Lang::JavaScript | Lang::Sql => unreachable!(),
+    };
+    if root.has_error()
+        && out.symbols.is_empty()
+        && out.rust_items.is_empty()
+        && out.python_items.is_empty()
+        && out.go_items.is_empty()
+    {
+        return Ok(Extracted::unparsed("syntax error"));
     }
+    Ok(out)
 }
 
 fn slice<'a>(src: &'a str, node: Node<'_>) -> &'a str {
@@ -230,6 +241,7 @@ fn extract_rust(root: Node<'_>, src: &str, lines: &Lines) -> Extracted {
         rust_items,
         python_items: Vec::new(),
         go_items: Vec::new(),
+        sql_items: Vec::new(),
     }
 }
 
@@ -516,6 +528,69 @@ impl RustWalk<'_> {
                     // Do not recurse into sub-prefixes of the same scoped path, but do scan type
                     // arguments inside generic_type if any exist.
                 }
+                "macro_invocation" => {
+                    if let Some(mac) = child.child_by_field_name("macro") {
+                        let mpath: String = slice(self.src, mac)
+                            .chars()
+                            .filter(|c| !c.is_whitespace())
+                            .collect();
+                        let tail = mpath.rsplit("::").next().unwrap_or(mpath.as_str());
+                        if let Some(tt) = child
+                            .named_children(&mut child.walk())
+                            .find(|n| n.kind() == "token_tree")
+                        {
+                            let line = self.lines.line_of(child.start_byte());
+                            match tail {
+                                "include_str" | "include_bytes"
+                                    if matches!(
+                                        mpath.as_str(),
+                                        "include_str"
+                                            | "std::include_str"
+                                            | "core::include_str"
+                                            | "::std::include_str"
+                                            | "::core::include_str"
+                                            | "include_bytes"
+                                            | "std::include_bytes"
+                                            | "core::include_bytes"
+                                            | "::std::include_bytes"
+                                            | "::core::include_bytes"
+                                    ) =>
+                                {
+                                    if let Some(path) = rust_macro_string_arg(tt, self.src, 0) {
+                                        self.rust_items.push(RustItem {
+                                            kind: RustItemKind::Include,
+                                            inline: inline.to_vec(),
+                                            text: path,
+                                            line,
+                                        });
+                                    }
+                                }
+                                "query_file" | "query_file_scalar" => {
+                                    if let Some(path) = rust_macro_string_arg(tt, self.src, 0) {
+                                        self.rust_items.push(RustItem {
+                                            kind: RustItemKind::ManifestInclude,
+                                            inline: inline.to_vec(),
+                                            text: path,
+                                            line,
+                                        });
+                                    }
+                                }
+                                "query_file_as" => {
+                                    if let Some(path) = rust_macro_string_arg(tt, self.src, 1) {
+                                        self.rust_items.push(RustItem {
+                                            kind: RustItemKind::ManifestInclude,
+                                            inline: inline.to_vec(),
+                                            text: path,
+                                            line,
+                                        });
+                                    }
+                                }
+                                _ => {}
+                            }
+                            self.scan_expr_paths(tt, inline);
+                        }
+                    }
+                }
                 "string_literal" => {
                     let text = slice(self.src, child);
                     if let Some(inner) = text.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
@@ -662,6 +737,7 @@ fn extract_python(root: Node<'_>, src: &str, lines: &Lines) -> Extracted {
         rust_items: Vec::new(),
         python_items,
         go_items: Vec::new(),
+        sql_items: Vec::new(),
     }
 }
 
@@ -1034,7 +1110,32 @@ fn extract_go(root: Node<'_>, src: &str, lines: &Lines) -> Extracted {
     let mut fallback_skel = Vec::new();
 
     let mut cursor = root.walk();
+    let mut pending_embeds: Vec<(String, u32)> = Vec::new();
     for child in root.named_children(&mut cursor) {
+        if child.kind() == "comment" {
+            let raw = slice(src, child);
+            if let Some(rest) = raw
+                .strip_prefix("//go:embed")
+                .filter(|r| r.starts_with([' ', '\t']))
+            {
+                let line = lines.line_of(child.start_byte());
+                for pat in parse_go_embed_patterns(rest) {
+                    pending_embeds.push((pat, line));
+                }
+            }
+            continue;
+        }
+        if child.kind() == "var_declaration" {
+            for (pat, line) in pending_embeds.drain(..) {
+                go_items.push(GoItem {
+                    path: pat,
+                    embed: true,
+                    line,
+                });
+            }
+        } else {
+            pending_embeds.clear();
+        }
         match child.kind() {
             "import_declaration" => collect_go_imports(child, src, lines, &mut go_items),
             "function_declaration" => {
@@ -1174,6 +1275,7 @@ fn extract_go(root: Node<'_>, src: &str, lines: &Lines) -> Extracted {
         rust_items: Vec::new(),
         python_items: Vec::new(),
         go_items,
+        sql_items: Vec::new(),
     }
 }
 
@@ -1190,6 +1292,7 @@ fn collect_go_imports(node: Node<'_>, src: &str, lines: &Lines, out: &mut Vec<Go
             {
                 out.push(GoItem {
                     path,
+                    embed: false,
                     line: lines.line_of(path_node.start_byte()),
                 });
             }
@@ -1197,6 +1300,106 @@ fn collect_go_imports(node: Node<'_>, src: &str, lines: &Lines, out: &mut Vec<Go
             collect_go_imports(child, src, lines, out);
         }
     }
+}
+
+fn rust_unquote_string(raw: &str) -> Option<String> {
+    if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        return Some(inner.to_string());
+    }
+    if let Some(rest) = raw.strip_prefix('r') {
+        let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+        let after = &rest[hashes..];
+        let end_marker = format!("\"{}", "#".repeat(hashes));
+        if let Some(inner) = after
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix(&end_marker))
+        {
+            return Some(inner.to_string());
+        }
+    }
+    None
+}
+
+/// Extract the `arg_index`-th comma-separated argument inside a Rust macro `token_tree` when it is
+/// a plain string literal (never a nested macro call like `concat!(...)`).
+fn rust_macro_string_arg(tt: Node<'_>, src: &str, arg_index: usize) -> Option<String> {
+    let mut cur_arg: usize = 0;
+    let mut tokens_in_arg: usize = 0;
+    let mut literal: Option<String> = None;
+    let mut cursor = tt.walk();
+    for child in tt.children(&mut cursor) {
+        let kind = child.kind();
+        if matches!(kind, "(" | ")" | "[" | "]" | "{" | "}") {
+            continue;
+        }
+        if kind == "," {
+            if cur_arg == arg_index {
+                return (tokens_in_arg == 1).then_some(literal).flatten();
+            }
+            cur_arg += 1;
+            tokens_in_arg = 0;
+            literal = None;
+            continue;
+        }
+        if cur_arg == arg_index {
+            tokens_in_arg += 1;
+            if matches!(kind, "string_literal" | "raw_string_literal") {
+                literal = rust_unquote_string(slice(src, child));
+            }
+        }
+    }
+    if cur_arg == arg_index && tokens_in_arg == 1 {
+        literal
+    } else {
+        None
+    }
+}
+
+/// Parse space-separated patterns on a `//go:embed` directive line (supporting `"..."` and
+/// `` `...` `` quoted patterns per `pkg.go.dev/embed`).
+fn parse_go_embed_patterns(rest: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = rest.chars().peekable();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        if ch == '"' || ch == '`' {
+            let quote = ch;
+            chars.next();
+            let mut pat = String::new();
+            while let Some(c) = chars.next() {
+                if c == quote {
+                    break;
+                }
+                if quote == '"'
+                    && c == '\\'
+                    && let Some(esc) = chars.next()
+                {
+                    pat.push(esc);
+                } else {
+                    pat.push(c);
+                }
+            }
+            if !pat.is_empty() {
+                out.push(pat);
+            }
+        } else {
+            let mut pat = String::new();
+            while let Some(&c) = chars.peek() {
+                if c.is_whitespace() {
+                    break;
+                }
+                pat.push(c);
+                chars.next();
+            }
+            if !pat.is_empty() {
+                out.push(pat);
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

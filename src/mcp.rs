@@ -28,10 +28,11 @@ use crate::{
 };
 
 const INSTRUCTIONS: &str = "\
-codemap indexes a git work tree (TypeScript, JavaScript, Rust, Python, Go) and its commit history. \
+codemap indexes a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, Go, and SQL, \
+plus metadata, CODEOWNERS, and commit history for every non-ignored file (including docs, glossaries, schemas, and configs). \
 Use it for questions about structure and change risk: which files matter most (repo_map), what imports a file and what it \
-imports, its tests, owners, and co-changing files (file_context), what a change affects and who reviews it (impact), \
-CODEOWNERS and commit ownership and logically coupled files (ownership), import cycles, boundary-rule violations, broken \
+imports, its tests, owners, and co-changing files (file_context, works on any non-ignored file), what a change affects and who reviews it (impact), \
+CODEOWNERS and commit ownership and logically coupled files across all tracked files (ownership), import cycles, boundary-rule violations, broken \
 internal imports, and unparsed files (diagnostics), and manifests, scripts, and entry points (project_info). symbol_search \
 finds definitions by name substring. For a symbol's references, call hierarchy, types, and type errors, use the LSP tool \
 instead. Every tool takes an optional `repo` (any path inside the target repository; pass the workspace path explicitly \
@@ -74,7 +75,7 @@ pub struct PathArgs {
 pub struct SymbolArgs {
     /// Substring of the definition name (case-insensitive).
     pub query: String,
-    /// Only definitions of this kind (function, method, class, struct, enum, trait, interface, type, const, static, variable, module, macro).
+    /// Only definitions of this kind (function, method, class, struct, enum, trait, interface, type, const, static, variable, module, macro, table, view, materialized_view, procedure, trigger, index, sequence, schema, policy).
     pub kind: Option<String>,
     pub limit: Option<usize>,
     pub repo: Option<String>,
@@ -218,7 +219,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "One file's imports, external packages, unresolved imports, direct and transitive dependents, related tests, CODEOWNERS owners, main developer by commits, files that change in the same commits (including non-code files), and its definitions.",
+        description = "One file's imports, external packages, unresolved imports, direct and transitive dependents, related tests, CODEOWNERS owners, main developer by commits, files that change in the same commits, and its definitions. Works on any non-ignored work-tree file (code, SQL, docs/glossaries, schemas, configs).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn file_context(
@@ -260,7 +261,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Ownership and change history: files by commit count (hotspots) with CODEOWNERS owners and main developer, and logically coupled file pairs (code-maat coupling, including non-code files).",
+        description = "Ownership and change history across all non-ignored work-tree files (code, SQL, docs/glossaries, configs): files by commit count (hotspots) with CODEOWNERS owners and main developer, and logically coupled file pairs (code-maat coupling).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn ownership(
@@ -288,7 +289,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Branch, HEAD, changed files, file counts per language, and every manifest (package.json, Cargo.toml, pyproject.toml, go.mod, go.work) with its runner, scripts, entry points, and workspace members.",
+        description = "Branch, HEAD, changed files, file counts per parsed language plus non-code tracked files, and every manifest (package.json, Cargo.toml, pyproject.toml, go.mod, go.work) with its runner, scripts, entry points, and workspace members.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn project_info(

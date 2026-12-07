@@ -346,13 +346,13 @@ fn init_writes_the_config_once_and_keeps_the_index_out_of_git() {
     .unwrap();
     assert_eq!(
         schema["properties"].as_object().unwrap().len(),
-        6,
+        7,
         "{schema}"
     );
     let again = f.codemap(&["init"], "");
     assert_eq!(again.status.code(), Some(1));
     f.json(&["index"]);
-    assert!(f.repo.path().join(".codemap/index-v2.sqlite3").is_file());
+    assert!(f.repo.path().join(".codemap/index-v3.sqlite3").is_file());
     let status = Command::new("git")
         .args(["status", "--porcelain"])
         .current_dir(f.repo.path())
@@ -812,6 +812,246 @@ fn multi_dot_same_stem_tests_do_not_cross_match_siblings() {
 
     let c = f.json(&["context", "src/auth.service.ts"]);
     assert_eq!(strings(&c["tests"]), ["src/auth.service.spec.ts"]);
+}
+
+#[test]
+fn sql_indexing_cross_language_embeds_and_non_code_ownership_context_hooks() {
+    let f = Fixture::new();
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    f.write("go.mod", "module example.com/app\n\ngo 1.23\n");
+    f.write(
+        "package.json",
+        r#"{"name":"web","scripts":{"test":"vitest"}}"#,
+    );
+    f.write("package-lock.json", r#"{"lockfileVersion":3}"#);
+    // Test GitHub CODEOWNERS last-match-wins across parent directory after narrower rule.
+    f.write(
+        ".github/CODEOWNERS",
+        "* @org/all\nglossary.md @org/docs\n/docs/ @org/domain-owners\n/db/ @org/data\n",
+    );
+    f.write(
+        "db/001_users.sql",
+        "CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  email TEXT NOT NULL\n);\n",
+    );
+    f.write(
+        "db/002_active.sql",
+        "CREATE VIEW active_users AS SELECT id, email FROM users;\n",
+    );
+    f.write("db/all.sql", "\\ir ./001_users.sql\n\\ir ./missing.sql\n");
+    f.write(
+        "src/lib.rs",
+        "pub const SCHEMA: &str = include_str!(\"../db/001_users.sql\");\npub fn q() { let _ = sqlx::query_file!(\"db/002_active.sql\"); }\n",
+    );
+    f.write(
+        "tests/db_test.rs",
+        "use app::SCHEMA;\n#[test]\nfn has_schema() { assert!(!SCHEMA.is_empty()); }\n",
+    );
+    f.write("store/queries/q.sql", "SELECT * FROM users;\n");
+    f.write(
+        "store/embed.go",
+        "package store\n\nimport _ \"embed\"\n\n//go:embed queries/*.sql\nvar Queries string\n",
+    );
+    f.write("web/config.json", r#"{"api":"v1"}"#);
+    f.write(
+        "web/app.ts",
+        "import cfg from \"./config.json\";\nexport const api = cfg.api;\n",
+    );
+    f.write(
+        "web/app.test.ts",
+        "import { api } from \"./app\";\nexport const ok = api;\n",
+    );
+    f.write("docs/glossary.md", "# Glossary\n\nTerms.\n");
+    f.write("tmp.log", "v0\n");
+    f.init();
+    f.commit_all("Ada", "initial");
+
+    // Co-change tmp.log and docs/glossary.md 5 times, then add tmp.log to .gitignore:
+    // gitignored tmp.log must disappear from couplings and co_changes.
+    for i in 1..6 {
+        f.write("docs/glossary.md", &format!("# Glossary v{i}\n"));
+        f.write("tmp.log", &format!("v{i}\n"));
+        f.commit_all("Ada", &format!("gloss {i}"));
+    }
+    f.write(".gitignore", "tmp.log\n");
+    f.commit_all("Ada", "ignore tmp.log");
+
+    // 1. SQL symbols & map ranking.
+    let users_sym = f.json(&["symbols", "users"]);
+    assert!(
+        users_sym["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["path"] == "db/001_users.sql" && h["kind"] == "table"),
+        "{users_sym}"
+    );
+    let view_sym = f.json(&["symbols", "active_users"]);
+    assert!(
+        view_sym["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["path"] == "db/002_active.sql" && h["kind"] == "view"),
+        "{view_sym}"
+    );
+    let map = f.json(&["map", "--focus", "db"]);
+    let db_files: Vec<&str> = map["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["path"].as_str().unwrap())
+        .filter(|p| p.starts_with("db/"))
+        .collect();
+    assert_eq!(db_files[0], "db/001_users.sql", "{db_files:?}");
+    let schema_skel = map["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["path"] == "db/001_users.sql")
+        .unwrap()["skeleton"]
+        .as_str()
+        .unwrap();
+    assert!(schema_skel.contains("email TEXT NOT NULL"), "{schema_skel}");
+
+    // 2. Diagnostics reports missing \ir include and zero false unresolved imports for JSON/SQL.
+    let diag = f.json(&["diagnostics"]);
+    assert_eq!(
+        diag["unresolved_imports"],
+        json!([{"path": "db/all.sql", "specifier": "./missing.sql", "line": 2}]),
+        "{diag}"
+    );
+
+    // 3. Non-code glossary context, CODEOWNERS ancestor precedence, and gitignored exclusion.
+    let gloss = f.json(&["context", "docs/glossary.md"]);
+    assert_eq!(gloss["lang"], Value::Null);
+    assert_eq!(
+        gloss["codeowners"],
+        json!({"owners": ["@org/domain-owners"], "pattern": "/docs/"})
+    );
+    assert_eq!(gloss["main_developer"]["name"], "Ada");
+    assert!(
+        gloss["co_changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["path"] != "tmp.log"),
+        "gitignored tmp.log must not leak into co_changes: {gloss}"
+    );
+
+    // 4. `ownership` covers non-code docs, SQL, and marks lockfiles as generated by default.
+    let owners_docs = f.json(&["owners", "docs"]);
+    assert!(
+        owners_docs["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry["path"] == "docs/glossary.md"
+                    && entry["codeowners"]["owners"] == json!(["@org/domain-owners"])
+            }),
+        "{owners_docs}"
+    );
+    let lock = f.json(&["context", "package-lock.json"]);
+    assert_eq!(lock["generated"], true);
+
+    // 5. Blast radius propagates from SQL -> SQL views/includes, Rust include_str!/sqlx + tests,
+    //    Go //go:embed, and from JSON -> TS + TS tests.
+    let sql_imp = f.json(&["impact", "db/001_users.sql"]);
+    let sql_deps: Vec<&str> = sql_imp["dependents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["path"].as_str().unwrap())
+        .collect();
+    for expected in [
+        "db/002_active.sql",
+        "db/all.sql",
+        "src/lib.rs",
+        "store/queries/q.sql",
+        "store/embed.go",
+        "tests/db_test.rs",
+    ] {
+        assert!(
+            sql_deps.contains(&expected),
+            "missing {expected} in {sql_deps:?}"
+        );
+    }
+    assert!(
+        strings(&sql_imp["tests"]).contains(&"tests/db_test.rs".to_string()),
+        "{sql_imp}"
+    );
+
+    let json_imp = f.json(&["impact", "web/config.json"]);
+    let json_deps: Vec<&str> = json_imp["dependents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["path"].as_str().unwrap())
+        .collect();
+    assert!(json_deps.contains(&"web/app.ts"), "{json_deps:?}");
+    assert!(
+        strings(&json_imp["tests"]).contains(&"web/app.test.ts".to_string()),
+        "{json_imp}"
+    );
+
+    // 6. Project info reports both `sql` language count and `other_files`.
+    let proj = f.json(&["project"]);
+    assert_eq!(proj["languages"]["sql"], 4, "{proj}");
+    assert!(proj["other_files"].as_i64().unwrap() >= 3, "{proj}");
+
+    // 7. PreEdit hook fires on both non-code glossary and SQL schema files.
+    let root = f.root();
+    let pre_gloss = f
+        .hook(
+            "pre-edit",
+            &json!({"hook_event_name": "PreToolUse", "session_id": "s-noncode", "transcript_path": "/t", "cwd": root, "tool_name": "Edit",
+                    "tool_use_id": "u1", "tool_input": {"file_path": root.join("docs/glossary.md"), "old_string": "a", "new_string": "b"}}),
+        )
+        .unwrap();
+    assert!(
+        pre_gloss["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("@org/domain-owners"),
+        "{pre_gloss}"
+    );
+    let pre_sql = f
+        .hook(
+            "pre-edit",
+            &json!({"hook_event_name": "PreToolUse", "session_id": "s-noncode", "transcript_path": "/t", "cwd": root, "tool_name": "Edit",
+                    "tool_use_id": "u2", "tool_input": {"file_path": root.join("db/001_users.sql"), "old_string": "a", "new_string": "b"}}),
+        )
+        .unwrap();
+    let sql_ctx = pre_sql["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(sql_ctx.contains("@org/data"), "{sql_ctx}");
+    assert!(sql_ctx.contains("src/lib.rs"), "{sql_ctx}");
+}
+
+#[test]
+fn unparsed_tree_sitter_files_are_reported_while_empty_files_stay_parsed() {
+    let f = Fixture::new();
+    f.write("pkg/__init__.py", "");
+    f.write("bad.rs", "pub fn (((\n");
+    f.write("bad.py", "def (((\n");
+    f.write("bad.go", "package p\nfunc (((\n");
+    f.init();
+    f.commit_all("Ada", "initial");
+
+    let d = f.json(&["diagnostics"]);
+    assert_eq!(
+        d["unparsed_files"],
+        json!([
+            {"path": "bad.go", "reason": "syntax error"},
+            {"path": "bad.py", "reason": "syntax error"},
+            {"path": "bad.rs", "reason": "syntax error"}
+        ]),
+        "{d}"
+    );
 }
 
 #[test]

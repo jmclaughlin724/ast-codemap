@@ -277,17 +277,26 @@ impl CodeOwners {
                     })
                     .flatten()
             };
-        let files_only = rule_index(
+        let mut best = rule_index(
             &self.files_only,
             self.files_only.matcher.matched(&abs, false),
         );
-        let with_parents = rule_index(
+        best = best.max(rule_index(
             &self.with_parents,
-            self.with_parents
-                .matcher
-                .matched_path_or_any_parents(&abs, false),
-        );
-        let rule = &self.rules[files_only.max(with_parents)?];
+            self.with_parents.matcher.matched(&abs, false),
+        ));
+        let mut cur = abs.as_path();
+        while let Some(parent) = cur.parent() {
+            if parent == Path::new("/") {
+                break;
+            }
+            best = best.max(rule_index(
+                &self.with_parents,
+                self.with_parents.matcher.matched(parent, true),
+            ));
+            cur = parent;
+        }
+        let rule = &self.rules[best?];
         Some(Owned {
             owners: rule.owners.clone(),
             pattern: rule.pattern.clone(),
@@ -405,6 +414,19 @@ apps/ @octocat
         let co = CodeOwners::load(dir.path()).unwrap().unwrap();
         assert!(co.owners_of("a.rs").is_none());
         assert_eq!(co.errors.len(), 1, "{:?}", co.errors);
+    }
+
+    #[test]
+    fn later_parent_directory_overrides_earlier_narrower_rule() {
+        let co = CodeOwners::parse("CODEOWNERS", "/a/b/ @child-team\n/a/ @parent-team\n");
+        assert_eq!(owners(&co, "a/b/file.ts"), ["@parent-team"]);
+
+        let co = CodeOwners::parse("CODEOWNERS", "glossary.md @docs\n/server/ @backend\n");
+        assert_eq!(owners(&co, "server/glossary.md"), ["@backend"]);
+        assert_eq!(owners(&co, "docs/glossary.md"), ["@docs"]);
+
+        let co = CodeOwners::parse("CODEOWNERS", "/server/ @backend\nglossary.md @docs\n");
+        assert_eq!(owners(&co, "server/glossary.md"), ["@docs"]);
     }
 
     #[test]

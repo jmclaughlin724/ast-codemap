@@ -11,7 +11,7 @@ use rusqlite::{
 use crate::repo::Lang;
 
 /// Part of the database file name (see `repo::index_path`).
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 pub struct Store {
     conn: Connection,
@@ -137,17 +137,23 @@ pub enum ImportKind {
     Mod,
     /// Rust `use` path.
     Use,
-    /// Python import resolved by `ruff analyze graph`.
+    /// Python import resolved by `resolve::python`.
     Python,
     /// Python import that only executes under `if TYPE_CHECKING:`.
     PythonType,
     /// Go package import resolved from `go.mod` / `go.work`.
     Go,
+    /// Static file embed/include from code (`include_str!`, `include_bytes!`, `sqlx::query_file*!`, `//go:embed`).
+    Include,
+    /// Explicit SQL script file include (`psql` `\i`/`\ir`, SQLite `.read`, MySQL `SOURCE`).
+    SqlInclude,
+    /// Declarative SQL catalog object reference (table, view, function, type, sequence).
+    Sql,
 }
 
 impl ImportKind {
-    /// Edges that execute module code when the importer loads. Type-only imports and dynamic
-    /// `import()` are not load-time dependencies, and Rust module edges point both ways by design.
+    /// Edges that execute module code when the importer loads. Type-only imports, dynamic
+    /// `import()`, declarative SQL catalog references, and Rust module edges do not form load-time cycles.
     pub fn is_load_time(self) -> bool {
         matches!(
             self,
@@ -156,6 +162,8 @@ impl ImportKind {
                 | ImportKind::Require
                 | ImportKind::Python
                 | ImportKind::Go
+                | ImportKind::Include
+                | ImportKind::SqlInclude
         )
     }
 }
