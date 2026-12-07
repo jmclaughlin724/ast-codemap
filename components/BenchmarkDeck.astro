@@ -70,21 +70,28 @@
           <span>Context Footprint &middot; Bytes Delivered</span>
         </p>
         <h2 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
-          12.7&times; to 89&times; <span class="co-quiet">smaller agent payloads</span>
+          <span id="cm-bd-scale-range">12.7&times; to 89&times;</span> <span class="co-quiet">smaller agent payloads</span>
         </h2>
       </div>
       <div class="grid w-full max-w-[300px] gap-1">
-        <label for="cm-bd-repo-size" class="flex items-center justify-between text-[12px] text-muted-foreground">
-          <span>Simulate repository scale</span>
-          <output id="cm-bd-repo-out" class="co-mono font-medium text-foreground">4,584 files</output>
-        </label>
+        <div class="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
+          <label for="cm-bd-repo-size">Simulate repository scale</label>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              id="cm-bd-repo-reset"
+              class="co-mono hidden cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-brand-ink shadow-[inset_0_0_0_1px_var(--border)] transition-colors hover:bg-[rgb(from_var(--co-ink)_r_g_b/0.06)]"
+            >Reset</button>
+            <output id="cm-bd-repo-out" class="co-mono font-medium text-foreground">4,584 files</output>
+          </div>
+        </div>
         <input
           class="co-range"
           id="cm-bd-repo-size"
           type="range"
           min="200"
           max="10000"
-          step="100"
+          step="20"
           value="4584"
           style="--co-fill-pct:45%"
         />
@@ -97,18 +104,18 @@
         <div class="grid gap-2.5 p-4 sm:grid-cols-[160px_1fr] sm:items-center sm:gap-4">
           <div>
             <strong class="block font-display text-[14.5px] font-[600] text-foreground">Blast Radius</strong>
-            <span class="co-mono text-[11px] text-brand-ink">89&times; smaller</span>
+            <span id="cm-bd-br-ratio" class="co-mono text-[11px] text-brand-ink">89&times; smaller</span>
           </div>
           <div class="space-y-2">
-            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
+            <div class="grid grid-cols-[128px_1fr_72px] items-center gap-2.5 text-[12px]">
               <span class="text-muted-foreground">Grep direct</span>
               <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
-              <output class="co-mono text-right text-foreground">81.6 KB</output>
+              <output id="cm-bd-br-def" class="co-mono text-right text-foreground">81.6 KB</output>
             </div>
-            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
+            <div class="grid grid-cols-[128px_1fr_72px] items-center gap-2.5 text-[12px]">
               <span class="text-muted-foreground">PreToolUse hook</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand" style="width:1.4%"></span></div>
-              <output class="co-mono text-right text-brand-ink">915 B</output>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-br-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:1.4%"></span></div>
+              <output id="cm-bd-br-cm" class="co-mono text-right text-brand-ink">915 B</output>
             </div>
           </div>
         </div>
@@ -116,18 +123,18 @@
         <div class="grid gap-2.5 p-4 sm:grid-cols-[160px_1fr] sm:items-center sm:gap-4">
           <div>
             <strong class="block font-display text-[14.5px] font-[600] text-foreground">Package Map</strong>
-            <span class="co-mono text-[11px] text-brand-ink">38&times; smaller</span>
+            <span id="cm-bd-pm-ratio" class="co-mono text-[11px] text-brand-ink">38&times; smaller</span>
           </div>
           <div class="space-y-2">
-            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
-              <span class="text-muted-foreground">Raw 131 files</span>
+            <div class="grid grid-cols-[128px_1fr_72px] items-center gap-2.5 text-[12px]">
+              <span id="cm-bd-pm-def-lbl" class="text-muted-foreground">Raw 131 files</span>
               <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
-              <output class="co-mono text-right text-foreground">1.68 MB</output>
+              <output id="cm-bd-pm-def" class="co-mono text-right text-foreground">1.68 MB</output>
             </div>
-            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
+            <div class="grid grid-cols-[128px_1fr_72px] items-center gap-2.5 text-[12px]">
               <span class="text-muted-foreground">codemap map</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand" style="width:2.8%"></span></div>
-              <output class="co-mono text-right text-brand-ink">44.3 KB</output>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-pm-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:2.8%"></span></div>
+              <output id="cm-bd-pm-cm" class="co-mono text-right text-brand-ink">44.3 KB</output>
             </div>
           </div>
         </div>
@@ -135,18 +142,18 @@
         <div class="grid gap-2.5 p-4 sm:grid-cols-[160px_1fr] sm:items-center sm:gap-4">
           <div>
             <strong class="block font-display text-[14.5px] font-[600] text-foreground">Symbol Lookup</strong>
-            <span class="co-mono text-[11px] text-brand-ink">12.7&times; smaller</span>
+            <span id="cm-bd-sl-ratio" class="co-mono text-[11px] text-brand-ink">12.7&times; smaller</span>
           </div>
           <div class="space-y-2">
-            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
-              <span class="text-muted-foreground">1,071 Grep lines</span>
+            <div class="grid grid-cols-[128px_1fr_72px] items-center gap-2.5 text-[12px]">
+              <span id="cm-bd-sl-def-lbl" class="text-muted-foreground">1,071 Grep lines</span>
               <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
-              <output class="co-mono text-right text-foreground">140.4 KB</output>
+              <output id="cm-bd-sl-def" class="co-mono text-right text-foreground">140.4 KB</output>
             </div>
-            <div class="grid grid-cols-[120px_1fr_64px] items-center gap-2.5 text-[12px]">
-              <span class="text-muted-foreground">38 AST decls</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand" style="width:7.9%"></span></div>
-              <output class="co-mono text-right text-brand-ink">11.1 KB</output>
+            <div class="grid grid-cols-[128px_1fr_72px] items-center gap-2.5 text-[12px]">
+              <span id="cm-bd-sl-cm-lbl" class="text-muted-foreground">38 AST decls</span>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-sl-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:7.9%"></span></div>
+              <output id="cm-bd-sl-cm" class="co-mono text-right text-brand-ink">11.1 KB</output>
             </div>
           </div>
         </div>
@@ -353,10 +360,64 @@
         .join("");
     }
 
-    function updateScale(files) {
+    function fmtBytes(bytes) {
+      if (bytes < 1000) return `${Math.round(bytes)} B`;
+      if (bytes < 1000000) return `${(bytes / 1000).toFixed(1)} KB`;
+      return `${(bytes / 1000000).toFixed(2)} MB`;
+    }
+
+    function fmtMult(ratio) {
+      return ratio >= 20 ? `${Math.round(ratio)}×` : `${ratio.toFixed(1)}×`;
+    }
+
+    function updateScale(rawFiles) {
+      const files = rawFiles !== 4584 && Math.abs(rawFiles - 4584) <= 35 ? 4584 : rawFiles;
+      const scale = files / 4584;
+
+      const slider = $("cm-bd-repo-size");
+      if (slider && Number(slider.value) !== files) slider.value = String(files);
       $("cm-bd-repo-out").textContent = files.toLocaleString("en-US") + " files";
       const pct = ((files - 200) / 9800) * 100;
-      $("cm-bd-repo-size").style.setProperty("--co-fill-pct", pct.toFixed(1) + "%");
+      slider?.style.setProperty("--co-fill-pct", pct.toFixed(1) + "%");
+      $("cm-bd-repo-reset")?.classList.toggle("hidden", files === 4584);
+
+      // Blast Radius: repo-wide Grep scales linearly vs. PreToolUse <= 2,000-char budget
+      const brDef = Math.round(81600 * scale);
+      const brCm = Math.min(2000, Math.round(380 + 535 * Math.pow(scale, 0.55)));
+      const brRatio = brDef / Math.max(1, brCm);
+      $("cm-bd-br-ratio").textContent = `${fmtMult(brRatio)} smaller`;
+      $("cm-bd-br-def").textContent = fmtBytes(brDef);
+      $("cm-bd-br-cm").textContent = fmtBytes(brCm);
+      $("cm-bd-br-bar").style.width = `${Math.max(1.2, Math.min(100, (brCm / brDef) * 100)).toFixed(1)}%`;
+
+      // Package Map: raw subsystem files vs. PageRank outlines capped by 50 KB max_chars
+      const pkgFiles = Math.max(12, Math.round(131 * scale));
+      const pmDef = Math.round(1680000 * (pkgFiles / 131));
+      const pmCm = Math.min(50000, Math.round(44300 * Math.pow(pkgFiles / 131, 0.72)));
+      const pmRatio = pmDef / Math.max(1, pmCm);
+      $("cm-bd-pm-ratio").textContent = `${fmtMult(pmRatio)} smaller`;
+      $("cm-bd-pm-def-lbl").textContent = `Raw ${pkgFiles.toLocaleString("en-US")} files`;
+      $("cm-bd-pm-def").textContent = fmtBytes(pmDef);
+      $("cm-bd-pm-cm").textContent = fmtBytes(pmCm);
+      $("cm-bd-pm-bar").style.width = `${Math.max(1.4, Math.min(100, (pmCm / pmDef) * 100)).toFixed(1)}%`;
+
+      // Symbol Lookup: noisy text matches scale linearly vs. sublinear AST declarations
+      const grepLines = Math.max(45, Math.round(1071 * scale));
+      const slDef = Math.round(140420 * (grepLines / 1071));
+      const astDecls = Math.max(4, Math.round(38 * Math.pow(scale, 0.55)));
+      const slCm = Math.round(11056 * (astDecls / 38));
+      const slRatio = slDef / Math.max(1, slCm);
+      $("cm-bd-sl-ratio").textContent = `${fmtMult(slRatio)} smaller`;
+      $("cm-bd-sl-def-lbl").textContent = `${grepLines.toLocaleString("en-US")} Grep lines`;
+      $("cm-bd-sl-def").textContent = fmtBytes(slDef);
+      $("cm-bd-sl-cm-lbl").textContent = `${astDecls.toLocaleString("en-US")} AST decls`;
+      $("cm-bd-sl-cm").textContent = fmtBytes(slCm);
+      $("cm-bd-sl-bar").style.width = `${Math.max(1.8, Math.min(100, (slCm / slDef) * 100)).toFixed(1)}%`;
+
+      const minRatio = Math.min(brRatio, pmRatio, slRatio);
+      const maxRatio = Math.max(brRatio, pmRatio, slRatio);
+      $("cm-bd-scale-range").textContent = `${fmtMult(minRatio)} to ${fmtMult(maxRatio)}`;
+
       $("cm-bd-sim-sync").textContent = `${Math.max(2, Math.round(files * 0.00793))} ms`;
       $("cm-bd-sim-pr").textContent = `${Math.max(0.4, files * 0.00165).toFixed(1)} ms`;
       $("cm-bd-sim-db").textContent = `${Math.max(0.4, files * 0.00262).toFixed(1)} MiB`;
@@ -372,6 +433,7 @@
     });
     $("cm-bd-filter")?.addEventListener("input", (e) => renderMicro(e.target.value));
     $("cm-bd-repo-size")?.addEventListener("input", (e) => updateScale(Number(e.target.value)));
+    $("cm-bd-repo-reset")?.addEventListener("click", () => updateScale(4584));
 
     selectTask("impact");
     renderMicro("");
