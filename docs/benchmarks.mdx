@@ -1,8 +1,10 @@
 ---
 title: Benchmarks and performance results
-description: Measured accuracy, context payload savings, SQLite footprint, and query latencies comparing default AI agent search vs. codemap on facebook/react.
+description: Measured accuracy, payload tokens, headless multi-agent token usage, and query latencies comparing default search vs. codemap on React.
 mode: wide
 icon: gauge
+seo:
+  image: /og/benchmarks-card.png
 sidebar:
   label: Benchmarks
 related:
@@ -11,7 +13,7 @@ related:
   - /usage-guide
 ---
 
-Every accuracy, payload, index-size, and latency figure on this page is measured directly from codemap {{version}} using reproducible benchmarks in this repository (`examples/agent_vs_codemap.rs` and `benches/codemap.rs`) — never estimated.
+Every accuracy, token, payload-byte, index-size, and latency figure on this page is measured directly from codemap {{version}} using reproducible benchmarks in this repository (`examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mjs`, and `benches/codemap.rs`) — never estimated.
 
 ## Default AI Agent Search vs. `codemap`
 
@@ -87,16 +89,35 @@ On `facebook/react`, codemap parses **100%** of TypeScript files (553/553), **10
 | --- | --- |
 | **Hardware** | Apple M4 Max (14 cores), 36 GB RAM, macOS arm64 |
 | **Toolchain & build** | Rust 1.100.1 (MSRV 1.98), `release` profile (`lto = "thin"`, `codegen-units = 1`) |
-| **Benchmark harnesses** | `examples/agent_vs_codemap.rs` + Criterion 0.8.2 (`benches/codemap.rs`) |
+| **Benchmark harnesses** | `examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mjs`, Criterion 0.8.2 (`benches/codemap.rs`) |
+| **Payload tokenizer** | `tiktoken` (`o200k_base` & `cl100k_base`) on exact `facebook/react` command outputs |
+| **Headless agents tested** | Claude Code `2.1.337` (`claude-opus-5-5`), OpenAI Codex `0.172.0`, Google Antigravity `1.0.1` (`gemini-4-neon-high`), Nous Hermes Agent `0.22.4` (`glm-5.3`) |
 | **Primary corpus** | `facebook/react` at pinned commit `edae846a9a17442c00429f2b15375afbfa0376c9` |
 | **Secondary corpora** | `code-map` itself (Rust + TypeScript) and a 60-commit `history-fixture` |
 
-Both `examples/agent_vs_codemap.rs` and `benches/codemap.rs` automatically fetch `facebook/react` at the pinned commit into `target/bench/react` on first run and generate the 60-commit `history-fixture` in `target/bench/history-fixture`:
+### Headless multi-agent token methodology
+
+To measure end-to-end session token consumption beyond raw payload bytes, `scripts/bench-headless-agents.mjs` runs each installed coding agent CLI headlessly on two identical checkouts of **`facebook/react` (`edae846a9a`, 4,584 source files)** — a clean baseline checkout without `.codemap.toml` vs. an indexed checkout wired to `codemap mcp`:
+
+- **Claude Code (`claude -p --output-format json`)**: `--setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence`, comparing native `--allowedTools "Glob,Grep,Read"` against `Glob,Grep,Read,ToolSearch,mcp__codemap__*`.
+- **OpenAI Codex (`codex exec --json`)**: `--ephemeral --ignore-user-config -s read-only`, comparing vanilla read-only search against `-c mcp_servers.codemap.*` + `.agents/skills/codemap/SKILL.md`. *(Symbol Lookup `With codemap` was skipped after the account's ChatGPT usage limit was reached on run 6/6; Codex's aggregate reflects its 2 completed head-to-head tasks: Blast Radius + Package Map.)*
+- **Google Antigravity (`agy -p --dangerously-skip-permissions`)**: comparing baseline workspace search against workspace-scoped `.agents/plugins/codemap/`, reading exact per-turn `input_tokens`, `cache_read_tokens`, and `output_tokens` from `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`.
+- **Nous Hermes Agent (`hermes --ignore-rules -z --usage-file`)**: comparing native `-t file` (`read_file`, `search_files`) against `-t file,codemap` with the portable `codemap` plugin enabled.
+
+Each run caps exploration at **4 tool-call rounds** (preventing baseline runs from timing out during exhaustive multi-hop manual grep loops). Two token views are reported from each harness's native API telemetry:
+
+1. **Total Session Tokens**: every input token (cached + uncached) and output token processed across all turns of the session.
+2. **Fresh Context + Output Tokens**: newly ingested tool results, prompts, and model completions excluding repeated prompt-cache reads.
+
+Both `examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mjs`, and `benches/codemap.rs` reproduce the results on demand:
 
 ```bash
 # 1. Head-to-head Default Agent Search vs. codemap accuracy & payload benchmark
 cargo run --release --example agent_vs_codemap
 
-# 2. Criterion microbenchmarks (cold sync, resync, PageRank, CODEOWNERS, hooks, history)
+# 2. Headless multi-agent token consumption + tiktoken payload BPE benchmark
+node scripts/bench-headless-agents.mjs
+
+# 3. Criterion microbenchmarks (cold sync, resync, PageRank, CODEOWNERS, hooks, history)
 cargo bench --bench codemap -- --save-baseline before
 ```

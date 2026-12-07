@@ -1,0 +1,578 @@
+{
+  "generated_at": "2026-12-07T18:09:25.614Z",
+  "corpus": {
+    "repo": "facebook/react",
+    "commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
+    "indexed_files": 4584
+  },
+  "tasks": [
+    {
+      "id": "blast_radius",
+      "label": "Blast Radius",
+      "short": "01 Blast Radius"
+    },
+    {
+      "id": "package_map",
+      "label": "Package Map",
+      "short": "02 Package Map"
+    },
+    {
+      "id": "symbol_lookup",
+      "label": "Symbol Lookup",
+      "short": "03 Symbol Lookup"
+    }
+  ],
+  "payloads": {
+    "tokenizer": "tiktoken o200k_base (and cl100k_base)",
+    "blast_radius": {
+      "default_bytes": 81600,
+      "default_tokens_o200k": 19899,
+      "default_tokens_cl100k": 19886,
+      "codemap_bytes": 915,
+      "codemap_tokens_o200k": 209,
+      "codemap_tokens_cl100k": 209
+    },
+    "package_map": {
+      "file_count": 131,
+      "default_bytes": 1682217,
+      "default_tokens_o200k": 378667,
+      "default_tokens_cl100k": 378433,
+      "codemap_bytes": 43564,
+      "codemap_tokens_o200k": 11135,
+      "codemap_tokens_cl100k": 11135
+    },
+    "symbol_lookup": {
+      "default_lines": 1071,
+      "default_bytes": 141463,
+      "default_tokens_o200k": 33258,
+      "default_tokens_cl100k": 32548,
+      "codemap_decls": 38,
+      "codemap_bytes": 13587,
+      "codemap_tokens_o200k": 3407,
+      "codemap_tokens_cl100k": 3382
+    }
+  },
+  "agents": {
+    "claude": {
+      "id": "claude",
+      "name": "Claude Code",
+      "logo": "/agents/claude.svg",
+      "cli": "claude -p",
+      "cli_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "completed_task_count": 3,
+      "aggregate": {
+        "default_total_tokens": 323771,
+        "codemap_total_tokens": 340056,
+        "total_reduction_pct": -5,
+        "total_ratio": 0.95,
+        "default_fresh_tokens": 33812,
+        "codemap_fresh_tokens": 59211,
+        "fresh_reduction_pct": -75.1,
+        "fresh_ratio": 0.57,
+        "default_turns": 18,
+        "codemap_turns": 18,
+        "default_duration_ms": 76646,
+        "codemap_duration_ms": 58529
+      },
+      "tasks": {
+        "blast_radius": {
+          "default": {
+            "agent": "claude",
+            "mode": "default",
+            "task": "blast_radius",
+            "model": "claude-opus-5-5",
+            "total_tokens": 103754,
+            "fresh_tokens": 9999,
+            "fresh_input_tokens": 7699,
+            "cached_input_tokens": 93755,
+            "output_tokens": 2300,
+            "turns": 4,
+            "tool_calls": 3,
+            "duration_ms": 22298,
+            "cost_usd": 0.1263,
+            "answer_preview": "I didn't find an index or MCP tool, so these numbers come from grep within the round limit. They are a best estimate, not an exact graph count.\n\n**(2) Direct importers (verified)**\n\n`Pipeline.ts` is imported directly by 3 files:\n- `compiler/packages/babel-plug"
+          },
+          "codemap": {
+            "agent": "claude",
+            "mode": "codemap",
+            "task": "blast_radius",
+            "model": "claude-opus-5-5",
+            "total_tokens": 84315,
+            "fresh_tokens": 14411,
+            "fresh_input_tokens": 13402,
+            "cached_input_tokens": 69904,
+            "output_tokens": 1009,
+            "turns": 4,
+            "tool_calls": 3,
+            "duration_ms": 9454,
+            "cost_usd": 0.1413,
+            "answer_preview": "These numbers come from the codemap index's full import graph, using `file_context` and `impact` in one round.\n\n**1. Total dependents (direct and transitive): 117 files**, up to 5 import levels deep. Most of that count is cycle fan-out rather than real usage. "
+          },
+          "total_reduction_pct": 18.7,
+          "total_ratio": 1.23,
+          "fresh_reduction_pct": -44.1,
+          "fresh_ratio": 0.69
+        },
+        "package_map": {
+          "default": {
+            "agent": "claude",
+            "mode": "default",
+            "task": "package_map",
+            "model": "claude-opus-5-5",
+            "total_tokens": 139384,
+            "fresh_tokens": 14851,
+            "fresh_input_tokens": 11615,
+            "cached_input_tokens": 124533,
+            "output_tokens": 3236,
+            "turns": 11,
+            "tool_calls": 10,
+            "duration_ms": 30336,
+            "cost_usd": 0.1825,
+            "answer_preview": "These are relative-import counts from grep. I didn't have an index or MCP tool, so the numbers are best-effort and not an exact full-graph count. \"Files\" means how many files import the module.\n\n| # | Hub module | Importing files | Key exports |\n|---|---|---|-"
+          },
+          "codemap": {
+            "agent": "claude",
+            "mode": "codemap",
+            "task": "package_map",
+            "model": "claude-opus-5-5",
+            "total_tokens": 175168,
+            "fresh_tokens": 33889,
+            "fresh_input_tokens": 30637,
+            "cached_input_tokens": 141279,
+            "output_tokens": 3252,
+            "turns": 11,
+            "tool_calls": 10,
+            "duration_ms": 28885,
+            "cost_usd": 0.3383,
+            "answer_preview": "HIR is clearly the top hub. The other four are ranked from approximate import counts, not exact graph figures.\n\n**How I got these numbers (3 rounds):**\n- The codemap index's PageRank ranks `src/HIR/HIR.ts` first (score 0.0296). It reports 127 transitive depend"
+          },
+          "total_reduction_pct": -25.7,
+          "total_ratio": 0.8,
+          "fresh_reduction_pct": -128.2,
+          "fresh_ratio": 0.44
+        },
+        "symbol_lookup": {
+          "default": {
+            "agent": "claude",
+            "mode": "default",
+            "task": "symbol_lookup",
+            "model": "claude-opus-5-5",
+            "total_tokens": 80633,
+            "fresh_tokens": 8962,
+            "fresh_input_tokens": 6121,
+            "cached_input_tokens": 71671,
+            "output_tokens": 2841,
+            "turns": 3,
+            "tool_calls": 2,
+            "duration_ms": 24012,
+            "cost_usd": 0.1201,
+            "answer_preview": "I found **48 declarations**: 46 in JS/TS/Flow and 2 in Rust. There was no index or MCP tool, so this comes from two regex searches, not a full AST graph. I left out 6 import-like matches (3 `type EnvironmentConfig` re-exports and 3 `require(...)` bindings) and"
+          },
+          "codemap": {
+            "agent": "claude",
+            "mode": "codemap",
+            "task": "symbol_lookup",
+            "model": "claude-opus-5-5",
+            "total_tokens": 80573,
+            "fresh_tokens": 10911,
+            "fresh_input_tokens": 8389,
+            "cached_input_tokens": 69662,
+            "output_tokens": 2522,
+            "turns": 3,
+            "tool_calls": 2,
+            "duration_ms": 20190,
+            "cost_usd": 0.1315,
+            "answer_preview": "I ran one codemap `symbol_search` for `Environment`. It's a case-insensitive name search over the full index, and it returned **38 declarations** with nothing cut off. Four of them are really `require(...)` bindings, which are imports, so the **strict count is"
+          },
+          "total_reduction_pct": 0.1,
+          "total_ratio": 1,
+          "fresh_reduction_pct": -21.7,
+          "fresh_ratio": 0.82
+        }
+      }
+    },
+    "codex": {
+      "id": "codex",
+      "name": "OpenAI Codex",
+      "logo": "/agents/codex.svg",
+      "cli": "codex exec",
+      "cli_version": "codex-cli 0.172.0",
+      "model": "codex",
+      "completed_task_count": 2,
+      "note": "Symbol Lookup (With codemap) skipped after ChatGPT subscription usage cap hit on run 6/6; aggregate reflects the 2 completed head-to-head tasks (Blast Radius + Package Map).",
+      "aggregate": {
+        "default_total_tokens": 324163,
+        "codemap_total_tokens": 184139,
+        "total_reduction_pct": 43.2,
+        "total_ratio": 1.76,
+        "default_fresh_tokens": 60355,
+        "codemap_fresh_tokens": 55499,
+        "fresh_reduction_pct": 8,
+        "fresh_ratio": 1.09,
+        "default_turns": 2,
+        "codemap_turns": 2,
+        "default_duration_ms": 118000,
+        "codemap_duration_ms": 44200
+      },
+      "tasks": {
+        "blast_radius": {
+          "default": {
+            "agent": "codex",
+            "mode": "default",
+            "task": "blast_radius",
+            "model": "codex",
+            "total_tokens": 161278,
+            "fresh_tokens": 31870,
+            "turns": 1,
+            "duration_ms": 63900
+          },
+          "codemap": {
+            "agent": "codex",
+            "mode": "codemap",
+            "task": "blast_radius",
+            "model": "codex",
+            "total_tokens": 68942,
+            "fresh_tokens": 15822,
+            "turns": 1,
+            "duration_ms": 20600
+          },
+          "total_reduction_pct": 57.3,
+          "total_ratio": 2.34,
+          "fresh_reduction_pct": 50.4,
+          "fresh_ratio": 2.01
+        },
+        "package_map": {
+          "default": {
+            "agent": "codex",
+            "mode": "default",
+            "task": "package_map",
+            "model": "codex",
+            "total_tokens": 162885,
+            "fresh_tokens": 28485,
+            "turns": 1,
+            "duration_ms": 54100
+          },
+          "codemap": {
+            "agent": "codex",
+            "mode": "codemap",
+            "task": "package_map",
+            "model": "codex",
+            "total_tokens": 115197,
+            "fresh_tokens": 39677,
+            "turns": 1,
+            "duration_ms": 23600
+          },
+          "total_reduction_pct": 29.3,
+          "total_ratio": 1.41,
+          "fresh_reduction_pct": -39.3,
+          "fresh_ratio": 0.72
+        },
+        "symbol_lookup": {
+          "default": {
+            "agent": "codex",
+            "mode": "default",
+            "task": "symbol_lookup",
+            "model": "codex",
+            "total_tokens": 66721,
+            "fresh_tokens": 26529,
+            "turns": 1,
+            "duration_ms": 22900
+          },
+          "codemap": null,
+          "quota_limited": true
+        }
+      }
+    },
+    "antigravity": {
+      "id": "antigravity",
+      "name": "Google Antigravity",
+      "logo": "/agents/antigravity.svg",
+      "cli": "agy -p",
+      "cli_version": "1.5.25",
+      "model": "gemini-4-neon-high",
+      "completed_task_count": 3,
+      "aggregate": {
+        "default_total_tokens": 522316,
+        "codemap_total_tokens": 500290,
+        "total_reduction_pct": 4.2,
+        "total_ratio": 1.04,
+        "default_fresh_tokens": 167547,
+        "codemap_fresh_tokens": 156031,
+        "fresh_reduction_pct": 6.9,
+        "fresh_ratio": 1.07,
+        "default_turns": 15,
+        "codemap_turns": 15,
+        "default_duration_ms": 418391,
+        "codemap_duration_ms": 330063
+      },
+      "tasks": {
+        "blast_radius": {
+          "default": {
+            "agent": "antigravity",
+            "mode": "default",
+            "task": "blast_radius",
+            "model": "gemini-4-neon-high",
+            "conversation_id": "22ebad44-5526-4110-adb3-9a0459d3f887",
+            "total_tokens": 168731,
+            "fresh_tokens": 54890,
+            "fresh_input_tokens": 42610,
+            "cached_input_tokens": 113841,
+            "output_tokens": 12280,
+            "turns": 5,
+            "tool_calls": 14,
+            "codemap_tool_calls": 0,
+            "duration_ms": 141846,
+            "answer_preview": "Here is the blast radius for editing [Pipeline.ts](file:///Users/johnmclaughlin/projects/code-map/target/bench/worktrees/react-baseline/compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts) (determined via 4 bounded `rg`/`find` rounds; no s"
+          },
+          "codemap": {
+            "agent": "antigravity",
+            "mode": "codemap",
+            "task": "blast_radius",
+            "model": "gemini-4-neon-high",
+            "conversation_id": "0da796eb-1eae-4bd7-a3b1-220126c30d0f",
+            "total_tokens": 161463,
+            "fresh_tokens": 45777,
+            "fresh_input_tokens": 40103,
+            "cached_input_tokens": 115686,
+            "output_tokens": 5674,
+            "turns": 5,
+            "tool_calls": 7,
+            "codemap_tool_calls": 5,
+            "duration_ms": 78984,
+            "answer_preview": "Blast radius of editing [Pipeline.ts](file:///Users/johnmclaughlin/projects/code-map/target/bench/react/compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts) (via `codemap` full-graph index, `truncated: false`, plus cross-package verificati"
+          },
+          "total_reduction_pct": 4.3,
+          "total_ratio": 1.05,
+          "fresh_reduction_pct": 16.6,
+          "fresh_ratio": 1.2
+        },
+        "package_map": {
+          "default": {
+            "agent": "antigravity",
+            "mode": "default",
+            "task": "package_map",
+            "model": "gemini-4-neon-high",
+            "conversation_id": "50a17035-65fb-409a-b761-0178caae783d",
+            "total_tokens": 162057,
+            "fresh_tokens": 50244,
+            "fresh_input_tokens": 41755,
+            "cached_input_tokens": 111813,
+            "output_tokens": 8489,
+            "turns": 5,
+            "tool_calls": 9,
+            "codemap_tool_calls": 0,
+            "duration_ms": 121208,
+            "answer_preview": "Based on direct relative import counts across `compiler/packages/babel-plugin-react-compiler/src` (**131** non-test `.ts` source files; **415** total `.ts`/`.tsx` files including `__tests__`), the top 5 architectural hub modules are:\n\n1. **[HIR/index.ts](file:"
+          },
+          "codemap": {
+            "agent": "antigravity",
+            "mode": "codemap",
+            "task": "package_map",
+            "model": "gemini-4-neon-high",
+            "conversation_id": "fc627ae2-b45f-4be6-8ceb-7090855c76c5",
+            "total_tokens": 175132,
+            "fresh_tokens": 56889,
+            "fresh_input_tokens": 47735,
+            "cached_input_tokens": 118243,
+            "output_tokens": 9154,
+            "turns": 5,
+            "tool_calls": 8,
+            "codemap_tool_calls": 7,
+            "duration_ms": 123025,
+            "answer_preview": "Within the 4-round cap, `codemap`'s `repo_map` (focused on `compiler/packages/babel-plugin-react-compiler/src` across 4,200 indexed / 384 unparsed files) confirmed **#1** with exact PageRank and `file_context` metrics before truncating on `HIR.ts`'s large decl"
+          },
+          "total_reduction_pct": -8.1,
+          "total_ratio": 0.93,
+          "fresh_reduction_pct": -13.2,
+          "fresh_ratio": 0.88
+        },
+        "symbol_lookup": {
+          "default": {
+            "agent": "antigravity",
+            "mode": "default",
+            "task": "symbol_lookup",
+            "model": "gemini-4-neon-high",
+            "conversation_id": "4474bcd9-6219-490b-bff8-34d0026d05b6",
+            "total_tokens": 191528,
+            "fresh_tokens": 62413,
+            "fresh_input_tokens": 46311,
+            "cached_input_tokens": 129115,
+            "output_tokens": 16102,
+            "turns": 5,
+            "tool_calls": 14,
+            "codemap_tool_calls": 0,
+            "duration_ms": 155337,
+            "answer_preview": "Found **48** verified AST symbol declarations matching the substring `Environment` across the repository (via `rg` across `.js`, `.ts`, `.tsx`, and `.rs` files in 4 rounds; no AST/code-index MCP tool is attached).\n\n### Summary by Declaration Kind\n- **Classes:*"
+          },
+          "codemap": {
+            "agent": "antigravity",
+            "mode": "codemap",
+            "task": "symbol_lookup",
+            "model": "gemini-4-neon-high",
+            "conversation_id": "6ec7060b-f7f6-4ace-8daa-0395ecebbf2f",
+            "total_tokens": 163695,
+            "fresh_tokens": 53365,
+            "fresh_input_tokens": 40756,
+            "cached_input_tokens": 110330,
+            "output_tokens": 12609,
+            "turns": 5,
+            "tool_calls": 5,
+            "codemap_tool_calls": 3,
+            "duration_ms": 128054,
+            "answer_preview": "### Summary Counts\n\n- **`codemap` AST index (`symbol_search`, case-insensitive, untruncated across 4,584 files / 384 unparsed):** **38** hits across **24** files\n  - **34** true declarations (**26** exact-case `Environment`, **8** lowercase/uppercase `environm"
+          },
+          "total_reduction_pct": 14.5,
+          "total_ratio": 1.17,
+          "fresh_reduction_pct": 14.5,
+          "fresh_ratio": 1.17
+        }
+      }
+    },
+    "hermes": {
+      "id": "hermes",
+      "name": "Nous Hermes Agent",
+      "logo": "/agents/hermes.svg",
+      "cli": "hermes -z",
+      "cli_version": "Hermes Agent v0.22.4 (2026.9.24) · stable · local 4d04303818b6",
+      "model": "glm-5.3",
+      "completed_task_count": 3,
+      "aggregate": {
+        "default_total_tokens": 396788,
+        "codemap_total_tokens": 137345,
+        "total_reduction_pct": 65.4,
+        "total_ratio": 2.89,
+        "default_fresh_tokens": 170228,
+        "codemap_fresh_tokens": 66689,
+        "fresh_reduction_pct": 60.8,
+        "fresh_ratio": 2.55,
+        "default_turns": 14,
+        "codemap_turns": 12,
+        "default_duration_ms": 860324,
+        "codemap_duration_ms": 357780
+      },
+      "tasks": {
+        "blast_radius": {
+          "default": {
+            "agent": "hermes",
+            "mode": "default",
+            "task": "blast_radius",
+            "model": "glm-5.3",
+            "provider": "zai",
+            "total_tokens": 121875,
+            "fresh_tokens": 58387,
+            "fresh_input_tokens": 35087,
+            "cached_input_tokens": 63488,
+            "output_tokens": 23300,
+            "turns": 5,
+            "tool_calls": 4,
+            "duration_ms": 299216,
+            "cost_usd": 0,
+            "answer_preview": "All four rounds used. No code-index/MCP tool exists for this repo, so these are verified layered findings (import-graph via content search, no crawling).\n\nBLAST RADIUS — compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts\n\n(1) TOTAL DEPEND"
+          },
+          "codemap": {
+            "agent": "hermes",
+            "mode": "codemap",
+            "task": "blast_radius",
+            "model": "glm-5.3",
+            "provider": "zai",
+            "total_tokens": 57181,
+            "fresh_tokens": 31837,
+            "fresh_input_tokens": 19509,
+            "cached_input_tokens": 25344,
+            "output_tokens": 12328,
+            "turns": 4,
+            "tool_calls": 3,
+            "duration_ms": 139596,
+            "cost_usd": 0,
+            "answer_preview": "Blast radius for compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts\n(source: codemap MCP impact + file_context over the full import graph, \"truncated\": false; cross-checked with direct file searches. 3 tool rounds used.)\n\n1) Total files d"
+          },
+          "total_reduction_pct": 53.1,
+          "total_ratio": 2.13,
+          "fresh_reduction_pct": 45.5,
+          "fresh_ratio": 1.83
+        },
+        "package_map": {
+          "default": {
+            "agent": "hermes",
+            "mode": "default",
+            "task": "package_map",
+            "model": "glm-5.3",
+            "provider": "zai",
+            "total_tokens": 155496,
+            "fresh_tokens": 57448,
+            "fresh_input_tokens": 35121,
+            "cached_input_tokens": 98048,
+            "output_tokens": 22327,
+            "turns": 5,
+            "tool_calls": 4,
+            "duration_ms": 261045,
+            "cost_usd": 0,
+            "answer_preview": "Done in 4 tool-call rounds. No graph-index/MCP tool exists for this repo, so I measured import fan-in directly with per-module import-specifier searches (files containing an import of that module) — all counts below are exact search totals, not estimates. src "
+          },
+          "codemap": {
+            "agent": "hermes",
+            "mode": "codemap",
+            "task": "package_map",
+            "model": "glm-5.3",
+            "provider": "zai",
+            "total_tokens": 54883,
+            "fresh_tokens": 25187,
+            "fresh_input_tokens": 14252,
+            "cached_input_tokens": 29696,
+            "output_tokens": 10935,
+            "turns": 5,
+            "tool_calls": 4,
+            "duration_ms": 154694,
+            "cost_usd": 0,
+            "answer_preview": "Done within the 4-round budget (tool_describe → repo_map → spillover read → capped repo_map + 3 file_context probes). Here are the verified findings.\n\nCodemap full-graph numbers (repo: /Users/johnmclaughlin/projects/code-map/target/bench/react)\n- 4,200 indexed"
+          },
+          "total_reduction_pct": 64.7,
+          "total_ratio": 2.83,
+          "fresh_reduction_pct": 56.2,
+          "fresh_ratio": 2.28
+        },
+        "symbol_lookup": {
+          "default": {
+            "agent": "hermes",
+            "mode": "default",
+            "task": "symbol_lookup",
+            "model": "glm-5.3",
+            "provider": "zai",
+            "total_tokens": 119417,
+            "fresh_tokens": 54393,
+            "fresh_input_tokens": 29248,
+            "cached_input_tokens": 65024,
+            "output_tokens": 25145,
+            "turns": 4,
+            "tool_calls": 3,
+            "duration_ms": 300063,
+            "cost_usd": 0,
+            "answer_preview": "Done — 3 tool-call rounds used. No AST-index/code-graph MCP is connected in this session (anilize/format_inspect are doc/db tools, not a JS/TS symbol index), so these are verified repo-wide declaration-keyword searches, checked line-by-line — not full-graph in"
+          },
+          "codemap": {
+            "agent": "hermes",
+            "mode": "codemap",
+            "task": "symbol_lookup",
+            "model": "glm-5.3",
+            "provider": "zai",
+            "total_tokens": 25281,
+            "fresh_tokens": 9665,
+            "fresh_input_tokens": 3837,
+            "cached_input_tokens": 15616,
+            "output_tokens": 5828,
+            "turns": 3,
+            "tool_calls": 2,
+            "duration_ms": 63490,
+            "cost_usd": 0,
+            "answer_preview": "Total: 38 declarations (codemap symbol_search over the full index, case-insensitive substring \"Environment\", truncated=false — so this is the exact full-graph count). Definitions only; no imports or call sites are included. Zero interfaces matched.\n\nKind break"
+          },
+          "total_reduction_pct": 78.8,
+          "total_ratio": 4.72,
+          "fresh_reduction_pct": 82.2,
+          "fresh_ratio": 5.63
+        }
+      }
+    }
+  }
+}

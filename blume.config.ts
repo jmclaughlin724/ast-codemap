@@ -121,15 +121,7 @@ export default defineConfig({
   },
   seo: {
     og: {
-      enabled: true,
-      logo: "/logo.svg",
-      palette: {
-        accent: "#F26A1B",
-        background: "#141414",
-        foreground: "#F2F1EC",
-        muted: "#A09F97",
-        border: "#2C2C29",
-      },
+      image: "/og/social-card.png",
     },
     software: {
       license: "MIT",
