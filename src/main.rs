@@ -105,20 +105,32 @@ fn run(cli: Cli) -> Result<()> {
                 database: repo.db_path.display().to_string(),
             },
         ),
-        Command::Map { focus, max_chars } => {
-            emit(json, &render::repo_map(&ctx, &focus, max_chars)?)
-        }
+        Command::Map {
+            focus,
+            limit,
+            max_chars,
+        } => emit(json, &render::repo_map(&ctx, &focus, limit, max_chars)?),
         Command::Context { path, max_chars } => {
             emit(json, &render::file_context(&ctx, &path, max_chars)?)
         }
         Command::Symbols {
             query,
             kind,
+            path_prefix,
+            exported_only,
             limit,
             max_chars,
         } => emit(
             json,
-            &render::symbol_search(&ctx, &query, kind.as_deref(), limit, max_chars)?,
+            &render::symbol_search(
+                &ctx,
+                &query,
+                kind.as_deref(),
+                path_prefix.as_deref(),
+                exported_only,
+                limit,
+                max_chars,
+            )?,
         ),
         Command::Impact {
             base,

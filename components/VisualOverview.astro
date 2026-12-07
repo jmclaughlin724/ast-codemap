@@ -105,23 +105,23 @@ const integrationsHref = `${base}/integrations`;
     <div class="flex flex-col justify-between gap-2 p-5">
       <dt class="co-label flex items-center justify-between">
         <span>Blast Radius</span>
-        <span class="text-brand-ink">vs 7 / 117 Grep</span>
+        <span class="text-brand-ink">vs 12 / 148 Grep</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        117 / 117
+        148 / 148
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Every dependent &amp; 7 / 7 test suites found (0 false alarms)</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Every dependent &amp; 21 / 21 test suites found (0 false alarms)</p>
     </div>
 
     <div class="flex flex-col justify-between gap-2 p-5">
       <dt class="co-label flex items-center justify-between">
         <span>Context Footprint</span>
-        <span class="text-brand-ink">209 tok &middot; 915 B</span>
+        <span class="text-brand-ink">455 tok &middot; 2.1 KB</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        95&times; fewer tokens
+        29&times;&ndash;155&times; fewer tokens
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">PreToolUse hook vs 19.9k tok (81.6 KB) Grep; up to 65% lower agent session tokens</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Compact MCP &amp; hook context vs raw grep/reads; 43%&ndash;65% lower agent session tokens</p>
     </div>
 
     <div class="flex flex-col justify-between gap-2 p-5">
@@ -175,7 +175,7 @@ const integrationsHref = `${base}/integrations`;
         <svg viewBox="0 0 760 228" class="block h-auto w-full min-w-[580px]" role="img" aria-label="Agent turn trace comparing Glob/Grep detours against codemap direct graph query">
           <!-- Top lane: Without codemap -->
           <text x="12" y="20" class="cm-svg-mono" fill="var(--dim)">WITHOUT CODEMAP · GLOB / GREP / READ</text>
-          <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def">8–15 TURNS · 81.6 KB · 7 / 117 FOUND</text>
+          <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def">8–15 TURNS · 81.6 KB · 12 / 148 FOUND</text>
 
           <path d="M148 64 H206" fill="none" stroke="var(--foreground)" stroke-opacity="0.28" stroke-width="1.4" stroke-dasharray="4 4" />
           <path d="M356 54 H390 V46 H420" fill="none" stroke="var(--warning)" stroke-width="1.5" stroke-dasharray="4 4" />
@@ -191,21 +191,21 @@ const integrationsHref = `${base}/integrations`;
           <text x="281" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-n2">40 text matches</text>
 
           <rect x="420" y="29" width="148" height="32" rx="7" fill="var(--card)" stroke="var(--warning)" stroke-dasharray="3 3" />
-          <text x="494" y="49" text-anchor="middle" class="cm-svg-mono" fill="var(--foreground)" id="cm-vo-def-fp">32 false alarms</text>
+          <text x="494" y="49" text-anchor="middle" class="cm-svg-mono" fill="var(--foreground)" id="cm-vo-def-fp">27 false alarms</text>
 
           <rect x="420" y="68" width="148" height="32" rx="7" fill="var(--card)" stroke="var(--border)" stroke-dasharray="3 3" />
-          <text x="494" y="88" text-anchor="middle" class="cm-svg-mono" fill="var(--muted-foreground)" id="cm-vo-def-fn">110 missed callers</text>
+          <text x="494" y="88" text-anchor="middle" class="cm-svg-mono" fill="var(--muted-foreground)" id="cm-vo-def-fn">136 missed callers</text>
 
           <rect x="618" y="36" width="130" height="56" rx="10" fill="var(--popover)" stroke="var(--warning)" />
           <text x="683" y="60" text-anchor="middle" class="cm-svg-t" id="cm-vo-def-out">Partial view</text>
-          <text x="683" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-sub">4/7 tests missed</text>
+          <text x="683" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-sub">18/21 tests missed</text>
 
           <!-- Divider -->
           <line x1="12" y1="114" x2="748" y2="114" stroke="var(--border)" />
 
           <!-- Bottom lane: With codemap -->
           <text x="12" y="136" class="cm-svg-mono" fill="var(--brand-ink)">WITH CODEMAP · AST + SQLITE GRAPH</text>
-          <text x="748" y="136" text-anchor="end" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-t-cm">1 HOOK · 915 B · 117 / 117 FOUND</text>
+          <text x="748" y="136" text-anchor="end" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-t-cm">1 HOOK · 2.1 KB · 148 / 148 FOUND</text>
 
           <path d="M148 182 H206" fill="none" stroke="var(--foreground)" stroke-opacity="0.4" stroke-width="1.6" />
           <path d="M356 182 H414" fill="none" stroke="var(--brand)" stroke-width="1.8" />
@@ -227,7 +227,7 @@ const integrationsHref = `${base}/integrations`;
           <rect x="618" y="152" width="130" height="60" rx="10" fill="var(--popover)" stroke="var(--brand)" stroke-width="2" id="cm-vo-n-out" />
           <rect x="626" y="160" width="6" height="6" fill="var(--success)" />
           <text x="685" y="177" text-anchor="middle" class="cm-svg-t" id="cm-vo-cm-out">Pre-Edit Note</text>
-          <text x="685" y="195" text-anchor="middle" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-cm-sub">915 B · 4.1 ms</text>
+          <text x="685" y="195" text-anchor="middle" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-cm-sub">2.1 KB · 4.1 ms</text>
         </svg>
       </div>
     </div>
@@ -241,23 +241,23 @@ const integrationsHref = `${base}/integrations`;
 
       <div>
         <p class="m-0 font-display text-[44px] leading-none font-[560] tracking-[-0.045em] text-panel-foreground" id="cm-vo-stage-big">
-          117 / 117
+          148 / 148
         </p>
         <p class="m-0 mt-2 text-[14px] leading-relaxed text-panel-foreground/75" id="cm-vo-stage-cm-note">
-          PreToolUse injects all 117 callers, 7/7 covering test suites, CODEOWNERS, and .sql co-changes in 915 bytes.
+          PreToolUse injects all 148 cross-package callers, 21/21 covering test suites, CODEOWNERS, and .sql co-changes in 2.1 KB (455 tokens).
         </p>
       </div>
 
       <div class="space-y-2 border-t border-white/15 pt-4">
         <div class="flex items-center justify-between text-[12px]">
           <span class="co-mono text-panel-foreground/60">Default Glob/Grep</span>
-          <span class="co-mono text-warning" id="cm-vo-stage-def-val">7 / 117 (6%)</span>
+          <span class="co-mono text-warning" id="cm-vo-stage-def-val">12 / 148 (8%)</span>
         </div>
         <div class="h-1.5 overflow-hidden rounded-full bg-white/12">
-          <div id="cm-vo-stage-def-bar" class="h-full bg-warning transition-[width] duration-500" style="width:6%"></div>
+          <div id="cm-vo-stage-def-bar" class="h-full bg-warning transition-[width] duration-500" style="width:8%"></div>
         </div>
         <p class="m-0 text-[12px] leading-snug text-panel-foreground/60" id="cm-vo-stage-def-note">
-          32 false alarms and 110 missed indirect callers behind index.ts.
+          27 false alarms and 136 missed indirect &amp; cross-package callers behind index.ts.
         </p>
       </div>
     </div>
@@ -436,11 +436,11 @@ const integrationsHref = `${base}/integrations`;
         chip: "Blast radius",
         cmd: "codemap impact .../Entrypoint/Pipeline.ts",
         lines: [
-          { t: "muted", s: "# AST reverse walk · pure barrel symbol filter enabled" },
-          { t: "ok", s: "117 / 117 transitive dependents found (0 false positives)" },
-          { t: "ok", s: "7 / 7 covering test suites (incl. 4 indirect via index.ts)" },
-          { t: "brand", s: "PreToolUse payload: 915 B (89x smaller than 81.6 KB Grep)" },
-          { t: "done", s: "All 117 callers & 7 test suites vs 7/117 Grep · 4.1 ms" },
+          { t: "muted", s: "# AST + workspace reverse walk · pure barrel symbol filter enabled" },
+          { t: "ok", s: "148 / 148 transitive dependents found (0 false positives)" },
+          { t: "ok", s: "21 / 21 covering test suites (incl. cross-package & barrel tests)" },
+          { t: "brand", s: "PreToolUse payload: 2.1 KB / 455 tok (44x fewer tok than Grep)" },
+          { t: "done", s: "All 148 callers & 21 test suites vs 12/148 Grep · 4.1 ms" },
         ],
       },
       {
@@ -448,11 +448,11 @@ const integrationsHref = `${base}/integrations`;
         chip: "Covering tests",
         cmd: "codemap context .../Entrypoint/Pipeline.ts",
         lines: [
-          { t: "muted", s: "# Multi-hop test discovery + CODEOWNERS" },
+          { t: "muted", s: "# Multi-hop & cross-package test discovery + CODEOWNERS" },
           { t: "ok", s: "CodegenReactiveFunction-test.ts (hop 2 via index.ts)" },
           { t: "ok", s: "DisjointSet-test.ts · Logger-test.ts · parseConfigPragma-test.ts" },
-          { t: "brand", s: "Glob '*pipeline*test*' missed 7/7 · Grep missed 4/7" },
-          { t: "done", s: "7 / 7 suites surfaced before first edit · exit 0" },
+          { t: "brand", s: "Glob '*pipeline*test*' missed 21/21 · Grep missed 18/21" },
+          { t: "done", s: "21 / 21 suites surfaced before first edit · exit 0" },
         ],
       },
       {
@@ -460,10 +460,10 @@ const integrationsHref = `${base}/integrations`;
         chip: "Core hubs",
         cmd: "codemap map --focus babel-plugin-react-compiler/src",
         lines: [
-          { t: "muted", s: "# Weighted PageRank over 6,238 AST import edges (7.6 ms)" },
+          { t: "muted", s: "# Weighted PageRank over 8,380 AST import edges (7.6 ms)" },
           { t: "ok", s: "1. HIR/HIR.ts · 2. CompilerError.ts · 3. Utils/Result.ts" },
           { t: "ok", s: "4. HIR/Environment.ts · 5. HIR/Types.ts (10/10 hubs)" },
-          { t: "brand", s: "44.3 KB public outlines vs 1.68 MB raw source (38x smaller)" },
+          { t: "brand", s: "9.4 KB public outlines vs 1.68 MB raw source (179x smaller)" },
           { t: "done", s: "10 / 10 core hubs vs 2 / 10 Glob heuristic · exit 0" },
         ],
       },
@@ -517,22 +517,22 @@ const integrationsHref = `${base}/integrations`;
     const STAGES = [
       {
         id: "orient", label: "01 Session", kicker: "01 · SESSIONSTART", lat: "175.6 ms",
-        tDef: "BLIND GLOB · 1.68 MB · 2 / 10 HUBS", tCm: "SESSION HOOK · 44.3 KB · 10 / 10 HUBS",
+        tDef: "BLIND GLOB · 1.68 MB · 2 / 10 HUBS", tCm: "FOCUSED MAP · 9.4 KB · 10 / 10 HUBS",
         defN2: "17 filename guesses", defFp: "15 non-hub files", defFn: "8/10 hubs missed",
         defOut: "Wrong entrypoints", defSub: "2/10 hubs hit",
-        cmOut: "Ranked Outlines", cmSub: "44.3 KB · 7.6 ms",
-        big: "10 / 10 Hubs", cmNote: "Weighted PageRank surfaces all 10/10 true architectural hubs in compact outlines (38x smaller than raw package).",
+        cmOut: "Ranked Outlines", cmSub: "9.4 KB · 7.6 ms",
+        big: "10 / 10 Hubs", cmNote: "Weighted PageRank surfaces all 10/10 true architectural hubs in compact outlines (179x smaller than raw package).",
         defVal: "2 / 10 (20%)", defPct: 20, defNote: "Heuristic Glob (*index*, *Entrypoint*) misses HIR.ts, CompilerError.ts, and Environment.ts.",
         hot: "cm-vo-n-db",
       },
       {
         id: "pre", label: "02 Pre-Edit", kicker: "02 · PRETOOLUSE", lat: "4.1 ms",
-        tDef: "8–15 TURNS · 81.6 KB · 7 / 117 FOUND", tCm: "1 HOOK · 915 B · 117 / 117 FOUND",
-        defN2: "40 text matches", defFp: "32 false alarms", defFn: "110 missed callers",
-        defOut: "Partial view", defSub: "4/7 tests missed",
-        cmOut: "Pre-Edit Note", cmSub: "915 B · 4.1 ms",
-        big: "117 / 117", cmNote: "PreToolUse injects all 117 callers, 7/7 covering test suites, CODEOWNERS, and .sql co-changes in 915 bytes.",
-        defVal: "7 / 117 (6%)", defPct: 6, defNote: "Grep returns 32 false alarms while missing 110 indirect callers behind index.ts.",
+        tDef: "8–15 TURNS · 81.6 KB · 12 / 148 FOUND", tCm: "1 HOOK · 2.1 KB · 148 / 148 FOUND",
+        defN2: "40 text matches", defFp: "27 false alarms", defFn: "136 missed callers",
+        defOut: "Partial view", defSub: "18/21 tests missed",
+        cmOut: "Pre-Edit Note", cmSub: "2.1 KB · 4.1 ms",
+        big: "148 / 148", cmNote: "PreToolUse injects all 148 cross-package callers, 21/21 covering test suites, CODEOWNERS, and .sql co-changes in 2.1 KB (455 tokens).",
+        defVal: "12 / 148 (8%)", defPct: 8, defNote: "Grep returns 27 false alarms while missing 136 indirect & cross-package callers behind index.ts.",
         hot: "cm-vo-n-out",
       },
       {

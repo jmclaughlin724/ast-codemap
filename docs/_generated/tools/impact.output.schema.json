@@ -42,11 +42,29 @@
         "type": "string"
       }
     },
+    "total_dependents": {
+      "description": "Total files depending on `changed` at any depth (before truncation).",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "direct_dependents": {
+      "description": "Files directly importing `changed` (depth == 1, before truncation).",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
     "dependents": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/Dependent"
       }
+    },
+    "total_tests": {
+      "description": "Total covering test files (before truncation).",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
     },
     "tests": {
       "description": "Test files among the changed files and their dependents (including files with inline tests).",
@@ -70,7 +88,10 @@
     "base",
     "changed",
     "changed_not_indexed",
+    "total_dependents",
+    "direct_dependents",
     "dependents",
+    "total_tests",
     "tests",
     "reviewers",
     "truncated"

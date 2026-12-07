@@ -25,16 +25,16 @@ Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google A
 - **Always fresh**: Before answering, every tool brings the work-tree index up to date via an incremental `stat` sync (~36 ms across 4,584 files when unchanged).
 - **Split concurrency locks**: Inside the long-lived MCP server, each repository holds separate `index` and `history` locks. Fast structural calls (`repo_map`, `symbol_search`, `diagnostics`, `impact`) never block while a commit-history update is running.
 - **Repository targeting**: Every tool accepts an optional `repo` path (any file or directory inside a configured git work tree). When `CODEMAP_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, or `CODEX_PROJECT_DIR` is set — or when the server runs inside a workspace — `repo` defaults to that directory; when launched inside `PLUGIN_ROOT` as a global plugin (Antigravity, Hermes, Codex), callers pass the workspace path explicitly in `repo` (see [Agent integrations](/integrations)).
-- **Bounded responses**: Every tool accepts `max_chars` (default `50,000`), truncating lower-priority entries cleanly — and trimming declaration skeletons when necessary — so responses never overflow the agent's context window.
+- **Bounded responses**: Every MCP tool returns compact, LLM-readable inline text in `content[0].text` (`<= 9,500` chars so MCP hosts never spill tool outputs to disk) alongside schema-validated JSON in `structuredContent`. `max_chars` defaults to `10,000` for `repo_map` and `16,000` for other MCP tools (capped at `25,000` over MCP; `50,000` default on CLI `--json`), truncating lower-priority entries and trimming per-file skeletons cleanly so one large file never starves other hubs.
 - **Complements LSP**: For go-to-definition, symbol references, or compiler diagnostics, use your host's LSP tool — see [When to use codemap vs. LSP and Grep](/#when-to-use-codemap-vs-lsp-and-grep).
 
 ## Tool selection guide
 
 | Question | Tool | Key inputs |
 | --- | --- | --- |
-| Which files matter most here, and what do they export? | [`repo_map`](#repo_map) | `focus`, `max_chars` |
+| Which files matter most here, and what do they export? | [`repo_map`](#repo_map) | `focus`, `limit`, `max_chars` |
 | What imports this file, what tests cover it, and what changes with it? | [`file_context`](#file_context) | `path` |
-| Where is a symbol matching substring `X` defined? | [`symbol_search`](#symbol_search) | `query`, `kind`, `exported_only` |
+| Where is a symbol matching substring `X` defined? | [`symbol_search`](#symbol_search) | `query`, `kind`, `path_prefix`, `exported_only`, `limit` |
 | What does my diff or branch break, which tests run, and who reviews it? | [`impact`](#impact) | `paths` or `base` |
 | Which files churn most, who owns them, and what co-changes? | [`ownership`](#ownership) | `path_prefix` |
 | Are there import cycles, boundary violations, or broken imports? | [`diagnostics`](#diagnostics) | `repo` |

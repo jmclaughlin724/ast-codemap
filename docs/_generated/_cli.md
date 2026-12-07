@@ -74,7 +74,8 @@ Files ranked by importance with their declaration skeletons
 
 ### **Options:**
 
-* `--focus <PATH>` — Center the ranking on these files or directories
+* `--focus <PATH>` — Center the ranking on these files or directories (filters returned files to focus)
+* `--limit <N>` — Maximum number of ranked files to return
 * `--max-chars <N>`
 
 
@@ -108,6 +109,8 @@ Definitions whose name contains QUERY
 ### **Options:**
 
 * `--kind <KIND>`
+* `--path-prefix <PATH>` — Only definitions in files under this directory (relative to the repository root)
+* `--exported-only` — Only exported / public definitions
 * `--limit <LIMIT>`
 * `--max-chars <N>`
 

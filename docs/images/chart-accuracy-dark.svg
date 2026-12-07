@@ -45,20 +45,20 @@
   <!-- Row 1: Blast Radius -->
   <text x="48" y="110" class="t" fill="#ECEBE5">1. Blast Radius</text>
   <text x="48" y="126" class="s" fill="#A09F97">Pipeline.ts</text>
-  <rect x="240" y="96" width="32" height="12" rx="4" fill="#6E6D66"/>
-  <text x="282" y="106" class="m" fill="#B5B4AC">6.0%</text>
+  <rect x="240" y="96" width="44" height="12" rx="4" fill="#6E6D66"/>
+  <text x="294" y="106" class="m" fill="#B5B4AC">8.1%</text>
   <rect x="240" y="113" width="540" height="12" rx="4" fill="#F26A1B"/>
   <text x="792" y="123" class="m" fill="#FF8A47">100%</text>
-  <text x="994" y="123" text-anchor="end" class="s" fill="#A09F97">7/117 vs 117/117</text>
+  <text x="994" y="123" text-anchor="end" class="s" fill="#A09F97">12/148 vs 148/148</text>
 
   <!-- Row 2: Covering Tests -->
   <text x="48" y="159" class="t" fill="#ECEBE5">2. Covering Tests</text>
   <text x="48" y="175" class="s" fill="#A09F97">Pipeline.ts</text>
-  <rect x="240" y="145" width="232" height="12" rx="4" fill="#6E6D66"/>
-  <text x="482" y="155" class="m" fill="#B5B4AC">42.9%</text>
+  <rect x="240" y="145" width="77" height="12" rx="4" fill="#6E6D66"/>
+  <text x="327" y="155" class="m" fill="#B5B4AC">14.3%</text>
   <rect x="240" y="162" width="540" height="12" rx="4" fill="#F26A1B"/>
   <text x="792" y="172" class="m" fill="#FF8A47">100%</text>
-  <text x="994" y="172" text-anchor="end" class="s" fill="#A09F97">3/7 vs 7/7 suites</text>
+  <text x="994" y="172" text-anchor="end" class="s" fill="#A09F97">3/21 vs 21/21 suites</text>
 
   <!-- Row 3: Core Hubs -->
   <text x="48" y="208" class="t" fill="#ECEBE5">3. Core Hubs</text>
@@ -72,11 +72,11 @@
   <!-- Row 4: Symbol Defs -->
   <text x="48" y="257" class="t" fill="#ECEBE5">4. Symbol Defs</text>
   <text x="48" y="273" class="s" fill="#A09F97">Environment</text>
-  <rect x="240" y="243" width="19" height="12" rx="4" fill="#6E6D66"/>
-  <text x="269" y="253" class="m" fill="#B5B4AC">3.5%</text>
+  <rect x="240" y="243" width="17" height="12" rx="4" fill="#6E6D66"/>
+  <text x="267" y="253" class="m" fill="#B5B4AC">3.2%</text>
   <rect x="240" y="260" width="540" height="12" rx="4" fill="#F26A1B"/>
   <text x="792" y="270" class="m" fill="#FF8A47">100%</text>
-  <text x="994" y="270" text-anchor="end" class="s" fill="#A09F97">38/1,071 vs 38</text>
+  <text x="994" y="270" text-anchor="end" class="s" fill="#A09F97">34/1,071 vs 34</text>
 
   <!-- Row 5: Git Co-Changes -->
   <text x="48" y="306" class="t" fill="#ECEBE5">5. .sql Co-Changes</text>

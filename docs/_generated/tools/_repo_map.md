@@ -1,1 +1,1 @@
-Files ranked by weighted importance in the import graph (PageRank, optionally centered on `focus`), each with its declaration skeleton, plus entry points and counts of import cycles, boundary violations, unresolved imports, and unparsed files.
+Files ranked by weighted importance in the import graph (PageRank, filtered to `focus` when given), each with direct/transitive dependent counts and a bounded declaration skeleton, plus scoped entry points and counts of import cycles, boundary violations, unresolved imports, and unparsed files.

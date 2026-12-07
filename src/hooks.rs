@@ -35,6 +35,10 @@ use crate::{
 
 /// Claude Code's limit for `additionalContext` (hooks.md, "JSON output").
 pub const CONTEXT_LIMIT: usize = 10_000;
+/// Tighter budget for `SessionStart` briefings so Turn-0 context stays lean (~500 tokens).
+const SESSION_START_LIMIT: usize = 2_400;
+/// Maximum manifests printed inline in `SessionStart` (rest are available via `project_info`).
+const SESSION_START_MAX_MANIFESTS: usize = 6;
 
 /// Agent harness whose hook JSON wire format `codemap hook` reads and writes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
@@ -696,22 +700,59 @@ fn run_hermes(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> 
     write_json(stdout, &response)
 }
 
+fn is_fixture_manifest(rel: &str) -> bool {
+    rel.starts_with("fixtures/")
+        || rel.contains("/fixtures/")
+        || rel.starts_with("examples/")
+        || rel.contains("/examples/")
+        || rel.starts_with("test/")
+        || rel.contains("/test/")
+        || rel.starts_with("tests/")
+        || rel.contains("/tests/")
+        || rel.contains("/__tests__/")
+}
+
 fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<String>)> {
     // One filesystem scan and one graph load feed sync, manifests, hubs, diagnostics, and watches.
     let (report, scan) = inventory::sync_with_scan(repo, store, &Extractors::new()?)?;
     let ctx = Ctx { repo, store };
     let git = project::git_state(repo)?;
     let manifests = project::manifests_from_scan(repo, store, &scan.manifests)?;
-    let share = CONTEXT_LIMIT / (7 + manifests.len());
+
     let mut header = format!(
         "codemap indexed {} source files in {}",
         report.files,
         repo.root.display()
     );
     if report.unparsed > 0 {
-        header.push_str(&format!(" ({} unparsed)", report.unparsed));
+        let mut stmt = store.conn().prepare(
+            "SELECT coalesce(unparsed_reason, 'parse error'), count(*)
+             FROM files
+             WHERE lang IS NOT NULL AND parsed = 0
+             GROUP BY 1
+             ORDER BY 2 DESC, 1 ASC",
+        )?;
+        let breakdown: Vec<String> = stmt
+            .query_map([], |r| {
+                Ok(format!(
+                    "{} {}",
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(0)?
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        if breakdown.is_empty() {
+            header.push_str(&format!(" ({} unparsed)", report.unparsed));
+        } else {
+            header.push_str(&format!(
+                " ({} unparsed: {})",
+                report.unparsed,
+                breakdown.join(", ")
+            ));
+        }
     }
     header.push('.');
+
     let mut lines = vec![header];
     match (&git.branch, &git.head) {
         (Some(b), Some(h)) => lines.push(format!("Branch {b} at {h}.")),
@@ -722,30 +763,10 @@ fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<
         lines.push(format!(
             "{} files have uncommitted changes: {}.",
             git.changed_files.len(),
-            joined(&git.changed_files, share)
+            joined(&git.changed_files, 200)
         ));
     }
-    for m in manifests {
-        let mut parts = vec![format!(
-            "{} ({}{})",
-            m.path,
-            m.ecosystem,
-            m.name.map(|n| format!(" {n}")).unwrap_or_default()
-        )];
-        if let Some(r) = m.runner {
-            parts.push(format!("runner {r}"));
-        }
-        if !m.scripts.is_empty() {
-            parts.push(format!(
-                "scripts {}",
-                joined(
-                    &m.scripts.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
-                    share
-                )
-            ));
-        }
-        lines.push(format!("Manifest {}.", parts.join(", ")));
-    }
+
     let graph = Graph::load(store.conn())?;
     if !graph.is_empty() {
         let ranks = graph.rank(&[], &repo.config.pagerank)?;
@@ -768,6 +789,7 @@ fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<
             lines.push(format!("Most depended-on files: {}.", hubs.join(", ")));
         }
     }
+
     let d = render::diagnostics_with_graph(&ctx, Some(&graph), None, Some(usize::MAX))?;
     let mut diag_line = format!(
         "Import cycles: {}. Boundary violations: {}. Unresolved relative imports: {}.",
@@ -782,9 +804,61 @@ fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<
     for note in &d.index_notes {
         lines.push(format!("{note}."));
     }
-    lines.push(
-        "The codemap MCP tools (repo_map, file_context, symbol_search, impact, ownership, diagnostics, project_info) answer questions about structure, dependents, tests, owners, co-changing files, and project commands; the LSP tool answers definitions, references, and type errors.".into(),
-    );
+
+    lines.push(format!(
+        "The codemap MCP tools (repo={:?}) answer structure, blast radius, tests, symbols, owners, co-changes, and project commands directly without broad grep sweeps: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}); use the LSP tool for references and type errors.",
+        repo.root.display().to_string()
+    ));
+
+    let total_manifests = manifests.len();
+    let display_manifests: Vec<_> = if total_manifests > SESSION_START_MAX_MANIFESTS {
+        let non_fixture: Vec<_> = manifests
+            .iter()
+            .filter(|m| !is_fixture_manifest(&m.path))
+            .collect();
+        if non_fixture.is_empty() {
+            manifests.iter().take(SESSION_START_MAX_MANIFESTS).collect()
+        } else {
+            non_fixture
+                .into_iter()
+                .take(SESSION_START_MAX_MANIFESTS)
+                .collect()
+        }
+    } else {
+        manifests.iter().collect()
+    };
+    let script_budget = 120usize;
+    for m in &display_manifests {
+        let mut parts = vec![format!(
+            "{} ({}{})",
+            m.path,
+            m.ecosystem,
+            m.name
+                .as_deref()
+                .map(|n| format!(" {n}"))
+                .unwrap_or_default()
+        )];
+        if let Some(r) = &m.runner {
+            parts.push(format!("runner {r}"));
+        }
+        if !m.scripts.is_empty() {
+            parts.push(format!(
+                "scripts {}",
+                joined(
+                    &m.scripts.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+                    script_budget
+                )
+            ));
+        }
+        lines.push(format!("Manifest {}.", parts.join(", ")));
+    }
+    if total_manifests > display_manifests.len() {
+        lines.push(format!(
+            "(+ {} more manifests; call project_info for all.)",
+            total_manifests - display_manifests.len()
+        ));
+    }
+
     let mut watch: Vec<String> = vec![repo.git_dir.join("HEAD").display().to_string()];
     if let Some(cfg) = crate::repo::Config::find_path(&repo.root) {
         watch.push(cfg.display().to_string());
@@ -803,7 +877,7 @@ fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<
     for ts in &scan.ts_configs {
         watch.push(repo.root.join(&ts.rel).display().to_string());
     }
-    Ok((bounded(lines, CONTEXT_LIMIT), watch))
+    Ok((bounded(lines, SESSION_START_LIMIT), watch))
 }
 
 fn pre_edit_text(

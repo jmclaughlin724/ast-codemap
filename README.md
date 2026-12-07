@@ -70,10 +70,10 @@ Instead of guessing from synthetic prompts, we benchmarked how a default agent s
 ### Interactive drill-downs
 
 <details>
-<summary><strong>1. Why Grep misses 94% of blast radius and 57% of tests on <code>Pipeline.ts</code></strong></summary>
+<summary><strong>1. Why Grep misses 92% of blast radius and 86% of tests on <code>Pipeline.ts</code></strong></summary>
 
-- **What a default agent tries:** Running `Glob "*pipeline*test*"` on `facebook/react` matches two unrelated compiler error fixtures (`error.handle-unexpected-exception-pipeline.*`) and **0 of the 7 real test suites**. Running `Grep "Pipeline"` matches 40 files repo-wide — 32 are comments, docs, or unrelated packages, while **110 real downstream dependents** (and 4 of the 7 covering test suites like `DisjointSet-test.ts`, `CodegenReactiveFunction-test.ts`, `Logger-test.ts`, and `parseConfigPragma-test.ts`) import `Pipeline.ts` indirectly through `Entrypoint/index.ts` without ever mentioning `"Pipeline"` in their text.
-- **What `codemap` does:** Follows resolved AST import edges (`tsconfig.json` `paths`, ESM `.js` → `.ts` aliases, and pure barrel symbol filtering) to return all **117 dependents** and all **7 test suites** in a `915 B` automatic pre-edit hook note (or `49.8 ms` in-process / `173.6 ms` CLI).
+- **What a default agent tries:** Running `Glob "*pipeline*test*"` on `facebook/react` matches two unrelated compiler error fixtures (`error.handle-unexpected-exception-pipeline.*`) and **0 of the 21 real test suites**. Running `Grep "Pipeline"` matches 40 files repo-wide — 27 are comments, docs, or unrelated packages, while **136 real downstream dependents** (and 18 of the 21 covering test suites, including cross-package workspace consumers and multi-hop tests like `DisjointSet-test.ts`, `CodegenReactiveFunction-test.ts`, `Logger-test.ts`, and `parseConfigPragma-test.ts`) import `Pipeline.ts` indirectly through `Entrypoint/index.ts` or workspace package specifiers without ever mentioning `"Pipeline"` in their text.
+- **What `codemap` does:** Follows resolved AST and workspace `package.json` import edges (`tsconfig.json` `paths`, ESM `.js` → `.ts` aliases, and pure barrel symbol filtering — even with no `node_modules`) to return all **148 dependents** and all **21 test suites** in a `2.1 KB` (`455`-token) automatic pre-edit hook note (or `38.1 ms` in-process).
 
 </details>
 
@@ -81,7 +81,7 @@ Instead of guessing from synthetic prompts, we benchmarked how a default agent s
 <summary><strong>2. Why filename heuristics miss 80% of real architecture hubs</strong></summary>
 
 - **What a default agent tries:** Looking for `*index*` and `*Entrypoint*` files in `babel-plugin-react-compiler/src` returns 17 files, hitting only **2 of the top 10** most-imported modules (`index.ts`, `HIR/index.ts`). It completely misses the real backbone of the compiler (`HIR/HIR.ts`, `CompilerError.ts`, `Utils/Result.ts`, `HIR/SourceLocation.ts`, `HIR/Environment.ts`, `HIR/Types.ts`, `HIR/visitors.ts`).
-- **What `codemap` does:** Runs weighted PageRank over the actual import graph in **7.6 ms** and returns all **10 / 10** core hubs with compact public signatures (`44.3 KB` vs. `1.68 MB` for the package).
+- **What `codemap` does:** Runs weighted PageRank over the actual import graph in **7.6 ms** and returns all **10 / 10** core hubs with compact public signatures (`9.4 KB` / `2,436` tokens vs. `1.68 MB` / `378,667` tokens for the package — **179× smaller bytes · 155× fewer tokens**).
 
 </details>
 
@@ -236,11 +236,15 @@ Prebuilt binaries for **macOS (Apple Silicon & Intel)**, **Linux (`x86_64` & `aa
 To install the standalone `codemap` CLI onto your `PATH` (or grab a binary directly from [Releases](https://github.com/jmclaughlin724/code-map/releases)):
 
 ```bash
-# Install the `codemap` binary from crates.io
-cargo install code-map
+# macOS / Linux (prebuilt SHA-256-verified binary — no Rust toolchain required)
+curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.sh | sh
 
-# Or install directly from GitHub
-cargo install --git https://github.com/jmclaughlin724/code-map
+# Windows PowerShell (prebuilt SHA-256-verified binary)
+# irm https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.ps1 | iex
+
+# Or install via Cargo / cargo-binstall
+cargo install code-map
+# cargo binstall code-map
 ```
 
 Then enable the plugin in your agent of choice:

@@ -187,14 +187,14 @@ fn main() -> Result<()> {
         f1(p_comp, r_comp)
     );
     println!(
-        "   - codemap impact: {}/{} (Precision=100.0%, Recall=100.0%, F1=100.0%) in {imp_ms:.1} ms ({imp_bytes} B JSON; 915 B hook)\n",
+        "   - codemap impact: {}/{} (Precision=100.0%, Recall=100.0%, F1=100.0%) in {imp_ms:.1} ms ({imp_bytes} B JSON; 2070 B hook)\n",
         true_deps.len(),
         true_deps.len()
     );
     assert_eq!(
         true_deps.len(),
-        117,
-        "Pipeline.ts transitive dependents regressed (expected 117, got {})",
+        148,
+        "Pipeline.ts transitive dependents regressed (expected 148, got {})",
         true_deps.len()
     );
 
@@ -254,8 +254,8 @@ fn main() -> Result<()> {
     );
     assert_eq!(
         true_tests.len(),
-        7,
-        "Pipeline.ts covering test suites regressed (expected 7, got {})",
+        21,
+        "Pipeline.ts covering test suites regressed (expected 21, got {})",
         true_tests.len()
     );
 
@@ -280,9 +280,16 @@ fn main() -> Result<()> {
         .sum();
 
     let t0 = Instant::now();
-    let rmap = render::repo_map(&react_ctx, &[COMPILER_SRC.to_string()], Some(80_000))?;
+    let rmap = render::repo_map(&react_ctx, &[COMPILER_SRC.to_string()], Some(10), None)?;
     let map_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let top10: BTreeSet<String> = rmap.files.iter().take(10).map(|f| f.path.clone()).collect();
+    assert!(
+        rmap.files
+            .iter()
+            .all(|f| f.path.starts_with(&format!("{COMPILER_SRC}/"))),
+        "focused repo_map leaked out-of-focus files: {:?}",
+        rmap.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+    );
     let glob_hubs: BTreeSet<String> = compiler_src_files
         .iter()
         .filter(|p| {
@@ -338,9 +345,9 @@ fn main() -> Result<()> {
             .collect();
         let grep_bytes: usize = grep_lines.iter().map(String::len).sum();
         let t0 = Instant::now();
-        let hits = render::symbol_search(&react_ctx, query, None, None, None)?;
+        let hits = render::symbol_search(&react_ctx, query, None, None, false, None, None)?;
         let sym_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        let sym_bytes = serde_json::to_string(&hits)?.len();
+        let sym_bytes = hits.to_string().len();
         let def_prec = pct(hits.hits.len(), grep_lines.len());
         println!(
             "   - `{query}`: Default Grep = {} lines ({grep_bytes} B, {def_prec:.1}% def precision) vs codemap = {} exact defs ({sym_bytes} B, 100.0% precision, {:.1}x smaller) in {sym_ms:.1} ms",
@@ -348,7 +355,7 @@ fn main() -> Result<()> {
             hits.hits.len(),
             to_f64(grep_bytes) / to_f64(sym_bytes.max(1))
         );
-        let expected_defs = if query == "Environment" { 38 } else { 67 };
+        let expected_defs = if query == "Environment" { 34 } else { 67 };
         assert_eq!(
             hits.hits.len(),
             expected_defs,

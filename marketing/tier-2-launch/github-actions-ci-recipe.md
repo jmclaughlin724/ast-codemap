@@ -1,0 +1,69 @@
+# Tier 2 Adoption Loop: Turnkey GitHub Actions CI Gate (`codemap diagnostics`)
+
+Committing `.codemap.toml` (`codemap init`) and wiring `codemap diagnostics --json` into GitHub Actions gives teams an immediate, zero-SaaS architectural PR gate — and organically introduces every teammate cloning the repository to `codemap`'s local agent hooks and MCP tools.
+
+---
+
+## 1. Define Architectural Boundaries in `.codemap.toml`
+
+Run `codemap init` at the repository root and declare layer rules:
+
+```toml
+[[boundaries]]
+name = "domain-no-ui"
+from = ["src/domain/**", "src/db/**"]
+deny = ["src/ui/**", "src/web/**"]
+```
+
+`codemap` evaluates load-time import cycles (automatically ignoring TypeScript `import type` and Python `if TYPE_CHECKING:` edges), unresolved internal imports, `CODEOWNERS` syntax errors, and `[[boundaries]]` rules in **<10 ms** incremental / **<1 s** cold on 4,500+ file monorepos.
+
+---
+
+## 2. Copy-Paste Workflow (`.github/workflows/codemap.yml`)
+
+```yaml
+name: Architecture Diagnostics (codemap)
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+jobs:
+  diagnostics:
+    name: Check import cycles, boundaries & broken refs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install codemap (SHA-256 verified prebuilt binary)
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Run codemap diagnostics gate
+        run: |
+          out=$(codemap diagnostics --json)
+          echo "$out" | jq .
+          echo "$out" | jq -e '
+            (.import_cycles | length) == 0 and
+            (.boundary_violations | length) == 0 and
+            (.unresolved_imports | length) == 0 and
+            (.codeowners_errors | length) == 0
+          ' > /dev/null
+```
+
+---
+
+## 3. Optional PR Impact Summary Step
+
+Want every pull request log to show exact transitive blast radius, required test suites, and `CODEOWNERS` reviewers for the branch diff? Add one step to the same job:
+
+```yaml
+      - name: Print branch blast radius & covering tests
+        if: github.event_name == 'pull_request'
+        run: codemap impact --base "origin/${{ github.base_ref }}"
+```

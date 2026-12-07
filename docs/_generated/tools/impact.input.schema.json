@@ -23,6 +23,7 @@
       ]
     },
     "max_chars": {
+      "description": "Upper bound on structured result size in characters (default 16000; omit unless truncated).",
       "type": [
         "integer",
         "null"

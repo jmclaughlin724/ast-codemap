@@ -2,12 +2,21 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "focus": {
-      "description": "Paths (files or directories) to center the ranking on; empty ranks the whole repository.",
+      "description": "Paths (files or directories) to center ranking on and filter results to; empty ranks the whole repository.",
       "type": "array",
       "items": {
         "type": "string"
       },
       "default": []
+    },
+    "limit": {
+      "description": "Maximum number of ranked files to return (default 15 over MCP).",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint",
+      "minimum": 0
     },
     "repo": {
       "description": "Any path inside the target git repository.",
@@ -17,7 +26,7 @@
       ]
     },
     "max_chars": {
-      "description": "Upper bound on the JSON result size in characters.",
+      "description": "Upper bound on structured result size in characters (default 10000; omit unless truncated).",
       "type": [
         "integer",
         "null"

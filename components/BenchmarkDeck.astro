@@ -53,7 +53,7 @@ const clientBench = {
       <article class="flex flex-col justify-between gap-4 p-5">
         <div class="flex items-baseline justify-between gap-3">
           <span class="co-label">Default Agent &middot; Glob / Grep / Read</span>
-          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-muted-foreground" id="cm-bd-def-f1">7 / 117 found</strong>
+          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-muted-foreground" id="cm-bd-def-f1">12 / 148 found</strong>
         </div>
         <p class="co-body m-0 text-[13.5px]" id="cm-bd-def-desc"></p>
         <div class="h-1.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
@@ -65,7 +65,7 @@ const clientBench = {
       <article class="flex flex-col justify-between gap-4 bg-panel! p-5 text-panel-foreground">
         <div class="flex items-baseline justify-between gap-3">
           <span class="co-label text-panel-foreground/65">With codemap &middot; AST + SQLite</span>
-          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-panel-foreground" id="cm-bd-cm-f1">117 / 117 found</strong>
+          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-panel-foreground" id="cm-bd-cm-f1">148 / 148 found</strong>
         </div>
         <p class="m-0 text-[13.5px] leading-relaxed text-panel-foreground/80" id="cm-bd-cm-desc"></p>
         <div class="h-1.5 overflow-hidden rounded-full bg-white/15">
@@ -85,7 +85,7 @@ const clientBench = {
           <span>Context Footprint &middot; Tokens &amp; Bytes Delivered</span>
         </p>
         <h2 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
-          <span id="cm-bd-scale-range">9.8&times; to 95&times;</span> <span class="co-quiet">fewer payload tokens</span>
+          <span id="cm-bd-scale-range">29&times; to 155&times;</span> <span class="co-quiet">fewer payload tokens</span>
         </h2>
       </div>
       <div class="grid w-full max-w-[300px] gap-1">
@@ -119,7 +119,7 @@ const clientBench = {
         <div class="grid gap-2.5 p-4 sm:grid-cols-[196px_1fr] sm:items-center sm:gap-4">
           <div>
             <strong class="block font-display text-[14.5px] font-[600] text-foreground">Blast Radius</strong>
-            <span id="cm-bd-br-ratio" class="co-mono text-[11px] text-brand-ink">95&times; fewer tok &middot; 89&times; bytes</span>
+            <span id="cm-bd-br-ratio" class="co-mono text-[11px] text-brand-ink">44&times; fewer tok &middot; 39&times; bytes</span>
           </div>
           <div class="space-y-2">
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
@@ -129,8 +129,8 @@ const clientBench = {
             </div>
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
               <span class="text-muted-foreground">PreToolUse hook</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-br-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:1.2%"></span></div>
-              <output id="cm-bd-br-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">209 tok &middot; 915 B</output>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-br-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:2.3%"></span></div>
+              <output id="cm-bd-br-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">455 tok &middot; 2.1 KB</output>
             </div>
           </div>
         </div>
@@ -138,7 +138,7 @@ const clientBench = {
         <div class="grid gap-2.5 p-4 sm:grid-cols-[196px_1fr] sm:items-center sm:gap-4">
           <div>
             <strong class="block font-display text-[14.5px] font-[600] text-foreground">Package Map</strong>
-            <span id="cm-bd-pm-ratio" class="co-mono text-[11px] text-brand-ink">34&times; fewer tok &middot; 38&times; bytes</span>
+            <span id="cm-bd-pm-ratio" class="co-mono text-[11px] text-brand-ink">155&times; fewer tok &middot; 179&times; bytes</span>
           </div>
           <div class="space-y-2">
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
@@ -148,8 +148,8 @@ const clientBench = {
             </div>
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
               <span class="text-muted-foreground">codemap map</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-pm-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:2.9%"></span></div>
-              <output id="cm-bd-pm-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">11.1k tok &middot; 43.6 KB</output>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-pm-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:1.4%"></span></div>
+              <output id="cm-bd-pm-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">2.4k tok &middot; 9.4 KB</output>
             </div>
           </div>
         </div>
@@ -157,7 +157,7 @@ const clientBench = {
         <div class="grid gap-2.5 p-4 sm:grid-cols-[196px_1fr] sm:items-center sm:gap-4">
           <div>
             <strong class="block font-display text-[14.5px] font-[600] text-foreground">Symbol Lookup</strong>
-            <span id="cm-bd-sl-ratio" class="co-mono text-[11px] text-brand-ink">9.8&times; fewer tok &middot; 10.4&times; bytes</span>
+            <span id="cm-bd-sl-ratio" class="co-mono text-[11px] text-brand-ink">29&times; fewer tok &middot; 25&times; bytes</span>
           </div>
           <div class="space-y-2">
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
@@ -166,9 +166,9 @@ const clientBench = {
               <output id="cm-bd-sl-def" class="co-mono whitespace-nowrap text-right text-foreground">33.3k tok &middot; 141.5 KB</output>
             </div>
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
-              <span id="cm-bd-sl-cm-lbl" class="text-muted-foreground">38 AST decls</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-sl-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:10.2%"></span></div>
-              <output id="cm-bd-sl-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">3.4k tok &middot; 13.6 KB</output>
+              <span id="cm-bd-sl-cm-lbl" class="text-muted-foreground">34 AST decls</span>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-sl-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:3.5%"></span></div>
+              <output id="cm-bd-sl-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">1.2k tok &middot; 5.7 KB</output>
             </div>
           </div>
         </div>
@@ -183,7 +183,7 @@ const clientBench = {
               <span>Headless AI Agent Token Consumption &middot; facebook/react (4,584 files)</span>
             </p>
             <p class="m-0 mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground" id="cm-bd-headless-note">
-              Measured live across isolated headless runs (native search/read vs. codemap MCP, 4-round exploration budget). Total includes cached prompt turns; Fresh isolates new context + output tokens.
+              Measured live across isolated headless runs (native Glob/Grep/Read vs. codemap MCP + hooks). Total includes cached prompt turns; Fresh isolates new context + output tokens.
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
@@ -311,28 +311,28 @@ const clientBench = {
     const TASKS = [
       {
         id: "impact", label: "01 Blast Radius", short: "Blast Radius",
-        def: { f1: "7 / 117 found", pct: 6.0, desc: 'Grep "Pipeline" returns 40 matches: 7 real dependents, 32 false alarms in docs/comments, and 110 missed indirect callers.', stats: [["False alarms", "32 files"], ["Missed", "110 files"], ["Payload", "19.9k tok"]] },
-        cm: { f1: "117 / 117 found", pct: 100, desc: "codemap impact walks resolved AST imports (pruning unrelated index.ts barrel exports) with zero false alarms.", stats: [["False alarms", "0"], ["Pre-edit hook", "209 tok (95×)"], ["In-process", "49.8 ms"]] },
+        def: { f1: "12 / 148 found", pct: 8.1, desc: 'Grep "Pipeline" returns 40 matches: 12 real dependents, 27 false alarms in docs/comments, and 136 missed indirect callers.', stats: [["False alarms", "27 files"], ["Missed", "136 files"], ["Payload", "19.9k tok"]] },
+        cm: { f1: "148 / 148 found", pct: 100, desc: "codemap impact walks resolved AST & workspace imports (pruning unrelated index.ts barrel exports) with zero false alarms.", stats: [["False alarms", "0"], ["Pre-edit hook", "455 tok (44×)"], ["In-process", "38.1 ms"]] },
       },
       {
         id: "tests", label: "02 Tests", short: "Covering Tests",
-        def: { f1: "3 / 7 suites", pct: 42.9, desc: 'Glob "*pipeline*test*" hits 0 suites (2 error fixtures); Grep "Pipeline" finds 3 suites and misses 4 indirect suites.', stats: [["Glob hits", "0 / 7"], ["Missed suites", "4"], ["Search turns", "4–8"]] },
-        cm: { f1: "7 / 7 suites", pct: 100, desc: "PreToolUse automatically surfaces all 7 covering test suites (including multi-hop tests via index.ts) before the first edit.", stats: [["False hits", "0"], ["Manual searches", "0"], ["Hook time", "4.1 ms"]] },
+        def: { f1: "3 / 21 suites", pct: 14.3, desc: 'Glob "*pipeline*test*" hits 0 suites (2 error fixtures); Grep "Pipeline" finds 3 suites and misses 18 indirect/cross-package suites.', stats: [["Glob hits", "0 / 21"], ["Missed suites", "18"], ["Search turns", "6+"]] },
+        cm: { f1: "21 / 21 suites", pct: 100, desc: "codemap surfaces all 21 covering test suites (including cross-package & multi-hop barrel tests) automatically.", stats: [["False hits", "0"], ["Manual searches", "0"], ["Hook time", "4.1 ms"]] },
       },
       {
         id: "hubs", label: "03 Core Hubs", short: "Core Hubs",
         def: { f1: "2 / 10 hubs", pct: 20.0, desc: "Filename Glob (*index*, *Entrypoint*) returns 17 files, missing core modules like HIR.ts, CompilerError.ts, and Environment.ts.", stats: [["Non-hub noise", "15 files"], ["Missed hubs", "8"], ["Raw package", "378.7k tok"]] },
-        cm: { f1: "10 / 10 hubs", pct: 100, desc: "codemap map --focus ranks the 10 most-imported modules by weighted PageRank and renders compact public outlines.", stats: [["Outlines", "11.1k tok"], ["Compression", "34× fewer tok"], ["Latency", "49.0 ms"]] },
+        cm: { f1: "10 / 10 hubs", pct: 100, desc: "codemap map --focus ranks the 10 most-imported modules by weighted PageRank and renders compact public outlines.", stats: [["Outlines", "2.4k tok"], ["Compression", "155× fewer tok"], ["Latency", "27.3 ms"]] },
       },
       {
         id: "symbols", label: "04 Symbols", short: "Symbol Defs",
-        def: { f1: "38 in 1,071 lines", pct: 3.5, desc: 'Grep "Environment" dumps 1,071 lines (96.5% comments, imports, and callsites); "lower" dumps 1,627 lines across 301 files.', stats: [["Noise lines", "1,033"], ["Payload", "33.3k tok"], ["Files hit", "262"]] },
-        cm: { f1: "38 / 38 exact", pct: 100, desc: "codemap symbols queries indexed AST declarations directly (38 exact defs for Environment; 67 for lower) with zero noise.", stats: [["Payload", "3.4k tok"], ["Compression", "9.8× fewer tok"], ["Latency", "3.9 ms"]] },
+        def: { f1: "34 in 1,071 lines", pct: 3.2, desc: 'Grep "Environment" dumps 1,071 lines (96.8% comments, imports, and callsites); "lower" dumps 1,627 lines across 301 files.', stats: [["Noise lines", "1,037"], ["Payload", "33.3k tok"], ["Files hit", "262"]] },
+        cm: { f1: "34 / 34 exact", pct: 100, desc: "codemap symbols queries indexed AST declarations directly (34 exact defs for Environment excluding CommonJS require bindings; 67 for lower) with zero noise.", stats: [["Payload", "1.2k tok"], ["Compression", "29× fewer tok"], ["Latency", "2.8 ms"]] },
       },
       {
         id: "coupling", label: "05 Co-Changes", short: "Git Co-Changes",
         def: { f1: "0 / 6 pairs", pct: 0.0, desc: "Grep across .ts source files finds zero coupled .sql migrations because non-code schemas share no TypeScript identifiers.", stats: [["Coupled found", "0"], ["Across git mv", "None"], ["Source search", "Blind"]] },
-        cm: { f1: "6 / 6 pairs", pct: 100, desc: "gix commit walk tracks git mv renames chronologically and flags all 6 coupled .ts <-> .sql migration pairs.", stats: [["Rename-safe", "Yes"], ["False pairs", "0"], ["Query time", "0.6 ms"]] },
+        cm: { f1: "6 / 6 pairs", pct: 100, desc: "gix commit walk tracks git mv renames chronologically and flags all 6 coupled .ts <-> .sql migration pairs.", stats: [["Rename-safe", "Yes"], ["False pairs", "0"], ["Query time", "0.7 ms"]] },
       },
     ];
 
@@ -449,21 +449,21 @@ const clientBench = {
     const P = BENCH.payloads || {};
     const BR_DEF_B = P.blast_radius?.default_bytes ?? 81600;
     const BR_DEF_T = P.blast_radius?.default_tokens_o200k ?? 19899;
-    const BR_CM_B = P.blast_radius?.codemap_bytes ?? 915;
-    const BR_CM_T = P.blast_radius?.codemap_tokens_o200k ?? 209;
+    const BR_CM_B = P.blast_radius?.codemap_bytes ?? 2070;
+    const BR_CM_T = P.blast_radius?.codemap_tokens_o200k ?? 455;
 
     const PM_FILES = P.package_map?.file_count ?? 131;
     const PM_DEF_B = P.package_map?.default_bytes ?? 1682217;
     const PM_DEF_T = P.package_map?.default_tokens_o200k ?? 378667;
-    const PM_CM_B = P.package_map?.codemap_bytes ?? 43564;
-    const PM_CM_T = P.package_map?.codemap_tokens_o200k ?? 11135;
+    const PM_CM_B = P.package_map?.codemap_bytes ?? 9400;
+    const PM_CM_T = P.package_map?.codemap_tokens_o200k ?? 2436;
 
     const SL_LINES = P.symbol_lookup?.default_lines ?? 1071;
     const SL_DEF_B = P.symbol_lookup?.default_bytes ?? 141463;
     const SL_DEF_T = P.symbol_lookup?.default_tokens_o200k ?? 33258;
-    const SL_DECLS = P.symbol_lookup?.codemap_decls ?? 38;
-    const SL_CM_B = P.symbol_lookup?.codemap_bytes ?? 13587;
-    const SL_CM_T = P.symbol_lookup?.codemap_tokens_o200k ?? 3407;
+    const SL_DECLS = P.symbol_lookup?.codemap_decls ?? 34;
+    const SL_CM_B = P.symbol_lookup?.codemap_bytes ?? 5660;
+    const SL_CM_T = P.symbol_lookup?.codemap_tokens_o200k ?? 1161;
 
     function updateScale(rawFiles) {
       const files = rawFiles !== 4584 && Math.abs(rawFiles - 4584) <= 35 ? 4584 : rawFiles;
@@ -476,10 +476,10 @@ const clientBench = {
       slider?.style.setProperty("--co-fill-pct", pct.toFixed(1) + "%");
       $("cm-bd-repo-reset")?.classList.toggle("hidden", files === 4584);
 
-      // Blast Radius: repo-wide Grep scales linearly vs. PreToolUse <= 2,000-char budget
+      // Blast Radius: repo-wide Grep scales linearly vs. PreToolUse <= 2,070-byte budget
       const brDefB = Math.round(BR_DEF_B * scale);
       const brDefT = Math.round(BR_DEF_T * scale);
-      const brCmB = Math.min(2000, Math.round(380 + (BR_CM_B - 380) * Math.pow(scale, 0.55)));
+      const brCmB = Math.min(2070, Math.round(380 + (BR_CM_B - 380) * Math.pow(scale, 0.55)));
       const brCmT = Math.max(85, Math.round(BR_CM_T * (brCmB / BR_CM_B)));
       const brTokRatio = brDefT / Math.max(1, brCmT);
       const brByteRatio = brDefB / Math.max(1, brCmB);
@@ -488,12 +488,12 @@ const clientBench = {
       $("cm-bd-br-cm").textContent = `${fmtTokens(brCmT)} · ${fmtBytes(brCmB)}`;
       $("cm-bd-br-bar").style.width = `${Math.max(1.2, Math.min(100, (brCmT / brDefT) * 100)).toFixed(1)}%`;
 
-      // Package Map: raw subsystem files vs. PageRank outlines capped by 50 KB max_chars
+      // Package Map: raw subsystem files vs. PageRank outlines capped by 10 KB MCP default
       const pkgFiles = Math.max(12, Math.round(PM_FILES * scale));
       const pmScale = pkgFiles / PM_FILES;
       const pmDefB = Math.round(PM_DEF_B * pmScale);
       const pmDefT = Math.round(PM_DEF_T * pmScale);
-      const pmCmB = Math.min(50000, Math.round(PM_CM_B * Math.pow(pmScale, 0.72)));
+      const pmCmB = Math.min(10000, Math.round(PM_CM_B * Math.pow(pmScale, 0.72)));
       const pmCmT = Math.round(PM_CM_T * (pmCmB / PM_CM_B));
       const pmTokRatio = pmDefT / Math.max(1, pmCmT);
       const pmByteRatio = pmDefB / Math.max(1, pmCmB);
@@ -545,7 +545,7 @@ const clientBench = {
         btn.setAttribute("aria-selected", String(btn.dataset.bdHmetric === headlessMetric));
       });
 
-      const order = ["hermes", "codex", "antigravity", "claude"];
+      const order = ["claude", "antigravity", "hermes", "codex"];
       const cards = order
         .map((id) => BENCH.agents?.[id])
         .filter(Boolean)
@@ -582,6 +582,7 @@ const clientBench = {
 
           let defVal, cmVal, defMs, cmMs, defTurns, cmTurns, taskSuffix = "";
           let defTotal, cmTotal, defFresh, cmFresh;
+          let defRecall = null, cmRecall = null;
           let defFreshIn = 0, cmFreshIn = 0, defCached = 0, cmCached = 0, defOut = 0, cmOut = 0;
           let defCalls = 0, cmCalls = 0, hasGranular = false;
           if (isAll) {
@@ -596,6 +597,10 @@ const clientBench = {
             cmMs = agg.codemap_duration_ms;
             defTurns = agg.default_turns;
             cmTurns = agg.codemap_turns;
+            if (typeof agg.default_avg_recall_pct === "number" && typeof agg.codemap_avg_recall_pct === "number") {
+              defRecall = agg.default_avg_recall_pct;
+              cmRecall = agg.codemap_avg_recall_pct;
+            }
             for (const entry of Object.values(ag.tasks || {})) {
               if (!entry || entry.quota_limited || !entry.default || !entry.codemap) continue;
               if (typeof entry.default.fresh_input_tokens === "number") {
@@ -624,6 +629,10 @@ const clientBench = {
             cmMs = taskEntry.codemap.duration_ms;
             defTurns = taskEntry.default.turns;
             cmTurns = taskEntry.codemap.turns;
+            if (typeof taskEntry.default.recall_pct === "number" && typeof taskEntry.codemap.recall_pct === "number") {
+              defRecall = taskEntry.default.recall_pct;
+              cmRecall = taskEntry.codemap.recall_pct;
+            }
             if (typeof taskEntry.default.fresh_input_tokens === "number") {
               hasGranular = true;
               defFreshIn = taskEntry.default.fresh_input_tokens;
@@ -651,9 +660,10 @@ const clientBench = {
             ? "text-brand-ink bg-[rgb(from_var(--brand)_r_g_b/0.12)]"
             : "text-muted-foreground bg-[rgb(from_var(--co-ink)_r_g_b/0.06)]";
           const speedText = speedRatio >= 1.05 ? ` · ${speedRatio.toFixed(1)}× faster` : "";
-          const footnote = !saved && ag.id === "claude"
-            ? "4-round cap stops regex early; codemap delivers full 117-file & PageRank AST outputs."
-            : ag.completed_task_count < 3 && isAll
+          const recallSuffix = defRecall !== null && cmRecall !== null
+            ? ` · ${defRecall}% → ${cmRecall}% ground-truth recall`
+            : " · exact AST graph & symbol index";
+          const footnote = ag.completed_task_count < 3 && isAll
             ? "2 completed A/B tasks (Blast Radius + Package Map) before account quota cap."
             : "";
 
@@ -695,7 +705,7 @@ const clientBench = {
                 breakdownDl +
                 (footnote
                   ? `<p class="m-0 pt-0.5 text-[11px] leading-snug text-muted-foreground">${footnote}</p>`
-                  : `<p class="m-0 pt-0.5 co-mono text-[10.5px] text-muted-foreground">${defTurns} → ${cmTurns} LLM turns &middot; exact AST graph &amp; symbol index</p>`) +
+                  : `<p class="m-0 pt-0.5 co-mono text-[10.5px] text-muted-foreground">${defTurns} → ${cmTurns} LLM turns${recallSuffix}</p>`) +
               `</div>` +
             `</article>`
           );

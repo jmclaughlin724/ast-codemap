@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.jmclaughlin724/codemap",
+  "title": "codemap",
+  "description": "Local Rust AST import graph, blast radius, tests, CODEOWNERS & git co-changes for AI coding agents.",
+  "version": "0.3.0",
+  "websiteUrl": "https://jmclaughlin724.github.io/code-map",
+  "repository": {
+    "url": "https://github.com/jmclaughlin724/code-map",
+    "source": "github"
+  }
+}

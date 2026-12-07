@@ -40,9 +40,12 @@ pub enum Command {
     },
     /// Files ranked by importance with their declaration skeletons.
     Map {
-        /// Center the ranking on these files or directories.
+        /// Center the ranking on these files or directories (filters returned files to focus).
         #[arg(long, value_name = "PATH")]
         focus: Vec<String>,
+        /// Maximum number of ranked files to return.
+        #[arg(long, value_name = "N")]
+        limit: Option<usize>,
         #[arg(long, value_name = "N")]
         max_chars: Option<usize>,
     },
@@ -57,6 +60,12 @@ pub enum Command {
         query: String,
         #[arg(long)]
         kind: Option<String>,
+        /// Only definitions in files under this directory (relative to the repository root).
+        #[arg(long, value_name = "PATH")]
+        path_prefix: Option<String>,
+        /// Only exported / public definitions.
+        #[arg(long)]
+        exported_only: bool,
         #[arg(long)]
         limit: Option<usize>,
         #[arg(long, value_name = "N")]

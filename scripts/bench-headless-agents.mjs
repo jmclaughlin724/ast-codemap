@@ -40,7 +40,7 @@ const OUT_FILE = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmark
 const AGY_CLI_BRAIN_DIR = join(homedir(), ".gemini", "antigravity-cli", "brain");
 
 const TOOL_GUIDANCE =
-  "Keep exploration bounded to at most 4 tool-call rounds (report exact full-graph numbers if an index/MCP tool provides them, or your best verified findings within 4 rounds; do not write custom crawler scripts or background timers, and do not modify any files).";
+  "Provide the complete, verified answer (keep exploration bounded to at most 6 tool-call rounds; do not write custom crawler scripts or background timers, and do not modify any files).";
 
 const TASKS = [
   {
@@ -99,7 +99,7 @@ function parseArgs(argv) {
     tasks: null,
     merge: false,
     payloadsOnly: false,
-    timeoutMs: 330_000,
+    timeoutMs: 540_000,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -239,8 +239,15 @@ for rel in pkg_files:
         pass
 pm_raw_m = measure("\\n".join(pkg_raw_parts))
 
+impact_out = subprocess.check_output(
+    [str(codemap_bin), "impact", "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts"],
+    cwd=str(react_dir),
+    text=True,
+)
+br_impact_m = measure(impact_out)
+
 map_out = subprocess.check_output(
-    [str(codemap_bin), "map", "--focus", "compiler/packages/babel-plugin-react-compiler/src", "--max-chars", "44300"],
+    [str(codemap_bin), "map", "--focus", "compiler/packages/babel-plugin-react-compiler/src", "--limit", "15", "--max-chars", "10000"],
     cwd=str(react_dir),
     text=True,
 )
@@ -251,12 +258,17 @@ grep_env = subprocess.check_output(
     text=True, errors="replace"
 )
 sl_grep_m = measure(grep_env)
-sym_out = subprocess.check_output(
-    [str(codemap_bin), "symbols", "Environment", "--json"],
+sym_text = subprocess.check_output(
+    [str(codemap_bin), "symbols", "Environment"],
     cwd=str(react_dir),
     text=True,
 )
-sl_cm_m = measure(sym_out)
+sym_json = json.loads(subprocess.check_output(
+    [str(codemap_bin), "symbols", "Environment", "--json"],
+    cwd=str(react_dir),
+    text=True,
+))
+sl_cm_m = measure(sym_text)
 
 print(json.dumps({
     "tokenizer": "tiktoken o200k_base (and cl100k_base)",
@@ -267,6 +279,9 @@ print(json.dumps({
         "codemap_bytes": br_hook_m["bytes"],
         "codemap_tokens_o200k": br_hook_m["tokens_o200k"],
         "codemap_tokens_cl100k": br_hook_m["tokens_cl100k"],
+        "codemap_impact_bytes": br_impact_m["bytes"],
+        "codemap_impact_tokens_o200k": br_impact_m["tokens_o200k"],
+        "codemap_impact_tokens_cl100k": br_impact_m["tokens_cl100k"],
     },
     "package_map": {
         "file_count": len(pkg_files),
@@ -282,7 +297,7 @@ print(json.dumps({
         "default_bytes": sl_grep_m["bytes"],
         "default_tokens_o200k": sl_grep_m["tokens_o200k"],
         "default_tokens_cl100k": sl_grep_m["tokens_cl100k"],
-        "codemap_decls": len(json.loads(sym_out).get("hits", [])),
+        "codemap_decls": int(sym_json.get("total_hits", len(sym_json.get("hits", [])))),
         "codemap_bytes": sl_cm_m["bytes"],
         "codemap_tokens_o200k": sl_cm_m["tokens_o200k"],
         "codemap_tokens_cl100k": sl_cm_m["tokens_cl100k"],
@@ -304,6 +319,87 @@ print(json.dumps({
   return parsed;
 }
 
+let savedGitExclude = null;
+let groundTruth = {
+  totalDependents: 148,
+  directImporters: [
+    "Entrypoint/Options.ts",
+    "Entrypoint/Program.ts",
+    "Entrypoint/index.ts",
+    "test-rust-port.ts",
+  ],
+  tests: [
+    "CodegenReactiveFunction-test.ts",
+    "DisjointSet-test.ts",
+    "Logger-test.ts",
+    "parseConfigPragma-test.ts",
+    "ImpureFunctionCallsRule-test.ts",
+    "InvalidHooksRule-test.ts",
+    "NoAmbiguousJsxRule-test.ts",
+    "NoCapitalizedCallsRule-test.ts",
+    "NoRefAccessInRender-tests.ts",
+    "PluginTest-test.ts",
+    "ReactCompilerRuleTypescript-test.ts",
+    "RustBackend-test.ts",
+    "RustBackendComparison-test.ts",
+    "test-e2e.ts",
+    "test-internal-files.ts",
+    "test-rust-port.ts",
+    "ESLintRuleExhaustiveDeps-test.js",
+    "ESLintRulesOfHooks-test.js",
+    "ReactCompilerRuleFlow-test.ts",
+  ],
+  top5Hubs: [],
+  envDecls: 34,
+  envKeyFiles: [
+    "HIR/Environment.ts",
+    "ReactDOMServerIntegrationEnvironment.js",
+    "ReactJSDOMEnvironment.js",
+    "ReactFiberAct.js",
+    "isServerEnvironment.js",
+  ],
+};
+
+function gradeAnswer(taskId, answerText) {
+  const txt = String(answerText ?? "");
+  if (taskId === "blast_radius") {
+    const hasExact = /\b148\b/.test(txt);
+    const directHits = groundTruth.directImporters.filter((p) => txt.includes(p)).length;
+    const testHits = groundTruth.tests.filter((p) => txt.includes(p)).length;
+    const score =
+      (hasExact ? 40 : 0) +
+      (directHits / groundTruth.directImporters.length) * 30 +
+      (testHits / groundTruth.tests.length) * 30;
+    return {
+      recall_pct: Number(score.toFixed(1)),
+      accuracy_detail: `148=${hasExact ? "yes" : "no"}, direct=${directHits}/${groundTruth.directImporters.length}, tests=${testHits}/${groundTruth.tests.length}`,
+    };
+  }
+  if (taskId === "package_map") {
+    const hubs = groundTruth.top5Hubs;
+    const matched = hubs.filter((p) => {
+      const base = p.split("/").pop();
+      const short = p.replace("compiler/packages/babel-plugin-react-compiler/src/", "");
+      return txt.includes(short) || txt.includes(base);
+    }).length;
+    const score = hubs.length > 0 ? (matched / hubs.length) * 100 : 0;
+    return {
+      recall_pct: Number(score.toFixed(1)),
+      accuracy_detail: `top5_hubs=${matched}/${hubs.length}`,
+    };
+  }
+  if (taskId === "symbol_lookup") {
+    const has34 = /\b34\b/.test(txt);
+    const fileHits = groundTruth.envKeyFiles.filter((p) => txt.includes(p)).length;
+    const score = (has34 ? 40 : 0) + (fileHits / groundTruth.envKeyFiles.length) * 60;
+    return {
+      recall_pct: Number(score.toFixed(1)),
+      accuracy_detail: `exact34=${has34 ? "yes" : "no"}, key_files=${fileHits}/${groundTruth.envKeyFiles.length}`,
+    };
+  }
+  return { recall_pct: null, accuracy_detail: "" };
+}
+
 function setupWorktrees() {
   console.log("\n[2/4] Setting up isolated baseline worktree and verifying codemap corpus...");
   cleanupWorktrees();
@@ -318,21 +414,58 @@ function setupWorktrees() {
   rmSync(join(BASELINE_DIR, ".codemap.toml"), { force: true });
   rmSync(join(BASELINE_DIR, ".codemap"), { recursive: true, force: true });
 
-  // Verify CODEMAP_DIR (target/bench/react) resolves all 117 dependents and 7 tests
-  const verifyRaw = execFileSync(
-    CODEMAP_BIN,
-    ["impact", "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts", "--json"],
-    { cwd: CODEMAP_DIR, encoding: "utf8" }
+  // Keep staged .agents/ out of git status in CODEMAP_DIR
+  const excludePath = join(REACT_CORPUS, ".git", "info", "exclude");
+  savedGitExclude = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "";
+  if (!savedGitExclude.includes(".agents/")) {
+    writeFileSync(excludePath, `${savedGitExclude.trimEnd()}\n.agents/\n`);
+  }
+
+  // Verify CODEMAP_DIR (target/bench/react) ground truth across all 3 tasks
+  const verifyImp = JSON.parse(
+    execFileSync(
+      CODEMAP_BIN,
+      ["impact", "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts", "--json"],
+      { cwd: CODEMAP_DIR, encoding: "utf8" }
+    )
   );
-  const verifyJson = JSON.parse(verifyRaw);
-  const depCount = verifyJson.dependents?.length ?? 0;
-  const testCount = verifyJson.tests?.length ?? 0;
-  if (depCount !== 117 || testCount !== 7) {
+  const depCount = verifyImp.total_dependents ?? verifyImp.dependents?.length ?? 0;
+  const testCount = verifyImp.total_tests ?? verifyImp.tests?.length ?? 0;
+  if (depCount !== 148 || testCount !== 21) {
     throw new Error(
-      `Pre-flight index check failed in ${CODEMAP_DIR}: expected 117 dependents and 7 tests, got ${depCount} dependents and ${testCount} tests`
+      `Pre-flight impact check failed in ${CODEMAP_DIR}: expected 148 dependents and 21 tests, got ${depCount} dependents and ${testCount} tests`
     );
   }
-  console.log(`   ✓ Pre-flight index verified in ${CODEMAP_DIR}: ${depCount} dependents, ${testCount} tests`);
+  const verifyMap = JSON.parse(
+    execFileSync(
+      CODEMAP_BIN,
+      ["map", "--focus", "compiler/packages/babel-plugin-react-compiler/src", "--limit", "5", "--json"],
+      { cwd: CODEMAP_DIR, encoding: "utf8" }
+    )
+  );
+  const mapFiles = (verifyMap.files ?? []).map((f) => f.path);
+  if (
+    mapFiles.length !== 5 ||
+    !mapFiles.every((p) => p.startsWith("compiler/packages/babel-plugin-react-compiler/src/")) ||
+    !mapFiles[0].endsWith("/HIR/HIR.ts")
+  ) {
+    throw new Error(`Pre-flight repo_map focus check failed: ${JSON.stringify(mapFiles)}`);
+  }
+  groundTruth.top5Hubs = mapFiles;
+
+  const verifySym = JSON.parse(
+    execFileSync(CODEMAP_BIN, ["symbols", "Environment", "--json"], {
+      cwd: CODEMAP_DIR,
+      encoding: "utf8",
+    })
+  );
+  const envCount = verifySym.total_hits ?? verifySym.hits?.length ?? 0;
+  if (envCount !== 34) {
+    throw new Error(`Pre-flight symbol_search check failed: expected 34 pure declarations, got ${envCount}`);
+  }
+  console.log(
+    `   ✓ Pre-flight index verified in ${CODEMAP_DIR}: ${depCount} dependents, ${testCount} tests, top-5 focused hubs (${mapFiles.map((p) => p.split("/").pop()).join(", ")}), ${envCount} Environment decls`
+  );
 
   // Hermes PATH shim so scripts/codemap resolves the exact CODEMAP_BIN
   mkdirSync(HERMES_BIN_SHIM_DIR, { recursive: true });
@@ -403,6 +536,14 @@ function cleanupWorktrees() {
   rmSync(BENCH_TMP, { recursive: true, force: true });
   rmSync(join(REACT_CORPUS, ".agents"), { recursive: true, force: true });
   rmSync(HERMES_BIN_SHIM_DIR, { recursive: true, force: true });
+  if (savedGitExclude !== null) {
+    try {
+      writeFileSync(join(REACT_CORPUS, ".git", "info", "exclude"), savedGitExclude);
+    } catch {
+      // ignore
+    }
+    savedGitExclude = null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -421,10 +562,15 @@ async function runClaude(task, mode, timeoutMs) {
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--no-session-persistence",
+    "--tools",
+    "Glob,Grep,Read",
   ];
+  const env = { ...process.env };
   if (mode === "default") {
     args.push("--allowedTools", "Glob,Grep,Read");
   } else {
+    env.ENABLE_TOOL_SEARCH = "false";
+    env.CODEMAP_PROJECT_DIR = CODEMAP_DIR;
     const mcpCfg = JSON.stringify({
       mcpServers: {
         codemap: {
@@ -434,15 +580,44 @@ async function runClaude(task, mode, timeoutMs) {
         },
       },
     });
+    const settingsFile = join(BENCH_TMP, "claude-codemap-settings.json");
+    writeFileSync(
+      settingsFile,
+      JSON.stringify(
+        {
+          hooks: {
+            SessionStart: [
+              {
+                hooks: [
+                  { type: "command", command: `${CODEMAP_BIN} hook session-start` },
+                ],
+              },
+            ],
+            PreToolUse: [
+              {
+                matcher: "Write|Edit",
+                hooks: [
+                  { type: "command", command: `${CODEMAP_BIN} hook pre-edit` },
+                ],
+              },
+            ],
+          },
+        },
+        null,
+        2
+      )
+    );
     args.push(
       "--allowedTools",
-      "Glob,Grep,Read,ToolSearch,mcp__codemap__*",
+      "Glob,Grep,Read,mcp__codemap__*",
       "--mcp-config",
-      mcpCfg
+      mcpCfg,
+      "--settings",
+      settingsFile
     );
   }
 
-  const res = await spawnCapture("claude", args, { cwd, timeoutMs });
+  const res = await spawnCapture("claude", args, { cwd, env, timeoutMs });
   if (res.code !== 0 || res.timedOut) {
     throw new Error(
       `claude [${mode}/${task.id}] failed (code=${res.code}, timedOut=${res.timedOut}): ${res.stderr.slice(0, 400)} ${res.stdout.slice(0, 400)}`
@@ -471,6 +646,9 @@ async function runClaude(task, mode, timeoutMs) {
   const modelIds = Object.keys(data.modelUsage ?? {});
   const model = modelIds[0] ?? "claude";
 
+  const fullAnswer = String(data.result ?? "");
+  const grade = gradeAnswer(task.id, fullAnswer);
+
   return {
     agent: "claude",
     mode,
@@ -485,7 +663,8 @@ async function runClaude(task, mode, timeoutMs) {
     tool_calls: Math.max(0, Number(data.num_turns ?? 1) - 1),
     duration_ms: Number(data.duration_ms ?? res.durationMs),
     cost_usd: typeof data.total_cost_usd === "number" ? Number(data.total_cost_usd.toFixed(4)) : null,
-    answer_preview: String(data.result ?? "").slice(0, 260),
+    ...grade,
+    answer_preview: fullAnswer.slice(0, 260),
   };
 }
 
@@ -567,6 +746,8 @@ async function runCodex(task, mode, timeoutMs) {
   const totalTokens = totalInputAll + outputTokens;
   const freshTokens = freshInput + outputTokens;
 
+  const grade = gradeAnswer(task.id, lastMessage);
+
   return {
     agent: "codex",
     mode,
@@ -581,6 +762,7 @@ async function runCodex(task, mode, timeoutMs) {
     tool_calls: toolCalls,
     codemap_tool_calls: codemapCalls,
     duration_ms: res.durationMs,
+    ...grade,
     answer_preview: lastMessage.slice(0, 260),
   };
 }
@@ -668,6 +850,7 @@ async function runAntigravity(task, mode, timeoutMs) {
   let turns = 0;
   let toolCalls = 0;
   let codemapCalls = 0;
+  let spillovers = 0;
   let model = "antigravity";
 
   for (const rawLine of readFileSync(transcriptPath, "utf8").split(/\r?\n/)) {
@@ -678,6 +861,9 @@ async function runAntigravity(task, mode, timeoutMs) {
       step = JSON.parse(line);
     } catch {
       continue;
+    }
+    if (typeof step.content === "string" && step.content.includes("The output was large and was saved to:")) {
+      spillovers += 1;
     }
     if (typeof step.input_tokens === "number") {
       turns += 1;
@@ -697,6 +883,8 @@ async function runAntigravity(task, mode, timeoutMs) {
 
   const totalTokens = freshInput + cachedInput + outputTokens;
   const freshTokens = freshInput + outputTokens;
+  const fullAnswer = res.stdout.trim();
+  const grade = gradeAnswer(task.id, fullAnswer);
 
   return {
     agent: "antigravity",
@@ -712,8 +900,10 @@ async function runAntigravity(task, mode, timeoutMs) {
     turns,
     tool_calls: toolCalls,
     codemap_tool_calls: codemapCalls,
+    spillovers,
     duration_ms: res.durationMs,
-    answer_preview: res.stdout.trim().slice(0, 260),
+    ...grade,
+    answer_preview: fullAnswer.slice(0, 260),
   };
 }
 
@@ -782,6 +972,9 @@ async function runHermes(task, mode, timeoutMs) {
   }
   const freshTokens = freshInput + outputTokens;
 
+  const fullAnswer = res.stdout.trim();
+  const grade = gradeAnswer(task.id, fullAnswer);
+
   return {
     agent: "hermes",
     mode,
@@ -797,7 +990,8 @@ async function runHermes(task, mode, timeoutMs) {
     tool_calls: Math.max(0, Number(report.api_calls ?? 1) - 1),
     duration_ms: res.durationMs,
     cost_usd: typeof report.estimated_cost_usd === "number" ? Number(report.estimated_cost_usd.toFixed(4)) : null,
-    answer_preview: res.stdout.trim().slice(0, 260),
+    ...grade,
+    answer_preview: fullAnswer.slice(0, 260),
   };
 }
 
@@ -806,8 +1000,10 @@ async function runWithRetry(fn, label) {
     try {
       const r = await fn();
       const cmNote = typeof r.codemap_tool_calls === "number" ? `, cm_tools=${r.codemap_tool_calls}` : "";
+      const spillNote = typeof r.spillovers === "number" ? `, spill=${r.spillovers}` : "";
+      const recNote = typeof r.recall_pct === "number" ? `, recall=${r.recall_pct}% (${r.accuracy_detail})` : "";
       console.log(
-        `   ✓ ${label}: total=${r.total_tokens.toLocaleString()} tok, fresh=${r.fresh_tokens.toLocaleString()} tok, turns=${r.turns}${cmNote}, ${(r.duration_ms / 1000).toFixed(1)}s (${r.model})`
+        `   ✓ ${label}: total=${r.total_tokens.toLocaleString()} tok, fresh=${r.fresh_tokens.toLocaleString()} tok, turns=${r.turns}${cmNote}${spillNote}, ${(r.duration_ms / 1000).toFixed(1)}s${recNote} (${r.model})`
       );
       return r;
     } catch (err) {
@@ -844,20 +1040,28 @@ function hermesRestartGateway() {
 }
 
 function hermesInstallCodemap() {
-  console.log("   Installing temporary codemap plugin in Hermes...");
+  console.log("   Installing temporary local codemap plugin in Hermes...");
   try {
-    execFileSync("hermes", ["plugins", "install", "--enable", `file://${REPO_ROOT}`], {
+    execFileSync("hermes", ["plugins", "install", "--enable", REPO_ROOT], {
       stdio: "pipe",
       timeout: 60_000,
     });
     return true;
   } catch {
-    console.log("   file:// URL not accepted by Hermes; falling back to jmclaughlin724/code-map...");
-    execFileSync("hermes", ["plugins", "install", "--enable", "jmclaughlin724/code-map"], {
-      stdio: "pipe",
-      timeout: 60_000,
-    });
-    return true;
+    try {
+      execFileSync("hermes", ["plugins", "install", "--enable", `file://${REPO_ROOT}`], {
+        stdio: "pipe",
+        timeout: 60_000,
+      });
+      return true;
+    } catch {
+      console.log("   Local path not accepted by Hermes; falling back to jmclaughlin724/code-map...");
+      execFileSync("hermes", ["plugins", "install", "--enable", "jmclaughlin724/code-map"], {
+        stdio: "pipe",
+        timeout: 60_000,
+      });
+      return true;
+    }
   }
 }
 
@@ -885,6 +1089,9 @@ function summarizeAgent(agentId, version, taskRuns) {
   let cmTurns = 0;
   let defMs = 0;
   let cmMs = 0;
+  let defRecallSum = 0;
+  let cmRecallSum = 0;
+  let recallCount = 0;
   let completedTaskCount = 0;
   let model = "";
 
@@ -903,6 +1110,11 @@ function summarizeAgent(agentId, version, taskRuns) {
       cmTurns += c.turns;
       defMs += d.duration_ms;
       cmMs += c.duration_ms;
+      if (typeof d.recall_pct === "number" && typeof c.recall_pct === "number") {
+        defRecallSum += d.recall_pct;
+        cmRecallSum += c.recall_pct;
+        recallCount += 1;
+      }
       byTask[t.id] = {
         default: d,
         codemap: c,
@@ -934,6 +1146,12 @@ function summarizeAgent(agentId, version, taskRuns) {
       codemap_turns: cmTurns,
       default_duration_ms: defMs,
       codemap_duration_ms: cmMs,
+      ...(recallCount > 0
+        ? {
+            default_avg_recall_pct: Number((defRecallSum / recallCount).toFixed(1)),
+            codemap_avg_recall_pct: Number((cmRecallSum / recallCount).toFixed(1)),
+          }
+        : {}),
     },
     tasks: byTask,
   };

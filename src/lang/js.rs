@@ -13,7 +13,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use anyhow::Result;
@@ -43,6 +43,9 @@ use crate::{
     repo::rel_string,
     store::ImportKind,
 };
+
+/// In-tree npm workspace packages (`package.json` `"name"` -> canonical package directory).
+pub type WorkspaceMap = HashMap<String, PathBuf>;
 
 pub fn resolver() -> Resolver {
     Resolver::new(ResolveOptions {
@@ -90,7 +93,13 @@ fn has_flow_pragma(src: &str) -> bool {
     head.contains("@flow")
 }
 
-pub fn extract(abs: &Path, root: &Path, src: &str, resolver: &Resolver) -> Result<Extracted> {
+pub fn extract(
+    abs: &Path,
+    root: &Path,
+    src: &str,
+    resolver: &Resolver,
+    workspaces: &WorkspaceMap,
+) -> Result<Extracted> {
     let mut source_type = SourceType::from_path(abs).unwrap_or_default();
     if source_type.is_javascript() {
         source_type = source_type.with_jsx(true);
@@ -103,7 +112,9 @@ pub fn extract(abs: &Path, root: &Path, src: &str, resolver: &Resolver) -> Resul
             let tsx_alloc = Allocator::default();
             let tsx_ret = Parser::new(&tsx_alloc, src, SourceType::tsx()).parse();
             if !tsx_ret.fatal_error && tsx_ret.diagnostics.is_empty() {
-                return extract_program(abs, root, src, &tsx_alloc, &tsx_ret, false, resolver);
+                return extract_program(
+                    abs, root, src, &tsx_alloc, &tsx_ret, false, resolver, workspaces,
+                );
             }
             return Ok(Extracted::unparsed("flow"));
         }
@@ -117,9 +128,11 @@ pub fn extract(abs: &Path, root: &Path, src: &str, resolver: &Resolver) -> Resul
         &ret,
         source_type.is_typescript(),
         resolver,
+        workspaces,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_program<'a>(
     abs: &Path,
     root: &Path,
@@ -128,6 +141,7 @@ fn extract_program<'a>(
     ret: &oxc::parser::ParserReturn<'a>,
     is_typescript: bool,
     resolver: &Resolver,
+    workspaces: &WorkspaceMap,
 ) -> Result<Extracted> {
     let lines = Lines::new(src);
     let semantic = SemanticBuilder::new().build(&ret.program).semantic;
@@ -210,6 +224,7 @@ fn extract_program<'a>(
             abs,
             root,
             resolver,
+            workspaces,
         ));
     }
 
@@ -232,6 +247,7 @@ fn extract_program<'a>(
             abs,
             root,
             resolver,
+            workspaces,
         ));
     }
     imports.sort_by(|a, b| {
@@ -259,11 +275,13 @@ fn extract_program<'a>(
         js_declarations(&ret.program, src, &exported)
     };
 
+    let require_bindings = collect_require_bindings(&ret.program, root_require_allowed);
+
     let mut statement_ends: HashMap<String, usize> = HashMap::new();
     let mut top_headers: HashMap<String, String> = HashMap::new();
     for decl in top_level_declarations(&ret.program) {
         let end = usize::try_from(decl.span.end)?;
-        let header = decl_header(src, decl.stmt);
+        let header = symbol_decl_header(src, decl.stmt);
         for name in decl.names {
             statement_ends.insert(name.clone(), end);
             if let Some(h) = &header {
@@ -278,6 +296,9 @@ fn extract_program<'a>(
             continue;
         };
         let name = name.as_str();
+        if require_bindings.contains(name) && !exported.contains(name) {
+            continue;
+        }
         let name_start = usize::try_from(scoping.symbol_span(symbol).start)?;
         let decl_end = statement_ends.get(name).copied().unwrap_or(name_start + 1);
         let signature = signatures
@@ -291,7 +312,7 @@ fn extract_program<'a>(
             line: lines.line_of(name_start),
             end_line: lines.line_of(decl_end.saturating_sub(1).max(name_start)),
             exported: exported.contains(name),
-            signature,
+            signature: truncate_signature(&signature, MAX_SYMBOL_SIGNATURE_CHARS),
         });
     }
     collect_class_methods(&ret.program, src, &lines, &exported, &mut symbols)?;
@@ -353,6 +374,38 @@ fn matches_tsconfig_alias(abs: &Path, spec: &str, resolver: &Resolver) -> bool {
     })
 }
 
+fn resolve_workspace_specifier(
+    spec: &str,
+    workspaces: &WorkspaceMap,
+    resolver: &Resolver,
+) -> Option<oxc_resolver::Resolution> {
+    if workspaces.is_empty() {
+        return None;
+    }
+    if let Some(pkg_dir) = workspaces.get(spec) {
+        // Node package self-reference resolves `package.json` `exports` (`"."`) natively.
+        if let Ok(r) = resolver.resolve(pkg_dir, spec) {
+            return Some(r);
+        }
+        return resolver.resolve(pkg_dir, ".").ok();
+    }
+    let (pkg_name, subpath) = if spec.starts_with('@') {
+        let mut parts = spec.splitn(3, '/');
+        let scope = parts.next()?;
+        let name = parts.next()?;
+        let sub = parts.next()?;
+        (format!("{scope}/{name}"), sub)
+    } else {
+        let (name, sub) = spec.split_once('/')?;
+        (name.to_string(), sub)
+    };
+    let pkg_dir = workspaces.get(&pkg_name)?;
+    if let Ok(r) = resolver.resolve(pkg_dir, spec) {
+        return Some(r);
+    }
+    resolver.resolve(pkg_dir, &format!("./{subpath}")).ok()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_specifier(
     spec: &str,
@@ -363,12 +416,13 @@ pub fn resolve_specifier(
     abs: &Path,
     root: &Path,
     resolver: &Resolver,
+    workspaces: &WorkspaceMap,
 ) -> Import {
     let internal_syntax = spec.starts_with('.')
         || spec.starts_with('/')
         || spec.starts_with('#')
         || matches_tsconfig_alias(abs, spec, resolver);
-    let resolution = match resolver.resolve_file(abs, spec) {
+    let mut resolution = match resolver.resolve_file(abs, spec) {
         Ok(r) => Some(r),
         Err(
             ResolveError::TsconfigNotFound(_)
@@ -380,6 +434,9 @@ pub fn resolve_specifier(
             .and_then(|dir| resolver.resolve(dir, spec).ok()),
         Err(_) => None,
     };
+    if resolution.is_none() && !internal_syntax {
+        resolution = resolve_workspace_specifier(spec, workspaces, resolver);
+    }
     let target = resolution.map(|r| r.path().to_path_buf());
     let inside = target
         .as_deref()
@@ -398,6 +455,51 @@ pub fn resolve_specifier(
         weight: weight.max(1),
         symbols,
     }
+}
+
+fn is_require_expr(expr: &Expression<'_>) -> bool {
+    match expr {
+        Expression::CallExpression(call) => {
+            call.arguments.len() == 1
+                && matches!(&call.callee, Expression::Identifier(id) if id.name == "require")
+                && call
+                    .arguments
+                    .first()
+                    .and_then(|a| a.as_expression())
+                    .and_then(literal)
+                    .is_some()
+        }
+        Expression::StaticMemberExpression(m) => is_require_expr(&m.object),
+        Expression::ComputedMemberExpression(m) => is_require_expr(&m.object),
+        Expression::ParenthesizedExpression(p) => is_require_expr(&p.expression),
+        Expression::TSAsExpression(t) => is_require_expr(&t.expression),
+        Expression::TSSatisfiesExpression(t) => is_require_expr(&t.expression),
+        Expression::TSNonNullExpression(t) => is_require_expr(&t.expression),
+        _ => false,
+    }
+}
+
+/// Top-level `const/let/var` bindings initialized directly from CommonJS `require("...")` calls.
+/// Excluding these matches ESM `import` (`SymbolFlags::Import`) so `symbol_search` returns pure
+/// declarations rather than CommonJS import aliases.
+fn collect_require_bindings(program: &Program<'_>, root_require_allowed: bool) -> HashSet<String> {
+    let mut out = HashSet::new();
+    if !root_require_allowed {
+        return out;
+    }
+    for stmt in &program.body {
+        let Statement::VariableDeclaration(decl) = stmt else {
+            continue;
+        };
+        for d in &decl.declarations {
+            if d.init.as_ref().is_some_and(is_require_expr) {
+                let mut names = Vec::new();
+                collect_binding_names(&d.id, &mut names);
+                out.extend(names);
+            }
+        }
+    }
+    out
 }
 
 /// True when the program declares `const/let/var require = createRequire(...)`.
@@ -638,6 +740,75 @@ fn function_header(src: &str, outer_start: u32, f: &Function<'_>) -> String {
     src.get(start..end)
         .map(normalize_header)
         .unwrap_or_default()
+}
+
+const MAX_SYMBOL_SIGNATURE_CHARS: usize = 240;
+
+fn truncate_signature(raw: &str, max_chars: usize) -> String {
+    let normalized = normalize_header(raw);
+    if normalized.chars().count() <= max_chars {
+        return normalized;
+    }
+    let cut: String = normalized
+        .chars()
+        .take(max_chars.saturating_sub(4))
+        .collect();
+    let trimmed = cut.trim_end();
+    format!("{trimmed} ...")
+}
+
+fn class_header(src: &str, outer_start: u32, c: &Class<'_>) -> String {
+    let start = usize::try_from(outer_start).unwrap_or(0);
+    let body_start = usize::try_from(c.body.span.start).unwrap_or(start);
+    src.get(start..body_start)
+        .map(normalize_header)
+        .unwrap_or_default()
+}
+
+fn symbol_decl_header(src: &str, stmt: &Statement<'_>) -> Option<String> {
+    match stmt {
+        Statement::ClassDeclaration(c) => Some(class_header(src, c.span.start, c)),
+        Statement::ExportDeclaration(e) => match &e.declaration {
+            Declaration::ClassDeclaration(c) => Some(class_header(src, e.span.start, c)),
+            Declaration::TSInterfaceDeclaration(i) => {
+                let start = usize::try_from(e.span.start).ok()?;
+                let end = usize::try_from(i.body.span.start).ok()?;
+                Some(normalize_header(src.get(start..end)?))
+            }
+            Declaration::TSEnumDeclaration(en) => {
+                let start = usize::try_from(e.span.start).ok()?;
+                let end = usize::try_from(en.body.span.start).ok()?;
+                Some(normalize_header(src.get(start..end)?))
+            }
+            _ => decl_header(src, stmt),
+        },
+        Statement::ExportDefaultDeclaration(e) => match &e.declaration {
+            ExportDefaultDeclarationKind::ClassDeclaration(c) => {
+                Some(class_header(src, e.span.start, c))
+            }
+            _ => decl_header(src, stmt),
+        },
+        Statement::TSInterfaceDeclaration(i) => {
+            let start = usize::try_from(i.span.start).ok()?;
+            let end = usize::try_from(i.body.span.start).ok()?;
+            Some(normalize_header(src.get(start..end)?))
+        }
+        Statement::TSEnumDeclaration(en) => {
+            let start = usize::try_from(en.span.start).ok()?;
+            let end = usize::try_from(en.body.span.start).ok()?;
+            Some(normalize_header(src.get(start..end)?))
+        }
+        _ => decl_header(src, stmt),
+    }
+}
+
+fn compact_ts_signature(stmt: &Statement<'_>, code: &str) -> String {
+    if let Some(h) = symbol_decl_header(code, stmt)
+        && !h.is_empty()
+    {
+        return truncate_signature(&h, MAX_SYMBOL_SIGNATURE_CHARS);
+    }
+    truncate_signature(stmt.span().source_text(code), MAX_SYMBOL_SIGNATURE_CHARS)
 }
 
 fn class_skeleton(src: &str, outer_start: u32, c: &Class<'_>) -> String {
@@ -923,14 +1094,18 @@ fn ts_declarations<'a>(alloc: &'a Allocator, program: &Program<'a>, src: &str) -
             let text = stmt.span().source_text(&code).trim();
             if !text.is_empty() {
                 skeleton_parts.push(text.to_string());
+                let sig = compact_ts_signature(stmt, &code);
                 for name in names {
                     signatures
                         .entry(name)
                         .and_modify(|s| {
-                            s.push('\n');
-                            s.push_str(text);
+                            if !s.is_empty() && s.chars().count() < MAX_SYMBOL_SIGNATURE_CHARS {
+                                s.push_str(" | ");
+                                s.push_str(&sig);
+                                *s = truncate_signature(s, MAX_SYMBOL_SIGNATURE_CHARS);
+                            }
                         })
-                        .or_insert_with(|| text.to_string());
+                        .or_insert_with(|| sig.clone());
                 }
             }
         }
@@ -952,8 +1127,10 @@ fn js_declarations(program: &Program<'_>, src: &str, exported: &HashSet<String>)
             if is_exp {
                 parts.push(header.clone());
             }
+            let sig = symbol_decl_header(src, decl.stmt).unwrap_or(header);
+            let sig = truncate_signature(&sig, MAX_SYMBOL_SIGNATURE_CHARS);
             for n in decl.names {
-                signatures.entry(n).or_insert_with(|| header.clone());
+                signatures.entry(n).or_insert_with(|| sig.clone());
             }
         } else if is_exp {
             let start = usize::try_from(decl.span.start).unwrap_or(0);
@@ -1056,16 +1233,16 @@ mod tests {
     use super::*;
 
     /// A fixture file: work-tree relative path and contents.
-    struct File {
-        path: &'static str,
-        text: &'static str,
+    struct File<'a> {
+        path: &'a str,
+        text: &'a str,
     }
 
-    fn file(path: &'static str, text: &'static str) -> File {
+    fn file<'a>(path: &'a str, text: &'a str) -> File<'a> {
         File { path, text }
     }
 
-    fn run(files: &[File], target: &str) -> Extracted {
+    fn run(files: &[File<'_>], target: &str) -> Extracted {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         for f in files {
@@ -1075,7 +1252,17 @@ mod tests {
         }
         let abs = root.join(target);
         let src = std::fs::read_to_string(&abs).unwrap();
-        extract(&abs, &root, &src, &resolver()).unwrap()
+        let mut workspaces = WorkspaceMap::new();
+        for f in files {
+            if f.path.ends_with("package.json")
+                && let Ok(v) = serde_json::from_str::<serde_json::Value>(f.text)
+                && let Some(name) = v.get("name").and_then(serde_json::Value::as_str)
+            {
+                let pkg_dir = root.join(f.path).parent().unwrap().to_path_buf();
+                workspaces.insert(name.to_string(), pkg_dir);
+            }
+        }
+        extract(&abs, &root, &src, &resolver(), &workspaces).unwrap()
     }
 
     #[test]
@@ -1306,5 +1493,119 @@ mod tests {
         assert!(!by_spec["../dir"].external);
         assert!(!by_spec["./missing"].external && by_spec["./missing"].target.is_none());
         assert!(by_spec["@babel/types"].external && by_spec["@babel/types"].target.is_none());
+    }
+
+    #[test]
+    fn commonjs_require_bindings_are_excluded_from_symbols() {
+        let x = run(
+            &[
+                file("env.js", "module.exports = function getEnv() {};\n"),
+                file(
+                    "app.js",
+                    "const getEnv = require('./env');\nconst { TestEnvironment: NodeEnvironment } = require('jest-environment-node');\nconst helper = require('./env').default;\nclass CustomEnvironment extends NodeEnvironment {}\nfunction createEnvironment() { return getEnv(); }\nmodule.exports = { CustomEnvironment, createEnvironment, helper };\n",
+                ),
+            ],
+            "app.js",
+        );
+        let sym_names: Vec<&str> = x.symbols.iter().map(|s| s.name.as_str()).collect();
+        assert!(
+            !sym_names.contains(&"getEnv"),
+            "local require binding must not be a symbol: {sym_names:?}"
+        );
+        assert!(
+            !sym_names.contains(&"NodeEnvironment"),
+            "destructured require binding must not be a symbol: {sym_names:?}"
+        );
+        assert!(
+            sym_names.contains(&"CustomEnvironment"),
+            "class declaration must be kept: {sym_names:?}"
+        );
+        assert!(
+            sym_names.contains(&"createEnvironment"),
+            "function declaration must be kept: {sym_names:?}"
+        );
+        assert!(
+            sym_names.contains(&"helper"),
+            "re-exported require binding is kept: {sym_names:?}"
+        );
+    }
+
+    #[test]
+    fn large_ts_class_and_type_signatures_stay_compact_without_duplicating_methods() {
+        let methods: String = (0..30)
+            .map(|i| format!("  method{i}(arg: string): number {{ return {i}; }}\n"))
+            .collect();
+        let union: String = (0..40)
+            .map(|i| format!("  | {{ kind: 'variant_{i}'; payload: string; index: number }}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let src = format!(
+            "export class HugeService {{\n{methods}}}\nexport type HugeUnion =\n{union};\n"
+        );
+        let x = run(&[file("huge.ts", &src)], "huge.ts");
+        let cls = x
+            .symbols
+            .iter()
+            .find(|s| s.name == "HugeService" && s.kind == "class")
+            .unwrap();
+        assert!(
+            cls.signature.len() <= 80 && !cls.signature.contains("method0"),
+            "class signature must be compact header only: {}",
+            cls.signature
+        );
+        let u = x
+            .symbols
+            .iter()
+            .find(|s| s.name == "HugeUnion" && s.kind == "type")
+            .unwrap();
+        assert!(
+            u.signature.chars().count() <= MAX_SYMBOL_SIGNATURE_CHARS,
+            "type alias signature must be bounded: len={}",
+            u.signature.len()
+        );
+        assert!(
+            x.symbols
+                .iter()
+                .any(|s| s.name == "method0" && s.kind == "method"),
+            "class methods remain indexed individually"
+        );
+        assert!(
+            x.skeleton.as_deref().unwrap().contains("method0"),
+            "file skeleton retains class declarations"
+        );
+    }
+
+    #[test]
+    fn workspace_packages_resolve_without_node_modules() {
+        let x = run(
+            &[
+                file(
+                    "packages/shared/package.json",
+                    r#"{"name":"@ws/shared","exports":{".":"./src/index.ts","./util":"./src/util.ts"}}"#,
+                ),
+                file("packages/shared/src/index.ts", "export const root = 1;\n"),
+                file("packages/shared/src/util.ts", "export const util = 2;\n"),
+                file(
+                    "packages/app/src/main.ts",
+                    "import { root } from '@ws/shared';\nimport { util } from '@ws/shared/util';\nexport const out = root + util;\n",
+                ),
+            ],
+            "packages/app/src/main.ts",
+        );
+        let by_spec: HashMap<&str, &Import> = x
+            .imports
+            .iter()
+            .map(|i| (i.specifier.as_str(), i))
+            .collect();
+        assert_eq!(
+            by_spec["@ws/shared"].target.as_deref(),
+            Some("packages/shared/src/index.ts")
+        );
+        assert!(!by_spec["@ws/shared"].external);
+        assert_eq!(
+            by_spec["@ws/shared/util"].target.as_deref(),
+            Some("packages/shared/src/util.ts")
+        );
+        assert!(!by_spec["@ws/shared/util"].external);
     }
 }
