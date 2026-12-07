@@ -38,7 +38,7 @@ The first `SessionStart` hook indexes the source tree automatically and kicks of
 
   <Tab title="Rust">
     - **Workspaces & targets**: Discovers every library, binary, example, benchmark, and integration test target via `cargo metadata --no-deps` for each `Cargo.toml` workspace root.
-    - **Inline modules & tests**: Resolves `mod` (including `#[path = "..."]`), `use` trees, qualified paths (`crate::...`), `CARGO_BIN_EXE_` integration tests, and inline `#[cfg(test)]` modules so `file_context` and `impact` always surface covering tests.
+    - **Inline modules, tests & embedded SQL**: Resolves `mod` (including `#[path = "..."]`), `use` trees, qualified paths (`crate::...`), `CARGO_BIN_EXE_` integration tests, inline `#[cfg(test)]` modules, and file-relative `include_str!`/`include_bytes!` or `CARGO_MANIFEST_DIR`-relative `sqlx::query_file*!` edges so `file_context` and `impact` link Rust code directly to `.sql` and embedded assets.
     - **No sibling blast-radius inflation**: `mod` containment edges link `lib.rs` to submodules without pulling unrelated siblings into transitive `impact`.
   </Tab>
 
@@ -50,8 +50,14 @@ The first `SessionStart` hook indexes the source tree automatically and kicks of
 
   <Tab title="Go">
     - **Multi-module workspaces**: Reads `go.mod` and `go.work` natively with no `go` toolchain required on `PATH`.
-    - **Package tests**: `*_test.go` files link automatically to same-package production `.go` files so `file_context` and `impact` surface relevant tests.
+    - **Package tests & `//go:embed`**: `*_test.go` files link automatically to same-package production `.go` files, and `//go:embed` file, glob, and `all:` directory directives link embedded `.sql` queries and assets into `file_context` and `impact`.
     - **Diagnostics**: Missing intra-module package imports appear in `diagnostics.unresolved_imports`; standard-library and third-party packages are classified as external.
+  </Tab>
+
+  <Tab title="SQL">
+    - **Multi-dialect DDL & skeletons**: Parses `.sql`, `.ddl`, and `.pgsql` files with pure-Rust `sqlparser` (`[sql] dialect = "auto"` default, or `postgres`, `sqlite`, `mysql`, `bigquery`, `snowflake`, `duckdb`, `mssql`, `clickhouse`, `ansi`), extracting tables, views, functions, triggers, indexes, types, and policies.
+    - **Catalog links & script includes**: Links CTE-scope-aware catalog references (`FROM`/`JOIN`, foreign keys, `ALTER TABLE`, triggers, policies) as propagating `sql` edges without creating false load-time cycles, while `psql` `\i`/`\ir`, SQLite `.read`, and MySQL `SOURCE` directives resolve as load-time `sql_include` edges.
+    - **Cross-language & templates**: Rust (`sqlx::query_file*!`, `include_str!`) and Go (`//go:embed`) link directly to `.sql` files so schema edits surface code callers and tests. Jinja/dbt-templated `.sql` files are tagged explicitly with `unparsed_reason = "templated sql"` in `diagnostics`.
   </Tab>
 </Tabs>
 
@@ -183,7 +189,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install codemap
-        run: cargo install --git https://github.com/jmclaughlin724/code-map.git --locked
+        run: cargo install code-map --locked
       - name: Enforce boundaries, cycles, and CODEOWNERS validity
         run: |
           out=$(codemap diagnostics --json)

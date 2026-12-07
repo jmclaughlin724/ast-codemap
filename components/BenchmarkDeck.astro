@@ -430,6 +430,12 @@ const clientBench = {
       return `${(tok / 1000000).toFixed(2)}M tok`;
     }
 
+    function fmtTokShort(tok) {
+      if (tok < 1000) return `${Math.round(tok)}`;
+      if (tok < 1000000) return `${(tok / 1000).toFixed(1)}k`;
+      return `${(tok / 1000000).toFixed(2)}M`;
+    }
+
     function fmtMult(ratio) {
       return ratio >= 20 ? `${Math.round(ratio)}×` : `${ratio.toFixed(1)}×`;
     }
@@ -575,24 +581,60 @@ const clientBench = {
           }
 
           let defVal, cmVal, defMs, cmMs, defTurns, cmTurns, taskSuffix = "";
+          let defTotal, cmTotal, defFresh, cmFresh;
+          let defFreshIn = 0, cmFreshIn = 0, defCached = 0, cmCached = 0, defOut = 0, cmOut = 0;
+          let defCalls = 0, cmCalls = 0, hasGranular = false;
           if (isAll) {
             const agg = ag.aggregate;
-            defVal = headlessMetric === "fresh" ? agg.default_fresh_tokens : agg.default_total_tokens;
-            cmVal = headlessMetric === "fresh" ? agg.codemap_fresh_tokens : agg.codemap_total_tokens;
+            defTotal = agg.default_total_tokens;
+            cmTotal = agg.codemap_total_tokens;
+            defFresh = agg.default_fresh_tokens;
+            cmFresh = agg.codemap_fresh_tokens;
+            defVal = headlessMetric === "fresh" ? defFresh : defTotal;
+            cmVal = headlessMetric === "fresh" ? cmFresh : cmTotal;
             defMs = agg.default_duration_ms;
             cmMs = agg.codemap_duration_ms;
             defTurns = agg.default_turns;
             cmTurns = agg.codemap_turns;
+            for (const entry of Object.values(ag.tasks || {})) {
+              if (!entry || entry.quota_limited || !entry.default || !entry.codemap) continue;
+              if (typeof entry.default.fresh_input_tokens === "number") {
+                hasGranular = true;
+                defFreshIn += entry.default.fresh_input_tokens;
+                cmFreshIn += entry.codemap.fresh_input_tokens ?? 0;
+                defCached += entry.default.cached_input_tokens ?? 0;
+                cmCached += entry.codemap.cached_input_tokens ?? 0;
+                defOut += entry.default.output_tokens ?? 0;
+                cmOut += entry.codemap.output_tokens ?? 0;
+                defCalls += entry.default.tool_calls ?? 0;
+                cmCalls += entry.codemap.tool_calls ?? 0;
+              }
+            }
             if (ag.completed_task_count < 3) {
               taskSuffix = ` · ${ag.completed_task_count}/3 tasks`;
             }
           } else {
-            defVal = headlessMetric === "fresh" ? taskEntry.default.fresh_tokens : taskEntry.default.total_tokens;
-            cmVal = headlessMetric === "fresh" ? taskEntry.codemap.fresh_tokens : taskEntry.codemap.total_tokens;
+            defTotal = taskEntry.default.total_tokens;
+            cmTotal = taskEntry.codemap.total_tokens;
+            defFresh = taskEntry.default.fresh_tokens;
+            cmFresh = taskEntry.codemap.fresh_tokens;
+            defVal = headlessMetric === "fresh" ? defFresh : defTotal;
+            cmVal = headlessMetric === "fresh" ? cmFresh : cmTotal;
             defMs = taskEntry.default.duration_ms;
             cmMs = taskEntry.codemap.duration_ms;
             defTurns = taskEntry.default.turns;
             cmTurns = taskEntry.codemap.turns;
+            if (typeof taskEntry.default.fresh_input_tokens === "number") {
+              hasGranular = true;
+              defFreshIn = taskEntry.default.fresh_input_tokens;
+              cmFreshIn = taskEntry.codemap.fresh_input_tokens ?? 0;
+              defCached = taskEntry.default.cached_input_tokens ?? 0;
+              cmCached = taskEntry.codemap.cached_input_tokens ?? 0;
+              defOut = taskEntry.default.output_tokens ?? 0;
+              cmOut = taskEntry.codemap.output_tokens ?? 0;
+              defCalls = taskEntry.default.tool_calls ?? 0;
+              cmCalls = taskEntry.codemap.tool_calls ?? 0;
+            }
           }
 
           const diffPct = ((defVal - cmVal) / Math.max(1, defVal)) * 100;
@@ -614,6 +656,18 @@ const clientBench = {
             : ag.completed_task_count < 3 && isAll
             ? "2 completed A/B tasks (Blast Radius + Package Map) before account quota cap."
             : "";
+
+          const breakdownDl = hasGranular
+            ? `<dl class="m-0 grid grid-cols-3 gap-2 border-t border-border pt-2.5 text-[11px]">` +
+                `<div><dt>Uncached In</dt><dd class="!text-[11.5px] text-foreground">${fmtTokShort(defFreshIn)} → ${fmtTokShort(cmFreshIn)}</dd></div>` +
+                `<div><dt>Cached Read</dt><dd class="!text-[11.5px] text-foreground">${fmtTokShort(defCached)} → ${fmtTokShort(cmCached)}</dd></div>` +
+                `<div><dt>Output · Calls</dt><dd class="!text-[11.5px] text-foreground">${fmtTokShort(defOut)}→${fmtTokShort(cmOut)} · ${defCalls}→${cmCalls}</dd></div>` +
+              `</dl>`
+            : `<dl class="m-0 grid grid-cols-3 gap-2 border-t border-border pt-2.5 text-[11px]">` +
+                `<div><dt>Fresh + Out</dt><dd class="!text-[11.5px] text-foreground">${fmtTokShort(defFresh)} → ${fmtTokShort(cmFresh)}</dd></div>` +
+                `<div><dt>Cached Read</dt><dd class="!text-[11.5px] text-foreground">${fmtTokShort(Math.max(0, defTotal - defFresh))} → ${fmtTokShort(Math.max(0, cmTotal - cmFresh))}</dd></div>` +
+                `<div><dt>Wall Time</dt><dd class="!text-[11.5px] text-foreground">${fmtSecs(defMs)} → ${fmtSecs(cmMs)} (${speedRatio.toFixed(1)}×)</dd></div>` +
+              `</dl>`;
 
           return (
             `<article class="flex flex-col justify-between gap-3 p-4">` +
@@ -638,6 +692,7 @@ const clientBench = {
                   `<div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand transition-[width] duration-300" style="width:${cmBarW}%"></span></div>` +
                   `<output class="co-mono whitespace-nowrap text-right text-brand-ink">${fmtTokens(cmVal)} <span class="text-muted-foreground">· ${fmtSecs(cmMs)}</span></output>` +
                 `</div>` +
+                breakdownDl +
                 (footnote
                   ? `<p class="m-0 pt-0.5 text-[11px] leading-snug text-muted-foreground">${footnote}</p>`
                   : `<p class="m-0 pt-0.5 co-mono text-[10.5px] text-muted-foreground">${defTurns} → ${cmTurns} LLM turns &middot; exact AST graph &amp; symbol index</p>`) +

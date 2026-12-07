@@ -28,7 +28,7 @@ related:
 sequenceDiagram
   participant CC as Claude Code
   participant CM as codemap hook
-  participant DB as SQLite v2 Index
+  participant DB as SQLite v3 Index
 
   CC->>CM: SessionStart (session-start)
   CM->>DB: Single-scan sync + hubs + diagnostics

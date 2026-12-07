@@ -78,7 +78,7 @@
   <path d="M192 342 H254" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
 
   <rect x="254" y="306" width="184" height="72" rx="10" fill="#1C1C1A" stroke="#F26A1B" stroke-width="1.4"/>
-  <text x="346" y="333" text-anchor="middle" class="t" fill="#ECEBE5">SQLite v2 Graph</text>
+  <text x="346" y="333" text-anchor="middle" class="t" fill="#ECEBE5">SQLite v3 Graph</text>
   <text x="346" y="352" text-anchor="middle" class="s" fill="#A09F97">6,238 AST edges</text>
   <text x="346" y="368" text-anchor="middle" class="s" fill="#FF8A47">barrel symbol filter</text>
 

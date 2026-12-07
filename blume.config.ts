@@ -113,7 +113,7 @@ export default defineConfig({
   agents: {
     llmsTxt: {
       details:
-        "Use codemap when an agent needs a repository's structure before editing it: which files matter most, what imports a file, what a change affects, its tests and owners, files that change together (including non-code files), import cycles, boundary violations, and project commands. It indexes TypeScript, JavaScript, Rust, Python, and Go natively, ships native plugin, MCP, skill, and hook bundles for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent plus the `codemap` CLI, and activates in git work trees with a `.codemap.toml` (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`). Definitions, references, and type errors come from the host's LSP tool instead.",
+        "Use codemap when an agent needs a repository's structure before editing it: which files matter most, what imports a file, what a change affects, its tests and owners, files that change together (including non-code files), import cycles, boundary violations, and project commands. It indexes TypeScript, JavaScript, Rust, Python, Go, and SQL natively (plus every non-ignored work-tree file for CODEOWNERS, ownership, and git co-change history), ships native plugin, MCP, skill, and hook bundles for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent plus the `codemap` CLI, and activates in git work trees with a `.codemap.toml` (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`). Definitions, references, and type errors come from the host's LSP tool instead.",
     },
     // The plugin's own skill, published as the site's skill (same name as the site title).
     skills: "./skills",

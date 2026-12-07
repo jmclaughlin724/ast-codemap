@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "codemap",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "description": "Give AI coding agents instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
       "source": "./"
     }

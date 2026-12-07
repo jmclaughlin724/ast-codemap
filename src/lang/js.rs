@@ -36,7 +36,7 @@ use oxc::{
         symbol::SymbolFlags,
     },
 };
-use oxc_resolver::{ResolveOptions, Resolver, TsconfigDiscovery};
+use oxc_resolver::{ResolveError, ResolveOptions, Resolver, TsconfigDiscovery};
 
 use crate::{
     inventory::{Extracted, Import, Lines, Symbol},
@@ -368,10 +368,19 @@ pub fn resolve_specifier(
         || spec.starts_with('/')
         || spec.starts_with('#')
         || matches_tsconfig_alias(abs, spec, resolver);
-    let target = resolver
-        .resolve_file(abs, spec)
-        .ok()
-        .map(|r| r.path().to_path_buf());
+    let resolution = match resolver.resolve_file(abs, spec) {
+        Ok(r) => Some(r),
+        Err(
+            ResolveError::TsconfigNotFound(_)
+            | ResolveError::TsconfigSelfReference(_)
+            | ResolveError::TsconfigCircularExtend(_)
+            | ResolveError::TsconfigLoadFailed { .. },
+        ) => abs
+            .parent()
+            .and_then(|dir| resolver.resolve(dir, spec).ok()),
+        Err(_) => None,
+    };
+    let target = resolution.map(|r| r.path().to_path_buf());
     let inside = target
         .as_deref()
         .and_then(|p| p.strip_prefix(root).ok())
@@ -1256,5 +1265,46 @@ mod tests {
         let x = run(&[file("a.ts", "export function (((")], "a.ts");
         assert!(!x.parsed);
         assert_eq!(x.unparsed_reason.as_deref(), Some("syntax error"));
+    }
+
+    #[test]
+    fn tsconfig_with_uninstalled_extends_still_resolves_relative_and_package_imports() {
+        let x = run(
+            &[
+                file(
+                    "pkg/tsconfig.json",
+                    r#"{"extends":"@tsconfig/strictest/tsconfig.json","compilerOptions":{"moduleResolution":"Bundler"}}"#,
+                ),
+                file("pkg/src/dir/index.ts", "export const fromDir = 1;\n"),
+                file("pkg/src/entry/helper.ts", "export const h = 2;\n"),
+                file(
+                    "pkg/src/entry/main.ts",
+                    "import { h } from './helper';\nimport { h as hJs } from './helper.js';\nimport { fromDir } from '../dir';\nimport { gone } from './missing';\nimport * as t from '@babel/types';\nexport const out = [h, hJs, fromDir, gone, t];\n",
+                ),
+            ],
+            "pkg/src/entry/main.ts",
+        );
+        let by_spec: HashMap<&str, &Import> = x
+            .imports
+            .iter()
+            .map(|i| (i.specifier.as_str(), i))
+            .collect();
+        assert_eq!(
+            by_spec["./helper"].target.as_deref(),
+            Some("pkg/src/entry/helper.ts")
+        );
+        assert!(!by_spec["./helper"].external);
+        assert_eq!(
+            by_spec["./helper.js"].target.as_deref(),
+            Some("pkg/src/entry/helper.ts")
+        );
+        assert!(!by_spec["./helper.js"].external);
+        assert_eq!(
+            by_spec["../dir"].target.as_deref(),
+            Some("pkg/src/dir/index.ts")
+        );
+        assert!(!by_spec["../dir"].external);
+        assert!(!by_spec["./missing"].external && by_spec["./missing"].target.is_none());
+        assert!(by_spec["@babel/types"].external && by_spec["@babel/types"].target.is_none());
     }
 }
