@@ -32,7 +32,7 @@ export default defineConfig({
   lastModified: "git",
   variables: { version, repository },
   theme: {
-    mode: "light",
+    mode: "dark",
     toggle: true,
     radius: "md",
     // Runlit's --brand-ink (#B44708, 4.83:1 on #F2F1EC) in light mode and --primary (#F26A1B, 6.30:1 on #0E0E0D) in dark mode
