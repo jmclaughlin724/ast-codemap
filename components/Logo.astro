@@ -31,7 +31,7 @@ const rawHref = logo?.href ?? "/";
 const href = rawHref.startsWith("http")
   ? rawHref
   : `${base}${rawHref === "/" ? "/" : rawHref}`;
-const brandText = logo?.text ?? site.title ?? "codemap";
+const brandText = logo?.text ?? site.title ?? "ast-codemap";
 const version = readCrateVersion();
 ---
 

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 340" width="1120" height="340" role="img" aria-label="codemap 4-stage local architecture pipeline">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 340" width="1120" height="340" role="img" aria-label="ast-codemap 4-stage local architecture pipeline">
   <defs>
     <pattern id="dots-pipe" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="1" cy="1" r="1" fill="#ECEBE5" fill-opacity="0.10"/>
@@ -25,7 +25,7 @@
   <!-- Header -->
   <rect x="28" y="28" width="7" height="7" fill="#F26A1B"/>
   <text x="45" y="35" class="lbl" fill="#8C8B83">SINGLE RUST BINARY · MACOS · LINUX · WINDOWS</text>
-  <text x="28" y="63" class="h1" fill="#ECEBE5">codemap architecture pipeline</text>
+  <text x="28" y="63" class="h1" fill="#ECEBE5">ast-codemap architecture pipeline</text>
 
   <!-- Stage 1 -->
   <rect x="28" y="84" width="232" height="228" rx="14" fill="#151514" stroke="#2C2C29" stroke-width="1.2"/>

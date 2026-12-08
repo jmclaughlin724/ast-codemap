@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "codemap": {
+    "ast-codemap": {
       "command": "./scripts/codemap",
       "args": ["mcp"]
     }

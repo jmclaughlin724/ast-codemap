@@ -12,12 +12,12 @@
 ```markdown
 I got tired of watching Claude Code burn 10+ `Glob`/`Grep`/`Read` turns figuring out what breaks when editing a file — and still missing indirect callers behind `index.ts` barrels and half the relevant test suites.
 
-So I built **codemap** (`v0.3.0`, MIT, pure Rust + local SQLite v3) as a native Claude Code marketplace plugin with **7 read-only MCP tools** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`).
+So I built **ast-codemap** (`v0.3.0`, MIT, pure Rust + local SQLite v3) as a native Claude Code marketplace plugin with **7 read-only MCP tools** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`).
 
 ### What happens on a real monorepo (`facebook/react`, 4,584 source files)
 When asked for the blast radius and covering tests of `Entrypoint/Pipeline.ts`, default `claude -p` (`claude-opus-5-5`) spent **35.7s**, **9 tool calls**, and **`$0.22`**, then had to stop at the round cap saying *"the transitive graph is too big to count exactly"* (**43% recall** — missed 136/148 indirect dependents behind `Entrypoint/index.ts` and workspace exports).
 
-With `codemap` enabled:
+With `ast-codemap` enabled:
 - **Blast Radius:** `16.9s` (**2.1× faster**), **2 calls**, **`$0.13`** (`−43.8%` tokens), **100% recall** (`148/148` dependents + `21/21` covering test suites)
 - **3-task aggregate (Blast Radius + Package Map + Symbol Lookup):**
   - Turns: **`27 → 7`** (`24 → 4` tool calls)
@@ -27,33 +27,33 @@ With `codemap` enabled:
   - Ground-truth recall: **`54.3% → 100%`**
 
 ### Why hooks matter (not just MCP)
-Pure MCP servers wait for Claude to remember to call a tool. `codemap` injects:
+Pure MCP servers wait for Claude to remember to call a tool. `ast-codemap` injects:
 1. **`SessionStart` (`175.6 ms`)**: Top PageRank architectural hubs, workspace build/test commands, and `CODEOWNERS`.
 2. **`PreToolUse` (`4.1 ms`, `455` tokens)**: Before Claude edits a file, warns it of direct/transitive dependents, covering test suites, owners, and historically coupled non-code files (`.sql` migrations, configs).
 3. **`PostToolUse` (`9.9 ms`)**: Checks for new load-time import cycles (ignoring `import type`), broken internal imports, or `.codemap.toml` `[[boundaries]]` violations right after the edit.
 
 ### Install once at user scope (silent in uninitialized repos)
 ```bash
-claude plugin marketplace add jmclaughlin724/code-map
-claude plugin install --scope user codemap@code-map
+claude plugin marketplace add jmclaughlin724/ast-codemap
+claude plugin install --scope user ast-codemap@ast-codemap
 ```
 No Rust toolchain needed — the plugin launcher auto-downloads and SHA-256-verifies the prebuilt binary for macOS, Linux, or Windows. Then opt in per repo with `codemap init --local` (gitignored, zero repo footprint) or `codemap init` (committed `.codemap.toml`).
 
 Supports **TypeScript, JavaScript, Rust, Python, Go, and SQL** (plus `sqlx::query_file!` and `//go:embed` cross-language edges), 100% locally with 0 cloud bytes.
 
-- Repo: https://github.com/jmclaughlin724/code-map
-- Full benchmarks & CLI isolation flags: https://jmclaughlin724.github.io/code-map/benchmarks
+- Repo: https://github.com/jmclaughlin724/ast-codemap
+- Full benchmarks & CLI isolation flags: https://jmclaughlin724.github.io/ast-codemap/benchmarks
 ```
 
 ---
 
 ## 2. `r/rust`
 - **Best Media:** `marketing/assets/images/04-ecosystem-architecture.png`
-- **Title:** `codemap v0.3.0: Building a sub-second polyglot AST, SQL, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
+- **Title:** `ast-codemap v0.3.0: Building a sub-second polyglot AST, SQL, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
 - **Body:**
 
 ```markdown
-I just tagged **v0.3.0** of [`code-map`](https://github.com/jmclaughlin724/code-map) ([crates.io](https://crates.io/crates/code-map)), a local CLI, MCP server (`rmcp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, Go, and SQL repositories into a single local SQLite v3 database so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
+I just tagged **v0.3.0** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, Go, and SQL repositories into a single local SQLite v3 database so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
 
 I wanted to share the Rust architecture and a few fun Crate/systems details from building it:
 
@@ -76,14 +76,14 @@ I wanted to share the Rust architecture and a few fun Crate/systems details from
 | `hooks/post_edit_unchanged` | **9.93 ms** | Incremental cycle + `.codemap.toml` boundary check |
 | `codeowners/all_tracked` | **3.01 ms** | 7,280 files against 612 `CODEOWNERS` rules |
 
-Install via `cargo install code-map` or `cargo binstall code-map` (prebuilt SHA-256 releases for macOS/Linux/Windows x86_64 & arm64). Reproducible benchmarks: `cargo run --release --example agent_vs_codemap` and `cargo bench --bench codemap`.
+Install via `cargo install ast-codemap` or `cargo binstall ast-codemap` (prebuilt SHA-256 releases for macOS/Linux/Windows x86_64 & arm64). Reproducible benchmarks: `cargo run --release --example agent_vs_codemap` and `cargo bench --bench codemap`.
 
-Repo: https://github.com/jmclaughlin724/code-map · Docs: https://jmclaughlin724.github.io/code-map/how-it-works
+Repo: https://github.com/jmclaughlin724/ast-codemap · Docs: https://jmclaughlin724.github.io/ast-codemap/how-it-works
 ```
 
 ### Bonus: *This Week in Rust* (`users.rust-lang.org` Crate of the Week + TWiR PR)
 ```markdown
-**Crate of the Week nomination:** [`code-map`](https://crates.io/crates/code-map) (`codemap`) — a `#![forbid(unsafe_code)]` Rust CLI and MCP server combining `oxc`, `tree-sitter`, `sqlparser`, `gix`, `petgraph`, and `rusqlite` to build sub-second local AST import graphs, PageRank repo maps, blast-radius analysis, and git co-change coupling for AI coding agents across TS/JS, Rust, Python, Go, and SQL.
+**Crate of the Week nomination:** [`ast-codemap`](https://crates.io/crates/ast-codemap) (`codemap` CLI) — a `#![forbid(unsafe_code)]` Rust CLI and MCP server combining `oxc`, `tree-sitter`, `sqlparser`, `gix`, `petgraph`, and `rusqlite` to build sub-second local AST import graphs, PageRank repo maps, blast-radius analysis, and git co-change coupling for AI coding agents across TS/JS, Rust, Python, Go, and SQL.
 ```
 
 ---
@@ -96,10 +96,10 @@ Repo: https://github.com/jmclaughlin724/code-map · Docs: https://jmclaughlin724
 ```markdown
 If you run local or open-weights coding models (GLM, Qwen, DeepSeek, Llama, etc.) inside agent harnesses like **Nous Hermes Agent**, context bloat from multi-turn `Glob`/`Grep`/`Read` loops kills both speed and answer quality fast.
 
-I built **codemap** (`MIT`, single local Rust + SQLite v3 binary, zero cloud calls, zero daemon) to replace blind text search with exact structural queries over a local AST + git graph (TypeScript, JS, Rust, Python, Go, and SQL).
+I built **ast-codemap** (`MIT`, single local Rust + SQLite v3 binary, zero cloud calls, zero daemon) to replace blind text search with exact structural queries over a local AST + git graph (TypeScript, JS, Rust, Python, Go, and SQL).
 
 ### Headless Nous Hermes Agent (`v0.22.4` + `glm-5.3`) A/B results on `facebook/react` (4,584 files)
-Running identical tasks (Blast Radius, Package Map, Symbol Lookup) with default file tools vs. `codemap`:
+Running identical tasks (Blast Radius, Package Map, Symbol Lookup) with default file tools vs. `ast-codemap`:
 - **Total tokens:** `396,788 → 137,345` (**−65.4%**, 2.9× fewer tokens)
 - **Fresh + output tokens:** `170,228 → 66,689` (**−60.8%**)
 - **Wall time:** `860.3s → 357.8s` (**2.4× faster**)
@@ -110,9 +110,9 @@ Running identical tasks (Blast Radius, Package Map, Symbol Lookup) with default 
 - **Pre-edit blast radius (`Pipeline.ts`):** `Grep` + direct reads burn `19,899` tokens and still miss 92% of callers (`12/148`). `codemap` returns all `148/148` dependents + `21/21` covering tests in **`455` tokens** (**43.7× smaller**).
 - **Zero embeddings/GPU needed:** Pure deterministic AST + `gix` git history in a `12 MiB` SQLite file (~36 ms incremental sync).
 
-Ships natively as a portable Agent Plugins v1 package for Hermes (`hermes plugins install jmclaughlin724/code-map`), plus standard stdio MCP (`codemap mcp`) for any local agent harness.
+Ships natively as a portable Agent Plugins v1 package for Hermes (`hermes plugins install jmclaughlin724/ast-codemap && hermes plugins enable ast-codemap`), plus standard stdio MCP (`codemap mcp`) for any local agent harness.
 
-Repo & reproducible benchmarks: https://github.com/jmclaughlin724/code-map · https://jmclaughlin724.github.io/code-map/benchmarks
+Repo & reproducible benchmarks: https://github.com/jmclaughlin724/ast-codemap · https://jmclaughlin724.github.io/ast-codemap/benchmarks
 ```
 
 ---
@@ -125,7 +125,7 @@ Repo & reproducible benchmarks: https://github.com/jmclaughlin724/code-map · ht
 ```markdown
 Have you noticed coding agents confidently edit a shared module, run 1 test file they guessed by filename, and miss 15 other broken files downstream?
 
-We measured why on **`facebook/react`** (4,584 files) by comparing default `Glob`/`Grep`/`Read` search against a local AST + git import graph (**codemap**, MIT, Rust + SQLite):
+We measured why on **`facebook/react`** (4,584 files) by comparing default `Glob`/`Grep`/`Read` search against a local AST + git import graph (**ast-codemap**, MIT, Rust + SQLite):
 
 - **Blast Radius (`Entrypoint/Pipeline.ts`):** Repo-wide `Grep "Pipeline"` found **`12 / 148`** dependents (`8.1%`) plus 27 false alarms in docs/comments. 136 real callers import through `Entrypoint/index.ts` barrels or workspace package exports without ever containing `"Pipeline"`.
 - **Covering Tests:** `Glob "*pipeline*test*"` found **`0 / 21`** real test suites (`Grep` found `3 / 21`).
@@ -141,11 +141,11 @@ Works with **Cursor, Windsurf, Cline, Zed** via standard stdio MCP (`codemap mcp
 
 One-line CLI install (no Rust needed):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
 ```
 Then run `codemap init --local` in any repo.
 
-Repo & copy-paste AI agent setup prompts: https://github.com/jmclaughlin724/code-map
+Repo & copy-paste AI agent setup prompts: https://github.com/jmclaughlin724/ast-codemap
 ```
 
 ---
@@ -157,7 +157,7 @@ Repo & copy-paste AI agent setup prompts: https://github.com/jmclaughlin724/code
   ```markdown
   Author here. Rather than arguing abstractly about MCP tools vs. built-in `Glob`/`Grep`, we wrote a reproducible headless harness that runs 4 coding agent CLIs (Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes) against a pinned commit of `facebook/react` (`edae846a9a`, 4,584 files) with native API token telemetry.
 
-  Even if you never use our tool (`codemap`), the most generally useful lessons for anyone building MCP servers or agent tooling were: (1) inline response size budgeting prevents silent disk-spillover turn explosions, (2) some clients (like Codex) serialize *both* `content` and `structuredContent` on the wire, and (3) real monorepos need barrel symbol filtering and `import type` separation or static graphs produce as much noise as regex grep.
+  Even if you never use our tool (`ast-codemap`), the most generally useful lessons for anyone building MCP servers or agent tooling were: (1) inline response size budgeting prevents silent disk-spillover turn explosions, (2) some clients (like Codex) serialize *both* `content` and `structuredContent` on the wire, and (3) real monorepos need barrel symbol filtering and `import type` separation or static graphs produce as much noise as regex grep.
 
   Happy to discuss methodology, edge cases, or how this compares to LSP/SCIP.
   ```

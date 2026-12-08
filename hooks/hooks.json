@@ -1,5 +1,5 @@
 {
-  "description": "codemap: refresh the index, describe the repository at session start, and add dependents, tests, owners, and co-changes around edits",
+  "description": "ast-codemap: refresh the index, describe the repository at session start, and add dependents, tests, owners, and co-changes around edits",
   "hooks": {
     "SessionStart": [
       {

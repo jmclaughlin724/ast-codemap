@@ -50,7 +50,7 @@ The `[coupling]` defaults match `code-maat`'s documented `coupling` thresholds, 
 
 ## Keys
 
-The tables below are generated directly from the JSON Schema of codemap's Rust `Config` type.
+The tables below are generated directly from the JSON Schema of ast-codemap's Rust `Config` type.
 
 <AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="Config" />
 
@@ -103,7 +103,7 @@ Controls the SQL dialect used when parsing `.sql`, `.ddl`, and `.pgsql` files (`
 
 ## The `.codemap/` directory [#the-codemap-directory]
 
-codemap stores its SQLite v3 index (`index-v3.sqlite3`), the config's JSON Schema (`config.schema.json`), and any `--local` config (`config.toml`) inside `.codemap/` at the work-tree root:
+ast-codemap stores its SQLite v3 index (`index-v3.sqlite3`), the config's JSON Schema (`config.schema.json`), and any `--local` config (`config.toml`) inside `.codemap/` at the work-tree root:
 
 <FileTree>
 

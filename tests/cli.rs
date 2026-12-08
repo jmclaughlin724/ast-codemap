@@ -1244,7 +1244,7 @@ fn mcp_server_lists_read_only_tools_and_returns_structured_content() {
             json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "file_context", "arguments": {"path": "src/nowhere.ts"}}}),
         ],
     );
-    assert_eq!(responses[0]["result"]["serverInfo"]["name"], "codemap");
+    assert_eq!(responses[0]["result"]["serverInfo"]["name"], "ast-codemap");
     assert!(
         responses[0]["result"]["instructions"]
             .as_str()
@@ -1788,7 +1788,7 @@ fn plugin_manifests_and_versions_are_consistent() {
         "scripts/codemap",
         "scripts/codemap.cmd",
         "scripts/codemap.ps1",
-        "skills/codemap/SKILL.md",
+        "skills/ast-codemap/SKILL.md",
     ] {
         assert!(
             root.join(required).is_file(),
@@ -1860,12 +1860,12 @@ fn plugin_manifests_and_versions_are_consistent() {
         .as_array()
         .expect("Cargo.lock [[package]] array")
         .iter()
-        .find(|p| p.get("name").and_then(toml::Value::as_str) == Some("code-map"))
+        .find(|p| p.get("name").and_then(toml::Value::as_str) == Some("ast-codemap"))
         .and_then(|p| p.get("version").and_then(toml::Value::as_str));
     assert_eq!(
         lock_ver,
         Some(version),
-        "Cargo.lock code-map version must match Cargo.toml ({version})"
+        "Cargo.lock ast-codemap version must match Cargo.toml ({version})"
     );
 
     // Astro header/footer fallback versions must match Cargo.toml.
@@ -1980,7 +1980,7 @@ fn docs_and_diagrams_match_engine_capabilities() {
         "README.md",
         "blume.config.ts",
         "evals.yaml",
-        "skills/codemap/SKILL.md",
+        "skills/ast-codemap/SKILL.md",
     ]
     .into_iter()
     .map(|p| root.join(p))
@@ -2026,7 +2026,7 @@ fn docs_and_diagrams_match_engine_capabilities() {
         "docs/index.mdx",
         "docs/how-it-works.mdx",
         "docs/usage-guide.mdx",
-        "skills/codemap/SKILL.md",
+        "skills/ast-codemap/SKILL.md",
         "blume.config.ts",
         "components/VisualOverview.astro",
     ] {

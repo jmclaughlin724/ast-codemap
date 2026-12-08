@@ -1,4 +1,4 @@
-# Auto-bootstrapping Windows launcher for codemap across Claude Code, Codex, Antigravity, and Hermes.
+# Auto-bootstrapping Windows launcher for ast-codemap across Claude Code, Codex, Antigravity, and Hermes.
 # All download/build output goes to stderr so MCP stdio and hook stdout stay pure JSON.
 $ErrorActionPreference = "Stop"
 
@@ -116,7 +116,7 @@ function Try-DownloadRelease {
   $baseUrl = if ($env:CODEMAP_RELEASE_BASE_URL) {
     $env:CODEMAP_RELEASE_BASE_URL.TrimEnd("/")
   } else {
-    "https://github.com/jmclaughlin724/code-map/releases/download/v$PkgVer"
+    "https://github.com/jmclaughlin724/ast-codemap/releases/download/v$PkgVer"
   }
   $releaseDir = Join-Path $DataDir "bin\v$PkgVer"
   $releaseBin = Join-Path $releaseDir "codemap.exe"
@@ -199,9 +199,9 @@ if (-not $ActiveLocalBuild) {
 
 if ($null -eq $CargoCmd) {
   if ($PkgVer) {
-    [Console]::Error.WriteLine("codemap: prebuilt v$PkgVer binary unavailable (if v$PkgVer was just tagged, GitHub Release assets may still be publishing at https://github.com/jmclaughlin724/code-map/releases/tag/v$PkgVer) and cargo is not on PATH; install Rust (https://rustup.rs) or run ``cargo install code-map``")
+    [Console]::Error.WriteLine("codemap: prebuilt v$PkgVer binary unavailable (if v$PkgVer was just tagged, GitHub Release assets may still be publishing at https://github.com/jmclaughlin724/ast-codemap/releases/tag/v$PkgVer) and cargo is not on PATH; install Rust (https://rustup.rs) or run ``cargo install ast-codemap``")
   } else {
-    [Console]::Error.WriteLine("codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/code-map/releases")
+    [Console]::Error.WriteLine("codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/ast-codemap/releases")
   }
   exit 1
 }

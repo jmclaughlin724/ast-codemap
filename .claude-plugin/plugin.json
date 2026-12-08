@@ -1,10 +1,10 @@
 {
-  "name": "codemap",
+  "name": "ast-codemap",
   "version": "0.3.0",
   "description": "Give Claude Code instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
   "author": { "name": "jmclaughlin724" },
-  "homepage": "https://jmclaughlin724.github.io/code-map",
-  "repository": "https://github.com/jmclaughlin724/code-map",
+  "homepage": "https://jmclaughlin724.github.io/ast-codemap",
+  "repository": "https://github.com/jmclaughlin724/ast-codemap",
   "license": "MIT",
   "icon": "./.claude-plugin/icon.png",
   "network": {

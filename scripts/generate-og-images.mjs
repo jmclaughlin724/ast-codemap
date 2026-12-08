@@ -274,7 +274,7 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                 style: { display: "flex", alignItems: "center", gap: 12 },
                 children: [
                   image({ src: ICONS.logo, width: 38, height: 38 }),
-                  text("codemap", {
+                  text("ast-codemap", {
                     color: PALETTE.ink,
                     fontFamily: DISPLAY,
                     fontSize: 28,
@@ -439,7 +439,7 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                           container({
                             style: { width: 8, height: 8, borderRadius: 2, backgroundColor: PALETTE.brand },
                           }),
-                          text("codemap", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 10.5 }),
+                          text("ast-codemap", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 10.5 }),
                         ],
                       }),
                     ],
@@ -517,13 +517,13 @@ function buildMainSocialCard({ width, height, padX, padY }) {
           borderTop: `1px solid ${PALETTE.border}`,
         },
         children: [
-          text("github.com/jmclaughlin724/code-map", {
+          text("github.com/jmclaughlin724/ast-codemap", {
             color: PALETTE.muted,
             fontFamily: MONO,
             fontSize: 14,
             fontWeight: 500,
           }),
-          text("jmclaughlin724.github.io/code-map", {
+          text("jmclaughlin724.github.io/ast-codemap", {
             color: PALETTE.dim,
             fontFamily: MONO,
             fontSize: 14,
@@ -589,7 +589,7 @@ function buildBenchmarksCard() {
             style: { display: "flex", alignItems: "center", gap: 12 },
             children: [
               image({ src: ICONS.logo, width: 34, height: 34 }),
-              text("codemap Benchmarks", {
+              text("ast-codemap Benchmarks", {
                 color: PALETTE.ink,
                 fontFamily: DISPLAY,
                 fontSize: 28,
@@ -668,7 +668,7 @@ function buildBenchmarksCard() {
                     fontWeight: 600,
                     letterSpacing: "0.05em",
                   }),
-                  text("Default vs. codemap MCP", {
+                  text("Default vs. ast-codemap MCP", {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
                     fontSize: 11,
@@ -852,13 +852,13 @@ function buildBenchmarksCard() {
           borderTop: `1px solid ${PALETTE.border}`,
         },
         children: [
-          text("github.com/jmclaughlin724/code-map", {
+          text("github.com/jmclaughlin724/ast-codemap", {
             color: PALETTE.muted,
             fontFamily: MONO,
             fontSize: 13.5,
             fontWeight: 500,
           }),
-          text("jmclaughlin724.github.io/code-map/benchmarks", {
+          text("jmclaughlin724.github.io/ast-codemap/benchmarks", {
             color: PALETTE.dim,
             fontFamily: MONO,
             fontSize: 13.5,

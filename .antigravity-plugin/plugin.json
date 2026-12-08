@@ -1,23 +1,24 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
-  "name": "codemap",
-  "displayName": "codemap",
+  "name": "ast-codemap",
+  "displayName": "ast-codemap",
   "version": "0.3.0",
   "description": "Give Antigravity instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Map the core architectural hubs of this repository with codemap",
+    "Map the core architectural hubs of this repository with ast-codemap",
     "Analyze the transitive blast radius and tests affected by my current branch",
     "Check this repository for import cycles and architectural boundary violations"
   ],
   "author": {
     "name": "jmclaughlin724",
-    "url": "https://github.com/jmclaughlin724/code-map"
+    "url": "https://github.com/jmclaughlin724/ast-codemap"
   },
-  "homepage": "https://jmclaughlin724.github.io/code-map",
-  "repository": "https://github.com/jmclaughlin724/code-map",
+  "homepage": "https://jmclaughlin724.github.io/ast-codemap",
+  "repository": "https://github.com/jmclaughlin724/ast-codemap",
   "license": "MIT",
   "keywords": [
+    "ast-codemap",
     "codemap",
     "mcp",
     "architecture",

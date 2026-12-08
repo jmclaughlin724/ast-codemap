@@ -1,5 +1,5 @@
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ CODEMAP REPO X-RAY RECEIPT · facebook/react @ edae846a9a                 │
+│ AST-CODEMAP REPO X-RAY RECEIPT · facebook/react @ edae846a9a             │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ AST / TRACKED: 4,584 / 7,164   |   AST EDGES: 8,380                      │
 │ COLD / STAT SYNC: 868 ms / 36 ms   |   LANGUAGES: JS · TS · RUST         │

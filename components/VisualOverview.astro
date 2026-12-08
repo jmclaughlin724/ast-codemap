@@ -9,7 +9,7 @@ const integrationsHref = `${base}/integrations`;
   <!-- Hero Band: Squared Engineering Paper + Interactive PixelField + Working codemap Terminal -->
   <section
     class="co-card relative isolate overflow-hidden p-5 sm:p-8"
-    aria-label="codemap interactive overview"
+    aria-label="ast-codemap interactive overview"
   >
     <div aria-hidden="true" class="co-paper pointer-events-none absolute inset-0 -z-10 opacity-85">
       <canvas id="cm-vo-pixels" class="block size-full"></canvas>
@@ -157,7 +157,7 @@ const integrationsHref = `${base}/integrations`;
             <span>Agent Turn Trace &middot; Click Any Stage</span>
           </p>
           <h3 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
-            Default search <span class="co-quiet">vs. codemap</span>
+            Default search <span class="co-quiet">vs. ast-codemap</span>
           </h3>
         </div>
 
@@ -172,7 +172,7 @@ const integrationsHref = `${base}/integrations`;
       </div>
 
       <div class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
-        <svg viewBox="0 0 760 228" class="block h-auto w-full min-w-[580px]" role="img" aria-label="Agent turn trace comparing Glob/Grep detours against codemap direct graph query">
+        <svg viewBox="0 0 760 228" class="block h-auto w-full min-w-[580px]" role="img" aria-label="Agent turn trace comparing Glob/Grep detours against ast-codemap direct graph query">
           <!-- Top lane: Without codemap -->
           <text x="12" y="20" class="cm-svg-mono" fill="var(--dim)">WITHOUT CODEMAP · GLOB / GREP / READ</text>
           <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def">8–15 TURNS · 81.6 KB · 12 / 148 FOUND</text>
@@ -426,7 +426,7 @@ const integrationsHref = `${base}/integrations`;
     /* --- Interactive Terminal Presets (Runlit CommandCard pattern) --- */
     const REPOS = [
       { label: "facebook/react · 4,584 files", foot: "measured on facebook/react @ edae846a9a · local SQLite WAL" },
-      { label: "code-map · Rust + TS", foot: "measured on code-map (0.44 MiB SQLite index · 100% parsed)" },
+      { label: "ast-codemap · Rust + TS", foot: "measured on ast-codemap (0.44 MiB SQLite index · 100% parsed)" },
     ];
     let repoIdx = 0;
 

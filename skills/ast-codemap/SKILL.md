@@ -1,11 +1,11 @@
 ---
-name: codemap
-description: Use the codemap MCP tools or CLI to learn a repository's structure and change risk before exploring or editing it - which files matter most, what imports a file, what a change affects, its tests, owners, files that usually change with it, import cycles and boundary violations, and project scripts. Use LSP tools instead for a symbol's definition, references, call hierarchy, types, and type errors.
+name: ast-codemap
+description: Use the ast-codemap MCP tools or codemap CLI to learn a repository's structure and change risk before exploring or editing it - which files matter most, what imports a file, what a change affects, its tests, owners, files that usually change with it, import cycles and boundary violations, and project scripts. Use LSP tools instead for a symbol's definition, references, call hierarchy, types, and type errors.
 ---
 
-# codemap
+# ast-codemap
 
-codemap keeps a local SQLite index of a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, Go, and SQL, plus metadata, CODEOWNERS, and commit history for every non-ignored file (including docs, glossaries, schemas, and configs) — in the work tree's `.codemap/` directory. It activates in repositories that have a `.codemap.toml` at the root (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`); tools return that setup instruction if neither exists. When running codemap as a global plugin across workspaces (for example in Antigravity, Hermes, or Codex), pass `repo` set to the target workspace's absolute path.
+ast-codemap keeps a local SQLite index of a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, Go, and SQL, plus metadata, CODEOWNERS, and commit history for every non-ignored file (including docs, glossaries, schemas, and configs) — in the work tree's `.codemap/` directory. It activates in repositories that have a `.codemap.toml` at the root (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`); tools return that setup instruction if neither exists. When running ast-codemap as a global plugin across workspaces (for example in Antigravity, Hermes, or Codex), pass `repo` set to the target workspace's absolute path.
 
 Pick the tool by question (answer in one call; omit `max_chars` on first call so responses stay compact and inline without file spillover):
 

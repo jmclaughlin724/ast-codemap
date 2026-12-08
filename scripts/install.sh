@@ -1,14 +1,14 @@
 #!/bin/sh
 set -eu
 
-# Standalone SHA-256-verified installer for codemap (macOS & Linux, x86_64 & arm64).
+# Standalone SHA-256-verified installer for ast-codemap (`codemap` CLI) (macOS & Linux, x86_64 & arm64).
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
 # Options (via environment variables):
 #   CODEMAP_VERSION       Install a specific version (e.g. 0.3.0); defaults to latest release.
 #   CODEMAP_INSTALL_DIR   Destination directory; defaults to $HOME/.local/bin.
 
-REPO="jmclaughlin724/code-map"
+REPO="jmclaughlin724/ast-codemap"
 INSTALL_DIR="${CODEMAP_INSTALL_DIR:-${HOME:-/tmp}/.local/bin}"
 
 detect_target() {
@@ -20,7 +20,7 @@ detect_target() {
     Linux:x86_64|Linux:amd64) echo "x86_64-unknown-linux-gnu" ;;
     Linux:aarch64|Linux:arm64) echo "aarch64-unknown-linux-gnu" ;;
     *)
-      echo "codemap: unsupported platform ${os}:${arch}. Install via 'cargo install code-map' or grab a release from https://github.com/${REPO}/releases" >&2
+      echo "codemap: unsupported platform ${os}:${arch}. Install via 'cargo install ast-codemap' or grab a release from https://github.com/${REPO}/releases" >&2
       exit 1
       ;;
   esac

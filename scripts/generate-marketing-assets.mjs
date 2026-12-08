@@ -186,7 +186,7 @@ function cardHeader(kicker, title, badgeText) {
             style: { display: "flex", alignItems: "center", gap: 10 },
             children: [
               image({ src: ICONS.logo, width: 32, height: 32 }),
-              text("codemap", {
+              text("ast-codemap", {
                 color: PALETTE.ink,
                 fontFamily: DISPLAY,
                 fontSize: 22,
@@ -465,7 +465,7 @@ function buildCard01Anatomy() {
               container({
                 style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
                 children: [
-                  text("WITH CODEMAP · LOCAL RUST AST + SQLITE v3 GRAPH", {
+                  text("WITH AST-CODEMAP · LOCAL RUST AST + SQLITE v3 GRAPH", {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
                     fontSize: 14,
@@ -542,7 +542,7 @@ function buildCard01Anatomy() {
       }),
       cardFooter(
         "Reproduce locally: cargo run --release --example agent_vs_codemap",
-        "github.com/jmclaughlin724/code-map"
+        "github.com/jmclaughlin724/ast-codemap"
       ),
     ],
   });
@@ -647,7 +647,7 @@ function buildCard02Scorecard() {
             container({
               style: { display: "flex", justifyContent: "space-between" },
               children: [
-                text("Default Glob/Grep/Read vs. codemap MCP", {
+                text("Default Glob/Grep/Read vs. ast-codemap MCP", {
                   color: PALETTE.dim,
                   fontFamily: MONO,
                   fontSize: 12.5,
@@ -703,7 +703,7 @@ function buildCard02Scorecard() {
       }),
       cardFooter(
         "Every harness cut total tokens 42.5%–65.4% & ran 1.8×–2.7× faster · 100% recall",
-        "jmclaughlin724.github.io/code-map/benchmarks"
+        "jmclaughlin724.github.io/ast-codemap/benchmarks"
       ),
     ],
   });
@@ -794,7 +794,7 @@ function buildCard03DecisionMatrix() {
     children: [
       cardHeader(
         "PICK THE RIGHT LAYER FOR THE QUESTION",
-        "codemap vs. LSP vs. Grep vs. Cloud Vector RAG",
+        "ast-codemap vs. LSP vs. Grep vs. Cloud Vector RAG",
         "Complements LSP & Grep"
       ),
       container({
@@ -813,7 +813,7 @@ function buildCard03DecisionMatrix() {
             style: { display: "flex", backgroundColor: PALETTE.terminal, borderBottom: `1.5px solid ${PALETTE.border}` },
             children: [
               cell("ENGINEERING QUESTION", colW[0], { color: PALETTE.dim, bold: true }),
-              cell("CODEMAP (LOCAL AST + GIT)", colW[1], { color: PALETTE.brandBright, bg: PALETTE.brandTint, bold: true }),
+              cell("AST-CODEMAP (LOCAL AST + GIT)", colW[1], { color: PALETTE.brandBright, bg: PALETTE.brandTint, bold: true }),
               cell("EDITOR LSP", colW[2], { color: PALETTE.ink, bold: true }),
               cell("GLOB / GREP", colW[3], { color: PALETTE.muted, bold: true }),
               cell("CLOUD VECTOR RAG", colW[4], { color: PALETTE.muted, bold: true, borderRight: false }),
@@ -837,8 +837,8 @@ function buildCard03DecisionMatrix() {
         ],
       }),
       cardFooter(
-        "Use codemap for repo structure, blast radius, tests & history · Use LSP for types & symbol refs",
-        "jmclaughlin724.github.io/code-map"
+        "Use ast-codemap for repo structure, blast radius, tests & history · Use LSP for types & symbol refs",
+        "jmclaughlin724.github.io/ast-codemap"
       ),
     ],
   });
@@ -955,7 +955,7 @@ function buildCard04Ecosystem() {
                   { t: "7 Read-Only stdio MCP Tools", s: "repo_map, file_context, impact, symbol_search, ..." },
                   { t: "CLI + GitHub Actions CI", s: "codemap diagnostics --json fails PRs on cycles/layers" },
                 ],
-                "cargo install code-map · MIT"
+                "cargo install ast-codemap · MIT"
               ),
             ],
           }),
@@ -1000,7 +1000,7 @@ function buildCard04Ecosystem() {
           }),
         ],
       }),
-      cardFooter("Install once at user scope · Opt-in per repo via codemap init --local", "github.com/jmclaughlin724/code-map"),
+      cardFooter("Install once at user scope · Opt-in per repo via codemap init --local", "github.com/jmclaughlin724/ast-codemap"),
     ],
   });
 }
@@ -1098,7 +1098,7 @@ function buildCard05PreToolUseShot() {
           }),
         ],
       }),
-      cardFooter("Works automatically in Claude Code, OpenAI Codex, Antigravity & Hermes", "github.com/jmclaughlin724/code-map"),
+      cardFooter("Works automatically in Claude Code, OpenAI Codex, Antigravity & Hermes", "github.com/jmclaughlin724/ast-codemap"),
     ],
   });
 }
@@ -1222,7 +1222,7 @@ function buildCard06SqlCrossLangShot() {
                       padding: 14,
                     },
                     children: [
-                      text("Grep across .ts/.rs files finds 0/6 coupled .sql pairs. codemap finds 6/6 in 0.7 ms.", {
+                      text("Grep across .ts/.rs files finds 0/6 coupled .sql pairs. ast-codemap finds 6/6 in 0.7 ms.", {
                         color: PALETTE.muted,
                         fontFamily: MONO,
                         fontSize: 13,
@@ -1235,7 +1235,7 @@ function buildCard06SqlCrossLangShot() {
           }),
         ],
       }),
-      cardFooter("Pure Rust sqlparser + tree-sitter + gix · 0 database connection required", "jmclaughlin724.github.io/code-map"),
+      cardFooter("Pure Rust sqlparser + tree-sitter + gix · 0 database connection required", "jmclaughlin724.github.io/ast-codemap"),
     ],
   });
 }
@@ -1371,7 +1371,7 @@ function buildCard07BoundariesShot() {
           }),
         ],
       }),
-      cardFooter("Agents self-fix architecture violations before your PR review even starts", "github.com/jmclaughlin724/code-map"),
+      cardFooter("Agents self-fix architecture violations before your PR review even starts", "github.com/jmclaughlin724/ast-codemap"),
     ],
   });
 }
@@ -1504,7 +1504,7 @@ function buildCard08TeamRoi() {
           marginBottom: 10,
         },
         children: [
-          text("Cost of codemap: $0 (MIT Open Source) · 0 cloud bytes · 0 seats · 0 vendor lock-in", {
+          text("Cost of ast-codemap: $0 (MIT Open Source) · 0 cloud bytes · 0 seats · 0 vendor lock-in", {
             color: PALETTE.green,
             fontFamily: MONO,
             fontSize: 15,
@@ -1513,7 +1513,7 @@ function buildCard08TeamRoi() {
           text("Based on facebook/react telemetry", { color: PALETTE.dim, fontFamily: MONO, fontSize: 13 }),
         ],
       }),
-      cardFooter("Interactive ROI calculator: marketing/assets/interactive/codemap-interactive-demo.html", "github.com/jmclaughlin724/code-map"),
+      cardFooter("Interactive ROI calculator: marketing/assets/interactive/codemap-interactive-demo.html", "github.com/jmclaughlin724/ast-codemap"),
     ],
   });
 }
@@ -1544,7 +1544,7 @@ function portraitShell(slideNum, totalSlides, kicker, headline, subline, bodyNod
             style: { display: "flex", alignItems: "center", gap: 12 },
             children: [
               image({ src: ICONS.logo, width: 34, height: 34 }),
-              text("codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 24, fontWeight: 700, letterSpacing: "-0.03em" }),
+              text("ast-codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 24, fontWeight: 700, letterSpacing: "-0.03em" }),
               pill(VERSION, { color: PALETTE.muted, bg: PALETTE.card, border: PALETTE.border, fontSize: 12 }),
             ],
           }),
@@ -1563,7 +1563,7 @@ function portraitShell(slideNum, totalSlides, kicker, headline, subline, bodyNod
         style: { display: "flex", flexDirection: "column", gap: 20, flex: 1, justifyContent: "center" },
         children: bodyNodes,
       }),
-      cardFooter(footerLeft, "github.com/jmclaughlin724/code-map"),
+      cardFooter(footerLeft, "github.com/jmclaughlin724/ast-codemap"),
     ],
   });
 }
@@ -1613,7 +1613,7 @@ function buildLinkedInSlide01() {
     [
       statBlock("92%", "Of blast radius missed by Grep", 'Grep "Pipeline" found 12 / 148 real dependents (+ 27 false alarms in docs & comments).', PALETTE.amber),
       statBlock("0 / 21", "Covering tests found by Glob", 'Glob "*pipeline*test*" matched 2 error fixtures and zero real compiler test suites.', PALETTE.red),
-      statBlock("100%", "Found by codemap in 4.1 ms", "148 / 148 dependents + 21 / 21 test suites in a 455-token pre-edit hook (43.7× smaller).", PALETTE.brandBright),
+      statBlock("100%", "Found by ast-codemap in 4.1 ms", "148 / 148 dependents + 21 / 21 test suites in a 455-token pre-edit hook (43.7× smaller).", PALETTE.brandBright),
     ],
     "Swipe for 4-agent headless benchmark results ->"
   );
@@ -1695,7 +1695,7 @@ function buildLinkedInSlide03() {
     4,
     "PUSH + PULL ARCHITECTURE",
     "Automatic guardrails around every edit",
-    "Pure MCP servers wait for the model to remember to call a tool. codemap combines 7 read-only MCP tools with zero-friction lifecycle hooks.",
+    "Pure MCP servers wait for the model to remember to call a tool. ast-codemap combines 7 read-only MCP tools with zero-friction lifecycle hooks.",
     [
       hookCard("01 · SessionStart", "175.6 ms · 2.4 KB", "Briefs the agent before turn 1", "Injects PageRank architectural hubs, workspace scripts, and CODEOWNERS automatically.", PALETTE.ink),
       hookCard("02 · PreToolUse", "4.1 ms · 455 tokens", "Surfaces blast radius before editing", "Lists direct + transitive dependents, covering test suites, reviewers, and coupled .sql / config files.", PALETTE.brand),
@@ -1750,12 +1750,12 @@ function buildLinkedInSlide04() {
         },
         children: [
           text("GET STARTED IN 30 SECONDS", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 13, fontWeight: 600 }),
-          text("> cargo install code-map   # or curl .../scripts/install.sh | sh", { color: PALETTE.ink, fontFamily: MONO, fontSize: 16, fontWeight: 600 }),
+          text("> cargo install ast-codemap   # or curl .../scripts/install.sh | sh", { color: PALETTE.ink, fontFamily: MONO, fontSize: 16, fontWeight: 600 }),
           text("> codemap init --local && codemap map", { color: PALETTE.green, fontFamily: MONO, fontSize: 16, fontWeight: 600 }),
         ],
       }),
     ],
-    "Docs & full benchmarks: jmclaughlin724.github.io/code-map"
+    "Docs & full benchmarks: jmclaughlin724.github.io/ast-codemap"
   );
 }
 
@@ -1763,7 +1763,7 @@ function buildLinkedInSlide04() {
 /* Shared CTA End-Card Builders                                               */
 /* -------------------------------------------------------------------------- */
 
-function buildLandscapeCta(headline, metricsLine, commandLine = "$ cargo install code-map    #  github.com/jmclaughlin724/code-map") {
+function buildLandscapeCta(headline, metricsLine, commandLine = "$ cargo install ast-codemap    #  github.com/jmclaughlin724/ast-codemap") {
   return container({
     style: {
       width: 1920,
@@ -1781,7 +1781,7 @@ function buildLandscapeCta(headline, metricsLine, commandLine = "$ cargo install
         style: { display: "flex", alignItems: "center", gap: 18 },
         children: [
           image({ src: ICONS.logo, width: 64, height: 64 }),
-          text("codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 58, fontWeight: 700, letterSpacing: "-0.04em" }),
+          text("ast-codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 58, fontWeight: 700, letterSpacing: "-0.04em" }),
           pill(`${VERSION} · MIT`, { fontSize: 18 }),
         ],
       }),
@@ -1824,7 +1824,7 @@ function buildSquareCta(headline, subline, cmd1, cmd2) {
         style: { display: "flex", alignItems: "center", gap: 16 },
         children: [
           image({ src: ICONS.logo, width: 56, height: 56 }),
-          text("codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 52, fontWeight: 700 }),
+          text("ast-codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 52, fontWeight: 700 }),
           pill(`${VERSION} · MIT`, { fontSize: 15 }),
         ],
       }),
@@ -2011,7 +2011,7 @@ function renderRaceFrame(tSim, phase) {
                 style: { display: "flex", alignItems: "center", gap: 10 },
                 children: [
                   image({ src: ICONS.logo, width: 34, height: 34 }),
-                  text("codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 24, fontWeight: 700 }),
+                  text("ast-codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 24, fontWeight: 700 }),
                 ],
               }),
             ],
@@ -2022,7 +2022,7 @@ function renderRaceFrame(tSim, phase) {
         style: { display: "flex", gap: 28, flex: 1, marginTop: 24, marginBottom: 20 },
         children: [
           pane({
-            title: "WITHOUT CODEMAP · GLOB / GREP / READ",
+            title: "WITHOUT AST-CODEMAP · GLOB / GREP / READ",
             badge: pill(leftDone ? "43% RECALL" : "GREPPING...", {
               color: leftDone ? PALETTE.red : PALETTE.amber,
               bg: leftDone ? PALETTE.redTint : PALETTE.amberTint,
@@ -2040,7 +2040,7 @@ function renderRaceFrame(tSim, phase) {
             accent: PALETTE.muted,
           }),
           pane({
-            title: "WITH CODEMAP · LOCAL RUST AST + SQLITE v3",
+            title: "WITH AST-CODEMAP · LOCAL RUST AST + SQLITE v3",
             badge: pill(rightDone ? "100% RECALL" : "INDEX READY", {
               color: rightDone ? PALETTE.green : PALETTE.brandBright,
               bg: rightDone ? PALETTE.greenTint : PALETTE.brandTint,
@@ -2059,7 +2059,7 @@ function renderRaceFrame(tSim, phase) {
           }),
         ],
       }),
-      cardFooter("Pinned facebook/react edae846a9a (4,584 files) · scripts/bench-headless-agents.mjs", "jmclaughlin724.github.io/code-map/benchmarks"),
+      cardFooter("Pinned facebook/react edae846a9a (4,584 files) · scripts/bench-headless-agents.mjs", "jmclaughlin724.github.io/ast-codemap/benchmarks"),
     ],
   });
 }
@@ -2079,8 +2079,8 @@ function renderGuardrailFluidFrame(t) {
     return buildSquareCta(
       "Automatic guardrails on every edit.",
       "SessionStart · PreToolUse (4.1 ms) · PostToolUse (9.9 ms)",
-      "$ claude plugin marketplace add jmclaughlin724/code-map",
-      "$ claude plugin install --scope user codemap@code-map"
+      "$ claude plugin marketplace add jmclaughlin724/ast-codemap",
+      "$ claude plugin install --scope user ast-codemap@ast-codemap"
     );
   }
 
@@ -2211,7 +2211,7 @@ function renderGuardrailFluidFrame(t) {
           })
         ),
       }),
-      cardFooter("100% local Rust + SQLite v3 · 0 cloud bytes", "github.com/jmclaughlin724/code-map"),
+      cardFooter("100% local Rust + SQLite v3 · 0 cloud bytes", "github.com/jmclaughlin724/ast-codemap"),
     ],
   });
 }
@@ -2225,11 +2225,11 @@ function renderZeroTouchFrame(t) {
     return buildLandscapeCta(
       "From zero to a mapped 4,584-file monorepo in 868 ms.",
       "Prebuilt SHA-256 binaries · No Rust toolchain required · 100% local",
-      "$ curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.sh | sh"
+      "$ curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh"
     );
   }
 
-  const installCmd = "$ curl -fsSL .../jmclaughlin724/code-map/master/scripts/install.sh | sh";
+  const installCmd = "$ curl -fsSL .../jmclaughlin724/ast-codemap/master/scripts/install.sh | sh";
   const typedLen = Math.min(installCmd.length, Math.round(installCmd.length * clamp(t / 1.8, 0, 1)));
   const idxProg = easeOut((t - 3.6) / 3.2);
   const filesDone = Math.round(4584 * idxProg);
@@ -2337,7 +2337,7 @@ function renderZeroTouchFrame(t) {
           }),
         ],
       }),
-      cardFooter("Zero repo footprint with --local · Or commit .codemap.toml for team CI gates", "github.com/jmclaughlin724/code-map"),
+      cardFooter("Zero repo footprint with --local · Or commit .codemap.toml for team CI gates", "github.com/jmclaughlin724/ast-codemap"),
     ],
   });
 }
@@ -2351,7 +2351,7 @@ function renderBattleRoyaleFrame(t) {
   // hold 13.0..15.5s, CTA 15.5..18.5s
   if (t >= 15.5) {
     return buildLandscapeCta(
-      "Every coding agent saves 42.5%–65.4% tokens with codemap.",
+      "Every coding agent saves 42.5%–65.4% tokens with ast-codemap.",
       "Hermes -65.4% · Claude -43.3% (-47% cost) · Codex -43.2% · Antigravity -42.5%"
     );
   }
@@ -2466,7 +2466,7 @@ function renderBattleRoyaleFrame(t) {
                 container({
                   style: { display: "flex", justifyContent: "space-between" },
                   children: [
-                    text(defDone ? "WITHOUT CODEMAP (FINISHED)" : "WITHOUT CODEMAP (GREPPING...)", {
+                    text(defDone ? "WITHOUT AST-CODEMAP (FINISHED)" : "WITHOUT AST-CODEMAP (GREPPING...)", {
                       color: defDone ? PALETTE.muted : PALETTE.amber,
                       fontFamily: MONO,
                       fontSize: 13,
@@ -2484,7 +2484,7 @@ function renderBattleRoyaleFrame(t) {
                 container({
                   style: { display: "flex", justifyContent: "space-between" },
                   children: [
-                    text(cmDone ? "WITH CODEMAP (DONE · EXACT GRAPH)" : "WITH CODEMAP (QUERYING AST...)", {
+                    text(cmDone ? "WITH AST-CODEMAP (DONE · EXACT GRAPH)" : "WITH AST-CODEMAP (QUERYING AST...)", {
                       color: cmDone ? PALETTE.green : PALETTE.brandBright,
                       fontFamily: MONO,
                       fontSize: 13,
@@ -2511,7 +2511,7 @@ function renderBattleRoyaleFrame(t) {
     children: [
       cardHeader(
         "4-HARNESS HEADLESS BENCHMARK · FACEBOOK/REACT (4,584 FILES)",
-        "4 AI coding agents racing with vs. without codemap",
+        "4 AI coding agents racing with vs. without ast-codemap",
         t >= 11.4 ? "ALL 4 COMPLETE" : "LIVE TOKEN RACE"
       ),
       container({
@@ -2521,7 +2521,7 @@ function renderBattleRoyaleFrame(t) {
           container({ style: { display: "flex", gap: 32 }, children: [quad(agents[2]), quad(agents[3])] }),
         ],
       }),
-      cardFooter("Native API token telemetry · scripts/bench-headless-agents.mjs", "jmclaughlin724.github.io/code-map/benchmarks"),
+      cardFooter("Native API token telemetry · scripts/bench-headless-agents.mjs", "jmclaughlin724.github.io/ast-codemap/benchmarks"),
     ],
   });
 }
@@ -2592,7 +2592,7 @@ function renderPolyglotSqlFrame(t) {
                   container({
                     style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
                     children: [
-                      text("WITHOUT CODEMAP · DEFAULT GREP", { color: PALETTE.red, fontFamily: MONO, fontSize: 14, fontWeight: 700 }),
+                      text("WITHOUT AST-CODEMAP · DEFAULT GREP", { color: PALETTE.red, fontFamily: MONO, fontSize: 14, fontWeight: 700 }),
                       pill(t >= 2.6 ? "0 / 6 PAIRS FOUND" : "SCANNING...", { color: PALETTE.red, bg: PALETTE.redTint, border: PALETTE.redBorder, fontSize: 12.5 }),
                     ],
                   }),
@@ -2658,7 +2658,7 @@ function renderPolyglotSqlFrame(t) {
           }),
         ],
       }),
-      cardFooter("Tracks every non-ignored work-tree file in SQLite v3 · 6/6 .ts <-> .sql pairs in 0.7 ms", "github.com/jmclaughlin724/code-map"),
+      cardFooter("Tracks every non-ignored work-tree file in SQLite v3 · 6/6 .ts <-> .sql pairs in 0.7 ms", "github.com/jmclaughlin724/ast-codemap"),
     ],
   });
 }
@@ -2672,7 +2672,7 @@ function renderContextCrushFrame(t) {
     return buildSquareCta(
       "155× smaller context. 10/10 core hubs.",
       "378,667 tokens -> 2,436 tokens in 7.6 ms via PageRank",
-      "$ cargo install code-map   # or curl .../scripts/install.sh | sh",
+      "$ cargo install ast-codemap   # or curl .../scripts/install.sh | sh",
       "$ codemap init --local && codemap map --focus src/"
     );
   }
@@ -2752,7 +2752,7 @@ function renderContextCrushFrame(t) {
               container({
                 style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
                 children: [
-                  text("CODEMAP · WEIGHTED PAGERANK OUTLINES", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 14, fontWeight: 700 }),
+                  text("AST-CODEMAP · WEIGHTED PAGERANK OUTLINES", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 14, fontWeight: 700 }),
                   pill(t >= 8.2 ? "155.4× FEWER TOKENS · 10/10 HUBS" : "7.6 ms PAGERANK...", {
                     color: PALETTE.green,
                     bg: PALETTE.greenTint,
@@ -2790,7 +2790,7 @@ function renderContextCrushFrame(t) {
           }),
         ],
       }),
-      cardFooter("Exact tiktoken o200k_base counts on babel-plugin-react-compiler/src", "github.com/jmclaughlin724/code-map"),
+      cardFooter("Exact tiktoken o200k_base counts on babel-plugin-react-compiler/src", "github.com/jmclaughlin724/ast-codemap"),
     ],
   });
 }
@@ -2808,7 +2808,7 @@ function renderVerticalShortGrepLie(t) {
           style: { display: "flex", alignItems: "center", gap: 20 },
           children: [
             image({ src: ICONS.logo, width: 76, height: 76 }),
-            text("codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 68, fontWeight: 700, letterSpacing: "-0.04em" }),
+            text("ast-codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 68, fontWeight: 700, letterSpacing: "-0.04em" }),
           ],
         }),
         text("100% local Rust + SQLite repo graph for AI agents.", {
@@ -2822,12 +2822,12 @@ function renderVerticalShortGrepLie(t) {
         container({
           style: { display: "flex", flexDirection: "column", gap: 14, width: "100%", backgroundColor: PALETTE.terminal, border: `2px solid ${PALETTE.brandBorder}`, borderRadius: 20, padding: 34 },
           children: [
-            text("$ cargo install code-map", { color: PALETTE.ink, fontFamily: MONO, fontSize: 26, fontWeight: 700 }),
+            text("$ cargo install ast-codemap", { color: PALETTE.ink, fontFamily: MONO, fontSize: 26, fontWeight: 700 }),
             text("$ codemap init --local", { color: PALETTE.green, fontFamily: MONO, fontSize: 26, fontWeight: 700 }),
           ],
         }),
         agentPillStrip("md"),
-        text("github.com/jmclaughlin724/code-map", { color: PALETTE.muted, fontFamily: MONO, fontSize: 24 }),
+        text("github.com/jmclaughlin724/ast-codemap", { color: PALETTE.muted, fontFamily: MONO, fontSize: 24 }),
       ],
     });
   }
@@ -2853,7 +2853,7 @@ function renderVerticalShortGrepLie(t) {
                 style: { display: "flex", alignItems: "center", gap: 10 },
                 children: [
                   image({ src: ICONS.logo, width: 38, height: 38 }),
-                  text("codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 28, fontWeight: 700 }),
+                  text("ast-codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 28, fontWeight: 700 }),
                 ],
               }),
             ],
@@ -2924,7 +2924,7 @@ function renderVerticalShortGrepLie(t) {
               container({
                 style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
                 children: [
-                  text("WITH CODEMAP · RUST AST GRAPH", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 19, fontWeight: 700 }),
+                  text("WITH AST-CODEMAP · RUST AST GRAPH", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 19, fontWeight: 700 }),
                   pill("4.1 ms · 455 tok", { color: PALETTE.green, bg: PALETTE.greenTint, border: PALETTE.greenBorder, fontSize: 17 }),
                 ],
               }),
@@ -2973,7 +2973,7 @@ function renderVerticalShort155x(t) {
           style: { display: "flex", alignItems: "center", gap: 20 },
           children: [
             image({ src: ICONS.logo, width: 76, height: 76 }),
-            text("codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 68, fontWeight: 700 }),
+            text("ast-codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 68, fontWeight: 700 }),
           ],
         }),
         text("155× smaller repo maps. 43%–65% fewer agent tokens.", {
@@ -2991,7 +2991,7 @@ function renderVerticalShort155x(t) {
           ],
         }),
         agentPillStrip("md"),
-        text("jmclaughlin724.github.io/code-map", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 24 }),
+        text("jmclaughlin724.github.io/ast-codemap", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 24 }),
       ],
     });
   }
@@ -3020,7 +3020,7 @@ function renderVerticalShort155x(t) {
                 style: { display: "flex", alignItems: "center", gap: 10 },
                 children: [
                   image({ src: ICONS.logo, width: 38, height: 38 }),
-                  text("codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 28, fontWeight: 700 }),
+                  text("ast-codemap", { color: PALETTE.ink, fontFamily: DISPLAY, fontSize: 28, fontWeight: 700 }),
                 ],
               }),
             ],
@@ -3106,7 +3106,7 @@ function renderVerticalShort155x(t) {
         ],
       }),
 
-      cardFooter("facebook/react · 4,584 files · 0 cloud bytes", "github.com/jmclaughlin724/code-map"),
+      cardFooter("facebook/react · 4,584 files · 0 cloud bytes", "github.com/jmclaughlin724/ast-codemap"),
     ],
   });
 }

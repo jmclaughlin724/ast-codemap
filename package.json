@@ -1,5 +1,5 @@
 {
-  "name": "codemap-docs",
+  "name": "ast-codemap-docs",
   "private": true,
   "type": "module",
   "scripts": {

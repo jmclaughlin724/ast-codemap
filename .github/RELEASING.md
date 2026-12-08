@@ -1,4 +1,4 @@
-# Releasing `codemap`
+# Releasing `ast-codemap`
 
 All releases follow a deterministic three-command pipeline implemented in `scripts/release.mjs` and enforced by CI (`tests/cli.rs` + `.github/workflows/{ci,docs,release}.yml`).
 

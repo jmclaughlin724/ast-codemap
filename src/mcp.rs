@@ -99,7 +99,7 @@ impl<T: Serialize + JsonSchema + fmt::Display + 'static> IntoCallToolResult for 
 }
 
 const INSTRUCTIONS: &str = "\
-codemap indexes a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, Go, and SQL, \
+ast-codemap indexes a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, Go, and SQL, \
 plus metadata, CODEOWNERS, and commit history for every non-ignored file (including docs, glossaries, schemas, and configs). \
 Use it to answer structural questions in one call: repo_map (pass focus to filter to a directory/files and limit for top-N hubs; \
 each file already includes PageRank, direct/transitive dependent counts, and exported skeletons), file_context (imports, direct and \
@@ -416,7 +416,10 @@ impl CodeMap {
 impl ServerHandler for CodeMap {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("codemap", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new(
+                "ast-codemap",
+                env!("CARGO_PKG_VERSION"),
+            ))
             .with_instructions(INSTRUCTIONS.to_string())
     }
 }

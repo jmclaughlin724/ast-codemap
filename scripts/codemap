@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# Auto-bootstrapping launcher for codemap across Claude Code, Codex, Antigravity, and Hermes.
+# Auto-bootstrapping launcher for ast-codemap across Claude Code, Codex, Antigravity, and Hermes.
 # Resolution order:
 #   1. Bundled prebuilt binary at scripts/codemap-bin
 #   2. Up-to-date local release binary at target/release/codemap
@@ -104,7 +104,7 @@ try_download_release() {
   [ -n "$PKG_VER" ] || return 1
   TARGET=$(detect_target) || return 1
   ARCHIVE="codemap-${TARGET}.tar.gz"
-  BASE_URL="${CODEMAP_RELEASE_BASE_URL:-https://github.com/jmclaughlin724/code-map/releases/download/v${PKG_VER}}"
+  BASE_URL="${CODEMAP_RELEASE_BASE_URL:-https://github.com/jmclaughlin724/ast-codemap/releases/download/v${PKG_VER}}"
   RELEASE_DIR="$DATA_DIR/bin/v${PKG_VER}"
   RELEASE_BIN="$RELEASE_DIR/codemap"
   TMP_DIR="$DATA_DIR/tmp.$$"
@@ -175,9 +175,9 @@ fi
 
 if ! command -v cargo >/dev/null 2>&1; then
   if [ -n "$PKG_VER" ]; then
-    echo "codemap: prebuilt v${PKG_VER} binary unavailable (if v${PKG_VER} was just tagged, GitHub Release assets may still be publishing at https://github.com/jmclaughlin724/code-map/releases/tag/v${PKG_VER}) and cargo is not on PATH; install Rust (https://rustup.rs) or run \`cargo install code-map\`" >&2
+    echo "codemap: prebuilt v${PKG_VER} binary unavailable (if v${PKG_VER} was just tagged, GitHub Release assets may still be publishing at https://github.com/jmclaughlin724/ast-codemap/releases/tag/v${PKG_VER}) and cargo is not on PATH; install Rust (https://rustup.rs) or run \`cargo install ast-codemap\`" >&2
   else
-    echo "codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/code-map/releases" >&2
+    echo "codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/ast-codemap/releases" >&2
   fi
   exit 1
 fi

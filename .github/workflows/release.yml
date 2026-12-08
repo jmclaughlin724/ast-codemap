@@ -198,9 +198,9 @@ jobs:
         id: check
         run: |
           ver="${{ needs.preflight.outputs.version }}"
-          code=$(curl -sS -o /dev/null -w "%{http_code}" -H "User-Agent: code-map-release-workflow" "https://crates.io/api/v1/crates/code-map/${ver}")
+          code=$(curl -sS -o /dev/null -w "%{http_code}" -H "User-Agent: ast-codemap-release-workflow" "https://crates.io/api/v1/crates/ast-codemap/${ver}")
           if [ "$code" = "200" ]; then
-            echo "::notice::code-map v${ver} is already published on crates.io; skipping."
+            echo "::notice::ast-codemap v${ver} is already published on crates.io; skipping."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"

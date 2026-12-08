@@ -1,6 +1,6 @@
 # Tier 2 Adoption Loop: Turnkey GitHub Actions CI Gate (`codemap diagnostics`)
 
-Committing `.codemap.toml` (`codemap init`) and wiring `codemap diagnostics --json` into GitHub Actions gives teams an immediate, zero-SaaS architectural PR gate — and organically introduces every teammate cloning the repository to `codemap`'s local agent hooks and MCP tools.
+Committing `.codemap.toml` (`codemap init`) and wiring `codemap diagnostics --json` into GitHub Actions gives teams an immediate, zero-SaaS architectural PR gate — and organically introduces every teammate cloning the repository to `ast-codemap`'s local agent hooks and MCP tools.
 
 ---
 
@@ -15,14 +15,14 @@ from = ["src/domain/**", "src/db/**"]
 deny = ["src/ui/**", "src/web/**"]
 ```
 
-`codemap` evaluates load-time import cycles (automatically ignoring TypeScript `import type` and Python `if TYPE_CHECKING:` edges), unresolved internal imports, `CODEOWNERS` syntax errors, and `[[boundaries]]` rules in **<10 ms** incremental / **<1 s** cold on 4,500+ file monorepos.
+`ast-codemap` evaluates load-time import cycles (automatically ignoring TypeScript `import type` and Python `if TYPE_CHECKING:` edges), unresolved internal imports, `CODEOWNERS` syntax errors, and `[[boundaries]]` rules in **<10 ms** incremental / **<1 s** cold on 4,500+ file monorepos.
 
 ---
 
 ## 2. Copy-Paste Workflow (`.github/workflows/codemap.yml`)
 
 ```yaml
-name: Architecture Diagnostics (codemap)
+name: Architecture Diagnostics (ast-codemap)
 
 on:
   pull_request:
@@ -39,9 +39,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install codemap (SHA-256 verified prebuilt binary)
+      - name: Install ast-codemap (SHA-256 verified prebuilt binary)
         run: |
-          curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.sh | sh
+          curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Run codemap diagnostics gate

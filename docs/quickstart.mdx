@@ -1,6 +1,6 @@
 ---
 title: Quickstart and installation
-description: Install codemap via an AI agent prompt or manually in three steps, activate a repository, and run your first structural queries.
+description: Install ast-codemap via an AI agent prompt or manually in three steps, activate a repository, and run your first structural queries.
 icon: rocket
 sidebar:
   label: Quickstart
@@ -10,11 +10,11 @@ related:
   - /configuration
 ---
 
-Get codemap [{{version}}](/changelog) running in your coding agent — and on the command line — in under two minutes.
+Get ast-codemap [{{version}}](/changelog) running in your coding agent — and on the command line (`codemap`) — in under two minutes.
 
 <SpecStrip
   items={[
-    { label: "Install", value: "cargo install code-map", note: "Or zero-toolchain prebuilt plugin binaries" },
+    { label: "Install", value: "cargo install ast-codemap", note: "Or zero-toolchain prebuilt plugin binaries" },
     { label: "Languages", value: "TS · JS · Rust · Py · Go · SQL", note: "Built-in AST & resolvers · zero daemons" },
     { label: "Scope Model", value: "User plugin · Per-repo init", note: "Install once globally; opt in per project" },
   ]}
@@ -36,14 +36,14 @@ Install the `codemap` CLI and agent plugin once at the **user level** — hooks 
 
     ```bash
     # macOS / Linux (prebuilt SHA-256-verified binary — no Rust toolchain required)
-    curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.sh | sh
+    curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
 
     # Windows PowerShell:
-    # irm https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.ps1 | iex
+    # irm https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.ps1 | iex
 
     # Or install via Cargo / cargo-binstall:
-    cargo install code-map
-    # cargo binstall code-map
+    cargo install ast-codemap
+    # cargo binstall ast-codemap
     ```
 
     Only `git` is required at runtime (`cargo` is needed only when indexing Rust workspaces). When using a native agent plugin, the tracked launchers (`scripts/codemap`, `scripts/codemap.cmd`, `scripts/codemap.ps1`) also auto-download the matching prebuilt release binary with no Rust toolchain required.
@@ -55,26 +55,26 @@ Install the `codemap` CLI and agent plugin once at the **user level** — hooks 
     <Tabs>
       <Tab title="Claude Code">
         ```bash
-        claude plugin marketplace add jmclaughlin724/code-map
-        claude plugin install --scope user codemap@code-map
+        claude plugin marketplace add jmclaughlin724/ast-codemap
+        claude plugin install --scope user ast-codemap@ast-codemap
         ```
       </Tab>
       <Tab title="OpenAI Codex">
         ```bash
-        codex plugin marketplace add jmclaughlin724/code-map
-        codex plugin add codemap@code-map
+        codex plugin marketplace add jmclaughlin724/ast-codemap
+        codex plugin add ast-codemap@ast-codemap
         ```
       </Tab>
       <Tab title="Antigravity">
         ```bash
-        agy plugin validate /path/to/code-map
-        agy plugin install /path/to/code-map
+        agy plugin validate /path/to/ast-codemap
+        agy plugin install /path/to/ast-codemap
         ```
       </Tab>
       <Tab title="Hermes">
         ```bash
-        hermes plugins install jmclaughlin724/code-map
-        hermes plugins enable codemap
+        hermes plugins install jmclaughlin724/ast-codemap
+        hermes plugins enable ast-codemap
         ```
       </Tab>
     </Tabs>

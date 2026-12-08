@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 460" width="1120" height="460" role="img" aria-label="Default AI Agent Glob/Grep search versus codemap on facebook/react">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 460" width="1120" height="460" role="img" aria-label="Default AI Agent Glob/Grep search versus ast-codemap on facebook/react">
   <defs>
     <pattern id="dots-race" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="1" cy="1" r="1" fill="#ECEBE5" fill-opacity="0.10"/>
@@ -25,7 +25,7 @@
   <!-- Header -->
   <rect x="28" y="29" width="7" height="7" fill="#F26A1B"/>
   <text x="45" y="36" class="lbl" fill="#8C8B83">HEAD-TO-HEAD COMPARISON</text>
-  <text x="28" y="64" class="h1" fill="#ECEBE5">Default Agent Search vs. codemap</text>
+  <text x="28" y="64" class="h1" fill="#ECEBE5">Default Agent Search vs. ast-codemap</text>
   <rect x="836" y="28" width="256" height="30" rx="8" fill="#151514" stroke="#2C2C29"/>
   <text x="964" y="47" text-anchor="middle" class="s" fill="#A09F97">facebook/react · 4,584 files</text>
 

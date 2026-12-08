@@ -1,6 +1,6 @@
 ---
-title: Architecture and how codemap works
-description: How codemap performs incremental sync, single-pass AST extraction, cross-file import resolution, weighted PageRank, rename-aware coupling, and SQLite indexing.
+title: Architecture and how ast-codemap works
+description: How ast-codemap runs incremental sync, single-pass AST extraction, import resolution, weighted PageRank, rename-aware coupling, and SQLite indexing.
 icon: layers
 sidebar:
   label: How it works
@@ -10,12 +10,12 @@ related:
   - /mcp-tools
 ---
 
-codemap is designed around a single engineering constraint: every query and agent hook must be **fast enough to run synchronously on every turn** without a background daemon, language server warmup, or stale cache.
+ast-codemap is designed around a single engineering constraint: every query and agent hook must be **fast enough to run synchronously on every turn** without a background daemon, language server warmup, or stale cache.
 
 <RunlitFigure
   name="architecture-pipeline"
-  alt="How codemap works — 4-stage local Rust architecture pipeline"
-  caption="How codemap turns a git repository into a fast local SQLite graph for coding agents and CI."
+  alt="How ast-codemap works — 4-stage local Rust architecture pipeline"
+  caption="How ast-codemap turns a git repository into a fast local SQLite graph for coding agents and CI."
 />
 
 ## Incremental sync pipeline
@@ -25,8 +25,8 @@ Every CLI command, MCP tool call, and modifying hook runs `inventory::sync` befo
 <VisualPipelineChart />
 
 1. **Work-tree walk (`ignore`)**: Walks the git work tree respecting `.gitignore`, `.git/info/exclude`, global git excludes, and `.codemap.toml`'s `exclude` globs, capturing `(mtime_ns, size)` for every non-ignored file. Non-AST files (docs, glossaries, configs, assets) are recorded as metadata-only rows (`lang = NULL`) without reading file contents, with `linguist-generated`/`linguist-vendored` attributes (plus GitHub Linguist lockfile defaults when unspecified) applied.
-2. **`stat` short-circuit**: If a file's `(mtime_ns, size)` matches the stored row in SQLite, codemap skips reading the file completely — an unchanged 4,584-file repository verifies in ~36 ms.
-3. **Content hashing (`blake3`)**: When metadata changes on an AST-supported source file (for example after a `git checkout` or `touch`), codemap hashes the file with `blake3`; if the digest matches the stored hash, only `(mtime_ns, size)` is updated without re-parsing.
+2. **`stat` short-circuit**: If a file's `(mtime_ns, size)` matches the stored row in SQLite, ast-codemap skips reading the file completely — an unchanged 4,584-file repository verifies in ~36 ms.
+3. **Content hashing (`blake3`)**: When metadata changes on an AST-supported source file (for example after a `git checkout` or `touch`), ast-codemap hashes the file with `blake3`; if the digest matches the stored hash, only `(mtime_ns, size)` is updated without re-parsing.
 4. **Parallel AST extraction (`rayon`)**: Changed or new source files are parsed in parallel across CPU cores to extract symbols, declaration skeletons, and raw import items.
 5. **Cross-file resolution**:
    - **TypeScript / JavaScript (`relink_js`)**: When files are added, deleted, or renamed — or when `tsconfig*.json` changes — `oxc_resolver`'s cache is cleared and affected importers are re-resolved so newly created targets resolve immediately and deleted targets surface as unresolved.
@@ -48,7 +48,7 @@ Every CLI command, MCP tool call, and modifying hook runs `inventory::sync` befo
 Edges stored in the `imports` table carry a `kind`, a `weight` (the number of imported or re-exported symbols, minimum `1`), and the imported `symbols` list:
 
 - **Load-time import cycles**: Tarjan's strongly connected components algorithm runs strictly over load-time edges (`static`, `re_export`, `require`, `python`, `go`, `include`, `sql_include`). Type-only imports (`import type`, `if TYPE_CHECKING:`), dynamic `import()`, declarative SQL catalog references (`sql`), and Rust `mod`/`use` declarations never produce false cycles.
-- **Pure re-export barrel filtering**: During reverse reachability (`file_context` and `impact`), if an intermediate file is a pure re-export barrel (`index.ts` whose outgoing edges are re-exports), codemap checks whether the downstream consumer's imported symbol set intersects the symbols re-exported from the changed target. Disjoint consumers are pruned, preventing barrel files from falsely marking an entire monorepo as impacted.
+- **Pure re-export barrel filtering**: During reverse reachability (`file_context` and `impact`), if an intermediate file is a pure re-export barrel (`index.ts` whose outgoing edges are re-exports), ast-codemap checks whether the downstream consumer's imported symbol set intersects the symbols re-exported from the changed target. Disjoint consumers are pruned, preventing barrel files from falsely marking an entire monorepo as impacted.
 - **Rust `mod` containment**: `mod foo;` in `lib.rs` links `lib.rs` to `foo.rs` structurally, but `mod` edges do not propagate transitive reverse reachability across `lib.rs` to unrelated callers that never import `foo`.
 
 ## Weighted personalized PageRank
@@ -69,11 +69,11 @@ Commit history is read directly from `.git` using `gix` (no `git` subprocesses):
 - **Code-maat metrics**:
   - **Main developer**: Author with the highest commit count touching a path (`main-dev-by-revs`).
   - **Logical coupling**: For non-merge commits touching at most `max_changeset_size` files (default `30`), co-change degree is `round(shared_revs / avg(revs_a, revs_b) * 100)`, filtered by `min_revs`, `min_shared_revs`, `min_coupling`, and `max_coupling`. Live non-code files (`.sql`, `.json`, `.proto`, `.mdx`, configs) are included alongside source files.
-- **Shallow clones**: If the repository is shallow (`.git/shallow` exists), codemap records a `history_note` in `ownership` and `file_context` rather than silently implying low churn.
+- **Shallow clones**: If the repository is shallow (`.git/shallow` exists), ast-codemap records a `history_note` in `ownership` and `file_context` rather than silently implying low churn.
 
 ## CODEOWNERS matching engine
 
-codemap follows GitHub's documented `CODEOWNERS` specification:
+ast-codemap follows GitHub's documented `CODEOWNERS` specification:
 
 - Loads the first existing file of `.github/CODEOWNERS`, `CODEOWNERS`, and `docs/CODEOWNERS` (refusing files of 3 MB or larger).
 - Evaluates rules **last-match-wins**, case-sensitively, supporting `\ `-escaped spaces, anchored directory patterns, and directory wildcards like `/packages/foo*/` across both file and every ancestor directory level.

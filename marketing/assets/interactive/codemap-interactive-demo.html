@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>codemap — Interactive Benchmark Simulator & Team ROI Calculator</title>
+  <title>ast-codemap — Interactive Benchmark Simulator & Team ROI Calculator</title>
   <style>
     :root {
       --bg: #0E0E0D;
@@ -287,7 +287,7 @@
             <rect x="17.5" y="18.2" width="7" height="4" rx="1.2" fill="#F26A1B"/>
           </svg>
         </div>
-        <h1>codemap</h1>
+        <h1>ast-codemap</h1>
         <span class="pill brand">v0.3.0 · Rust + SQLite v3</span>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -306,7 +306,7 @@
     <section id="panel-sim" class="panel active">
       <div class="card">
         <div class="kicker">Interactive Replay · Measured Telemetry</div>
-        <h2>Default Glob/Grep vs. codemap Local AST Graph</h2>
+        <h2>Default Glob/Grep vs. ast-codemap Local AST Graph</h2>
         <p class="sub">Pick an engineering scenario from <code>facebook/react</code> or our polyglot SQL fixture and run the head-to-head replay.</p>
 
         <div class="controls">
@@ -359,7 +359,7 @@
       <div class="card">
         <div class="kicker">Headless CLI Runs · facebook/react (edae846a9a)</div>
         <h2>4 AI Coding Agents Benchmarked Head-to-Head</h2>
-        <p class="sub">Every harness was run headlessly with native API token telemetry on identical baseline vs. codemap checkouts.</p>
+        <p class="sub">Every harness was run headlessly with native API token telemetry on identical baseline vs. ast-codemap checkouts.</p>
         <div class="scenario-bar" style="margin-top:16px;">
           <button class="tab active" data-agent="claude" type="button">Claude Code (Opus 5.5)</button>
           <button class="tab" data-agent="hermes" type="button">Nous Hermes (glm-5.3)</button>
@@ -414,7 +414,7 @@
             <div class="note">Based on measured Opus 5.5 cost delta</div>
           </div>
           <div class="roi-card">
-            <small>codemap License &amp; Cloud Cost</small>
+            <small>ast-codemap License &amp; Cloud Cost</small>
             <div class="big" style="color:var(--ink);">$0</div>
             <div class="note">MIT open source · 0 cloud bytes</div>
           </div>
@@ -430,7 +430,7 @@
 
     <footer>
       <span>100% local Rust + SQLite v3 · MIT License · Reproducible via <code>cargo run --release --example agent_vs_codemap</code></span>
-      <span><a href="https://github.com/jmclaughlin724/code-map" target="_blank" rel="noopener">GitHub</a> &middot; <a href="https://jmclaughlin724.github.io/code-map/benchmarks" target="_blank" rel="noopener">Full Benchmarks</a></span>
+      <span><a href="https://github.com/jmclaughlin724/ast-codemap" target="_blank" rel="noopener">GitHub</a> &middot; <a href="https://jmclaughlin724.github.io/ast-codemap/benchmarks" target="_blank" rel="noopener">Full Benchmarks</a></span>
     </footer>
   </div>
 
@@ -696,13 +696,13 @@
       const cost = document.getElementById("roi-out-cost").textContent;
       const harness = document.getElementById("roi-harness-val").textContent;
       copyMsg(
-        `For a ${devs}-engineer team using ${harness}, replacing blind Glob/Grep loops with codemap (local Rust AST + SQLite graph) saves ~${tok} tokens, ${hrs} of wait time, and ~${cost}/mo — with 100% blast-radius recall & 0 cloud bytes: https://github.com/jmclaughlin724/code-map`,
+        `For a ${devs}-engineer team using ${harness}, replacing blind Glob/Grep loops with ast-codemap (local Rust AST + SQLite graph) saves ~${tok} tokens, ${hrs} of wait time, and ~${cost}/mo — with 100% blast-radius recall & 0 cloud bytes: https://github.com/jmclaughlin724/ast-codemap`,
         "✓ Copied shareable ROI post"
       );
     });
     document.getElementById("btn-copy-install").addEventListener("click", () => {
       copyMsg(
-        "curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.sh | sh && codemap init --local && codemap map",
+        "curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh && codemap init --local && codemap map",
         "✓ Copied 1-line install command"
       );
     });

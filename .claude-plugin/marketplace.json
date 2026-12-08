@@ -1,13 +1,13 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
-  "name": "code-map",
+  "name": "ast-codemap",
   "description": "Give Claude Code instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
   "owner": {
     "name": "jmclaughlin724"
   },
   "plugins": [
     {
-      "name": "codemap",
+      "name": "ast-codemap",
       "version": "0.3.0",
       "description": "Give AI coding agents instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
       "source": "./"

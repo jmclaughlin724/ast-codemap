@@ -473,18 +473,18 @@ function setupWorktrees() {
   symlinkSync(CODEMAP_BIN, join(HERMES_BIN_SHIM_DIR, "codemap"));
 
   // Codex progressive skill discovery (temporarily staged in target/bench/react/.agents, removed in cleanup)
-  const codexSkillDir = join(CODEMAP_DIR, ".agents", "skills", "codemap");
+  const codexSkillDir = join(CODEMAP_DIR, ".agents", "skills", "ast-codemap");
   mkdirSync(codexSkillDir, { recursive: true });
-  cpSync(join(REPO_ROOT, "skills", "codemap", "SKILL.md"), join(codexSkillDir, "SKILL.md"));
+  cpSync(join(REPO_ROOT, "skills", "ast-codemap", "SKILL.md"), join(codexSkillDir, "SKILL.md"));
 
   // Antigravity workspace-only plugin discovery
-  const agyPluginDir = join(CODEMAP_DIR, ".agents", "plugins", "codemap");
-  mkdirSync(join(agyPluginDir, "skills", "codemap"), { recursive: true });
+  const agyPluginDir = join(CODEMAP_DIR, ".agents", "plugins", "ast-codemap");
+  mkdirSync(join(agyPluginDir, "skills", "ast-codemap"), { recursive: true });
   writeFileSync(
     join(agyPluginDir, "plugin.json"),
     JSON.stringify(
       {
-        name: "codemap",
+        name: "ast-codemap",
         description: "Local AST repository map, blast radius, tests, and symbol declarations via MCP",
       },
       null,
@@ -496,7 +496,7 @@ function setupWorktrees() {
     JSON.stringify(
       {
         mcpServers: {
-          codemap: {
+          "ast-codemap": {
             command: CODEMAP_BIN,
             args: ["mcp"],
             env: { CODEMAP_PROJECT_DIR: CODEMAP_DIR },
@@ -513,8 +513,8 @@ function setupWorktrees() {
     rawHooks.replaceAll("./scripts/codemap", CODEMAP_BIN)
   );
   cpSync(
-    join(REPO_ROOT, "skills", "codemap", "SKILL.md"),
-    join(agyPluginDir, "skills", "codemap", "SKILL.md")
+    join(REPO_ROOT, "skills", "ast-codemap", "SKILL.md"),
+    join(agyPluginDir, "skills", "ast-codemap", "SKILL.md")
   );
   console.log(`   Baseline worktree: ${BASELINE_DIR}`);
   console.log(`   Codemap corpus:    ${CODEMAP_DIR}`);
@@ -1055,8 +1055,8 @@ function hermesInstallCodemap() {
       });
       return true;
     } catch {
-      console.log("   Local path not accepted by Hermes; falling back to jmclaughlin724/code-map...");
-      execFileSync("hermes", ["plugins", "install", "--enable", "jmclaughlin724/code-map"], {
+      console.log("   Local path not accepted by Hermes; falling back to jmclaughlin724/ast-codemap...");
+      execFileSync("hermes", ["plugins", "install", "--enable", "jmclaughlin724/ast-codemap"], {
         stdio: "pipe",
         timeout: 60_000,
       });
@@ -1067,12 +1067,12 @@ function hermesInstallCodemap() {
 
 function hermesRemoveCodemap() {
   try {
-    execFileSync("hermes", ["plugins", "remove", "codemap"], { stdio: "pipe", timeout: 30_000 });
-    console.log("   Removed temporary codemap plugin from Hermes.");
+    execFileSync("hermes", ["plugins", "remove", "ast-codemap"], { stdio: "pipe", timeout: 30_000 });
+    console.log("   Removed temporary ast-codemap plugin from Hermes.");
   } catch {
     try {
-      execFileSync("hermes", ["plugins", "uninstall", "codemap"], { stdio: "pipe", timeout: 30_000 });
-      console.log("   Uninstalled temporary codemap plugin from Hermes.");
+      execFileSync("hermes", ["plugins", "uninstall", "ast-codemap"], { stdio: "pipe", timeout: 30_000 });
+      console.log("   Uninstalled temporary ast-codemap plugin from Hermes.");
     } catch {
       // ignore
     }

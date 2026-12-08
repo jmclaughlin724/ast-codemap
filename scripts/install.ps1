@@ -1,13 +1,13 @@
-# Standalone SHA-256-verified installer for codemap on Windows (x86_64 & arm64).
+# Standalone SHA-256-verified installer for ast-codemap (`codemap` CLI) on Windows (x86_64 & arm64).
 # Usage:
-#   irm https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.ps1 | iex
 # Optional environment variables:
 #   CODEMAP_VERSION       Install a specific version (e.g. 0.3.0); defaults to latest release.
 #   CODEMAP_INSTALL_DIR   Destination directory; defaults to $HOME\.local\bin.
 
 $ErrorActionPreference = "Stop"
 
-$Repo = "jmclaughlin724/code-map"
+$Repo = "jmclaughlin724/ast-codemap"
 $InstallDir = if ($env:CODEMAP_INSTALL_DIR) { $env:CODEMAP_INSTALL_DIR } else { Join-Path $HOME ".local\bin" }
 
 $Arch = $env:PROCESSOR_ARCHITECTURE
@@ -16,7 +16,7 @@ if ($Arch -eq "ARM64") {
 } elseif ($Arch -eq "AMD64" -or $Arch -eq "x86_64") {
     $Target = "x86_64-pc-windows-msvc"
 } else {
-    throw "codemap: unsupported Windows architecture '$Arch'. Install via 'cargo install code-map'."
+    throw "codemap: unsupported Windows architecture '$Arch'. Install via 'cargo install ast-codemap'."
 }
 
 $Archive = "codemap-$Target.zip"

@@ -44,7 +44,7 @@ const clientBench = {
         id="cm-bd-acc-svg"
         viewBox="0 0 900 228"
         role="img"
-        aria-label="Grouped bar chart comparing finding accuracy of Default Glob/Grep search versus codemap across 5 engineering tasks"
+        aria-label="Grouped bar chart comparing finding accuracy of Default Glob/Grep search versus ast-codemap across 5 engineering tasks"
       ></svg>
     </div>
 
@@ -64,7 +64,7 @@ const clientBench = {
 
       <article class="flex flex-col justify-between gap-4 bg-panel! p-5 text-panel-foreground">
         <div class="flex items-baseline justify-between gap-3">
-          <span class="co-label text-panel-foreground/65">With codemap &middot; AST + SQLite</span>
+          <span class="co-label text-panel-foreground/65">With ast-codemap &middot; AST + SQLite</span>
           <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-panel-foreground" id="cm-bd-cm-f1">148 / 148 found</strong>
         </div>
         <p class="m-0 text-[13.5px] leading-relaxed text-panel-foreground/80" id="cm-bd-cm-desc"></p>
@@ -183,7 +183,7 @@ const clientBench = {
               <span>Headless AI Agent Token Consumption &middot; facebook/react (4,584 files)</span>
             </p>
             <p class="m-0 mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground" id="cm-bd-headless-note">
-              Measured live across isolated headless runs (native Glob/Grep/Read vs. codemap MCP + hooks). Total includes cached prompt turns; Fresh isolates new context + output tokens.
+              Measured live across isolated headless runs (native Glob/Grep/Read vs. ast-codemap MCP + hooks). Total includes cached prompt turns; Fresh isolates new context + output tokens.
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
@@ -317,7 +317,7 @@ const clientBench = {
       {
         id: "tests", label: "02 Tests", short: "Covering Tests",
         def: { f1: "3 / 21 suites", pct: 14.3, desc: 'Glob "*pipeline*test*" hits 0 suites (2 error fixtures); Grep "Pipeline" finds 3 suites and misses 18 indirect/cross-package suites.', stats: [["Glob hits", "0 / 21"], ["Missed suites", "18"], ["Search turns", "6+"]] },
-        cm: { f1: "21 / 21 suites", pct: 100, desc: "codemap surfaces all 21 covering test suites (including cross-package & multi-hop barrel tests) automatically.", stats: [["False hits", "0"], ["Manual searches", "0"], ["Hook time", "4.1 ms"]] },
+        cm: { f1: "21 / 21 suites", pct: 100, desc: "ast-codemap surfaces all 21 covering test suites (including cross-package & multi-hop barrel tests) automatically.", stats: [["False hits", "0"], ["Manual searches", "0"], ["Hook time", "4.1 ms"]] },
       },
       {
         id: "hubs", label: "03 Core Hubs", short: "Core Hubs",
@@ -570,11 +570,11 @@ const clientBench = {
                 `</div>` +
                 `<div class="space-y-2">` +
                   `<div class="grid grid-cols-[106px_1fr_110px] items-center gap-2 text-[11.5px]">` +
-                    `<span class="text-muted-foreground">Without codemap</span>` +
+                    `<span class="text-muted-foreground">Without ast-codemap</span>` +
                     `<div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>` +
                     `<output class="co-mono whitespace-nowrap text-right text-foreground">${fmtTokens(defVal)}</output>` +
                   `</div>` +
-                  `<p class="m-0 text-[11.5px] text-muted-foreground">With-codemap run skipped after ChatGPT account usage cap hit on run 6/6. Select <strong>All Measured</strong>, <strong>Blast Radius</strong>, or <strong>Package Map</strong> for full Codex A/B numbers.</p>` +
+                  `<p class="m-0 text-[11.5px] text-muted-foreground">With-ast-codemap run skipped after ChatGPT account usage cap hit on run 6/6. Select <strong>All Measured</strong>, <strong>Blast Radius</strong>, or <strong>Package Map</strong> for full Codex A/B numbers.</p>` +
                 `</div>` +
               `</article>`
             );
@@ -693,12 +693,12 @@ const clientBench = {
               `</div>` +
               `<div class="space-y-2">` +
                 `<div class="grid grid-cols-[106px_1fr_118px] items-center gap-2 text-[11.5px]">` +
-                  `<span class="text-muted-foreground">Without codemap</span>` +
+                  `<span class="text-muted-foreground">Without ast-codemap</span>` +
                   `<div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55 transition-[width] duration-300" style="width:${defBarW}%"></span></div>` +
                   `<output class="co-mono whitespace-nowrap text-right text-foreground">${fmtTokens(defVal)} <span class="text-muted-foreground">· ${fmtSecs(defMs)}</span></output>` +
                 `</div>` +
                 `<div class="grid grid-cols-[106px_1fr_118px] items-center gap-2 text-[11.5px]">` +
-                  `<span class="text-muted-foreground">With codemap</span>` +
+                  `<span class="text-muted-foreground">With ast-codemap</span>` +
                   `<div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand transition-[width] duration-300" style="width:${cmBarW}%"></span></div>` +
                   `<output class="co-mono whitespace-nowrap text-right text-brand-ink">${fmtTokens(cmVal)} <span class="text-muted-foreground">· ${fmtSecs(cmMs)}</span></output>` +
                 `</div>` +

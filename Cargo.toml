@@ -1,13 +1,13 @@
 [package]
-name = "code-map"
+name = "ast-codemap"
 version = "0.3.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 description = "Repository code map for AI coding agents: import graph, ranked skeletons, change impact, CODEOWNERS, co-change coupling, MCP server, hooks, and CLI"
 readme = "README.md"
-homepage = "https://jmclaughlin724.github.io/code-map"
-repository = "https://github.com/jmclaughlin724/code-map"
+homepage = "https://jmclaughlin724.github.io/ast-codemap"
+repository = "https://github.com/jmclaughlin724/ast-codemap"
 keywords = ["mcp", "ast", "pagerank", "codeowners", "code-analysis"]
 categories = ["command-line-utilities", "development-tools"]
 include = [

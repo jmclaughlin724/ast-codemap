@@ -1,4 +1,4 @@
-//! codemap: a repository code map for Claude Code and the command line.
+//! ast-codemap (`codemap` CLI): a repository code map for AI coding agents and the command line.
 //!
 //! One binary serves three entry points that share these modules: the CLI, an MCP stdio
 //! server (`codemap mcp`), and Claude Code hook handlers (`codemap hook <action>`).

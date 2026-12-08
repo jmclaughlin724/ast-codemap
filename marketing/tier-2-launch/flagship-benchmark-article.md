@@ -8,7 +8,7 @@ More often, the culprit is how we make the model explore repositories.
 
 Out of the box, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** research codebases with three primitives: `Glob` (filename guesses), `Grep` (raw regex text search), and `Read` (loading entire files into context). On a toy 10-file project, regex search looks fine. On a modern monorepo with `index.ts` re-export barrels, `tsconfig.json` path aliases, workspace `package.json` exports, `import type` edges, and `.sql` migrations, raw text search silently drops the exact dependencies that matter most.
 
-To quantify that failure mode — and verify whether a deterministic local AST + git graph actually saves tokens and wall-clock time across real agent loops — we built [**codemap**](https://github.com/jmclaughlin724/code-map) (`v0.3.0`, MIT, pure Rust + SQLite v3) and benchmarked it head-to-head against default agent search on **`facebook/react`**.
+To quantify that failure mode — and verify whether a deterministic local AST + git graph actually saves tokens and wall-clock time across real agent loops — we built [**ast-codemap**](https://github.com/jmclaughlin724/ast-codemap) (`v0.3.0`, MIT, pure Rust + SQLite v3) and benchmarked it head-to-head against default agent search on **`facebook/react`**.
 
 ---
 
@@ -20,7 +20,7 @@ Consider a routine engineering task inside `facebook/react`: you are about to mo
 
 Here is what default text search sees vs. the actual resolved import graph:
 
-| Task & Target | Default Agent Baseline | True Hits Found | False Alarms / Noise | Missed | With `codemap` | In-Process Time |
+| Task & Target | Default Agent Baseline | True Hits Found | False Alarms / Noise | Missed | With `ast-codemap` | In-Process Time |
 | --- | --- | --- | --- | --- | --- | --- |
 | **Blast Radius** (`Pipeline.ts`, 148 dependents) | Repo-wide `Grep "Pipeline"` (40 files) | `12 / 148` (**8.1%**) | 27 non-dependent files | **136** indirect / cross-pkg callers | **`148 / 148`** (100%, 0 noise) | **38.1 ms** |
 | **Covering Tests** (`Pipeline.ts`, 21 suites) | `Glob "*pipeline*test*"` (2 files) | `0 / 21` (**0.0%**) | 2 error fixtures | **21** real test suites | **`21 / 21`** (100%, 0 noise) | **4.1 ms** (`PreToolUse`) |
@@ -33,11 +33,11 @@ Why did `Grep` miss **136 of 148 dependents** and **18 of 21 test suites**?
 
 Because real TypeScript code rarely imports internal modules directly by leaf filename. Downstream callers — including multi-hop test suites like `DisjointSet-test.ts`, `CodegenReactiveFunction-test.ts`, `Logger-test.ts`, and `parseConfigPragma-test.ts`, plus cross-package workspace consumers — import through `Entrypoint/index.ts` re-export barrels or workspace `package.json` `"exports"` without ever mentioning `"Pipeline"` in their text.
 
-Even when a default agent tries to trace barrels manually, it hits a brick wall. In our live headless run of **Claude Code (`claude-opus-5-5`)** without `codemap`, Claude spent **35.7 seconds**, **9 tool calls**, **85,320 tokens**, and **`$0.22`**, before stopping at the round cap with:
+Even when a default agent tries to trace barrels manually, it hits a brick wall. In our live headless run of **Claude Code (`claude-opus-5-5`)** without `ast-codemap`, Claude spent **35.7 seconds**, **9 tool calls**, **85,320 tokens**, and **`$0.22`**, before stopping at the round cap with:
 
 > *"I couldn't get a fully verified total. Within the 6-round limit and without a crawler script, the transitive graph is too big to count exactly."* (43% ground-truth recall.)
 
-With `codemap` wired in, the exact same Claude Code prompt finished in **16.9 seconds**, **2 tool calls**, **47,960 tokens** (**−43.8%**), and **`$0.13`**, with **100% recall**:
+With `ast-codemap` wired in, the exact same Claude Code prompt finished in **16.9 seconds**, **2 tool calls**, **47,960 tokens** (**−43.8%**), and **`$0.13`**, with **100% recall**:
 
 > *"Editing `Pipeline.ts` reaches **148 files**, through **4 direct importers**, with **21 files** listed as covering tests."*
 
@@ -47,7 +47,7 @@ With `codemap` wired in, the exact same Claude Code prompt finished in **16.9 se
 
 Before looking at full multi-turn sessions, we measured the exact UTF-8 byte size and BPE token count (`o200k_base` and `cl100k_base`) of what gets injected into context for each task on `facebook/react`:
 
-| Task & Target | Default Baseline | Default `o200k` Tokens | `codemap` Payload | `codemap` `o200k` Tokens | Reduction |
+| Task & Target | Default Baseline | Default `o200k` Tokens | `ast-codemap` Payload | `ast-codemap` `o200k` Tokens | Reduction |
 | --- | --- | --- | --- | --- | --- |
 | **Blast Radius** (`Pipeline.ts`) | Repo-wide `Grep` + direct reads (`81.6 KB`) | `19,899` | `PreToolUse` hook (`2.1 KB`) | **`455`** | **43.7× tokens · 39.4× bytes** |
 | **Package Map** (`compiler/src`, 131 files) | Reading all 131 files (`1.68 MB`) | `378,667` | `codemap map --focus --limit 15` (`9.4 KB`) | **`2,436`** | **155.4× tokens · 179.0× bytes** |
@@ -59,7 +59,7 @@ Before looking at full multi-turn sessions, we measured the exact UTF-8 byte siz
 
 Payload ratios alone don't prove an agent will actually spend fewer API tokens — poorly designed MCP servers can bloat system prompts, trigger redundant tool loops, or spill giant JSON blobs to disk.
 
-So we wrote `scripts/bench-headless-agents.mjs` to execute **4 real coding agent CLIs headlessly** on two identical checkouts of `facebook/react` (`edae846a9a`) — one clean baseline checkout using built-in `Glob`/`Grep`/`Read` tools, and one indexed checkout wired to `codemap` — capturing each harness's native API token telemetry across three tasks (Blast Radius, Package Map, Symbol Lookup):
+So we wrote `scripts/bench-headless-agents.mjs` to execute **4 real coding agent CLIs headlessly** on two identical checkouts of `facebook/react` (`edae846a9a`) — one clean baseline checkout using built-in `Glob`/`Grep`/`Read` tools, and one indexed checkout wired to `ast-codemap` — capturing each harness's native API token telemetry across three tasks (Blast Radius, Package Map, Symbol Lookup):
 
 | Agent & Model | Tasks | Total Session Tokens (Without → With) | Total Δ | Fresh + Output Tokens | Wall Time (Without → With) | Recall |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -78,7 +78,7 @@ A few highlights from the per-task breakdown:
 
 ## 4. Three Practical Systems Lessons for Anyone Building MCP & Agent Tools
 
-Even if you never install `codemap`, running live headless A/B benchmarks across 4 harnesses taught us three concrete engineering lessons that didn't show up in unit tests:
+Even if you never install `ast-codemap`, running live headless A/B benchmarks across 4 harnesses taught us three concrete engineering lessons that didn't show up in unit tests:
 
 ### Lesson 1: Large MCP responses trigger silent disk-spillover loops
 Early in benchmarking Google Antigravity, our `impact` and `repo_map` responses were verbose enough that the harness automatically spilled tool outputs to temporary files on disk — forcing the agent to spend extra turns reading chunks of its own MCP output back in. Tightening `codemap mcp` so inline `content[0].text` stays compact (`<= 9,500` chars) with strict `focus` filtering and per-file skeleton caps drove spillovers from **`3 → 0`** and turned a marginal Blast Radius speedup into a **−71.6% token / 4.0× wall-time win**.
@@ -96,7 +96,7 @@ Three edge cases separate a demo AST parser from one that survives production mo
 
 ## 5. Under the Hood: One Local Rust Binary, Zero Cloud Bytes
 
-`codemap` is written in `#![forbid(unsafe_code)]` Rust and compiles into a single local binary with no background daemon, no network calls, and no telemetry:
+`ast-codemap` is written in `#![forbid(unsafe_code)]` Rust and compiles into a single local binary (`codemap`) with no background daemon, no network calls, and no telemetry:
 
 - **Parsers & resolvers (`rayon`-parallel):** `oxc` + `oxc_resolver` (TS/JS), `tree-sitter` (Rust, Python, Go), `sqlparser` (9 SQL dialects + cross-language `sqlx::query_file*!`, `include_str!`, and Go `//go:embed` edges), plus `gix` for chronological, rename-aware git co-change history.
 - **Storage & graph:** Bundled `rusqlite` SQLite v3 WAL (`.codemap/index-v3.sqlite3`, `12.0 MiB` on `facebook/react`), `petgraph` weighted PageRank, and Tarjan SCC.
@@ -108,7 +108,7 @@ Three edge cases separate a demo AST parser from one that survives production mo
   - `PostToolUse` cycle + `.codemap.toml` `[[boundaries]]` check: **9.93 ms**
   - `CODEOWNERS` resolution across 7,280 files: **3.01 ms**
 
-It complements — rather than replaces — your editor's LSP: use **LSP** for type errors and symbol references, **`Grep`/`Read`** for literal strings and implementation details, and **`codemap`** for repo structure, blast radius, covering tests, `CODEOWNERS`, architectural boundaries, and git co-changes.
+It complements — rather than replaces — your editor's LSP: use **LSP** for type errors and symbol references, **`Grep`/`Read`** for literal strings and implementation details, and **`ast-codemap`** for repo structure, blast radius, covering tests, `CODEOWNERS`, architectural boundaries, and git co-changes.
 
 ---
 
@@ -116,10 +116,10 @@ It complements — rather than replaces — your editor's LSP: use **LSP** for t
 
 ```bash
 # Install prebuilt SHA-256-verified binary (macOS / Linux — no Rust needed)
-curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
 
 # Or via Cargo / cargo-binstall
-cargo install code-map
+cargo install ast-codemap
 
 # Activate privately in any git repo (gitignored, zero repo footprint)
 codemap init --local && codemap index --full && codemap map
@@ -130,10 +130,10 @@ Native plugins (with automatic `SessionStart`, `PreToolUse`, and `PostToolUse` h
 To reproduce the `facebook/react` benchmarks on your own machine:
 
 ```bash
-git clone https://github.com/jmclaughlin724/code-map.git && cd code-map
+git clone https://github.com/jmclaughlin724/ast-codemap.git && cd ast-codemap
 cargo run --release --example agent_vs_codemap
 cargo bench --bench codemap
 ```
 
-- **GitHub:** https://github.com/jmclaughlin724/code-map
-- **Docs & Full Benchmark Tables:** https://jmclaughlin724.github.io/code-map/benchmarks
+- **GitHub:** https://github.com/jmclaughlin724/ast-codemap
+- **Docs & Full Benchmark Tables:** https://jmclaughlin724.github.io/ast-codemap/benchmarks

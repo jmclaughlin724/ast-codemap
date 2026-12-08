@@ -26,7 +26,7 @@ Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google A
 - **Split concurrency locks**: Inside the long-lived MCP server, each repository holds separate `index` and `history` locks. Fast structural calls (`repo_map`, `symbol_search`, `diagnostics`, `impact`) never block while a commit-history update is running.
 - **Repository targeting**: Every tool accepts an optional `repo` path (any file or directory inside a configured git work tree). When `CODEMAP_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, or `CODEX_PROJECT_DIR` is set — or when the server runs inside a workspace — `repo` defaults to that directory; when launched inside `PLUGIN_ROOT` as a global plugin (Antigravity, Hermes, Codex), callers pass the workspace path explicitly in `repo` (see [Agent integrations](/integrations)).
 - **Bounded responses**: Every MCP tool returns compact, LLM-readable inline text in `content[0].text` (`<= 9,500` chars so MCP hosts never spill tool outputs to disk) alongside schema-validated JSON in `structuredContent`. `max_chars` defaults to `10,000` for `repo_map` and `16,000` for other MCP tools (capped at `25,000` over MCP; `50,000` default on CLI `--json`), truncating lower-priority entries and trimming per-file skeletons cleanly so one large file never starves other hubs.
-- **Complements LSP**: For go-to-definition, symbol references, or compiler diagnostics, use your host's LSP tool — see [When to use codemap vs. LSP and Grep](/#when-to-use-codemap-vs-lsp-and-grep).
+- **Complements LSP**: For go-to-definition, symbol references, or compiler diagnostics, use your host's LSP tool — see [When to use ast-codemap vs. LSP and Grep](/#when-to-use-ast-codemap-vs-lsp-and-grep).
 
 ## Tool selection guide
 

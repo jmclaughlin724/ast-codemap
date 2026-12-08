@@ -37,7 +37,7 @@ We measured this directly on `facebook/react` (4,584 source files):
 • `Glob` found 0 of 21 covering test suites.
 • Filename heuristics found 2 of 10 core compiler hubs.
 
-So I built `codemap` (MIT open source) — a single local Rust + SQLite binary that builds a deterministic AST import graph, `CODEOWNERS` map, and rename-aware git co-change history on your laptop in under a second (~36 ms incremental sync, zero cloud bytes, zero telemetry).
+So I built `ast-codemap` (MIT open source) — a single local Rust + SQLite binary (`codemap`) that builds a deterministic AST import graph, `CODEOWNERS` map, and rename-aware git co-change history on your laptop in under a second (~36 ms incremental sync, zero cloud bytes, zero telemetry).
 
 We headlessly A/B benchmarked 4 coding agents on `facebook/react`:
 → Claude Code (Opus 5.5): 27 → 7 turns · −43.3% tokens · −47% API cost · 54% → 100% recall
@@ -58,10 +58,10 @@ Swipe through the 4 slides for the benchmark breakdown — repo & full reproduci
 ### First Comment (Post immediately after publishing)
 ```text
 GitHub (MIT, prebuilt binaries + copy-paste AI agent setup prompts):
-https://github.com/jmclaughlin724/code-map
+https://github.com/jmclaughlin724/ast-codemap
 
 Full interactive benchmarks & CLI isolation methodology:
-https://jmclaughlin724.github.io/code-map/benchmarks
+https://jmclaughlin724.github.io/ast-codemap/benchmarks
 
 Reproduce the 5-task accuracy benchmark locally:
 `cargo run --release --example agent_vs_codemap`

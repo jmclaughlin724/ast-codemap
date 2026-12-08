@@ -4,12 +4,12 @@
 
 ## 1. GitHub Repository Settings Checklist
 
-Apply these on `https://github.com/jmclaughlin724/code-map` before launching:
+Apply these on `https://github.com/jmclaughlin724/ast-codemap` before launching:
 
 - **About → Description (154 chars):**
   > Local Rust AST import graph, blast radius, covering tests, CODEOWNERS & git co-changes for AI coding agents (Claude Code, Codex, Antigravity, Hermes, MCP).
 - **About → Website:**
-  > `https://jmclaughlin724.github.io/code-map`
+  > `https://jmclaughlin724.github.io/ast-codemap`
 - **About → Topics (12 tags):**
   `mcp`, `mcp-server`, `claude-code`, `codex`, `ai-agents`, `rust`, `ast`, `code-analysis`, `pagerank`, `sqlite`, `codeowners`, `developer-tools`
 - **Settings → General → Social preview:**
@@ -28,7 +28,7 @@ brew install jmclaughlin724/tap/codemap
 ### Generate Live SHA-256 Values from Release `v0.3.0`
 
 ```bash
-curl -fsSL https://github.com/jmclaughlin724/code-map/releases/download/v0.3.0/SHA256SUMS
+curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.3.0/SHA256SUMS
 ```
 
 ### `Formula/codemap.rb` Template
@@ -36,26 +36,26 @@ curl -fsSL https://github.com/jmclaughlin724/code-map/releases/download/v0.3.0/S
 ```ruby
 class Codemap < Formula
   desc "Local Rust AST import graph, blast radius, tests, CODEOWNERS & git co-changes for AI agents"
-  homepage "https://jmclaughlin724.github.io/code-map"
+  homepage "https://jmclaughlin724.github.io/ast-codemap"
   version "0.3.0"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/jmclaughlin724/code-map/releases/download/v#{version}/codemap-aarch64-apple-darwin.tar.gz"
+      url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-apple-darwin.tar.gz"
       sha256 "REPLACE_WITH_AARCH64_APPLE_DARWIN_SHA256"
     else
-      url "https://github.com/jmclaughlin724/code-map/releases/download/v#{version}/codemap-x86_64-apple-darwin.tar.gz"
+      url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-apple-darwin.tar.gz"
       sha256 "REPLACE_WITH_X86_64_APPLE_DARWIN_SHA256"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/jmclaughlin724/code-map/releases/download/v#{version}/codemap-aarch64-unknown-linux-gnu.tar.gz"
+      url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-unknown-linux-gnu.tar.gz"
       sha256 "REPLACE_WITH_AARCH64_UNKNOWN_LINUX_GNU_SHA256"
     else
-      url "https://github.com/jmclaughlin724/code-map/releases/download/v#{version}/codemap-x86_64-unknown-linux-gnu.tar.gz"
+      url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-unknown-linux-gnu.tar.gz"
       sha256 "REPLACE_WITH_X86_64_UNKNOWN_LINUX_GNU_SHA256"
     end
   end
@@ -77,7 +77,7 @@ end
 Submit to Oxc's *"Who's using Oxc"* GitHub Discussion / Discord `#showcase`:
 
 ```markdown
-**codemap** — https://github.com/jmclaughlin724/code-map
+**ast-codemap** — https://github.com/jmclaughlin724/ast-codemap
 
 A local Rust + SQLite v3 repository map, MCP server, and lifecycle hook engine for AI coding agents (Claude Code, Codex, Antigravity, Hermes).
 
@@ -93,11 +93,11 @@ A local Rust + SQLite v3 repository map, MCP server, and lifecycle hook engine f
 
 - **Target File:** `README.md`
 - **Target Section:** `### Development tools` (alphabetical)
-- **PR Title:** `Add codemap — local AST repo map, impact analysis & MCP server for AI coding agents`
+- **PR Title:** `Add ast-codemap — local AST repo map, impact analysis & MCP server for AI coding agents`
 - **Exact Bullet Line:**
 
 ```markdown
-* [codemap](https://github.com/jmclaughlin724/code-map) — Local Rust + SQLite AST import graph, PageRank repository map, blast-radius analysis, `CODEOWNERS`, and git co-change CLI/MCP server for AI coding agents.
+* [ast-codemap](https://github.com/jmclaughlin724/ast-codemap) — Local Rust + SQLite AST import graph, PageRank repository map, blast-radius analysis, `CODEOWNERS`, and git co-change CLI/MCP server for AI coding agents.
 ```
 
 ---
@@ -106,9 +106,9 @@ A local Rust + SQLite v3 repository map, MCP server, and lifecycle hook engine f
 
 - **Target File:** `readme.md`
 - **Target Section:** `### Development` (alphabetical)
-- **PR Title:** `Add codemap CLI`
+- **PR Title:** `Add ast-codemap CLI`
 - **Exact Bullet Line:**
 
 ```markdown
-- [codemap](https://github.com/jmclaughlin724/code-map) - Fast local Rust CLI & MCP server for AST import graphs, PageRank repo maps, transitive blast radius, covering tests, architectural boundaries, and git co-change coupling.
+- [ast-codemap](https://github.com/jmclaughlin724/ast-codemap) - Fast local Rust CLI & MCP server for AST import graphs, PageRank repo maps, transitive blast radius, covering tests, architectural boundaries, and git co-change coupling.
 ```

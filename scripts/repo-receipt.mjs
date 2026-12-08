@@ -5,10 +5,10 @@
  * or for the pinned facebook/react benchmark corpus.
  *
  * Usage:
- *   npm run marketing:receipt                        # live run on this repo (code-map)
+ *   npm run marketing:receipt                        # live run on this repo (ast-codemap)
  *   npm run marketing:receipt -- /path/to/repo       # live run on any initialized git repo
  *   npm run marketing:receipt -- --preset react      # pinned facebook/react showcase receipt
- *   npm run marketing:receipt -- --all-presets       # generate both code-map + facebook/react
+ *   npm run marketing:receipt -- --all-presets       # generate both ast-codemap + facebook/react
  */
 
 import { execFileSync } from "node:child_process";
@@ -94,11 +94,13 @@ function collectLiveReceipt(repoDir) {
   }));
 
   const topCoupling = (owners.couplings ?? [])[0] ?? null;
-  const repoName = basename(resolve(repoDir));
+  const resolvedDir = resolve(repoDir);
+  const repoName = basename(resolvedDir);
+  const isSelfRepo = resolvedDir === REPO_ROOT || repoName === "ast-codemap";
 
   return {
-    slug: slugify(repoName),
-    repoLabel: repoName === "code-map" ? "jmclaughlin724/code-map" : repoName,
+    slug: isSelfRepo ? "ast-codemap" : slugify(repoName),
+    repoLabel: isSelfRepo ? "jmclaughlin724/ast-codemap" : repoName,
     subtitle: `Live local SQLite v3 X-Ray · ${VERSION}`,
     stats: [
       { label: "AST FILES", value: String(map.indexed_files ?? 0) },
@@ -183,7 +185,7 @@ function formatAsciiReceipt(r) {
     .join("   |   ");
   const lines = [
     `┌${hr}┐`,
-    row(`CODEMAP REPO X-RAY RECEIPT · ${r.repoLabel}`),
+    row(`AST-CODEMAP REPO X-RAY RECEIPT · ${r.repoLabel}`),
     `├${hr}┤`,
     row(statRow1),
     row(statRow2),
@@ -241,7 +243,7 @@ function buildReceiptCard(r) {
               container({
                 style: { display: "flex", flexDirection: "column", gap: 3 },
                 children: [
-                  text("CODEMAP REPO X-RAY RECEIPT", {
+                  text("AST-CODEMAP REPO X-RAY RECEIPT", {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
                     fontSize: 11.5,
@@ -478,7 +480,7 @@ function buildReceiptCard(r) {
             fontFamily: MONO,
             fontSize: 13,
           }),
-          text("github.com/jmclaughlin724/code-map", {
+          text("github.com/jmclaughlin724/ast-codemap", {
             color: PALETTE.brandBright,
             fontFamily: MONO,
             fontSize: 13,

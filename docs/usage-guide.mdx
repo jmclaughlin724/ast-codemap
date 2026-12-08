@@ -1,6 +1,6 @@
 ---
 title: Usage guide
-description: Practical recipes for rolling out codemap in real repositories — local vs. committed config, monorepo layouts, noise filtering, boundaries, and CI gates.
+description: Practical recipes for rolling out ast-codemap — local vs. committed config, monorepo layouts, noise filtering, boundaries, and CI gates.
 icon: book-open
 sidebar:
   label: Usage guide
@@ -10,14 +10,14 @@ related:
   - /hooks
 ---
 
-Practical recipes for adopting `codemap` across personal checkouts, multi-language monorepos, team-wide architectural boundaries, and CI pipelines.
+Practical recipes for adopting `ast-codemap` across personal checkouts, multi-language monorepos, team-wide architectural boundaries, and CI pipelines.
 
 ## 1. Choose committed vs. local configuration
 
 While the `codemap` binary and agent plugin are typically installed once at the **user level** (see [Choosing user-level vs. project-level scope](/integrations#choosing-user-level-vs-project-level-scope)), indexing is enabled **per repository**:
 
 - **Use `codemap init` (committed `.codemap.toml`)** when your team shares `exclude` rules, architectural `[[boundaries]]`, bot author exclusions in `[history]`, and deterministic `codemap diagnostics` checks in CI.
-- **Use `codemap init --local` (gitignored `.codemap/config.toml`)** when evaluating `codemap`, contributing to an open-source repo you do not own, or avoiding extra root dotfiles.
+- **Use `codemap init --local` (gitignored `.codemap/config.toml`)** when evaluating `ast-codemap`, contributing to an open-source repo you do not own, or avoiding extra root dotfiles.
 
 If both files exist, `.codemap.toml` takes precedence — see [Configuration](/configuration#the-codemap-directory) for the full `.codemap/` directory layout and schema.
 
@@ -27,7 +27,7 @@ The first `SessionStart` hook indexes the source tree automatically and kicks of
 
 ## 2. Monorepo and language layout tips
 
-`codemap` indexes mixed-language repositories into one database. Keep these ecosystem behaviors in mind when organizing a repo (see [How it works](/how-it-works#language-extractors-and-module-resolvers) for AST parser and resolver internals):
+`ast-codemap` indexes mixed-language repositories into one database. Keep these ecosystem behaviors in mind when organizing a repo (see [How it works](/how-it-works#language-extractors-and-module-resolvers) for AST parser and resolver internals):
 
 <Tabs>
   <Tab title="TypeScript & JavaScript">
@@ -63,10 +63,10 @@ The first `SessionStart` hook indexes the source tree automatically and kicks of
 
 ## 3. Filter noise: `exclude` vs. `.gitattributes`
 
-Not every file in a repository should influence rankings or appear in `repo_map`. `codemap` gives you two complementary controls:
+Not every file in a repository should influence rankings or appear in `repo_map`. `ast-codemap` gives you two complementary controls:
 
 - **Drop completely with `exclude` in `.codemap.toml`**: Use this for vendored snapshots, test fixture corpora, build artifacts not in `.gitignore`, or archived directories that should never be parsed or indexed.
-- **Hide from rankings with `.gitattributes`**: Mark generated code (Protobuf stubs, OpenAPI clients, Prisma/GraphQL codegen, minified bundles) as `linguist-generated` or `linguist-vendored`. `codemap` **still parses and links imports** into those files so edges do not break, while keeping them out of `repo_map` skeletons and `SessionStart` top hubs.
+- **Hide from rankings with `.gitattributes`**: Mark generated code (Protobuf stubs, OpenAPI clients, Prisma/GraphQL codegen, minified bundles) as `linguist-generated` or `linguist-vendored`. `ast-codemap` **still parses and links imports** into those files so edges do not break, while keeping them out of `repo_map` skeletons and `SessionStart` top hubs.
 
 <CodeGroup>
 
@@ -135,7 +135,7 @@ max_changeset_size = 30
 ```
 
 - **Exclude automation bots**: Filter bot commits so automated lockfile or formatting sweeps do not skew `main_developer` or pollute co-change pairs.
-- **Shallow CI clones**: On `--depth 1` clones, `codemap` detects `.git/shallow` and emits a `history_note` explaining sparse history; run `git fetch --unshallow` (or fetch sufficient depth) if CI needs coupling metrics.
+- **Shallow CI clones**: On `--depth 1` clones, `ast-codemap` detects `.git/shallow` and emits a `history_note` explaining sparse history; run `git fetch --unshallow` (or fetch sufficient depth) if CI needs coupling metrics.
 - **CODEOWNERS**: Checked in priority order at `.github/CODEOWNERS`, `CODEOWNERS`, or `docs/CODEOWNERS` (under 3 MB). Invalid patterns or malformed owners appear in `diagnostics.codeowners_errors`.
 
 ## 6. Daily workflows (AI agents, CLI, and CI)
@@ -153,7 +153,7 @@ flowchart LR
 
 ### Orienting in an unfamiliar area
 
-At the start of an agent session (`SessionStart`), `codemap` injects the current branch, uncommitted files, package manifests with runnable scripts, top depended-on hubs, and diagnostic counts. To drill into a specific subsystem without reading full source files, call `repo_map` with `focus`:
+At the start of an agent session (`SessionStart`), `ast-codemap` injects the current branch, uncommitted files, package manifests with runnable scripts, top depended-on hubs, and diagnostic counts. To drill into a specific subsystem without reading full source files, call `repo_map` with `focus`:
 
 ```bash
 codemap map --focus packages/billing/src --max-chars 20000
@@ -175,7 +175,7 @@ codemap impact --base main
 
 This returns every file affected directly or transitively (with hop depth), every test file covering those affected paths (including Rust inline `#[cfg(test)]` modules), and the deduplicated `CODEOWNERS` reviewers for the touched surface.
 
-### Running codemap as a CI architectural gate
+### Running ast-codemap as a CI architectural gate
 
 Because `codemap diagnostics --json` requires no language servers or test execution, it runs in under 200 ms even on multi-thousand-file monorepos — making it ideal as a fast pull-request check:
 
@@ -188,8 +188,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install codemap
-        run: cargo install code-map --locked
+      - name: Install ast-codemap
+        run: cargo install ast-codemap --locked
       - name: Enforce boundaries, cycles, and CODEOWNERS validity
         run: |
           out=$(codemap diagnostics --json)

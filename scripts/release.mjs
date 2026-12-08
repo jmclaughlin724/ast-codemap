@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Unified release automation for code-map:
+ * Unified release automation for ast-codemap:
  *
  *   npm run release:prepare -- <X.Y.Z>      Sync all versions/manifests/fallbacks/schemas/OG cards + verify
  *   npm run release:verify                  Run all local Rust, benchmark, packaging, and Blume audit gates
@@ -16,7 +16,7 @@ import { join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-const REPO_SLUG = "jmclaughlin724/code-map";
+const REPO_SLUG = "jmclaughlin724/ast-codemap";
 const STAMP_PATH = join(REPO_ROOT, ".blume", "release-verified.json");
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
@@ -194,7 +194,7 @@ function cmdPrepare(version) {
 function cmdVerify({ allowDirty = false } = {}) {
   const version = readCrateVersion();
   const dirty = gitStatusPorcelain().length > 0;
-  log(`Verifying code-map v${version} (dirty=${dirty}, allowDirty=${allowDirty})`);
+  log(`Verifying ast-codemap v${version} (dirty=${dirty}, allowDirty=${allowDirty})`);
 
   validateChangelog(version);
   verifyOgManifest(version);
@@ -387,8 +387,8 @@ async function cmdCut({ retagUnpublished = false } = {}) {
     cmdVerify({ allowDirty: false });
   }
 
-  const crateCheck = await fetchHttpStatus(`https://crates.io/api/v1/crates/code-map/${version}`, {
-    "User-Agent": "code-map-release-script",
+  const crateCheck = await fetchHttpStatus(`https://crates.io/api/v1/crates/ast-codemap/${version}`, {
+    "User-Agent": "ast-codemap-release-script",
   });
   const ghReleaseExists =
     run("gh", ["api", `repos/${REPO_SLUG}/releases/tags/${tag}`], {
@@ -444,7 +444,7 @@ async function cmdCut({ retagUnpublished = false } = {}) {
       allowFailure: true,
     }).status === 0;
   if (!localTagExists) {
-    run("git", ["tag", "-a", tag, "-m", `Release codemap ${tag}`]);
+    run("git", ["tag", "-a", tag, "-m", `Release ast-codemap ${tag}`]);
   }
   const tagTarget = capture("git", ["rev-list", "-n", "1", tag]);
   if (tagTarget !== head) {
@@ -473,20 +473,20 @@ async function cmdCut({ retagUnpublished = false } = {}) {
   // 5. Verify crates.io HTTP 200.
   let crateLive = false;
   for (let attempt = 1; attempt <= 6; attempt++) {
-    const check = await fetchHttpStatus(`https://crates.io/api/v1/crates/code-map/${version}`, {
-      "User-Agent": "code-map-release-script",
+    const check = await fetchHttpStatus(`https://crates.io/api/v1/crates/ast-codemap/${version}`, {
+      "User-Agent": "ast-codemap-release-script",
     });
     if (check.status === 200) {
       crateLive = true;
       break;
     }
-    log(`… Waiting for crates.io index for code-map ${version} (HTTP ${check.status}, attempt ${attempt}/6)`);
+    log(`… Waiting for crates.io index for ast-codemap ${version} (HTTP ${check.status}, attempt ${attempt}/6)`);
     await sleep(5_000);
   }
   if (!crateLive) {
-    fail(`code-map ${version} did not appear on crates.io after Release binaries run ${releaseRun.id}`);
+    fail(`ast-codemap ${version} did not appear on crates.io after Release binaries run ${releaseRun.id}`);
   }
-  log(`✓ crates.io verified: https://crates.io/crates/code-map/${version}`);
+  log(`✓ crates.io verified: https://crates.io/crates/ast-codemap/${version}`);
 
   // 6. Verify CI and Deploy docs to Pages complete cleanly for HEAD.
   await waitForWorkflowRun({

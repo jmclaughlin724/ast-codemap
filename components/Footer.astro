@@ -23,7 +23,7 @@ function readCrateVersion(): string {
 
 const { navigation } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
-const repoUrl = navigation?.repoUrl ?? "https://github.com/jmclaughlin724/code-map";
+const repoUrl = navigation?.repoUrl ?? "https://github.com/jmclaughlin724/ast-codemap";
 const version = readCrateVersion();
 const hasConsent = Boolean(data?.config?.consent);
 
@@ -69,7 +69,7 @@ const columns = [
 ];
 
 const platforms = [
-  { label: "crates.io · cargo install", href: "https://crates.io/crates/code-map" },
+  { label: "crates.io · cargo install", href: "https://crates.io/crates/ast-codemap" },
   { label: "macOS (Apple Silicon & Intel)", href: `${repoUrl}/releases` },
   { label: "Linux (x86_64 & aarch64)", href: `${repoUrl}/releases` },
   { label: "Windows (x86_64 & aarch64)", href: `${repoUrl}/releases` },
@@ -93,7 +93,7 @@ const platforms = [
             <circle cx="21.5" cy="11" r="2" fill="#FFFFFF" />
             <rect x="17.5" y="18.2" width="7" height="4" rx="1.2" fill="var(--brand)" />
           </svg>
-          <span class="font-display text-[18px] font-[600] tracking-[-0.03em]">codemap</span>
+          <span class="font-display text-[18px] font-[600] tracking-[-0.03em]">ast-codemap</span>
         </a>
         <p class="co-body mt-3 max-w-[300px]">
           Local Rust AST import graph, blast radius, covering tests, CODEOWNERS, and git co-changes for AI coding agents.
@@ -110,7 +110,7 @@ const platforms = [
           GitHub
         </a>
         <a
-          href="https://crates.io/crates/code-map"
+          href="https://crates.io/crates/ast-codemap"
           target="_blank"
           rel="noopener noreferrer"
           class="co-btn co-btn-line h-9 px-3 text-[13px]"
@@ -135,12 +135,12 @@ const platforms = [
         <div class="co-mono flex items-center justify-between gap-2 rounded-lg bg-background px-3.5 py-2.5 text-[12.5px] text-foreground shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.08)]">
           <span class="flex min-w-0 items-center truncate">
             <span class="mr-2 text-brand" aria-hidden="true">&rsaquo;</span>
-            <span class="truncate">cargo install code-map</span>
+            <span class="truncate">cargo install ast-codemap</span>
             <span aria-hidden="true" class="co-caret ml-1 inline-block h-3.5 w-[6px] shrink-0 bg-brand"></span>
           </span>
           <button
             type="button"
-            data-co-footer-copy="cargo install code-map"
+            data-co-footer-copy="cargo install ast-codemap"
             class="co-mono shrink-0 rounded px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-[rgb(from_var(--co-ink)_r_g_b/0.07)] hover:text-foreground"
           >
             Copy
@@ -213,7 +213,7 @@ const platforms = [
 
     <!-- Bottom mono status bar -->
     <div class="co-label flex flex-col gap-2 px-1 pt-2 sm:flex-row sm:items-center sm:justify-between md:col-span-6 lg:col-span-12">
-      <p class="m-0">&copy; 2026 codemap &middot; MIT License</p>
+      <p class="m-0">&copy; 2026 ast-codemap &middot; MIT License</p>
       <p class="m-0 flex flex-wrap items-center gap-x-4 gap-y-1">
         {hasConsent && (
           <button

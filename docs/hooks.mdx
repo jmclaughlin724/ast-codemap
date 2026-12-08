@@ -1,6 +1,6 @@
 ---
 title: Agent lifecycle hooks
-description: How codemap's hooks inject repository context at session start and catch regressions across Claude, Codex, Antigravity, and Hermes.
+description: How ast-codemap's hooks inject repository context at session start and catch regressions across Claude, Codex, Antigravity, and Hermes.
 icon: zap
 sidebar:
   label: Lifecycle hooks
@@ -81,7 +81,7 @@ sequenceDiagram
 
 ## When hooks stay silent
 
-codemap hooks are designed never to interrupt unrelated work or fail an edit loop:
+ast-codemap hooks are designed never to interrupt unrelated work or fail an edit loop:
 
 - **Outside a git work tree** or in a repository without `.codemap.toml` / `.codemap/config.toml` — exits `0` with empty stdout.
 - **Clean edits** — `PostToolUse` emits nothing if the edit introduced no new broken imports, boundary violations, or parse errors.

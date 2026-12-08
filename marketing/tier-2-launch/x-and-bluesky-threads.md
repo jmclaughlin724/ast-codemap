@@ -14,7 +14,7 @@ We headlessly A/B benchmarked 4 AI coding agents on facebook/react (4,584 files)
 
 Default Grep missed 92% of Pipeline.ts's blast radius (12/148) and Glob found 0/21 test suites.
 
-So I built codemap: 1 local Rust + SQLite binary. Watch the race:
+So I built ast-codemap: 1 local Rust + SQLite binary. Watch the race:
 ```
 
 ### Post 2 — Attach `marketing/assets/images/01-anatomy-missed-blast-radius.png`
@@ -25,7 +25,7 @@ Why does Grep fail so badly on real monorepos?
 
 136 of Pipeline.ts's 148 dependents import through Entrypoint/index.ts barrels or workspace exports — they never mention "Pipeline" in text.
 
-codemap resolves real AST edges & returns 148/148 + 21/21 tests in 4.1ms.
+ast-codemap resolves real AST edges & returns 148/148 + 21/21 tests in 4.1ms.
 ```
 
 ### Post 3 — Attach `marketing/assets/images/02-headless-4-agent-scorecard.png`
@@ -48,7 +48,7 @@ Headless A/B results across 4 harnesses on facebook/react:
 
 LSP is great for type errors & go-to-def. Vector RAG is probabilistic.
 
-codemap handles what neither gives you deterministically:
+ast-codemap handles what neither gives you deterministically:
 • PageRank repo hubs (7.6ms)
 • Blast radius + tests
 • .sql / git co-changes
@@ -72,10 +72,10 @@ One local Rust binary (#![forbid(unsafe_code)], 0 cloud bytes, 36ms stat sync ac
 ```text
 MIT open source, prebuilt binaries (macOS/Linux/Win), and reproducible React benchmarks (`cargo run --release --example agent_vs_codemap`):
 
-GitHub: https://github.com/jmclaughlin724/code-map
-Benchmarks: https://jmclaughlin724.github.io/code-map/benchmarks
+GitHub: https://github.com/jmclaughlin724/ast-codemap
+Benchmarks: https://jmclaughlin724.github.io/ast-codemap/benchmarks
 
-Quick CLI: `cargo install code-map`
+Quick CLI: `cargo install ast-codemap`
 ```
 
 ---
@@ -87,12 +87,12 @@ Quick CLI: `cargo install code-map`
 - **Post 3** *(attach `02-headless-4-agent-scorecard.png`)*: Same as X Post 3.
 - **Post 4** *(attach `03-codemap-vs-lsp-grep-rag.png`)*: Same as X Post 4.
 - **Post 5** *(attach `04-ecosystem-architecture.png`)*: Same as X Post 5.
-- **Post 6** *(link card to `https://github.com/jmclaughlin724/code-map`)*:
+- **Post 6** *(link card to `https://github.com/jmclaughlin724/ast-codemap`)*:
   ```text
   MIT open source, prebuilt SHA-256 binaries for macOS/Linux/Windows, and every benchmark is reproducible locally (`cargo run --release --example agent_vs_codemap`).
 
-  Docs & headless multi-agent tables: https://jmclaughlin724.github.io/code-map/benchmarks
-  Repo: https://github.com/jmclaughlin724/code-map
+  Docs & headless multi-agent tables: https://jmclaughlin724.github.io/ast-codemap/benchmarks
+  Repo: https://github.com/jmclaughlin724/ast-codemap
   ```
 
 ---
@@ -105,24 +105,24 @@ Quick CLI: `cargo install code-map`
 ```text
 Pure MCP servers have one big flaw: the agent has to remember to call them.
 
-codemap pairs 7 MCP tools with automatic lifecycle hooks:
+ast-codemap pairs 7 MCP tools with automatic lifecycle hooks:
 • SessionStart (176ms): top hubs + commands
 • PreToolUse (4.1ms): blast radius, tests & .sql co-changes
 • PostToolUse (9.9ms): catches layer bugs live
 ```
-*(Reply with link: `https://jmclaughlin724.github.io/code-map/hooks`)*
+*(Reply with link: `https://jmclaughlin724.github.io/ast-codemap/hooks`)*
 
 ### Day +6 — Rust + Oxc + Cross-Language SQL Architecture Post
-*(265 chars)*
+*(269 chars)*
 
 ```text
-Small systems detail we shipped in codemap v0.3.0:
+Small systems detail we shipped in ast-codemap v0.3.0:
 
 It parses SQL (9 dialects via sqlparser) AND links Rust `sqlx::query_file!` / `include_str!` and Go `//go:embed` straight into the AST blast-radius graph.
 
 Edit a `.sql` migration -> your agent immediately sees every caller & test.
 ```
-*(Reply with link: `https://github.com/jmclaughlin724/code-map` — tag Oxc / Rust tooling accounts authentically if replying to relevant discussions.)*
+*(Reply with link: `https://github.com/jmclaughlin724/ast-codemap` — tag Oxc / Rust tooling accounts authentically if replying to relevant discussions.)*
 
 ### Day +10 — GitHub Actions CI Boundary Gate Post
 *(252 chars)*
@@ -132,4 +132,4 @@ facebook/react has 1,321 TypeScript `import type` statements that trip naive cyc
 
 `codemap diagnostics` separates load-time edges from type-only imports and enforces `.codemap.toml` `[[boundaries]]` in 9.9ms — locally and in GitHub Actions PR gates.
 ```
-*(Reply with link: `https://jmclaughlin724.github.io/code-map/configuration`)*
+*(Reply with link: `https://jmclaughlin724.github.io/ast-codemap/configuration`)*

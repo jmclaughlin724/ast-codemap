@@ -1,11 +1,11 @@
 {
-  "name": "code-map",
+  "name": "ast-codemap",
   "interface": {
-    "displayName": "codemap"
+    "displayName": "ast-codemap"
   },
   "plugins": [
     {
-      "name": "codemap",
+      "name": "ast-codemap",
       "description": "Repository code map: import graph, ranked declaration skeletons, change impact, CODEOWNERS, logical coupling, and project commands.",
       "category": "Developer Tools",
       "source": {

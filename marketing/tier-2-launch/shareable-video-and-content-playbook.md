@@ -13,7 +13,7 @@ Every shareable video, looping GIF, bookmark-worthy terminal shot, Repo X-Ray Re
 | `videos/lifecycle-guardrails-square.mp4` + `gifs/lifecycle-guardrails-square.gif` | `1080×1080` MP4 (18s) + `760px` GIF | X mobile feed, LinkedIn, Reddit, Claude Discord | Push > Pull: `SessionStart` → `PreToolUse` (`4.1 ms`) → `PostToolUse` (`9.9 ms`) catches & auto-fixes boundary violation |
 | `videos/zero-touch-install-1080p.mp4` + `gifs/zero-touch-install.gif` | `1920×1080` MP4 (15.5s) + `1040px` GIF | X reply #2, Quickstart embeds, Cursor/Zed forums | Eliminates setup friction: 1-line install → `4,584` files indexed in `868 ms` → PageRank hubs |
 | `videos/four-agent-battle-royale-1080p.mp4` + `gifs/four-agent-battle-royale.gif` | `1920×1080` MP4 (18.5s) + `1040px` GIF | X, `r/AI_Agents`, `r/ChatGPTCoding`, Nous/Codex/Antigravity Discords | All 4 harnesses race simultaneously (`-42.5%` to `-65.4%` tokens, `1.8×–2.7×` faster) |
-| `videos/polyglot-sql-cochange-1080p.mp4` + `gifs/polyglot-sql-cochange.gif` | `1920×1080` MP4 (17s) + `1040px` GIF | `r/rust`, `r/golang`, `r/PostgreSQL`, X backend dev crowd | Edit `.sql` migration → `Grep` finds `0`; `codemap` catches `sqlx::query_file!`, `//go:embed` & `gix` `88%` co-changes |
+| `videos/polyglot-sql-cochange-1080p.mp4` + `gifs/polyglot-sql-cochange.gif` | `1920×1080` MP4 (17s) + `1040px` GIF | `r/rust`, `r/golang`, `r/PostgreSQL`, X backend dev crowd | Edit `.sql` migration → `Grep` finds `0`; `ast-codemap` catches `sqlx::query_file!`, `//go:embed` & `gix` `88%` co-changes |
 | `videos/pagerank-context-crush-square.mp4` + `gifs/pagerank-context-crush-square.gif` | `1080×1080` MP4 (16s) + `760px` GIF | `r/LocalLLaMA`, Cursor forum, X, LinkedIn | `378,667` tokens (`1.68 MB`) crushed to `2,436` tokens (`9.4 KB`, **155.4× smaller**) in `7.6 ms` |
 | `videos/vertical-short-grep-lie-9x16.mp4` | `1080×1920` MP4 (19s) | **YouTube Shorts, Instagram Reels, TikTok, X Vertical** | *"Your AI coding agent isn't dumb — Grep is lying to it."* (`12/148` vs `148/148`) |
 | `videos/vertical-short-155x-context-9x16.mp4` | `1080×1920` MP4 (17s) | **YouTube Shorts, Instagram Reels, TikTok, X Vertical** | *"Fit a 131-file compiler into 2,436 tokens — 100% locally in Rust."* |
@@ -21,7 +21,7 @@ Every shareable video, looping GIF, bookmark-worthy terminal shot, Repo X-Ray Re
 | `images/06-terminal-shot-sql-cross-lang.png` | `1600×900` PNG | X, `r/rust`, `r/golang`, Postgres channels | Split Rust `sqlx` + Go `//go:embed` + `codemap impact` output |
 | `images/07-terminal-shot-boundaries-toml.png` | `1600×900` PNG | X, LinkedIn, DevOps / Platform Eng groups | `.codemap.toml` `[[boundaries]]` + `9.9 ms` violation catch (`0` false cycles on `1,321` `import type`) |
 | `images/08-team-token-roi-calculator.png` | `1600×900` PNG | LinkedIn, Engineering Manager Slack/Discord | Scaled team token, wait-time, and Opus API savings (`10` devs = `111M` tok & `26 hrs/mo` saved) |
-| `receipts/xray-receipt-{facebook-react,code-map}.{png,txt}` | `1200×675` PNG + ASCII | X, HN replies, Reddit, OSS Maintainer threads | Shareable diagnostic "X-Ray Receipt" for any git repo (`npm run marketing:receipt`) |
+| `receipts/xray-receipt-{facebook-react,ast-codemap}.{png,txt}` | `1200×675` PNG + ASCII | X, HN replies, Reddit, OSS Maintainer threads | Shareable diagnostic "X-Ray Receipt" for any git repo (`npm run marketing:receipt`) |
 | `interactive/codemap-interactive-demo.html` | Standalone HTML | Blog `<iframe>`, portfolio, Loom walkthroughs | Live A/B race replay + 4-agent explorer + interactive Team ROI Calculator with 1-click share |
 
 ---
@@ -34,11 +34,11 @@ No daemon. No cloud upload. No Rust toolchain required.
 
 1-line install -> `codemap init --local` -> indexes 4,584 files in facebook/react (8,380 AST edges) in 868 ms and ranks the top PageRank hubs in 7.6 ms:
 ```
-*(Reply with: `curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/code-map/master/scripts/install.sh | sh` + repo link)*
+*(Reply with: `curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh` + repo link)*
 
 ### B. `four-agent-battle-royale-1080p.mp4`
 ```text
-We raced 4 AI coding agents simultaneously on facebook/react (4,584 files) — default Glob/Grep vs. codemap:
+We raced 4 AI coding agents simultaneously on facebook/react (4,584 files) — default Glob/Grep vs. ast-codemap:
 
 • Hermes (glm-5.3): −65.4% tok · 2.4× faster
 • Claude Code (Opus): −43.3% · 27→7 turns
@@ -54,7 +54,7 @@ The silent production bug Grep can never catch:
 
 You edit `db/002_active_users.sql`. Grep finds 0 code callers.
 
-codemap v0.3.0 links Rust `sqlx::query_file!`, `include_str!`, Go `//go:embed`, AND rename-aware git co-changes into one local blast-radius graph:
+ast-codemap v0.3.0 links Rust `sqlx::query_file!`, `include_str!`, Go `//go:embed`, AND rename-aware git co-changes into one local blast-radius graph:
 ```
 
 ### D. `pagerank-context-crush-square.mp4`
@@ -67,11 +67,11 @@ Filename Glob (*index*) misses 8 of the 10 real hubs.
 
 ### E. `vertical-short-grep-lie-9x16.mp4` (YouTube Shorts / Reels / TikTok)
 - **Title:** `Why Grep misses 92% of blast radius in AI coding agents (fixed in 4ms)`
-- **Description / Tags:** `Tested on facebook/react (4,584 files). codemap is an MIT local Rust + SQLite AST graph for Claude Code, OpenAI Codex, Antigravity, Hermes, Cursor, and Zed. Repo: https://github.com/jmclaughlin724/code-map #coding #ai #claudecode #rustlang #devtools #programming`
+- **Description / Tags:** `Tested on facebook/react (4,584 files). ast-codemap is an MIT local Rust + SQLite AST graph for Claude Code, OpenAI Codex, Antigravity, Hermes, Cursor, and Zed. Repo: https://github.com/jmclaughlin724/ast-codemap #coding #ai #claudecode #rustlang #devtools #programming`
 
 ### F. `vertical-short-155x-context-9x16.mp4` (YouTube Shorts / Reels / TikTok)
 - **Title:** `Fit a 131-file compiler into 2,436 tokens (155× smaller context for AI agents)`
-- **Description / Tags:** `Weighted PageRank + AST body stripping in 7.6 ms, 100% locally with 0 cloud bytes. Cuts total session tokens 42.5%–65.4% across Claude Code, Codex, Antigravity, and Hermes. https://github.com/jmclaughlin724/code-map #aiagents #localllm #rust #softwareengineering #mcp`
+- **Description / Tags:** `Weighted PageRank + AST body stripping in 7.6 ms, 100% locally with 0 cloud bytes. Cuts total session tokens 42.5%–65.4% across Claude Code, Codex, Antigravity, and Hermes. https://github.com/jmclaughlin724/ast-codemap #aiagents #localllm #rust #softwareengineering #mcp`
 
 ---
 
@@ -82,12 +82,12 @@ Adding a crisp 18–20 second human voiceover track to the vertical MP4s (`ffmpe
 ### Voiceover A — Timed to `vertical-short-grep-lie-9x16.mp4` (19s)
 - **[0–3.5s]** *"Your AI coding agent isn't dumb — `Grep` is lying to it."*
 - **[3.5–9s]** *"We tested default `Grep` on `facebook/react`. When editing `Pipeline.ts`, `Grep` only found 12 of 148 dependents and `Glob` found zero of 21 test suites, because 136 callers hide behind `index.ts` barrels."*
-- **[9–15.5s]** *"So I built `codemap` — a local Rust and SQLite AST graph. In 4 milliseconds and 455 tokens, it hands Claude Code all 148 callers and 21 tests — cutting Opus time in half and cost by 47%."*
+- **[9–15.5s]** *"So I built `ast-codemap` — a local Rust and SQLite AST graph. In 4 milliseconds and 455 tokens, it hands Claude Code all 148 callers and 21 tests — cutting Opus time in half and cost by 47%."*
 - **[15.5–19s]** *"100% local, zero cloud bytes, MIT open source. Grab it on GitHub."*
 
 ### Voiceover B — Timed to `vertical-short-155x-context-9x16.mp4` (17s)
 - **[0–3.5s]** *"Stop stuffing 378,000 tokens of raw code into your coding agent."*
-- **[3.5–9.5s]** *"`codemap` parses your repo into a local SQLite graph in Rust, runs weighted PageRank in 7.6 milliseconds, and strips function bodies down to 2,436 tokens — 155 times smaller with 10 out of 10 core hubs."*
+- **[3.5–9.5s]** *"`ast-codemap` parses your repo into a local SQLite graph in Rust, runs weighted PageRank in 7.6 milliseconds, and strips function bodies down to 2,436 tokens — 155 times smaller with 10 out of 10 core hubs."*
 - **[9.5–14s]** *"Across four coding agents on React, it cut total tokens 43 to 65 percent."*
 - **[14–17s]** *"One command install, zero cloud uploads. Link in bio."*
 
@@ -95,7 +95,7 @@ Adding a crisp 18–20 second human voiceover track to the vertical MP4s (`ffmpe
 
 ## 4. Recurring Viral Series: "OSS Monorepo X-Ray of the Week"
 
-Turn `codemap` from a one-day launch spike into a repeatable weekly developer series using [`scripts/repo-receipt.mjs`](../../scripts/repo-receipt.mjs):
+Turn `ast-codemap` from a one-day launch spike into a repeatable weekly developer series using [`scripts/repo-receipt.mjs`](../../scripts/repo-receipt.mjs):
 
 ### How to Generate a Fresh X-Ray Receipt in 60 Seconds
 
@@ -119,11 +119,11 @@ This writes `marketing/assets/receipts/xray-receipt-xray-ruff.{png,txt}` automat
 
 ### Weekly Post Template (Attach `xray-receipt-<repo>.png`)
 ```text
-Monorepo X-Ray #<N>: <owner>/<repo> scanned 100% locally in <cold_ms> ms with codemap.
+Monorepo X-Ray #<N>: <owner>/<repo> scanned 100% locally in <cold_ms> ms with ast-codemap.
 
 • Top architectural hub: `<#1 hub>` (<importers> direct importers · <reach> transitive reach)
 • Highest blast-radius file: `<hotspot>` (<deps> dependents · <tests> covering tests)
 • Most surprising git co-change pair: `<a>` <-> `<b>` (<degree>%)
 
-Reply with your favorite open-source repo and I'll X-Ray it next — or run `codemap init --local && codemap map` on your own repo: https://github.com/jmclaughlin724/code-map
+Reply with your favorite open-source repo and I'll X-Ray it next — or run `codemap init --local && codemap map` on your own repo: https://github.com/jmclaughlin724/ast-codemap
 ```

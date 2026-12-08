@@ -9,8 +9,8 @@ import { parse } from "smol-toml";
 // (both need server output: useblume.dev/docs/configuration/assistant#server-output-required).
 const server = process.env.DOCS_SERVER === "1";
 const site = "https://jmclaughlin724.github.io";
-const base = "/code-map";
-const repository = "https://github.com/jmclaughlin724/code-map";
+const base = "/ast-codemap";
+const repository = "https://github.com/jmclaughlin724/ast-codemap";
 
 // The version comes from Cargo.toml, the crate's own record of it.
 const pkg = parse(readFileSync("Cargo.toml", "utf8")).package;
@@ -20,15 +20,15 @@ if (typeof pkg !== "object" || pkg === null || !("version" in pkg) || typeof pkg
 const version = pkg.version;
 
 export default defineConfig({
-  title: "codemap",
+  title: "ast-codemap",
   description:
     "Give AI coding agents instant AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes across Claude, Codex, Antigravity, and Hermes.",
   logo: {
     image: "/logo.svg",
-    text: "codemap",
+    text: "ast-codemap",
     href: "/",
   },
-  github: { owner: "jmclaughlin724", repo: "code-map", branch: "master" },
+  github: { owner: "jmclaughlin724", repo: "ast-codemap", branch: "master" },
   lastModified: "git",
   variables: { version, repository },
   theme: {
@@ -93,7 +93,7 @@ export default defineConfig({
     ],
   },
   footer: {
-    copyright: "© 2026 codemap · MIT License",
+    copyright: "© 2026 ast-codemap · MIT License",
     links: [
       { label: "Quickstart", href: "/quickstart" },
       { label: "MCP tools", href: "/mcp-tools" },
@@ -104,7 +104,7 @@ export default defineConfig({
   changelog: {
     title: "Changelog",
     description:
-      "Release notes for codemap, the repository map for Claude Code, Codex, Antigravity, and Hermes: what each version adds, changes, and fixes.",
+      "Release notes for ast-codemap, the repository map for Claude Code, Codex, Antigravity, and Hermes: what each version adds, changes, and fixes.",
   },
   export: true,
   narration: true,
@@ -113,7 +113,7 @@ export default defineConfig({
   agents: {
     llmsTxt: {
       details:
-        "Use codemap when an agent needs a repository's structure before editing it: which files matter most, what imports a file, what a change affects, its tests and owners, files that change together (including non-code files), import cycles, boundary violations, and project commands. It indexes TypeScript, JavaScript, Rust, Python, Go, and SQL natively (plus every non-ignored work-tree file for CODEOWNERS, ownership, and git co-change history), ships native plugin, MCP, skill, and hook bundles for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent plus the `codemap` CLI, and activates in git work trees with a `.codemap.toml` (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`). Definitions, references, and type errors come from the host's LSP tool instead.",
+        "Use ast-codemap when an agent needs a repository's structure before editing it: which files matter most, what imports a file, what a change affects, its tests and owners, files that change together (including non-code files), import cycles, boundary violations, and project commands. It indexes TypeScript, JavaScript, Rust, Python, Go, and SQL natively (plus every non-ignored work-tree file for CODEOWNERS, ownership, and git co-change history), ships native plugin, MCP, skill, and hook bundles for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent plus the `codemap` CLI, and activates in git work trees with a `.codemap.toml` (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`). Definitions, references, and type errors come from the host's LSP tool instead.",
     },
     // The plugin's own skill, published as the site's skill (same name as the site title).
     skills: "./skills",
@@ -136,13 +136,13 @@ export default defineConfig({
           enabled: true,
           provider: anthropic({ model: "claude-sonnet-5-5" }),
           suggestions: [
-            { label: "How do I set up codemap in a repository?", icon: "rocket" },
+            { label: "How do I set up ast-codemap in a repository?", icon: "rocket" },
             { label: "How do I enforce architectural boundaries?", icon: "settings" },
             { label: "Which MCP tool shows what a branch affects?", icon: "wrench" },
-            { label: "How fast is codemap on a large monorepo?", icon: "gauge" },
+            { label: "How fast is ast-codemap on a large monorepo?", icon: "gauge" },
           ],
           instructions:
-            "You are the codemap docs assistant. codemap is a Rust tool; answer from these docs, and say when the docs do not cover something.",
+            "You are the ast-codemap docs assistant. ast-codemap is a Rust tool (`codemap` CLI); answer from these docs, and say when the docs do not cover something.",
         }
       : { enabled: false },
   },

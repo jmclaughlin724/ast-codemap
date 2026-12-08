@@ -806,7 +806,7 @@ fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<
     }
 
     lines.push(format!(
-        "The codemap MCP tools (repo={:?}) answer structure, blast radius, tests, symbols, owners, co-changes, and project commands directly without broad grep sweeps: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}); use the LSP tool for references and type errors.",
+        "The ast-codemap MCP tools (repo={:?}) answer structure, blast radius, tests, symbols, owners, co-changes, and project commands directly without broad grep sweeps: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}); use the LSP tool for references and type errors.",
         repo.root.display().to_string()
     ));
 

@@ -1,5 +1,5 @@
 {
-  "codemap-session": {
+  "ast-codemap-session": {
     "SessionStart": [
       {
         "type": "command",
@@ -8,7 +8,7 @@
       }
     ]
   },
-  "codemap-post-edit": {
+  "ast-codemap-post-edit": {
     "PostToolUse": [
       {
         "matcher": "edit_file|write_file",
