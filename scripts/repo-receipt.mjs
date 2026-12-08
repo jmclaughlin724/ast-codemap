@@ -38,16 +38,16 @@ const PALETTE = {
   border: "#2A2925",
   borderSoft: "#22211E",
   ink: "#F2F1EC",
-  muted: "#A4A29A",
-  dim: "#76746D",
+  muted: "#B4B2AA",
+  dim: "#828078",
   brand: "#F26A1B",
   brandBright: "#FF8A47",
-  brandTint: "rgba(242, 106, 27, 0.15)",
-  brandBorder: "rgba(242, 106, 27, 0.42)",
+  brandTint: "rgba(242, 106, 27, 0.16)",
+  brandBorder: "rgba(242, 106, 27, 0.45)",
   green: "#34B374",
-  greenTint: "rgba(52, 179, 116, 0.14)",
-  greenBorder: "rgba(52, 179, 116, 0.42)",
-  amber: "#D99B26",
+  greenTint: "rgba(52, 179, 116, 0.15)",
+  greenBorder: "rgba(52, 179, 116, 0.45)",
+  amber: "#E2A632",
 };
 
 const DISPLAY = '"Hanken Grotesk"';
@@ -55,6 +55,20 @@ const MONO = '"IBM Plex Mono"';
 
 function slugify(name) {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+function compactPath(p, maxLen = 24) {
+  if (!p) return "N/A";
+  const cleaned = p.replace(/^compiler\/\.\.\.\//, "");
+  if (cleaned.length <= maxLen) return cleaned;
+  const parts = cleaned.split("/");
+  if (parts.length >= 2) {
+    const tail = parts.slice(-2).join("/");
+    if (tail.length <= maxLen) return tail;
+    const base = parts[parts.length - 1];
+    return base.length <= maxLen ? base : `${base.slice(0, maxLen - 1)}…`;
+  }
+  return `${cleaned.slice(0, maxLen - 1)}…`;
 }
 
 function runCodemapJson(repoDir, args) {
@@ -84,7 +98,9 @@ function collectLiveReceipt(repoDir) {
 
   const langs = Array.from(
     new Set((map.files ?? []).map((f) => f.lang).filter(Boolean))
-  ).map((l) => l.toUpperCase());
+  )
+    .slice(0, 3)
+    .map((l) => l.toUpperCase());
 
   const hubs = (map.files ?? []).slice(0, 5).map((f, i) => ({
     rank: i + 1,
@@ -104,7 +120,7 @@ function collectLiveReceipt(repoDir) {
     subtitle: `Live local SQLite v3 X-Ray · ${VERSION}`,
     stats: [
       { label: "AST FILES", value: String(map.indexed_files ?? 0) },
-      { label: "TRACKED FILES", value: String((owners.files ?? []).length || map.indexed_files || 0) },
+      { label: "TRACKED", value: String((owners.files ?? []).length || map.indexed_files || 0) },
       { label: "QUERY TIME", value: `${queryMs} ms` },
       { label: "LANGUAGES", value: langs.length ? langs.join(" · ") : "POLYGLOT" },
     ],
@@ -128,7 +144,7 @@ function collectLiveReceipt(repoDir) {
       cycles: (diag.import_cycles ?? []).length,
       boundaries: (diag.boundary_violations ?? []).length,
       unresolved: (diag.unresolved_imports ?? []).length,
-      codeowners: owners.codeowners_file ? "Detected" : "Optional",
+      codeowners: owners.codeowners_file ? "Detected" : "100% Local",
     },
   };
 }
@@ -136,13 +152,13 @@ function collectLiveReceipt(repoDir) {
 function collectReactPresetReceipt() {
   return {
     slug: "facebook-react",
-    repoLabel: "facebook/react @ edae846a9a",
+    repoLabel: "facebook/react",
     subtitle: `Pinned monorepo X-Ray · 12.0 MiB SQLite v3 · ${VERSION}`,
     stats: [
-      { label: "AST / TRACKED", value: "4,584 / 7,164" },
+      { label: "AST FILES", value: "4,584" },
       { label: "AST EDGES", value: "8,380" },
-      { label: "COLD / STAT SYNC", value: "868 ms / 36 ms" },
-      { label: "LANGUAGES", value: "JS · TS · RUST" },
+      { label: "STAT SYNC", value: "36 ms" },
+      { label: "LANGUAGES", value: "JS · TS · RS" },
     ],
     hubs: [
       { rank: 1, path: "compiler/.../HIR/HIR.ts", importers: 112, transitive: 141 },
@@ -222,8 +238,8 @@ function buildReceiptCard(r) {
       justifyContent: "space-between",
       paddingLeft: 44,
       paddingRight: 44,
-      paddingTop: 34,
-      paddingBottom: 30,
+      paddingTop: 32,
+      paddingBottom: 28,
     },
     children: [
       // Top ticket header
@@ -232,28 +248,28 @@ function buildReceiptCard(r) {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
-          paddingBottom: 14,
+          paddingBottom: 16,
           borderBottom: `1.5px dashed ${PALETTE.border}`,
         },
         children: [
           container({
-            style: { display: "flex", alignItems: "center", gap: 14 },
+            style: { display: "flex", alignItems: "center", gap: 16 },
             children: [
-              image({ src: LOGO_URI, width: 36, height: 36 }),
+              image({ src: LOGO_URI, width: 44, height: 44 }),
               container({
-                style: { display: "flex", flexDirection: "column", gap: 3 },
+                style: { display: "flex", flexDirection: "column", gap: 2 },
                 children: [
-                  text("AST-CODEMAP REPO X-RAY RECEIPT", {
+                  text(`REPO X-RAY RECEIPT · ${VERSION}`, {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    letterSpacing: "0.09em",
+                    fontSize: 15,
+                    fontWeight: 600,
+                    letterSpacing: "0.08em",
                   }),
                   text(r.repoLabel, {
                     color: PALETTE.ink,
                     fontFamily: DISPLAY,
-                    fontSize: 28,
+                    fontSize: 34,
                     fontWeight: 700,
                     letterSpacing: "-0.03em",
                   }),
@@ -268,21 +284,21 @@ function buildReceiptCard(r) {
               backgroundColor: healthy ? PALETTE.greenTint : PALETTE.brandTint,
               border: `1.5px solid ${healthy ? PALETTE.greenBorder : PALETTE.brandBorder}`,
               borderRadius: 999,
-              paddingLeft: 14,
-              paddingRight: 14,
-              paddingTop: 6,
-              paddingBottom: 6,
+              paddingLeft: 18,
+              paddingRight: 18,
+              paddingTop: 8,
+              paddingBottom: 8,
             },
             children: [
               text(
                 healthy
-                  ? "PASS · 0 CYCLES · 0 BOUNDARY VIOLATIONS"
-                  : `${r.health.cycles} CYCLES · ${r.health.boundaries} VIOLATIONS`,
+                  ? "PASS · 0 CYCLES"
+                  : `${r.health.cycles} CYCLES · ${r.health.boundaries} ERR`,
                 {
                   color: healthy ? PALETTE.green : PALETTE.brandBright,
                   fontFamily: MONO,
-                  fontSize: 12,
-                  fontWeight: 700,
+                  fontSize: 16,
+                  fontWeight: 600,
                 }
               ),
             ],
@@ -292,7 +308,7 @@ function buildReceiptCard(r) {
 
       // 4-Stat Strip
       container({
-        style: { display: "flex", gap: 14, marginTop: 14 },
+        style: { display: "flex", gap: 14, marginTop: 16 },
         children: r.stats.map((s) =>
           container({
             style: {
@@ -303,14 +319,14 @@ function buildReceiptCard(r) {
               backgroundColor: PALETTE.card,
               border: `1px solid ${PALETTE.border}`,
               borderRadius: 12,
-              paddingLeft: 16,
-              paddingRight: 16,
+              paddingLeft: 18,
+              paddingRight: 18,
               paddingTop: 12,
               paddingBottom: 12,
             },
             children: [
-              text(s.label, { color: PALETTE.dim, fontFamily: MONO, fontSize: 10.5, fontWeight: 600 }),
-              text(s.value, { color: PALETTE.ink, fontFamily: MONO, fontSize: 18, fontWeight: 700 }),
+              text(s.label, { color: PALETTE.dim, fontFamily: MONO, fontSize: 15, fontWeight: 600 }),
+              text(s.value, { color: PALETTE.ink, fontFamily: MONO, fontSize: 26, fontWeight: 600 }),
             ],
           })
         ),
@@ -318,56 +334,71 @@ function buildReceiptCard(r) {
 
       // Middle 2-Column Body: PageRank Hubs + Risk/Coupling Diagnostics
       container({
-        style: { display: "flex", gap: 18, flex: 1, marginTop: 14, marginBottom: 14 },
+        style: { display: "flex", gap: 18, flex: 1, marginTop: 16, marginBottom: 16 },
         children: [
           // Left: Top 5 PageRank Hubs
           container({
             style: {
-              flex: 1.25,
+              flex: 1.32,
               display: "flex",
               flexDirection: "column",
-              justifyContent: "space-between",
               backgroundColor: PALETTE.terminal,
               border: `1px solid ${PALETTE.border}`,
               borderRadius: 14,
-              padding: 20,
+              padding: 18,
             },
             children: [
-              text("TOP 5 ARCHITECTURAL HUBS (WEIGHTED PAGERANK)", {
+              text("TOP 5 PAGERANK HUBS", {
                 color: PALETTE.brandBright,
                 fontFamily: MONO,
-                fontSize: 11.5,
-                fontWeight: 700,
+                fontSize: 15,
+                fontWeight: 600,
                 letterSpacing: "0.06em",
               }),
               container({
-                style: { display: "flex", flexDirection: "column", gap: 10, marginTop: 10 },
+                style: {
+                  flex: 1,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 9,
+                  marginTop: 12,
+                },
                 children: r.hubs.map((h) =>
                   container({
                     style: {
+                      flex: 1,
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "center",
                       backgroundColor: PALETTE.card,
                       border: `1px solid ${PALETTE.borderSoft}`,
-                      borderRadius: 9,
-                      paddingLeft: 14,
-                      paddingRight: 14,
-                      paddingTop: 9,
-                      paddingBottom: 9,
+                      borderRadius: 10,
+                      paddingLeft: 16,
+                      paddingRight: 16,
                     },
                     children: [
                       container({
-                        style: { display: "flex", alignItems: "center", gap: 10 },
+                        style: { display: "flex", alignItems: "center", gap: 12 },
                         children: [
-                          text(`#${h.rank}`, { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 13, fontWeight: 700 }),
-                          text(h.path, { color: PALETTE.ink, fontFamily: MONO, fontSize: 13.5, fontWeight: 600 }),
+                          text(`#${h.rank}`, {
+                            color: PALETTE.brandBright,
+                            fontFamily: MONO,
+                            fontSize: 19,
+                            fontWeight: 600,
+                          }),
+                          text(compactPath(h.path, 22), {
+                            color: PALETTE.ink,
+                            fontFamily: MONO,
+                            fontSize: 19,
+                            fontWeight: 600,
+                          }),
                         ],
                       }),
-                      text(`${h.importers} direct · ${h.transitive} reach`, {
+                      text(`${h.transitive} reach`, {
                         color: PALETTE.muted,
                         fontFamily: MONO,
-                        fontSize: 12,
+                        fontSize: 17,
+                        fontWeight: 500,
                       }),
                     ],
                   })
@@ -376,9 +407,9 @@ function buildReceiptCard(r) {
             ],
           }),
 
-          // Right: Hotspot + Coupling + Health
+          // Right: Hotspot + Coupling
           container({
-            style: { flex: 0.85, display: "flex", flexDirection: "column", gap: 12 },
+            style: { flex: 0.92, display: "flex", flexDirection: "column", gap: 14 },
             children: [
               container({
                 style: {
@@ -389,26 +420,27 @@ function buildReceiptCard(r) {
                   backgroundColor: PALETTE.card,
                   border: `1.5px solid ${PALETTE.brandBorder}`,
                   borderRadius: 14,
-                  padding: 18,
+                  padding: 20,
                 },
                 children: [
-                  text("HIGHEST BLAST-RADIUS HOTSPOT", {
+                  text("BLAST-RADIUS HOTSPOT", {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
-                    fontSize: 11,
-                    fontWeight: 700,
+                    fontSize: 15,
+                    fontWeight: 600,
+                    letterSpacing: "0.06em",
                   }),
-                  text(r.hotspot?.path ?? "N/A", {
+                  text(compactPath(r.hotspot?.path, 24), {
                     color: PALETTE.ink,
                     fontFamily: MONO,
-                    fontSize: 14.5,
-                    fontWeight: 700,
+                    fontSize: 22,
+                    fontWeight: 600,
                   }),
                   text(
                     r.hotspot
-                      ? `${r.hotspot.dependents} dependents · ${r.hotspot.tests} covering test suites`
-                      : "Run on initialized repo",
-                    { color: PALETTE.green, fontFamily: MONO, fontSize: 13, fontWeight: 600 }
+                      ? `${r.hotspot.dependents} deps · ${r.hotspot.tests} tests`
+                      : "Run on indexed repo",
+                    { color: PALETTE.green, fontFamily: MONO, fontSize: 20, fontWeight: 600 }
                   ),
                 ],
               }),
@@ -421,43 +453,28 @@ function buildReceiptCard(r) {
                   backgroundColor: PALETTE.card,
                   border: `1px solid ${PALETTE.border}`,
                   borderRadius: 14,
-                  padding: 18,
+                  padding: 20,
                 },
                 children: [
-                  text("TOP GIT CO-CHANGE COUPLING (GIX)", {
+                  text("TOP GIT CO-CHANGE", {
                     color: PALETTE.amber,
                     fontFamily: MONO,
-                    fontSize: 11,
-                    fontWeight: 700,
+                    fontSize: 15,
+                    fontWeight: 600,
+                    letterSpacing: "0.06em",
                   }),
                   text(
-                    r.coupling ? `${r.coupling.a}  <->  ${r.coupling.b}` : "No high-frequency pair above threshold",
-                    { color: PALETTE.ink, fontFamily: MONO, fontSize: 13, fontWeight: 600 }
+                    r.coupling
+                      ? `${basename(r.coupling.a)} <-> ${basename(r.coupling.b)}`
+                      : "100% Local · 0 Cloud Bytes",
+                    { color: PALETTE.ink, fontFamily: MONO, fontSize: 20, fontWeight: 600 }
                   ),
                   text(
                     r.coupling
-                      ? `${r.coupling.degree}% coupled (${r.coupling.shared} shared revisions)`
+                      ? `${r.coupling.degree}% coupled · ${r.coupling.shared} commits`
                       : r.health.codeowners,
-                    { color: PALETTE.muted, fontFamily: MONO, fontSize: 12.5 }
+                    { color: PALETTE.muted, fontFamily: MONO, fontSize: 18, fontWeight: 500 }
                   ),
-                ],
-              }),
-              container({
-                style: {
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  backgroundColor: PALETTE.terminal,
-                  border: `1px solid ${PALETTE.borderSoft}`,
-                  borderRadius: 12,
-                  paddingLeft: 16,
-                  paddingRight: 16,
-                  paddingTop: 12,
-                  paddingBottom: 12,
-                },
-                children: [
-                  text("100% LOCAL · 0 CLOUD BYTES", { color: PALETTE.muted, fontFamily: MONO, fontSize: 11.5, fontWeight: 600 }),
-                  text(r.health.codeowners, { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 11.5, fontWeight: 600 }),
                 ],
               }),
             ],
@@ -471,19 +488,20 @@ function buildReceiptCard(r) {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
-          paddingTop: 12,
+          paddingTop: 14,
           borderTop: `1.5px dashed ${PALETTE.border}`,
         },
         children: [
-          text("Generate yours: codemap init --local && npm run marketing:receipt", {
+          text("codemap init --local && codemap map", {
             color: PALETTE.muted,
             fontFamily: MONO,
-            fontSize: 13,
+            fontSize: 17,
+            fontWeight: 500,
           }),
           text("github.com/jmclaughlin724/ast-codemap", {
             color: PALETTE.brandBright,
             fontFamily: MONO,
-            fontSize: 13,
+            fontSize: 17,
             fontWeight: 600,
           }),
         ],

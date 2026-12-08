@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Generate rich, data-driven Open Graph & Social Preview cards from live benchmark data:
+ * Generate rich, billboard-legible Open Graph & Social Preview cards from live benchmark data:
  *   - public/og/social-card.png (1200x630 — default docs site OG / X / Reddit / Discord card)
  *   - public/og/benchmarks-card.png (1200x630 — dedicated /benchmarks OG card)
  *   - public/og/github-social-preview.png (1280x640 — GitHub Settings > Social preview 2:1 card)
@@ -48,23 +48,18 @@ const PALETTE = {
   border: "#2A2925",
   borderSoft: "#22211E",
   ink: "#F2F1EC",
-  muted: "#A4A29A",
-  dim: "#76746D",
+  muted: "#B4B2AA",
+  dim: "#828078",
   barTrack: "#242320",
   barDef: "#6E6C65",
   brand: "#F26A1B",
   brandBright: "#FF8A47",
-  brandTint: "rgba(242, 106, 27, 0.16)",
-  brandBorder: "rgba(242, 106, 27, 0.35)",
+  brandTint: "rgba(242, 106, 27, 0.18)",
+  brandBorder: "rgba(242, 106, 27, 0.42)",
 };
 
 const DISPLAY = '"Hanken Grotesk"';
 const MONO = '"IBM Plex Mono"';
-
-function fmtTok(n) {
-  if (n < 1000) return `${Math.round(n)}`;
-  return `${(n / 1000).toFixed(1)}k`;
-}
 
 function getBlastRadiusRows() {
   const order = ["antigravity", "codex", "hermes", "claude"];
@@ -97,18 +92,23 @@ function getBlastRadiusRows() {
     .sort((a, b) => b.pct - a.pct);
 }
 
-function agentBarRow(row, compact = false) {
+function agentBarRow(row, opts = {}) {
+  const nameSize = opts.nameSize ?? 21;
+  const badgeSize = opts.badgeSize ?? 17;
+  const iconSize = opts.iconSize ?? 22;
+  const barHeight = opts.barHeight ?? 10;
   const maxTok = Math.max(row.defTok, row.cmTok, 1);
   const defPct = Math.round((row.defTok / maxTok) * 100);
   const cmPct = Math.max(8, Math.round((row.cmTok / maxTok) * 100));
+
   return container({
     style: {
+      flex: 1,
       display: "flex",
       flexDirection: "column",
-      gap: compact ? 6 : 7,
-      paddingTop: compact ? 8 : 10,
-      paddingBottom: compact ? 8 : 10,
-      borderBottom: `1px solid ${PALETTE.borderSoft}`,
+      justifyContent: "center",
+      gap: 8,
+      borderBottom: opts.isLast ? "none" : `1px solid ${PALETTE.borderSoft}`,
     },
     children: [
       container({
@@ -119,46 +119,35 @@ function agentBarRow(row, compact = false) {
         },
         children: [
           container({
-            style: { display: "flex", alignItems: "center", gap: 9 },
+            style: { display: "flex", alignItems: "center", gap: 10 },
             children: [
-              image({ src: row.icon, width: 18, height: 18 }),
+              image({ src: row.icon, width: iconSize, height: iconSize }),
               text(row.name, {
                 color: PALETTE.ink,
                 fontFamily: DISPLAY,
-                fontSize: compact ? 15 : 16,
-                fontWeight: 600,
+                fontSize: nameSize,
+                fontWeight: 700,
               }),
             ],
           }),
           container({
-            style: { display: "flex", alignItems: "center", gap: 8 },
+            style: {
+              display: "flex",
+              alignItems: "center",
+              backgroundColor: PALETTE.brandTint,
+              border: `1px solid ${PALETTE.brandBorder}`,
+              borderRadius: 8,
+              paddingLeft: 10,
+              paddingRight: 10,
+              paddingTop: 3,
+              paddingBottom: 3,
+            },
             children: [
-              text(`${fmtTok(row.defTok)} -> ${fmtTok(row.cmTok)} tok`, {
-                color: PALETTE.muted,
+              text(`−${Math.round(row.pct)}% · ${row.speed}×`, {
+                color: PALETTE.brandBright,
                 fontFamily: MONO,
-                fontSize: compact ? 12 : 12.5,
-                fontWeight: 500,
-              }),
-              container({
-                style: {
-                  display: "flex",
-                  alignItems: "center",
-                  backgroundColor: PALETTE.brandTint,
-                  border: `1px solid ${PALETTE.brandBorder}`,
-                  borderRadius: 6,
-                  paddingLeft: 7,
-                  paddingRight: 7,
-                  paddingTop: 2,
-                  paddingBottom: 2,
-                },
-                children: [
-                  text(`−${Math.round(row.pct)}% · ${row.speed}× faster`, {
-                    color: PALETTE.brandBright,
-                    fontFamily: MONO,
-                    fontSize: compact ? 11 : 11.5,
-                    fontWeight: 600,
-                  }),
-                ],
+                fontSize: badgeSize,
+                fontWeight: 600,
               }),
             ],
           }),
@@ -171,7 +160,7 @@ function agentBarRow(row, compact = false) {
             style: {
               display: "flex",
               width: "100%",
-              height: 6,
+              height: barHeight,
               borderRadius: 999,
               backgroundColor: PALETTE.barTrack,
               overflow: "hidden",
@@ -180,7 +169,7 @@ function agentBarRow(row, compact = false) {
               container({
                 style: {
                   width: `${defPct}%`,
-                  height: 6,
+                  height: barHeight,
                   borderRadius: 999,
                   backgroundColor: PALETTE.barDef,
                 },
@@ -191,7 +180,7 @@ function agentBarRow(row, compact = false) {
             style: {
               display: "flex",
               width: "100%",
-              height: 6,
+              height: barHeight,
               borderRadius: 999,
               backgroundColor: PALETTE.barTrack,
               overflow: "hidden",
@@ -200,7 +189,7 @@ function agentBarRow(row, compact = false) {
               container({
                 style: {
                   width: `${cmPct}%`,
-                  height: 6,
+                  height: barHeight,
                   borderRadius: 999,
                   backgroundColor: PALETTE.brand,
                 },
@@ -217,7 +206,6 @@ function buildMainSocialCard({ width, height, padX, padY }) {
   const rows = getBlastRadiusRows();
   const brTokDef = BENCH.payloads?.blast_radius?.default_tokens_o200k ?? 19899;
   const brTokCm = BENCH.payloads?.blast_radius?.codemap_tokens_o200k ?? 455;
-  const brBytesCm = ((BENCH.payloads?.blast_radius?.codemap_bytes ?? 2070) / 1000).toFixed(1);
   const brRatio = Math.round(brTokDef / Math.max(1, brTokCm));
 
   const agentPills = [
@@ -229,9 +217,9 @@ function buildMainSocialCard({ width, height, padX, padY }) {
   ];
 
   const kpis = [
-    { value: "148 / 148", label: "Blast radius", sub: "vs 12/148 Grep" },
-    { value: `${brRatio}×`, label: "Fewer hook tok", sub: `${brTokCm} tok · ${brBytesCm} KB` },
-    { value: "36.4 ms", label: "Stat sync", sub: "4,584 files" },
+    { value: "148/148", label: "Blast radius" },
+    { value: `${brRatio}×`, label: "Fewer tokens" },
+    { value: "36 ms", label: "Stat sync" },
   ];
 
   return container({
@@ -245,39 +233,38 @@ function buildMainSocialCard({ width, height, padX, padY }) {
       paddingLeft: padX,
       paddingRight: padX,
       paddingTop: padY,
-      paddingBottom: padY - 6,
+      paddingBottom: padY - 8,
     },
     children: [
-      // Top orange accent rule
       container({
         style: {
           display: "flex",
           flexDirection: "row",
-          gap: 36,
+          gap: 32,
           flex: 1,
           alignItems: "stretch",
         },
         children: [
-          // Left Column: Brand + Value Prop + Agent Strip
+          // Left Column: Brand + Headline + Agent Strip
           container({
             style: {
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
-              width: width === 1280 ? 500 : 480,
-              paddingTop: 4,
-              paddingBottom: 4,
+              width: width === 1280 ? 520 : 495,
+              paddingTop: 2,
+              paddingBottom: 2,
             },
             children: [
               // Brand lockup
               container({
-                style: { display: "flex", alignItems: "center", gap: 12 },
+                style: { display: "flex", alignItems: "center", gap: 14 },
                 children: [
-                  image({ src: ICONS.logo, width: 38, height: 38 }),
+                  image({ src: ICONS.logo, width: 42, height: 42 }),
                   text("ast-codemap", {
                     color: PALETTE.ink,
                     fontFamily: DISPLAY,
-                    fontSize: 28,
+                    fontSize: 32,
                     fontWeight: 700,
                     letterSpacing: "-0.03em",
                   }),
@@ -288,89 +275,74 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                       backgroundColor: PALETTE.cardInset,
                       border: `1px solid ${PALETTE.border}`,
                       borderRadius: 999,
-                      paddingLeft: 10,
-                      paddingRight: 10,
+                      paddingLeft: 12,
+                      paddingRight: 12,
                       paddingTop: 4,
                       paddingBottom: 4,
                       marginLeft: 4,
                     },
                     children: [
-                      text(`${VERSION} · Rust + SQLite`, {
-                        color: PALETTE.muted,
+                      text(VERSION, {
+                        color: PALETTE.brandBright,
                         fontFamily: MONO,
-                        fontSize: 12,
-                        fontWeight: 500,
+                        fontSize: 16,
+                        fontWeight: 600,
                       }),
                     ],
                   }),
                 ],
               }),
 
-              // Headline + Subtitle
+              // Headline + short subline
               container({
                 style: { display: "flex", flexDirection: "column", gap: 16 },
                 children: [
                   text("Instant AST repo map for AI coding agents", {
                     color: PALETTE.ink,
                     fontFamily: DISPLAY,
-                    fontSize: 44,
+                    fontSize: 50,
                     fontWeight: 700,
                     letterSpacing: "-0.04em",
-                    lineHeight: 1.06,
+                    lineHeight: 1.04,
                   }),
-                  text(
-                    "Stop burning tokens on blind Glob/Grep turns. Exact blast radius, covering tests, PageRank hubs & git co-changes — 100% local.",
-                    {
-                      color: PALETTE.muted,
-                      fontFamily: DISPLAY,
-                      fontSize: 18,
-                      fontWeight: 400,
-                      lineHeight: 1.45,
-                    }
-                  ),
+                  text("Exact blast radius, tests, hubs & git co-changes.", {
+                    color: PALETTE.muted,
+                    fontFamily: DISPLAY,
+                    fontSize: 22,
+                    fontWeight: 500,
+                    lineHeight: 1.32,
+                  }),
                 ],
               }),
 
               // Supported Agent Logo Strip
               container({
-                style: { display: "flex", flexDirection: "column", gap: 10 },
-                children: [
-                  text("NATIVE PLUGINS, MCP & HOOKS", {
-                    color: PALETTE.dim,
-                    fontFamily: MONO,
-                    fontSize: 11,
-                    fontWeight: 600,
-                    letterSpacing: "0.08em",
-                  }),
+                style: { display: "flex", flexWrap: "wrap", gap: 10 },
+                children: agentPills.map((ap) =>
                   container({
-                    style: { display: "flex", flexWrap: "wrap", gap: 8 },
-                    children: agentPills.map((ap) =>
-                      container({
-                        style: {
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 6,
-                          backgroundColor: PALETTE.card,
-                          border: `1px solid ${PALETTE.border}`,
-                          borderRadius: 8,
-                          paddingLeft: 9,
-                          paddingRight: 10,
-                          paddingTop: 6,
-                          paddingBottom: 6,
-                        },
-                        children: [
-                          image({ src: ap.icon, width: 15, height: 15 }),
-                          text(ap.label, {
-                            color: PALETTE.ink,
-                            fontFamily: DISPLAY,
-                            fontSize: 13,
-                            fontWeight: 500,
-                          }),
-                        ],
-                      })
-                    ),
-                  }),
-                ],
+                    style: {
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      backgroundColor: PALETTE.card,
+                      border: `1px solid ${PALETTE.border}`,
+                      borderRadius: 10,
+                      paddingLeft: 12,
+                      paddingRight: 14,
+                      paddingTop: 8,
+                      paddingBottom: 8,
+                    },
+                    children: [
+                      image({ src: ap.icon, width: 19, height: 19 }),
+                      text(ap.label, {
+                        color: PALETTE.ink,
+                        fontFamily: DISPLAY,
+                        fontSize: 17,
+                        fontWeight: 600,
+                      }),
+                    ],
+                  })
+                ),
               }),
             ],
           }),
@@ -387,7 +359,7 @@ function buildMainSocialCard({ width, height, padX, padY }) {
               borderRadius: 16,
               paddingLeft: 24,
               paddingRight: 24,
-              paddingTop: 20,
+              paddingTop: 18,
               paddingBottom: 18,
             },
             children: [
@@ -406,40 +378,40 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                     children: [
                       container({
                         style: {
-                          width: 8,
-                          height: 8,
+                          width: 10,
+                          height: 10,
                           borderRadius: 999,
                           backgroundColor: PALETTE.brand,
                         },
                       }),
-                      text("HEADLESS TOKEN BENCHMARK · FACEBOOK/REACT", {
-                        color: PALETTE.muted,
+                      text("FACEBOOK/REACT · BLAST RADIUS", {
+                        color: PALETTE.ink,
                         fontFamily: MONO,
-                        fontSize: 11,
+                        fontSize: 14.5,
                         fontWeight: 600,
-                        letterSpacing: "0.06em",
+                        letterSpacing: "0.05em",
                       }),
                     ],
                   }),
                   container({
-                    style: { display: "flex", alignItems: "center", gap: 10 },
+                    style: { display: "flex", alignItems: "center", gap: 12 },
                     children: [
                       container({
-                        style: { display: "flex", alignItems: "center", gap: 5 },
+                        style: { display: "flex", alignItems: "center", gap: 6 },
                         children: [
                           container({
-                            style: { width: 8, height: 8, borderRadius: 2, backgroundColor: PALETTE.barDef },
+                            style: { width: 10, height: 10, borderRadius: 3, backgroundColor: PALETTE.barDef },
                           }),
-                          text("Default", { color: PALETTE.dim, fontFamily: MONO, fontSize: 10.5 }),
+                          text("Default", { color: PALETTE.muted, fontFamily: MONO, fontSize: 14 }),
                         ],
                       }),
                       container({
-                        style: { display: "flex", alignItems: "center", gap: 5 },
+                        style: { display: "flex", alignItems: "center", gap: 6 },
                         children: [
                           container({
-                            style: { width: 8, height: 8, borderRadius: 2, backgroundColor: PALETTE.brand },
+                            style: { width: 10, height: 10, borderRadius: 3, backgroundColor: PALETTE.brand },
                           }),
-                          text("ast-codemap", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 10.5 }),
+                          text("Codemap", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 14, fontWeight: 600 }),
                         ],
                       }),
                     ],
@@ -449,8 +421,16 @@ function buildMainSocialCard({ width, height, padX, padY }) {
 
               // 4-Agent Blast Radius Token Rows
               container({
-                style: { display: "flex", flexDirection: "column" },
-                children: rows.map((r) => agentBarRow(r, true)),
+                style: { flex: 1, display: "flex", flexDirection: "column" },
+                children: rows.map((r, idx) =>
+                  agentBarRow(r, {
+                    nameSize: 21,
+                    badgeSize: 17,
+                    iconSize: 22,
+                    barHeight: 10,
+                    isLast: idx === rows.length - 1,
+                  })
+                ),
               }),
 
               // Bottom 3-KPI strip
@@ -471,8 +451,8 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                       backgroundColor: PALETTE.cardInset,
                       border: `1px solid ${PALETTE.borderSoft}`,
                       borderRadius: 10,
-                      paddingLeft: 12,
-                      paddingRight: 12,
+                      paddingLeft: 14,
+                      paddingRight: 14,
                       paddingTop: 10,
                       paddingBottom: 10,
                     },
@@ -480,21 +460,15 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                       text(k.value, {
                         color: PALETTE.ink,
                         fontFamily: DISPLAY,
-                        fontSize: 22,
+                        fontSize: 30,
                         fontWeight: 700,
                         letterSpacing: "-0.03em",
                       }),
                       text(k.label, {
                         color: PALETTE.brandBright,
                         fontFamily: MONO,
-                        fontSize: 10.5,
+                        fontSize: 16,
                         fontWeight: 600,
-                        marginTop: 2,
-                      }),
-                      text(k.sub, {
-                        color: PALETTE.dim,
-                        fontFamily: MONO,
-                        fontSize: 10,
                         marginTop: 2,
                       }),
                     ],
@@ -512,7 +486,7 @@ function buildMainSocialCard({ width, height, padX, padY }) {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          marginTop: 20,
+          marginTop: 18,
           paddingTop: 14,
           borderTop: `1px solid ${PALETTE.border}`,
         },
@@ -520,14 +494,14 @@ function buildMainSocialCard({ width, height, padX, padY }) {
           text("github.com/jmclaughlin724/ast-codemap", {
             color: PALETTE.muted,
             fontFamily: MONO,
-            fontSize: 14,
+            fontSize: 17,
             fontWeight: 500,
           }),
-          text("jmclaughlin724.github.io/ast-codemap", {
-            color: PALETTE.dim,
+          text("100% local · Rust + SQLite", {
+            color: PALETTE.brandBright,
             fontFamily: MONO,
-            fontSize: 14,
-            fontWeight: 500,
+            fontSize: 17,
+            fontWeight: 600,
           }),
         ],
       }),
@@ -537,30 +511,25 @@ function buildMainSocialCard({ width, height, padX, padY }) {
 
 function buildBenchmarksCard() {
   const rows = getBlastRadiusRows();
-  const hermesAgg = BENCH.agents.hermes.aggregate;
-  const claudeAgg = BENCH.agents.claude.aggregate;
-  const codexAgg = BENCH.agents.codex.aggregate;
-  const agyAgg = BENCH.agents.antigravity.aggregate;
-
-  const brPayloadRatio = (
-    (BENCH.payloads?.blast_radius?.default_tokens_o200k ?? 19899) /
-    Math.max(1, BENCH.payloads?.blast_radius?.codemap_tokens_o200k ?? 455)
-  ).toFixed(1);
+  const maxAggPct = Math.round(
+    Math.max(
+      BENCH.agents.hermes.aggregate.total_reduction_pct,
+      BENCH.agents.claude.aggregate.total_reduction_pct,
+      BENCH.agents.codex.aggregate.total_reduction_pct,
+      BENCH.agents.antigravity.aggregate.total_reduction_pct
+    )
+  );
   const mapPayloadRatio = Math.round(
     (BENCH.payloads?.package_map?.default_tokens_o200k ?? 378667) /
       Math.max(1, BENCH.payloads?.package_map?.codemap_tokens_o200k ?? 2436)
   );
-  const symPayloadRatio = (
-    (BENCH.payloads?.symbol_lookup?.default_tokens_o200k ?? 33258) /
-    Math.max(1, BENCH.payloads?.symbol_lookup?.codemap_tokens_o200k ?? 1161)
-  ).toFixed(1);
 
   const accuracyTasks = [
-    { label: "Blast Radius", defPct: 8.1, defTxt: "12/148", cmTxt: "148/148" },
-    { label: "Covering Tests", defPct: 14.3, defTxt: "3/21", cmTxt: "21/21" },
-    { label: "Core Hubs", defPct: 20.0, defTxt: "2/10", cmTxt: "10/10" },
-    { label: "Symbol Defs", defPct: 3.2, defTxt: "3.2%", cmTxt: "34/34" },
-    { label: "Git Co-Changes", defPct: 0.0, defTxt: "0/6", cmTxt: "6/6" },
+    { label: "Blast Radius", defPct: 8.1, badge: "12 -> 148" },
+    { label: "Covering Tests", defPct: 14.3, badge: "3 -> 21" },
+    { label: "Core Hubs", defPct: 20.0, badge: "2 -> 10" },
+    { label: "Symbol Defs", defPct: 3.2, badge: "3% -> 100%" },
+    { label: "Git Co-Changes", defPct: 0.0, badge: "0 -> 6" },
   ];
 
   return container({
@@ -571,10 +540,10 @@ function buildBenchmarksCard() {
       display: "flex",
       flexDirection: "column",
       justifyContent: "space-between",
-      paddingLeft: 48,
-      paddingRight: 48,
-      paddingTop: 38,
-      paddingBottom: 32,
+      paddingLeft: 44,
+      paddingRight: 44,
+      paddingTop: 32,
+      paddingBottom: 26,
     },
     children: [
       // Top header
@@ -586,13 +555,13 @@ function buildBenchmarksCard() {
         },
         children: [
           container({
-            style: { display: "flex", alignItems: "center", gap: 12 },
+            style: { display: "flex", alignItems: "center", gap: 14 },
             children: [
-              image({ src: ICONS.logo, width: 34, height: 34 }),
+              image({ src: ICONS.logo, width: 38, height: 38 }),
               text("ast-codemap Benchmarks", {
                 color: PALETTE.ink,
                 fontFamily: DISPLAY,
-                fontSize: 28,
+                fontSize: 32,
                 fontWeight: 700,
                 letterSpacing: "-0.03em",
               }),
@@ -602,24 +571,24 @@ function buildBenchmarksCard() {
             style: {
               display: "flex",
               alignItems: "center",
-              gap: 8,
+              gap: 10,
               backgroundColor: PALETTE.card,
               border: `1px solid ${PALETTE.border}`,
               borderRadius: 999,
-              paddingLeft: 14,
-              paddingRight: 14,
-              paddingTop: 6,
-              paddingBottom: 6,
+              paddingLeft: 16,
+              paddingRight: 16,
+              paddingTop: 7,
+              paddingBottom: 7,
             },
             children: [
               container({
-                style: { width: 7, height: 7, borderRadius: 999, backgroundColor: PALETTE.brand },
+                style: { width: 9, height: 9, borderRadius: 999, backgroundColor: PALETTE.brand },
               }),
               text(`facebook/react · 4,584 files · ${VERSION}`, {
                 color: PALETTE.muted,
                 fontFamily: MONO,
-                fontSize: 12.5,
-                fontWeight: 500,
+                fontSize: 16,
+                fontWeight: 600,
               }),
             ],
           }),
@@ -631,9 +600,9 @@ function buildBenchmarksCard() {
         style: {
           display: "flex",
           flexDirection: "row",
-          gap: 24,
+          gap: 22,
           flex: 1,
-          marginTop: 22,
+          marginTop: 20,
         },
         children: [
           // Left Panel: Headless Agent Token Consumption
@@ -642,7 +611,7 @@ function buildBenchmarksCard() {
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
-              flex: 1.15,
+              flex: 1.05,
               backgroundColor: PALETTE.card,
               border: `1px solid ${PALETTE.border}`,
               borderRadius: 16,
@@ -661,51 +630,56 @@ function buildBenchmarksCard() {
                   borderBottom: `1px solid ${PALETTE.border}`,
                 },
                 children: [
-                  text("HEADLESS AI AGENT TOKENS · BLAST RADIUS", {
+                  text("AGENT TOKENS · BLAST RADIUS", {
                     color: PALETTE.ink,
                     fontFamily: MONO,
-                    fontSize: 11.5,
+                    fontSize: 15,
                     fontWeight: 600,
                     letterSpacing: "0.05em",
                   }),
-                  text("Default vs. ast-codemap MCP", {
+                  text("Default vs MCP", {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
-                    fontSize: 11,
-                    fontWeight: 500,
+                    fontSize: 15,
+                    fontWeight: 600,
                   }),
                 ],
               }),
 
               container({
-                style: { display: "flex", flexDirection: "column" },
-                children: rows.map((r) => agentBarRow(r, true)),
+                style: { flex: 1, display: "flex", flexDirection: "column" },
+                children: rows.map((r, idx) =>
+                  agentBarRow(r, {
+                    nameSize: 19,
+                    badgeSize: 17,
+                    iconSize: 20,
+                    barHeight: 10,
+                    isLast: idx === rows.length - 1,
+                  })
+                ),
               }),
 
               container({
                 style: {
                   display: "flex",
                   alignItems: "center",
-                  justifyContent: "space-between",
+                  justifyContent: "center",
                   backgroundColor: PALETTE.cardInset,
                   border: `1px solid ${PALETTE.borderSoft}`,
                   borderRadius: 10,
-                  paddingLeft: 12,
-                  paddingRight: 12,
+                  paddingLeft: 14,
+                  paddingRight: 14,
                   paddingTop: 9,
                   paddingBottom: 9,
                   marginTop: 8,
                 },
                 children: [
-                  text(
-                    `Multi-task: Hermes -${hermesAgg.total_reduction_pct}% · Claude -${claudeAgg.total_reduction_pct}% · Codex -${codexAgg.total_reduction_pct}% · Agy -${agyAgg.total_reduction_pct}%`,
-                    {
-                      color: PALETTE.muted,
-                      fontFamily: MONO,
-                      fontSize: 10.5,
-                      fontWeight: 500,
-                    }
-                  ),
+                  text(`4-task aggregate: up to −${maxAggPct}% tokens`, {
+                    color: PALETTE.brandBright,
+                    fontFamily: MONO,
+                    fontSize: 16,
+                    fontWeight: 600,
+                  }),
                 ],
               }),
             ],
@@ -717,7 +691,7 @@ function buildBenchmarksCard() {
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
-              flex: 0.85,
+              flex: 0.95,
               backgroundColor: PALETTE.card,
               border: `1px solid ${PALETTE.border}`,
               borderRadius: 16,
@@ -739,24 +713,30 @@ function buildBenchmarksCard() {
                   text("FINDING ACCURACY · 5 TASKS", {
                     color: PALETTE.ink,
                     fontFamily: MONO,
-                    fontSize: 11.5,
+                    fontSize: 15,
                     fontWeight: 600,
                     letterSpacing: "0.05em",
                   }),
-                  text("100% vs. 0–20%", {
+                  text("100% vs 0–20%", {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
-                    fontSize: 11,
+                    fontSize: 15,
                     fontWeight: 600,
                   }),
                 ],
               }),
 
               container({
-                style: { display: "flex", flexDirection: "column", gap: 11, marginTop: 6 },
+                style: { flex: 1, display: "flex", flexDirection: "column", marginTop: 6 },
                 children: accuracyTasks.map((t) =>
                   container({
-                    style: { display: "flex", flexDirection: "column", gap: 5 },
+                    style: {
+                      flex: 1,
+                      display: "flex",
+                      flexDirection: "column",
+                      justifyContent: "center",
+                      gap: 6,
+                    },
                     children: [
                       container({
                         style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
@@ -764,13 +744,13 @@ function buildBenchmarksCard() {
                           text(t.label, {
                             color: PALETTE.ink,
                             fontFamily: DISPLAY,
-                            fontSize: 14.5,
-                            fontWeight: 600,
+                            fontSize: 19,
+                            fontWeight: 700,
                           }),
-                          text(`${t.defTxt} -> ${t.cmTxt}`, {
+                          text(t.badge, {
                             color: PALETTE.brandBright,
                             fontFamily: MONO,
-                            fontSize: 12,
+                            fontSize: 17,
                             fontWeight: 600,
                           }),
                         ],
@@ -782,7 +762,7 @@ function buildBenchmarksCard() {
                             style: {
                               display: "flex",
                               width: "100%",
-                              height: 6,
+                              height: 9,
                               borderRadius: 999,
                               backgroundColor: PALETTE.barTrack,
                               overflow: "hidden",
@@ -790,8 +770,8 @@ function buildBenchmarksCard() {
                             children: [
                               container({
                                 style: {
-                                  width: `${Math.max(2, t.defPct)}%`,
-                                  height: 6,
+                                  width: `${Math.max(3, t.defPct)}%`,
+                                  height: 9,
                                   borderRadius: 999,
                                   backgroundColor: PALETTE.barDef,
                                 },
@@ -802,7 +782,7 @@ function buildBenchmarksCard() {
                             style: {
                               display: "flex",
                               width: "100%",
-                              height: 6,
+                              height: 9,
                               borderRadius: 999,
                               backgroundColor: PALETTE.brand,
                             },
@@ -817,22 +797,23 @@ function buildBenchmarksCard() {
               container({
                 style: {
                   display: "flex",
-                  justifyContent: "space-between",
+                  alignItems: "center",
+                  justifyContent: "center",
                   backgroundColor: PALETTE.cardInset,
                   border: `1px solid ${PALETTE.borderSoft}`,
                   borderRadius: 10,
-                  paddingLeft: 12,
-                  paddingRight: 12,
+                  paddingLeft: 14,
+                  paddingRight: 14,
                   paddingTop: 9,
                   paddingBottom: 9,
                   marginTop: 8,
                 },
                 children: [
-                  text(`Payload tokens: ${brPayloadRatio}× Blast · ${mapPayloadRatio}× Map · ${symPayloadRatio}× Symbols`, {
-                    color: PALETTE.muted,
+                  text(`Up to ${mapPayloadRatio}× smaller MCP payloads`, {
+                    color: PALETTE.brandBright,
                     fontFamily: MONO,
-                    fontSize: 10.5,
-                    fontWeight: 500,
+                    fontSize: 16,
+                    fontWeight: 600,
                   }),
                 ],
               }),
@@ -847,7 +828,7 @@ function buildBenchmarksCard() {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          marginTop: 18,
+          marginTop: 16,
           paddingTop: 12,
           borderTop: `1px solid ${PALETTE.border}`,
         },
@@ -855,13 +836,13 @@ function buildBenchmarksCard() {
           text("github.com/jmclaughlin724/ast-codemap", {
             color: PALETTE.muted,
             fontFamily: MONO,
-            fontSize: 13.5,
+            fontSize: 17,
             fontWeight: 500,
           }),
           text("jmclaughlin724.github.io/ast-codemap/benchmarks", {
             color: PALETTE.dim,
             fontFamily: MONO,
-            fontSize: 13.5,
+            fontSize: 17,
             fontWeight: 500,
           }),
         ],
@@ -883,7 +864,7 @@ async function main() {
       file: "social-card.png",
       width: 1200,
       height: 630,
-      node: buildMainSocialCard({ width: 1200, height: 630, padX: 48, padY: 40 }),
+      node: buildMainSocialCard({ width: 1200, height: 630, padX: 44, padY: 36 }),
     },
     {
       file: "benchmarks-card.png",
@@ -895,7 +876,7 @@ async function main() {
       file: "github-social-preview.png",
       width: 1280,
       height: 640,
-      node: buildMainSocialCard({ width: 1280, height: 640, padX: 60, padY: 48 }),
+      node: buildMainSocialCard({ width: 1280, height: 640, padX: 52, padY: 42 }),
     },
   ];
 

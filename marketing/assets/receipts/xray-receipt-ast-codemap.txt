@@ -1,8 +1,8 @@
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ AST-CODEMAP REPO X-RAY RECEIPT · jmclaughlin724/ast-codemap              │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ AST FILES: 33   |   TRACKED FILES: 183                                   │
-│ QUERY TIME: 146 ms   |   LANGUAGES: RUST · SQL                           │
+│ AST FILES: 33   |   TRACKED: 184                                         │
+│ QUERY TIME: 136 ms   |   LANGUAGES: RUST · SQL                           │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ TOP 5 PAGERANK ARCHITECTURAL HUBS                                        │
 │   #1 src/repo.rs (17 direct · 20 reach)                                  │

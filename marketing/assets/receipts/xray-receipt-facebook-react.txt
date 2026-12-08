@@ -1,8 +1,8 @@
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ AST-CODEMAP REPO X-RAY RECEIPT · facebook/react @ edae846a9a             │
+│ AST-CODEMAP REPO X-RAY RECEIPT · facebook/react                          │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ AST / TRACKED: 4,584 / 7,164   |   AST EDGES: 8,380                      │
-│ COLD / STAT SYNC: 868 ms / 36 ms   |   LANGUAGES: JS · TS · RUST         │
+│ AST FILES: 4,584   |   AST EDGES: 8,380                                  │
+│ STAT SYNC: 36 ms   |   LANGUAGES: JS · TS · RS                           │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ TOP 5 PAGERANK ARCHITECTURAL HUBS                                        │
 │   #1 compiler/.../HIR/HIR.ts (112 direct · 141 reach)                    │
