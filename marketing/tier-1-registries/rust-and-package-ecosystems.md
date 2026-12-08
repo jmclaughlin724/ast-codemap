@@ -25,38 +25,38 @@ Create a public repository `jmclaughlin724/homebrew-tap` containing `Formula/cod
 brew install jmclaughlin724/tap/codemap
 ```
 
-### Generate Live SHA-256 Values from Release `v0.3.0`
+### Generate Live SHA-256 Values from Release `v0.3.1`
 
 ```bash
-curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.3.0/SHA256SUMS
+curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.3.1/SHA256SUMS
 ```
 
-### `Formula/codemap.rb` Template
+### `Formula/codemap.rb` (`jmclaughlin724/homebrew-tap`)
 
 ```ruby
 class Codemap < Formula
-  desc "Local Rust AST import graph, blast radius, tests, CODEOWNERS & git co-changes for AI agents"
+  desc "Local AST import graph, blast radius, tests, CODEOWNERS & git history for AI"
   homepage "https://jmclaughlin724.github.io/ast-codemap"
-  version "0.3.0"
+  version "0.3.1"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-apple-darwin.tar.gz"
-      sha256 "REPLACE_WITH_AARCH64_APPLE_DARWIN_SHA256"
+      sha256 "e615d61e35fc06619e27d9325706f736476f0ab0358e798ff8e853e7e63c7f30"
     else
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-apple-darwin.tar.gz"
-      sha256 "REPLACE_WITH_X86_64_APPLE_DARWIN_SHA256"
+      sha256 "9967419115b36753c6b48d98bdfcfc661477b07ca4a86c53afa1c5ecf6d8d9bf"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "REPLACE_WITH_AARCH64_UNKNOWN_LINUX_GNU_SHA256"
+      sha256 "14402f902addc4fd5f83f898d4e78b80c30e074ca61408a92558e5766974592b"
     else
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "REPLACE_WITH_X86_64_UNKNOWN_LINUX_GNU_SHA256"
+      sha256 "3b15fd7f4ec67507ab11b1d712c314b943e5e7409f062311c2244551edecc544"
     end
   end
 
