@@ -10,6 +10,7 @@
 [![Docs](https://img.shields.io/badge/docs-live-141414?style=flat-square&labelColor=F26A1B)](https://jmclaughlin724.github.io/ast-codemap/)
 [![CI](https://img.shields.io/github/actions/workflow/status/jmclaughlin724/ast-codemap/ci.yml?branch=master&style=flat-square&labelColor=141414)](https://github.com/jmclaughlin724/ast-codemap/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-141414?style=flat-square&labelColor=67665F)](LICENSE)
+[![Glama MCP](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap/badges/score.svg)](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap)
 
 [Documentation](https://jmclaughlin724.github.io/ast-codemap/) &middot; [AI Setup Prompt](#set-up-with-your-ai-agent) &middot; [Quickstart](#install) &middot; [Benchmarks](#default-ai-agent-search-vs-ast-codemap) &middot; [Releases](https://github.com/jmclaughlin724/ast-codemap/releases)
 
@@ -225,6 +226,8 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
 </details>
 
 ### User-level vs. project-level scope
+
+- **Browse MCP tools online:** View `ast-codemap`'s 7 read-only MCP tool schemas and quality score on the [Glama MCP server listing (`jmclaughlin724/ast-codemap`)](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap) or test interactively with [MCP Inspector](https://glama.ai/mcp/inspector).
 
 - **Install the CLI & plugin once at the user level (recommended):** `ast-codemap` is strictly opt-in per repo — in any directory without `.codemap.toml` or `.codemap/config.toml`, lifecycle hooks exit silently with zero token or disk overhead. Use project-scoped plugin/MCP configs (`claude plugin install --scope project`, `.mcp.json`, or `.codex/config.toml` + `.codex/hooks.json`) only when you want teammates cloning a repo to inherit the integration automatically.
 - **Activate indexing per project:** Run `codemap init` (commits `.codemap.toml` for team-shared boundaries, excludes, and CI) or `codemap init --local` (writes gitignored `.codemap/config.toml` for personal or OSS use with zero repo footprint).
