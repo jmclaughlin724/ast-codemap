@@ -8,7 +8,7 @@ More often, the culprit is how we make the model explore repositories.
 
 Out of the box, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** research codebases with three primitives: `Glob` (filename guesses), `Grep` (raw regex text search), and `Read` (loading entire files into context). On a toy 10-file project, regex search looks fine. On a modern monorepo with `index.ts` re-export barrels, `tsconfig.json` path aliases, workspace `package.json` exports, `import type` edges, and `.sql` migrations, raw text search silently drops the exact dependencies that matter most.
 
-To quantify that failure mode — and verify whether a deterministic local AST + git graph actually saves tokens and wall-clock time across real agent loops — we built [**ast-codemap**](https://github.com/jmclaughlin724/ast-codemap) (`v0.3.0`, MIT, pure Rust + SQLite v3) and benchmarked it head-to-head against default agent search on **`facebook/react`**.
+To quantify that failure mode — and verify whether a deterministic local AST + git graph actually saves tokens and wall-clock time across real agent loops — we built [**ast-codemap**](https://github.com/jmclaughlin724/ast-codemap) (`v0.3.1`, MIT, pure Rust + SQLite v3) and benchmarked it head-to-head against default agent search on **`facebook/react`**.
 
 ---
 
@@ -115,7 +115,10 @@ It complements — rather than replaces — your editor's LSP: use **LSP** for t
 ## 6. Try It or Reproduce Every Number Locally
 
 ```bash
-# Install prebuilt SHA-256-verified binary (macOS / Linux — no Rust needed)
+# Install via Homebrew (macOS / Linux)
+brew install jmclaughlin724/tap/ast-codemap
+
+# Or install prebuilt SHA-256-verified binary (macOS / Linux — no Rust needed)
 curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
 
 # Or via Cargo / cargo-binstall

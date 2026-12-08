@@ -60,6 +60,9 @@ Swipe through the 4 slides for the benchmark breakdown — repo & full reproduci
 GitHub (MIT, prebuilt binaries + copy-paste AI agent setup prompts):
 https://github.com/jmclaughlin724/ast-codemap
 
+Install CLI:
+`brew install jmclaughlin724/tap/ast-codemap`  |  `cargo install ast-codemap`
+
 Full interactive benchmarks & CLI isolation methodology:
 https://jmclaughlin724.github.io/ast-codemap/benchmarks
 

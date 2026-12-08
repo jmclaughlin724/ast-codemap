@@ -1,4 +1,4 @@
-# Shareable Video, GIF, Shorts & Recurring Content Playbook (`v0.3.0`)
+# Shareable Video, GIF, Shorts & Recurring Content Playbook (`v0.3.1`)
 
 Every shareable video, looping GIF, bookmark-worthy terminal shot, Repo X-Ray Receipt, and interactive demo in `marketing/assets/` — mapped to its highest-converting channels, ready-to-paste captions, voiceover scripts, and recurring weekly workflow.
 
@@ -34,7 +34,7 @@ No daemon. No cloud upload. No Rust toolchain required.
 
 1-line install -> `codemap init --local` -> indexes 4,584 files in facebook/react (8,380 AST edges) in 868 ms and ranks the top PageRank hubs in 7.6 ms:
 ```
-*(Reply with: `curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh` + repo link)*
+*(Reply with: `brew install jmclaughlin724/tap/ast-codemap` or `curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh` + repo link)*
 
 ### B. `four-agent-battle-royale-1080p.mp4`
 ```text
@@ -54,7 +54,7 @@ The silent production bug Grep can never catch:
 
 You edit `db/002_active_users.sql`. Grep finds 0 code callers.
 
-ast-codemap v0.3.0 links Rust `sqlx::query_file!`, `include_str!`, Go `//go:embed`, AND rename-aware git co-changes into one local blast-radius graph:
+ast-codemap v0.3.1 links Rust `sqlx::query_file!`, `include_str!`, Go `//go:embed`, AND rename-aware git co-changes into one local blast-radius graph:
 ```
 
 ### D. `pagerank-context-crush-square.mp4`
@@ -114,7 +114,7 @@ This writes `marketing/assets/receipts/xray-receipt-xray-ruff.{png,txt}` automat
 1. **Week 1:** `facebook/react` *(already pre-generated: `marketing/assets/receipts/xray-receipt-facebook-react.{png,txt}`)*
 2. **Week 2:** `astral-sh/ruff` (Rust monorepo — huge `r/rust` + Python crossover engagement)
 3. **Week 3:** `vercel/next.js` (TypeScript + Rust turbo monorepo — massive barrel & workspace graph)
-4. **Week 4:** `supabase/supabase` (TypeScript + PostgreSQL `.sql` migrations — showcases v0.3.0 SQL + co-change edges)
+4. **Week 4:** `supabase/supabase` (TypeScript + PostgreSQL `.sql` migrations — showcases v0.3 SQL + co-change edges)
 5. **Week 5:** `denoland/deno` (Rust + TypeScript hybrid — showcases polyglot indexing)
 
 ### Weekly Post Template (Attach `xray-receipt-<repo>.png`)

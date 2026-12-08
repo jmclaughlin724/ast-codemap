@@ -1,6 +1,6 @@
-# `ast-codemap` Tier 1 & Tier 2 Launch Kit (`v0.3.0`)
+# `ast-codemap` Tier 1 & Tier 2 Launch Kit (`v0.3.1`)
 
-Everything needed to publish `ast-codemap` across **Tier 1 (Ecosystem Registries & Directories)** and **Tier 2 (High-Velocity Launch Channels)** with consistent, verified `v0.3.0` benchmark data from `facebook/react` (`edae846a9a`, 4,584 AST source files / 7,164 tracked work-tree files).
+Everything needed to publish `ast-codemap` across **Tier 1 (Ecosystem Registries & Directories)** and **Tier 2 (High-Velocity Launch Channels)** with consistent, verified `v0.3.1` benchmark data from `facebook/react` (`edae846a9a`, 4,584 AST source files / 7,164 tracked work-tree files).
 
 ## Quick Regenerate Commands
 
@@ -30,7 +30,7 @@ npm run marketing:receipt -- --all-presets
 Seed these **before** public launch day so searchers find `ast-codemap` natively inside MCP directories, agent marketplaces, and Rust/CLI lists:
 - [mcp-registries.md](tier-1-registries/mcp-registries.md) — Official MCP Registry (`mcp-publisher`), Smithery, Glama, PulseMCP (directory + newsletter pitch), `mcp.so`, `cursor.directory`, and exact PR diffs for `punkpeye/awesome-mcp-servers`, `wong2/awesome-mcp-servers`, and `appcypher/awesome-mcp-servers`
 - [agent-ecosystems.md](tier-1-registries/agent-ecosystems.md) — `hesreallyhim/awesome-claude-code`, Claude Developers Discord, Nous Research / Hermes Discord `#showcase`, OpenAI Codex & Google Antigravity posts, and Cursor / Windsurf / Cline / Zed copy-paste recipes
-- [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md) — GitHub repo metadata & topics checklist, Homebrew tap formula (`Formula/codemap.rb`), Oxc `"Who's using Oxc"` showcase entry, `rust-unofficial/awesome-rust`, and `agarrharr/awesome-cli-apps`
+- [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md) — GitHub repo metadata & topics checklist, Homebrew tap formula (`Formula/ast-codemap.rb`, `brew install jmclaughlin724/tap/ast-codemap`), Oxc `"Who's using Oxc"` showcase entry, `rust-unofficial/awesome-rust`, and `agarrharr/awesome-cli-apps`
 
 ### Tier 2 — Visuals, Videos, GIFs, Receipts, Interactive Demo & Launch Copy (`marketing/tier-2-launch/` & `marketing/assets/`)
 - **Generated 16:9 Social & Terminal Shot Graphics (`marketing/assets/images/`, `1600×900`):**
@@ -68,9 +68,10 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
 
 ## Execution Checklist
 
-- [ ] Commit & push updated `public/og/*.png`, `docs/images/*.svg`, `server.json`, `glama.json`, `scripts/install.{sh,ps1}`, and `Cargo.toml` binstall metadata
-- [ ] Upload `public/og/github-social-preview.png` in GitHub Repo `Settings → General → Social preview` and apply the 12 topics in [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md)
-- [ ] Publish to Official MCP Registry (`mcp-publisher publish`) + submit Smithery, Glama, PulseMCP, `mcp.so`, `cursor.directory`
+- [x] Commit & push updated `public/og/*.png`, `docs/images/*.svg`, `server.json`, `glama.json`, `scripts/install.{sh,ps1}`, and `Cargo.toml` binstall metadata
+- [x] Upload `public/og/github-social-preview.png` in GitHub Repo `Settings → General → Social preview` and apply the 12 topics in [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md)
+- [x] Publish to Official MCP Registry (`mcp-publisher publish`, `io.github.jmclaughlin724/ast-codemap@0.3.1`) and launch `jmclaughlin724/homebrew-tap` (`brew install jmclaughlin724/tap/ast-codemap`)
+- [ ] Submit web MCP directory listings (Smithery, Glama, PulseMCP, `mcp.so`, `cursor.directory`)
 - [ ] Open PRs to `awesome-mcp-servers` (3 repos), `awesome-claude-code`, `awesome-rust`, `awesome-cli-apps`, and Oxc showcase
 - [ ] Launch Wave 1 (Tue: X/Bluesky thread + Nous Discord; Wed 9 AM ET: Show HN; Thu: `r/ClaudeCode`/`r/ClaudeAI`; Fri: `r/rust` + TWiR)
 - [ ] Launch Wave 2 (Tue: Publish `flagship-benchmark-article.md` → `r/programming` + LinkedIn carousel + newsletters; Thu: `r/LocalLLaMA` + `r/cursor` + Lifecycle Guardrails video)

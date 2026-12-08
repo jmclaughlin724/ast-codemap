@@ -17,7 +17,7 @@ Copy-paste PR entries, Discord `#showcase` posts, and editor recipes tailored to
 
 ### Claude Developers Discord `#showcase` Post
 ```markdown
-Built **ast-codemap** (`v0.3.0`) — a local Rust + SQLite plugin for Claude Code (7 read-only MCP tools + automatic `SessionStart` / `PreToolUse` / `PostToolUse` lifecycle hooks) so Claude stops burning turns grepping blind across `index.ts` barrels and workspace packages.
+Built **ast-codemap** (`v0.3.1`) — a local Rust + SQLite plugin for Claude Code (7 read-only MCP tools + automatic `SessionStart` / `PreToolUse` / `PostToolUse` lifecycle hooks) so Claude stops burning turns grepping blind across `index.ts` barrels and workspace packages.
 
 **Headless A/B benchmark on `facebook/react` (4,584 files, `claude-opus-5-5`):**
 - Turns: `27 → 7` (`24 → 4` tool calls)
@@ -43,7 +43,7 @@ Benchmarks & docs: https://jmclaughlin724.github.io/ast-codemap/benchmarks
 > **Why this converts well:** `ast-codemap` ships a native portable `Agent Plugins v1` bundle (`plugin.json` + `mcp.json` + `skills/ast-codemap/SKILL.md` + `codemap hook --agent hermes`) and achieved its **largest total token reduction (−65.4%)** on Hermes `v0.22.4` (`glm-5.3`).
 
 ```markdown
-Shipped **ast-codemap v0.3.0** as a portable **Agent Plugins v1** package for **Nous Hermes Agent** (`hermes plugins install jmclaughlin724/ast-codemap`).
+Shipped **ast-codemap v0.3.1** as a portable **Agent Plugins v1** package for **Nous Hermes Agent** (`hermes plugins install jmclaughlin724/ast-codemap`).
 
 It gives Hermes a 100% local Rust + SQLite v3 AST import graph, PageRank architecture hubs, exact transitive blast radius, covering tests, `CODEOWNERS`, and rename-aware git co-change coupling across TypeScript, JavaScript, Rust, Python, Go, and SQL — zero cloud calls, zero daemon.
 
@@ -68,7 +68,7 @@ Full benchmark methodology & scripts: https://jmclaughlin724.github.io/ast-codem
 ## 3. OpenAI Codex Community / Forum Showcase
 
 ```markdown
-**ast-codemap v0.3.0 — Local Rust AST blast-radius, covering tests & git co-change plugin for OpenAI Codex**
+**ast-codemap v0.3.1 — Local Rust AST blast-radius, covering tests & git co-change plugin for OpenAI Codex**
 
 When Codex researches a large monorepo with read-only shell grep loops, indirect imports behind `index.ts` barrels and workspace packages force multi-turn scans that still miss most callers.
 
@@ -92,7 +92,7 @@ Repo & docs: https://github.com/jmclaughlin724/ast-codemap · https://jmclaughli
 ## 4. Google Antigravity Community Showcase
 
 ```markdown
-**ast-codemap v0.3.0 — Native Antigravity plugin for instant AST blast radius, PageRank hubs & git co-changes**
+**ast-codemap v0.3.1 — Native Antigravity plugin for instant AST blast radius, PageRank hubs & git co-changes**
 
 `ast-codemap` ships a native `.antigravity-plugin/plugin.json` bundle, 7 read-only MCP tools, and an `--agent antigravity` hook adapter backed by a single local Rust + SQLite v3 binary (`0` cloud bytes).
 
@@ -124,7 +124,9 @@ I built **ast-codemap** (`MIT`, pure Rust + local SQLite v3, ~36 ms incremental 
 
 1. **Install the binary (no Rust toolchain needed):**
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
+   brew install jmclaughlin724/tap/ast-codemap
+   # or standalone installer:
+   # curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
    ```
 
 2. **Initialize your repo locally (gitignored, zero repo footprint):**

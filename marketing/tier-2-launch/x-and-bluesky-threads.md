@@ -89,10 +89,10 @@ Quick CLI: `cargo install ast-codemap`
 - **Post 5** *(attach `04-ecosystem-architecture.png`)*: Same as X Post 5.
 - **Post 6** *(link card to `https://github.com/jmclaughlin724/ast-codemap`)*:
   ```text
-  MIT open source, prebuilt SHA-256 binaries for macOS/Linux/Windows, and every benchmark is reproducible locally (`cargo run --release --example agent_vs_codemap`).
+  MIT open source, prebuilt SHA-256 binaries (macOS/Linux/Win), and reproducible benchmarks (`cargo run --release --example agent_vs_codemap`).
 
-  Docs & headless multi-agent tables: https://jmclaughlin724.github.io/ast-codemap/benchmarks
-  Repo: https://github.com/jmclaughlin724/ast-codemap
+  Install: `brew install jmclaughlin724/tap/ast-codemap` or `cargo install ast-codemap`
+  Docs: https://jmclaughlin724.github.io/ast-codemap/benchmarks
   ```
 
 ---
@@ -116,7 +116,7 @@ ast-codemap pairs 7 MCP tools with automatic lifecycle hooks:
 *(269 chars)*
 
 ```text
-Small systems detail we shipped in ast-codemap v0.3.0:
+Small systems detail we shipped in ast-codemap v0.3.1:
 
 It parses SQL (9 dialects via sqlparser) AND links Rust `sqlx::query_file!` / `include_str!` and Go `//go:embed` straight into the AST blast-radius graph.
 

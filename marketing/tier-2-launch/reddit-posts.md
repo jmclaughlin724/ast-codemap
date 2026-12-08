@@ -12,7 +12,7 @@
 ```markdown
 I got tired of watching Claude Code burn 10+ `Glob`/`Grep`/`Read` turns figuring out what breaks when editing a file — and still missing indirect callers behind `index.ts` barrels and half the relevant test suites.
 
-So I built **ast-codemap** (`v0.3.0`, MIT, pure Rust + local SQLite v3) as a native Claude Code marketplace plugin with **7 read-only MCP tools** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`).
+So I built **ast-codemap** (`v0.3.1`, MIT, pure Rust + local SQLite v3) as a native Claude Code marketplace plugin with **7 read-only MCP tools** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`).
 
 ### What happens on a real monorepo (`facebook/react`, 4,584 source files)
 When asked for the blast radius and covering tests of `Entrypoint/Pipeline.ts`, default `claude -p` (`claude-opus-5-5`) spent **35.7s**, **9 tool calls**, and **`$0.22`**, then had to stop at the round cap saying *"the transitive graph is too big to count exactly"* (**43% recall** — missed 136/148 indirect dependents behind `Entrypoint/index.ts` and workspace exports).
@@ -49,11 +49,11 @@ Supports **TypeScript, JavaScript, Rust, Python, Go, and SQL** (plus `sqlx::quer
 
 ## 2. `r/rust`
 - **Best Media:** `marketing/assets/images/04-ecosystem-architecture.png`
-- **Title:** `ast-codemap v0.3.0: Building a sub-second polyglot AST, SQL, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
+- **Title:** `ast-codemap v0.3.1: Building a sub-second polyglot AST, SQL, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
 - **Body:**
 
 ```markdown
-I just tagged **v0.3.0** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, Go, and SQL repositories into a single local SQLite v3 database so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
+I just tagged **v0.3.1** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, Go, and SQL repositories into a single local SQLite v3 database so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
 
 I wanted to share the Rust architecture and a few fun Crate/systems details from building it:
 
@@ -62,7 +62,7 @@ I wanted to share the Rust architecture and a few fun Crate/systems details from
 - **Parsers & Resolvers (parallelized via `rayon`):**
   - **TS/JS:** `oxc` (AST + semantic + isolated declaration skeletons + `import type` separation) + `oxc_resolver`. One tricky real-world bug we hit on `facebook/react`: fresh checkouts without `node_modules` fail `tsconfig.json` `"extends"` (e.g. `@tsconfig/strictest/tsconfig.json`). Adding a clean fallback keeps relative imports, barrel `index.ts` symbol filtering, ESM `.js`→`.ts` aliases, and workspace `package.json` `"exports"` resolving without `npm install`.
   - **Rust / Python / Go:** `tree-sitter` grammars + `cargo_metadata` / `pyproject-toml` / `go.work` workspace manifests.
-  - **SQL (new in v0.3.0):** `sqlparser` multi-dialect DDL & CTE-scope-aware catalog extractor (9 dialects + `auto`), plus **cross-language edges** linking Rust `sqlx::query_file*!` / `include_str!` / `include_bytes!` and Go `//go:embed` directly into the blast-radius graph.
+  - **SQL (new in v0.3):** `sqlparser` multi-dialect DDL & CTE-scope-aware catalog extractor (9 dialects + `auto`), plus **cross-language edges** linking Rust `sqlx::query_file*!` / `include_str!` / `include_bytes!` and Go `//go:embed` directly into the blast-radius graph.
   - **Git history & coupling:** `gix` (pure-Rust gitoxide) chronological commit walk with rename preservation across `git mv` so `.rs`/`.ts` ↔ `.sql` co-changes survive refactors.
   - **Graph & storage:** `petgraph` weighted PageRank + Tarjan SCC (load-time edges only — avoids false positives on React's 1,321 `import type` statements), persisted in bundled `rusqlite` SQLite v3 WAL.
 
@@ -76,7 +76,7 @@ I wanted to share the Rust architecture and a few fun Crate/systems details from
 | `hooks/post_edit_unchanged` | **9.93 ms** | Incremental cycle + `.codemap.toml` boundary check |
 | `codeowners/all_tracked` | **3.01 ms** | 7,280 files against 612 `CODEOWNERS` rules |
 
-Install via `cargo install ast-codemap` or `cargo binstall ast-codemap` (prebuilt SHA-256 releases for macOS/Linux/Windows x86_64 & arm64). Reproducible benchmarks: `cargo run --release --example agent_vs_codemap` and `cargo bench --bench codemap`.
+Install via `brew install jmclaughlin724/tap/ast-codemap`, `cargo install ast-codemap`, or `cargo binstall ast-codemap` (prebuilt SHA-256 releases for macOS/Linux/Windows x86_64 & arm64). Reproducible benchmarks: `cargo run --release --example agent_vs_codemap` and `cargo bench --bench codemap`.
 
 Repo: https://github.com/jmclaughlin724/ast-codemap · Docs: https://jmclaughlin724.github.io/ast-codemap/how-it-works
 ```
@@ -141,7 +141,8 @@ Works with **Cursor, Windsurf, Cline, Zed** via standard stdio MCP (`codemap mcp
 
 One-line CLI install (no Rust needed):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
+brew install jmclaughlin724/tap/ast-codemap
+# or: curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
 ```
 Then run `codemap init --local` in any repo.
 

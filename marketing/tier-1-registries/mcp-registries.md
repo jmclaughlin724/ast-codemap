@@ -57,7 +57,8 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 
 - **Install Binary Prerequisites:**
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
+  brew install jmclaughlin724/tap/ast-codemap
+  # or standalone installer: curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
   # or: cargo install ast-codemap
   ```
 
@@ -77,7 +78,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 3. **PulseMCP (`https://www.pulsemcp.com/submit`):**
    - Submit `https://github.com/jmclaughlin724/ast-codemap` with the short description above.
    - **Editorial Note for PulseMCP Weekly Newsletter:**
-     > Worth flagging for the weekly newsletter: `ast-codemap` v0.3.0 includes reproducible headless A/B MCP benchmarks across 4 agent harnesses (Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent) on `facebook/react` (4,584 files), cutting total session tokens 42.5%–65.4% and documenting real MCP wire-size lessons (including eliminating Antigravity disk spillovers and Codex dual-serializing `content` + `structuredContent`). Live benchmark tables: https://jmclaughlin724.github.io/ast-codemap/benchmarks
+     > Worth flagging for the weekly newsletter: `ast-codemap` v0.3.1 includes reproducible headless A/B MCP benchmarks across 4 agent harnesses (Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent) on `facebook/react` (4,584 files), cutting total session tokens 42.5%–65.4% and documenting real MCP wire-size lessons (including eliminating Antigravity disk spillovers and Codex dual-serializing `content` + `structuredContent`). Live benchmark tables: https://jmclaughlin724.github.io/ast-codemap/benchmarks
 4. **mcp.so (`https://mcp.so/submit`)** & **Cursor Directory (`https://cursor.directory/mcp`):**
    - Submit using the shared fields and `mcpServers` JSON above; highlight zero cloud bytes and TypeScript/JS/Rust/Python/Go/SQL monorepo support.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Generate the full Tier 2 shareable visual & video suite directly from live v0.3.0
+ * Generate the full Tier 2 shareable visual & video suite directly from live Cargo.toml version
  * benchmark data using takumi-js (Hanken Grotesk + IBM Plex Mono) + ffmpeg:
  *
  *   12 PNG Cards (marketing/assets/images/):
@@ -1128,7 +1128,7 @@ function buildCard06SqlCrossLangShot() {
     },
     children: [
       cardHeader(
-        "NEW IN v0.3.0 · NATIVE SQL AST + EMBEDDED QUERY EDGES",
+        `${VERSION} · NATIVE SQL AST + EMBEDDED QUERY EDGES`,
         "Edit a .sql schema — see every Rust, Go & TS caller",
         "9 SQL dialects + gix history"
       ),
@@ -1750,7 +1750,7 @@ function buildLinkedInSlide04() {
         },
         children: [
           text("GET STARTED IN 30 SECONDS", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 13, fontWeight: 600 }),
-          text("> cargo install ast-codemap   # or curl .../scripts/install.sh | sh", { color: PALETTE.ink, fontFamily: MONO, fontSize: 16, fontWeight: 600 }),
+          text("> brew install jmclaughlin724/tap/ast-codemap   # or cargo install ast-codemap", { color: PALETTE.ink, fontFamily: MONO, fontSize: 16, fontWeight: 600 }),
           text("> codemap init --local && codemap map", { color: PALETTE.green, fontFamily: MONO, fontSize: 16, fontWeight: 600 }),
         ],
       }),
@@ -1763,7 +1763,7 @@ function buildLinkedInSlide04() {
 /* Shared CTA End-Card Builders                                               */
 /* -------------------------------------------------------------------------- */
 
-function buildLandscapeCta(headline, metricsLine, commandLine = "$ cargo install ast-codemap    #  github.com/jmclaughlin724/ast-codemap") {
+function buildLandscapeCta(headline, metricsLine, commandLine = "$ brew install jmclaughlin724/tap/ast-codemap   # or cargo install ast-codemap") {
   return container({
     style: {
       width: 1920,
@@ -2273,7 +2273,7 @@ function renderZeroTouchFrame(t) {
                 children: [
                   text(installCmd.slice(0, typedLen) + (t < 1.9 ? "_" : ""), { color: PALETTE.ink, fontFamily: MONO, fontSize: 19, fontWeight: 600 }),
                   t >= 2.1
-                    ? text("[ok] Verified SHA-256 -> Installed codemap 0.3.0 (~/.local/bin/codemap)", { color: PALETTE.green, fontFamily: MONO, fontSize: 16 })
+                    ? text(`[ok] Verified SHA-256 -> Installed codemap ${cargoPkg.version} (~/.local/bin/codemap)`, { color: PALETTE.green, fontFamily: MONO, fontSize: 16 })
                     : null,
                 ].filter(Boolean),
               }),
@@ -2552,7 +2552,7 @@ function renderPolyglotSqlFrame(t) {
       cardHeader(
         "THE HIDDEN .SQL MIGRATION BUG GREP COULD NEVER CATCH",
         "Cross-language SQL & rename-aware git co-changes",
-        "v0.3.0 · Rust · Go · TS · SQL"
+        `${VERSION} · Rust · Go · TS · SQL`
       ),
       container({
         style: { display: "flex", gap: 28, flex: 1, marginTop: 22, marginBottom: 18 },
@@ -2672,7 +2672,7 @@ function renderContextCrushFrame(t) {
     return buildSquareCta(
       "155× smaller context. 10/10 core hubs.",
       "378,667 tokens -> 2,436 tokens in 7.6 ms via PageRank",
-      "$ cargo install ast-codemap   # or curl .../scripts/install.sh | sh",
+      "$ brew install jmclaughlin724/tap/ast-codemap   # or cargo install ast-codemap",
       "$ codemap init --local && codemap map --focus src/"
     );
   }
@@ -2818,7 +2818,7 @@ function renderVerticalShortGrepLie(t) {
           fontWeight: 700,
           lineHeight: 1.1,
         }),
-        pill("0 CLOUD BYTES · MIT OPEN SOURCE · v0.3.0", { fontSize: 20 }),
+        pill(`0 CLOUD BYTES · MIT OPEN SOURCE · ${VERSION}`, { fontSize: 20 }),
         container({
           style: { display: "flex", flexDirection: "column", gap: 14, width: "100%", backgroundColor: PALETTE.terminal, border: `2px solid ${PALETTE.brandBorder}`, borderRadius: 20, padding: 34 },
           children: [
@@ -2986,7 +2986,7 @@ function renderVerticalShort155x(t) {
         container({
           style: { display: "flex", flexDirection: "column", gap: 14, width: "100%", backgroundColor: PALETTE.terminal, border: `2px solid ${PALETTE.brandBorder}`, borderRadius: 20, padding: 34 },
           children: [
-            text("$ curl -fsSL .../scripts/install.sh | sh", { color: PALETTE.ink, fontFamily: MONO, fontSize: 24, fontWeight: 700 }),
+            text("$ brew install jmclaughlin724/tap/ast-codemap", { color: PALETTE.ink, fontFamily: MONO, fontSize: 24, fontWeight: 700 }),
             text("$ codemap init --local && codemap map", { color: PALETTE.green, fontFamily: MONO, fontSize: 24, fontWeight: 700 }),
           ],
         }),
