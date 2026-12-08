@@ -23,7 +23,7 @@ const clientBench = {
       <div>
         <p class="co-label m-0 flex items-center gap-2">
           <span class="co-dot-brand" aria-hidden="true"></span>
-          <span>Head-to-Head &middot; facebook/react (4,584 files)</span>
+          <span>facebook/react</span>
         </p>
         <h2 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
           Finding accuracy <span class="co-quiet">across 5 real tasks</span>
@@ -180,7 +180,7 @@ const clientBench = {
           <div>
             <p class="co-label m-0 flex items-center gap-2">
               <span class="co-dot-brand" aria-hidden="true"></span>
-              <span>Headless AI Agent Token Consumption &middot; facebook/react (4,584 files)</span>
+              <span>Headless AI Agent Token Consumption</span>
             </p>
             <p class="m-0 mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground" id="cm-bd-headless-note">
               Measured live across isolated headless runs (native Glob/Grep/Read vs. ast-codemap MCP + hooks). Total includes cached prompt turns; Fresh isolates new context + output tokens.
@@ -237,7 +237,7 @@ const clientBench = {
       <div>
         <p class="co-label m-0 flex items-center gap-2">
           <span class="co-dot-brand" aria-hidden="true"></span>
-          <span>Criterion 0.8.2 &middot; Apple M4 Max &middot; Log Scale</span>
+          <span>Apple M4 Max &middot; Log Scale</span>
         </p>
         <h3 class="co-h2 m-0! mt-2! border-0! p-0! text-[20px]! sm:text-[23px]!">
           Microbenchmark latencies
@@ -340,10 +340,10 @@ const clientBench = {
       { name: "codeowners/owners_of_every_tracked_file", val: 3.01, ms: "3.01 ms", desc: "Owners for all 7,280 tracked files · 95% CI 2.99–3.04 ms" },
       { name: "codeowners/parse", val: 3.26, ms: "3.26 ms", desc: "Compile 612 CODEOWNERS rules · 95% CI 3.19–3.33 ms" },
       { name: "hooks/pre_edit_repeat", val: 4.08, ms: "4.08 ms", desc: "PreToolUse hook subprocess on seen file · 95% CI 3.99–4.18 ms" },
-      { name: "graph/load_and_pagerank", val: 7.58, ms: "7.58 ms", desc: "4,584 nodes & 6,238 edges + PageRank · 95% CI 7.37–7.91 ms" },
+      { name: "graph/load_and_pagerank", val: 7.58, ms: "7.58 ms", desc: "8,380 AST edges + PageRank · 95% CI 7.37–7.91 ms" },
       { name: "hooks/post_edit_unchanged", val: 9.93, ms: "9.93 ms", desc: "PostToolUse cycle & boundary check · 95% CI 9.40–10.54 ms" },
       { name: "history/full_60_commits", val: 10.03, ms: "10.03 ms", desc: "gix walk + rename tracking + SQLite write · 95% CI 8.80–11.43 ms" },
-      { name: "index/resync_unchanged", val: 36.36, ms: "36.36 ms", desc: "Work-tree stat check across 4,584 files · 95% CI 35.57–37.37 ms" },
+      { name: "index/resync_unchanged", val: 36.36, ms: "36.36 ms", desc: "Work-tree stat check (~126k files/s) · 95% CI 35.57–37.37 ms" },
       { name: "hooks/session_start", val: 175.61, ms: "175.61 ms", desc: "Full SessionStart repo briefing on React · 95% CI 173.3–178.1 ms" },
       { name: "index/first_sync", val: 868.25, ms: "868.25 ms", desc: "Cold full AST + SQLite index (~5,280 files/s) · 95% CI 779–949 ms" },
     ];

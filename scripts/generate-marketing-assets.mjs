@@ -12,7 +12,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
@@ -2589,6 +2589,19 @@ async function main() {
   };
   writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + "\n", "utf8");
   console.log(`✓ Wrote ${MANIFEST_PATH}`);
+
+  const publicMediaDir = join(REPO_ROOT, "public", "media");
+  mkdirSync(publicMediaDir, { recursive: true });
+  for (const file of [
+    "agent-race-react-1080p.mp4",
+    "four-agent-battle-royale-1080p.mp4",
+    "lifecycle-guardrails-square.mp4",
+    "polyglot-sql-cochange-1080p.mp4",
+    "pagerank-context-crush-square.mp4",
+  ]) {
+    copyFileSync(join(VID_DIR, file), join(publicMediaDir, file));
+  }
+  console.log(`✓ Synced 5 MP4 videos to ${publicMediaDir}`);
 }
 
 main().catch((err) => {

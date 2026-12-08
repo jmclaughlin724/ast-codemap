@@ -7,13 +7,11 @@ sidebar:
   label: Introduction
 ---
 
-**Stop letting AI coding agents burn tokens on blind `Glob`/`Grep` guesswork — give them instant, 100%-accurate repo context (blast radius, covering tests, architecture hubs, `CODEOWNERS`, and git co-changes) in one local Rust binary.**
-
-By default, AI coding agents explore repositories with filename guesses (`Glob`), raw text scans (`Grep`), and full-file reads (`Read`). Text search misses real imports, path aliases, barrel re-exports, indirect tests, and commit history — burning tens of thousands of tokens while missing downstream files and tests a change actually affects.
-
-**`ast-codemap`** replaces that guesswork with a single local Rust binary (`codemap`) that parses **TypeScript, JavaScript, Rust, Python, Go, and SQL** — plus work-tree metadata for `CODEOWNERS` and `.git` commit history — into a local SQLite database, updates only changed files in milliseconds, and delivers answers automatically across **Claude Code, OpenAI Codex, Google Antigravity, Nous Hermes Agent**, and any stdio MCP client.
+`ast-codemap` (`codemap` CLI) indexes **TypeScript, JavaScript, Rust, Python, Go, and SQL** plus `CODEOWNERS` and `.git` history into a local SQLite graph, delivering exact blast radius, covering tests, and architecture hubs via lifecycle hooks, 7 read-only MCP tools, and a CLI.
 
 <VisualOverview />
+
+<DemoVideo src="/media/agent-race-react-1080p.mp4" ariaLabel="Default Grep vs. ast-codemap on facebook/react" />
 
 <CardGroup cols={3}>
   <Card title="MCP server" icon="wrench" href="/mcp-tools">
@@ -27,9 +25,7 @@ By default, AI coding agents explore repositories with filename guesses (`Glob`)
   </Card>
 </CardGroup>
 
-## When to use ast-codemap vs. LSP and Grep
-
-ast-codemap complements — rather than duplicates — your agent's built-in tools. Pick the right layer for the question:
+## Tool scope
 
 | Question | Best tool | Why |
 | --- | --- | --- |
@@ -55,7 +51,7 @@ Every supported ecosystem is indexed into the same local SQLite graph, including
 
 <CardGroup cols={2}>
   <Card title="Quickstart" icon="rocket" href="/quickstart">
-    Copy the tailored setup prompt for your coding agent — or install ast-codemap {{version}} manually in under two minutes.
+    Copy the setup prompt for your coding agent or install manually in under two minutes.
   </Card>
   <Card title="Agent integrations" icon="plug" href="/integrations">
     Configure user-level or project-level plugins, standalone MCP, and hooks across supported coding agents.

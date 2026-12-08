@@ -10,7 +10,7 @@ related:
   - /benchmarks
 ---
 
-`codemap hook [--agent <claude|codex|antigravity|hermes>] <action>` handles lifecycle events read from `stdin` and emits the exact wire JSON each agent harness expects. Claude Code input and output types are generated at build time from `@anthropic-ai/claude-agent-sdk@0.3.337`.
+`codemap hook [--agent <claude|codex|antigravity|hermes>] <action>` reads lifecycle events from `stdin` and emits each harness's wire JSON.
 
 <SpecStrip
   items={[
@@ -20,7 +20,9 @@ related:
   ]}
 />
 
-`--agent` selects the wire format (`claude` default, `codex`, `antigravity`, or `hermes`) so each harness receives its exact hook schema — see [Agent integrations](/integrations#setup-by-agent) for installation and config files.
+<DemoVideo src="/media/lifecycle-guardrails-square.mp4" square ariaLabel="Automatic SessionStart, PreToolUse, and PostToolUse lifecycle guardrails" />
+
+`--agent` selects the wire format (`claude` default, `codex`, `antigravity`, or `hermes`) — see [Agent integrations](/integrations#setup-by-agent) for config files.
 
 ## Session lifecycle
 
@@ -28,7 +30,7 @@ related:
 sequenceDiagram
   participant CC as Claude Code
   participant CM as codemap hook
-  participant DB as SQLite v3 Index
+  participant DB as SQLite Index
 
   CC->>CM: SessionStart (session-start)
   CM->>DB: Single-scan sync + hubs + diagnostics

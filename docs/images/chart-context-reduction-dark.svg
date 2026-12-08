@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 275" width="1040" height="275" role="img" aria-label="Context payload reduction chart comparing Default Agent search bytes versus ast-codemap">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 255" width="1040" height="255" role="img" aria-label="Context payload reduction chart comparing Default Agent search bytes versus ast-codemap">
   <defs>
     <pattern id="dots-ctx" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="1" cy="1" r="1" fill="#ECEBE5" fill-opacity="0.10"/>
@@ -18,17 +18,16 @@
       @media (prefers-reduced-motion: reduce) { .flow-def, .flow-cm { animation: none; } }
     </style>
   </defs>
-  <rect width="1040" height="275" rx="18" fill="#0E0E0D"/>
-  <rect width="1040" height="275" rx="18" fill="url(#dots-ctx)"/>
-  <rect x="0.75" y="0.75" width="1038.5" height="273.5" rx="17.25" fill="none" stroke="#2C2C29" stroke-width="1.2"/>
+  <rect width="1040" height="255" rx="18" fill="#0E0E0D"/>
+  <rect width="1040" height="255" rx="18" fill="url(#dots-ctx)"/>
+  <rect x="0.75" y="0.75" width="1038.5" height="253.5" rx="17.25" fill="none" stroke="#2C2C29" stroke-width="1.2"/>
 
   <!-- Header -->
-  <rect x="28" y="24" width="7" height="7" fill="#F26A1B"/>
-  <text x="44" y="31" class="lbl" fill="#8C8B83">BENCHMARK 02 · CONTEXT FOOTPRINT</text>
-  <text x="28" y="55" class="h1" fill="#ECEBE5">Context payload reduction (bytes)</text>
-  <rect x="810" y="24" width="202" height="28" rx="8" fill="#2A1C14" stroke="#F26A1B" stroke-opacity="0.5"/>
-  <text x="911" y="42" text-anchor="middle" class="m" fill="#FF8A47">25× – 179× smaller</text>
+  <text x="28" y="38" class="h1" fill="#ECEBE5">Context payload reduction (bytes)</text>
+  <rect x="810" y="18" width="202" height="28" rx="8" fill="#2A1C14" stroke="#F26A1B" stroke-opacity="0.5"/>
+  <text x="911" y="36" text-anchor="middle" class="m" fill="#FF8A47">25× – 179× smaller</text>
 
+  <g transform="translate(0,-20)">
   <!-- Chart body -->
   <rect x="28" y="70" width="984" height="184" rx="14" fill="#151514" stroke="#2C2C29"/>
 
@@ -65,4 +64,5 @@
   <rect x="240" y="222" width="19" height="12" rx="4" fill="#F26A1B"/>
   <text x="271" y="232" class="m" fill="#FF8A47">5.7 KB (25× bytes · 28.6× tok)</text>
   <text x="994" y="232" text-anchor="end" class="s" fill="#FF8A47">34 AST decls</text>
+  </g>
 </svg>

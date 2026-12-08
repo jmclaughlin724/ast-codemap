@@ -9,6 +9,7 @@ export default defineComponents({
     Callout: "./components/Callout.astro",
     Card: "./components/Card.astro",
     SpecStrip: "./components/SpecStrip.astro",
+    DemoVideo: "./components/DemoVideo.astro",
     RunlitFigure: "./components/RunlitFigure.astro",
     VisualOverview: "./components/VisualOverview.astro",
     VisualPipelineChart: "./components/VisualPipelineChart.astro",

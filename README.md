@@ -9,46 +9,23 @@
 [![crates.io](https://img.shields.io/crates/v/ast-codemap?style=flat-square&color=F26A1B&labelColor=141414)](https://crates.io/crates/ast-codemap)
 [![Docs](https://img.shields.io/badge/docs-live-141414?style=flat-square&labelColor=F26A1B)](https://jmclaughlin724.github.io/ast-codemap/)
 [![CI](https://img.shields.io/github/actions/workflow/status/jmclaughlin724/ast-codemap/ci.yml?branch=master&style=flat-square&labelColor=141414)](https://github.com/jmclaughlin724/ast-codemap/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-141414?style=flat-square&labelColor=67665F)](LICENSE)
 [![Glama MCP](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap/badges/score.svg)](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap)
 
-[Documentation](https://jmclaughlin724.github.io/ast-codemap/) &middot; [AI Setup Prompt](#set-up-with-your-ai-agent) &middot; [Quickstart](#install) &middot; [Benchmarks](#default-ai-agent-search-vs-ast-codemap) &middot; [Releases](https://github.com/jmclaughlin724/ast-codemap/releases)
+[Documentation](https://jmclaughlin724.github.io/ast-codemap/) &middot; [AI Setup Prompt](#set-up-with-your-ai-agent) &middot; [Quickstart](#install) &middot; [Benchmarks](#benchmarks) &middot; [Releases](https://github.com/jmclaughlin724/ast-codemap/releases)
 
-**Stop letting AI coding agents burn tokens on blind `Glob`/`Grep` guesswork — give them instant, 100%-accurate repo context (blast radius, covering tests, architecture hubs, `CODEOWNERS`, and git co-changes) in one local Rust binary.**
+**AST import graphs, blast radius, covering tests, `CODEOWNERS`, and git co-changes for AI coding agents.**
 
-By default, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** research repositories by guessing filenames (`Glob`), scanning raw text (`Grep`), and reading whole files (`Read`). Text search misses real imports, path aliases (`@/...`), barrel re-exports (`index.ts`), multi-hop tests, and git commit history — burning tens of thousands of tokens while **missing 57–94% of affected files and tests**.
+`ast-codemap` (`codemap` CLI) indexes **TypeScript, JavaScript, Rust, Python, Go, and SQL** plus `.git` history into `.codemap/index-v3.sqlite3`, and serves exact structural context via **lifecycle hooks, 7 read-only MCP tools, and a CLI**.
 
-**`ast-codemap`** (`codemap` CLI) parses your **TypeScript, JavaScript, Rust, Python, Go, and SQL** code — plus every non-ignored work-tree file for `CODEOWNERS`, ownership, and `.git` history — into a local SQLite index, stays fresh in milliseconds, and delivers exact answers automatically via **lifecycle hooks, 7 read-only MCP tools, and a CLI**.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-vs-codemap-race-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/agent-vs-codemap-race.svg" />
-  <img alt="Head-to-head comparison: Default AI Agent Search vs. ast-codemap on facebook/react" src="docs/images/agent-vs-codemap-race.svg" width="1120" />
-</picture>
+<img alt="Default Grep vs. ast-codemap on facebook/react" src="marketing/assets/gifs/agent-race-react.gif" width="1040" />
 
 ---
 
-## How it works
+## Benchmarks
 
-You don't need a background server, cloud account, or external language plugins. Everything runs locally on your machine in three simple steps:
+Measured on `facebook/react` (`edae846a9a`) and a 60-commit coupling fixture:
 
-1. **Builds a local map in under a second** — `ast-codemap` reads your source files, `CODEOWNERS`, and git commit history into a gitignored local file (`.codemap/index-v3.sqlite3`). Instead of storing full code bodies, it saves compact function/type/DDL outlines, real import and SQL catalog connections, test links, and which files historically change together.
-2. **Updates only what changed in milliseconds** — Every time your agent asks a question or edits a file, `ast-codemap` checks file timestamps (~36 ms across 4,584 files in `facebook/react`). Unchanged files are skipped; edited files re-index in ~10 ms.
-3. **Delivers answers automatically** — Lifecycle hooks brief your agent when a session starts, warn it before an edit (*who imports this file, which tests cover it, who owns it, and what `.sql`/config files usually change with it*), and check for broken imports or architecture violations right after every edit — alongside 7 read-only MCP tools and a full CLI.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-explainer-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/how-it-works-explainer.svg" />
-  <img alt="Step-by-step visual explainer showing how ast-codemap builds a local SQLite map and runs across every agent turn" src="docs/images/how-it-works-explainer.svg" width="1120" />
-</picture>
-
-> **Works alongside LSP:** `ast-codemap` answers repository structure, blast radius, tests, ownership, and commit history. Go-to-definition, symbol references, and compiler type errors still come from your editor or agent's LSP tool.
-
----
-
-## Default AI Agent Search vs. `ast-codemap`
-
-Instead of guessing from synthetic prompts, we benchmarked how a default agent searches (`Glob` + `Grep` + `Read`) directly against `ast-codemap` on **`facebook/react`** (4,584 source files, pinned at `edae846a9a`) and a 60-commit coupling repository:
+<img alt="4-agent headless A/B benchmark race on facebook/react" src="marketing/assets/gifs/four-agent-battle-royale.gif" width="1040" />
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-accuracy-dark.svg" />
@@ -65,47 +42,56 @@ Instead of guessing from synthetic prompts, we benchmarked how a default agent s
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-latencies-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="docs/images/chart-latencies.svg" />
-  <img alt="Criterion microbenchmark latencies for ast-codemap on facebook/react" src="docs/images/chart-latencies.svg" width="1040" />
+  <img alt="Query and hook latencies for ast-codemap on facebook/react" src="docs/images/chart-latencies.svg" width="1040" />
 </picture>
 
-### Interactive drill-downs
-
 <details>
-<summary><strong>1. Why Grep misses 92% of blast radius and 86% of tests on <code>Pipeline.ts</code></strong></summary>
+<summary><strong>1. Blast radius &amp; covering tests on <code>Pipeline.ts</code></strong></summary>
 
-- **What a default agent tries:** Running `Glob "*pipeline*test*"` on `facebook/react` matches two unrelated compiler error fixtures (`error.handle-unexpected-exception-pipeline.*`) and **0 of the 21 real test suites**. Running `Grep "Pipeline"` matches 40 files repo-wide — 27 are comments, docs, or unrelated packages, while **136 real downstream dependents** (and 18 of the 21 covering test suites, including cross-package workspace consumers and multi-hop tests like `DisjointSet-test.ts`, `CodegenReactiveFunction-test.ts`, `Logger-test.ts`, and `parseConfigPragma-test.ts`) import `Pipeline.ts` indirectly through `Entrypoint/index.ts` or workspace package specifiers without ever mentioning `"Pipeline"` in their text.
-- **What `ast-codemap` does:** Follows resolved AST and workspace `package.json` import edges (`tsconfig.json` `paths`, ESM `.js` → `.ts` aliases, and pure barrel symbol filtering — even with no `node_modules`) to return all **148 dependents** and all **21 test suites** in a `2.1 KB` (`455`-token) automatic pre-edit hook note (or `38.1 ms` in-process).
+- **Default search:** `Glob "*pipeline*test*"` hits **0 / 21** real test suites. `Grep "Pipeline"` returns 40 matches (27 false alarms) and misses **136 / 148** indirect callers importing through `Entrypoint/index.ts` or workspace package exports.
+- **`ast-codemap`:** Walks resolved AST and workspace `package.json` edges with pure barrel symbol filtering to return all **148 / 148** dependents and **21 / 21** test suites in `2.1 KB` (`455` tokens, `4.1 ms` pre-edit hook).
 
 </details>
 
 <details>
-<summary><strong>2. Why filename heuristics miss 80% of real architecture hubs</strong></summary>
+<summary><strong>2. Architecture hubs via weighted PageRank</strong></summary>
 
-- **What a default agent tries:** Looking for `*index*` and `*Entrypoint*` files in `babel-plugin-react-compiler/src` returns 17 files, hitting only **2 of the top 10** most-imported modules (`index.ts`, `HIR/index.ts`). It completely misses the real backbone of the compiler (`HIR/HIR.ts`, `CompilerError.ts`, `Utils/Result.ts`, `HIR/SourceLocation.ts`, `HIR/Environment.ts`, `HIR/Types.ts`, `HIR/visitors.ts`).
-- **What `ast-codemap` does:** Runs weighted PageRank over the actual import graph in **7.6 ms** and returns all **10 / 10** core hubs with compact public signatures (`9.4 KB` / `2,436` tokens vs. `1.68 MB` / `378,667` tokens for the package — **179× smaller bytes · 155× fewer tokens**).
-
-</details>
-
-<details>
-<summary><strong>3. Catching hidden <code>.sql</code> co-changes, layer violations, and real import cycles</strong></summary>
-
-- **Non-code co-changes:** Database migrations (`.sql`), schemas (`.proto`), and configs rarely share code identifiers with the `.ts`/`.rs`/`.py`/`.go` files that change alongside them. `ast-codemap` tracks commit history chronologically via `gix` (preserving history across `git mv` renames) to flag coupled files automatically.
-- **Zero false cycles on types:** `facebook/react` has **1,321 `import type` statements**. Naive text-based cycle checkers treat those as runtime dependencies; `ast-codemap` checks only load-time edges (and ignores Python `if TYPE_CHECKING:` blocks) while enforcing custom `.codemap.toml` `[[boundaries]]` rules in **9.9 ms** right after every edit.
+- **Default search:** `Glob "*index*" / "*Entrypoint*"` hits **2 / 10** real hubs in `babel-plugin-react-compiler/src`, missing `HIR/HIR.ts`, `CompilerError.ts`, `Utils/Result.ts`, and `HIR/Environment.ts`.
+- **`ast-codemap`:** Weighted PageRank returns **10 / 10** hubs with stripped declaration outlines in `9.4 KB` (`2,436` tokens vs. `1.68 MB` / `378,667` tokens raw — **155× fewer tokens**).
 
 </details>
 
 <details>
-<summary><strong>4. Reproduce every benchmark number on your own machine</strong></summary>
+<summary><strong>3. Non-code <code>.sql</code> co-changes &amp; zero false cycles</strong></summary>
+
+- **Git co-changes:** Tracks `.sql`, `.proto`, and config co-changes chronologically via `gix` across `git mv` renames (`6 / 6` pairs in `0.7 ms`).
+- **Load-time cycles &amp; boundaries:** Excludes `1,321` `import type` statements (and Python `if TYPE_CHECKING:`) from cycle detection while enforcing `.codemap.toml` `[[boundaries]]` in `9.9 ms` after every edit.
+
+</details>
+
+<details>
+<summary><strong>4. Reproduce locally</strong></summary>
 
 ```bash
-# Head-to-head accuracy and payload comparison (auto-fetches pinned React commit)
 cargo run --release --example agent_vs_codemap
-
-# Full Criterion microbenchmark suite (cold sync, resync, PageRank, CODEOWNERS, hooks, history)
 cargo bench --bench codemap
 ```
 
 </details>
+
+---
+
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-explainer-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/how-it-works-explainer.svg" />
+  <img alt="How ast-codemap builds a local SQLite map and runs across every agent turn" src="docs/images/how-it-works-explainer.svg" width="1040" />
+</picture>
+
+- **Index (`~868 ms` cold):** Parses declarations, import/SQL edges, tests, `CODEOWNERS`, and git co-changes into `.codemap/index-v3.sqlite3`.
+- **Sync (`~36 ms` warm):** `mtime`/size short-circuit skips unchanged files; single-file edits re-index in `~10 ms`.
+- **Deliver:** Automatic `SessionStart`, `PreToolUse`, and `PostToolUse` hooks, 7 read-only MCP tools, and a CLI.
 
 ---
 
@@ -225,35 +211,28 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
 
 </details>
 
-### User-level vs. project-level scope
-
-- **Browse MCP tools online:** View `ast-codemap`'s 7 read-only MCP tool schemas and quality score on the [Glama MCP server listing (`jmclaughlin724/ast-codemap`)](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap) or test interactively with [MCP Inspector](https://glama.ai/mcp/inspector).
-
-- **Install the CLI & plugin once at the user level (recommended):** `ast-codemap` is strictly opt-in per repo — in any directory without `.codemap.toml` or `.codemap/config.toml`, lifecycle hooks exit silently with zero token or disk overhead. Use project-scoped plugin/MCP configs (`claude plugin install --scope project`, `.mcp.json`, or `.codex/config.toml` + `.codex/hooks.json`) only when you want teammates cloning a repo to inherit the integration automatically.
-- **Activate indexing per project:** Run `codemap init` (commits `.codemap.toml` for team-shared boundaries, excludes, and CI) or `codemap init --local` (writes gitignored `.codemap/config.toml` for personal or OSS use with zero repo footprint).
-
 ### Manual CLI & plugin install
 
-Prebuilt binaries for **macOS (Apple Silicon & Intel)**, **Linux (`x86_64` & `aarch64`)**, and **Windows (`x86_64` & `aarch64`)** are published on [GitHub Releases](https://github.com/jmclaughlin724/ast-codemap/releases) with `SHA256SUMS`. When installed as an agent plugin, `scripts/codemap` (macOS/Linux) and `scripts/codemap.cmd` / `scripts/codemap.ps1` (Windows) automatically download and SHA-256-verify the matching release binary — **no Rust toolchain required** (falling back to `cargo build --release` when developing from source).
-
-To install the standalone `codemap` CLI onto your `PATH` (or grab a binary directly from [Releases](https://github.com/jmclaughlin724/ast-codemap/releases)):
+- **User-level default:** Install the CLI and plugin once globally — hooks stay silent in repos without `.codemap.toml` or `.codemap/config.toml`.
+- **Prebuilt binaries:** macOS, Linux, and Windows (`x86_64` & `aarch64`) on [GitHub Releases](https://github.com/jmclaughlin724/ast-codemap/releases) with `SHA256SUMS` (no Rust toolchain required).
+- **MCP directory:** Browse tool schemas on [Glama (`jmclaughlin724/ast-codemap`)](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap).
 
 ```bash
-# macOS / Linux via Homebrew
+# Homebrew (macOS / Linux)
 brew install jmclaughlin724/tap/ast-codemap
 
-# Or macOS / Linux standalone installer (prebuilt SHA-256-verified binary — no Rust toolchain required)
+# Standalone installer (macOS / Linux)
 curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
 
-# Windows PowerShell (prebuilt SHA-256-verified binary)
+# Windows PowerShell
 # irm https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.ps1 | iex
 
-# Or install via Cargo / cargo-binstall
+# Cargo / cargo-binstall
 cargo install ast-codemap
 # cargo binstall ast-codemap
 ```
 
-Then enable the plugin in your agent of choice:
+Enable the plugin in your agent:
 
 #### Claude Code
 

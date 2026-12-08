@@ -10,12 +10,12 @@ related:
   - /configuration
 ---
 
-Get ast-codemap [{{version}}](/changelog) running in your coding agent — and on the command line (`codemap`) — in under two minutes.
+Get `ast-codemap` running in your coding agent and terminal (`codemap`) in under two minutes.
 
 <SpecStrip
   items={[
     { label: "Install", value: "cargo install ast-codemap", note: "Or brew install jmclaughlin724/tap/ast-codemap" },
-    { label: "Languages", value: "TS · JS · Rust · Py · Go · SQL", note: "Built-in AST & resolvers · zero daemons" },
+    { label: "Languages", value: "TS · JS · Rust · Py · Go · SQL", note: "Built-in AST & module resolvers" },
     { label: "Scope Model", value: "User plugin · Per-repo init", note: "Install once globally; opt in per project" },
   ]}
 />
@@ -26,13 +26,13 @@ Get ast-codemap [{{version}}](/changelog) running in your coding agent — and o
 
 ## Scope at a glance [#user-level-vs-project-level-setup]
 
-Install the `codemap` CLI and agent plugin once at the **user level** — hooks exit silently with zero token or disk overhead in uninitialized folders. Then enable indexing **per repository** with `codemap init --local` (gitignored, zero repo footprint) or `codemap init` (committed `.codemap.toml` for team-shared rules and CI). See [Agent integrations](/integrations#choosing-user-level-vs-project-level-scope) for per-agent scope flags and team-shared plugin configs.
+Install the `codemap` CLI and agent plugin once at the **user level** (hooks stay silent in uninitialized repos), then activate **per repository** with `codemap init --local` (gitignored) or `codemap init` (committed `.codemap.toml`). See [Agent integrations](/integrations#choosing-user-level-vs-project-level-scope) for per-agent scope flags.
 
 ## Manual installation [#install-and-load-the-plugin]
 
 <Steps>
   <Step title="Install the codemap CLI">
-    Install the `codemap` binary onto your `PATH` from crates.io (or download a SHA-256-verified archive from [GitHub Releases]({{repository}}/releases)):
+    Install the `codemap` binary onto your `PATH` from crates.io, Homebrew, or [GitHub Releases]({{repository}}/releases) ([changelog](/changelog)):
 
     ```bash
     # macOS / Linux via Homebrew:

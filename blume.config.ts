@@ -93,7 +93,7 @@ export default defineConfig({
     ],
   },
   footer: {
-    copyright: "© 2026 ast-codemap · MIT License",
+    copyright: "© 2026 ast-codemap",
     links: [
       { label: "Quickstart", href: "/quickstart" },
       { label: "MCP tools", href: "/mcp-tools" },

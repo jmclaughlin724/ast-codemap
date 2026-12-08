@@ -18,18 +18,13 @@ const integrationsHref = `${base}/integrations`;
     <div class="grid items-center gap-8 lg:grid-cols-[1.05fr_0.95fr]">
       <!-- Left: Claim, Actions, Proof -->
       <div class="min-w-0">
-        <p class="co-label m-0 flex items-center gap-2">
-          <span class="co-dot-brand" aria-hidden="true"></span>
-          <span>Local Rust MCP &middot; Hooks &middot; CLI</span>
-        </p>
-
-        <h2 class="co-h1 m-0! mt-4! border-0! p-0!">
+        <h2 class="co-h1 m-0! border-0! p-0!">
           <span class="block">Instant repo context for AI agents.</span>
           <span class="co-quiet block">Zero blind Glob/Grep turns.</span>
         </h2>
 
         <p class="co-body mt-4 max-w-[460px] text-[15px]">
-          Parses TypeScript, JavaScript, Rust, Python, Go, and SQL plus git commit history into a local SQLite graph — handing Claude Code, Codex, Antigravity, and Hermes exact blast radius, tests, and owners in milliseconds.
+          AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes across TypeScript, JavaScript, Rust, Python, Go, and SQL.
         </p>
 
         <div class="mt-6 flex flex-wrap items-center gap-2.5">
@@ -39,16 +34,10 @@ const integrationsHref = `${base}/integrations`;
           </a>
           <a href={benchmarksHref} class="co-btn co-btn-line">Benchmarks</a>
           <a href={integrationsHref} class="co-btn co-btn-line">Agent integrations</a>
-        </div>
-
-        <div class="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <p class="co-label m-0 tracking-normal normal-case">
-            MIT &middot; prebuilt binaries &middot; 0 cloud bytes
-          </p>
           <button
             type="button"
             id="cm-vo-pause"
-            class="co-mono rounded-md px-2.5 py-1 text-[11px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] transition-colors hover:text-foreground"
+            class="co-mono ml-auto rounded-md px-2.5 py-1 text-[11px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] transition-colors hover:text-foreground"
           >
             Pause motion
           </button>
@@ -72,7 +61,7 @@ const integrationsHref = `${base}/integrations`;
               <span class="co-ping absolute inset-0 bg-brand"></span>
               <span class="relative size-1.5 bg-brand"></span>
             </span>
-            <span id="cm-vo-repo-lbl">facebook/react · 4,584 files</span>
+            <span id="cm-vo-repo-lbl">facebook/react</span>
           </button>
         </div>
 
@@ -127,23 +116,23 @@ const integrationsHref = `${base}/integrations`;
     <div class="flex flex-col justify-between gap-2 p-5">
       <dt class="co-label flex items-center justify-between">
         <span>Incremental Sync</span>
-        <span>4,584 files</span>
+        <span>mtime stat</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
         36.4 ms
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">mtime/size short-circuit skips unchanged code</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Skips unchanged files; edited files re-index in ~10 ms</p>
     </div>
 
     <div class="flex flex-col justify-between gap-2 p-5">
       <dt class="co-label flex items-center justify-between">
-        <span>Cloud Telemetry</span>
-        <span class="text-brand-ink">Local only</span>
+        <span>4-Agent Savings</span>
+        <span class="text-brand-ink">1.8&times;&ndash;2.7&times; faster</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        0 bytes
+        &minus;43% to &minus;65%
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Single local binary · zero background daemons</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Measured headless A/B session tokens across 4 agents</p>
     </div>
   </dl>
 
@@ -152,11 +141,7 @@ const integrationsHref = `${base}/integrations`;
     <div class="co-card flex flex-col gap-4 p-5 sm:p-6 lg:col-span-8">
       <div class="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p class="co-label m-0 flex items-center gap-2">
-            <span class="co-dot-brand" aria-hidden="true"></span>
-            <span>Agent Turn Trace &middot; Click Any Stage</span>
-          </p>
-          <h3 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
+          <h3 class="co-h2 m-0! border-0! p-0! text-[22px]! sm:text-[26px]!">
             Default search <span class="co-quiet">vs. ast-codemap</span>
           </h3>
         </div>
@@ -221,7 +206,7 @@ const integrationsHref = `${base}/integrations`;
           <text x="281" y="194" text-anchor="middle" class="cm-svg-s">oxc · tree-sitter</text>
 
           <rect x="414" y="152" width="150" height="60" rx="10" fill="var(--popover)" stroke="var(--border)" id="cm-vo-n-db" />
-          <text x="489" y="176" text-anchor="middle" class="cm-svg-t">SQLite v3</text>
+          <text x="489" y="176" text-anchor="middle" class="cm-svg-t">SQLite WAL</text>
           <text x="489" y="194" text-anchor="middle" class="cm-svg-s">PageRank · barrels</text>
 
           <rect x="618" y="152" width="130" height="60" rx="10" fill="var(--popover)" stroke="var(--brand)" stroke-width="2" id="cm-vo-n-out" />
@@ -425,7 +410,7 @@ const integrationsHref = `${base}/integrations`;
 
     /* --- Interactive Terminal Presets (Runlit CommandCard pattern) --- */
     const REPOS = [
-      { label: "facebook/react · 4,584 files", foot: "measured on facebook/react @ edae846a9a · local SQLite WAL" },
+      { label: "facebook/react", foot: "measured on facebook/react @ edae846a9a · local SQLite WAL" },
       { label: "ast-codemap · Rust + TS", foot: "measured on ast-codemap (0.44 MiB SQLite index · 100% parsed)" },
     ];
     let repoIdx = 0;

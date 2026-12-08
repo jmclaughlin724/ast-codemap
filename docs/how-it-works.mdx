@@ -10,7 +10,7 @@ related:
   - /mcp-tools
 ---
 
-ast-codemap is designed around a single engineering constraint: every query and agent hook must be **fast enough to run synchronously on every turn** without a background daemon, language server warmup, or stale cache.
+Every CLI query and agent hook runs synchronously on each turn with no background daemon or language server warmup.
 
 <RunlitFigure
   name="architecture-pipeline"
@@ -25,7 +25,7 @@ Every CLI command, MCP tool call, and modifying hook runs `inventory::sync` befo
 <VisualPipelineChart />
 
 1. **Work-tree walk (`ignore`)**: Walks the git work tree respecting `.gitignore`, `.git/info/exclude`, global git excludes, and `.codemap.toml`'s `exclude` globs, capturing `(mtime_ns, size)` for every non-ignored file. Non-AST files (docs, glossaries, configs, assets) are recorded as metadata-only rows (`lang = NULL`) without reading file contents, with `linguist-generated`/`linguist-vendored` attributes (plus GitHub Linguist lockfile defaults when unspecified) applied.
-2. **`stat` short-circuit**: If a file's `(mtime_ns, size)` matches the stored row in SQLite, ast-codemap skips reading the file completely — an unchanged 4,584-file repository verifies in ~36 ms.
+2. **`stat` short-circuit**: If a file's `(mtime_ns, size)` matches the stored row in SQLite, ast-codemap skips reading the file completely — unchanged repositories verify in ~36 ms.
 3. **Content hashing (`blake3`)**: When metadata changes on an AST-supported source file (for example after a `git checkout` or `touch`), ast-codemap hashes the file with `blake3`; if the digest matches the stored hash, only `(mtime_ns, size)` is updated without re-parsing.
 4. **Parallel AST extraction (`rayon`)**: Changed or new source files are parsed in parallel across CPU cores to extract symbols, declaration skeletons, and raw import items.
 5. **Cross-file resolution**:
@@ -62,6 +62,8 @@ Edges stored in the `imports` table carry a `kind`, a `weight` (the number of im
 
 ## Commit history, rename continuity, and logical coupling
 
+<DemoVideo src="/media/polyglot-sql-cochange-1080p.mp4" ariaLabel="Cross-language SQL and rename-aware git co-change impact" />
+
 Commit history is read directly from `.git` using `gix` (no `git` subprocesses):
 
 - **Bounded initial walk + incremental updates**: The first run walks at most `[history].max_commits` non-merge commits (default `10,000`; `0` for unlimited), skipping authors listed in `[history].exclude_authors`. Later runs walk only commits between the stored `history_head` and `HEAD`.
@@ -80,7 +82,7 @@ ast-codemap follows GitHub's documented `CODEOWNERS` specification:
 - Validates owner syntax (`@user`, `@org/team`, or email addresses) and reports syntax or owner errors in `diagnostics.codeowners_errors`.
 - Compiles rules into two `ignore::gitignore::Gitignore` matchers (`files_only` for single-segment wildcards like `docs/*`, and `with_parents` evaluated across the file and every ancestor directory taking the highest matching rule index).
 
-## SQLite v3 index layout
+## SQLite index layout
 
 All state lives in `.codemap/index-v3.sqlite3` in WAL mode with `STRICT` tables (stale `index-v1.sqlite3` and `index-v2.sqlite3` caches are deleted automatically):
 

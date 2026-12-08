@@ -13,11 +13,11 @@ related:
   - /usage-guide
 ---
 
-Every accuracy, token, payload-byte, index-size, and latency figure on this page is measured directly from ast-codemap {{version}} using reproducible benchmarks in this repository (`examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mjs`, and `benches/codemap.rs`) — never estimated.
+All figures below are measured directly from `examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mjs`, and `benches/codemap.rs` on `facebook/react` (`edae846a9a`) and a 60-commit coupling fixture.
 
 ## Default AI Agent Search vs. `ast-codemap`
 
-By default, AI coding agents research repositories with `Glob`, `Grep`, and full-file `Read` calls that match text patterns rather than resolved imports or git history. `examples/agent_vs_codemap.rs` runs five real engineering tasks head-to-head on **`facebook/react`** (4,584 AST source files / 7,164 tracked work-tree files, pinned at `edae846a9a`) and a 60-commit coupling fixture, alongside Criterion 0.8.2 engine microbenchmarks (`benches/codemap.rs`):
+<DemoVideo src="/media/four-agent-battle-royale-1080p.mp4" ariaLabel="4-agent headless benchmark race on facebook/react" />
 
 <BenchmarkDeck />
 
@@ -43,9 +43,9 @@ Every baseline variant and `codemap` query from `examples/agent_vs_codemap.rs`, 
 3. **Import authority beats filename heuristics**: Weighted PageRank ranks the modules code actually depends on rather than files that happen to contain `index` or `Entrypoint` in their path.
 4. **Git history catches non-code coupling**: SQL migrations, `.proto` schemas, and configs share commit history with source files even when they share zero code identifiers.
 
-## Itemized context payload and headless agent token consumption
+## Context payload and headless agent token consumption
 
-Raw payload compression measures how many bytes and BPE tokens each query puts into context; end-to-end headless multi-agent runs measure actual API token consumption, tool calls, and wall-clock time across full agent loops.
+<DemoVideo src="/media/pagerank-context-crush-square.mp4" square ariaLabel="PageRank context compression: 378k to 2.4k tokens" />
 
 ### 1. Single-call payload footprint (bytes & BPE tokens)
 
@@ -59,7 +59,7 @@ Exact UTF-8 byte counts and `tiktoken` (`o200k_base` and `cl100k_base`) token co
 
 ### 2. End-to-end headless multi-agent session benchmarks
 
-Each installed agent CLI was run headlessly on identical baseline (`Glob`/`Grep`/`Read`) vs. `ast-codemap` MCP + hooks checkouts of **`facebook/react`** (`edae846a9a`, 4,584 source files), capped at **6 tool-call rounds** on refreshed Claude Code and Antigravity runs (and **4 rounds** on preserved Hermes and Codex runs):
+Isolated baseline (`Glob`/`Grep`/`Read`) vs. `ast-codemap` MCP + hooks runs on `facebook/react` (`edae846a9a`), capped at **6 tool-call rounds** on Claude Code and Antigravity (**4 rounds** on Hermes and Codex):
 
 | Agent & model | Completed A/B tasks | Total session tokens (Without → With) | Total Δ | Fresh + output tokens (Without → With) | Fresh Δ | LLM turns / tool calls | Wall time (Without → With) | Avg recall |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -133,7 +133,7 @@ Inspect the full per-task token decomposition (uncached input, prompt-cache read
 Median and p95 wall-clock timings across 10 warm subprocess invocations of `target/release/codemap` (including OS process startup, incremental `stat` sync, query execution, and JSON serialization):
 
 <Tabs>
-  <Tab title="facebook/react (4,584 AST / 7,164 tracked files)">
+  <Tab title="facebook/react">
     | Command | Median | p95 | Output size |
     | --- | --- | --- | --- |
     | `codemap symbols compileProgram --json` | **138.6 ms** | 174.4 ms | 416 B |
@@ -147,7 +147,7 @@ Median and p95 wall-clock timings across 10 warm subprocess invocations of `targ
     *`project` is slower on React because it inspects all workspace manifests and runs `cargo metadata` for React Compiler's Rust sub-crate.*
   </Tab>
 
-  <Tab title="ast-codemap v0.3.0 (30 AST / 131 tracked files)">
+  <Tab title="ast-codemap">
     | Command | Median | p95 | Output size |
     | --- | --- | --- | --- |
     | `codemap symbols PageRank --json` | **19.9 ms** | 40.9 ms | 806 B |
@@ -164,7 +164,7 @@ Median and p95 wall-clock timings across 10 warm subprocess invocations of `targ
 Inside a running Claude Code, Codex, Antigravity, or Hermes session, `codemap mcp` stays resident over stdio, eliminating subprocess startup and keeping parsers warm in memory. Structural queries run directly in SQLite/RAM right after the ~36 ms `stat` sync on React (~1–2 ms on smaller repos).
 :::
 
-<Expandable title="View itemized Criterion 0.8.2 microbenchmark table (medians, 95% confidence intervals, and execution mode)">
+<Expandable title="View itemized Criterion microbenchmark table (medians, 95% CI, and execution mode)">
 
 | Benchmark (`benches/codemap.rs`) | Mode | Corpus | Median | 95% CI | Operation measured |
 | --- | --- | --- | --- | --- | --- |
@@ -180,11 +180,11 @@ Inside a running Claude Code, Codex, Antigravity, or Hermes session, `codemap mc
 
 </Expandable>
 
-## Corpus anatomy and SQLite v3 footprint
+## Corpus anatomy and SQLite footprint
 
-Indexing `facebook/react` (JavaScript, Flow, TypeScript, and Rust) and `ast-codemap` itself (Rust, TypeScript, JavaScript, and SQL) produces the following SQLite v3 indexes (`.codemap/index-v3.sqlite3`):
+Indexing `facebook/react` and `ast-codemap` produces the following `.codemap/index-v3.sqlite3` indexes:
 
-| Metric | `facebook/react` | `ast-codemap` (v0.3.0) |
+| Metric | `facebook/react` | `ast-codemap` |
 | --- | --- | --- |
 | **Work-tree files tracked (`files` table)** | **7,164** *(4,584 AST + 2,580 non-AST metadata)* | **133** *(31 AST + 102 non-AST metadata)* |
 | **AST-parsed source files** | 4,584 | 31 |
@@ -193,7 +193,7 @@ Indexing `facebook/react` (JavaScript, Flow, TypeScript, and Rust) and `ast-code
 | **Unparsed breakdown** | 323 Flow-only (`flow`), 61 syntax-error test fixtures | 0 |
 | **Extracted symbols** | 17,461 *(excludes CommonJS `require(...)` bindings)* | 784 |
 | **Resolved internal edges** | **8,380** *(incl. workspace `package.json` imports w/o `node_modules`)* | **181** *(incl. Rust `include_str!` → `src/schema.sql`)* |
-| **SQLite v3 index size on disk** | **12.0 MiB** *(with commit history; ~8.4 MiB AST-only)* | **0.75 MiB** |
+| **SQLite index size on disk** | **12.0 MiB** *(with commit history; ~8.4 MiB AST-only)* | **0.75 MiB** |
 
 :::info[Flow, JSX, workspace packages, and uninstalled `tsconfig.json` resilience on React]
 On `facebook/react`, ast-codemap parses **100%** of TypeScript files (553/553), **100%** of Rust files (122/122, including 15 with inline `#[cfg(test)]`), and **90.2%** of JavaScript files (3,525/3,909) thanks to JSX-in-`.js` parsing and TSX fallback for `@flow` files. Even in a fresh checkout without `node_modules` (where `babel-plugin-react-compiler/tsconfig.json` extends `@tsconfig/strictest/tsconfig.json`), ast-codemap falls back cleanly on tsconfig load errors and resolves in-tree workspace packages via `package.json` `"exports"` / `"main"`, relative imports, barrel `index.ts` re-exports, and `#imports`. The remaining 323 Flow-only files are tagged explicitly with `unparsed_reason = "flow"` in `diagnostics`.
@@ -205,7 +205,7 @@ On `facebook/react`, ast-codemap parses **100%** of TypeScript files (553/553), 
 | --- | --- |
 | **Hardware** | Apple M4 Max (14 cores), 36 GB RAM, macOS arm64 |
 | **Toolchain & build** | Rust 1.100.1 (MSRV 1.98), `release` profile (`lto = "thin"`, `codegen-units = 1`) |
-| **Benchmark harnesses** | `examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mjs`, Criterion 0.8.2 (`benches/codemap.rs`) |
+| **Benchmark harnesses** | `examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mjs`, Criterion (`benches/codemap.rs`) |
 | **Payload tokenizer** | `tiktoken` (`o200k_base` & `cl100k_base`) on exact `facebook/react` command outputs |
 | **Headless agents tested** | Claude Code `2.1.339` (`claude-opus-5-5`), OpenAI Codex `0.172.0`, Google Antigravity `1.5.25` (`gemini-4-neon-high`), Nous Hermes Agent `0.22.4` (`glm-5.3`) |
 | **Primary corpus** | `facebook/react` at pinned commit `edae846a9a17442c00429f2b15375afbfa0376c9` |
@@ -215,7 +215,7 @@ On `facebook/react`, ast-codemap parses **100%** of TypeScript files (553/553), 
 
 ### Per-harness CLI isolation & telemetry capture
 
-`scripts/bench-headless-agents.mjs` runs each installed coding agent CLI headlessly on two identical checkouts of **`facebook/react` (`edae846a9a`, 4,584 source files)** — a clean baseline checkout without `.codemap.toml` vs. an indexed checkout wired to `codemap mcp`:
+`scripts/bench-headless-agents.mjs` runs each installed coding agent CLI headlessly on two identical checkouts of **`facebook/react` (`edae846a9a`)** — a clean baseline checkout without `.codemap.toml` vs. an indexed checkout wired to `codemap mcp`:
 
 - **Claude Code (`claude -p --output-format json`)**: `--setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence --tools "Glob,Grep,Read"` with `ENABLE_TOOL_SEARCH=false`, comparing native `Glob,Grep,Read` against `Glob,Grep,Read,mcp__ast-codemap__*` plus `SessionStart`/`PreToolUse` `--settings` hooks.
 - **OpenAI Codex (`codex exec --json`)**: `--ephemeral --ignore-user-config -s read-only`, comparing vanilla read-only search against `-c mcp_servers.ast-codemap.*` + `.agents/skills/ast-codemap/SKILL.md`.
