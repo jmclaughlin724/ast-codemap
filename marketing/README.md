@@ -69,7 +69,7 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
 ## Execution Checklist
 
 - [x] Commit & push updated `public/og/*.png`, `docs/images/*.svg`, `server.json`, `glama.json`, `scripts/install.{sh,ps1}`, `Cargo.toml` binstall metadata, and redesigned billboard visuals (`marketing/assets/*`)
-- [x] Apply GitHub Repo description, homepage, 12 topics in [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md), and generate redesigned `public/og/github-social-preview.png` (re-upload in GitHub `Settings → General → Social preview` after signing in)
+- [x] Apply GitHub Repo description, homepage, 12 topics in [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md), and upload redesigned `public/og/github-social-preview.png` in GitHub `Settings → General → Social preview`
 - [x] Publish to Official MCP Registry (`mcp-publisher publish`, `io.github.jmclaughlin724/ast-codemap@0.3.1`) and launch `jmclaughlin724/homebrew-tap` (`brew install jmclaughlin724/tap/ast-codemap`)
 - [x] Audit & seed web MCP directories (Glama.ai indexed at `glama.ai/mcp/servers/jmclaughlin724/ast-codemap` — ready to claim via GitHub OAuth; PulseMCP auto-syncs Official MCP Registry; Smithery retired; `mcp.so` paid-only; `cursor.directory` → `grok-build.directory`)
 - [x] Submit eligible Awesome-list & ecosystem entries (`punkpeye/awesome-mcp-servers` PR #22202, `oxc-project/oxc` Discussion #31007; remaining repos archived, PRs disabled, or eligibility-gated — `awesome-claude-code` manual form eligible `2026-12-13`, `awesome-rust` requires `> 50` stars)
