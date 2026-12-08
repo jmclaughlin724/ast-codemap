@@ -3,7 +3,7 @@
   "name": "io.github.jmclaughlin724/ast-codemap",
   "title": "ast-codemap",
   "description": "Local Rust AST import graph, blast radius, tests, CODEOWNERS & git co-changes for AI coding agents.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "websiteUrl": "https://jmclaughlin724.github.io/ast-codemap",
   "repository": {
     "url": "https://github.com/jmclaughlin724/ast-codemap",

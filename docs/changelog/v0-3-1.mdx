@@ -1,0 +1,17 @@
+---
+title: 0.3.1
+description: Package, plugin, docs, and MCP server rename to ast-codemap, refreshed prebuilt release binaries, and crates.io OIDC Trusted Publishing.
+type: changelog
+date: "2026-12-08T06:20:00Z"
+changelog:
+  version: 0.3.1
+  category: Improvements
+---
+
+A packaging and release-alignment update unifying the repository, `crates.io` crate, documentation site, Official MCP Registry entry, and agent plugins under `ast-codemap`, rebuilding all prebuilt binaries after the rename, and verifying end-to-end `crates.io` OIDC Trusted Publishing.
+
+## Highlights
+
+- **Unified `ast-codemap` package, docs & plugin identity**: Renamed the GitHub repository (`jmclaughlin724/ast-codemap`), `crates.io` package (`ast-codemap`), documentation site base path (`/ast-codemap`), Official MCP Registry identifier (`io.github.jmclaughlin724/ast-codemap`), and all native agent plugin/skill manifests (Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent) to `ast-codemap`, while preserving the `codemap` CLI binary name, `[lib] name = "codemap"`, `.codemap.toml` / `.codemap/` config and cache paths, and `codemap-<target>` release archive prefix.
+- **Refreshed prebuilt release binaries**: Rebuilt all 6 target archives (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`) plus `SHA256SUMS` from post-rename `master` so prebuilt binaries report `serverInfo.name = "ast-codemap"` over MCP stdio (`v0.3.0` archives were compiled prior to the rename).
+- **End-to-end `crates.io` OIDC Trusted Publishing**: Automated tag-driven publishing of `ast-codemap` from `.github/workflows/release.yml` via GitHub Actions OIDC Trusted Publishing, paired with automatic post-release `Deploy docs to Pages` synchronization.

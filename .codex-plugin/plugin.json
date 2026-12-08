@@ -1,6 +1,6 @@
 {
   "name": "ast-codemap",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Give Codex instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
   "skills": "./skills/",
   "mcpServers": "./mcp.json",
