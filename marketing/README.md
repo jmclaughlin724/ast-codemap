@@ -68,10 +68,10 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
 
 ## Execution Checklist
 
-- [x] Commit & push updated `public/og/*.png`, `docs/images/*.svg`, `server.json`, `glama.json`, `scripts/install.{sh,ps1}`, and `Cargo.toml` binstall metadata
-- [x] Upload `public/og/github-social-preview.png` in GitHub Repo `Settings → General → Social preview` and apply the 12 topics in [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md)
+- [x] Commit & push updated `public/og/*.png`, `docs/images/*.svg`, `server.json`, `glama.json`, `scripts/install.{sh,ps1}`, `Cargo.toml` binstall metadata, and redesigned billboard visuals (`marketing/assets/*`)
+- [x] Apply GitHub Repo description, homepage, 12 topics in [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md), and generate redesigned `public/og/github-social-preview.png` (re-upload in GitHub `Settings → General → Social preview` after signing in)
 - [x] Publish to Official MCP Registry (`mcp-publisher publish`, `io.github.jmclaughlin724/ast-codemap@0.3.1`) and launch `jmclaughlin724/homebrew-tap` (`brew install jmclaughlin724/tap/ast-codemap`)
-- [ ] Submit web MCP directory listings (Smithery, Glama, PulseMCP, `mcp.so`, `cursor.directory`)
-- [ ] Open PRs to `awesome-mcp-servers` (3 repos), `awesome-claude-code`, `awesome-rust`, `awesome-cli-apps`, and Oxc showcase
-- [ ] Launch Wave 1 (Tue: X/Bluesky thread + Nous Discord; Wed 9 AM ET: Show HN; Thu: `r/ClaudeCode`/`r/ClaudeAI`; Fri: `r/rust` + TWiR)
-- [ ] Launch Wave 2 (Tue: Publish `flagship-benchmark-article.md` → `r/programming` + LinkedIn carousel + newsletters; Thu: `r/LocalLLaMA` + `r/cursor` + Lifecycle Guardrails video)
+- [x] Audit & seed web MCP directories (Glama.ai indexed at `glama.ai/mcp/servers/jmclaughlin724/ast-codemap` — ready to claim via GitHub OAuth; PulseMCP auto-syncs Official MCP Registry; Smithery retired; `mcp.so` paid-only; `cursor.directory` → `grok-build.directory`)
+- [x] Submit eligible Awesome-list & ecosystem entries (`punkpeye/awesome-mcp-servers` PR #22202, `oxc-project/oxc` Discussion #31007; remaining repos archived, PRs disabled, or eligibility-gated — `awesome-claude-code` manual form eligible `2026-12-13`, `awesome-rust` requires `> 50` stars)
+- [ ] Launch Wave 1 (LinkedIn published; X 6-post thread & `r/ClaudeCode` staged; remaining: Bluesky, Nous/Claude Discord, Show HN, staggered `r/rust` + TWiR)
+- [ ] Launch Wave 2 (Publish `flagship-benchmark-article.md` → `r/programming` + newsletters; staggered `r/LocalLLaMA` + `r/cursor` + Lifecycle Guardrails video)
