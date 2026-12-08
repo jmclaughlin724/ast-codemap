@@ -6,73 +6,73 @@
       "file": "images/01-anatomy-missed-blast-radius.png",
       "width": 1600,
       "height": 900,
-      "bytes": 67340
+      "bytes": 59923
     },
     {
       "file": "images/02-headless-4-agent-scorecard.png",
       "width": 1600,
       "height": 900,
-      "bytes": 69866
+      "bytes": 63551
     },
     {
       "file": "images/03-codemap-vs-lsp-grep-rag.png",
       "width": 1600,
       "height": 900,
-      "bytes": 74371
+      "bytes": 69581
     },
     {
       "file": "images/04-ecosystem-architecture.png",
       "width": 1600,
       "height": 900,
-      "bytes": 72700
+      "bytes": 66717
     },
     {
       "file": "images/05-terminal-shot-pretooluse-hook.png",
       "width": 1600,
       "height": 900,
-      "bytes": 63433
+      "bytes": 58589
     },
     {
       "file": "images/06-terminal-shot-sql-cross-lang.png",
       "width": 1600,
       "height": 900,
-      "bytes": 81656
+      "bytes": 74074
     },
     {
       "file": "images/07-terminal-shot-boundaries-toml.png",
       "width": 1600,
       "height": 900,
-      "bytes": 66945
+      "bytes": 58946
     },
     {
       "file": "images/08-team-token-roi-calculator.png",
       "width": 1600,
       "height": 900,
-      "bytes": 70679
+      "bytes": 60442
     },
     {
       "file": "images/linkedin-slide-01-hook.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 53765
+      "bytes": 52416
     },
     {
       "file": "images/linkedin-slide-02-react-proof.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 66924
+      "bytes": 65123
     },
     {
       "file": "images/linkedin-slide-03-guardrails.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 57008
+      "bytes": 55098
     },
     {
       "file": "images/linkedin-slide-04-local-rollout.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 63298
+      "bytes": 58562
     }
   ],
   "videos": [
@@ -82,7 +82,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 23.8,
-      "bytes": 432314
+      "bytes": 417545
     },
     {
       "file": "videos/lifecycle-guardrails-square.mp4",
@@ -90,7 +90,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 18,
-      "bytes": 249043
+      "bytes": 242007
     },
     {
       "file": "videos/zero-touch-install-1080p.mp4",
@@ -98,7 +98,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 15.5,
-      "bytes": 294057
+      "bytes": 243113
     },
     {
       "file": "videos/four-agent-battle-royale-1080p.mp4",
@@ -106,7 +106,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 18.5,
-      "bytes": 433897
+      "bytes": 397073
     },
     {
       "file": "videos/polyglot-sql-cochange-1080p.mp4",
@@ -114,7 +114,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 17,
-      "bytes": 329337
+      "bytes": 307833
     },
     {
       "file": "videos/pagerank-context-crush-square.mp4",
@@ -122,7 +122,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 16,
-      "bytes": 226258
+      "bytes": 207767
     },
     {
       "file": "videos/vertical-short-grep-lie-9x16.mp4",
@@ -130,7 +130,7 @@
       "height": 1920,
       "fps": 24,
       "duration_s": 19,
-      "bytes": 278588
+      "bytes": 253641
     },
     {
       "file": "videos/vertical-short-155x-context-9x16.mp4",
@@ -138,39 +138,39 @@
       "height": 1920,
       "fps": 24,
       "duration_s": 17,
-      "bytes": 248560
+      "bytes": 230733
     }
   ],
   "gifs": [
     {
       "file": "gifs/agent-race-react.gif",
       "width": 1040,
-      "bytes": 501312
+      "bytes": 543101
     },
     {
       "file": "gifs/lifecycle-guardrails-square.gif",
       "width": 760,
-      "bytes": 352865
+      "bytes": 356282
     },
     {
       "file": "gifs/zero-touch-install.gif",
       "width": 1040,
-      "bytes": 331397
+      "bytes": 272795
     },
     {
       "file": "gifs/four-agent-battle-royale.gif",
       "width": 1040,
-      "bytes": 569771
+      "bytes": 526478
     },
     {
       "file": "gifs/polyglot-sql-cochange.gif",
       "width": 1040,
-      "bytes": 409938
+      "bytes": 372609
     },
     {
       "file": "gifs/pagerank-context-crush-square.gif",
       "width": 760,
-      "bytes": 402332
+      "bytes": 351549
     }
   ]
 }

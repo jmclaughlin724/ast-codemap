@@ -236,9 +236,9 @@ function buildMainSocialCard({ width, height, padX, padY }) {
   const brRatio = Math.round(brTokDef / Math.max(1, brTokCm));
 
   const kpis = [
-    { value: "148 / 148", label: "Exact blast radius + 21 tests" },
-    { value: `${brRatio}× smaller`, label: `${brTokCm}-token PreToolUse hook` },
-    { value: "36 ms sync", label: "PageRank hubs & git co-changes" },
+    { value: "148 / 148", label: "Blast radius + 21 tests" },
+    { value: `${brRatio}× smaller`, label: `Pre-edit context (${brTokCm} tok)` },
+    { value: "36 ms", label: "Incremental graph sync" },
   ];
 
   return container({
@@ -310,7 +310,7 @@ function buildMainSocialCard({ width, height, padX, padY }) {
           // Left Column: 3 Stacked KPI Cards
           container({
             style: {
-              flex: 0.82,
+              flex: 0.8,
               display: "flex",
               flexDirection: "column",
               gap: 12,
@@ -326,21 +326,21 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                   backgroundColor: PALETTE.card,
                   border: `1px solid ${PALETTE.border}`,
                   borderRadius: 14,
-                  paddingLeft: 20,
+                  paddingLeft: 22,
                   paddingRight: 20,
                 },
                 children: [
                   text(k.value, {
                     color: PALETTE.ink,
                     fontFamily: DISPLAY,
-                    fontSize: 32,
+                    fontSize: 36,
                     fontWeight: 700,
                     letterSpacing: "-0.03em",
                   }),
                   text(k.label, {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
-                    fontSize: 16,
+                    fontSize: 17,
                     fontWeight: 600,
                   }),
                 ],
@@ -354,7 +354,7 @@ function buildMainSocialCard({ width, height, padX, padY }) {
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
-              flex: 1.18,
+              flex: 1.2,
               backgroundColor: PALETTE.card,
               border: `1px solid ${PALETTE.border}`,
               borderRadius: 16,
@@ -385,10 +385,10 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                           backgroundColor: PALETTE.brand,
                         },
                       }),
-                      text("FACEBOOK/REACT · BLAST RADIUS", {
+                      text("BLAST RADIUS · TOKENS", {
                         color: PALETTE.ink,
                         fontFamily: MONO,
-                        fontSize: 14.5,
+                        fontSize: 15,
                         fontWeight: 600,
                         letterSpacing: "0.05em",
                       }),
@@ -425,10 +425,10 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                 style: { flex: 1, display: "flex", flexDirection: "column" },
                 children: rows.map((r, idx) =>
                   agentBarRow(r, {
-                    nameSize: 19,
+                    nameSize: 20,
                     badgeSize: 16,
-                    iconSize: 20,
-                    barHeight: 9,
+                    iconSize: 21,
+                    barHeight: 11,
                     isLast: idx === rows.length - 1,
                   })
                 ),
@@ -455,7 +455,7 @@ function buildMainSocialCard({ width, height, padX, padY }) {
             fontSize: 16.5,
             fontWeight: 500,
           }),
-          text("100% local · Rust + SQLite", {
+          text("jmclaughlin724.github.io/ast-codemap", {
             color: PALETTE.brandBright,
             fontFamily: MONO,
             fontSize: 16.5,
@@ -526,27 +526,21 @@ function buildBenchmarksCard() {
             ],
           }),
           container({
-            style: {
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              backgroundColor: PALETTE.card,
-              border: `1px solid ${PALETTE.border}`,
-              borderRadius: 999,
-              paddingLeft: 16,
-              paddingRight: 16,
-              paddingTop: 7,
-              paddingBottom: 7,
-            },
+            style: { display: "flex", alignItems: "center", gap: 16 },
             children: [
               container({
-                style: { width: 9, height: 9, borderRadius: 999, backgroundColor: PALETTE.brand },
+                style: { display: "flex", alignItems: "center", gap: 7 },
+                children: [
+                  container({ style: { width: 12, height: 12, borderRadius: 3, backgroundColor: PALETTE.barDef } }),
+                  text("Default", { color: PALETTE.muted, fontFamily: MONO, fontSize: 16, fontWeight: 600 }),
+                ],
               }),
-              text("facebook/react · 4,584 files", {
-                color: PALETTE.muted,
-                fontFamily: MONO,
-                fontSize: 16,
-                fontWeight: 600,
+              container({
+                style: { display: "flex", alignItems: "center", gap: 7 },
+                children: [
+                  container({ style: { width: 12, height: 12, borderRadius: 3, backgroundColor: PALETTE.brand } }),
+                  text("ast-codemap", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 16, fontWeight: 600 }),
+                ],
               }),
             ],
           }),
@@ -611,7 +605,7 @@ function buildBenchmarksCard() {
                     nameSize: 19,
                     badgeSize: 17,
                     iconSize: 20,
-                    barHeight: 10,
+                    barHeight: 11,
                     isLast: idx === rows.length - 1,
                   })
                 ),
@@ -668,7 +662,7 @@ function buildBenchmarksCard() {
                   borderBottom: `1px solid ${PALETTE.border}`,
                 },
                 children: [
-                  text("FINDING ACCURACY · 5 TASKS", {
+                  text("FINDING ACCURACY", {
                     color: PALETTE.ink,
                     fontFamily: MONO,
                     fontSize: 15,
@@ -720,7 +714,7 @@ function buildBenchmarksCard() {
                             style: {
                               display: "flex",
                               width: "100%",
-                              height: 9,
+                              height: 10,
                               borderRadius: 999,
                               backgroundColor: PALETTE.barTrack,
                               overflow: "hidden",
@@ -729,7 +723,7 @@ function buildBenchmarksCard() {
                               container({
                                 style: {
                                   width: `${Math.max(3, t.defPct)}%`,
-                                  height: 9,
+                                  height: 10,
                                   borderRadius: 999,
                                   backgroundColor: PALETTE.barDef,
                                 },
@@ -740,7 +734,7 @@ function buildBenchmarksCard() {
                             style: {
                               display: "flex",
                               width: "100%",
-                              height: 9,
+                              height: 10,
                               borderRadius: 999,
                               backgroundColor: PALETTE.brand,
                             },

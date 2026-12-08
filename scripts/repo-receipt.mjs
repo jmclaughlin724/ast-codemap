@@ -151,7 +151,7 @@ function collectReactPresetReceipt() {
     repoLabel: "facebook/react",
     subtitle: "Pinned monorepo X-Ray · 12.0 MiB SQLite",
     stats: [
-      { label: "AST FILES", value: "4,584" },
+      { label: "TOP REACH", value: "141" },
       { label: "AST EDGES", value: "8,380" },
       { label: "STAT SYNC", value: "36 ms" },
       { label: "LANGUAGES", value: "JS · TS · RS" },
@@ -252,24 +252,12 @@ function buildReceiptCard(r) {
             style: { display: "flex", alignItems: "center", gap: 16 },
             children: [
               image({ src: LOGO_URI, width: 44, height: 44 }),
-              container({
-                style: { display: "flex", flexDirection: "column", gap: 2 },
-                children: [
-                  text("REPO X-RAY RECEIPT", {
-                    color: PALETTE.brandBright,
-                    fontFamily: MONO,
-                    fontSize: 15,
-                    fontWeight: 600,
-                    letterSpacing: "0.08em",
-                  }),
-                  text(r.repoLabel, {
-                    color: PALETTE.ink,
-                    fontFamily: DISPLAY,
-                    fontSize: 34,
-                    fontWeight: 700,
-                    letterSpacing: "-0.03em",
-                  }),
-                ],
+              text(r.repoLabel, {
+                color: PALETTE.ink,
+                fontFamily: DISPLAY,
+                fontSize: 38,
+                fontWeight: 700,
+                letterSpacing: "-0.03em",
               }),
             ],
           }),
@@ -288,7 +276,7 @@ function buildReceiptCard(r) {
             children: [
               text(
                 healthy
-                  ? "PASS · 0 CYCLES"
+                  ? "0 CYCLES"
                   : `${r.health.cycles} CYCLES · ${r.health.boundaries} ERR`,
                 {
                   color: healthy ? PALETTE.green : PALETTE.brandBright,
@@ -462,7 +450,7 @@ function buildReceiptCard(r) {
                   text(
                     r.coupling
                       ? `${basename(r.coupling.a)} <-> ${basename(r.coupling.b)}`
-                      : "100% Local · 0 Cloud Bytes",
+                      : "No high-frequency pair",
                     { color: PALETTE.ink, fontFamily: MONO, fontSize: 20, fontWeight: 600 }
                   ),
                   text(
