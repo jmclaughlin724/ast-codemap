@@ -14,16 +14,12 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { parse as parseToml } from "smol-toml";
 import { render } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const OUT_DIR = join(REPO_ROOT, "marketing", "assets", "receipts");
 const CODEMAP_BIN = join(REPO_ROOT, "scripts", "codemap");
-
-const cargoPkg = parseToml(readFileSync(join(REPO_ROOT, "Cargo.toml"), "utf8")).package;
-const VERSION = `v${cargoPkg.version}`;
 
 const LOGO_URI = `data:image/svg+xml;base64,${Buffer.from(
   readFileSync(join(REPO_ROOT, "public", "logo.svg"), "utf8"),
@@ -117,7 +113,7 @@ function collectLiveReceipt(repoDir) {
   return {
     slug: isSelfRepo ? "ast-codemap" : slugify(repoName),
     repoLabel: isSelfRepo ? "jmclaughlin724/ast-codemap" : repoName,
-    subtitle: `Live local SQLite v3 X-Ray · ${VERSION}`,
+    subtitle: "Live local SQLite X-Ray",
     stats: [
       { label: "AST FILES", value: String(map.indexed_files ?? 0) },
       { label: "TRACKED", value: String((owners.files ?? []).length || map.indexed_files || 0) },
@@ -153,7 +149,7 @@ function collectReactPresetReceipt() {
   return {
     slug: "facebook-react",
     repoLabel: "facebook/react",
-    subtitle: `Pinned monorepo X-Ray · 12.0 MiB SQLite v3 · ${VERSION}`,
+    subtitle: "Pinned monorepo X-Ray · 12.0 MiB SQLite",
     stats: [
       { label: "AST FILES", value: "4,584" },
       { label: "AST EDGES", value: "8,380" },
@@ -259,7 +255,7 @@ function buildReceiptCard(r) {
               container({
                 style: { display: "flex", flexDirection: "column", gap: 2 },
                 children: [
-                  text(`REPO X-RAY RECEIPT · ${VERSION}`, {
+                  text("REPO X-RAY RECEIPT", {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
                     fontSize: 15,

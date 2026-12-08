@@ -19,7 +19,6 @@ const REPO_ROOT = resolve(import.meta.dirname, "..");
 const OUT_DIR = join(REPO_ROOT, "public", "og");
 
 const cargoPkg = parseToml(readFileSync(join(REPO_ROOT, "Cargo.toml"), "utf8")).package;
-const VERSION = `v${cargoPkg.version}`;
 const BENCH_RAW = readFileSync(
   join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json"),
   "utf8"
@@ -202,24 +201,44 @@ function agentBarRow(row, opts = {}) {
   });
 }
 
+function agentLogoRow({ tileSize = 44, iconSize = 24, gap = 10 } = {}) {
+  const icons = [ICONS.claude, ICONS.codex, ICONS.antigravity, ICONS.hermes, ICONS.mcp];
+  return container({
+    style: {
+      display: "flex",
+      flexDirection: "row",
+      flexWrap: "nowrap",
+      alignItems: "center",
+      gap,
+    },
+    children: icons.map((src) =>
+      container({
+        style: {
+          width: tileSize,
+          height: tileSize,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: PALETTE.card,
+          border: `1.5px solid ${PALETTE.border}`,
+          borderRadius: 11,
+        },
+        children: [image({ src, width: iconSize, height: iconSize })],
+      })
+    ),
+  });
+}
+
 function buildMainSocialCard({ width, height, padX, padY }) {
   const rows = getBlastRadiusRows();
   const brTokDef = BENCH.payloads?.blast_radius?.default_tokens_o200k ?? 19899;
   const brTokCm = BENCH.payloads?.blast_radius?.codemap_tokens_o200k ?? 455;
   const brRatio = Math.round(brTokDef / Math.max(1, brTokCm));
 
-  const agentPills = [
-    { label: "Claude", icon: ICONS.claude },
-    { label: "Codex", icon: ICONS.codex },
-    { label: "Antigravity", icon: ICONS.antigravity },
-    { label: "Hermes", icon: ICONS.hermes },
-    { label: "MCP", icon: ICONS.mcp },
-  ];
-
   const kpis = [
-    { value: "148/148", label: "Blast radius" },
-    { value: `${brRatio}×`, label: "Fewer tokens" },
-    { value: "36 ms", label: "Stat sync" },
+    { value: "148 / 148", label: "Exact blast radius + 21 tests" },
+    { value: `${brRatio}× smaller`, label: `${brTokCm}-token PreToolUse hook` },
+    { value: "36 ms sync", label: "PageRank hubs & git co-changes" },
   ];
 
   return container({
@@ -232,119 +251,101 @@ function buildMainSocialCard({ width, height, padX, padY }) {
       justifyContent: "space-between",
       paddingLeft: padX,
       paddingRight: padX,
-      paddingTop: padY,
-      paddingBottom: padY - 8,
+      paddingTop: padY - 4,
+      paddingBottom: padY - 10,
     },
     children: [
+      // Top Bar: Brand + 1-row Agent Logos (no version pill, no written-out names)
       container({
         style: {
           display: "flex",
           flexDirection: "row",
-          gap: 32,
+          alignItems: "center",
+          justifyContent: "space-between",
+        },
+        children: [
+          container({
+            style: { display: "flex", alignItems: "center", gap: 12 },
+            children: [
+              image({ src: ICONS.logo, width: 38, height: 38 }),
+              text("ast-codemap", {
+                color: PALETTE.ink,
+                fontFamily: DISPLAY,
+                fontSize: 30,
+                fontWeight: 700,
+                letterSpacing: "-0.03em",
+              }),
+            ],
+          }),
+          agentLogoRow({ tileSize: 42, iconSize: 24, gap: 10 }),
+        ],
+      }),
+
+      // Full-Width 1-Line H1
+      container({
+        style: { display: "flex", marginTop: 14 },
+        children: [
+          text("Instant AST repo map for AI coding agents", {
+            color: PALETTE.ink,
+            fontFamily: DISPLAY,
+            fontSize: width === 1280 ? 50 : 47,
+            fontWeight: 700,
+            letterSpacing: "-0.035em",
+            lineHeight: 1.05,
+          }),
+        ],
+      }),
+
+      // 2-Column Body: Left KPIs + Right Benchmark Panel
+      container({
+        style: {
+          display: "flex",
+          flexDirection: "row",
+          gap: 22,
           flex: 1,
+          marginTop: 18,
           alignItems: "stretch",
         },
         children: [
-          // Left Column: Brand + Headline + Agent Strip
+          // Left Column: 3 Stacked KPI Cards
           container({
             style: {
+              flex: 0.82,
               display: "flex",
               flexDirection: "column",
-              justifyContent: "space-between",
-              width: width === 1280 ? 520 : 495,
-              paddingTop: 2,
-              paddingBottom: 2,
+              gap: 12,
             },
-            children: [
-              // Brand lockup
+            children: kpis.map((k) =>
               container({
-                style: { display: "flex", alignItems: "center", gap: 14 },
+                style: {
+                  flex: 1,
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "center",
+                  gap: 4,
+                  backgroundColor: PALETTE.card,
+                  border: `1px solid ${PALETTE.border}`,
+                  borderRadius: 14,
+                  paddingLeft: 20,
+                  paddingRight: 20,
+                },
                 children: [
-                  image({ src: ICONS.logo, width: 42, height: 42 }),
-                  text("ast-codemap", {
+                  text(k.value, {
                     color: PALETTE.ink,
                     fontFamily: DISPLAY,
                     fontSize: 32,
                     fontWeight: 700,
                     letterSpacing: "-0.03em",
                   }),
-                  container({
-                    style: {
-                      display: "flex",
-                      alignItems: "center",
-                      backgroundColor: PALETTE.cardInset,
-                      border: `1px solid ${PALETTE.border}`,
-                      borderRadius: 999,
-                      paddingLeft: 12,
-                      paddingRight: 12,
-                      paddingTop: 4,
-                      paddingBottom: 4,
-                      marginLeft: 4,
-                    },
-                    children: [
-                      text(VERSION, {
-                        color: PALETTE.brandBright,
-                        fontFamily: MONO,
-                        fontSize: 16,
-                        fontWeight: 600,
-                      }),
-                    ],
+                  text(k.label, {
+                    color: PALETTE.brandBright,
+                    fontFamily: MONO,
+                    fontSize: 16,
+                    fontWeight: 600,
                   }),
                 ],
-              }),
-
-              // Headline + short subline
-              container({
-                style: { display: "flex", flexDirection: "column", gap: 16 },
-                children: [
-                  text("Instant AST repo map for AI coding agents", {
-                    color: PALETTE.ink,
-                    fontFamily: DISPLAY,
-                    fontSize: 50,
-                    fontWeight: 700,
-                    letterSpacing: "-0.04em",
-                    lineHeight: 1.04,
-                  }),
-                  text("Exact blast radius, tests, hubs & git co-changes.", {
-                    color: PALETTE.muted,
-                    fontFamily: DISPLAY,
-                    fontSize: 22,
-                    fontWeight: 500,
-                    lineHeight: 1.32,
-                  }),
-                ],
-              }),
-
-              // Supported Agent Logo Strip
-              container({
-                style: { display: "flex", flexWrap: "wrap", gap: 10 },
-                children: agentPills.map((ap) =>
-                  container({
-                    style: {
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      backgroundColor: PALETTE.card,
-                      border: `1px solid ${PALETTE.border}`,
-                      borderRadius: 10,
-                      paddingLeft: 12,
-                      paddingRight: 14,
-                      paddingTop: 8,
-                      paddingBottom: 8,
-                    },
-                    children: [
-                      image({ src: ap.icon, width: 19, height: 19 }),
-                      text(ap.label, {
-                        color: PALETTE.ink,
-                        fontFamily: DISPLAY,
-                        fontSize: 17,
-                        fontWeight: 600,
-                      }),
-                    ],
-                  })
-                ),
-              }),
-            ],
+              })
+            ),
           }),
 
           // Right Column: Measured Benchmark Panel
@@ -353,14 +354,14 @@ function buildMainSocialCard({ width, height, padX, padY }) {
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
-              flex: 1,
+              flex: 1.18,
               backgroundColor: PALETTE.card,
               border: `1px solid ${PALETTE.border}`,
               borderRadius: 16,
-              paddingLeft: 24,
-              paddingRight: 24,
-              paddingTop: 18,
-              paddingBottom: 18,
+              paddingLeft: 22,
+              paddingRight: 22,
+              paddingTop: 16,
+              paddingBottom: 14,
             },
             children: [
               // Panel header
@@ -424,54 +425,11 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                 style: { flex: 1, display: "flex", flexDirection: "column" },
                 children: rows.map((r, idx) =>
                   agentBarRow(r, {
-                    nameSize: 21,
-                    badgeSize: 17,
-                    iconSize: 22,
-                    barHeight: 10,
+                    nameSize: 19,
+                    badgeSize: 16,
+                    iconSize: 20,
+                    barHeight: 9,
                     isLast: idx === rows.length - 1,
-                  })
-                ),
-              }),
-
-              // Bottom 3-KPI strip
-              container({
-                style: {
-                  display: "flex",
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  paddingTop: 12,
-                },
-                children: kpis.map((k) =>
-                  container({
-                    style: {
-                      display: "flex",
-                      flexDirection: "column",
-                      flex: 1,
-                      backgroundColor: PALETTE.cardInset,
-                      border: `1px solid ${PALETTE.borderSoft}`,
-                      borderRadius: 10,
-                      paddingLeft: 14,
-                      paddingRight: 14,
-                      paddingTop: 10,
-                      paddingBottom: 10,
-                    },
-                    children: [
-                      text(k.value, {
-                        color: PALETTE.ink,
-                        fontFamily: DISPLAY,
-                        fontSize: 30,
-                        fontWeight: 700,
-                        letterSpacing: "-0.03em",
-                      }),
-                      text(k.label, {
-                        color: PALETTE.brandBright,
-                        fontFamily: MONO,
-                        fontSize: 16,
-                        fontWeight: 600,
-                        marginTop: 2,
-                      }),
-                    ],
                   })
                 ),
               }),
@@ -486,21 +444,21 @@ function buildMainSocialCard({ width, height, padX, padY }) {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          marginTop: 18,
-          paddingTop: 14,
+          marginTop: 14,
+          paddingTop: 12,
           borderTop: `1px solid ${PALETTE.border}`,
         },
         children: [
           text("github.com/jmclaughlin724/ast-codemap", {
             color: PALETTE.muted,
             fontFamily: MONO,
-            fontSize: 17,
+            fontSize: 16.5,
             fontWeight: 500,
           }),
           text("100% local · Rust + SQLite", {
             color: PALETTE.brandBright,
             fontFamily: MONO,
-            fontSize: 17,
+            fontSize: 16.5,
             fontWeight: 600,
           }),
         ],
@@ -584,7 +542,7 @@ function buildBenchmarksCard() {
               container({
                 style: { width: 9, height: 9, borderRadius: 999, backgroundColor: PALETTE.brand },
               }),
-              text(`facebook/react · 4,584 files · ${VERSION}`, {
+              text("facebook/react · 4,584 files", {
                 color: PALETTE.muted,
                 fontFamily: MONO,
                 fontSize: 16,
