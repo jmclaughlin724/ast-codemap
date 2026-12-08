@@ -8,7 +8,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const uid = "cmp-" + Math.random().toString(36).slice(2, 8);
 
 const STEP_1_CLI = `1. Install the \`codemap\` CLI onto PATH at the user level if \`codemap --version\` is not already available:
-   - If \`cargo\` is installed: run \`cargo install ast-codemap\`.
+   - If \`brew\` is installed (macOS/Linux): run \`brew install jmclaughlin724/tap/ast-codemap\`; or if \`cargo\` is installed: run \`cargo install ast-codemap\`.
    - Otherwise, download and SHA-256-verify the matching prebuilt archive (\`aarch64-apple-darwin\`, \`x86_64-apple-darwin\`, \`x86_64-unknown-linux-gnu\`, \`aarch64-unknown-linux-gnu\`, \`x86_64-pc-windows-msvc\`, or \`aarch64-pc-windows-msvc\`) against \`SHA256SUMS\` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into \`~/.local/bin\` (or \`%USERPROFILE%\\.local\\bin\` on Windows).`;
 
 const STEP_3_VERIFY = `3. Activate and verify \`ast-codemap\` in this git project:

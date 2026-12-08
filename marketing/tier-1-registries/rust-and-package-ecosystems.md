@@ -19,10 +19,11 @@ Apply these on `https://github.com/jmclaughlin724/ast-codemap` before launching:
 
 ## 2. Homebrew Tap (`jmclaughlin724/homebrew-tap`)
 
-Create a public repository `jmclaughlin724/homebrew-tap` containing `Formula/codemap.rb`, allowing macOS & Linux developers to run:
+Create a public repository `jmclaughlin724/homebrew-tap` containing `Formula/ast-codemap.rb` (and symlink `Aliases/codemap -> ../Formula/ast-codemap.rb`), allowing macOS & Linux developers to run:
 
 ```bash
-brew install jmclaughlin724/tap/codemap
+brew install jmclaughlin724/tap/ast-codemap
+# Alias also supported: brew install jmclaughlin724/tap/codemap
 ```
 
 ### Generate Live SHA-256 Values from Release `v0.3.1`
@@ -31,10 +32,10 @@ brew install jmclaughlin724/tap/codemap
 curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.3.1/SHA256SUMS
 ```
 
-### `Formula/codemap.rb` (`jmclaughlin724/homebrew-tap`)
+### `Formula/ast-codemap.rb` (`jmclaughlin724/homebrew-tap`)
 
 ```ruby
-class Codemap < Formula
+class AstCodemap < Formula
   desc "Local AST import graph, blast radius, tests, CODEOWNERS & git history for AI"
   homepage "https://jmclaughlin724.github.io/ast-codemap"
   version "0.3.1"

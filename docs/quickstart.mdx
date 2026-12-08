@@ -14,7 +14,7 @@ Get ast-codemap [{{version}}](/changelog) running in your coding agent — and o
 
 <SpecStrip
   items={[
-    { label: "Install", value: "cargo install ast-codemap", note: "Or zero-toolchain prebuilt plugin binaries" },
+    { label: "Install", value: "cargo install ast-codemap", note: "Or brew install jmclaughlin724/tap/ast-codemap" },
     { label: "Languages", value: "TS · JS · Rust · Py · Go · SQL", note: "Built-in AST & resolvers · zero daemons" },
     { label: "Scope Model", value: "User plugin · Per-repo init", note: "Install once globally; opt in per project" },
   ]}
@@ -35,7 +35,10 @@ Install the `codemap` CLI and agent plugin once at the **user level** — hooks 
     Install the `codemap` binary onto your `PATH` from crates.io (or download a SHA-256-verified archive from [GitHub Releases]({{repository}}/releases)):
 
     ```bash
-    # macOS / Linux (prebuilt SHA-256-verified binary — no Rust toolchain required)
+    # macOS / Linux via Homebrew:
+    brew install jmclaughlin724/tap/ast-codemap
+
+    # Or macOS / Linux standalone installer (prebuilt SHA-256-verified binary — no Rust toolchain required):
     curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
 
     # Windows PowerShell:
