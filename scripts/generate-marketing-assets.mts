@@ -25,6 +25,8 @@ import { basename, extname, join } from "node:path";
 import { render } from "takumi-js";
 import type { ContainerNode, FontLoader, Node } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
+import { PALETTE, agentLogoRow, bar } from "./image-theme.ts";
+import type { LogoRowDims } from "./image-theme.ts";
 import { COUNT, TOKEN_COUNT } from "../components/scripts/format.ts";
 import {
   DISPLAY,
@@ -236,35 +238,10 @@ const ICONS = {
   mcp: readFileSync(join(REPO_ROOT, "public", "agents", "mcp.svg")),
 };
 
-const PALETTE = {
-  bg: "#0E0E0D",
-  terminal: "#0A0A09",
-  card: "#151513",
-  cardInset: "#1C1C19",
-  border: "#2D2C28",
-  borderSoft: "#23221F",
-  ink: "#F4F3EE",
-  muted: "#B5B3AB",
-  dim: "#85837B",
-  barTrack: "#262522",
-  barDef: "#6E6C65",
-  brand: "#F26A1B",
-  brandBright: "#FF8A47",
-  brandTint: "rgba(242, 106, 27, 0.16)",
-  brandBorder: "rgba(242, 106, 27, 0.45)",
-  green: "#34B374",
-  greenTint: "rgba(52, 179, 116, 0.15)",
-  greenBorder: "rgba(52, 179, 116, 0.45)",
-  amber: "#E2A632",
-  amberTint: "rgba(226, 166, 50, 0.15)",
-  amberBorder: "rgba(226, 166, 50, 0.45)",
-  red: "#E56350",
-  redTint: "rgba(229, 99, 80, 0.15)",
-  redBorder: "rgba(229, 99, 80, 0.45)",
-  blue: "#74B0FF",
-  blueTint: "rgba(116, 176, 255, 0.15)",
-  blueBorder: "rgba(116, 176, 255, 0.45)",
-};
+const LOGO_ICONS = [...AGENT_FIGS.map((fig) => fig.icon), ICONS.mcp];
+const LOGO_LG: LogoRowDims = { tile: 68, icon: 38, gap: 20, radius: 16 };
+const LOGO_MD: LogoRowDims = { tile: 58, icon: 32, gap: 16, radius: 14 };
+const LOGO_SM: LogoRowDims = { tile: 44, icon: 24, gap: 12, radius: 11 };
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -388,29 +365,6 @@ function cardFooter(leftText: string | null, rightText: string, fontSize = 20): 
   });
 }
 
-function bar(pct: number, color: string, height = 16): ContainerNode {
-  return container({
-    style: {
-      display: "flex",
-      width: "100%",
-      height,
-      borderRadius: 999,
-      backgroundColor: PALETTE.barTrack,
-      overflow: "hidden",
-    },
-    children: [
-      container({
-        style: {
-          width: `${Math.max(3, Math.min(100, pct))}%`,
-          height,
-          borderRadius: 999,
-          backgroundColor: color,
-        },
-      }),
-    ],
-  });
-}
-
 function windowDots(title: string, rightBadge: Node | null = null, titleSize = 20): ContainerNode {
   const children: Node[] = [
     container({
@@ -453,85 +407,50 @@ function windowDots(title: string, rightBadge: Node | null = null, titleSize = 2
   });
 }
 
-function agentLogoRow(size = "md") {
-  const dims =
-    size === "lg"
-      ? { tile: 68, icon: 38, gap: 20, radius: 16 }
-      : size === "sm"
-        ? { tile: 44, icon: 24, gap: 12, radius: 11 }
-        : { tile: 58, icon: 32, gap: 16, radius: 14 };
-  const icons = [...AGENT_FIGS.map((fig) => fig.icon), ICONS.mcp];
-  return container({
+const stepBox = (
+  label: string,
+  sub: string,
+  {
+    border = PALETTE.border,
+    bg = PALETTE.cardInset,
+    accent = PALETTE.ink,
+  }: { border?: string; bg?: string; accent?: string } = {},
+) =>
+  container({
     style: {
       display: "flex",
-      flexDirection: "row",
-      flexWrap: "nowrap",
-      gap: dims.gap,
+      flexDirection: "column",
       justifyContent: "center",
-      alignItems: "center",
+      gap: 8,
+      backgroundColor: bg,
+      border: `2px solid ${border}`,
+      borderRadius: 16,
+      paddingLeft: 24,
+      paddingRight: 24,
+      paddingTop: 20,
+      paddingBottom: 20,
+      flex: 1,
     },
-    children: icons.map((src) =>
-      container({
-        style: {
-          width: dims.tile,
-          height: dims.tile,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: PALETTE.card,
-          border: `1.5px solid ${PALETTE.border}`,
-          borderRadius: dims.radius,
-        },
-        children: [image({ src, width: dims.icon, height: dims.icon })],
+    children: [
+      text(label, {
+        color: accent,
+        fontFamily: DISPLAY,
+        fontSize: 32,
+        fontWeight: 700,
+        letterSpacing: "-0.025em",
       }),
-    ),
+      text(sub, { color: PALETTE.muted, fontFamily: MONO, fontSize: 20, fontWeight: 500 }),
+    ],
   });
-}
+
+const arrow = (color = PALETTE.dim) =>
+  text("->", { color, fontFamily: MONO, fontSize: 30, fontWeight: 700 });
 
 /* -------------------------------------------------------------------------- */
 /* 16:9 Social Graphics 01–04 (1600×900)                                      */
 /* -------------------------------------------------------------------------- */
 
 function buildCard01Anatomy() {
-  const stepBox = (
-    label: string,
-    sub: string,
-    {
-      border = PALETTE.border,
-      bg = PALETTE.cardInset,
-      accent = PALETTE.ink,
-    }: { border?: string; bg?: string; accent?: string } = {},
-  ) =>
-    container({
-      style: {
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        gap: 8,
-        backgroundColor: bg,
-        border: `2px solid ${border}`,
-        borderRadius: 16,
-        paddingLeft: 24,
-        paddingRight: 24,
-        paddingTop: 20,
-        paddingBottom: 20,
-        flex: 1,
-      },
-      children: [
-        text(label, {
-          color: accent,
-          fontFamily: DISPLAY,
-          fontSize: 32,
-          fontWeight: 700,
-          letterSpacing: "-0.025em",
-        }),
-        text(sub, { color: PALETTE.muted, fontFamily: MONO, fontSize: 20, fontWeight: 500 }),
-      ],
-    });
-
-  const arrow = (color = PALETTE.dim) =>
-    text("->", { color, fontFamily: MONO, fontSize: 30, fontWeight: 700 });
-
   return container({
     style: {
       width: 1600,
@@ -673,66 +592,66 @@ function buildCard01Anatomy() {
   });
 }
 
-function buildCard02Scorecard() {
-  const agentTile = (c: AgentFigures) =>
-    container({
-      style: {
-        flex: 1,
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "space-between",
-        gap: 16,
-        backgroundColor: PALETTE.card,
-        border: `2px solid ${PALETTE.border}`,
-        borderRadius: 20,
-        padding: 30,
-      },
-      children: [
-        container({
-          style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
-          children: [
-            container({
-              style: { display: "flex", alignItems: "center", gap: 14 },
-              children: [
-                image({ src: c.icon, width: 40, height: 40 }),
-                text(c.name, {
-                  color: PALETTE.ink,
-                  fontFamily: DISPLAY,
-                  fontSize: 34,
-                  fontWeight: 700,
-                }),
-              ],
-            }),
-            container({
-              style: { display: "flex", alignItems: "center", gap: 12 },
-              children: [
-                text(`-${c.cutPct}%`, {
-                  color: PALETTE.brandBright,
-                  fontFamily: DISPLAY,
-                  fontSize: 44,
-                  fontWeight: 700,
-                  letterSpacing: "-0.03em",
-                }),
-                pill(`${c.speedup}× faster`, {
-                  color: PALETTE.green,
-                  bg: PALETTE.greenTint,
-                  border: PALETTE.greenBorder,
-                  fontSize: 20,
-                  padX: 14,
-                  padY: 6,
-                }),
-              ],
-            }),
-          ],
-        }),
-        container({
-          style: { display: "flex", flexDirection: "column", gap: 12 },
-          children: [bar(100, PALETTE.barDef, 20), bar(c.codemapPct, PALETTE.brand, 20)],
-        }),
-        text(c.proof, { color: PALETTE.muted, fontFamily: MONO, fontSize: 23, fontWeight: 600 }),
-      ],
-    });
+const agentTile = (c: AgentFigures) =>
+  container({
+    style: {
+      flex: 1,
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "space-between",
+      gap: 16,
+      backgroundColor: PALETTE.card,
+      border: `2px solid ${PALETTE.border}`,
+      borderRadius: 20,
+      padding: 30,
+    },
+    children: [
+      container({
+        style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
+        children: [
+          container({
+            style: { display: "flex", alignItems: "center", gap: 14 },
+            children: [
+              image({ src: c.icon, width: 40, height: 40 }),
+              text(c.name, {
+                color: PALETTE.ink,
+                fontFamily: DISPLAY,
+                fontSize: 34,
+                fontWeight: 700,
+              }),
+            ],
+          }),
+          container({
+            style: { display: "flex", alignItems: "center", gap: 12 },
+            children: [
+              text(`-${c.cutPct}%`, {
+                color: PALETTE.brandBright,
+                fontFamily: DISPLAY,
+                fontSize: 44,
+                fontWeight: 700,
+                letterSpacing: "-0.03em",
+              }),
+              pill(`${c.speedup}× faster`, {
+                color: PALETTE.green,
+                bg: PALETTE.greenTint,
+                border: PALETTE.greenBorder,
+                fontSize: 20,
+                padX: 14,
+                padY: 6,
+              }),
+            ],
+          }),
+        ],
+      }),
+      container({
+        style: { display: "flex", flexDirection: "column", gap: 12 },
+        children: [bar(100, PALETTE.barDef, 20), bar(c.codemapPct, PALETTE.brand, 20)],
+      }),
+      text(c.proof, { color: PALETTE.muted, fontFamily: MONO, fontSize: 23, fontWeight: 600 }),
+    ],
+  });
 
+function buildCard02Scorecard() {
   return container({
     style: {
       width: 1600,
@@ -751,10 +670,10 @@ function buildCard02Scorecard() {
       cardHeader(`${TOKEN_CUT_MIN}%–${TOKEN_CUT_MAX}% fewer tokens across ${AGENT_COUNT} agents`),
       container({
         style: { display: "flex", flexDirection: "column", gap: 22, flex: 1 },
-        children: AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, row) =>
+        children: AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, rowIndex) =>
           container({
             style: { display: "flex", gap: 24, flex: 1 },
-            children: AGENT_FIGS.slice(row * 2, row * 2 + 2).map((fig) => agentTile(fig)),
+            children: AGENT_FIGS.slice(rowIndex * 2, rowIndex * 2 + 2).map((fig) => agentTile(fig)),
           }),
         ),
       }),
@@ -765,6 +684,55 @@ function buildCard02Scorecard() {
     ],
   });
 }
+
+const cell = (
+  val: string | { dot: string; text: string },
+  width: number,
+  {
+    color = PALETTE.muted,
+    bg = "transparent",
+    bold = false,
+    size = 22,
+    borderRight = true,
+  }: { color?: string; bg?: string; bold?: boolean; size?: number; borderRight?: boolean } = {},
+) => {
+  const isObj = typeof val === "object" && val !== null;
+  const label = isObj ? val.text : val;
+  const dotColor = isObj ? val.dot : null;
+  return container({
+    style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 10,
+      width,
+      backgroundColor: bg,
+      paddingLeft: 22,
+      paddingRight: 18,
+      borderRight: borderRight ? `1.5px solid ${PALETTE.borderSoft}` : "none",
+    },
+    children: [
+      ...(dotColor
+        ? [
+            container({
+              style: {
+                width: 10,
+                height: 10,
+                borderRadius: 999,
+                backgroundColor: dotColor,
+                flexShrink: 0,
+              },
+            }),
+          ]
+        : []),
+      text(label, {
+        color,
+        fontFamily: bold ? DISPLAY : MONO,
+        fontSize: size,
+        fontWeight: bold ? 700 : 600,
+      }),
+    ],
+  });
+};
 
 function buildCard03DecisionMatrix() {
   const rows = [
@@ -805,54 +773,6 @@ function buildCard03DecisionMatrix() {
     },
   ];
   const colW: [number, number, number, number, number] = [368, 300, 270, 275, 275];
-  const cell = (
-    val: string | { dot: string; text: string },
-    width: number,
-    {
-      color = PALETTE.muted,
-      bg = "transparent",
-      bold = false,
-      size = 22,
-      borderRight = true,
-    }: { color?: string; bg?: string; bold?: boolean; size?: number; borderRight?: boolean } = {},
-  ) => {
-    const isObj = typeof val === "object" && val !== null;
-    const label = isObj ? val.text : val;
-    const dotColor = isObj ? val.dot : null;
-    return container({
-      style: {
-        display: "flex",
-        alignItems: "center",
-        gap: 10,
-        width,
-        backgroundColor: bg,
-        paddingLeft: 22,
-        paddingRight: 18,
-        borderRight: borderRight ? `1.5px solid ${PALETTE.borderSoft}` : "none",
-      },
-      children: [
-        ...(dotColor
-          ? [
-              container({
-                style: {
-                  width: 10,
-                  height: 10,
-                  borderRadius: 999,
-                  backgroundColor: dotColor,
-                  flexShrink: 0,
-                },
-              }),
-            ]
-          : []),
-        text(label, {
-          color,
-          fontFamily: bold ? DISPLAY : MONO,
-          fontSize: size,
-          fontWeight: bold ? 700 : 600,
-        }),
-      ],
-    });
-  };
 
   return container({
     style: {
@@ -933,75 +853,75 @@ function buildCard03DecisionMatrix() {
   });
 }
 
-function buildCard04Ecosystem() {
-  const stageCard = (
-    num: string,
-    title: string,
-    items: string[],
-    footerText: string,
-    highlight = false,
-  ) =>
-    container({
-      style: {
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "space-between",
-        flex: 1,
-        backgroundColor: highlight ? PALETTE.terminal : PALETTE.card,
-        border: `2px solid ${highlight ? PALETTE.brandBorder : PALETTE.border}`,
-        borderRadius: 20,
-        padding: 28,
-        gap: 18,
-      },
-      children: [
-        container({
-          style: { display: "flex", flexDirection: "column", gap: 6 },
-          children: [
-            text(num, {
-              color: PALETTE.brandBright,
-              fontFamily: MONO,
-              fontSize: 20,
-              fontWeight: 700,
-              letterSpacing: "0.06em",
-            }),
-            text(title, {
-              color: PALETTE.ink,
-              fontFamily: DISPLAY,
-              fontSize: 36,
-              fontWeight: 700,
-              letterSpacing: "-0.025em",
-            }),
-          ],
-        }),
-        container({
-          style: { display: "flex", flexDirection: "column", gap: 14, flex: 1 },
-          children: items.map((it) =>
-            container({
-              style: {
-                flex: 1,
-                display: "flex",
-                alignItems: "center",
-                backgroundColor: PALETTE.cardInset,
-                border: `1.5px solid ${PALETTE.borderSoft}`,
-                borderRadius: 12,
-                paddingLeft: 20,
-                paddingRight: 20,
-              },
-              children: [
-                text(it, { color: PALETTE.ink, fontFamily: MONO, fontSize: 22, fontWeight: 600 }),
-              ],
-            }),
-          ),
-        }),
-        text(footerText, {
-          color: highlight ? PALETTE.brandBright : PALETTE.green,
-          fontFamily: MONO,
-          fontSize: 20,
-          fontWeight: 700,
-        }),
-      ],
-    });
+const stageCard = (
+  num: string,
+  title: string,
+  items: string[],
+  footerText: string,
+  highlight = false,
+) =>
+  container({
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "space-between",
+      flex: 1,
+      backgroundColor: highlight ? PALETTE.terminal : PALETTE.card,
+      border: `2px solid ${highlight ? PALETTE.brandBorder : PALETTE.border}`,
+      borderRadius: 20,
+      padding: 28,
+      gap: 18,
+    },
+    children: [
+      container({
+        style: { display: "flex", flexDirection: "column", gap: 6 },
+        children: [
+          text(num, {
+            color: PALETTE.brandBright,
+            fontFamily: MONO,
+            fontSize: 20,
+            fontWeight: 700,
+            letterSpacing: "0.06em",
+          }),
+          text(title, {
+            color: PALETTE.ink,
+            fontFamily: DISPLAY,
+            fontSize: 36,
+            fontWeight: 700,
+            letterSpacing: "-0.025em",
+          }),
+        ],
+      }),
+      container({
+        style: { display: "flex", flexDirection: "column", gap: 14, flex: 1 },
+        children: items.map((it) =>
+          container({
+            style: {
+              flex: 1,
+              display: "flex",
+              alignItems: "center",
+              backgroundColor: PALETTE.cardInset,
+              border: `1.5px solid ${PALETTE.borderSoft}`,
+              borderRadius: 12,
+              paddingLeft: 20,
+              paddingRight: 20,
+            },
+            children: [
+              text(it, { color: PALETTE.ink, fontFamily: MONO, fontSize: 22, fontWeight: 600 }),
+            ],
+          }),
+        ),
+      }),
+      text(footerText, {
+        color: highlight ? PALETTE.brandBright : PALETTE.green,
+        fontFamily: MONO,
+        fontSize: 20,
+        fontWeight: 700,
+      }),
+    ],
+  });
 
+function buildCard04Ecosystem() {
   return container({
     style: {
       width: 1600,
@@ -1055,7 +975,7 @@ function buildCard04Ecosystem() {
           }),
           container({
             style: { display: "flex", justifyContent: "center", alignItems: "center" },
-            children: [agentLogoRow("lg")],
+            children: [agentLogoRow(LOGO_ICONS, LOGO_LG)],
           }),
         ],
       }),
@@ -1067,36 +987,36 @@ function buildCard04Ecosystem() {
   });
 }
 
+const row = (label: string, val: string, color = PALETTE.ink, labelColor = PALETTE.muted) =>
+  container({
+    style: {
+      flex: 1,
+      display: "flex",
+      alignItems: "center",
+      gap: 20,
+      backgroundColor: PALETTE.card,
+      border: `1px solid ${PALETTE.borderSoft}`,
+      borderRadius: 12,
+      paddingLeft: 24,
+      paddingRight: 24,
+    },
+    children: [
+      text(label, {
+        color: labelColor,
+        fontFamily: MONO,
+        fontSize: 23,
+        fontWeight: 700,
+        width: 240,
+      }),
+      text(val, { color, fontFamily: MONO, fontSize: 24, fontWeight: 600 }),
+    ],
+  });
+
 /* -------------------------------------------------------------------------- */
 /* 16:9 Bookmark-Worthy Terminal & Code Shot Cards 05–07 (1600×900)           */
 /* -------------------------------------------------------------------------- */
 
 function buildCard05PreToolUseShot() {
-  const row = (label: string, val: string, color = PALETTE.ink, labelColor = PALETTE.muted) =>
-    container({
-      style: {
-        flex: 1,
-        display: "flex",
-        alignItems: "center",
-        gap: 20,
-        backgroundColor: PALETTE.card,
-        border: `1px solid ${PALETTE.borderSoft}`,
-        borderRadius: 12,
-        paddingLeft: 24,
-        paddingRight: 24,
-      },
-      children: [
-        text(label, {
-          color: labelColor,
-          fontFamily: MONO,
-          fontSize: 23,
-          fontWeight: 700,
-          width: 240,
-        }),
-        text(val, { color, fontFamily: MONO, fontSize: 24, fontWeight: 600 }),
-      ],
-    });
-
   return container({
     style: {
       width: 1600,
@@ -1198,7 +1118,7 @@ function buildCard05PreToolUseShot() {
           borderTop: `1.5px solid ${PALETTE.border}`,
         },
         children: [
-          agentLogoRow("sm"),
+          agentLogoRow(LOGO_ICONS, LOGO_SM),
           text("github.com/jmclaughlin724/ast-codemap", {
             color: PALETTE.brandBright,
             fontFamily: MONO,
@@ -1211,26 +1131,26 @@ function buildCard05PreToolUseShot() {
   });
 }
 
-function buildCard06SqlCrossLangShot() {
-  const impactRow = (tag: string, file: string, color: string) =>
-    container({
-      style: {
-        flex: 1,
-        display: "flex",
-        alignItems: "center",
-        gap: 16,
-        backgroundColor: PALETTE.card,
-        border: `1px solid ${PALETTE.borderSoft}`,
-        borderRadius: 12,
-        paddingLeft: 20,
-        paddingRight: 20,
-      },
-      children: [
-        text(tag, { color, fontFamily: MONO, fontSize: 21, fontWeight: 700, width: 150 }),
-        text(file, { color: PALETTE.ink, fontFamily: MONO, fontSize: 22, fontWeight: 600 }),
-      ],
-    });
+const impactRow = (tag: string, file: string, color: string) =>
+  container({
+    style: {
+      flex: 1,
+      display: "flex",
+      alignItems: "center",
+      gap: 16,
+      backgroundColor: PALETTE.card,
+      border: `1px solid ${PALETTE.borderSoft}`,
+      borderRadius: 12,
+      paddingLeft: 20,
+      paddingRight: 20,
+    },
+    children: [
+      text(tag, { color, fontFamily: MONO, fontSize: 21, fontWeight: 700, width: 150 }),
+      text(file, { color: PALETTE.ink, fontFamily: MONO, fontSize: 22, fontWeight: 600 }),
+    ],
+  });
 
+function buildCard06SqlCrossLangShot() {
   return container({
     style: {
       width: 1600,
@@ -1591,69 +1511,69 @@ function portraitShell(
   });
 }
 
-function buildLinkedInSlide01() {
-  const statCard = (
-    big: string,
-    title: string,
-    sub: string,
-    pct: number,
-    color: string,
-    borderColor: string,
-    bgTint: string,
-  ) =>
-    container({
-      style: {
-        flex: 1,
-        display: "flex",
-        alignItems: "center",
-        gap: 28,
-        backgroundColor: PALETTE.card,
-        border: `2px solid ${borderColor}`,
-        borderRadius: 22,
-        paddingLeft: 28,
-        paddingRight: 28,
-        paddingTop: 24,
-        paddingBottom: 24,
-      },
-      children: [
-        container({
-          style: {
-            width: 240,
-            height: "100%",
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "center",
-            backgroundColor: bgTint,
-            border: `1.5px solid ${borderColor}`,
-            borderRadius: 16,
-          },
-          children: [
-            text(big, {
-              color,
-              fontFamily: DISPLAY,
-              fontSize: 70,
-              fontWeight: 700,
-              letterSpacing: "-0.04em",
-            }),
-          ],
-        }),
-        container({
-          style: { display: "flex", flexDirection: "column", gap: 14, flex: 1 },
-          children: [
-            text(title, {
-              color: PALETTE.ink,
-              fontFamily: DISPLAY,
-              fontSize: 38,
-              fontWeight: 700,
-              letterSpacing: "-0.025em",
-            }),
-            bar(pct, color, 18),
-            text(sub, { color: PALETTE.muted, fontFamily: MONO, fontSize: 24, fontWeight: 500 }),
-          ],
-        }),
-      ],
-    });
+const statCard = (
+  big: string,
+  title: string,
+  sub: string,
+  pct: number,
+  color: string,
+  borderColor: string,
+  bgTint: string,
+) =>
+  container({
+    style: {
+      flex: 1,
+      display: "flex",
+      alignItems: "center",
+      gap: 28,
+      backgroundColor: PALETTE.card,
+      border: `2px solid ${borderColor}`,
+      borderRadius: 22,
+      paddingLeft: 28,
+      paddingRight: 28,
+      paddingTop: 24,
+      paddingBottom: 24,
+    },
+    children: [
+      container({
+        style: {
+          width: 240,
+          height: "100%",
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          backgroundColor: bgTint,
+          border: `1.5px solid ${borderColor}`,
+          borderRadius: 16,
+        },
+        children: [
+          text(big, {
+            color,
+            fontFamily: DISPLAY,
+            fontSize: 70,
+            fontWeight: 700,
+            letterSpacing: "-0.04em",
+          }),
+        ],
+      }),
+      container({
+        style: { display: "flex", flexDirection: "column", gap: 14, flex: 1 },
+        children: [
+          text(title, {
+            color: PALETTE.ink,
+            fontFamily: DISPLAY,
+            fontSize: 38,
+            fontWeight: 700,
+            letterSpacing: "-0.025em",
+          }),
+          bar(pct, color, 18),
+          text(sub, { color: PALETTE.muted, fontFamily: MONO, fontSize: 24, fontWeight: 500 }),
+        ],
+      }),
+    ],
+  });
 
+function buildLinkedInSlide01() {
   return portraitShell(
     1,
     4,
@@ -1763,56 +1683,56 @@ function buildLinkedInSlide02() {
   );
 }
 
-function buildLinkedInSlide03() {
-  const hookCard = (
-    stage: string,
-    timing: string,
-    title: string,
-    sub: string,
-    color: string,
-    borderColor: string,
-  ) =>
-    container({
-      style: {
-        flex: 1,
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        gap: 14,
-        backgroundColor: PALETTE.card,
-        border: `2px solid ${borderColor}`,
-        borderRadius: 22,
-        paddingLeft: 34,
-        paddingRight: 34,
-        paddingTop: 26,
-        paddingBottom: 26,
-      },
-      children: [
-        container({
-          style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
-          children: [
-            text(stage, { color, fontFamily: MONO, fontSize: 24, fontWeight: 700 }),
-            pill(timing, {
-              color: PALETTE.ink,
-              bg: PALETTE.cardInset,
-              border: PALETTE.border,
-              fontSize: 22,
-              padX: 16,
-              padY: 6,
-            }),
-          ],
-        }),
-        text(title, {
-          color: PALETTE.ink,
-          fontFamily: DISPLAY,
-          fontSize: 40,
-          fontWeight: 700,
-          letterSpacing: "-0.025em",
-        }),
-        text(sub, { color: PALETTE.muted, fontFamily: MONO, fontSize: 24, fontWeight: 500 }),
-      ],
-    });
+const hookCard = (
+  stage: string,
+  timing: string,
+  title: string,
+  sub: string,
+  color: string,
+  borderColor: string,
+) =>
+  container({
+    style: {
+      flex: 1,
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "center",
+      gap: 14,
+      backgroundColor: PALETTE.card,
+      border: `2px solid ${borderColor}`,
+      borderRadius: 22,
+      paddingLeft: 34,
+      paddingRight: 34,
+      paddingTop: 26,
+      paddingBottom: 26,
+    },
+    children: [
+      container({
+        style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
+        children: [
+          text(stage, { color, fontFamily: MONO, fontSize: 24, fontWeight: 700 }),
+          pill(timing, {
+            color: PALETTE.ink,
+            bg: PALETTE.cardInset,
+            border: PALETTE.border,
+            fontSize: 22,
+            padX: 16,
+            padY: 6,
+          }),
+        ],
+      }),
+      text(title, {
+        color: PALETTE.ink,
+        fontFamily: DISPLAY,
+        fontSize: 40,
+        fontWeight: 700,
+        letterSpacing: "-0.025em",
+      }),
+      text(sub, { color: PALETTE.muted, fontFamily: MONO, fontSize: 24, fontWeight: 500 }),
+    ],
+  });
 
+function buildLinkedInSlide03() {
   return portraitShell(
     3,
     4,
@@ -1847,40 +1767,40 @@ function buildLinkedInSlide03() {
   );
 }
 
-function buildLinkedInSlide04() {
-  const tile = (label: string, value: string, accent = PALETTE.ink) =>
-    container({
-      style: {
-        flex: 1,
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        gap: 10,
-        backgroundColor: PALETTE.card,
-        border: `2px solid ${PALETTE.border}`,
-        borderRadius: 20,
-        paddingLeft: 28,
-        paddingRight: 28,
-        paddingTop: 24,
-        paddingBottom: 24,
-      },
-      children: [
-        text(label, {
-          color: PALETTE.brandBright,
-          fontFamily: MONO,
-          fontSize: 21,
-          fontWeight: 700,
-        }),
-        text(value, {
-          color: accent,
-          fontFamily: DISPLAY,
-          fontSize: 32,
-          fontWeight: 700,
-          letterSpacing: "-0.02em",
-        }),
-      ],
-    });
+const tile = (label: string, value: string, accent = PALETTE.ink) =>
+  container({
+    style: {
+      flex: 1,
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "center",
+      gap: 10,
+      backgroundColor: PALETTE.card,
+      border: `2px solid ${PALETTE.border}`,
+      borderRadius: 20,
+      paddingLeft: 28,
+      paddingRight: 28,
+      paddingTop: 24,
+      paddingBottom: 24,
+    },
+    children: [
+      text(label, {
+        color: PALETTE.brandBright,
+        fontFamily: MONO,
+        fontSize: 21,
+        fontWeight: 700,
+      }),
+      text(value, {
+        color: accent,
+        fontFamily: DISPLAY,
+        fontSize: 32,
+        fontWeight: 700,
+        letterSpacing: "-0.02em",
+      }),
+    ],
+  });
 
+function buildLinkedInSlide04() {
   return portraitShell(
     4,
     4,
@@ -1909,7 +1829,7 @@ function buildLinkedInSlide04() {
           }),
         ],
       }),
-      agentLogoRow("md"),
+      agentLogoRow(LOGO_ICONS, LOGO_MD),
       container({
         style: {
           display: "flex",
@@ -2028,7 +1948,7 @@ function buildLandscapeCta(
           }),
         ],
       }),
-      agentLogoRow("lg"),
+      agentLogoRow(LOGO_ICONS, LOGO_LG),
     ],
   });
 }
@@ -2093,7 +2013,7 @@ function buildSquareCta(
           text(cmd2, { color: PALETTE.green, fontFamily: MONO, fontSize: 24, fontWeight: 700 }),
         ],
       }),
-      agentLogoRow("md"),
+      agentLogoRow(LOGO_ICONS, LOGO_MD),
     ],
   });
 }
@@ -2983,11 +2903,11 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
       cardHeader(`${AGENT_COUNT} coding agents: Default vs. ast-codemap`, { titleSize: 50 }),
       container({
         style: { display: "flex", flexDirection: "column", gap: 24, flex: 1 },
-        children: AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, row) =>
+        children: AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, rowIndex) =>
           container({
             style: { display: "flex", gap: 28, flex: 1 },
-            children: AGENT_FIGS.slice(row * 2, row * 2 + 2).map((fig, column) =>
-              quad(fig, row * 2 + column),
+            children: AGENT_FIGS.slice(rowIndex * 2, rowIndex * 2 + 2).map((fig, column) =>
+              quad(fig, rowIndex * 2 + column),
             ),
           }),
         ),
@@ -3436,7 +3356,7 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
             }),
           ],
         }),
-        agentLogoRow("md"),
+        agentLogoRow(LOGO_ICONS, LOGO_MD),
         text("github.com/jmclaughlin724/ast-codemap", {
           color: PALETTE.muted,
           fontFamily: MONO,
@@ -3696,7 +3616,7 @@ function renderVerticalShortContext(t: number): ContainerNode {
             }),
           ],
         }),
-        agentLogoRow("md"),
+        agentLogoRow(LOGO_ICONS, LOGO_MD),
         text("jmclaughlin724.github.io/ast-codemap", {
           color: PALETTE.brandBright,
           fontFamily: MONO,

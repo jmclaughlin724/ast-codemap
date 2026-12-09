@@ -18,6 +18,7 @@ import { basename, join, posix, resolve } from "node:path";
 import { render } from "takumi-js";
 import type { FontLoader } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
+import { PALETTE } from "./image-theme.ts";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import { DISPLAY, FONT_FAMILIES, MONO, REACT_CORPUS, REPO_ROOT } from "./generated-inputs.mts";
 import {
@@ -36,26 +37,6 @@ const OUT_DIR = join(REPO_ROOT, "marketing", "assets", "receipts");
 const CODEMAP_BIN = join(REPO_ROOT, "scripts", "codemap");
 
 const LOGO = readFileSync(join(REPO_ROOT, "public", "logo.svg"));
-
-const PALETTE = {
-  bg: "#0E0E0D",
-  terminal: "#0A0A09",
-  card: "#151513",
-  cardInset: "#1B1B18",
-  border: "#2A2925",
-  borderSoft: "#22211E",
-  ink: "#F2F1EC",
-  muted: "#B4B2AA",
-  dim: "#828078",
-  brand: "#F26A1B",
-  brandBright: "#FF8A47",
-  brandTint: "rgba(242, 106, 27, 0.16)",
-  brandBorder: "rgba(242, 106, 27, 0.45)",
-  green: "#34B374",
-  greenTint: "rgba(52, 179, 116, 0.15)",
-  greenBorder: "rgba(52, 179, 116, 0.45)",
-  amber: "#E2A632",
-};
 
 interface ReceiptStat {
   label: string;

@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { render } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
+import { PALETTE, agentLogoRow } from "./image-theme.ts";
 import {
   DISPLAY,
   FONT_FAMILIES,
@@ -41,23 +42,6 @@ const AGENTS = measuredAgents(BENCH);
 const ICONS = {
   logo: readFileSync(join(REPO_ROOT, "public", "logo.svg")),
   mcp: readFileSync(join(REPO_ROOT, "public", "agents", "mcp.svg")),
-};
-
-const PALETTE = {
-  bg: "#0E0E0D",
-  card: "#151513",
-  cardInset: "#1B1B18",
-  border: "#2A2925",
-  borderSoft: "#22211E",
-  ink: "#F2F1EC",
-  muted: "#B4B2AA",
-  dim: "#828078",
-  barTrack: "#242320",
-  barDef: "#6E6C65",
-  brand: "#F26A1B",
-  brandBright: "#FF8A47",
-  brandTint: "rgba(242, 106, 27, 0.18)",
-  brandBorder: "rgba(242, 106, 27, 0.42)",
 };
 
 interface BlastRadiusRow {
@@ -204,40 +188,6 @@ function agentBarRow(row: BlastRadiusRow, opts: AgentBarOptions = {}) {
   });
 }
 
-function agentLogoRow(opts: { tileSize?: number; iconSize?: number; gap?: number } = {}) {
-  const tileSize = opts.tileSize ?? 44;
-  const iconSize = opts.iconSize ?? 24;
-  const gap = opts.gap ?? 10;
-  const icons = [
-    ...AGENTS.map((agent) => readFileSync(join(REPO_ROOT, "public", agent.logo))),
-    ICONS.mcp,
-  ];
-  return container({
-    style: {
-      display: "flex",
-      flexDirection: "row",
-      flexWrap: "nowrap",
-      alignItems: "center",
-      gap,
-    },
-    children: icons.map((src) =>
-      container({
-        style: {
-          width: tileSize,
-          height: tileSize,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: PALETTE.card,
-          border: `1.5px solid ${PALETTE.border}`,
-          borderRadius: 11,
-        },
-        children: [image({ src, width: iconSize, height: iconSize })],
-      }),
-    ),
-  });
-}
-
 function buildMainSocialCard({
   width,
   height,
@@ -301,7 +251,13 @@ function buildMainSocialCard({
               }),
             ],
           }),
-          agentLogoRow({ tileSize: 42, iconSize: 24, gap: 10 }),
+          agentLogoRow(
+            [
+              ...AGENTS.map((agent) => readFileSync(join(REPO_ROOT, "public", agent.logo))),
+              ICONS.mcp,
+            ],
+            { tile: 42, icon: 24, gap: 10, radius: 11 },
+          ),
         ],
       }),
 
