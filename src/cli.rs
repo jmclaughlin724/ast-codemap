@@ -99,6 +99,8 @@ pub enum Command {
     },
     /// Serve the MCP tools over stdio.
     Mcp,
+    /// Serve a file's import problems to editors as Language Server Protocol diagnostics over stdio.
+    Lsp,
     /// Handle an agent lifecycle hook event read from stdin.
     Hook {
         /// Agent harness wire format.

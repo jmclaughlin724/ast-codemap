@@ -13,6 +13,7 @@ This document contains the help content for the `codemap` command-line program.
 - [`codemap diagnostics`↴](#codemap-diagnostics)
 - [`codemap project`↴](#codemap-project)
 - [`codemap mcp`↴](#codemap-mcp)
+- [`codemap lsp`↴](#codemap-lsp)
 - [`codemap hook`↴](#codemap-hook)
 
 ## `codemap`
@@ -33,6 +34,7 @@ Repository code map: import graph, ranked skeletons, impact, ownership, co-chang
 - `diagnostics` — Import cycles, boundary violations, unresolved imports, CODEOWNERS errors
 - `project` — Branch, changed files, languages, and manifests with scripts and entry points
 - `mcp` — Serve the MCP tools over stdio
+- `lsp` — Serve a file's import problems to editors as Language Server Protocol diagnostics over stdio
 - `hook` — Handle an agent lifecycle hook event read from stdin
 
 ### **Options:**
@@ -162,6 +164,12 @@ Branch, changed files, languages, and manifests with scripts and entry points
 Serve the MCP tools over stdio
 
 **Usage:** `codemap mcp`
+
+## `codemap lsp`
+
+Serve a file's import problems to editors as Language Server Protocol diagnostics over stdio
+
+**Usage:** `codemap lsp`
 
 ## `codemap hook`
 

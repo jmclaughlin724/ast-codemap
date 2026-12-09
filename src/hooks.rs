@@ -46,7 +46,7 @@ use crate::{
     },
     graph::Graph,
     history,
-    inventory::{self, Extractors, LineProblem, Problem},
+    inventory::{self, Extractors, LineProblem},
     owners::LOCATIONS,
     project,
     render::{self, Ctx},
@@ -748,14 +748,7 @@ fn post_edit_text(repo: &Repo, store: &mut Store, file: &Path) -> Result<Option<
     }
     let lines = added
         .into_iter()
-        .map(|LineProblem { problem, line }| match problem {
-            Problem::Unresolved { specifier } => {
-                format!("- line {line}: import {specifier:?} does not resolve to a file")
-            }
-            Problem::Boundary { rule, target } => format!(
-                "- line {line}: importing {target} breaks the .codemap.toml boundary rule {rule:?}"
-            ),
-        });
+        .map(|LineProblem { problem, line }| format!("- line {line}: {problem}"));
     let text = bounded(
         std::iter::once(format!("codemap: the edit to {rel} added import problems:")).chain(lines),
         CONTEXT_LIMIT,

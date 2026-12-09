@@ -51,7 +51,7 @@ export default defineConfig({
       },
       {
         label: "Reference",
-        items: ["/configuration", "/mcp-tools", "/hooks", "/cli"],
+        items: ["/configuration", "/mcp-tools", "/hooks", "/lsp", "/cli"],
       },
       {
         label: "Architecture",

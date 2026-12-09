@@ -1,0 +1,41 @@
+---
+title: Language server diagnostics
+description: codemap lsp reports a file's unresolved imports and boundary violations to editors as Language Server Protocol diagnostics on open and save.
+icon: activity
+sidebar:
+  label: Language server
+related:
+  - /hooks
+  - /configuration
+  - /cli
+---
+
+`codemap lsp` serves the Language Server Protocol over stdio. When an editor opens or saves a file, the server reports that file's import problems as error diagnostics with the source `codemap`.
+
+## What it reports
+
+- **Unresolved imports**: an internal import that does not resolve to a file.
+- **Boundary violations**: an import that breaks a `[[boundaries]]` rule in `.codemap.toml`.
+
+These are the same two problems that the [post-edit hook](/hooks) reports. The server brings the index up to date before each answer, and the index reads files from disk. The diagnostics therefore describe the saved file, not unsaved edits.
+
+A file outside a git work tree, or in a work tree without `.codemap.toml`, gets no diagnostics.
+
+## What it does not serve
+
+The server answers no request for definitions, references, hover, completion or symbols. A client that sends one receives the JSON-RPC error `-32601` (method not found). Use the language's own server for those; `codemap lsp` runs beside it.
+
+## How diagnostics are delivered
+
+- **Pull**: a client that supports pulled diagnostics and `workspace/diagnostic/refresh` asks with `textDocument/diagnostic`.
+- **Push**: for every other client the server publishes diagnostics when a file is opened or saved, and clears them when the file is closed and at shutdown.
+
+When the client supports dynamic file watchers, the server watches `.codemap.toml` and `.codemap/config.toml`. After a change it publishes the open files again, or asks a pulling client to refresh.
+
+## Editor setup
+
+Configure the editor's LSP client to start `codemap lsp` as a stdio server for the languages that codemap indexes. The server needs no initialization options.
+
+## Claude Code
+
+The Claude Code plugin does not register `codemap lsp`. Claude Code gives each file extension to one plugin language server ([LSP servers](https://code.claude.com/docs/en/plugins/components.md)), so a second server for `.ts` would either go unused or replace the server that answers definitions and references. In Claude Code the post-edit hook reports the import problems that an edit adds.

@@ -1388,6 +1388,20 @@ pub enum Problem {
     Boundary { rule: String, target: String },
 }
 
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Problem::Unresolved { specifier } => {
+                write!(f, "import {specifier:?} does not resolve to a file")
+            }
+            Problem::Boundary { rule, target } => write!(
+                f,
+                "importing {target} breaks the .codemap.toml boundary rule {rule:?}"
+            ),
+        }
+    }
+}
+
 /// A [`Problem`] at a line of the file.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LineProblem {
