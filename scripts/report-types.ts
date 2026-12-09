@@ -15,6 +15,8 @@ export type RunMode = "default" | "codemap";
  * messages carry the usage at message start; the result message holds the run's output total.
  */
 export interface RunStep {
+  /** Milliseconds from the start of the run to the first streamed part of this call. */
+  elapsed_ms: number;
   tools: string[];
   input_tokens: number;
   cache_creation_input_tokens: number;

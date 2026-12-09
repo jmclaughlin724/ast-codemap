@@ -583,6 +583,7 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
   let toolCalls = 0;
   let codemapCalls = 0;
   const steps = new Map<string, RunStep>();
+  const startedAt = performance.now();
   try {
     for await (const message of query({
       prompt: task.prompt,
@@ -621,6 +622,7 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
         let step = steps.get(message.message.id);
         if (step === undefined) {
           step = {
+            elapsed_ms: Math.round(performance.now() - startedAt),
             tools: [],
             input_tokens: usage.input_tokens,
             cache_creation_input_tokens: usage.cache_creation_input_tokens,
@@ -673,7 +675,8 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     tool_calls: toolCalls,
     codemap_tool_calls: codemapCalls,
     steps: [...steps.values()],
-    duration_ms: result.duration_ms,
+    // Wall time on the same clock as the steps and the other runners.
+    duration_ms: Math.round(performance.now() - startedAt),
     cost_usd: Number(result.total_cost_usd.toFixed(4)),
     ...grade,
     answer_preview: fullAnswer.slice(0, 260),
