@@ -83,7 +83,9 @@ typify = "0.10.2"
 
 [dev-dependencies]
 clap-markdown = "0.1.5"
-criterion = "0.8.2"
+# csv_output writes raw.csv, the one Criterion output the Criterion book documents as stable.
+criterion = { version = "0.8.2", features = ["csv_output"] }
+csv = "1.1"
 tempfile = "3.27"
 
 [[bench]]

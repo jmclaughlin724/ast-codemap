@@ -240,7 +240,8 @@ export interface MicroBench {
    */
   name: string;
   /**
-   * The median point estimate of `new/estimates.json`, in milliseconds.
+   * The median of `sample_measured_value / iteration_count` over the samples of
+   * `new/raw.csv`, in milliseconds.
    */
   median_ms: number;
 }

@@ -211,9 +211,10 @@ export interface AgyJsonObject {
 }
 
 /**
- * What `agy -p --output-format json` prints: the envelope fields table of
- * https://antigravity.google/docs/cli/headless.md ("The envelope contains these fields:").
- * Antigravity publishes no JSON Schema for it.
+ * The `result` event of `agy -p --output-format stream-json`, the same shape as the `json`
+ * envelope: the envelope fields table of https://antigravity.google/docs/cli/headless.md
+ * ("The envelope contains these fields:"). `finished_reason` appears in a run captured with
+ * `agy 1.5.27` on 2026-12-09 but not in that table. Antigravity publishes no JSON Schema.
  */
 export interface AgyPrintResult {
   conversation_id: string;
@@ -225,34 +226,61 @@ export interface AgyPrintResult {
   duration_seconds: number;
   num_turns: number;
   usage: AgyPrintUsage;
+  finished_reason?: string;
+}
+
+/** The `init` payload table of headless.md. */
+export interface AgyStreamInit {
+  cwd: string;
+  tools: string[];
+  permission_mode: string;
+  model?: string;
+  agent?: string;
+  json_schema?: AgyJsonObject;
 }
 
 export interface AgyToolArguments {
   [name: string]: unknown;
 }
 
-export interface AgyToolCall {
+export interface AgyToolError {
+  type: string;
+  message: string;
+}
+
+/** headless.md, "Tool calls in the stream": `tool_info` holds `name`, `parameters`, `output` and `error`. */
+export interface AgyToolInfo {
   name: string;
-  args: AgyToolArguments;
+  parameters: AgyToolArguments;
+  output?: string;
+  error?: AgyToolError;
+}
+
+/** The `step_update` payload table of headless.md. */
+export interface AgyStepUpdate {
+  conversation_id: string;
+  step_index: number;
+  state: string;
+  step_type: string;
+  tool_name?: string;
+  text_delta?: string;
+  duration_seconds?: number;
+  usage?: AgyPrintUsage;
+  tool_info?: AgyToolInfo;
+  subagent_info?: AgyJsonObject;
 }
 
 /**
- * One line of `~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`.
- * No Antigravity page documents these lines; the fields are those of a run captured with
- * `agy 1.5.27` on 2026-12-09. Model steps carry `model` and the token counts.
+ * One line of `agy -p --output-format stream-json`: headless.md says "Every line is an event
+ * object whose `event` field names its type" and that its payload sits under the key of that
+ * name. The captured `init` event also carries a top-level `conversation_id`.
  */
-export interface AgyTranscriptStep {
-  step_index: number;
-  source: string;
-  type: string;
-  status: string;
-  created_at: string;
-  content?: string;
-  model?: string;
-  input_tokens?: number;
-  cache_read_tokens?: number;
-  output_tokens?: number;
-  tool_calls?: AgyToolCall[];
+export interface AgyStreamEvent {
+  event: string;
+  conversation_id?: string;
+  init?: AgyStreamInit;
+  step_update?: AgyStepUpdate;
+  result?: AgyPrintResult;
 }
 
 export interface HermesAuxiliaryByTask {

@@ -37,8 +37,7 @@ import claudeCodeMarketplaceSchema from "../schemas/claude-code/marketplace.sche
 import claudeCodePluginSchema from "../schemas/claude-code/plugin.schema.json" with { type: "json" };
 import claudeSyncHookOutputSchema from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
 import mcpRegistryServerSchema from "../schemas/manifests/mcp-registry-server.schema.json" with { type: "json" };
-import agyPrintResultSchema from "../schemas/reports/agy-print-result.schema.json" with { type: "json" };
-import agyTranscriptStepSchema from "../schemas/reports/agy-transcript-step.schema.json" with { type: "json" };
+import agyStreamEventSchema from "../schemas/reports/agy-stream-event.schema.json" with { type: "json" };
 import hermesUsageSchema from "../schemas/reports/hermes-usage.schema.json" with { type: "json" };
 import benchReportSchema from "../schemas/reports/headless-agent-benchmarks.schema.json" with { type: "json" };
 import marketingManifestSchema from "../schemas/reports/marketing-manifest.schema.json" with { type: "json" };
@@ -46,8 +45,7 @@ import ogManifestSchema from "../schemas/reports/og-manifest.schema.json" with {
 import releaseStampSchema from "../schemas/reports/release-stamp.schema.json" with { type: "json" };
 import visualWidgetsSchema from "../schemas/reports/visual-widgets.schema.json" with { type: "json" };
 import type {
-  AgyPrintResult,
-  AgyTranscriptStep,
+  AgyStreamEvent,
   BenchReport,
   HermesUsage,
   MarketingManifest,
@@ -84,9 +82,7 @@ export const validateBenchReport = ajvDraft07.compile<BenchReport>(benchReportSc
 export const validateOgManifest = ajvDraft07.compile<OgManifest>(ogManifestSchema);
 export const validateMarketingManifest =
   ajvDraft07.compile<MarketingManifest>(marketingManifestSchema);
-export const validateAgyPrintResult = ajvDraft07.compile<AgyPrintResult>(agyPrintResultSchema);
-export const validateAgyTranscriptStep =
-  ajvDraft07.compile<AgyTranscriptStep>(agyTranscriptStepSchema);
+export const validateAgyStreamEvent = ajvDraft07.compile<AgyStreamEvent>(agyStreamEventSchema);
 export const validateHermesUsage = ajvDraft07.compile<HermesUsage>(hermesUsageSchema);
 export const validateReleaseStamp = ajvDraft07.compile<ReleaseStamp>(releaseStampSchema);
 export const validateVisualWidgets = ajv2020.compile<VisualWidgets>(visualWidgetsSchema);

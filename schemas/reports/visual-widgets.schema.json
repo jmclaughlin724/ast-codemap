@@ -393,7 +393,7 @@
           "type": "string"
         },
         "median_ms": {
-          "description": "The median point estimate of `new/estimates.json`, in milliseconds.",
+          "description": "The median of `sample_measured_value / iteration_count` over the samples of\n`new/raw.csv`, in milliseconds.",
           "type": "number",
           "format": "double"
         }

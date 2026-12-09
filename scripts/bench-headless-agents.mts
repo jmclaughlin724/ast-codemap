@@ -15,7 +15,6 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { PreToolUseHookInput, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -27,8 +26,7 @@ import codexSdkPackage from "../node_modules/@openai/codex-sdk/package.json" wit
 import { splitLines } from "./generated-inputs.mts";
 import {
   ajv2020,
-  validateAgyPrintResult,
-  validateAgyTranscriptStep,
+  validateAgyStreamEvent,
   validateBenchReport,
   validateHermesUsage,
   validateImpact,
@@ -40,6 +38,7 @@ import {
 import type {
   AgentBenchSummary,
   AgentId,
+  AgyPrintResult,
   AgentTasks,
   BenchAgents,
   BenchReport,
@@ -62,7 +61,6 @@ const BENCH_TMP = join(REPO_ROOT, "target", "bench", "worktrees");
 const BASELINE_DIR = join(BENCH_TMP, "react-baseline");
 const CODEMAP_DIR = REACT_CORPUS;
 const OUT_FILE = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
-const AGY_CLI_BRAIN_DIR = join(homedir(), ".gemini", "antigravity-cli", "brain");
 
 interface BenchTask {
   id: TaskId;
@@ -859,7 +857,7 @@ async function runAntigravity(
   }
   const res = await spawnCapture(
     "agy",
-    ["-p", task.prompt, "--sandbox", "--output-format", "json", "--print-timeout", "5m"],
+    ["-p", task.prompt, "--sandbox", "--output-format", "stream-json", "--print-timeout", "5m"],
     { cwd, env, timeoutMs },
   );
   if (res.code !== 0 || res.timedOut) {
@@ -868,56 +866,54 @@ async function runAntigravity(
     );
   }
 
-  const printed: unknown = JSON.parse(res.stdout);
-  if (!validateAgyPrintResult(printed)) {
-    throw new Error(
-      `agy [${mode}/${task.id}] output differs from the captured shape: ${ajv2020.errorsText(validateAgyPrintResult.errors)}`,
-    );
-  }
-  const convId = printed.conversation_id;
-  const fullAnswer = printed.response;
-  const freshInput = printed.usage.input_tokens;
-  const cachedInput = printed.usage.cache_read_tokens;
-  const outputTokens = printed.usage.output_tokens;
-
-  const transcriptPath = join(
-    AGY_CLI_BRAIN_DIR,
-    convId,
-    ".system_generated",
-    "logs",
-    "transcript.jsonl",
-  );
+  let result: AgyPrintResult | undefined;
+  let model: string | undefined;
   let turns = 0;
   let toolCalls = 0;
   let codemapCalls = 0;
   let spillovers = 0;
-  let model: string | undefined;
-
-  for (const line of splitLines(readFileSync(transcriptPath, "utf8"))) {
-    if (line.trim().length > 0) {
-      const step: unknown = JSON.parse(line);
-      if (!validateAgyTranscriptStep(step)) {
+  for (const line of splitLines(res.stdout)) {
+    if (line.length > 0) {
+      const event: unknown = JSON.parse(line);
+      if (!validateAgyStreamEvent(event)) {
         throw new Error(
-          `agy [${mode}/${task.id}] transcript step differs from the captured shape: ${ajv2020.errorsText(validateAgyTranscriptStep.errors)}`,
+          `agy [${mode}/${task.id}] stream event differs from headless.md: ${ajv2020.errorsText(validateAgyStreamEvent.errors)}`,
         );
       }
-      if (step.content?.includes("The output was large and was saved to:") === true) {
-        spillovers += 1;
+      if (event.init !== undefined) {
+        model = event.init.model;
       }
-      if (step.model !== undefined) {
-        turns += 1;
-        model ??= step.model;
-      }
-      if (step.tool_calls !== undefined) {
-        toolCalls += step.tool_calls.length;
-        for (const call of step.tool_calls) {
-          if (call.name.toLowerCase().includes("codemap")) {
+      const step = event.step_update;
+      if (step !== undefined && step.state === "DONE") {
+        if (step.step_type === "agent_response") {
+          turns += 1;
+        }
+        if (step.step_type === "tool" && step.tool_info !== undefined) {
+          toolCalls += 1;
+          if (step.tool_info.name.toLowerCase().includes("codemap")) {
             codemapCalls += 1;
+          }
+          if (step.tool_info.output?.includes("The output was large and was saved to:") === true) {
+            spillovers += 1;
           }
         }
       }
+      if (event.result !== undefined) {
+        result = event.result;
+      }
     }
   }
+  if (result === undefined) {
+    throw new Error(`agy [${mode}/${task.id}] stream ended without a result event`);
+  }
+  if (result.status !== "SUCCESS") {
+    throw new Error(`agy [${mode}/${task.id}] ended ${result.status}: ${result.error ?? ""}`);
+  }
+  const convId = result.conversation_id;
+  const fullAnswer = result.response;
+  const freshInput = result.usage.input_tokens;
+  const cachedInput = result.usage.cache_read_tokens;
+  const outputTokens = result.usage.output_tokens;
 
   const totalTokens = freshInput + cachedInput + outputTokens;
   const freshTokens = freshInput + outputTokens;

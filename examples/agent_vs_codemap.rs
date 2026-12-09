@@ -711,18 +711,46 @@ struct CoChange {
 struct MicroBench {
     /// Criterion id, `<group directory>/<benchmark directory>`.
     name: String,
-    /// The median point estimate of `new/estimates.json`, in milliseconds.
+    /// The median of `sample_measured_value / iteration_count` over the samples of
+    /// `new/raw.csv`, in milliseconds.
     median_ms: f64,
 }
 
+/// One row of Criterion's `raw.csv`. The Criterion book documents this file as the stable
+/// machine-readable output and calls the JSON files beside it private
+/// (`book/src/user_guide/csv_output.md`); only the columns read here are named.
 #[derive(Deserialize)]
-struct CriterionEstimates {
-    median: CriterionPoint,
+struct CriterionSample {
+    sample_measured_value: f64,
+    unit: String,
+    iteration_count: f64,
 }
 
-#[derive(Deserialize)]
-struct CriterionPoint {
-    point_estimate: f64,
+/// The median time per iteration of one `raw.csv`, in nanoseconds.
+fn median_ns(path: &Path) -> Result<f64> {
+    let mut reader = csv::Reader::from_path(path)
+        .with_context(|| format!("missing Criterion samples {}; {BENCH_HINT}", path.display()))?;
+    let mut per_iteration = Vec::new();
+    for row in reader.deserialize() {
+        let sample: CriterionSample =
+            row.with_context(|| format!("unparsable Criterion sample in {}", path.display()))?;
+        if sample.unit != "ns" {
+            bail!("{} measures in {}, not ns", path.display(), sample.unit);
+        }
+        per_iteration.push(sample.sample_measured_value / sample.iteration_count);
+    }
+    per_iteration.sort_by(f64::total_cmp);
+    let mid = per_iteration.len() / 2;
+    let upper = per_iteration
+        .get(mid)
+        .with_context(|| format!("{} holds no sample; {BENCH_HINT}", path.display()))?;
+    if per_iteration.len() % 2 == 1 {
+        return Ok(*upper);
+    }
+    let lower = per_iteration
+        .get(mid - 1)
+        .with_context(|| format!("{} holds no sample; {BENCH_HINT}", path.display()))?;
+    Ok((lower + upper) / 2.0)
 }
 
 /// The directories directly under `dir`, sorted.
@@ -757,22 +785,9 @@ fn criterion_medians() -> Result<Vec<MicroBench>> {
             if !measurement.is_dir() {
                 continue;
             }
-            let path = measurement.join("estimates.json");
-            let raw = std::fs::read_to_string(&path).with_context(|| {
-                format!(
-                    "missing Criterion estimates {}; {BENCH_HINT}",
-                    path.display()
-                )
-            })?;
-            let estimates: CriterionEstimates = serde_json::from_str(&raw).with_context(|| {
-                format!(
-                    "unparsable Criterion estimates {}; {BENCH_HINT}",
-                    path.display()
-                )
-            })?;
             micro.push(MicroBench {
                 name: format!("{}/{}", directory_name(&group)?, directory_name(&bench)?),
-                median_ms: estimates.median.point_estimate / 1_000_000.0,
+                median_ms: median_ns(&measurement.join("raw.csv"))? / 1_000_000.0,
             });
         }
     }

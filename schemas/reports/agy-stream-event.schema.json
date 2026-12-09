@@ -1,0 +1,205 @@
+{
+  "$ref": "#/definitions/AgyStreamEvent",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "AgyJsonObject": {
+      "additionalProperties": {},
+      "type": "object"
+    },
+    "AgyPrintResult": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "type": "string"
+        },
+        "duration_seconds": {
+          "type": "number"
+        },
+        "error": {
+          "type": "string"
+        },
+        "finished_reason": {
+          "type": "string"
+        },
+        "json_schema": {
+          "$ref": "#/definitions/AgyJsonObject"
+        },
+        "num_turns": {
+          "type": "number"
+        },
+        "response": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "structured_output": {
+          "$ref": "#/definitions/AgyJsonObject"
+        },
+        "usage": {
+          "$ref": "#/definitions/AgyPrintUsage"
+        }
+      },
+      "required": [
+        "conversation_id",
+        "status",
+        "response",
+        "duration_seconds",
+        "num_turns",
+        "usage"
+      ],
+      "type": "object"
+    },
+    "AgyPrintUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_read_tokens": {
+          "type": "number"
+        },
+        "input_tokens": {
+          "type": "number"
+        },
+        "output_tokens": {
+          "type": "number"
+        },
+        "thinking_tokens": {
+          "type": "number"
+        },
+        "total_tokens": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "input_tokens",
+        "output_tokens",
+        "thinking_tokens",
+        "cache_read_tokens",
+        "total_tokens"
+      ],
+      "type": "object"
+    },
+    "AgyStepUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "type": "string"
+        },
+        "duration_seconds": {
+          "type": "number"
+        },
+        "state": {
+          "type": "string"
+        },
+        "step_index": {
+          "type": "number"
+        },
+        "step_type": {
+          "type": "string"
+        },
+        "subagent_info": {
+          "$ref": "#/definitions/AgyJsonObject"
+        },
+        "text_delta": {
+          "type": "string"
+        },
+        "tool_info": {
+          "$ref": "#/definitions/AgyToolInfo"
+        },
+        "tool_name": {
+          "type": "string"
+        },
+        "usage": {
+          "$ref": "#/definitions/AgyPrintUsage"
+        }
+      },
+      "required": ["conversation_id", "step_index", "state", "step_type"],
+      "type": "object"
+    },
+    "AgyStreamEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "init": {
+          "$ref": "#/definitions/AgyStreamInit"
+        },
+        "result": {
+          "$ref": "#/definitions/AgyPrintResult"
+        },
+        "step_update": {
+          "$ref": "#/definitions/AgyStepUpdate"
+        }
+      },
+      "required": ["event"],
+      "type": "object"
+    },
+    "AgyStreamInit": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "json_schema": {
+          "$ref": "#/definitions/AgyJsonObject"
+        },
+        "model": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "tools": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["cwd", "tools", "permission_mode"],
+      "type": "object"
+    },
+    "AgyToolArguments": {
+      "additionalProperties": {},
+      "type": "object"
+    },
+    "AgyToolError": {
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": ["type", "message"],
+      "type": "object"
+    },
+    "AgyToolInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "$ref": "#/definitions/AgyToolError"
+        },
+        "name": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "parameters": {
+          "$ref": "#/definitions/AgyToolArguments"
+        }
+      },
+      "required": ["name", "parameters"],
+      "type": "object"
+    }
+  }
+}

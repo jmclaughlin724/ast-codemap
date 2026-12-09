@@ -258,7 +258,10 @@ function cmdPrepare(version: string | undefined): void {
     return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
   });
 
-  for (const relPath of [".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"]) {
+  // Claude Code reads the manifest's version before the marketplace entry's
+  // (code.claude.com/docs/en/plugins/loading.md, "How Claude Code computes the version"), so
+  // .claude-plugin/plugin.json holds the plugin's only version.
+  for (const relPath of [".claude-plugin/plugin.json"]) {
     replaceVersionInFile(relPath, (raw) => {
       let replaced = false;
       const lines = splitLines(raw).map((line) => {

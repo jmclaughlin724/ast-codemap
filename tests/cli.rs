@@ -2199,11 +2199,6 @@ struct VersionedManifest {
 }
 
 #[derive(Deserialize)]
-struct MarketplaceManifest {
-    plugins: Vec<VersionedManifest>,
-}
-
-#[derive(Deserialize)]
 struct CargoLock {
     package: Vec<CargoLockPackage>,
 }
@@ -2296,13 +2291,6 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
                 val.version
             );
         }
-    }
-
-    let claude_mp: MarketplaceManifest = serde_json::from_str(&std::fs::read_to_string(
-        root.join(".claude-plugin/marketplace.json"),
-    )?)?;
-    if claude_mp.plugins.first().map(|p| p.version.as_str()) != Some(version) {
-        bail!(".claude-plugin/marketplace.json plugin version must match Cargo.toml");
     }
 
     for json_file in [
