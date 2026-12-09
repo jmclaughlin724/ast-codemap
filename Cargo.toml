@@ -49,7 +49,11 @@ globset = "0.4"
 gomod-parser = "0.6"
 ignore = "0.4"
 nodejs_package_json = "0.5"
-oxc = { version = "0.160", features = ["codegen", "isolated_declarations", "semantic"] }
+oxc = { version = "0.160", default-features = false, features = [
+  "codegen",
+  "isolated_declarations",
+  "semantic",
+] }
 oxc_resolver = "11.24"
 petgraph = "0.8"
 pyproject-toml = "0.13.7"

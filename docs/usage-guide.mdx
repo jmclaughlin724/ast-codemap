@@ -33,7 +33,7 @@ The first `SessionStart` hook indexes the source tree automatically and kicks of
   <Tab title="TypeScript & JavaScript">
     - **Path aliases & workspaces**: Nearest `tsconfig.json` (`extends` + `compilerOptions.paths`), Node `#imports`, workspace packages, and ESM `.js` → `.ts`/`.tsx` extension aliases resolve automatically. Editing `tsconfig*.json` triggers a resync via `watchPaths`.
     - **Pure re-export barrels**: Barrel files (`index.ts` that only re-export symbols) are pruned by symbol during transitive `impact`, so editing one module does not falsely mark unrelated barrel consumers as impacted.
-    - **Tests & Flow**: Detects test files from AST test calls (`test`, `it`, `describe`, `suite`). In a package whose `package.json` depends on `jest`, it also counts the files that Jest's default `testMatch` selects (every file under `__tests__`, and `*.test.*` and `*.spec.*` files); a package's own Jest configuration is not read. Upstream `oxc` does not parse Flow, so a Flow `.js` file is listed in `diagnostics.unparsed_files` with the reason `flow`.
+    - **Tests & Flow**: Detects test files from AST test calls (`describe`, `fdescribe`, `xdescribe`, `suite`, `it`, `fit`, `xit`, `test`, `xtest`). In a package whose `package.json` depends on `jest`, it also counts the files that Jest's default `testMatch` selects (every file under `__tests__`, and `*.test.*` and `*.spec.*` files); a package's own Jest configuration is not read. Upstream `oxc` does not parse Flow, so a Flow `.js` file is listed in `diagnostics.unparsed_files` with the reason `flow`.
   </Tab>
 
 <Tab title="Rust">

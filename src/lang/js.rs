@@ -22,7 +22,7 @@ use oxc::{
     isolated_declarations::{IsolatedDeclarations, IsolatedDeclarationsOptions},
     parser::Parser,
     semantic::{Semantic, SemanticBuilder},
-    span::{GetSpan, SourceType, Span},
+    span::{GetSpan, SourceType},
     syntax::{
         module_record::{ExportExportName, ExportImportName, ExportLocalName, ImportImportName},
         symbol::{SymbolFlags, SymbolId},
@@ -79,7 +79,7 @@ pub fn extract(
     resolver: &Resolver,
     workspaces: &HashMap<String, PathBuf>,
 ) -> Result<Extracted> {
-    let mut source_type = SourceType::from_path(abs).unwrap_or_default();
+    let mut source_type = SourceType::from_path(abs)?;
     if source_type.is_javascript() {
         source_type = source_type.with_jsx(true);
     }
@@ -210,31 +210,30 @@ pub fn extract(
                 if e.arguments.len() == 1
                     && let Expression::Identifier(id) = &e.callee
                     && id.name == "require"
+                    && (semantic.is_reference_to_global_variable(id)
+                        || create_require_sym.is_some_and(|sym| {
+                            id.reference_id
+                                .get()
+                                .and_then(|rid| scoping.get_reference(rid).symbol_id())
+                                == Some(sym)
+                        }))
                     && let Some(spec) = e
                         .arguments
                         .first()
                         .and_then(|a| a.as_expression())
                         .and_then(literal)
                 {
-                    let resolved_sym = id
-                        .reference_id
-                        .get()
-                        .and_then(|rid| scoping.get_reference(rid).symbol_id());
-                    if resolved_sym.is_none()
-                        || (create_require_sym.is_some() && resolved_sym == create_require_sym)
-                    {
-                        let (target, external) =
-                            resolve_specifier(&spec, abs, root, resolver, workspaces);
-                        imports.push(Import {
-                            specifier: spec,
-                            target,
-                            kind: ImportKind::Require,
-                            line: lines.line_of(usize::try_from(e.span.start)?),
-                            external,
-                            weight: 1,
-                            symbols: String::new(),
-                        });
-                    }
+                    let (target, external) =
+                        resolve_specifier(&spec, abs, root, resolver, workspaces);
+                    imports.push(Import {
+                        specifier: spec,
+                        target,
+                        kind: ImportKind::Require,
+                        line: lines.line_of(usize::try_from(e.span.start)?),
+                        external,
+                        weight: 1,
+                        symbols: String::new(),
+                    });
                 }
                 if !has_tests && is_test_call(&e.callee, &semantic) {
                     has_tests = true;
@@ -271,14 +270,6 @@ pub fn extract(
 
     let require_bindings = collect_require_bindings(&ret.program, root_require_allowed);
 
-    let mut statement_ends: HashMap<String, usize> = HashMap::new();
-    for decl in top_level_declarations(&ret.program) {
-        let end = usize::try_from(decl.span.end)?;
-        for name in decl.names {
-            statement_ends.insert(name, end);
-        }
-    }
-
     let mut symbols = Vec::new();
     for (name, &symbol) in scoping.get_bindings(scoping.root_scope_id()) {
         let Some(kind) = kind_of(scoping.symbol_flags(symbol)) else {
@@ -289,7 +280,7 @@ pub fn extract(
             continue;
         }
         let name_start = usize::try_from(scoping.symbol_span(symbol).start)?;
-        let decl_end = statement_ends.get(name).copied().unwrap_or(name_start + 1);
+        let decl_end = usize::try_from(semantic.symbol_declaration(symbol).kind().span().end)?;
         let signature = signatures
             .get(name)
             .cloned()
@@ -370,18 +361,21 @@ fn is_test_call(callee: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
         }
         _ => return false,
     };
-    if !matches!(ident.name.as_str(), "test" | "it" | "describe" | "suite") {
+    // The names `JestFnKind::from` maps to a describe block or a test in `oxc_linter`
+    // (`src/utils/jest.rs`), which crates.io does not publish.
+    if !matches!(
+        ident.name.as_str(),
+        "describe" | "fdescribe" | "xdescribe" | "suite" | "fit" | "it" | "test" | "xit" | "xtest"
+    ) {
         return false;
     }
     let scoping = semantic.scoping();
-    let sym = ident
-        .reference_id
-        .get()
-        .and_then(|rid| scoping.get_reference(rid).symbol_id());
-    match sym {
-        None => true,
-        Some(sid) => scoping.symbol_flags(sid).intersects(SymbolFlags::Import),
-    }
+    semantic.is_reference_to_global_variable(ident)
+        || ident
+            .reference_id
+            .get()
+            .and_then(|rid| scoping.get_reference(rid).symbol_id())
+            .is_some_and(|sid| scoping.symbol_flags(sid).is_import())
 }
 
 fn kind_of(flags: SymbolFlags) -> Option<&'static str> {
@@ -804,7 +798,6 @@ fn js_declarations(program: &Program<'_>, exported: &HashSet<String>) -> Declara
 }
 
 struct TopLevel<'a> {
-    span: Span,
     stmt: &'a Statement<'a>,
     names: Vec<String>,
 }
@@ -830,11 +823,7 @@ fn top_level_declarations<'a>(program: &'a Program<'a>) -> Vec<TopLevel<'a>> {
     for stmt in &program.body {
         let names = statement_names(stmt);
         if !names.is_empty() {
-            out.push(TopLevel {
-                span: stmt.span(),
-                stmt,
-                names,
-            });
+            out.push(TopLevel { stmt, names });
         }
     }
     out
