@@ -90,7 +90,7 @@ pub enum Action {
     History,
     /// PreToolUse (Write, Edit, NotebookEdit, apply_patch): once per file per session, note dependents, tests, owners, co-changes.
     PreEdit,
-    /// PostToolUse (Write, Edit, NotebookEdit, apply_patch, edit_file, write_file): re-index the file and report problems the edit introduced.
+    /// PostToolUse (Write, Edit, NotebookEdit, apply_patch, edit_file, write_file): re-index the file and report problems the edit introduced. After a tool that names no file (Bash, PowerShell, Monitor, run_command, an MCP tool): re-sync the index.
     PostEdit,
     /// FileChanged (async): re-sync after HEAD or a watched configuration file changes.
     FileChanged,
@@ -228,6 +228,16 @@ fn antigravity_edited_file(cwd: &str, call: &AntigravityToolCall) -> Result<Opti
     Ok(Some(Path::new(cwd).join(path)))
 }
 
+/// Bring the index up to date after a tool whose input names no file (a shell command, an MCP
+/// tool): it can have written any file, so the whole work tree is checked.
+fn sync_after_unnamed_write(cwd: &str) -> Result<()> {
+    if let Configured::Repo(repo) = configured(cwd)? {
+        let mut store = Store::open(&repo.db_path)?;
+        inventory::sync(&repo, &mut store, &Extractors::new()?)?;
+    }
+    Ok(())
+}
+
 fn is_config_file(path: &Path) -> bool {
     let s = path.to_string_lossy();
     s.ends_with(CONFIG_FILE) || s.ends_with(LOCAL_CONFIG_FILE)
@@ -326,6 +336,7 @@ fn antigravity_post_edit(raw: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     let Some(file) = antigravity_edited_file(&input.cwd, &input.tool_call)? else {
+        sync_after_unnamed_write(&input.cwd)?;
         return Ok(None);
     };
     Ok(match configured(&input.cwd)? {
@@ -419,6 +430,7 @@ fn run_claude(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> 
         Action::PostEdit => {
             let input: PostToolUseHookInput = parse(raw)?;
             let Some(file) = edited_file(&input.tool_name, &input.tool_input)? else {
+                sync_after_unnamed_write(&input.cwd)?;
                 return Ok(());
             };
             match configured(&input.cwd)? {
@@ -610,12 +622,7 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
                     }
                 }
             } else {
-                if input.tool_name == "apply_patch"
-                    && let Configured::Repo(repo) = configured(&input.cwd)?
-                {
-                    let mut store = Store::open(&repo.db_path)?;
-                    inventory::sync(&repo, &mut store, &Extractors::new()?)?;
-                }
+                sync_after_unnamed_write(&input.cwd)?;
                 None
             };
             if let Some(o) = output {

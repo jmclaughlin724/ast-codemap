@@ -29,6 +29,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/codemap hook --agent antigravity post-edit",
+            "timeout": 15
+          }
+        ]
       }
     ]
   }

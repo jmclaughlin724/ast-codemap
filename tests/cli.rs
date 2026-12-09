@@ -1605,6 +1605,34 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
 }
 
 #[test]
+fn post_edit_hook_indexes_what_a_shell_command_wrote() -> Result<()> {
+    let f = typescript()?;
+    f.json::<serde_json::Value>(&["index"])?;
+    f.write("src/from_shell.ts", "export const fromShell = 1;\n")?;
+    let reply = f.claude_hook(
+        "post-edit",
+        &serde_json::json!({
+            "session_id": "s1",
+            "transcript_path": "/t",
+            "cwd": f.root()?,
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "echo 'export const fromShell = 1;' > src/from_shell.ts"},
+            "tool_response": {},
+            "tool_use_id": "u1",
+        }),
+    )?;
+    if reply.is_some() {
+        bail!("a shell write names no file, so the hook has nothing to report: {reply:?}");
+    }
+    let index: serde_json::Value = f.json(&["index"])?;
+    if index["index"]["extracted"] != 0 {
+        bail!("the hook left src/from_shell.ts for the next command to index: {index}");
+    }
+    Ok(())
+}
+
+#[test]
 fn hooks_do_nothing_outside_a_git_work_tree() -> Result<()> {
     let f = Fixture::new()?;
     let elsewhere = TempDir::new()?;

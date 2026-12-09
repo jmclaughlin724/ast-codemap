@@ -32,7 +32,17 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Edit|Write|NotebookEdit",
+        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "post-edit"]
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__(?!plugin_ast-codemap_ast-codemap__).*$",
         "hooks": [
           {
             "type": "command",

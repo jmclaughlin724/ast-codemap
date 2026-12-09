@@ -36,6 +36,17 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex post-edit",
+            "commandWindows": "pwsh -NoProfile -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex post-edit",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "SessionEnd": [

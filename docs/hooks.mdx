@@ -36,7 +36,7 @@ On `facebook/react`, each hook run, process startup included, takes a Criterion 
   ariaLabel="Automatic SessionStart, PreToolUse, and PostToolUse lifecycle guardrails"
 />
 
-`--agent` selects the generated wire format (`claude` default or `codex`) — see [Agent integrations](/integrations#setup-by-agent) for config files and why Google Antigravity and Nous Hermes Agent use MCP + skills rather than shell hook adapters. Because `matcher` is optional in both Claude Code and OpenAI Codex hook schemas, `hooks/hooks.json` and `hooks/codex-hooks.json` omit `matcher` completely and `codemap hook` filters `Write`, `Edit`, and `apply_patch` events inside Rust.
+`--agent` selects the generated wire format (`claude` default or `codex`) — see [Agent integrations](/integrations#setup-by-agent) for config files and why Google Antigravity and Nous Hermes Agent use MCP + skills rather than shell hook adapters. Every edit hook names its tools in `matcher`. The pre-edit hook runs for the tools whose input names the file: `Edit|Write|NotebookEdit` in Claude Code and `apply_patch` in Codex. The post-edit hook also runs for the tools that can write a file without naming it, and re-syncs the whole index after them: `Bash|PowerShell|Monitor` and every MCP tool except codemap's own (`^mcp__(?!plugin_ast-codemap_ast-codemap__).*$`) in Claude Code, `Bash` in Codex, and `run_command` in Antigravity.
 
 ## Session lifecycle
 
