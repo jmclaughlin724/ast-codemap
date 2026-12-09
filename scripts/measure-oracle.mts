@@ -16,6 +16,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { format } from "oxfmt";
 import {
   Extension,
   ModifierFlags,
@@ -604,5 +605,10 @@ if (!validateOracleReport(report)) {
     `oracle report fails its schema: ${ajv2020.errorsText(validateOracleReport.errors)}`,
   );
 }
-writeFileSync(OUT_FILE, `${JSON.stringify(report, null, 2)}\n`);
+// Generated files are formatted by oxfmt, the repository's formatter.
+const formatted = await format(OUT_FILE, JSON.stringify(report));
+if (formatted.errors.length > 0) {
+  throw new Error(`oxfmt could not format ${OUT_FILE}: ${JSON.stringify(formatted.errors)}`);
+}
+writeFileSync(OUT_FILE, formatted.code);
 console.log(`wrote ${OUT_FILE}`);

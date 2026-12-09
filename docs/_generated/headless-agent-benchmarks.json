@@ -98,49 +98,35 @@
             "steps": [
               {
                 "elapsed_ms": 3197,
-                "tools": [
-                  "Grep",
-                  "Grep"
-                ],
+                "tools": ["Grep", "Grep"],
                 "input_tokens": 2,
                 "cache_creation_input_tokens": 2915,
                 "cache_read_input_tokens": 55891
               },
               {
                 "elapsed_ms": 9010,
-                "tools": [
-                  "Grep",
-                  "Glob",
-                  "Grep"
-                ],
+                "tools": ["Grep", "Glob", "Grep"],
                 "input_tokens": 2,
                 "cache_creation_input_tokens": 1853,
                 "cache_read_input_tokens": 58806
               },
               {
                 "elapsed_ms": 14118,
-                "tools": [
-                  "Glob",
-                  "Glob"
-                ],
+                "tools": ["Glob", "Glob"],
                 "input_tokens": 2,
                 "cache_creation_input_tokens": 5256,
                 "cache_read_input_tokens": 60659
               },
               {
                 "elapsed_ms": 18683,
-                "tools": [
-                  "Grep"
-                ],
+                "tools": ["Grep"],
                 "input_tokens": 2,
                 "cache_creation_input_tokens": 6366,
                 "cache_read_input_tokens": 65915
               },
               {
                 "elapsed_ms": 22666,
-                "tools": [
-                  "Grep"
-                ],
+                "tools": ["Grep"],
                 "input_tokens": 2,
                 "cache_creation_input_tokens": 1315,
                 "cache_read_input_tokens": 72281

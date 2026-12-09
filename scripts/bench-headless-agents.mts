@@ -22,6 +22,7 @@ import type { PreToolUseHookInput, SDKResultMessage } from "@anthropic-ai/claude
 import type { FileEditInput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { Codex } from "@openai/codex-sdk";
 import { getEncoding } from "js-tiktoken";
+import { format } from "oxfmt";
 import claudeAgentSdkPackage from "../node_modules/@anthropic-ai/claude-agent-sdk/package.json" with { type: "json" };
 import codexSdkPackage from "../node_modules/@openai/codex-sdk/package.json" with { type: "json" };
 import {
@@ -1093,14 +1094,14 @@ function summarizeAgent(
   };
 }
 
-function persistCheckpoint(
+async function persistCheckpoint(
   existingAgents: BenchAgents,
   payloads: PayloadMetrics,
   indexedFiles: number,
   versions: Map<AgentId, string>,
   results: Map<AgentId, AgentTaskRuns>,
   selectedAgents: AgentId[],
-) {
+): Promise<BenchReport> {
   const agentsMap: BenchAgents = { ...existingAgents };
   for (const a of selectedAgents) {
     const r = agentRuns(results, a);
@@ -1132,7 +1133,12 @@ function persistCheckpoint(
     agents: orderedAgents,
   };
   mkdirSync(join(REPO_ROOT, "docs", "_generated"), { recursive: true });
-  writeFileSync(OUT_FILE, `${JSON.stringify(output, null, 2)}\n`);
+  // Generated files are formatted by oxfmt, the repository's formatter.
+  const formatted = await format(OUT_FILE, JSON.stringify(output));
+  if (formatted.errors.length > 0) {
+    throw new Error(`oxfmt could not format ${OUT_FILE}: ${JSON.stringify(formatted.errors)}`);
+  }
+  writeFileSync(OUT_FILE, formatted.code);
   return output;
 }
 
@@ -1162,7 +1168,7 @@ async function main(): Promise<void> {
   const indexedFiles = measureIndexedFiles();
   if (opts.payloadsOnly) {
     if (opts.merge) {
-      persistCheckpoint(existingAgents, payloads, indexedFiles, new Map(), new Map(), []);
+      await persistCheckpoint(existingAgents, payloads, indexedFiles, new Map(), new Map(), []);
       console.log(`\nWrote measured payloads to ${OUT_FILE}; agent entries unchanged.`);
     }
     console.log("\nPayloads-only mode complete.");
@@ -1219,7 +1225,7 @@ async function main(): Promise<void> {
                 `claude / default / ${task.id}`,
               ),
             );
-            checkpoint();
+            await checkpoint();
             agentRuns(results, "claude").codemap.set(
               task.id,
               await runWithRetry(
@@ -1227,7 +1233,7 @@ async function main(): Promise<void> {
                 `claude / codemap / ${task.id}`,
               ),
             );
-            checkpoint();
+            await checkpoint();
           });
         } catch (err: unknown) {
           failures.push({
@@ -1249,7 +1255,7 @@ async function main(): Promise<void> {
                 `codex / default / ${task.id}`,
               ),
             );
-            checkpoint();
+            await checkpoint();
             agentRuns(results, "codex").codemap.set(
               task.id,
               await runWithRetry(
@@ -1257,7 +1263,7 @@ async function main(): Promise<void> {
                 `codex / codemap / ${task.id}`,
               ),
             );
-            checkpoint();
+            await checkpoint();
           });
         } catch (err: unknown) {
           failures.push({
@@ -1279,7 +1285,7 @@ async function main(): Promise<void> {
                 `antigravity / default / ${task.id}`,
               ),
             );
-            checkpoint();
+            await checkpoint();
             agentRuns(results, "antigravity").codemap.set(
               task.id,
               await runWithRetry(
@@ -1287,7 +1293,7 @@ async function main(): Promise<void> {
                 `antigravity / codemap / ${task.id}`,
               ),
             );
-            checkpoint();
+            await checkpoint();
           });
         } catch (err: unknown) {
           failures.push({
@@ -1314,7 +1320,7 @@ async function main(): Promise<void> {
               `hermes / codemap / ${task.id}`,
             );
             agentRuns(results, "hermes").codemap.set(task.id, withCodemap);
-            checkpoint();
+            await checkpoint();
             if (withCodemap.provider === undefined || withCodemap.model === undefined) {
               throw new Error(`hermes / codemap / ${task.id} reported no provider or model`);
             }
@@ -1329,7 +1335,7 @@ async function main(): Promise<void> {
                 `hermes / default / ${task.id}`,
               ),
             );
-            checkpoint();
+            await checkpoint();
           });
         } catch (err: unknown) {
           failures.push({
@@ -1356,7 +1362,7 @@ async function main(): Promise<void> {
   }
 
   console.log("\n[4/4] Finalizing docs/_generated/headless-agent-benchmarks.json...");
-  checkpoint();
+  await checkpoint();
   console.log(`Saved ${OUT_FILE}`);
   if (failures.length > 0) {
     console.error("\nSome agent pipelines had failures:");
