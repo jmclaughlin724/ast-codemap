@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
 import { defineConfig } from "blume";
 import { anthropic } from "blume/ai";
 import { node } from "blume/deploy";
-import { z } from "zod";
+import pluginManifest from "./plugin.json" with { type: "json" };
 
 // GitHub Pages serves files only, so the published site is a static build. `DOCS_SERVER=1`
 // builds the Node server instead, which adds the in-page assistant and the docs MCP server
@@ -12,28 +11,8 @@ const site = "https://jmclaughlin724.github.io";
 const base = "/ast-codemap";
 const repository = "https://github.com/jmclaughlin724/ast-codemap";
 
-// The version comes from Cargo metadata, the crate's own canonical record of it.
-const CargoMetadataSchema = z.object({
-  packages: z.array(
-    z.object({
-      name: z.string(),
-      version: z.string(),
-    }),
-  ),
-});
-const cargoMeta = CargoMetadataSchema.parse(
-  JSON.parse(
-    execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    }),
-  ),
-);
-const cratePkg = cargoMeta.packages.find((pkg) => pkg.name === "ast-codemap");
-if (!cratePkg) {
-  throw new Error("cargo metadata returned no ast-codemap package");
-}
-const version = cratePkg.version;
+// The version comes from `plugin.json`, which `tests/cli.rs` keeps equal to `Cargo.toml`.
+const version = pluginManifest.version;
 
 export default defineConfig({
   title: "ast-codemap",

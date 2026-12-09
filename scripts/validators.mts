@@ -33,6 +33,11 @@ import agentPluginsMcpSchema from "../schemas/manifests/agent-plugins-mcp.schema
 import antigravityPluginSchema from "../schemas/manifests/antigravity-plugin.schema.json" with { type: "json" };
 import claudeSyncHookOutputSchema from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
 import mcpRegistryServerSchema from "../schemas/manifests/mcp-registry-server.schema.json" with { type: "json" };
+import benchReportSchema from "../schemas/reports/headless-agent-benchmarks.schema.json" with { type: "json" };
+import marketingManifestSchema from "../schemas/reports/marketing-manifest.schema.json" with { type: "json" };
+import ogManifestSchema from "../schemas/reports/og-manifest.schema.json" with { type: "json" };
+import releaseStampSchema from "../schemas/reports/release-stamp.schema.json" with { type: "json" };
+import type { BenchReport, MarketingManifest, OgManifest, ReleaseStamp } from "./report-types.ts";
 
 const ajv2020 = new Ajv2020({ allErrors: true, formats: { uint: true, uint32: true } });
 addFormats(ajv2020);
@@ -54,6 +59,12 @@ export const validateServerRegistry =
 export const validateSyncHookOutput = ajvDraft07.compile<ClaudeSyncHookOutput>(
   claudeSyncHookOutputSchema,
 );
+
+export const validateBenchReport = ajvDraft07.compile<BenchReport>(benchReportSchema);
+export const validateOgManifest = ajvDraft07.compile<OgManifest>(ogManifestSchema);
+export const validateMarketingManifest =
+  ajvDraft07.compile<MarketingManifest>(marketingManifestSchema);
+export const validateReleaseStamp = ajvDraft07.compile<ReleaseStamp>(releaseStampSchema);
 
 /** The errors of the validator's most recent call, as one line. */
 export function errorsText(validate: ValidateFunction): string {

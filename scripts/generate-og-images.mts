@@ -8,13 +8,12 @@
  * Uses takumi-js + Hanken Grotesk & IBM Plex Mono fonts.
  */
 
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { render } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
-import { z } from "zod";
+import { benchAgent, readBenchReport, readPluginVersion } from "./generated-inputs.mts";
+import type { AgentId, OgManifest } from "./report-types.ts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`OG script must execute from a .mts module, got ${import.meta.filename}`);
@@ -23,89 +22,10 @@ if (!import.meta.filename.endsWith(".mts")) {
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const OUT_DIR = join(REPO_ROOT, "public", "og");
 
-const OgManifestSchema = z
-  .object({
-    version: z.string(),
-    benchmarks_sha256: z.string(),
-    cards: z.array(
-      z.object({
-        file: z.string(),
-        width: z.number(),
-        height: z.number(),
-      }),
-    ),
-  })
-  .strict();
-
-const CargoMetadataSchema = z.object({
-  packages: z.array(
-    z.object({
-      name: z.string(),
-      version: z.string(),
-    }),
-  ),
-});
-
-const TaskRunSchema = z.object({
-  total_tokens: z.number(),
-  duration_ms: z.number(),
-});
-
-const BlastRadiusTaskSchema = z.object({
-  default: TaskRunSchema.optional(),
-  codemap: TaskRunSchema.optional(),
-  total_reduction_pct: z.number(),
-});
-
-const AgentEntrySchema = z.object({
-  aggregate: z.object({
-    total_reduction_pct: z.number(),
-  }),
-  tasks: z.object({
-    blast_radius: BlastRadiusTaskSchema.optional(),
-  }),
-});
-
-const BenchmarksSchema = z.object({
-  payloads: z.object({
-    blast_radius: z.object({
-      default_tokens_o200k: z.number(),
-      codemap_tokens_o200k: z.number(),
-    }),
-    package_map: z.object({
-      default_tokens_o200k: z.number(),
-      codemap_tokens_o200k: z.number(),
-    }),
-  }),
-  agents: z.object({
-    claude: AgentEntrySchema,
-    codex: AgentEntrySchema,
-    antigravity: AgentEntrySchema,
-    hermes: AgentEntrySchema,
-  }),
-});
-
-function readCrateVersion(): string {
-  const raw = execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const meta = CargoMetadataSchema.parse(JSON.parse(raw));
-  const pkg = meta.packages.find((entry) => entry.name === "ast-codemap");
-  if (!pkg) {
-    throw new Error("cargo metadata returned no ast-codemap package");
-  }
-  return pkg.version;
-}
-
-const CRATE_VERSION = readCrateVersion();
-const BENCH_RAW = readFileSync(
-  join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json"),
-  "utf8",
-);
-const BENCH = BenchmarksSchema.parse(JSON.parse(BENCH_RAW));
-const BENCH_SHA256 = createHash("sha256").update(BENCH_RAW, "utf8").digest("hex");
+const CRATE_VERSION = readPluginVersion();
+const BENCH_INPUT = readBenchReport();
+const BENCH = BENCH_INPUT.report;
+const BENCH_SHA256 = BENCH_INPUT.sha256;
 
 function svgDataUri(relPath: string): string {
   const raw = readFileSync(join(REPO_ROOT, relPath), "utf8");
@@ -141,8 +61,6 @@ const PALETTE = {
 const DISPLAY = '"Hanken Grotesk"';
 const MONO = '"IBM Plex Mono"';
 
-type AgentId = "antigravity" | "codex" | "hermes" | "claude";
-
 interface BlastRadiusRow {
   id: AgentId;
   name: string;
@@ -162,8 +80,8 @@ function getBlastRadiusRows(): BlastRadiusRow[] {
   ];
   const rows: BlastRadiusRow[] = [];
   for (const entry of entries) {
-    const br = BENCH.agents[entry.id].tasks.blast_radius;
-    if (!br?.default || !br.codemap) continue;
+    const br = benchAgent(BENCH, entry.id).tasks.blast_radius;
+    if (!br?.default || !br.codemap || br.total_reduction_pct === undefined) continue;
     rows.push({
       id: entry.id,
       name: entry.name,
@@ -589,10 +507,10 @@ function buildBenchmarksCard() {
   const rows = getBlastRadiusRows();
   const maxAggPct = Math.round(
     Math.max(
-      BENCH.agents.hermes.aggregate.total_reduction_pct,
-      BENCH.agents.claude.aggregate.total_reduction_pct,
-      BENCH.agents.codex.aggregate.total_reduction_pct,
-      BENCH.agents.antigravity.aggregate.total_reduction_pct,
+      benchAgent(BENCH, "hermes").aggregate.total_reduction_pct,
+      benchAgent(BENCH, "claude").aggregate.total_reduction_pct,
+      benchAgent(BENCH, "codex").aggregate.total_reduction_pct,
+      benchAgent(BENCH, "antigravity").aggregate.total_reduction_pct,
     ),
   );
   const mapPayloadRatio = Math.round(
@@ -989,11 +907,11 @@ async function main(): Promise<void> {
     }),
   );
 
-  const manifest = OgManifestSchema.parse({
+  const manifest: OgManifest = {
     version: CRATE_VERSION,
     benchmarks_sha256: BENCH_SHA256,
     cards: specs.map(({ file, width, height }) => ({ file, width, height })),
-  });
+  };
   const manifestPath = join(OUT_DIR, "manifest.json");
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   console.log(

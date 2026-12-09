@@ -1,0 +1,474 @@
+{
+  "$ref": "#/definitions/BenchReport",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "AgentAggregate": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_avg_recall_pct": {
+          "type": "number"
+        },
+        "codemap_duration_ms": {
+          "type": "number"
+        },
+        "codemap_fresh_tokens": {
+          "type": "number"
+        },
+        "codemap_total_tokens": {
+          "type": "number"
+        },
+        "codemap_turns": {
+          "type": "number"
+        },
+        "default_avg_recall_pct": {
+          "type": "number"
+        },
+        "default_duration_ms": {
+          "type": "number"
+        },
+        "default_fresh_tokens": {
+          "type": "number"
+        },
+        "default_total_tokens": {
+          "type": "number"
+        },
+        "default_turns": {
+          "type": "number"
+        },
+        "fresh_ratio": {
+          "type": "number"
+        },
+        "fresh_reduction_pct": {
+          "type": "number"
+        },
+        "total_ratio": {
+          "type": "number"
+        },
+        "total_reduction_pct": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "default_total_tokens",
+        "codemap_total_tokens",
+        "total_reduction_pct",
+        "total_ratio",
+        "default_fresh_tokens",
+        "codemap_fresh_tokens",
+        "fresh_reduction_pct",
+        "fresh_ratio",
+        "default_turns",
+        "codemap_turns",
+        "default_duration_ms",
+        "codemap_duration_ms"
+      ],
+      "type": "object"
+    },
+    "AgentBenchSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "aggregate": {
+          "$ref": "#/definitions/AgentAggregate"
+        },
+        "cli": {
+          "type": "string"
+        },
+        "cli_version": {
+          "type": "string"
+        },
+        "completed_task_count": {
+          "type": "number"
+        },
+        "id": {
+          "$ref": "#/definitions/AgentId"
+        },
+        "logo": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "tasks": {
+          "$ref": "#/definitions/AgentTasks"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "logo",
+        "cli",
+        "cli_version",
+        "model",
+        "completed_task_count",
+        "aggregate",
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "AgentId": {
+      "enum": ["claude", "codex", "antigravity", "hermes"],
+      "type": "string"
+    },
+    "AgentTasks": {
+      "additionalProperties": false,
+      "properties": {
+        "blast_radius": {
+          "$ref": "#/definitions/TaskComparison"
+        },
+        "package_map": {
+          "$ref": "#/definitions/TaskComparison"
+        },
+        "symbol_lookup": {
+          "$ref": "#/definitions/TaskComparison"
+        }
+      },
+      "type": "object"
+    },
+    "BenchAgents": {
+      "additionalProperties": false,
+      "properties": {
+        "antigravity": {
+          "$ref": "#/definitions/AgentBenchSummary"
+        },
+        "claude": {
+          "$ref": "#/definitions/AgentBenchSummary"
+        },
+        "codex": {
+          "$ref": "#/definitions/AgentBenchSummary"
+        },
+        "hermes": {
+          "$ref": "#/definitions/AgentBenchSummary"
+        }
+      },
+      "type": "object"
+    },
+    "BenchCorpus": {
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "indexed_files": {
+          "type": "number"
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": ["repo", "commit", "indexed_files"],
+      "type": "object"
+    },
+    "BenchReport": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "$ref": "#/definitions/BenchAgents"
+        },
+        "corpus": {
+          "$ref": "#/definitions/BenchCorpus"
+        },
+        "generated_at": {
+          "type": "string"
+        },
+        "payloads": {
+          "$ref": "#/definitions/PayloadMetrics"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/definitions/BenchTaskSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["generated_at", "corpus", "tasks", "payloads", "agents"],
+      "type": "object"
+    },
+    "BenchTaskSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/TaskId"
+        },
+        "label": {
+          "type": "string"
+        },
+        "short": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "label", "short"],
+      "type": "object"
+    },
+    "BlastRadiusPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_bytes": {
+          "type": "number"
+        },
+        "codemap_impact_bytes": {
+          "type": "number"
+        },
+        "codemap_impact_tokens_cl100k": {
+          "type": "number"
+        },
+        "codemap_impact_tokens_o200k": {
+          "type": "number"
+        },
+        "codemap_tokens_cl100k": {
+          "type": "number"
+        },
+        "codemap_tokens_o200k": {
+          "type": "number"
+        },
+        "default_bytes": {
+          "type": "number"
+        },
+        "default_tokens_cl100k": {
+          "type": "number"
+        },
+        "default_tokens_o200k": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "default_bytes",
+        "default_tokens_o200k",
+        "default_tokens_cl100k",
+        "codemap_bytes",
+        "codemap_tokens_o200k",
+        "codemap_tokens_cl100k",
+        "codemap_impact_bytes",
+        "codemap_impact_tokens_o200k",
+        "codemap_impact_tokens_cl100k"
+      ],
+      "type": "object"
+    },
+    "PackageMapPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_bytes": {
+          "type": "number"
+        },
+        "codemap_tokens_cl100k": {
+          "type": "number"
+        },
+        "codemap_tokens_o200k": {
+          "type": "number"
+        },
+        "default_bytes": {
+          "type": "number"
+        },
+        "default_tokens_cl100k": {
+          "type": "number"
+        },
+        "default_tokens_o200k": {
+          "type": "number"
+        },
+        "file_count": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "file_count",
+        "default_bytes",
+        "default_tokens_o200k",
+        "default_tokens_cl100k",
+        "codemap_bytes",
+        "codemap_tokens_o200k",
+        "codemap_tokens_cl100k"
+      ],
+      "type": "object"
+    },
+    "PayloadMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "blast_radius": {
+          "$ref": "#/definitions/BlastRadiusPayload"
+        },
+        "package_map": {
+          "$ref": "#/definitions/PackageMapPayload"
+        },
+        "symbol_lookup": {
+          "$ref": "#/definitions/SymbolLookupPayload"
+        },
+        "tokenizer": {
+          "type": "string"
+        }
+      },
+      "required": ["tokenizer", "blast_radius", "package_map", "symbol_lookup"],
+      "type": "object"
+    },
+    "RunMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "accuracy_detail": {
+          "type": "string"
+        },
+        "agent": {
+          "$ref": "#/definitions/AgentId"
+        },
+        "answer_preview": {
+          "type": "string"
+        },
+        "cached_input_tokens": {
+          "type": "number"
+        },
+        "codemap_tool_calls": {
+          "type": "number"
+        },
+        "conversation_id": {
+          "type": "string"
+        },
+        "cost_usd": {
+          "type": ["number", "null"]
+        },
+        "duration_ms": {
+          "type": "number"
+        },
+        "fresh_input_tokens": {
+          "type": "number"
+        },
+        "fresh_tokens": {
+          "type": "number"
+        },
+        "mode": {
+          "$ref": "#/definitions/RunMode"
+        },
+        "model": {
+          "type": "string"
+        },
+        "output_tokens": {
+          "type": "number"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "recall_pct": {
+          "type": ["number", "null"]
+        },
+        "spillovers": {
+          "type": "number"
+        },
+        "task": {
+          "$ref": "#/definitions/TaskId"
+        },
+        "tool_calls": {
+          "type": "number"
+        },
+        "total_tokens": {
+          "type": "number"
+        },
+        "turns": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "agent",
+        "mode",
+        "task",
+        "model",
+        "total_tokens",
+        "fresh_tokens",
+        "turns",
+        "duration_ms"
+      ],
+      "type": "object"
+    },
+    "RunMode": {
+      "enum": ["default", "codemap"],
+      "type": "string"
+    },
+    "SymbolLookupPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_bytes": {
+          "type": "number"
+        },
+        "codemap_decls": {
+          "type": "number"
+        },
+        "codemap_tokens_cl100k": {
+          "type": "number"
+        },
+        "codemap_tokens_o200k": {
+          "type": "number"
+        },
+        "default_bytes": {
+          "type": "number"
+        },
+        "default_lines": {
+          "type": "number"
+        },
+        "default_tokens_cl100k": {
+          "type": "number"
+        },
+        "default_tokens_o200k": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "default_lines",
+        "default_bytes",
+        "default_tokens_o200k",
+        "default_tokens_cl100k",
+        "codemap_decls",
+        "codemap_bytes",
+        "codemap_tokens_o200k",
+        "codemap_tokens_cl100k"
+      ],
+      "type": "object"
+    },
+    "TaskComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RunMetrics"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RunMetrics"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fresh_ratio": {
+          "type": "number"
+        },
+        "fresh_reduction_pct": {
+          "type": "number"
+        },
+        "quota_limited": {
+          "type": "boolean"
+        },
+        "total_ratio": {
+          "type": "number"
+        },
+        "total_reduction_pct": {
+          "type": "number"
+        }
+      },
+      "required": ["default", "codemap"],
+      "type": "object"
+    },
+    "TaskId": {
+      "enum": ["blast_radius", "package_map", "symbol_lookup"],
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "$ref": "#/definitions/OgManifest",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "OgCard": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "height": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number"
+        }
+      },
+      "required": ["file", "width", "height"],
+      "type": "object"
+    },
+    "OgManifest": {
+      "additionalProperties": false,
+      "properties": {
+        "benchmarks_sha256": {
+          "type": "string"
+        },
+        "cards": {
+          "items": {
+            "$ref": "#/definitions/OgCard"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": ["version", "benchmarks_sha256", "cards"],
+      "type": "object"
+    }
+  }
+}

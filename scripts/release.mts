@@ -22,13 +22,18 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ValidateFunction } from "ajv";
-import { z } from "zod";
+import { Octokit } from "@octokit/rest";
+import { readPluginVersion } from "./generated-inputs.mts";
+import type { MarketingManifest, OgManifest, ReleaseStamp } from "./report-types.ts";
 import {
   errorsText,
   validateAgentPlugin,
   validateAgentPluginsMcp,
   validateAntigravityPlugin,
   validateDiagnostics,
+  validateMarketingManifest,
+  validateOgManifest,
+  validateReleaseStamp,
   validateServerRegistry,
 } from "./validators.mts";
 
@@ -37,65 +42,9 @@ if (!import.meta.filename.endsWith(".mts")) {
 }
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-const REPO_SLUG = "jmclaughlin724/ast-codemap";
+const REPO_OWNER = "jmclaughlin724";
+const REPO_NAME = "ast-codemap";
 const STAMP_PATH = join(REPO_ROOT, ".blume", "release-verified.json");
-
-const CargoMetadataSchema = z.object({
-  packages: z.array(
-    z.object({
-      name: z.string(),
-      version: z.string(),
-    }),
-  ),
-});
-
-const BenchStampedManifestSchema = z.object({
-  version: z.string(),
-  benchmarks_sha256: z.string(),
-});
-
-const ReleaseStampSchema = z.object({
-  version: z.string(),
-  head_sha: z.string(),
-  dirty: z.boolean(),
-  verified_at: z.string(),
-});
-
-const WorkflowRunSchema = z.object({
-  id: z.number(),
-  name: z.string(),
-  status: z.string(),
-  conclusion: z.string().nullable().optional(),
-  created_at: z.string(),
-  html_url: z.string(),
-  head_branch: z.string().nullable().optional(),
-});
-
-const WorkflowRunsResponseSchema = z.object({
-  workflow_runs: z.array(WorkflowRunSchema).default([]),
-});
-
-const WorkflowJobSchema = z.object({
-  name: z.string(),
-  status: z.string(),
-  conclusion: z.string().nullable().optional(),
-});
-
-const WorkflowJobsResponseSchema = z.object({
-  jobs: z.array(WorkflowJobSchema).default([]),
-});
-
-const GhReleaseSchema = z.object({
-  html_url: z.string(),
-  published_at: z.string().nullable().optional(),
-  assets: z
-    .array(
-      z.object({
-        name: z.string(),
-      }),
-    )
-    .default([]),
-});
 
 interface RunOptions {
   capture?: boolean;
@@ -181,16 +130,6 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
-function readCrateVersion(): string {
-  const raw = capture("cargo", ["metadata", "--format-version", "1", "--no-deps"]);
-  const meta = CargoMetadataSchema.parse(JSON.parse(raw));
-  const pkg = meta.packages.find((entry) => entry.name === "ast-codemap");
-  if (!pkg) {
-    fail("cargo metadata returned no ast-codemap package");
-  }
-  return pkg.version;
-}
-
 function gitHeadSha(): string {
   return capture("git", ["rev-parse", "HEAD"]);
 }
@@ -250,12 +189,20 @@ function validateChangelog(version: string): void {
   log(`✓ Validated ${rel} (description: ${desc.length} chars)`);
 }
 
-function verifyBenchStampedManifest(relPath: string, npmScript: string, version: string): void {
+function verifyBenchStampedManifest(
+  relPath: string,
+  npmScript: string,
+  version: string,
+  validate: ValidateFunction<OgManifest | MarketingManifest>,
+): void {
   const manifestPath = join(REPO_ROOT, relPath);
   if (!existsSync(manifestPath)) {
     fail(`Missing ${relPath} — run \`npm run ${npmScript}\`.`);
   }
-  const manifest = BenchStampedManifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
+  const manifest: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
+  if (!validate(manifest)) {
+    fail(`${relPath} fails its schema: ${errorsText(validate)} — run \`npm run ${npmScript}\`.`);
+  }
   if (manifest.version !== version) {
     fail(
       `${relPath} version is ${manifest.version}, expected ${version} — run \`npm run ${npmScript}\`.`,
@@ -402,7 +349,7 @@ function cmdPrepare(version: string | undefined): void {
 
 function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   const allowDirty = opts.allowDirty ?? false;
-  const version = readCrateVersion();
+  const version = readPluginVersion();
   const dirty = gitStatusPorcelain().length > 0;
   log(
     `Verifying ast-codemap v${version} (dirty=${String(dirty)}, allowDirty=${String(allowDirty)})`,
@@ -410,8 +357,13 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
 
   verifyNoMjsScripts();
   validateChangelog(version);
-  verifyBenchStampedManifest("public/og/manifest.json", "og", version);
-  verifyBenchStampedManifest("marketing/assets/manifest.json", "marketing:assets", version);
+  verifyBenchStampedManifest("public/og/manifest.json", "og", version, validateOgManifest);
+  verifyBenchStampedManifest(
+    "marketing/assets/manifest.json",
+    "marketing:assets",
+    version,
+    validateMarketingManifest,
+  );
   verifyUpstreamManifests();
 
   run("cargo", ["fmt", "--all", "--", "--check"]);
@@ -473,12 +425,12 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   run("npx", ["tsrs", "-p", ".", "--noEmit"]);
 
   mkdirSync(join(REPO_ROOT, ".blume"), { recursive: true });
-  const stamp = ReleaseStampSchema.parse({
+  const stamp: ReleaseStamp = {
     version,
     head_sha: gitHeadSha(),
     dirty,
     verified_at: new Date().toISOString(),
-  });
+  };
   writeFileSync(STAMP_PATH, `${JSON.stringify(stamp, null, 2)}\n`, "utf8");
   log(`✓ All verification gates passed for v${version} (${stamp.head_sha.slice(0, 7)})`);
 }
@@ -491,25 +443,37 @@ async function fetchHttpStatus(
   return { status: res.status };
 }
 
-function listRunsForSha(sha: string) {
-  const raw = capture("gh", ["api", `repos/${REPO_SLUG}/actions/runs?head_sha=${sha}&per_page=30`]);
-  return WorkflowRunsResponseSchema.parse(JSON.parse(raw)).workflow_runs;
+async function listRunsForSha(octokit: Octokit, sha: string) {
+  const res = await octokit.rest.actions.listWorkflowRunsForRepo({
+    owner: REPO_OWNER,
+    repo: REPO_NAME,
+    head_sha: sha,
+    per_page: 30,
+  });
+  return res.data.workflow_runs;
 }
 
-function getRunJobs(runId: number) {
-  const raw = capture("gh", [
-    "api",
-    `repos/${REPO_SLUG}/actions/runs/${String(runId)}/jobs?per_page=50`,
-  ]);
-  return WorkflowJobsResponseSchema.parse(JSON.parse(raw)).jobs;
+async function getRunJobs(octokit: Octokit, runId: number) {
+  const res = await octokit.rest.actions.listJobsForWorkflowRun({
+    owner: REPO_OWNER,
+    repo: REPO_NAME,
+    run_id: runId,
+    per_page: 50,
+  });
+  return res.data.jobs;
 }
 
-function getRun(runId: number) {
-  const raw = capture("gh", ["api", `repos/${REPO_SLUG}/actions/runs/${String(runId)}`]);
-  return WorkflowRunSchema.parse(JSON.parse(raw));
+async function getRun(octokit: Octokit, runId: number) {
+  const res = await octokit.rest.actions.getWorkflowRun({
+    owner: REPO_OWNER,
+    repo: REPO_NAME,
+    run_id: runId,
+  });
+  return res.data;
 }
 
 interface WaitWorkflowArgs {
+  octokit: Octokit;
   workflowFile: string;
   workflowName: string;
   sha: string;
@@ -519,6 +483,7 @@ interface WaitWorkflowArgs {
 }
 
 async function waitForWorkflowRun({
+  octokit,
   workflowFile,
   workflowName,
   sha,
@@ -538,7 +503,7 @@ async function waitForWorkflowRun({
       );
     }
 
-    const runs = listRunsForSha(sha).filter(
+    const runs = (await listRunsForSha(octokit, sha)).filter(
       (r) =>
         r.name === workflowName &&
         Date.parse(r.created_at) >= minCreatedAtMs - 10_000 &&
@@ -570,8 +535,8 @@ async function waitForWorkflowRun({
     }
 
     activeRunId = candidate.id;
-    const runObj = getRun(activeRunId);
-    const jobs = getRunJobs(activeRunId);
+    const runObj = await getRun(octokit, activeRunId);
+    const jobs = await getRunJobs(octokit, activeRunId);
 
     if (runObj.status === "completed") {
       if (runObj.conclusion === "success") {
@@ -619,7 +584,7 @@ async function waitForWorkflowRun({
 
 async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> {
   const retagUnpublished = opts.retagUnpublished ?? false;
-  const version = readCrateVersion();
+  const version = readPluginVersion();
   const tag = `v${version}`;
 
   if (gitBranch() !== "master") {
@@ -635,16 +600,17 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   const head = gitHeadSha();
   let alreadyVerified = false;
   if (existsSync(STAMP_PATH)) {
-    try {
-      const stamp = ReleaseStampSchema.parse(JSON.parse(readFileSync(STAMP_PATH, "utf8")));
-      if (stamp.head_sha === head && stamp.version === version && !stamp.dirty) {
-        alreadyVerified = true;
-        log(
-          `✓ Reusing fresh verification stamp for ${tag} @ ${head.slice(0, 7)} (${stamp.verified_at})`,
-        );
-      }
-    } catch {
-      // ignore corrupted stamp
+    const stamp: unknown = JSON.parse(readFileSync(STAMP_PATH, "utf8"));
+    if (!validateReleaseStamp(stamp)) {
+      fail(
+        `${STAMP_PATH} fails its schema: ${errorsText(validateReleaseStamp)} — delete it and run \`npm run release:verify\`.`,
+      );
+    }
+    if (stamp.head_sha === head && stamp.version === version && !stamp.dirty) {
+      alreadyVerified = true;
+      log(
+        `✓ Reusing fresh verification stamp for ${tag} @ ${head.slice(0, 7)} (${stamp.verified_at})`,
+      );
     }
   }
   if (!alreadyVerified) {
@@ -657,11 +623,13 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
       "User-Agent": "ast-codemap-release-script",
     },
   );
-  const ghReleaseExists =
-    run("gh", ["api", `repos/${REPO_SLUG}/releases/tags/${tag}`], {
-      capture: true,
-      allowFailure: true,
-    }).status === 0;
+  const octokit = new Octokit({ auth: capture("gh", ["auth", "token"]) });
+  const releases = await octokit.rest.repos.listReleases({
+    owner: REPO_OWNER,
+    repo: REPO_NAME,
+    per_page: 100,
+  });
+  const ghReleaseExists = releases.data.some((release) => release.tag_name === tag);
 
   if (crateCheck.status === 200 && ghReleaseExists) {
     log(`✓ ${tag} is already live on both GitHub Releases and crates.io.`);
@@ -677,11 +645,13 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     log(
       `Cleaning up unpublished tag ${tag} and any stuck runs before re-tagging ${head.slice(0, 7)}…`,
     );
-    const existingRaw = capture("gh", [
-      "api",
-      `repos/${REPO_SLUG}/actions/workflows/release.yml/runs?per_page=10`,
-    ]);
-    const existingRuns = WorkflowRunsResponseSchema.parse(JSON.parse(existingRaw)).workflow_runs;
+    const existing = await octokit.rest.actions.listWorkflowRuns({
+      owner: REPO_OWNER,
+      repo: REPO_NAME,
+      workflow_id: "release.yml",
+      per_page: 10,
+    });
+    const existingRuns = existing.data.workflow_runs;
     for (const r of existingRuns) {
       if (r.head_branch === tag && r.status !== "completed") {
         log(`  Cancelling stale Release binaries run ${String(r.id)} (${r.status})…`);
@@ -724,6 +694,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   run("git", ["push", "origin", tag]);
 
   const releaseRun = await waitForWorkflowRun({
+    octokit,
     workflowFile: "release.yml",
     workflowName: "Release binaries",
     sha: head,
@@ -732,9 +703,12 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     timeoutMs: 30 * 60_000,
   });
 
-  const ghRel = GhReleaseSchema.parse(
-    JSON.parse(capture("gh", ["api", `repos/${REPO_SLUG}/releases/tags/${tag}`])),
-  );
+  const ghRelease = await octokit.rest.repos.getReleaseByTag({
+    owner: REPO_OWNER,
+    repo: REPO_NAME,
+    tag,
+  });
+  const ghRel = ghRelease.data;
   const assetNames = ghRel.assets.map((a) => a.name).toSorted();
   if (assetNames.length !== 7 || !assetNames.includes("SHA256SUMS")) {
     fail(
@@ -742,6 +716,10 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     );
   }
   log(`✓ GitHub Release ${tag} verified (${String(assetNames.length)} assets): ${ghRel.html_url}`);
+  const publishedAt = ghRel.published_at;
+  if (publishedAt === null) {
+    fail(`GitHub Release ${tag} has no published_at; it is still a draft: ${ghRel.html_url}`);
+  }
 
   async function pollCratesIo(attempt: number): Promise<boolean> {
     if (attempt > 6) return false;
@@ -766,15 +744,17 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   log(`✓ crates.io verified: https://crates.io/crates/ast-codemap/${version}`);
 
   await waitForWorkflowRun({
+    octokit,
     workflowFile: "docs.yml",
     workflowName: "Deploy docs to Pages",
     sha: head,
     dispatchArgs: ["--ref", "master"],
-    minCreatedAtMs: Date.parse(ghRel.published_at || releaseRun.created_at),
+    minCreatedAtMs: Date.parse(publishedAt),
     timeoutMs: 10 * 60_000,
   });
 
   await waitForWorkflowRun({
+    octokit,
     workflowFile: "ci.yml",
     workflowName: "CI",
     sha: head,

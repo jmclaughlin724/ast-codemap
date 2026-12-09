@@ -1,0 +1,25 @@
+{
+  "$ref": "#/definitions/ReleaseStamp",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ReleaseStamp": {
+      "additionalProperties": false,
+      "properties": {
+        "dirty": {
+          "type": "boolean"
+        },
+        "head_sha": {
+          "type": "string"
+        },
+        "verified_at": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": ["version", "head_sha", "dirty", "verified_at"],
+      "type": "object"
+    }
+  }
+}

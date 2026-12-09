@@ -1,0 +1,97 @@
+{
+  "$ref": "#/definitions/MarketingManifest",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "MarketingGif": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "type": "number"
+        },
+        "file": {
+          "type": "string"
+        },
+        "width": {
+          "type": "number"
+        }
+      },
+      "required": ["file", "width", "bytes"],
+      "type": "object"
+    },
+    "MarketingImage": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "type": "number"
+        },
+        "file": {
+          "type": "string"
+        },
+        "height": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number"
+        }
+      },
+      "required": ["file", "width", "height", "bytes"],
+      "type": "object"
+    },
+    "MarketingManifest": {
+      "additionalProperties": false,
+      "properties": {
+        "benchmarks_sha256": {
+          "type": "string"
+        },
+        "gifs": {
+          "items": {
+            "$ref": "#/definitions/MarketingGif"
+          },
+          "type": "array"
+        },
+        "images": {
+          "items": {
+            "$ref": "#/definitions/MarketingImage"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "string"
+        },
+        "videos": {
+          "items": {
+            "$ref": "#/definitions/MarketingVideo"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["version", "benchmarks_sha256", "images", "videos", "gifs"],
+      "type": "object"
+    },
+    "MarketingVideo": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "type": "number"
+        },
+        "duration_s": {
+          "type": "number"
+        },
+        "file": {
+          "type": "string"
+        },
+        "fps": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number"
+        }
+      },
+      "required": ["file", "width", "height", "fps", "duration_s", "bytes"],
+      "type": "object"
+    }
+  }
+}

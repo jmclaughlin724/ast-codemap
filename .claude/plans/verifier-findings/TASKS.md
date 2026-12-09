@@ -66,10 +66,10 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance:
   - `docs/_generated/headless-agent-benchmarks.json`, `public/og/manifest.json` and `marketing/assets/manifest.json` validate against their generated schemas.
   - `zod` has no import under `scripts/` or in `blume.config.ts` except for Antigravity and Hermes output, which T7 owns.
-  - A `--merge` run that executes no agent leaves the stored JSON byte-identical apart from `generated_at`.
+  - Edited 2026-12-09: the byte-identical `--merge` criterion moved to T6, because every run re-measures the payloads and no path merges without running an agent until T6 adds one.
 - Check: `npm --prefix schemas run generate && npm run types && npm run release:verify -- --allow-dirty`
 - Predecessors: T1, T3.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; `npm --prefix schemas run generate && npm run types` exit 0 and every gate of `npm run release:verify -- --allow-dirty` passed (the docs gates were rerun after a corrupted `docs/integrations.mdx` from T2 was repaired). Report schemas live in `schemas/reports/`; the release stamp fails closed and `published_at` is read alone (T13 items done here); a read-only Octokit probe returned runs, jobs and the latest release.
 
 ## T5. The Rust example measures, declares its schema, and guesses nothing
 
@@ -101,9 +101,11 @@ Each task is committed locally on `master` when its check passes. The full verif
   - Each `catch` that discards an error either reports it and fails the run, or logs it with the command, for cleanup steps that must not mask the first failure.
   - Hermes plugin install uses the one form `hermes plugins install --help` documents for a local directory.
 - Preserved behavior: the A/B structure, prompts, grading and isolation flags stay as they are.
+- Added 2026-12-09 (from T4): `--payloads-only --merge` writes the measured payloads into the stored report and keeps every agent entry, `note` and `quota_limited` included.
 - Acceptance:
   - No numeric literal in `measurePayloadBpe` or the report builder stands for a measured quantity.
   - `--payloads-only` prints the measured blast-radius bytes, and they equal the byte length of `git -C target/bench/react grep -n Pipeline`.
+  - After `--payloads-only --merge`, the `agents` object of the stored report is unchanged (compare with `git show HEAD:docs/_generated/headless-agent-benchmarks.json`).
 - Check: `npm run bench:agents -- --payloads-only`
 - Predecessors: T3, T4.
 - Status (2026-12-09): pending; not started.

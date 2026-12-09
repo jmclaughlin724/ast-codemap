@@ -36,11 +36,23 @@ import claudeAgentSdkPackage from "../node_modules/@anthropic-ai/claude-agent-sd
 import codexSdkPackage from "../node_modules/@openai/codex-sdk/package.json" with { type: "json" };
 import {
   errorsText,
+  validateBenchReport,
   validateImpact,
   validateRepoMap,
   validateSymbolSearch,
   validateSyncHookOutput,
 } from "./validators.mts";
+import type {
+  AgentBenchSummary,
+  AgentId,
+  AgentTasks,
+  BenchAgents,
+  BenchReport,
+  PayloadMetrics,
+  RunMetrics,
+  RunMode,
+  TaskId,
+} from "./report-types.ts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`Benchmark script must execute from a .mts module, got ${import.meta.filename}`);
@@ -55,10 +67,6 @@ const BASELINE_DIR = join(BENCH_TMP, "react-baseline");
 const CODEMAP_DIR = REACT_CORPUS;
 const OUT_FILE = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
 const AGY_CLI_BRAIN_DIR = join(homedir(), ".gemini", "antigravity-cli", "brain");
-
-type AgentId = "claude" | "codex" | "antigravity" | "hermes";
-type TaskId = "blast_radius" | "package_map" | "symbol_lookup";
-type RunMode = "default" | "codemap";
 
 interface BenchTask {
   id: TaskId;
@@ -166,159 +174,6 @@ const HermesUsageSchema = z.object({
   estimated_cost_usd: z.number().optional(),
 });
 
-const RunMetricsSchema = z.object({
-  agent: z.enum(["claude", "codex", "antigravity", "hermes"]),
-  mode: z.enum(["default", "codemap"]),
-  task: z.enum(["blast_radius", "package_map", "symbol_lookup"]),
-  model: z.string(),
-  provider: z.string().optional(),
-  conversation_id: z.string().optional(),
-  total_tokens: z.number(),
-  fresh_tokens: z.number(),
-  fresh_input_tokens: z.number().optional(),
-  cached_input_tokens: z.number().optional(),
-  output_tokens: z.number().optional(),
-  turns: z.number(),
-  tool_calls: z.number().optional(),
-  codemap_tool_calls: z.number().optional(),
-  spillovers: z.number().optional(),
-  duration_ms: z.number(),
-  cost_usd: z.number().nullable().optional(),
-  recall_pct: z.number().nullable().optional(),
-  accuracy_detail: z.string().optional(),
-  answer_preview: z.string().optional(),
-});
-
-const TaskComparisonSchema = z.object({
-  default: RunMetricsSchema.nullable(),
-  codemap: RunMetricsSchema.nullable(),
-  quota_limited: z.boolean().optional(),
-  total_reduction_pct: z.number().optional(),
-  total_ratio: z.number().optional(),
-  fresh_reduction_pct: z.number().optional(),
-  fresh_ratio: z.number().optional(),
-});
-
-const AgentBenchSummarySchema = z.object({
-  id: z.enum(["claude", "codex", "antigravity", "hermes"]),
-  name: z.string(),
-  logo: z.string(),
-  cli: z.string(),
-  cli_version: z.string(),
-  model: z.string(),
-  completed_task_count: z.number(),
-  aggregate: z.object({
-    default_total_tokens: z.number(),
-    codemap_total_tokens: z.number(),
-    total_reduction_pct: z.number(),
-    total_ratio: z.number(),
-    default_fresh_tokens: z.number(),
-    codemap_fresh_tokens: z.number(),
-    fresh_reduction_pct: z.number(),
-    fresh_ratio: z.number(),
-    default_turns: z.number(),
-    codemap_turns: z.number(),
-    default_duration_ms: z.number(),
-    codemap_duration_ms: z.number(),
-    default_avg_recall_pct: z.number().optional(),
-    codemap_avg_recall_pct: z.number().optional(),
-  }),
-  tasks: z.record(z.string(), TaskComparisonSchema),
-});
-
-const PayloadMetricsSchema = z.object({
-  tokenizer: z.string(),
-  blast_radius: z.object({
-    default_bytes: z.number(),
-    default_tokens_o200k: z.number(),
-    default_tokens_cl100k: z.number(),
-    codemap_bytes: z.number(),
-    codemap_tokens_o200k: z.number(),
-    codemap_tokens_cl100k: z.number(),
-    codemap_impact_bytes: z.number(),
-    codemap_impact_tokens_o200k: z.number(),
-    codemap_impact_tokens_cl100k: z.number(),
-  }),
-  package_map: z.object({
-    file_count: z.number(),
-    default_bytes: z.number(),
-    default_tokens_o200k: z.number(),
-    default_tokens_cl100k: z.number(),
-    codemap_bytes: z.number(),
-    codemap_tokens_o200k: z.number(),
-    codemap_tokens_cl100k: z.number(),
-  }),
-  symbol_lookup: z.object({
-    default_lines: z.number(),
-    default_bytes: z.number(),
-    default_tokens_o200k: z.number(),
-    default_tokens_cl100k: z.number(),
-    codemap_decls: z.number(),
-    codemap_bytes: z.number(),
-    codemap_tokens_o200k: z.number(),
-    codemap_tokens_cl100k: z.number(),
-  }),
-});
-
-const BenchReportSchema = z.object({
-  generated_at: z.string(),
-  corpus: z.object({
-    repo: z.string(),
-    commit: z.string(),
-    indexed_files: z.number(),
-  }),
-  tasks: z.array(
-    z.object({
-      id: z.enum(["blast_radius", "package_map", "symbol_lookup"]),
-      label: z.string(),
-      short: z.string(),
-    }),
-  ),
-  payloads: PayloadMetricsSchema,
-  agents: z.record(z.string(), AgentBenchSummarySchema),
-});
-
-const ExistingBenchSchema = z.object({
-  agents: z.record(z.string(), AgentBenchSummarySchema).optional(),
-});
-
-interface AgentBenchSummary {
-  id: AgentId;
-  name: string;
-  logo: string;
-  cli: string;
-  cli_version: string;
-  model: string;
-  completed_task_count: number;
-  aggregate: {
-    default_total_tokens: number;
-    codemap_total_tokens: number;
-    total_reduction_pct: number;
-    total_ratio: number;
-    default_fresh_tokens: number;
-    codemap_fresh_tokens: number;
-    fresh_reduction_pct: number;
-    fresh_ratio: number;
-    default_turns: number;
-    codemap_turns: number;
-    default_duration_ms: number;
-    codemap_duration_ms: number;
-    default_avg_recall_pct?: number | undefined;
-    codemap_avg_recall_pct?: number | undefined;
-  };
-  tasks: Record<string, TaskComparison>;
-}
-
-interface TaskComparison {
-  default: RunMetrics | null;
-  codemap: RunMetrics | null;
-  quota_limited?: boolean | undefined;
-  total_reduction_pct?: number | undefined;
-  total_ratio?: number | undefined;
-  fresh_reduction_pct?: number | undefined;
-  fresh_ratio?: number | undefined;
-}
-
 interface CliOptions {
   only: AgentId[] | null;
   tasks: TaskId[] | null;
@@ -333,63 +188,6 @@ interface SpawnResult {
   stderr: string;
   timedOut: boolean;
   durationMs: number;
-}
-
-interface PayloadMetrics {
-  tokenizer: string;
-  blast_radius: {
-    default_bytes: number;
-    default_tokens_o200k: number;
-    default_tokens_cl100k: number;
-    codemap_bytes: number;
-    codemap_tokens_o200k: number;
-    codemap_tokens_cl100k: number;
-    codemap_impact_bytes: number;
-    codemap_impact_tokens_o200k: number;
-    codemap_impact_tokens_cl100k: number;
-  };
-  package_map: {
-    file_count: number;
-    default_bytes: number;
-    default_tokens_o200k: number;
-    default_tokens_cl100k: number;
-    codemap_bytes: number;
-    codemap_tokens_o200k: number;
-    codemap_tokens_cl100k: number;
-  };
-  symbol_lookup: {
-    default_lines: number;
-    default_bytes: number;
-    default_tokens_o200k: number;
-    default_tokens_cl100k: number;
-    codemap_decls: number;
-    codemap_bytes: number;
-    codemap_tokens_o200k: number;
-    codemap_tokens_cl100k: number;
-  };
-}
-
-interface RunMetrics {
-  agent: AgentId;
-  mode: RunMode;
-  task: TaskId;
-  model: string;
-  provider?: string | undefined;
-  conversation_id?: string | undefined;
-  total_tokens: number;
-  fresh_tokens: number;
-  fresh_input_tokens?: number | undefined;
-  cached_input_tokens?: number | undefined;
-  output_tokens?: number | undefined;
-  turns: number;
-  tool_calls?: number | undefined;
-  codemap_tool_calls?: number | undefined;
-  spillovers?: number | undefined;
-  duration_ms: number;
-  cost_usd?: number | null | undefined;
-  recall_pct?: number | null | undefined;
-  accuracy_detail?: string | undefined;
-  answer_preview?: string | undefined;
 }
 
 interface AgentTaskRuns {
@@ -432,14 +230,6 @@ function containsWholeNumber(text: string, target: number): boolean {
   return false;
 }
 
-function isAgentId(value: string): value is AgentId {
-  return value === "claude" || value === "codex" || value === "antigravity" || value === "hermes";
-}
-
-function isTaskId(value: string): value is TaskId {
-  return value === "blast_radius" || value === "package_map" || value === "symbol_lookup";
-}
-
 function parseArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
     only: null,
@@ -453,16 +243,24 @@ function parseArgs(argv: string[]): CliOptions {
     const next = argv[i + 1];
     if (a === "--only" && next) {
       i += 1;
-      opts.only = next
-        .split(",")
-        .map((s) => s.trim())
-        .filter(isAgentId);
+      opts.only = next.split(",").map((value) => {
+        const id = ALL_AGENTS.find((agent) => agent === value.trim());
+        if (id === undefined) {
+          throw new Error(`Unknown agent "${value}"; expected one of ${ALL_AGENTS.join(", ")}`);
+        }
+        return id;
+      });
     } else if (a === "--tasks" && next) {
       i += 1;
-      opts.tasks = next
-        .split(",")
-        .map((s) => s.trim())
-        .filter(isTaskId);
+      opts.tasks = next.split(",").map((value) => {
+        const task = TASKS.find((entry) => entry.id === value.trim());
+        if (task === undefined) {
+          throw new Error(
+            `Unknown task "${value}"; expected one of ${TASKS.map((entry) => entry.id).join(", ")}`,
+          );
+        }
+        return task.id;
+      });
     } else if (a === "--merge") {
       opts.merge = true;
     } else if (a === "--payloads-only") {
@@ -1402,7 +1200,7 @@ function summarizeAgent(
   version: string,
   taskRuns: AgentTaskRuns,
 ): AgentBenchSummary {
-  const byTask: Record<string, TaskComparison> = {};
+  const byTask: AgentTasks = {};
   let defTotal = 0;
   let cmTotal = 0;
   let defFresh = 0;
@@ -1488,20 +1286,20 @@ function summarizeAgent(
 }
 
 function persistCheckpoint(
-  existingAgents: Record<string, AgentBenchSummary>,
+  existingAgents: BenchAgents,
   payloads: PayloadMetrics,
   versions: Record<AgentId, string>,
   results: Record<AgentId, AgentTaskRuns>,
   selectedAgents: AgentId[],
 ) {
-  const agentsMap: Record<string, AgentBenchSummary> = { ...existingAgents };
+  const agentsMap: BenchAgents = { ...existingAgents };
   for (const a of selectedAgents) {
     const r = results[a];
     if (Object.keys(r.default).length > 0 || Object.keys(r.codemap).length > 0) {
       agentsMap[a] = summarizeAgent(a, versions[a], r);
     }
   }
-  const orderedAgents: Record<string, AgentBenchSummary> = {};
+  const orderedAgents: BenchAgents = {};
   for (const id of ALL_AGENTS) {
     const entry = agentsMap[id];
     if (entry !== undefined) {
@@ -1509,7 +1307,7 @@ function persistCheckpoint(
     }
   }
 
-  const output = BenchReportSchema.parse({
+  const output: BenchReport = {
     generated_at: new Date().toISOString(),
     corpus: {
       repo: "facebook/react",
@@ -1519,7 +1317,7 @@ function persistCheckpoint(
     tasks: TASKS.map(({ id, label, short }) => ({ id, label, short })),
     payloads,
     agents: orderedAgents,
-  });
+  };
   mkdirSync(join(REPO_ROOT, "docs", "_generated"), { recursive: true });
   writeFileSync(OUT_FILE, `${JSON.stringify(output, null, 2)}\n`);
   return output;
@@ -1536,10 +1334,13 @@ async function main(): Promise<void> {
     );
   }
 
-  let existingAgents: Record<string, AgentBenchSummary> = {};
+  let existingAgents: BenchAgents = {};
   if (opts.merge && existsSync(OUT_FILE)) {
-    const parsed = ExistingBenchSchema.parse(JSON.parse(readFileSync(OUT_FILE, "utf8")));
-    existingAgents = parsed.agents ?? {};
+    const existing: unknown = JSON.parse(readFileSync(OUT_FILE, "utf8"));
+    if (!validateBenchReport(existing)) {
+      throw new Error(`${OUT_FILE} fails its schema: ${errorsText(validateBenchReport)}`);
+    }
+    existingAgents = existing.agents;
   }
 
   const payloads = measurePayloadBpe();

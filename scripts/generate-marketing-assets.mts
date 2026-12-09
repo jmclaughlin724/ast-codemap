@@ -11,7 +11,6 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   copyFileSync,
   mkdirSync,
@@ -26,7 +25,8 @@ import { join, resolve } from "node:path";
 import { render } from "takumi-js";
 import type { ContainerNode, FontLoader, Node } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
-import { z } from "zod";
+import { benchAgent, readBenchReport, readPluginVersion } from "./generated-inputs.mts";
+import type { MarketingManifest } from "./report-types.ts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(
@@ -40,87 +40,10 @@ const VID_DIR = join(REPO_ROOT, "marketing", "assets", "videos");
 const GIF_DIR = join(REPO_ROOT, "marketing", "assets", "gifs");
 const MANIFEST_PATH = join(REPO_ROOT, "marketing", "assets", "manifest.json");
 
-const MarketingManifestSchema = z
-  .object({
-    version: z.string(),
-    benchmarks_sha256: z.string(),
-    images: z.array(
-      z.object({
-        file: z.string(),
-        width: z.number(),
-        height: z.number(),
-        bytes: z.number(),
-      }),
-    ),
-    videos: z.array(
-      z.object({
-        file: z.string(),
-        width: z.number(),
-        height: z.number(),
-        fps: z.number(),
-        duration_s: z.number(),
-        bytes: z.number(),
-      }),
-    ),
-    gifs: z.array(
-      z.object({
-        file: z.string(),
-        width: z.number(),
-        bytes: z.number(),
-      }),
-    ),
-  })
-  .strict();
-
-const CargoMetadataSchema = z.object({
-  packages: z.array(
-    z.object({
-      name: z.string(),
-      version: z.string(),
-    }),
-  ),
-});
-
-const AgentAggregateSchema = z.object({
-  aggregate: z.object({
-    total_reduction_pct: z.number(),
-    default_duration_ms: z.number(),
-    codemap_duration_ms: z.number(),
-    codemap_total_tokens: z.number(),
-    default_total_tokens: z.number(),
-  }),
-});
-
-const MarketingBenchSchema = z.object({
-  agents: z.object({
-    claude: AgentAggregateSchema,
-    codex: AgentAggregateSchema,
-    antigravity: AgentAggregateSchema,
-    hermes: AgentAggregateSchema,
-  }),
-});
-
-function readCrateVersion(): string {
-  const raw = execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const meta = CargoMetadataSchema.parse(JSON.parse(raw));
-  const pkg = meta.packages.find((entry) => entry.name === "ast-codemap");
-  if (!pkg) {
-    throw new Error("cargo metadata returned no ast-codemap package");
-  }
-  return pkg.version;
-}
-
-const CRATE_VERSION = readCrateVersion();
-const BENCH_RAW = readFileSync(
-  join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json"),
-  "utf8",
-);
-const BENCH = MarketingBenchSchema.parse(JSON.parse(BENCH_RAW));
-const BENCH_SHA256 = createHash("sha256").update(BENCH_RAW, "utf8").digest("hex");
+const CRATE_VERSION = readPluginVersion();
+const BENCH_INPUT = readBenchReport();
+const BENCH = BENCH_INPUT.report;
+const BENCH_SHA256 = BENCH_INPUT.sha256;
 
 function svgDataUri(relPath: string): string {
   const raw = readFileSync(join(REPO_ROOT, relPath), "utf8");
@@ -573,10 +496,10 @@ function buildCard01Anatomy() {
 }
 
 function buildCard02Scorecard() {
-  const claude = BENCH.agents.claude;
-  const agy = BENCH.agents.antigravity;
-  const hermes = BENCH.agents.hermes;
-  const codex = BENCH.agents.codex;
+  const claude = benchAgent(BENCH, "claude");
+  const agy = benchAgent(BENCH, "antigravity");
+  const hermes = benchAgent(BENCH, "hermes");
+  const codex = benchAgent(BENCH, "codex");
 
   interface AgentCardSpec {
     name: string;
@@ -4336,13 +4259,13 @@ async function main() {
   }
   await renderVideos(0);
 
-  const manifest = MarketingManifestSchema.parse({
+  const manifest: MarketingManifest = {
     version: CRATE_VERSION,
     benchmarks_sha256: BENCH_SHA256,
     images: imageManifest,
     videos: videoManifest,
     gifs: gifManifest,
-  });
+  };
   writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + "\n", "utf8");
   console.log(`✓ Wrote ${MANIFEST_PATH}`);
 
