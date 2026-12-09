@@ -1277,6 +1277,21 @@ async function main(): Promise<void> {
     antigravity: { default: {}, codemap: {} },
     hermes: { default: {}, codemap: {} },
   };
+  // With --merge, a rerun replaces only the tasks it runs: every stored run seeds the agent's results.
+  for (const agent of selectedAgents) {
+    const stored = existingAgents[agent];
+    if (stored !== undefined) {
+      for (const task of TASKS) {
+        const comparison = stored.tasks[task.id];
+        if (comparison?.default) {
+          results[agent].default[task.id] = comparison.default;
+        }
+        if (comparison?.codemap) {
+          results[agent].codemap[task.id] = comparison.codemap;
+        }
+      }
+    }
+  }
 
   const checkpoint = () =>
     persistCheckpoint(existingAgents, payloads, indexedFiles, versions, results, selectedAgents);
