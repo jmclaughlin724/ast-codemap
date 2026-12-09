@@ -8,7 +8,10 @@
 use std::{
     collections::HashSet,
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -112,8 +115,12 @@ struct Backend {
     indexer: Arc<Indexer>,
     support: OnceLock<ClientSupport>,
     /// Open documents. In push mode their diagnostics are published again when a file is saved
-    /// or a config file changes, and cleared at shutdown.
-    open: Mutex<HashSet<Uri>>,
+    /// or a config file changes, and cleared at shutdown. The framework runs several handlers at
+    /// once (`tower-lsp-server` `transport.rs`, `buffer_unordered`), so every publish holds this
+    /// lock while it sends: a publish that finishes after a close then finds the document closed.
+    open: tokio::sync::Mutex<HashSet<Uri>>,
+    /// Set by the `shutdown` request. LSP requires exit code 1 when the session ends without it.
+    shut_down: Arc<AtomicBool>,
 }
 
 impl Backend {
@@ -125,16 +132,6 @@ impl Backend {
             .support
             .get()
             .expect("a handler ran before `initialize` set the client's support")
-    }
-
-    /// Run `f` on the set of open documents. The lock is released before this returns, so no
-    /// caller holds it across an await.
-    fn with_open<T>(&self, f: impl FnOnce(&mut HashSet<Uri>) -> T) -> Result<T> {
-        let mut open = self
-            .open
-            .lock()
-            .map_err(|_| anyhow!("a handler panicked while it held the open-document set"))?;
-        Ok(f(&mut open))
     }
 
     async fn report(&self, e: anyhow::Error) {
@@ -154,9 +151,15 @@ impl Backend {
             .context("the diagnostics task failed")?
     }
 
+    /// Publish the diagnostics of `uri` if it is still open when they are ready.
     async fn publish(&self, uri: Uri) {
         match self.diagnostics(&uri).await {
-            Ok(items) => self.client.publish_diagnostics(uri, items, None).await,
+            Ok(items) => {
+                let open = self.open.lock().await;
+                if open.contains(&uri) {
+                    self.client.publish_diagnostics(uri, items, None).await;
+                }
+            }
             Err(e) => self.report(e).await,
         }
     }
@@ -164,13 +167,9 @@ impl Backend {
     /// Publish the diagnostics of every open document again. A save or a config change can
     /// change what resolves in any of them, not only in the file that changed.
     async fn publish_open(&self) {
-        match self.with_open(|open| open.iter().cloned().collect::<Vec<_>>()) {
-            Ok(uris) => {
-                for uri in uris {
-                    self.publish(uri).await;
-                }
-            }
-            Err(e) => self.report(e).await,
+        let uris: Vec<Uri> = self.open.lock().await.iter().cloned().collect();
+        for uri in uris {
+            self.publish(uri).await;
         }
     }
 }
@@ -256,11 +255,9 @@ impl LanguageServer for Backend {
     }
 
     async fn shutdown(&self) -> jsonrpc::Result<()> {
-        let uris = self.with_open(std::mem::take).map_err(|e| jsonrpc::Error {
-            code: jsonrpc::ErrorCode::InternalError,
-            message: format!("{e:#}").into(),
-            data: None,
-        })?;
+        self.shut_down.store(true, Ordering::Release);
+        let mut open = self.open.lock().await;
+        let uris = std::mem::take(&mut *open);
         if !self.support().pull {
             for uri in uris {
                 self.client.publish_diagnostics(uri, Vec::new(), None).await;
@@ -271,9 +268,7 @@ impl LanguageServer for Backend {
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         let uri = params.text_document.uri;
-        if let Err(e) = self.with_open(|open| open.insert(uri.clone())) {
-            self.report(e).await;
-        }
+        self.open.lock().await.insert(uri.clone());
         if !self.support().pull {
             self.publish(uri).await;
         }
@@ -287,9 +282,8 @@ impl LanguageServer for Backend {
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri;
-        if let Err(e) = self.with_open(|open| open.remove(&uri)) {
-            self.report(e).await;
-        }
+        let mut open = self.open.lock().await;
+        open.remove(&uri);
         if !self.support().pull {
             self.client.publish_diagnostics(uri, Vec::new(), None).await;
         }
@@ -342,9 +336,12 @@ impl LanguageServer for Backend {
     }
 }
 
-/// Serve the language server over stdio until the client disconnects.
+/// Serve the language server over stdio until the client sends `exit` or closes the connection.
+/// Fails when that happens without a `shutdown` request, so the process exits with code 1 as LSP
+/// requires.
 pub fn serve() -> Result<()> {
     let indexer = Arc::new(Indexer::new()?);
+    let shut_down = Arc::new(AtomicBool::new(false));
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -353,7 +350,8 @@ pub fn serve() -> Result<()> {
             client,
             indexer,
             support: OnceLock::new(),
-            open: Mutex::default(),
+            open: tokio::sync::Mutex::default(),
+            shut_down: Arc::clone(&shut_down),
         })
         .custom_method("textDocument/didOpen", Backend::did_open)
         .custom_method("textDocument/didSave", Backend::did_save)
@@ -368,6 +366,9 @@ pub fn serve() -> Result<()> {
             .serve(service)
             .await;
     });
+    if !shut_down.load(Ordering::Acquire) {
+        bail!("the client ended the session without a `shutdown` request");
+    }
     Ok(())
 }
 

@@ -28,7 +28,7 @@ The server answers no request for definitions, references, hover, completion or 
 ## How diagnostics are delivered
 
 - **Pull**: a client that supports pulled diagnostics and `workspace/diagnostic/refresh` asks with `textDocument/diagnostic`. The server declares `interFileDependencies`, because an import resolves or not depending on other files.
-- **Push**: for every other client the server publishes a file's diagnostics when the file is opened. When any file is saved it publishes every open file again, because the save can change what resolves in another file. It clears a file's diagnostics when the file is closed, and all of them at shutdown.
+- **Push**: for every other client the server publishes a file's diagnostics when the file is opened. When any file is saved it publishes every open file again, because the save can change what resolves in another file. It clears a file's diagnostics when the file is closed, and all of them at shutdown. Diagnostics that are still being computed when their file closes are not published.
 
 When the client supports dynamic file watchers, the server watches `.codemap.toml` and `.codemap/config.toml`. After a change it publishes the open files again, or asks a pulling client to refresh.
 
@@ -39,6 +39,8 @@ A failure, such as a config file that does not parse, reaches the client: as an 
 ## Editor setup
 
 Configure the editor's LSP client to start `codemap lsp` as a stdio server for the languages that codemap indexes. The server needs no initialization options.
+
+The process exits with code 0 when the session ends after a `shutdown` request, and with code 1 when it ends without one, as the protocol requires.
 
 ## Claude Code
 

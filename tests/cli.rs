@@ -6,7 +6,7 @@ use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Output, Stdio},
+    process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio},
     sync::mpsc,
     time::Duration,
 };
@@ -1793,14 +1793,31 @@ impl LspClient {
     }
 
     /// Send `exit` after a `shutdown` request the test sent itself, and require a clean exit.
-    fn exit(mut self) -> Result<()> {
-        self.notify("exit", serde_json::Value::Null)?;
-        self.stdin = None;
-        let status = self.child.wait()?;
+    fn exit(self) -> Result<()> {
+        let (status, _) = self.exit_status()?;
         if !status.success() {
             bail!("codemap lsp exited with {status}");
         }
         Ok(())
+    }
+
+    /// Send `exit` and close the server's input. Returns its exit status and every message it
+    /// wrote that no earlier wait consumed.
+    fn exit_status(mut self) -> Result<(ExitStatus, Vec<serde_json::Value>)> {
+        self.notify("exit", serde_json::Value::Null)?;
+        self.stdin = None;
+        let status = self.child.wait()?;
+        let mut rest = Vec::new();
+        // The reader thread drops its sender when the server's output ends.
+        loop {
+            match self.messages.recv_timeout(Duration::from_secs(120)) {
+                Ok(message) => rest.push(message),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok((status, rest)),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    bail!("the output of codemap lsp did not end within 120 s of its exit")
+                }
+            }
+        }
     }
 }
 
@@ -2086,6 +2103,72 @@ fn lsp_server_republishes_open_files_on_a_save_and_clears_on_close_and_shutdown(
         }
     }
     client.exit()
+}
+
+#[test]
+fn lsp_server_publishes_nothing_for_a_document_after_its_close() -> Result<()> {
+    let f = typescript()?;
+    let view = lsp_uri(&f, "src/ui/view.ts")?;
+    let mut client = LspClient::start(&f)?;
+    client.initialize(serde_json::json!({}))?;
+    // The close is handled while the open still indexes the work tree.
+    client.open(&view)?;
+    client.notify(
+        "textDocument/didClose",
+        serde_json::json!({"textDocument": {"uri": view}}),
+    )?;
+    // This request syncs the index after the open's sync, so its response follows the open's
+    // diagnostics. Every message is kept, because `request` drops the ones it skips.
+    let mut messages = Vec::new();
+    for (id, method, params) in [
+        (
+            2,
+            "textDocument/diagnostic",
+            serde_json::json!({"textDocument": {"uri": view}}),
+        ),
+        (3, "shutdown", serde_json::Value::Null),
+    ] {
+        client.send(
+            &serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+        )?;
+        loop {
+            let message = client.wait(|_| true)?;
+            let answered = message.get("method").is_none() && message["id"] == id;
+            messages.push(message);
+            if answered {
+                break;
+            }
+        }
+    }
+    let (status, rest) = client.exit_status()?;
+    if !status.success() {
+        bail!("codemap lsp exited with {status}");
+    }
+    messages.extend(rest);
+    let mut published = Vec::new();
+    for message in &messages {
+        if message["method"] == "textDocument/publishDiagnostics"
+            && message["params"]["uri"] == view
+        {
+            published.push(lsp_diagnostics(&message["params"]["diagnostics"])?);
+        }
+    }
+    if published.last().is_some_and(|last| !last.is_empty()) {
+        bail!("src/ui/view.ts kept diagnostics after its close: {published:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn lsp_server_exits_with_an_error_without_a_shutdown_request() -> Result<()> {
+    let f = typescript()?;
+    let mut client = LspClient::start(&f)?;
+    client.initialize(serde_json::json!({}))?;
+    let (status, _) = client.exit_status()?;
+    if status.success() {
+        bail!("LSP requires exit code 1 when `exit` arrives without `shutdown`, got {status}");
+    }
+    Ok(())
 }
 
 #[test]
