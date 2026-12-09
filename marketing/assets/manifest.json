@@ -1,6 +1,6 @@
 {
   "version": "0.3.1",
-  "benchmarks_sha256": "2a86ae5ddaaac13b15f86dbbfa1c7b28376e43add8e26e7e2275a33f188b66c2",
+  "benchmarks_sha256": "81f5957a85c0219afb207c89dfcf3ebdf93b4484c1d7ad0b3e8d2e12908bb27a",
   "images": [
     {
       "file": "images/01-anatomy-missed-blast-radius.png",
@@ -12,7 +12,7 @@
       "file": "images/02-headless-4-agent-scorecard.png",
       "width": 1600,
       "height": 900,
-      "bytes": 61164
+      "bytes": 60784
     },
     {
       "file": "images/03-codemap-vs-lsp-grep-rag.png",
@@ -54,7 +54,7 @@
       "file": "images/linkedin-slide-02-react-proof.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 68375
+      "bytes": 68070
     },
     {
       "file": "images/linkedin-slide-03-guardrails.png",
@@ -76,7 +76,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 23.8,
-      "bytes": 444833
+      "bytes": 325777
     },
     {
       "file": "videos/lifecycle-guardrails-square.mp4",
@@ -100,7 +100,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 18.5,
-      "bytes": 399542
+      "bytes": 399913
     },
     {
       "file": "videos/polyglot-sql-cochange-1080p.mp4",
@@ -124,7 +124,7 @@
       "height": 1920,
       "fps": 24,
       "duration_s": 19,
-      "bytes": 251781
+      "bytes": 251789
     },
     {
       "file": "videos/vertical-short-context-9x16.mp4",
@@ -132,14 +132,14 @@
       "height": 1920,
       "fps": 24,
       "duration_s": 17,
-      "bytes": 232800
+      "bytes": 232666
     }
   ],
   "gifs": [
     {
       "file": "gifs/agent-race-react.gif",
       "width": 1040,
-      "bytes": 573662
+      "bytes": 399707
     },
     {
       "file": "gifs/lifecycle-guardrails-square.gif",
@@ -154,7 +154,7 @@
     {
       "file": "gifs/four-agent-battle-royale.gif",
       "width": 1040,
-      "bytes": 523318
+      "bytes": 525450
     },
     {
       "file": "gifs/polyglot-sql-cochange.gif",

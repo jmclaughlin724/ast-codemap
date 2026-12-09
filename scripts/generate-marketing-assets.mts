@@ -152,10 +152,7 @@ const RACE_DEFAULT = benchRun(CLAUDE, "blast_radius", "default");
 const RACE_CODEMAP = benchRun(CLAUDE, "blast_radius", "codemap");
 const RACE_DEFAULT_SEC = RACE_DEFAULT.duration_ms / 1000;
 const RACE_CODEMAP_SEC = RACE_CODEMAP.duration_ms / 1000;
-const RACE_DEFAULT_COST = measured(RACE_DEFAULT.cost_usd, "claude blast_radius default cost");
-const RACE_CODEMAP_COST = measured(RACE_CODEMAP.cost_usd, "claude blast_radius codemap cost");
 const RACE_DEFAULT_CALLS = measured(RACE_DEFAULT.tool_calls, "claude blast_radius default calls");
-const RACE_CODEMAP_CALLS = measured(RACE_CODEMAP.tool_calls, "claude blast_radius codemap calls");
 const RACE_DEFAULT_RECALL = measured(RACE_DEFAULT.recall_pct, "claude blast_radius default recall");
 const RACE_CODEMAP_RECALL = measured(RACE_CODEMAP.recall_pct, "claude blast_radius codemap recall");
 const RACE_SPEEDUP = (RACE_DEFAULT.duration_ms / RACE_CODEMAP.duration_ms).toFixed(1);
@@ -188,7 +185,6 @@ const MAP_CODEMAP_KB = (MAP_PAYLOAD.codemap_bytes / 1000).toFixed(1);
 const BLAST = WIDGETS.blast_radius;
 const GREP_RECALL = BLAST.grep_recall_pct.toFixed(1);
 const GREP_MISSED_PCT = Math.round(100 - BLAST.grep_recall_pct);
-const IMPACT_MS_TEXT = BLAST.impact_ms.toFixed(1);
 const IMPORT_EDGES = fmtComma(WIDGETS.corpus.import_edges);
 const INDEX_MIB = (WIDGETS.corpus.index_db_bytes / (1024 * 1024)).toFixed(1);
 
@@ -2120,6 +2116,61 @@ function buildSquareCta(
 /* VIDEO 1: Split-Screen Agent Race (1920×1080, ~23.8s)                       */
 /* -------------------------------------------------------------------------- */
 
+interface RaceLine {
+  at: number;
+  line: string;
+  color: string;
+}
+
+interface RaceProgress {
+  done: boolean;
+  timeSec: number;
+  tokens: number;
+  calls: number;
+  cost: string;
+  lines: RaceLine[];
+}
+
+/**
+ * A recorded run replayed at `tSim` seconds: each step appears at its measured `elapsed_ms`
+ * with the tools it called, and the totals are the sums of the steps shown so far.
+ */
+function raceProgress(run: RunMetrics, tSim: number, color: string): RaceProgress {
+  if (run.steps === undefined) {
+    throw new Error(
+      `headless-agent-benchmarks.json: ${run.agent} ${run.mode} ${run.task} has no steps`,
+    );
+  }
+  const shown = run.steps.filter((step) => step.elapsed_ms <= tSim * 1000);
+  const done = tSim * 1000 >= run.duration_ms;
+  return {
+    done,
+    timeSec: Math.min(tSim, run.duration_ms / 1000),
+    tokens: done
+      ? run.total_tokens
+      : shown.reduce(
+          (sum, step) =>
+            sum +
+            step.input_tokens +
+            step.cache_creation_input_tokens +
+            step.cache_read_input_tokens,
+          0,
+        ),
+    calls: shown.reduce((sum, step) => sum + step.tools.length, 0),
+    cost: done ? measured(run.cost_usd, `${run.mode} ${run.task} cost`).toFixed(2) : "…",
+    lines: shown.map((step) => ({
+      at: step.elapsed_ms / 1000,
+      line:
+        step.tools.length === 0
+          ? "> answer"
+          : `> ${step.tools
+              .map((tool) => (tool.includes("__") ? tool.slice(tool.lastIndexOf("__") + 2) : tool))
+              .join(" · ")}`,
+      color,
+    })),
+  };
+}
+
 function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
   if (phase === "cta") {
     return buildLandscapeCta(
@@ -2127,63 +2178,10 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
       `${BLAST.dependents} / ${BLAST.dependents} callers · ${SUITE_COUNT} / ${SUITE_COUNT} tests · ${PRE_EDIT_MS_TEXT} ms hook`,
     );
   }
-  const leftDone = tSim >= RACE_DEFAULT_SEC;
-  const rightDone = tSim >= RACE_CODEMAP_SEC;
-  const leftTime = Math.min(tSim, RACE_DEFAULT_SEC);
-  const rightTime = Math.min(tSim, RACE_CODEMAP_SEC);
-  const leftProg = leftTime / RACE_DEFAULT_SEC;
-  const rightProg = rightTime / RACE_CODEMAP_SEC;
-  const leftTok = Math.round(RACE_DEFAULT.total_tokens * leftProg);
-  const rightTok = Math.round(RACE_CODEMAP.total_tokens * rightProg);
-  const leftCost = (RACE_DEFAULT_COST * leftProg).toFixed(2);
-  const rightCost = (RACE_CODEMAP_COST * rightProg).toFixed(2);
-
-  const leftSteps = [
-    {
-      at: 0.03,
-      line: `> Grep "Pipeline" -> ${BLAST.grep_false_positives} false hits`,
-      color: PALETTE.amber,
-    },
-    {
-      at: 0.17,
-      line: `> Glob "*pipeline*test*" -> ${GLOB_SUITES} / ${SUITE_COUNT} tests`,
-      color: PALETTE.red,
-    },
-    {
-      at: 0.34,
-      line: `> Read index.ts -> grep misses ${BLAST.grep_false_negatives} callers`,
-      color: PALETTE.muted,
-    },
-    { at: 0.56, line: "> Grep workspace packages -> partial hits", color: PALETTE.muted },
-    {
-      at: 0.84,
-      line: `> ${RACE_DEFAULT_CALLS} tool calls -> partial answer`,
-      color: PALETTE.red,
-    },
-  ].filter((s) => leftProg >= s.at);
-
-  const rightSteps = [
-    {
-      at: 0.05,
-      line: `[SessionStart ${SESSION_START_MS_TEXT} ms] AST graph ready`,
-      color: PALETTE.muted,
-    },
-    {
-      at: 0.21,
-      line: `> impact(Pipeline.ts) -> ${BLAST.dependents} callers (${IMPACT_MS_TEXT} ms)`,
-      color: PALETTE.brandBright,
-    },
-    {
-      at: 0.53,
-      line: `> file_context -> ${SUITE_COUNT} test suites`,
-      color: PALETTE.green,
-    },
-    {
-      at: 0.83,
-      line: `> Verified answer in ${RACE_CODEMAP_CALLS} calls`,
-      color: PALETTE.green,
-    },
-  ].filter((s) => rightProg >= s.at);
+  const left = raceProgress(RACE_DEFAULT, tSim, PALETTE.amber);
+  const right = raceProgress(RACE_CODEMAP, tSim, PALETTE.brandBright);
+  const leftDone = left.done;
+  const rightDone = right.done;
 
   const pane = ({
     title,
@@ -2207,7 +2205,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
     calls: number;
     done: boolean;
     doneBanner: Node;
-    steps: { at: number; line: string; color: string }[];
+    steps: RaceLine[];
     accent: string;
   }) =>
     container({
@@ -2433,13 +2431,13 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
               fontSize: 20,
             }),
             borderColor: leftDone ? PALETTE.redBorder : PALETTE.border,
-            timeSec: leftTime,
-            tok: leftTok,
-            cost: leftCost,
-            calls: Math.min(RACE_DEFAULT_CALLS, Math.ceil(leftProg * RACE_DEFAULT_CALLS)),
+            timeSec: left.timeSec,
+            tok: left.tokens,
+            cost: left.cost,
+            calls: left.calls,
             done: leftDone,
             doneBanner: leftBanner,
-            steps: leftSteps,
+            steps: left.lines,
             accent: PALETTE.muted,
           }),
           pane({
@@ -2451,13 +2449,13 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
               fontSize: 20,
             }),
             borderColor: rightDone ? PALETTE.greenBorder : PALETTE.brandBorder,
-            timeSec: rightTime,
-            tok: rightTok,
-            cost: rightCost,
-            calls: Math.min(RACE_CODEMAP_CALLS, Math.ceil(rightProg * RACE_CODEMAP_CALLS)),
+            timeSec: right.timeSec,
+            tok: right.tokens,
+            cost: right.cost,
+            calls: right.calls,
             done: rightDone,
             doneBanner: rightBanner,
-            steps: rightSteps,
+            steps: right.lines,
             accent: PALETTE.brandBright,
           }),
         ],

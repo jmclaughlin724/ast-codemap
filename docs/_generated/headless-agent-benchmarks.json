@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-09T06:39:59.168Z",
+  "generated_at": "2026-12-09T15:29:48.440Z",
   "corpus": {
     "repo": "facebook/react",
     "commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
@@ -65,18 +65,18 @@
       "model": "claude-opus-5-5",
       "completed_task_count": 3,
       "aggregate": {
-        "default_total_tokens": 994987,
-        "codemap_total_tokens": 464868,
-        "total_reduction_pct": 53.3,
-        "total_ratio": 2.14,
-        "default_fresh_tokens": 136718,
-        "codemap_fresh_tokens": 39354,
-        "fresh_reduction_pct": 71.2,
-        "fresh_ratio": 3.47,
-        "default_turns": 32,
+        "default_total_tokens": 870391,
+        "codemap_total_tokens": 464953,
+        "total_reduction_pct": 46.6,
+        "total_ratio": 1.87,
+        "default_fresh_tokens": 59070,
+        "codemap_fresh_tokens": 39437,
+        "fresh_reduction_pct": 33.2,
+        "fresh_ratio": 1.5,
+        "default_turns": 30,
         "codemap_turns": 10,
-        "default_duration_ms": 164948,
-        "codemap_duration_ms": 49967,
+        "default_duration_ms": 124028,
+        "codemap_duration_ms": 51238,
         "default_avg_recall_pct": 45.5,
         "codemap_avg_recall_pct": 100
       },
@@ -87,43 +87,120 @@
             "mode": "default",
             "task": "blast_radius",
             "model": "claude-opus-5-5",
-            "total_tokens": 534387,
-            "fresh_tokens": 100291,
-            "fresh_input_tokens": 91627,
-            "cached_input_tokens": 434096,
-            "output_tokens": 8664,
-            "turns": 12,
-            "tool_calls": 11,
+            "total_tokens": 409791,
+            "fresh_tokens": 22643,
+            "fresh_input_tokens": 18904,
+            "cached_input_tokens": 387148,
+            "output_tokens": 3739,
+            "turns": 10,
+            "tool_calls": 9,
             "codemap_tool_calls": 0,
-            "duration_ms": 80476,
-            "cost_usd": 0.9931,
+            "steps": [
+              {
+                "elapsed_ms": 3197,
+                "tools": [
+                  "Grep",
+                  "Grep"
+                ],
+                "input_tokens": 2,
+                "cache_creation_input_tokens": 2915,
+                "cache_read_input_tokens": 55891
+              },
+              {
+                "elapsed_ms": 9010,
+                "tools": [
+                  "Grep",
+                  "Glob",
+                  "Grep"
+                ],
+                "input_tokens": 2,
+                "cache_creation_input_tokens": 1853,
+                "cache_read_input_tokens": 58806
+              },
+              {
+                "elapsed_ms": 14118,
+                "tools": [
+                  "Glob",
+                  "Glob"
+                ],
+                "input_tokens": 2,
+                "cache_creation_input_tokens": 5256,
+                "cache_read_input_tokens": 60659
+              },
+              {
+                "elapsed_ms": 18683,
+                "tools": [
+                  "Grep"
+                ],
+                "input_tokens": 2,
+                "cache_creation_input_tokens": 6366,
+                "cache_read_input_tokens": 65915
+              },
+              {
+                "elapsed_ms": 22666,
+                "tools": [
+                  "Grep"
+                ],
+                "input_tokens": 2,
+                "cache_creation_input_tokens": 1315,
+                "cache_read_input_tokens": 72281
+              },
+              {
+                "elapsed_ms": 34162,
+                "tools": [],
+                "input_tokens": 2,
+                "cache_creation_input_tokens": 1187,
+                "cache_read_input_tokens": 73596
+              }
+            ],
+            "duration_ms": 39556,
+            "cost_usd": 0.3034,
             "recall_pct": 52.5,
             "accuracy_detail": "148=no, direct=4/4, tests=6/8",
-            "answer_preview": "I count **about 153 dependent files**, with 4 direct importers. The count is close but not exact: an exact transitive figure would need a crawler, which you ruled out, and I stopped at the 6-round limit. I didn't modify anything.\n\n**Why it's so large:** there'"
+            "answer_preview": "I've used all 6 lookup rounds, so here is what I found. I couldn't get an exact count of dependent files, and I've marked which parts are checked and which are not.\n\n**(1) Total files that depend on it, directly or indirectly: no exact count.** The import grap"
           },
           "codemap": {
             "agent": "claude",
             "mode": "codemap",
             "task": "blast_radius",
             "model": "claude-opus-5-5",
-            "total_tokens": 136996,
-            "fresh_tokens": 17176,
-            "fresh_input_tokens": 14978,
-            "cached_input_tokens": 119820,
-            "output_tokens": 2198,
+            "total_tokens": 137081,
+            "fresh_tokens": 17259,
+            "fresh_input_tokens": 14977,
+            "cached_input_tokens": 119822,
+            "output_tokens": 2282,
             "turns": 3,
             "tool_calls": 2,
             "codemap_tool_calls": 2,
-            "duration_ms": 19525,
-            "cost_usd": 0.1877,
+            "steps": [
+              {
+                "elapsed_ms": 1840,
+                "tools": [
+                  "mcp__plugin_ast-codemap_ast-codemap__impact",
+                  "mcp__plugin_ast-codemap_ast-codemap__file_context"
+                ],
+                "input_tokens": 2,
+                "cache_creation_input_tokens": 3852,
+                "cache_read_input_tokens": 57985
+              },
+              {
+                "elapsed_ms": 18279,
+                "tools": [],
+                "input_tokens": 2,
+                "cache_creation_input_tokens": 11121,
+                "cache_read_input_tokens": 61837
+              }
+            ],
+            "duration_ms": 20796,
+            "cost_usd": 0.1894,
             "recall_pct": 100,
             "accuracy_detail": "148=yes, direct=4/4, tests=8/8",
-            "answer_preview": "I ran two codemap queries (`impact` and `file_context`). Both report the same counts. The tool's own list of tests is incomplete, so the test list below comes from the full dependents list.\n\n**1. Total dependents (direct and transitive): 148**\nThey go up to 5 "
+            "answer_preview": "I made two read-only codemap queries (`impact` and `file_context`) and changed no files.\n\n**1. Files that depend on it: 148 in total** (directly or through other files, up to depth 5).\n\n**2. Direct importers (4):**\n- `compiler/packages/babel-plugin-react-compi"
           },
-          "total_reduction_pct": 74.4,
-          "total_ratio": 3.9,
-          "fresh_reduction_pct": 82.9,
-          "fresh_ratio": 5.84
+          "total_reduction_pct": 66.5,
+          "total_ratio": 2.99,
+          "fresh_reduction_pct": 23.8,
+          "fresh_ratio": 1.31
         },
         "package_map": {
           "default": {
