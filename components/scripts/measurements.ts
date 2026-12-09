@@ -11,7 +11,7 @@ import widgetsJson from "../../docs/_generated/visual-widgets.json";
 import pluginJson from "../../plugin.json";
 import type { BenchReport } from "../../scripts/report-types.ts";
 import {
-  errorsText,
+  ajv2020,
   validateAgentPlugin,
   validateBenchReport,
   validateVisualWidgets,
@@ -22,7 +22,7 @@ function validatedReport(): BenchReport {
   const candidate: unknown = benchJson;
   if (!validateBenchReport(candidate)) {
     throw new Error(
-      `headless-agent-benchmarks.json fails its schema: ${errorsText(validateBenchReport)}`,
+      `headless-agent-benchmarks.json fails its schema: ${ajv2020.errorsText(validateBenchReport.errors)}`,
     );
   }
   return candidate;
@@ -31,7 +31,9 @@ function validatedReport(): BenchReport {
 function validatedWidgets(): VisualWidgets {
   const candidate: unknown = widgetsJson;
   if (!validateVisualWidgets(candidate)) {
-    throw new Error(`visual-widgets.json fails its schema: ${errorsText(validateVisualWidgets)}`);
+    throw new Error(
+      `visual-widgets.json fails its schema: ${ajv2020.errorsText(validateVisualWidgets.errors)}`,
+    );
   }
   return candidate;
 }
@@ -39,7 +41,9 @@ function validatedWidgets(): VisualWidgets {
 function validatedPlugin(): AgentPluginsManifest {
   const candidate: unknown = pluginJson;
   if (!validateAgentPlugin(candidate)) {
-    throw new Error(`plugin.json fails its schema: ${errorsText(validateAgentPlugin)}`);
+    throw new Error(
+      `plugin.json fails its schema: ${ajv2020.errorsText(validateAgentPlugin.errors)}`,
+    );
   }
   return candidate;
 }

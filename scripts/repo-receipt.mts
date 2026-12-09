@@ -19,7 +19,7 @@ import type { FontLoader } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import {
-  errorsText,
+  ajv2020,
   validateDiagnostics,
   validateImpact,
   validateOwnership,
@@ -145,15 +145,17 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
   const t0 = performance.now();
   const map: unknown = JSON.parse(runCodemapRaw(repoDir, ["map", "--limit", "5", "--json"]));
   if (!validateRepoMap(map)) {
-    throw new Error(`codemap map --json: ${errorsText(validateRepoMap)}`);
+    throw new Error(`codemap map --json: ${ajv2020.errorsText(validateRepoMap.errors)}`);
   }
   const diag: unknown = JSON.parse(runCodemapRaw(repoDir, ["diagnostics", "--json"]));
   if (!validateDiagnostics(diag)) {
-    throw new Error(`codemap diagnostics --json: ${errorsText(validateDiagnostics)}`);
+    throw new Error(
+      `codemap diagnostics --json: ${ajv2020.errorsText(validateDiagnostics.errors)}`,
+    );
   }
   const owners: unknown = JSON.parse(runCodemapRaw(repoDir, ["owners", "--json"]));
   if (!validateOwnership(owners)) {
-    throw new Error(`codemap owners --json: ${errorsText(validateOwnership)}`);
+    throw new Error(`codemap owners --json: ${ajv2020.errorsText(validateOwnership.errors)}`);
   }
   const topHub = map.files[0];
   let topImpact: ImpactOutput | null = null;

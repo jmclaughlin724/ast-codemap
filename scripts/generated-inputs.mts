@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import type { AgentBenchSummary, AgentId, BenchReport } from "./report-types.ts";
 import {
-  errorsText,
+  ajv2020,
   validateAgentPlugin,
   validateBenchReport,
   validateVisualWidgets,
@@ -23,7 +23,9 @@ const WIDGETS_PATH = join(REPO_ROOT, "docs", "_generated", "visual-widgets.json"
 export function readPluginVersion(): string {
   const manifest: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8"));
   if (!validateAgentPlugin(manifest)) {
-    throw new Error(`plugin.json fails its upstream schema: ${errorsText(validateAgentPlugin)}`);
+    throw new Error(
+      `plugin.json fails its upstream schema: ${ajv2020.errorsText(validateAgentPlugin.errors)}`,
+    );
   }
   if (manifest.version === undefined) {
     throw new Error("plugin.json has no version");
@@ -41,7 +43,9 @@ export function readBenchReport(): BenchInput {
   const raw = readFileSync(BENCH_PATH, "utf8");
   const report: unknown = JSON.parse(raw);
   if (!validateBenchReport(report)) {
-    throw new Error(`${BENCH_PATH} fails its schema: ${errorsText(validateBenchReport)}`);
+    throw new Error(
+      `${BENCH_PATH} fails its schema: ${ajv2020.errorsText(validateBenchReport.errors)}`,
+    );
   }
   return { report, sha256: createHash("sha256").update(raw, "utf8").digest("hex") };
 }
@@ -58,7 +62,9 @@ export function benchAgent(report: BenchReport, id: AgentId): AgentBenchSummary 
 export function readVisualWidgets(): VisualWidgets {
   const widgets: unknown = JSON.parse(readFileSync(WIDGETS_PATH, "utf8"));
   if (!validateVisualWidgets(widgets)) {
-    throw new Error(`${WIDGETS_PATH} fails its schema: ${errorsText(validateVisualWidgets)}`);
+    throw new Error(
+      `${WIDGETS_PATH} fails its schema: ${ajv2020.errorsText(validateVisualWidgets.errors)}`,
+    );
   }
   return widgets;
 }

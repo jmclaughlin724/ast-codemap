@@ -19,7 +19,7 @@ import { Octokit } from "@octokit/rest";
 import { readPluginVersion, splitLines } from "./generated-inputs.mts";
 import type { MarketingManifest, OgManifest, ReleaseStamp } from "./report-types.ts";
 import {
-  errorsText,
+  ajv2020,
   validateAgentPlugin,
   validateAgentPluginsMcp,
   validateAntigravityPlugin,
@@ -163,7 +163,9 @@ function verifyBenchStampedManifest(
   }
   const manifest: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
   if (!validate(manifest)) {
-    fail(`${relPath} fails its schema: ${errorsText(validate)} — run \`npm run ${npmScript}\`.`);
+    fail(
+      `${relPath} fails its schema: ${ajv2020.errorsText(validate.errors)} — run \`npm run ${npmScript}\`.`,
+    );
   }
   if (manifest.version !== version) {
     fail(
@@ -195,7 +197,9 @@ function verifyUpstreamManifests(): void {
   for (const check of checks) {
     const manifest: unknown = JSON.parse(readFileSync(join(REPO_ROOT, check.relPath), "utf8"));
     if (!check.validate(manifest)) {
-      fail(`${check.relPath} fails its upstream schema: ${errorsText(check.validate)}`);
+      fail(
+        `${check.relPath} fails its upstream schema: ${ajv2020.errorsText(check.validate.errors)}`,
+      );
     }
     log(`✓ ${check.relPath} matches its upstream schema`);
   }
@@ -246,14 +250,18 @@ function cmdPrepare(version: string | undefined): void {
   replaceVersionInFile("plugin.json", (raw) => {
     const manifest: unknown = JSON.parse(raw);
     if (!validateAgentPlugin(manifest)) {
-      fail(`plugin.json fails its upstream schema: ${errorsText(validateAgentPlugin)}`);
+      fail(
+        `plugin.json fails its upstream schema: ${ajv2020.errorsText(validateAgentPlugin.errors)}`,
+      );
     }
     return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
   });
   replaceVersionInFile("server.json", (raw) => {
     const manifest: unknown = JSON.parse(raw);
     if (!validateServerRegistry(manifest)) {
-      fail(`server.json fails its upstream schema: ${errorsText(validateServerRegistry)}`);
+      fail(
+        `server.json fails its upstream schema: ${ajv2020.errorsText(validateServerRegistry.errors)}`,
+      );
     }
     return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
   });
@@ -261,7 +269,7 @@ function cmdPrepare(version: string | undefined): void {
     const manifest: unknown = JSON.parse(raw);
     if (!validateAntigravityPlugin(manifest)) {
       fail(
-        `antigravity/ast-codemap/plugin.json fails its upstream schema: ${errorsText(validateAntigravityPlugin)}`,
+        `antigravity/ast-codemap/plugin.json fails its upstream schema: ${ajv2020.errorsText(validateAntigravityPlugin.errors)}`,
       );
     }
     return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
@@ -345,7 +353,7 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   const diag: unknown = JSON.parse(diagRaw);
   if (!validateDiagnostics(diag)) {
     fail(
-      `./scripts/codemap diagnostics --json fails its output schema: ${errorsText(validateDiagnostics)}`,
+      `./scripts/codemap diagnostics --json fails its output schema: ${ajv2020.errorsText(validateDiagnostics.errors)}`,
     );
   }
   if (
@@ -559,7 +567,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     const stamp: unknown = JSON.parse(readFileSync(STAMP_PATH, "utf8"));
     if (!validateReleaseStamp(stamp)) {
       fail(
-        `${STAMP_PATH} fails its schema: ${errorsText(validateReleaseStamp)} — delete it and run \`npm run release:verify\`.`,
+        `${STAMP_PATH} fails its schema: ${ajv2020.errorsText(validateReleaseStamp.errors)} — delete it and run \`npm run release:verify\`.`,
       );
     }
     if (stamp.head_sha === head && stamp.version === version && !stamp.dirty) {

@@ -26,7 +26,7 @@ import claudeAgentSdkPackage from "../node_modules/@anthropic-ai/claude-agent-sd
 import codexSdkPackage from "../node_modules/@openai/codex-sdk/package.json" with { type: "json" };
 import { splitLines } from "./generated-inputs.mts";
 import {
-  errorsText,
+  ajv2020,
   validateAgyPrintResult,
   validateAgyTranscriptStep,
   validateBenchReport,
@@ -256,7 +256,7 @@ function measureIndexedFiles(): number {
   );
   if (!validateProjectInfo(project)) {
     throw new Error(
-      `codemap project --json fails its output schema: ${errorsText(validateProjectInfo)}`,
+      `codemap project --json fails its output schema: ${ajv2020.errorsText(validateProjectInfo.errors)}`,
     );
   }
   return Object.values(project.languages).reduce((sum, count) => sum + count, 0);
@@ -360,7 +360,7 @@ function measurePayloadBpe(): PayloadMetrics {
     const hookParsed: unknown = JSON.parse(hookOut);
     if (!validateSyncHookOutput(hookParsed)) {
       throw new Error(
-        `codemap hook pre-edit output fails SyncHookJSONOutput: ${errorsText(validateSyncHookOutput)}`,
+        `codemap hook pre-edit output fails SyncHookJSONOutput: ${ajv2020.errorsText(validateSyncHookOutput.errors)}`,
       );
     }
     const specific = hookParsed.hookSpecificOutput;
@@ -430,7 +430,7 @@ function measurePayloadBpe(): PayloadMetrics {
   );
   if (!validateSymbolSearch(symJson)) {
     throw new Error(
-      `codemap symbols --json fails its output schema: ${errorsText(validateSymbolSearch)}`,
+      `codemap symbols --json fails its output schema: ${ajv2020.errorsText(validateSymbolSearch.errors)}`,
     );
   }
   const slCm = measure(symText);
@@ -577,7 +577,9 @@ function setupWorktrees(): void {
     ),
   );
   if (!validateImpact(verifyImp)) {
-    throw new Error(`codemap impact --json fails its output schema: ${errorsText(validateImpact)}`);
+    throw new Error(
+      `codemap impact --json fails its output schema: ${ajv2020.errorsText(validateImpact.errors)}`,
+    );
   }
   const verifyMap: unknown = JSON.parse(
     execFileSync(
@@ -594,7 +596,9 @@ function setupWorktrees(): void {
     ),
   );
   if (!validateRepoMap(verifyMap)) {
-    throw new Error(`codemap map --json fails its output schema: ${errorsText(validateRepoMap)}`);
+    throw new Error(
+      `codemap map --json fails its output schema: ${ajv2020.errorsText(validateRepoMap.errors)}`,
+    );
   }
   const verifySym: unknown = JSON.parse(
     execFileSync(CODEMAP_BIN, ["symbols", "Environment", "--json"], {
@@ -604,7 +608,7 @@ function setupWorktrees(): void {
   );
   if (!validateSymbolSearch(verifySym)) {
     throw new Error(
-      `codemap symbols --json fails its output schema: ${errorsText(validateSymbolSearch)}`,
+      `codemap symbols --json fails its output schema: ${ajv2020.errorsText(validateSymbolSearch.errors)}`,
     );
   }
 
@@ -867,7 +871,7 @@ async function runAntigravity(
   const printed: unknown = JSON.parse(res.stdout);
   if (!validateAgyPrintResult(printed)) {
     throw new Error(
-      `agy [${mode}/${task.id}] output differs from the captured shape: ${errorsText(validateAgyPrintResult)}`,
+      `agy [${mode}/${task.id}] output differs from the captured shape: ${ajv2020.errorsText(validateAgyPrintResult.errors)}`,
     );
   }
   const convId = printed.conversation_id;
@@ -894,7 +898,7 @@ async function runAntigravity(
       const step: unknown = JSON.parse(line);
       if (!validateAgyTranscriptStep(step)) {
         throw new Error(
-          `agy [${mode}/${task.id}] transcript step differs from the captured shape: ${errorsText(validateAgyTranscriptStep)}`,
+          `agy [${mode}/${task.id}] transcript step differs from the captured shape: ${ajv2020.errorsText(validateAgyTranscriptStep.errors)}`,
         );
       }
       if (step.content?.includes("The output was large and was saved to:") === true) {
@@ -994,7 +998,7 @@ async function runHermes(
   const report: unknown = JSON.parse(readFileSync(usageFile, "utf8"));
   if (!validateHermesUsage(report)) {
     throw new Error(
-      `hermes [${mode}/${task.id}] usage file differs from its declared keys: ${errorsText(validateHermesUsage)}`,
+      `hermes [${mode}/${task.id}] usage file differs from its declared keys: ${ajv2020.errorsText(validateHermesUsage.errors)}`,
     );
   }
   const cachedInput = report.cache_read_tokens;
@@ -1256,7 +1260,9 @@ async function main(): Promise<void> {
   if (opts.merge && existsSync(OUT_FILE)) {
     const existing: unknown = JSON.parse(readFileSync(OUT_FILE, "utf8"));
     if (!validateBenchReport(existing)) {
-      throw new Error(`${OUT_FILE} fails its schema: ${errorsText(validateBenchReport)}`);
+      throw new Error(
+        `${OUT_FILE} fails its schema: ${ajv2020.errorsText(validateBenchReport.errors)}`,
+      );
     }
     existingAgents = existing.agents;
   }

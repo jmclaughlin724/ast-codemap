@@ -10,7 +10,6 @@
  */
 
 import { Ajv } from "ajv";
-import type { ValidateFunction } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import diagnosticsOutputSchema from "../docs/_generated/tools/diagnostics.output.schema.json" with { type: "json" };
@@ -56,7 +55,7 @@ import type {
   ReleaseStamp,
 } from "./report-types.ts";
 
-const ajv2020 = new Ajv2020({ allErrors: true, formats: { uint: true, uint32: true } });
+export const ajv2020 = new Ajv2020({ allErrors: true, formats: { uint: true, uint32: true } });
 addFormats(ajv2020);
 const ajvDraft07 = new Ajv({ allErrors: true, keywords: ["example"] });
 addFormats(ajvDraft07);
@@ -91,8 +90,3 @@ export const validateAgyTranscriptStep =
 export const validateHermesUsage = ajvDraft07.compile<HermesUsage>(hermesUsageSchema);
 export const validateReleaseStamp = ajvDraft07.compile<ReleaseStamp>(releaseStampSchema);
 export const validateVisualWidgets = ajv2020.compile<VisualWidgets>(visualWidgetsSchema);
-
-/** The errors of the validator's most recent call, as one line. */
-export function errorsText(validate: ValidateFunction): string {
-  return ajv2020.errorsText(validate.errors);
-}
