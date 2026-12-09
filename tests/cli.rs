@@ -6,7 +6,7 @@ use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Child, ChildStdin, Command, Output, Stdio},
     sync::mpsc,
     time::Duration,
 };
@@ -56,6 +56,7 @@ use rmcp::model::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tempfile::TempDir;
+use tower_lsp_server::gen_lsp_types::Uri;
 
 struct Fixture {
     repo: TempDir,
@@ -1666,6 +1667,289 @@ fn mcp_exchange(
         bail!("codemap mcp exited with {status}");
     }
     Ok(responses)
+}
+
+/// A client of `codemap lsp`: messages go out on its stdin, and a thread reads the framed
+/// messages it writes back.
+struct LspClient {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    messages: mpsc::Receiver<serde_json::Value>,
+}
+
+impl LspClient {
+    fn start(f: &Fixture) -> Result<LspClient> {
+        let mut child = f
+            .isolate(&mut Command::new(env!("CARGO_BIN_EXE_codemap")))
+            .arg("lsp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()?;
+        let stdin = child.stdin.take().ok_or_else(|| anyhow!("missing stdin"))?;
+        let mut stdout = BufReader::new(
+            child
+                .stdout
+                .take()
+                .ok_or_else(|| anyhow!("missing stdout"))?,
+        );
+        let (tx, messages) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(message) = read_lsp_message(&mut stdout) {
+                if tx.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(LspClient {
+            child,
+            stdin: Some(stdin),
+            messages,
+        })
+    }
+
+    fn send(&mut self, message: &serde_json::Value) -> Result<()> {
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| anyhow!("codemap lsp stdin is closed"))?;
+        let body = serde_json::to_string(message)?;
+        write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len())?;
+        stdin.flush()?;
+        Ok(())
+    }
+
+    fn request(
+        &mut self,
+        id: i64,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.send(
+            &serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+        )?;
+        self.wait(|m| m.get("method").is_none() && m["id"] == id)
+    }
+
+    fn notify(&mut self, method: &str, params: serde_json::Value) -> Result<()> {
+        self.send(&serde_json::json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    }
+
+    fn notification(&self, method: &str) -> Result<serde_json::Value> {
+        self.wait(|m| m["method"] == method)
+    }
+
+    fn wait(&self, matches: impl Fn(&serde_json::Value) -> bool) -> Result<serde_json::Value> {
+        loop {
+            let message = self
+                .messages
+                .recv_timeout(Duration::from_secs(120))
+                .context("codemap lsp sent no matching message within 120 s")?;
+            if matches(&message) {
+                return Ok(message);
+            }
+        }
+    }
+
+    /// Ask the server to shut down and exit, and require a clean exit.
+    fn finish(mut self, id: i64) -> Result<()> {
+        self.request(id, "shutdown", serde_json::Value::Null)?;
+        self.notify("exit", serde_json::Value::Null)?;
+        self.stdin = None;
+        let status = self.child.wait()?;
+        if !status.success() {
+            bail!("codemap lsp exited with {status}");
+        }
+        Ok(())
+    }
+}
+
+impl Drop for LspClient {
+    fn drop(&mut self) {
+        // A test that fails before `finish` must not leave the server running.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn read_lsp_message(stdout: &mut impl BufRead) -> Result<serde_json::Value> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if stdout.read_line(&mut line)? == 0 {
+            bail!("codemap lsp closed its output");
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length: ") {
+            length = Some(value.parse::<usize>()?);
+        }
+    }
+    let mut body = vec![0; length.ok_or_else(|| anyhow!("missing Content-Length header"))?];
+    stdout.read_exact(&mut body)?;
+    Ok(serde_json::from_slice(&body)?)
+}
+
+fn lsp_uri(f: &Fixture, rel: &str) -> Result<String> {
+    let path = f.root()?.join(rel);
+    let uri =
+        Uri::from_file_path(&path).map_err(|()| anyhow!("{} has no file URI", path.display()))?;
+    Ok(uri.to_string())
+}
+
+/// The `(line, message)` of each diagnostic in an LSP diagnostic list.
+fn lsp_diagnostics(items: &serde_json::Value) -> Result<Vec<(u64, String)>> {
+    items
+        .as_array()
+        .ok_or_else(|| anyhow!("expected a diagnostic array, got {items}"))?
+        .iter()
+        .map(|d| {
+            let line = d["range"]["start"]["line"]
+                .as_u64()
+                .ok_or_else(|| anyhow!("diagnostic without a start line: {d}"))?;
+            let message = d["message"]
+                .as_str()
+                .ok_or_else(|| anyhow!("diagnostic without a message: {d}"))?;
+            Ok((line, message.to_string()))
+        })
+        .collect()
+}
+
+const VIEW_UNRESOLVED: &str = "import \"./missing\" does not resolve to a file";
+const VIEW_BOUNDARY: &str =
+    "importing src/db/query.ts breaks the .codemap.toml boundary rule \"ui-no-db\"";
+
+#[test]
+fn lsp_server_answers_pulled_diagnostics_with_lsp_positions() -> Result<()> {
+    let f = typescript()?;
+    let uri = lsp_uri(&f, "src/ui/view.ts")?;
+    let mut client = LspClient::start(&f)?;
+    let init = client.request(
+        1,
+        "initialize",
+        serde_json::json!({
+            "capabilities": {
+                "textDocument": {"diagnostic": {}},
+                "workspace": {"diagnostics": {"refreshSupport": true}},
+            },
+        }),
+    )?;
+    let result = &init["result"];
+    if result["serverInfo"]["name"] != "codemap"
+        || result["capabilities"]["diagnosticProvider"]["interFileDependencies"] != true
+        || result["capabilities"]["textDocumentSync"]["openClose"] != true
+    {
+        bail!("unexpected initialize result: {init}");
+    }
+    client.notify("initialized", serde_json::json!({}))?;
+    client.notify(
+        "textDocument/didOpen",
+        serde_json::json!({
+            "textDocument": {"uri": uri, "languageId": "typescript", "version": 1, "text": ""},
+        }),
+    )?;
+    let report = client.request(
+        2,
+        "textDocument/diagnostic",
+        serde_json::json!({"textDocument": {"uri": uri}}),
+    )?;
+    let items = &report["result"]["items"];
+    let mut found = lsp_diagnostics(items)?;
+    found.sort();
+    let expected = vec![
+        (0, VIEW_BOUNDARY.to_string()),
+        (1, VIEW_UNRESOLVED.to_string()),
+    ];
+    if report["result"]["kind"] != "full" || found != expected {
+        bail!("unexpected diagnostic report: {report}");
+    }
+    let unresolved_line = "import { gone } from \"./missing\";";
+    let unresolved = items
+        .as_array()
+        .and_then(|a| a.iter().find(|d| d["message"] == VIEW_UNRESOLVED))
+        .ok_or_else(|| anyhow!("missing the unresolved import: {items}"))?;
+    if unresolved["range"]
+        != serde_json::json!({
+            "start": {"line": 1, "character": 0},
+            "end": {"line": 1, "character": unresolved_line.len()},
+        })
+        || unresolved["severity"] != 1
+        || unresolved["source"] != "codemap"
+    {
+        bail!("unexpected unresolved-import diagnostic: {unresolved}");
+    }
+    let definition = client.request(
+        3,
+        "textDocument/definition",
+        serde_json::json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 0, "character": 0},
+        }),
+    )?;
+    if definition["error"]["code"] != -32601 {
+        bail!("definition requests belong to another server: {definition}");
+    }
+    client.finish(4)
+}
+
+#[test]
+fn lsp_server_publishes_diagnostics_on_open_save_and_config_change() -> Result<()> {
+    let f = typescript()?;
+    let uri = lsp_uri(&f, "src/ui/view.ts")?;
+    let mut client = LspClient::start(&f)?;
+    let init = client.request(1, "initialize", serde_json::json!({"capabilities": {}}))?;
+    if !init["result"]["capabilities"]["diagnosticProvider"].is_null() {
+        bail!("a client without pull support must get published diagnostics: {init}");
+    }
+    client.notify("initialized", serde_json::json!({}))?;
+    client.notify(
+        "textDocument/didOpen",
+        serde_json::json!({
+            "textDocument": {"uri": uri, "languageId": "typescript", "version": 1, "text": ""},
+        }),
+    )?;
+    let opened = client.notification("textDocument/publishDiagnostics")?;
+    let mut found = lsp_diagnostics(&opened["params"]["diagnostics"])?;
+    found.sort();
+    if opened["params"]["uri"] != uri.as_str()
+        || found
+            != vec![
+                (0, VIEW_BOUNDARY.to_string()),
+                (1, VIEW_UNRESOLVED.to_string()),
+            ]
+    {
+        bail!("unexpected diagnostics on open: {opened}");
+    }
+
+    f.write(
+        "src/ui/view.ts",
+        "import { query } from \"../db/query\";\nexport const view = [query];\n",
+    )?;
+    client.notify(
+        "textDocument/didSave",
+        serde_json::json!({"textDocument": {"uri": uri}}),
+    )?;
+    let saved = client.notification("textDocument/publishDiagnostics")?;
+    if lsp_diagnostics(&saved["params"]["diagnostics"])? != vec![(0, VIEW_BOUNDARY.to_string())] {
+        bail!("unexpected diagnostics after the save: {saved}");
+    }
+
+    let config = std::fs::read_to_string(f.repo.path().join(".codemap.toml"))?;
+    let (without_boundaries, _) = config
+        .split_once("\n[[boundaries]]")
+        .ok_or_else(|| anyhow!("the fixture config has no boundary rule: {config}"))?;
+    f.write(".codemap.toml", without_boundaries)?;
+    client.notify(
+        "workspace/didChangeWatchedFiles",
+        serde_json::json!({"changes": [{"uri": lsp_uri(&f, ".codemap.toml")?, "type": 2}]}),
+    )?;
+    let reconfigured = client.notification("textDocument/publishDiagnostics")?;
+    if !lsp_diagnostics(&reconfigured["params"]["diagnostics"])?.is_empty() {
+        bail!("unexpected diagnostics after the config change: {reconfigured}");
+    }
+    client.finish(2)
 }
 
 #[test]

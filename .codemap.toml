@@ -4,7 +4,7 @@ exclude = []
 [[boundaries]]
 name = "core-no-interfaces"
 from = ["src/lang/**", "src/resolve/**", "src/store.rs", "src/graph.rs"]
-deny = ["src/cli.rs", "src/mcp.rs", "src/hooks.rs", "src/main.rs"]
+deny = ["src/cli.rs", "src/mcp.rs", "src/lsp.rs", "src/hooks.rs", "src/main.rs"]
 
 [coupling]
 min_revs = 5

@@ -1,5 +1,6 @@
-//! `codemap` command line: queries print text (or `--json`), `mcp` serves MCP over stdio, and
-//! `hook <action>` handles an agent lifecycle hook event on stdin.
+//! `codemap` command line: queries print text (or `--json`), `mcp` serves MCP over stdio, `lsp`
+//! serves Language Server Protocol diagnostics over stdio, and `hook <action>` handles an agent
+//! lifecycle hook event on stdin.
 
 use std::{
     io::{self, Write},
@@ -12,7 +13,7 @@ use codemap::{
     cli::{Cli, Command},
     history, hooks,
     inventory::{self, Extractors},
-    mcp,
+    lsp, mcp,
     render::{self, Ctx},
     repo::{self, Repo},
     store::Store,
@@ -55,6 +56,7 @@ impl std::fmt::Display for IndexOutput {
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Mcp => return mcp::serve(),
+        Command::Lsp => return lsp::serve(),
         Command::Hook { agent, action } => {
             return hooks::run(
                 agent,
@@ -155,7 +157,7 @@ fn run(cli: Cli) -> Result<()> {
             &render::diagnostics(&ctx, path_prefix.as_deref(), max_chars)?,
         ),
         Command::Project { max_chars } => emit(json, &render::project_info(&ctx, max_chars)?),
-        Command::Init { .. } | Command::Mcp | Command::Hook { .. } => Ok(()),
+        Command::Init { .. } | Command::Mcp | Command::Lsp | Command::Hook { .. } => Ok(()),
     }
 }
 
