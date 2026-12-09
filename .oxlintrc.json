@@ -8,7 +8,6 @@
     "respectEslintDisableDirectives": false,
     "reportUnusedDisableDirectives": "deny"
   },
-  "ignorePatterns": [".claude/"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",

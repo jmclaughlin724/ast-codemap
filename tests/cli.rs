@@ -2074,7 +2074,18 @@ fn lsp_server_republishes_open_files_on_a_save_and_clears_on_close_and_shutdown(
         "textDocument/didSave",
         serde_json::json!({"textDocument": {"uri": other}}),
     )?;
-    if client.published(&view)? != vec![(0, VIEW_BOUNDARY.to_string())] {
+    // The save republishes both open files, in either order. Reading both here leaves no
+    // publication of src/a.ts waiting, so the one read at shutdown is the shutdown's own.
+    let (mut view_after_save, mut other_republished) = (None, false);
+    while view_after_save.is_none() || !other_republished {
+        let message = client.notification("textDocument/publishDiagnostics")?;
+        if message["params"]["uri"] == view {
+            view_after_save = Some(lsp_diagnostics(&message["params"]["diagnostics"])?);
+        } else if message["params"]["uri"] == other {
+            other_republished = true;
+        }
+    }
+    if view_after_save != Some(vec![(0, VIEW_BOUNDARY.to_string())]) {
         bail!("the save of src/a.ts did not republish src/ui/view.ts");
     }
 
