@@ -8,10 +8,10 @@
 use std::{
     collections::HashSet,
     path::Path,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{Arc, Mutex, OnceLock},
 };
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use tower_lsp_server::{
     Client, LanguageServer, LspService, Server,
     gen_lsp_types::{
@@ -28,13 +28,12 @@ use tower_lsp_server::{
 };
 
 use crate::{
-    inventory::{self, Extractors},
+    inventory::{self, Indexer},
     repo::{CONFIG_FILE, LOCAL_CONFIG_FILE, MissingConfig, Repo},
-    store::Store,
 };
 
 /// What the client supports, read once from `initialize`.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct ClientSupport {
     /// The client pulls diagnostics and pulls them again on `workspace/diagnostic/refresh`.
     /// Without both, the server publishes them.
@@ -43,58 +42,46 @@ struct ClientSupport {
     watch: bool,
 }
 
-/// The extractors and the lock every sync holds: the extractors share one resolver cache that a
-/// sync clears, so two syncs must not overlap.
-struct Index {
-    extractors: Extractors,
-    sync: Mutex<()>,
-}
-
-impl Index {
-    /// The import problems of the file at `path`, after bringing its repository's index up to date.
-    fn diagnostics(&self, path: &Path) -> Result<Vec<Diagnostic>> {
-        let Some(dir) = path.parent() else {
-            return Ok(Vec::new());
-        };
-        let repo = match Repo::discover(dir) {
-            Ok(Some(repo)) => repo,
-            // Outside a git work tree, or in one without a config file: codemap does not index it.
-            Ok(None) => return Ok(Vec::new()),
-            Err(e) if e.downcast_ref::<MissingConfig>().is_some() => return Ok(Vec::new()),
-            Err(e) => return Err(e),
-        };
-        let Some(rel) = repo.relative(path) else {
-            return Ok(Vec::new());
-        };
-        let mut store = Store::open(&repo.db_path)?;
-        {
-            let _guard = self
-                .sync
-                .lock()
-                .map_err(|_| anyhow!("a previous sync panicked"))?;
-            inventory::sync(&repo, &mut store, &self.extractors)?;
-        }
-        let problems = inventory::file_problems(store.conn(), &repo, &rel)?;
-        if problems.is_empty() {
-            return Ok(Vec::new());
-        }
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        problems
-            .into_iter()
-            .map(|p| {
-                let range = line_range(&text, p.line)
-                    .ok_or_else(|| anyhow!("{rel} has no line {}", p.line))?;
-                Ok(Diagnostic {
-                    range,
-                    severity: Some(DiagnosticSeverity::Error),
-                    source: Some("codemap".to_string()),
-                    message: Message::String(p.problem.to_string()),
-                    ..Default::default()
-                })
-            })
-            .collect()
+/// The import problems of the file at `path`, after bringing its repository's index up to date.
+fn file_diagnostics(indexer: &Indexer, path: &Path) -> Result<Vec<Diagnostic>> {
+    let Some(dir) = path.parent() else {
+        bail!("{} is not a file in a directory", path.display());
+    };
+    let repo = match Repo::discover(dir) {
+        Ok(Some(repo)) => repo,
+        // Outside a git work tree, or in one without a config file: codemap does not index it.
+        Ok(None) => return Ok(Vec::new()),
+        Err(e) if e.downcast_ref::<MissingConfig>().is_some() => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let Some(rel) = repo.relative(path) else {
+        bail!(
+            "{} is outside its work tree {}",
+            path.display(),
+            repo.root.display()
+        );
+    };
+    let store = indexer.synced_store(&repo)?;
+    let problems = inventory::file_problems(store.conn(), &repo, &rel)?;
+    if problems.is_empty() {
+        return Ok(Vec::new());
     }
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    problems
+        .into_iter()
+        .map(|p| {
+            let range =
+                line_range(&text, p.line).ok_or_else(|| anyhow!("{rel} has no line {}", p.line))?;
+            Ok(Diagnostic {
+                range,
+                severity: Some(DiagnosticSeverity::Error),
+                source: Some("codemap".to_string()),
+                message: Message::String(p.problem.to_string()),
+                ..Default::default()
+            })
+        })
+        .collect()
 }
 
 /// The LSP range that covers line `line` of `text`. The index counts lines from 1 and ends a line
@@ -122,25 +109,38 @@ fn line_range(text: &str, line: u32) -> Option<Range> {
 
 struct Backend {
     client: Client,
-    index: Arc<Index>,
+    indexer: Arc<Indexer>,
     support: OnceLock<ClientSupport>,
-    /// Open documents. In push mode their diagnostics are published again when a config file
-    /// changes and cleared at shutdown.
+    /// Open documents. In push mode their diagnostics are published again when a file is saved
+    /// or a config file changes, and cleared at shutdown.
     open: Mutex<HashSet<Uri>>,
 }
 
 impl Backend {
+    /// The framework answers every request that arrives before `initialize` itself and calls no
+    /// handler for it (`tower-lsp-server` `service/layers.rs`, `Normal::call`), so a handler
+    /// that runs without this value is a defect in this module.
     fn support(&self) -> ClientSupport {
-        self.support.get().copied().unwrap_or_default()
+        *self
+            .support
+            .get()
+            .expect("a handler ran before `initialize` set the client's support")
     }
 
-    fn open_uris(&self) -> Vec<Uri> {
-        self.open
+    /// Run `f` on the set of open documents. The lock is released before this returns, so no
+    /// caller holds it across an await.
+    fn with_open<T>(&self, f: impl FnOnce(&mut HashSet<Uri>) -> T) -> Result<T> {
+        let mut open = self
+            .open
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .cloned()
-            .collect()
+            .map_err(|_| anyhow!("a handler panicked while it held the open-document set"))?;
+        Ok(f(&mut open))
+    }
+
+    async fn report(&self, e: anyhow::Error) {
+        self.client
+            .show_message(MessageType::Error, format!("codemap: {e:#}"))
+            .await;
     }
 
     async fn diagnostics(&self, uri: &Uri) -> Result<Vec<Diagnostic>> {
@@ -148,8 +148,8 @@ impl Backend {
         let Ok(path) = uri.to_file_path() else {
             return Ok(Vec::new());
         };
-        let index = Arc::clone(&self.index);
-        tokio::task::spawn_blocking(move || index.diagnostics(&path))
+        let indexer = Arc::clone(&self.indexer);
+        tokio::task::spawn_blocking(move || file_diagnostics(&indexer, &path))
             .await
             .context("the diagnostics task failed")?
     }
@@ -157,11 +157,20 @@ impl Backend {
     async fn publish(&self, uri: Uri) {
         match self.diagnostics(&uri).await {
             Ok(items) => self.client.publish_diagnostics(uri, items, None).await,
-            Err(e) => {
-                self.client
-                    .show_message(MessageType::Error, format!("codemap: {e:#}"))
-                    .await;
+            Err(e) => self.report(e).await,
+        }
+    }
+
+    /// Publish the diagnostics of every open document again. A save or a config change can
+    /// change what resolves in any of them, not only in the file that changed.
+    async fn publish_open(&self) {
+        match self.with_open(|open| open.iter().cloned().collect::<Vec<_>>()) {
+            Ok(uris) => {
+                for uri in uris {
+                    self.publish(uri).await;
+                }
             }
+            Err(e) => self.report(e).await,
         }
     }
 }
@@ -247,8 +256,13 @@ impl LanguageServer for Backend {
     }
 
     async fn shutdown(&self) -> jsonrpc::Result<()> {
+        let uris = self.with_open(std::mem::take).map_err(|e| jsonrpc::Error {
+            code: jsonrpc::ErrorCode::InternalError,
+            message: format!("{e:#}").into(),
+            data: None,
+        })?;
         if !self.support().pull {
-            for uri in self.open_uris() {
+            for uri in uris {
                 self.client.publish_diagnostics(uri, Vec::new(), None).await;
             }
         }
@@ -257,27 +271,25 @@ impl LanguageServer for Backend {
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         let uri = params.text_document.uri;
-        self.open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(uri.clone());
+        if let Err(e) = self.with_open(|open| open.insert(uri.clone())) {
+            self.report(e).await;
+        }
         if !self.support().pull {
             self.publish(uri).await;
         }
     }
 
-    async fn did_save(&self, params: DidSaveTextDocumentParams) {
+    async fn did_save(&self, _: DidSaveTextDocumentParams) {
         if !self.support().pull {
-            self.publish(params.text_document.uri).await;
+            self.publish_open().await;
         }
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri;
-        self.open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&uri);
+        if let Err(e) = self.with_open(|open| open.remove(&uri)) {
+            self.report(e).await;
+        }
         if !self.support().pull {
             self.client.publish_diagnostics(uri, Vec::new(), None).await;
         }
@@ -285,9 +297,7 @@ impl LanguageServer for Backend {
 
     async fn did_change_watched_files(&self, _: DidChangeWatchedFilesParams) {
         if !self.support().pull {
-            for uri in self.open_uris() {
-                self.publish(uri).await;
-            }
+            self.publish_open().await;
             return;
         }
         // The refresh is a request that the client may answer only after it has pulled again from
@@ -334,17 +344,14 @@ impl LanguageServer for Backend {
 
 /// Serve the language server over stdio until the client disconnects.
 pub fn serve() -> Result<()> {
-    let index = Arc::new(Index {
-        extractors: Extractors::new()?,
-        sync: Mutex::new(()),
-    });
+    let indexer = Arc::new(Indexer::new()?);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     rt.block_on(async {
         let (service, socket) = LspService::build_with_lifecycle_methods(|client| Backend {
             client,
-            index,
+            indexer,
             support: OnceLock::new(),
             open: Mutex::default(),
         })

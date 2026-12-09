@@ -21,10 +21,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     history,
-    inventory::{self, Extractors},
+    inventory::Indexer,
     render::{self, Ctx},
     repo::Repo,
-    store::Store,
 };
 
 /// Default `max_chars` for `repo_map` over MCP (keeps structured JSON compact and prevents bloat).
@@ -54,10 +53,7 @@ type HistoryLocks = HashMap<PathBuf, Arc<Mutex<()>>>;
 #[derive(Clone)]
 pub struct CodeMap {
     default_root: Option<PathBuf>,
-    extractors: Arc<Extractors>,
-    /// Held for every index sync: the extractors share one `oxc_resolver` cache, and a sync
-    /// clears it, which must not happen while another sync resolves (`Resolver::clear_cache`).
-    sync: Arc<Mutex<()>>,
+    indexer: Arc<Indexer>,
     history: Arc<Mutex<HistoryLocks>>,
 }
 
@@ -138,8 +134,7 @@ impl CodeMap {
     pub fn new(default_root: Option<PathBuf>) -> Result<CodeMap> {
         Ok(CodeMap {
             default_root,
-            extractors: Arc::new(Extractors::new()?),
-            sync: Arc::new(Mutex::new(())),
+            indexer: Arc::new(Indexer::new()?),
             history: Arc::new(Mutex::new(HashMap::new())),
         })
     }
@@ -182,19 +177,11 @@ impl CodeMap {
                 }
             },
         };
-        let extractors = Arc::clone(&self.extractors);
         let server = self.clone();
         let task = tokio::task::spawn_blocking(move || -> Result<T> {
             let repo = Repo::discover(&start)?
                 .ok_or_else(|| anyhow!("{} is not inside a git work tree", start.display()))?;
-            let mut store = Store::open(&repo.db_path)?;
-            {
-                let _guard = server
-                    .sync
-                    .lock()
-                    .map_err(|_| anyhow!("a previous sync panicked"))?;
-                inventory::sync(&repo, &mut store, &extractors)?;
-            }
+            let mut store = server.indexer.synced_store(&repo)?;
             if matches!(needs, Needs::IndexAndHistory) {
                 let history = server.history_lock(&repo.root)?;
                 let _guard = history

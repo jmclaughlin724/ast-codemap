@@ -6,10 +6,11 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::UNIX_EPOCH,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use rayon::prelude::*;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -499,6 +500,34 @@ fn build_js_workspaces_from_db(root: &Path, conn: &Connection) -> Result<HashMap
 /// The [`NpmPackages::jest_roots`] the last sync recorded.
 pub fn cached_jest_roots(conn: &Connection) -> Result<Vec<String>> {
     get_meta(conn, "jest_roots")?.map_or(Ok(Vec::new()), |json| Ok(serde_json::from_str(&json)?))
+}
+
+/// The extractors of a long-running process and the lock that each of its syncs holds. The
+/// extractors share one `oxc_resolver` cache and a sync clears it ([`Extractors::clear_cache`]),
+/// which must not happen while another sync resolves.
+pub struct Indexer {
+    extractors: Extractors,
+    sync: Mutex<()>,
+}
+
+impl Indexer {
+    pub fn new() -> Result<Indexer> {
+        Ok(Indexer {
+            extractors: Extractors::new()?,
+            sync: Mutex::new(()),
+        })
+    }
+
+    /// Open the store of `repo` and bring its index up to date with the work tree.
+    pub fn synced_store(&self, repo: &Repo) -> Result<Store> {
+        let mut store = Store::open(&repo.db_path)?;
+        let _guard = self
+            .sync
+            .lock()
+            .map_err(|_| anyhow!("a previous sync panicked"))?;
+        sync(repo, &mut store, &self.extractors)?;
+        Ok(store)
+    }
 }
 
 /// Bring the index up to date with the work tree. Unchanged files cost one `stat`.

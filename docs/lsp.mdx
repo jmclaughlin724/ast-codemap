@@ -17,7 +17,7 @@ related:
 - **Unresolved imports**: an internal import that does not resolve to a file.
 - **Boundary violations**: an import that breaks a `[[boundaries]]` rule in `.codemap.toml`.
 
-These are the same two problems that the [post-edit hook](/hooks) reports. The server brings the index up to date before each answer, and the index reads files from disk. The diagnostics therefore describe the saved file, not unsaved edits.
+The [post-edit hook](/hooks) reports these two problems as well. The server brings the index up to date before each answer, and the index reads files from disk. The diagnostics therefore describe the saved file, not unsaved edits.
 
 A file outside a git work tree, or in a work tree without `.codemap.toml`, gets no diagnostics.
 
@@ -27,10 +27,14 @@ The server answers no request for definitions, references, hover, completion or 
 
 ## How diagnostics are delivered
 
-- **Pull**: a client that supports pulled diagnostics and `workspace/diagnostic/refresh` asks with `textDocument/diagnostic`.
-- **Push**: for every other client the server publishes diagnostics when a file is opened or saved, and clears them when the file is closed and at shutdown.
+- **Pull**: a client that supports pulled diagnostics and `workspace/diagnostic/refresh` asks with `textDocument/diagnostic`. The server declares `interFileDependencies`, because an import resolves or not depending on other files.
+- **Push**: for every other client the server publishes a file's diagnostics when the file is opened. When any file is saved it publishes every open file again, because the save can change what resolves in another file. It clears a file's diagnostics when the file is closed, and all of them at shutdown.
 
 When the client supports dynamic file watchers, the server watches `.codemap.toml` and `.codemap/config.toml`. After a change it publishes the open files again, or asks a pulling client to refresh.
+
+The server watches no source files. A file that is created or deleted outside the editor shows in the diagnostics at the next open, save or config change.
+
+A failure, such as a config file that does not parse, reaches the client: as an error response to a pull, or as an error message (`window/showMessage`) in push mode.
 
 ## Editor setup
 

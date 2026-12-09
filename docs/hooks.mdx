@@ -104,6 +104,8 @@ ast-codemap hooks are designed never to interrupt unrelated work or fail an edit
 - **Repeat edits** — `PreToolUse` skips already-annotated files via `hook_seen` (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `facebook/react`).
 - **Malformed config** — if `.codemap.toml` contains a syntax or unknown-key error, `SessionStart` and `PreToolUse` degrade gracefully instead of crashing, while `PostToolUse` on `.codemap.toml` itself reports the exact parse error back to Claude Code so it can fix the typo immediately.
 
+An editor gets a file's broken imports and boundary violations from the [language server](/lsp), `codemap lsp`.
+
 ## Testing a hook locally
 
 You can invoke any hook action from the shell by piping an event payload on stdin:

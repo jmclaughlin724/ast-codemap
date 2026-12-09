@@ -1751,9 +1751,49 @@ impl LspClient {
         }
     }
 
+    /// Send `initialize` with `capabilities`, then `initialized`; returns the `initialize` response.
+    fn initialize(&mut self, capabilities: serde_json::Value) -> Result<serde_json::Value> {
+        let response = self.request(
+            1,
+            "initialize",
+            serde_json::json!({"capabilities": capabilities}),
+        )?;
+        self.notify("initialized", serde_json::json!({}))?;
+        Ok(response)
+    }
+
+    fn open(&mut self, uri: &str) -> Result<()> {
+        self.notify(
+            "textDocument/didOpen",
+            serde_json::json!({
+                "textDocument": {"uri": uri, "languageId": "typescript", "version": 1, "text": ""},
+            }),
+        )
+    }
+
+    /// The `(uri, diagnostics)` of the next `textDocument/publishDiagnostics` for `uri`.
+    fn published(&self, uri: &str) -> Result<Vec<(u64, String)>> {
+        let message = self.wait(|m| {
+            m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri
+        })?;
+        lsp_diagnostics(&message["params"]["diagnostics"])
+    }
+
+    /// Wait for the server's request `method` and answer it with a null result.
+    fn answer(&mut self, method: &str) -> Result<serde_json::Value> {
+        let request = self.wait(|m| m["method"] == method && !m["id"].is_null())?;
+        self.send(&serde_json::json!({"jsonrpc": "2.0", "id": request["id"], "result": null}))?;
+        Ok(request)
+    }
+
     /// Ask the server to shut down and exit, and require a clean exit.
     fn finish(mut self, id: i64) -> Result<()> {
         self.request(id, "shutdown", serde_json::Value::Null)?;
+        self.exit()
+    }
+
+    /// Send `exit` after a `shutdown` request the test sent itself, and require a clean exit.
+    fn exit(mut self) -> Result<()> {
         self.notify("exit", serde_json::Value::Null)?;
         self.stdin = None;
         let status = self.child.wait()?;
@@ -1950,6 +1990,144 @@ fn lsp_server_publishes_diagnostics_on_open_save_and_config_change() -> Result<(
         bail!("unexpected diagnostics after the config change: {reconfigured}");
     }
     client.finish(2)
+}
+
+#[test]
+fn lsp_server_watches_the_config_files_and_asks_a_pulling_client_to_refresh() -> Result<()> {
+    let f = typescript()?;
+    let mut client = LspClient::start(&f)?;
+    client.initialize(serde_json::json!({
+        "textDocument": {"diagnostic": {}},
+        "workspace": {
+            "diagnostics": {"refreshSupport": true},
+            "didChangeWatchedFiles": {"dynamicRegistration": true},
+        },
+    }))?;
+    let registration = client.answer("client/registerCapability")?;
+    let registered = &registration["params"]["registrations"][0];
+    let globs: Vec<&str> = registered["registerOptions"]["watchers"]
+        .as_array()
+        .ok_or_else(|| anyhow!("no watchers in {registration}"))?
+        .iter()
+        .filter_map(|w| w["globPattern"].as_str())
+        .collect();
+    if registered["method"] != "workspace/didChangeWatchedFiles"
+        || globs != ["**/.codemap.toml", "**/.codemap/config.toml"]
+    {
+        bail!("unexpected watcher registration: {registration}");
+    }
+
+    client.notify(
+        "workspace/didChangeWatchedFiles",
+        serde_json::json!({"changes": [{"uri": lsp_uri(&f, ".codemap.toml")?, "type": 2}]}),
+    )?;
+    client.answer("workspace/diagnostic/refresh")?;
+
+    // A document that is not a file on disk has nothing in the index.
+    let untitled = client.request(
+        2,
+        "textDocument/diagnostic",
+        serde_json::json!({"textDocument": {"uri": "untitled:Untitled-1"}}),
+    )?;
+    if untitled["result"]["items"] != serde_json::json!([]) {
+        bail!("unexpected diagnostics for an untitled document: {untitled}");
+    }
+    client.finish(3)
+}
+
+#[test]
+fn lsp_server_republishes_open_files_on_a_save_and_clears_on_close_and_shutdown() -> Result<()> {
+    let f = typescript()?;
+    let view = lsp_uri(&f, "src/ui/view.ts")?;
+    let other = lsp_uri(&f, "src/a.ts")?;
+    let mut client = LspClient::start(&f)?;
+    client.initialize(serde_json::json!({}))?;
+    client.open(&view)?;
+    if client.published(&view)?.len() != 2 {
+        bail!("src/ui/view.ts starts with two import problems");
+    }
+    client.open(&other)?;
+    if !client.published(&other)?.is_empty() {
+        bail!("src/a.ts has no import problem");
+    }
+
+    // Saving another file can resolve an import of an open one.
+    f.write("src/ui/missing.ts", "export const gone = 1;\n")?;
+    client.notify(
+        "textDocument/didSave",
+        serde_json::json!({"textDocument": {"uri": other}}),
+    )?;
+    if client.published(&view)? != vec![(0, VIEW_BOUNDARY.to_string())] {
+        bail!("the save of src/a.ts did not republish src/ui/view.ts");
+    }
+
+    client.notify(
+        "textDocument/didClose",
+        serde_json::json!({"textDocument": {"uri": view}}),
+    )?;
+    if !client.published(&view)?.is_empty() {
+        bail!("closing src/ui/view.ts did not clear its diagnostics");
+    }
+
+    client.send(&serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "shutdown"}))?;
+    if !client.published(&other)?.is_empty() {
+        bail!("shutdown did not clear the diagnostics of the open src/a.ts");
+    }
+    client.wait(|m| m.get("method").is_none() && m["id"] == 2)?;
+    client.exit()
+}
+
+#[test]
+fn lsp_server_is_silent_outside_a_configured_work_tree_and_reports_a_bad_config() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/x.ts", "import { y } from \"./missing\";\n")?;
+    let in_unconfigured_repo = lsp_uri(&f, "src/x.ts")?;
+    let outside = f.home.path().join("loose.ts");
+    std::fs::write(&outside, "import { y } from \"./missing\";\n")?;
+    let outside_any_repo = Uri::from_file_path(dunce::canonicalize(&outside)?)
+        .map_err(|()| anyhow!("{} has no file URI", outside.display()))?
+        .to_string();
+
+    let mut client = LspClient::start(&f)?;
+    client.initialize(serde_json::json!({}))?;
+    for uri in [&in_unconfigured_repo, &outside_any_repo] {
+        client.open(uri)?;
+        if !client.published(uri)?.is_empty() {
+            bail!("{uri} is not in a configured work tree and must get no diagnostics");
+        }
+    }
+
+    // A config file that does not parse is a failure the client must see.
+    f.write(".codemap.toml", "exclude = [\n")?;
+    client.notify(
+        "textDocument/didSave",
+        serde_json::json!({"textDocument": {"uri": in_unconfigured_repo}}),
+    )?;
+    let shown = client.notification("window/showMessage")?;
+    let text = shown["params"]["message"].as_str().unwrap_or_default();
+    if shown["params"]["type"] != 1 || !text.starts_with("codemap: ") {
+        bail!("expected an error message for the bad config, got {shown}");
+    }
+    client.finish(2)?;
+
+    let mut pulling = LspClient::start(&f)?;
+    pulling.initialize(serde_json::json!({
+        "textDocument": {"diagnostic": {}},
+        "workspace": {"diagnostics": {"refreshSupport": true}},
+    }))?;
+    let failed = pulling.request(
+        2,
+        "textDocument/diagnostic",
+        serde_json::json!({"textDocument": {"uri": in_unconfigured_repo}}),
+    )?;
+    if failed["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty()
+    {
+        bail!("expected an error response for the bad config, got {failed}");
+    }
+    pulling.finish(3)
 }
 
 #[test]
