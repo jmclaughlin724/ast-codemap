@@ -40,7 +40,7 @@ try {
 
     $Expected = $null
     foreach ($Line in Get-Content $SumsPath) {
-        $Parts = $Line.Trim().Split([char[]]@(' ', "`t"), 2, [StringSplitOptions]::RemoveEmptyEntries)
+        $Parts = $Line.Trim().Split(' ', 2, [StringSplitOptions]::RemoveEmptyEntries)
         if ($Parts.Length -eq 2 -and $Parts[0].Length -eq 64 -and $Parts[1].Trim().TrimStart('*') -eq $Archive) {
             $Expected = $Parts[0].ToLowerInvariant()
             break

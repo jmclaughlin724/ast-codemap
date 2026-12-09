@@ -90,10 +90,11 @@ jobs:
           toolchain: 1.100.1
       - name: Install dependencies
         run: npm ci
-      - name: Verify zero .mjs scripts, Oxfmt, Oxlint, and tsrs
+      - name: Verify zero JavaScript files, Oxfmt, Oxlint, and tsrs
         run: |
-          if [ -n "$(find scripts -name '*.mjs' 2>/dev/null)" ]; then
-            echo "::error::Forbidden .mjs scripts found under scripts/"
+          javascript_files="$(git ls-files -co --exclude-standard -- '*.mjs' '*.cjs' '*.js' '*.jsx')"
+          if [ -n "$javascript_files" ]; then
+            echo "::error::Scripts are .mts; found JavaScript files: $javascript_files"
             exit 1
           fi
           npm run types

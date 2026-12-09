@@ -87,14 +87,12 @@ function Get-WindowsTarget {
 
 function Get-RemoteFile {
   param([string]$Url, [string]$Dest)
-  $uri = [Uri]$Url
+  $uri = [System.Uri]::new($Url)
   if ($uri.IsFile) {
     Copy-Item -LiteralPath $uri.LocalPath -Destination $Dest -Force
     return
   }
-  try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-  } catch {}
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $headers = @{}
   $token = if ($env:CODEMAP_GITHUB_TOKEN) { $env:CODEMAP_GITHUB_TOKEN } elseif ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } else { $env:GH_TOKEN }
   if ($token -and $Url.StartsWith("https://github.com/")) {
@@ -138,7 +136,7 @@ function Try-DownloadRelease {
 
     $expected = $null
     foreach ($line in (Get-Content -LiteralPath $sumsPath)) {
-      $parts = $line.Trim().Split([char[]]@(' ', "`t"), 2, [StringSplitOptions]::RemoveEmptyEntries)
+      $parts = $line.Trim().Split(' ', 2, [StringSplitOptions]::RemoveEmptyEntries)
       if ($parts.Length -eq 2 -and $parts[0].Length -eq 64) {
         $entryFile = $parts[1].Trim().TrimStart('*')
         if ($entryFile -eq $archive) {

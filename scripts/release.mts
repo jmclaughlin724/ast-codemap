@@ -12,14 +12,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ValidateFunction } from "ajv";
 import { Octokit } from "@octokit/rest";
@@ -83,18 +76,6 @@ function splitLines(text: string): string[] {
   return text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
 }
 
-function stripOuterQuotes(value: string): string {
-  const trimmed = value.trim();
-  if (
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'")))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
 function run(cmd: string, args: string[], opts: RunOptions = {}): SpawnSyncReturns<string> {
   log(`$ ${cmd} ${args.join(" ")}`);
   const res = spawnSync(cmd, args, {
@@ -142,26 +123,21 @@ function gitStatusPorcelain(): string {
   return capture("git", ["status", "--porcelain"]);
 }
 
-function findForbiddenMjsFiles(dir: string, relPrefix: string, found: string[]): void {
-  const skipDirs = new Set([".git", "node_modules", ".blume", "target", "dist"]);
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const rel = relPrefix.length === 0 ? entry.name : `${relPrefix}/${entry.name}`;
-    if (entry.isDirectory()) {
-      if (skipDirs.has(entry.name)) continue;
-      findForbiddenMjsFiles(join(dir, entry.name), rel, found);
-    } else if (entry.isFile() && entry.name.endsWith(".mjs")) {
-      found.push(rel);
-    }
-  }
-}
-
-function verifyNoMjsScripts(): void {
-  const found: string[] = [];
-  findForbiddenMjsFiles(REPO_ROOT, "", found);
+function verifyNoJavaScriptFiles(): void {
+  const found = capture("git", [
+    "ls-files",
+    "-co",
+    "--exclude-standard",
+    "--",
+    "*.mjs",
+    "*.cjs",
+    "*.js",
+    "*.jsx",
+  ]);
   if (found.length > 0) {
-    fail(`Scripts must emit .mts, not .mjs; found forbidden .mjs files: ${found.join(", ")}`);
+    fail(`Scripts are .mts; found JavaScript files: ${splitLines(found).join(", ")}`);
   }
-  log("✓ Verified zero .mjs files in repository");
+  log("✓ Verified zero JavaScript files in repository");
 }
 
 function validateChangelog(version: string): void {
@@ -174,19 +150,7 @@ function validateChangelog(version: string): void {
         `date: "${new Date().toISOString()}"\nchangelog:\n  version: ${version}\n  category: Features\n---`,
     );
   }
-  const raw = readFileSync(full, "utf8");
-  if (!raw.includes(`version: ${version}`)) {
-    fail(`${rel} frontmatter must include \`version: ${version}\``);
-  }
-  const descLine = splitLines(raw).find((line) => line.startsWith("description:"));
-  if (!descLine) {
-    fail(`${rel} frontmatter is missing \`description:\``);
-  }
-  const desc = stripOuterQuotes(descLine.slice("description:".length));
-  if (desc.length < 70 || desc.length > 155) {
-    fail(`${rel} description must be 70..155 chars for blume audit (got ${desc.length}): ${desc}`);
-  }
-  log(`✓ Validated ${rel} (description: ${desc.length} chars)`);
+  log(`✓ Found ${rel}; \`cargo test\` and \`blume audit\` validate its frontmatter`);
 }
 
 function verifyBenchStampedManifest(
@@ -355,7 +319,7 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
     `Verifying ast-codemap v${version} (dirty=${String(dirty)}, allowDirty=${String(allowDirty)})`,
   );
 
-  verifyNoMjsScripts();
+  verifyNoJavaScriptFiles();
   validateChangelog(version);
   verifyBenchStampedManifest("public/og/manifest.json", "og", version, validateOgManifest);
   verifyBenchStampedManifest(

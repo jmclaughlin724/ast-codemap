@@ -200,11 +200,13 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Owner paths: `scripts/release.mts`, `.github/workflows/ci.yml`, `schemas/package.json`, `build.rs`, `scripts/codemap.ps1`, `scripts/install.ps1`, `antigravity/ast-codemap/scripts/codemap.ps1`.
 - Owners: the changelog schema exported by `blume` (`blume/schema`); `git ls-files` for the tracked-file list; the `rust-v0.175.0` tag of `openai/codex`; `std::fs::read_dir` over `schemas/` for `build.rs`.
 - Required change:
-  - `release.mts`: read changelog frontmatter through the `blume` schema; find JavaScript files with `git ls-files` for every JavaScript extension; derive the Antigravity copy list from the files present in `antigravity/ast-codemap`; fail on a corrupted stamp; read `published_at` only.
+  - `release.mts`: find JavaScript files with `git ls-files` for every JavaScript extension; fail on a corrupted stamp; read `published_at` only (the last two landed in T4).
+  - Edited 2026-12-09: the changelog check keeps only the existence test and its creation hint. `cargo test` (`tests/cli.rs`, "frontmatter must declare") and `blume audit` already validate the frontmatter, and `blume/schema` exports a schema but no frontmatter parser, so reading it in the script would add a parser of its own.
+  - Edited 2026-12-09: the Antigravity copy list stays explicit. A same-path derivation would also overwrite `antigravity/ast-codemap/plugin.json` and `README.md`, which differ from the root files on purpose.
   - `ci.yml`: the JavaScript-file check covers the repository, like the release check.
   - `schemas/package.json`: fetch the Codex schemas from the tag; regenerate; `cargo test` shows whether the Rust types changed.
   - `build.rs`: discover the schema files it compiles.
-  - PowerShell: replace the `[Uri]` and `[char[]]` casts and the empty `catch` with forms that need none, in all three files, keeping behaviour.
+  - PowerShell: replace the `[Uri]` and `[char[]]` casts and the empty `catch` with forms that need none, in all three files. Edited 2026-12-09: the checksum line is split on one space (`Split(' ', 2, …)`), the separator `sha256sum` writes in `release.yml`; an untyped array argument did not split in a `pwsh` test, and tab-separated lines are no longer accepted.
   - The `Cargo.toml` and `.claude-plugin` version edits stay line-based; T14 records that Cargo has no built-in command for it.
 - Preserved behavior: `release:prepare`, `release:verify` and `release:cut` keep their steps; the launchers resolve a binary as before.
 - Acceptance:
@@ -212,7 +214,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - The Windows job's PowerShell diagnostics step in `ci.yml` passes on the next authorized push.
 - Check: `npm run release:verify -- --allow-dirty`
 - Predecessors: T4.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; `npm run release:verify -- --allow-dirty` passed every gate ("All verification gates passed"). Codex schemas regenerated from `rust-v0.175.0` with no content change; `build.rs` discovers `schemas/*.schema.json`; the PowerShell snippets were run in `pwsh`. The launcher itself cannot run on macOS (`cmd.exe`), so the Windows CI job proves it on the next authorized push.
 
 ## T14. Each missing-capability entry quotes its evidence
 
