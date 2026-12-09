@@ -6,7 +6,7 @@
 //! personalization vector, convergence when the L1 change is below N * tol) with the `[pagerank]`
 //! values from `.codemap.toml`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
 
 use anyhow::{Result, bail};
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -290,27 +290,46 @@ impl Graph {
     /// Every file that transitively depends on one of `seeds`, with its BFS depth (seeds excluded).
     /// Traverses only propagating dependency edges (excluding Rust `mod`-only containment) and
     /// skips unrelated consumers across pure re-export barrels when symbol sets are disjoint.
+    ///
+    /// A pure barrel re-exports a different symbol set from each file, so it is expanded once for
+    /// every reached file it re-exports from, not only for the first one the search reaches.
     pub fn reverse_reachable(&self, seeds: &[usize]) -> Vec<Reached> {
-        let mut seen: HashSet<usize> = seeds.iter().copied().collect();
+        let mut depths: HashMap<usize, u32> = seeds.iter().map(|&node| (node, 0)).collect();
+        let mut expanded: HashSet<(usize, Option<usize>)> = HashSet::new();
         let mut queue: VecDeque<(Reached, Option<usize>)> = seeds
             .iter()
             .map(|&node| (Reached { node, depth: 0 }, None))
             .collect();
         let mut out = Vec::new();
         while let Some((r, prev)) = queue.pop_front() {
+            if !expanded.insert((r.node, prev)) {
+                continue;
+            }
             for &next_node in &self.rev_prop[r.node] {
                 if let Some(origin) = prev
                     && !self.barrel_propagates(origin, r.node, next_node)
                 {
                     continue;
                 }
-                if seen.insert(next_node) {
-                    let next = Reached {
-                        node: next_node,
-                        depth: r.depth + 1,
-                    };
-                    out.push(next);
-                    queue.push_back((next, Some(r.node)));
+                match depths.entry(next_node) {
+                    Entry::Vacant(slot) => {
+                        let next = Reached {
+                            node: next_node,
+                            depth: r.depth + 1,
+                        };
+                        slot.insert(next.depth);
+                        out.push(next);
+                        queue.push_back((next, Some(r.node)));
+                    }
+                    Entry::Occupied(slot) => {
+                        if self.pure_barrels.contains(&next_node) {
+                            let reached = Reached {
+                                node: next_node,
+                                depth: *slot.get(),
+                            };
+                            queue.push_back((reached, Some(r.node)));
+                        }
+                    }
                 }
             }
         }
@@ -549,6 +568,51 @@ mod tests {
         r.sort();
         if r != vec![Reached { node: 2, depth: 1 }, Reached { node: 3, depth: 2 }] {
             bail!("unexpected barrel reachability: {r:?}");
+        }
+        Ok(())
+    }
+
+    /// The `HIR/index.ts` case in `facebook/react`: the barrel re-exports from two dependents of
+    /// the seed, and the consumer uses only what the second one re-exports.
+    #[test]
+    fn pure_barrel_reached_from_two_origins_checks_each_origin() -> Result<()> {
+        let paths = ["seed.ts", "a.ts", "b.ts", "index.ts", "uses_b.ts"]
+            .map(String::from)
+            .to_vec();
+        let index: HashMap<String, usize> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.clone(), i))
+            .collect();
+        let edges = vec![
+            edge(1, 0, true), // a -> seed
+            edge(2, 0, true), // b -> seed
+            edge(3, 1, true), // index -> a
+            edge(3, 2, true), // index -> b
+            edge(4, 3, true), // uses_b -> index
+        ];
+        let g = Graph::from_parts(
+            paths,
+            vec![false; 5],
+            index,
+            edges,
+            HashSet::from([3]),
+            HashMap::from([
+                ((3, 1), HashSet::from(["A".to_string()])),
+                ((3, 2), HashSet::from(["*".to_string()])),
+            ]),
+            HashMap::from([((4, 3), HashSet::from(["B".to_string()]))]),
+        );
+        let mut r = g.reverse_reachable(&[0]);
+        r.sort();
+        let expected = vec![
+            Reached { node: 1, depth: 1 },
+            Reached { node: 2, depth: 1 },
+            Reached { node: 3, depth: 2 },
+            Reached { node: 4, depth: 3 },
+        ];
+        if r != expected {
+            bail!("a barrel reached from two origins lost the second origin: {r:?}");
         }
         Ok(())
     }
