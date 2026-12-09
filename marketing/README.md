@@ -1,6 +1,6 @@
 # `ast-codemap` Tier 1 & Tier 2 Launch Kit (`v0.3.1`)
 
-Everything needed to publish `ast-codemap` across **Tier 1 (Ecosystem Registries & Directories)** and **Tier 2 (High-Velocity Launch Channels)** with consistent, verified `v0.3.1` benchmark data from `facebook/react` (`edae846a9a`, 4,584 AST source files / 7,164 tracked work-tree files).
+Everything needed to publish `ast-codemap` across **Tier 1 (Ecosystem Registries & Directories)** and **Tier 2 (High-Velocity Launch Channels)**. The copy in this kit states each benchmark claim without its figure and links to the live [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks), which reads every `facebook/react` figure from the generated benchmark data.
 
 ## Quick Regenerate Commands
 
@@ -8,7 +8,7 @@ Everything needed to publish `ast-codemap` across **Tier 1 (Ecosystem Registries
 # 1. Regenerate Open Graph & GitHub Social Preview cards (public/og/*.png)
 npm run og
 
-# 2. Regenerate all Tier 2 social PNG cards (12), H.264 MP4 videos (8), and looping GIFs (6)
+# 2. Regenerate all Tier 2 social PNG cards, H.264 MP4 videos, and looping GIFs
 npm run marketing:assets
 
 # 3. Generate live Repo X-Ray Receipts (ASCII + 1200×675 PNG) for this repo + facebook/react (or pass any repo path)
@@ -38,35 +38,35 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
 ### Tier 2 — Visuals, Videos, GIFs, Receipts, Interactive Demo & Launch Copy (`marketing/tier-2-launch/` & `marketing/assets/`)
 
 - **Generated 16:9 Social & Terminal Shot Graphics (`marketing/assets/images/`, `1600×900`):**
-  - `01-anatomy-missed-blast-radius.png` — Why `Grep` misses 92% of blast radius & `Glob` misses 100% of tests behind `index.ts` barrels
+  - `01-anatomy-missed-blast-radius.png` — Why `Grep` misses most of the blast radius & `Glob` misses the covering tests behind `index.ts` barrels
   - `02-headless-4-agent-scorecard.png` — Headless A/B benchmark scorecard across Claude Code, Codex, Antigravity, and Hermes
   - `03-codemap-vs-lsp-grep-rag.png` — Decision matrix: `ast-codemap` vs. Editor LSP vs. `Glob`/`Grep` vs. Cloud Vector RAG
   - `04-ecosystem-architecture.png` — One local Rust + SQLite v3 binary feeding every coding agent harness + CI (`0 cloud bytes`)
-  - `05-terminal-shot-pretooluse-hook.png` — Exact `455`-token `PreToolUse` note injected in `4.1 ms` before editing `Pipeline.ts`
+  - `05-terminal-shot-pretooluse-hook.png` — The compact `PreToolUse` note injected before editing `Pipeline.ts`
   - `06-terminal-shot-sql-cross-lang.png` — Split Rust `sqlx::query_file!` + Go `//go:embed` + `codemap impact` terminal shot
   - `07-terminal-shot-boundaries-toml.png` — Split `.codemap.toml` `[[boundaries]]` + post-edit violation check (type-only imports excluded from cycles)
 - **Generated 4:5 Portrait Carousel (`marketing/assets/images/`, `1080×1350`):**
-  - `linkedin-slide-01-hook.png` through `linkedin-slide-04-rollout.png` — LinkedIn & Reddit swipe deck
-- **Rendered H.264 Launch Videos (`marketing/assets/videos/`, `24 fps yuv420p +faststart`) + 6 Looping GIFs (`marketing/assets/gifs/`):**
-  - `agent-race-react-1080p.mp4` (`1920×1080`, 23.8s) + `gifs/agent-race-react.gif` — Split-screen `facebook/react` `Pipeline.ts` race
-  - `lifecycle-guardrails-square.mp4` (`1080×1080`, 18.0s) + `gifs/lifecycle-guardrails-square.gif` — Fluid `SessionStart` → `PreToolUse` → `PostToolUse` + auto-fix diff
-  - `zero-touch-install-1080p.mp4` (`1920×1080`, 15.5s) + `gifs/zero-touch-install.gif` — 1-line install → `868 ms` parallel index → PageRank map
-  - `four-agent-battle-royale-1080p.mp4` (`1920×1080`, 18.5s) + `gifs/four-agent-battle-royale.gif` — Simultaneous 2×2 race across all 4 coding agents
-  - `polyglot-sql-cochange-1080p.mp4` (`1920×1080`, 17.0s) + `gifs/polyglot-sql-cochange.gif` — `.sql` migration edit catching `sqlx`, `//go:embed` & `gix` co-changes
-  - `pagerank-context-crush-square.mp4` (`1080×1080`, 16.0s) + `gifs/pagerank-context-crush-square.gif` — `378,667` → `2,436` tokens (`155.4×` smaller) context crush
-  - `vertical-short-grep-lie-9x16.mp4` (`1080×1920`, 19.0s) — Vertical 9:16 Short/Reel/TikTok (_"Your coding agent isn't dumb — Grep is lying to it"_)
-  - `vertical-short-155x-context-9x16.mp4` (`1080×1920`, 17.0s) — Vertical 9:16 Short/Reel/TikTok (_"Fit a 131-file compiler into 2,436 tokens"_)
+  - `linkedin-slide-01-hook.png` through `linkedin-slide-04-local-rollout.png` — LinkedIn & Reddit swipe deck
+- **Rendered H.264 Launch Videos (`marketing/assets/videos/`, `24 fps yuv420p +faststart`) + Looping GIFs (`marketing/assets/gifs/`):**
+  - `agent-race-react-1080p.mp4` (`1920×1080`) + `gifs/agent-race-react.gif` — Split-screen `facebook/react` `Pipeline.ts` race
+  - `lifecycle-guardrails-square.mp4` (`1080×1080`) + `gifs/lifecycle-guardrails-square.gif` — Fluid `SessionStart` → `PreToolUse` → `PostToolUse` + auto-fix diff
+  - `zero-touch-install-1080p.mp4` (`1920×1080`) + `gifs/zero-touch-install.gif` — 1-line install → parallel index → PageRank map
+  - `four-agent-battle-royale-1080p.mp4` (`1920×1080`) + `gifs/four-agent-battle-royale.gif` — Simultaneous 2×2 race across all 4 coding agents
+  - `polyglot-sql-cochange-1080p.mp4` (`1920×1080`) + `gifs/polyglot-sql-cochange.gif` — `.sql` migration edit catching `sqlx`, `//go:embed` & `gix` co-changes
+  - `pagerank-context-crush-square.mp4` (`1080×1080`) + `gifs/pagerank-context-crush-square.gif` — PageRank context crush of the React Compiler package into a compact hub map
+  - `vertical-short-grep-lie-9x16.mp4` (`1080×1920`) — Vertical 9:16 Short/Reel/TikTok (_"Your coding agent isn't dumb — Grep is lying to it"_)
+  - `vertical-short-context-9x16.mp4` (`1080×1920`) — Vertical 9:16 Short/Reel/TikTok on PageRank context compression for coding agents
 - **Viral Repo X-Ray Receipts (`marketing/assets/receipts/`):**
   - `xray-receipt-ast-codemap.{png,txt}` & `xray-receipt-facebook-react.{png,txt}` — `1200×675` PNG cards + copy-paste ASCII receipts (generate for any repo via `npm run marketing:receipt -- /path/to/repo`)
 - **Standalone Interactive HTML Playground (`marketing/assets/interactive/`):**
   - [codemap-interactive-demo.html](assets/interactive/codemap-interactive-demo.html) — Zero-dependency offline/embeddable A/B race simulator, 4-harness telemetry explorer, and Team ROI Calculator
 - **Ready-to-Publish Copy (`marketing/tier-2-launch/`):**
-  - [shareable-video-and-content-playbook.md](tier-2-launch/shareable-video-and-content-playbook.md) — Asset-to-channel matrix, captions for all 8 videos, 20s voiceover scripts, and the weekly OSS Monorepo X-Ray series playbook
+  - [shareable-video-and-content-playbook.md](tier-2-launch/shareable-video-and-content-playbook.md) — Asset-to-channel matrix, captions for every video, short voiceover scripts, and the weekly OSS Monorepo X-Ray series playbook
   - [hacker-news-show-hn.md](tier-2-launch/hacker-news-show-hn.md) — Show HN titles, first comment, and FAQ answers for top HN objections
   - [x-and-bluesky-threads.md](tier-2-launch/x-and-bluesky-threads.md) — Character-counted 6-post X & Bluesky launch threads + 3 follow-up standalone posts
   - [reddit-posts.md](tier-2-launch/reddit-posts.md) — Subreddit-native posts for `r/ClaudeCode`/`r/ClaudeAI`, `r/rust`, `r/LocalLLaMA`, `r/ChatGPTCoding`/`r/cursor`/`r/AI_Agents`, and `r/programming`/`r/ExperiencedDevs`
   - [linkedin-post.md](tier-2-launch/linkedin-post.md) — Engineering leader / staff engineer post + 4-slide PDF carousel instructions
-  - [flagship-benchmark-article.md](tier-2-launch/flagship-benchmark-article.md) — Complete ~1,800-word technical engineering essay ready for blog / Dev.to / Hashnode / Substack
+  - [flagship-benchmark-article.md](tier-2-launch/flagship-benchmark-article.md) — Complete technical engineering essay ready for blog / Dev.to / Hashnode / Substack
   - [github-actions-ci-recipe.md](tier-2-launch/github-actions-ci-recipe.md) — Turnkey GitHub Actions PR gate for import cycles, broken internal imports, and `.codemap.toml` `[[boundaries]]`
 
 ## Execution Checklist

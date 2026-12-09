@@ -6,7 +6,7 @@
 
 Apply these on `https://github.com/jmclaughlin724/ast-codemap` before launching:
 
-- **About → Description (154 chars):**
+- **About → Description (155 chars):**
   > Local Rust AST import graph, blast radius, covering tests, CODEOWNERS & git co-changes for AI coding agents (Claude Code, Codex, Antigravity, Hermes, MCP).
 - **About → Website:**
   > `https://jmclaughlin724.github.io/ast-codemap`
@@ -84,9 +84,9 @@ A local Rust + SQLite v3 repository map, MCP server, and lifecycle hook engine f
 
 **How we use Oxc (`oxc` + `oxc_resolver`):**
 
-- Parallel AST extraction, TypeScript/JS declaration skeleton generation, and `import type` vs. load-time edge separation (`1,321` `import type` edges cleanly filtered from runtime cycles on `facebook/react`).
+- Parallel AST extraction, TypeScript/JS declaration skeleton generation, and `import type` vs. load-time edge separation (type-only edges cleanly filtered from runtime cycles on `facebook/react`).
 - Shared `oxc_resolver` resolution for `tsconfig.json` `paths`, ESM `.js` → `.ts` extension aliases, `package.json` `"exports"` / `"#imports"`, and barrel `index.ts` symbol filtering — including a fallback when `tsconfig.json` `"extends"` references an uninstalled npm preset in fresh checkouts without `node_modules`.
-- Cold parallel index of `facebook/react` (4,584 AST files, 8,380 resolved edges): **868 ms** on Apple M4 Max (~5,280 files/s); incremental `stat` sync: **36.4 ms**.
+- Fast cold parallel indexing and incremental `stat` sync on `facebook/react`: the [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks) list the Criterion medians, and the [corpus table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#corpus-anatomy-and-sqlite-footprint) lists the indexed files and resolved import edges.
 ```
 
 ---

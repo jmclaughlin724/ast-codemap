@@ -2,7 +2,7 @@
 
 ## Carousel Asset Preparation
 
-LinkedIn document carousels get 2–3× higher engagement than static link posts. You can upload the 4 portrait slides (`1080×1350`) directly as a multi-image post OR combine them into a single 4-page PDF using macOS Preview / `img2pdf` / ImageMagick:
+LinkedIn document carousels get higher engagement than static link posts. You can upload the 4 portrait slides (`1080×1350`) directly as a multi-image post OR combine them into a single 4-page PDF using macOS Preview / `img2pdf` / ImageMagick:
 
 ```bash
 # Optional: combine into a 4-page LinkedIn Document Carousel PDF
@@ -33,23 +33,23 @@ Often, it's a search problem.
 
 By default, Claude Code, Codex, Antigravity, and other coding agents navigate repositories with `Glob`, `Grep`, and full-file `Read`. Text search breaks down fast on real monorepos where imports pass through `index.ts` barrels, workspace aliases, and database migrations.
 
-We measured this directly on `facebook/react` (4,584 source files):
-• Editing `Entrypoint/Pipeline.ts`: `Grep` found 12 of 148 real dependents (8.1%) + 27 false alarms.
-• `Glob` found 0 of 21 covering test suites.
-• Filename heuristics found 2 of 10 core compiler hubs.
+We measured this directly on `facebook/react`:
+• Editing `Entrypoint/Pipeline.ts`: `Grep` found only a small share of the real dependents, plus false alarms.
+• `Glob` found none of the covering test suites.
+• Filename heuristics found only a few of the core compiler hubs.
 
-So I built `ast-codemap` (MIT open source) — a single local Rust + SQLite binary (`codemap`) that builds a deterministic AST import graph, `CODEOWNERS` map, and rename-aware git co-change history on your laptop in under a second (~36 ms incremental sync, zero cloud bytes, zero telemetry).
+So I built `ast-codemap` (MIT open source) — a single local Rust + SQLite binary (`codemap`) that builds a deterministic AST import graph, `CODEOWNERS` map, and rename-aware git co-change history on your laptop (fast incremental sync, zero cloud bytes, zero telemetry).
 
 We headlessly A/B benchmarked 4 coding agents on `facebook/react`:
-→ Claude Code (Opus 5.5): 27 → 7 turns · −43.3% tokens · −47% API cost · 54% → 100% recall
-→ Google Antigravity: −42.5% total tokens (−71.6% & 4.0× faster on Blast Radius) · 60% → 100% recall
-→ OpenAI Codex: −43.2% total tokens (−57.3% on Blast Radius) · 2.7× faster
-→ Nous Hermes (glm-5.3): −65.4% total tokens · 2.4× faster
+→ Claude Code (Opus): far fewer turns · fewer tokens · full recall
+→ Google Antigravity: fewer total tokens (the largest cut on Blast Radius) · full recall
+→ OpenAI Codex: fewer total tokens (the largest cut on Blast Radius) · faster
+→ Nous Hermes: far fewer total tokens · faster
 
 What matters most for engineering teams:
-1. Push, not just pull: `PreToolUse` hooks (4.1 ms) warn agents of blast radius, covering tests, `CODEOWNERS`, and historically coupled `.sql`/config files *before* they edit.
-2. Live architectural gates: `PostToolUse` (9.9 ms) and GitHub Actions CI (`codemap diagnostics`) catch load-time import cycles and `.codemap.toml` `[[boundaries]]` violations while ignoring TypeScript's `import type` edges (1,321 in React).
-3. Enterprise-safe by design: 100% local, zero cloud indexing, `#![forbid(unsafe_code)]`, SHA-256-verified binaries for macOS, Linux, and Windows.
+1. Push, not just pull: `PreToolUse` hooks warn agents of blast radius, covering tests, `CODEOWNERS`, and historically coupled `.sql`/config files *before* they edit.
+2. Live architectural gates: `PostToolUse` and GitHub Actions CI (`codemap diagnostics`) catch load-time import cycles and `.codemap.toml` `[[boundaries]]` violations while ignoring TypeScript's `import type` edges.
+3. Enterprise-safe by design: fully local, zero cloud indexing, `#![forbid(unsafe_code)]`, SHA-256-verified binaries for macOS, Linux, and Windows.
 
 Swipe through the 4 slides for the benchmark breakdown — repo & full reproducible harness link in the first comment.
 
@@ -65,7 +65,7 @@ https://github.com/jmclaughlin724/ast-codemap
 Install CLI:
 `brew install jmclaughlin724/tap/ast-codemap`  |  `cargo install ast-codemap`
 
-Full interactive benchmarks & CLI isolation methodology:
+Every benchmark figure, interactive tables & CLI isolation methodology:
 https://jmclaughlin724.github.io/ast-codemap/benchmarks
 
 Reproduce the 5-task accuracy benchmark locally:

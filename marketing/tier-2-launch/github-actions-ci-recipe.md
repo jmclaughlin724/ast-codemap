@@ -15,7 +15,7 @@ from = ["src/domain/**", "src/db/**"]
 deny = ["src/ui/**", "src/web/**"]
 ```
 
-`ast-codemap` evaluates load-time import cycles (automatically ignoring TypeScript `import type` and Python `if TYPE_CHECKING:` edges), unresolved internal imports, `CODEOWNERS` syntax errors, and `[[boundaries]]` rules in **<10 ms** incremental / **<1 s** cold on 4,500+ file monorepos.
+`ast-codemap` evaluates load-time import cycles (automatically ignoring TypeScript `import type` and Python `if TYPE_CHECKING:` edges), unresolved internal imports, `CODEOWNERS` syntax errors, and `[[boundaries]]` rules incrementally after each edit and in one cold pass in CI. The [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks) list the incremental and cold timings on `facebook/react`.
 
 ---
 
