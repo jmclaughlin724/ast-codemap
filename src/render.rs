@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     graph::Graph,
     history::{self, Coupled, Developer},
-    inventory::{index_notes, is_unresolved_import},
+    inventory::{cached_jest_roots, index_notes, is_unresolved_import},
+    lang::js::jest_default_test_match,
     owners::{CodeOwners, Owned, OwnersError},
     project::{self, GitState, ManifestInfo},
     repo::{Lang, Repo, rel_string},
@@ -466,13 +467,26 @@ pub struct FileContext {
     pub truncated: bool,
 }
 
-/// Paths of files that contain AST-detected tests (`files.has_tests = 1`) or are Cargo test targets.
+/// Paths of files that contain AST-detected tests (`files.has_tests = 1`), are Cargo test targets,
+/// or are JS and TS files that Jest's default `testMatch` selects in a package that depends on
+/// `jest`.
 fn test_files(ctx: &Ctx<'_>) -> Result<HashSet<String>> {
     let mut out: HashSet<String> = ctx
         .conn()
         .prepare("SELECT path FROM files WHERE has_tests = 1")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    let jest_roots = cached_jest_roots(ctx.conn())?;
+    if !jest_roots.is_empty() {
+        let candidates: Vec<String> = ctx
+            .conn()
+            .prepare("SELECT path FROM files WHERE lang IN (?1, ?2) AND has_tests = 0")?
+            .query_map(params![Lang::TypeScript, Lang::JavaScript], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        out.extend(candidates.into_iter().filter(|path| {
+            jest_roots.iter().any(|root| under(path, Some(root))) && jest_default_test_match(path)
+        }));
+    }
     for w in crate::inventory::cached_workspaces(ctx.conn())? {
         for p in &w.packages {
             for t in &p.targets {

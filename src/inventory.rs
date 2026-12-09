@@ -476,6 +476,34 @@ fn build_js_workspaces_from_db(root: &Path, conn: &Connection) -> Result<HashMap
     Ok(build_js_workspaces_from_rels(root, refs))
 }
 
+/// Directories, relative to the work tree, whose `package.json` lists the `jest` runner in
+/// `dependencies` or `devDependencies`. Jest takes a package's directory as its `rootDir`
+/// and selects that directory's test files with `testMatch`.
+fn jest_roots(root: &Path, manifests: &[Manifest]) -> Vec<String> {
+    manifests
+        .iter()
+        .filter(|m| m.kind == ManifestKind::Npm)
+        .filter_map(|m| {
+            let raw = std::fs::read_to_string(root.join(&m.rel)).ok()?;
+            let pkg = serde_json::from_str::<nodejs_package_json::PackageJson>(&raw).ok()?;
+            [&pkg.dependencies, &pkg.dev_dependencies]
+                .into_iter()
+                .flatten()
+                .any(|deps| deps.contains_key("jest"))
+                .then(|| {
+                    m.rel
+                        .rsplit_once('/')
+                        .map_or_else(String::new, |(dir, _)| dir.to_string())
+                })
+        })
+        .collect()
+}
+
+/// The [`jest_roots`] the last sync recorded.
+pub fn cached_jest_roots(conn: &Connection) -> Result<Vec<String>> {
+    get_meta(conn, "jest_roots")?.map_or(Ok(Vec::new()), |json| Ok(serde_json::from_str(&json)?))
+}
+
 /// Bring the index up to date with the work tree. Unchanged files cost one `stat`.
 pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncReport> {
     Ok(sync_with_scan(repo, store, ex)?.0)
@@ -742,6 +770,10 @@ pub fn sync_with_scan(
             set_meta(tx, "sql_dialect", &sql_dialect_str)?;
             Ok(())
         })?;
+    }
+    if js_cfg_changed || store.meta("jest_roots")?.is_none() {
+        let roots = serde_json::to_string(&jest_roots(&repo.root, &scan.manifests))?;
+        store.write(|tx| set_meta(tx, "jest_roots", &roots))?;
     }
     report.notes.extend(index_notes(store.conn())?);
     report.files = store

@@ -1858,6 +1858,44 @@ fn js_workspace_packages_resolve_without_node_modules_in_impact() -> Result<()> 
     Ok(())
 }
 
+/// The `eslint-plugin-react-compiler` case in `facebook/react`: a test file that defines its tests
+/// through a helper, so it holds no direct `test`, `it` or `describe` call.
+#[test]
+fn jest_default_test_match_marks_tests_in_packages_that_depend_on_jest() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "packages/rules/package.json",
+        r#"{"name":"rules","devDependencies":{"jest":"^30.0.0"}}"#,
+    )?;
+    f.write("packages/rules/src/rule.ts", "export const rule = 1;\n")?;
+    f.write(
+        "packages/rules/__tests__/shared-utils.ts",
+        "export function testRule(name: string, rule: number): void {\n  void name;\n  void rule;\n}\n",
+    )?;
+    f.write(
+        "packages/rules/__tests__/Rule-test.ts",
+        "import { rule } from '../src/rule';\nimport { testRule } from './shared-utils';\ntestRule('rule', rule);\n",
+    )?;
+    f.write("packages/plain/package.json", r#"{"name":"plain"}"#)?;
+    f.write("packages/plain/src/value.ts", "export const value = 1;\n")?;
+    f.write(
+        "packages/plain/__tests__/uses-value.ts",
+        "import { value } from '../src/value';\nexport const twice = value * 2;\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let with_jest: Impact = f.json(&["impact", "packages/rules/src/rule.ts"])?;
+    if with_jest.tests != vec!["packages/rules/__tests__/Rule-test.ts".to_string()] {
+        bail!("unexpected tests in a jest package: {with_jest:?}");
+    }
+    let without_jest: Impact = f.json(&["impact", "packages/plain/src/value.ts"])?;
+    if without_jest.total_dependents != 1 || !without_jest.tests.is_empty() {
+        bail!("a package without jest gained tests: {without_jest:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn session_start_preserves_hubs_and_mcp_guidance_with_many_manifests() -> Result<()> {
     let f = typescript()?;

@@ -319,6 +319,44 @@ pub fn extract(
     })
 }
 
+/// True when Jest's default `testMatch` selects the work-tree path `rel`:
+/// `**/__tests__/**/*.?([mc])[jt]s?(x)` or `**/?(*.)+(spec|test).?([mc])[jt]s?(x)`, outside
+/// `/node_modules/`, the default `testPathIgnorePatterns` (`jest-config` 30.4.2,
+/// `build/index.js` lines 115 and 116). A package's own Jest configuration is not read.
+pub fn jest_default_test_match(rel: &str) -> bool {
+    let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+    let mut dirs = dir.split('/');
+    if dirs.clone().any(|d| d == "node_modules") {
+        return false;
+    }
+    // `.?([mc])[jt]s?(x)`
+    let stem = ["", "m", "c"].into_iter().find_map(|module| {
+        ["j", "t"].into_iter().find_map(|lang| {
+            ["x", ""]
+                .into_iter()
+                .find_map(|jsx| name.strip_suffix(&format!(".{module}{lang}s{jsx}")))
+        })
+    });
+    let Some(stem) = stem else {
+        return false;
+    };
+    if dirs.any(|d| d == "__tests__") {
+        return true;
+    }
+    // `?(*.)+(spec|test)`: the text after the last dot is `spec` or `test`, one or more times.
+    let mut rest = stem.rsplit_once('.').map_or(stem, |(_, last)| last);
+    if rest.is_empty() {
+        return false;
+    }
+    while let Some(next) = rest
+        .strip_prefix("spec")
+        .or_else(|| rest.strip_prefix("test"))
+    {
+        rest = next;
+    }
+    rest.is_empty()
+}
+
 fn is_test_call(callee: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
     let ident = match callee {
         Expression::Identifier(id) => id,
@@ -933,6 +971,37 @@ mod tests {
             || by_spec["./missing"].line != 7
         {
             bail!("bad ./missing import: {:?}", by_spec["./missing"]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn jest_default_test_match_follows_the_documented_globs() -> Result<()> {
+        let selected = [
+            "pkg/__tests__/InvalidHooksRule-test.ts",
+            "pkg/__tests__/utils/helper.js",
+            "src/a.test.ts",
+            "src/a.b.spec.tsx",
+            "test.mjs",
+            "src/spec.cts",
+        ];
+        let skipped = [
+            "src/a.ts",
+            "src/__tests__/notes.md",
+            "src/latest.ts",
+            "src/a.test.d.rs",
+            "node_modules/x/__tests__/a.js",
+            "src/a.tests.ts",
+        ];
+        for path in selected {
+            if !jest_default_test_match(path) {
+                bail!("Jest's default testMatch selects {path}");
+            }
+        }
+        for path in skipped {
+            if jest_default_test_match(path) {
+                bail!("Jest's default testMatch does not select {path}");
+            }
         }
         Ok(())
     }

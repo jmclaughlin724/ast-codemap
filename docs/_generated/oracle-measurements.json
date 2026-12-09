@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-09T16:31:54.305Z",
+  "generated_at": "2026-12-09T18:20:45.033Z",
   "corpus_root": "target/bench/react",
   "corpus_commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
   "typescript_version": "6.0.3",
@@ -187,27 +187,15 @@
     ],
     "codemap": {
       "candidate": "codemap impact compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts --json: dependents",
-      "candidate_count": 149,
+      "candidate_count": 160,
       "oracle_count": 160,
-      "true_positives": 149,
+      "true_positives": 160,
       "false_positives": 0,
-      "false_negatives": 11,
+      "false_negatives": 0,
       "precision": 1,
-      "recall": 0.93125,
+      "recall": 1,
       "false_positive_items": [],
-      "false_negative_items": [
-        "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Suppression.ts",
-        "compiler/packages/babel-plugin-react-compiler/src/HIR/ComputeUnconditionalBlocks.ts",
-        "compiler/packages/babel-plugin-react-compiler/src/Optimization/OptimizePropsMethodCalls.ts",
-        "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/FlattenReactiveLoopsHIR.ts",
-        "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/FlattenScopesWithHooksOrUseHIR.ts",
-        "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/PruneAlwaysInvalidatingScopes.ts",
-        "compiler/packages/babel-plugin-react-compiler/src/Transform/NameAnonymousFunctions.ts",
-        "compiler/packages/babel-plugin-react-compiler/src/Validation/ValidateNoJSXInTryStatement.ts",
-        "compiler/packages/babel-plugin-react-compiler/src/Validation/ValidateStaticComponents.ts",
-        "compiler/packages/babel-plugin-react-compiler/src/__tests__/envConfig-test.ts",
-        "compiler/packages/babel-plugin-react-compiler/src/__tests__/test-utils/validateNoUseBeforeDefine.ts"
-      ]
+      "false_negative_items": []
     },
     "baselines": [
       {
@@ -786,27 +774,17 @@
     ],
     "codemap": {
       "candidate": "codemap impact compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts --json: tests",
-      "candidate_count": 8,
+      "candidate_count": 20,
       "oracle_count": 19,
-      "true_positives": 8,
-      "false_positives": 0,
-      "false_negatives": 11,
-      "precision": 1,
-      "recall": 0.42105263157894735,
-      "false_positive_items": [],
-      "false_negative_items": [
-        "compiler/packages/babel-plugin-react-compiler/src/__tests__/envConfig-test.ts",
-        "compiler/packages/eslint-plugin-react-compiler/__tests__/ImpureFunctionCallsRule-test.ts",
-        "compiler/packages/eslint-plugin-react-compiler/__tests__/InvalidHooksRule-test.ts",
-        "compiler/packages/eslint-plugin-react-compiler/__tests__/NoAmbiguousJsxRule-test.ts",
-        "compiler/packages/eslint-plugin-react-compiler/__tests__/NoCapitalizedCallsRule-test.ts",
-        "compiler/packages/eslint-plugin-react-compiler/__tests__/NoRefAccessInRender-tests.ts",
-        "compiler/packages/eslint-plugin-react-compiler/__tests__/PluginTest-test.ts",
-        "compiler/packages/eslint-plugin-react-compiler/__tests__/ReactCompilerRuleTypescript-test.ts",
-        "compiler/packages/eslint-plugin-react-compiler/__tests__/RustBackend-test.ts",
-        "packages/eslint-plugin-react-hooks/__tests__/ReactCompilerRuleFlow-test.ts",
-        "packages/eslint-plugin-react-hooks/__tests__/ReactCompilerRuleTypescript-test.ts"
-      ]
+      "true_positives": 19,
+      "false_positives": 1,
+      "false_negatives": 0,
+      "precision": 0.95,
+      "recall": 1,
+      "false_positive_items": [
+        "compiler/packages/babel-plugin-react-compiler/src/__tests__/test-utils/validateNoUseBeforeDefine.ts"
+      ],
+      "false_negative_items": []
     },
     "baselines": [
       {
@@ -2162,70 +2140,70 @@
         "path": "compiler/packages/babel-plugin-react-compiler/src/CompilerError.ts",
         "codemap_importers": 69,
         "oracle_importers": 68,
-        "codemap_transitive_dependents": 153,
+        "codemap_transitive_dependents": 162,
         "oracle_transitive_dependents": 162
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/index.ts",
         "codemap_importers": 66,
         "oracle_importers": 66,
-        "codemap_transitive_dependents": 158,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/index.ts",
         "codemap_importers": 56,
         "oracle_importers": 56,
-        "codemap_transitive_dependents": 154,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/HIR.ts",
         "codemap_importers": 51,
         "oracle_importers": 51,
-        "codemap_transitive_dependents": 158,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/Utils/utils.ts",
         "codemap_importers": 49,
         "oracle_importers": 49,
-        "codemap_transitive_dependents": 155,
+        "codemap_transitive_dependents": 163,
         "oracle_transitive_dependents": 163
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/visitors.ts",
         "codemap_importers": 41,
         "oracle_importers": 41,
-        "codemap_transitive_dependents": 146,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/Environment.ts",
         "codemap_importers": 24,
         "oracle_importers": 24,
-        "codemap_transitive_dependents": 149,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/visitors.ts",
         "codemap_importers": 20,
         "oracle_importers": 20,
-        "codemap_transitive_dependents": 150,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/PrintHIR.ts",
         "codemap_importers": 19,
         "oracle_importers": 19,
-        "codemap_transitive_dependents": 149,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/index.ts",
         "codemap_importers": 16,
         "oracle_importers": 15,
-        "codemap_transitive_dependents": 149,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       }
     ],
@@ -2291,70 +2269,70 @@
         "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/HIR.ts",
         "codemap_importers": 51,
         "oracle_importers": 51,
-        "codemap_transitive_dependents": 158,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/index.ts",
         "codemap_importers": 66,
         "oracle_importers": 66,
-        "codemap_transitive_dependents": 158,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/CompilerError.ts",
         "codemap_importers": 69,
         "oracle_importers": 68,
-        "codemap_transitive_dependents": 153,
+        "codemap_transitive_dependents": 162,
         "oracle_transitive_dependents": 162
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/Utils/Result.ts",
         "codemap_importers": 12,
         "oracle_importers": 12,
-        "codemap_transitive_dependents": 154,
+        "codemap_transitive_dependents": 163,
         "oracle_transitive_dependents": 163
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/SourceLocation.ts",
         "codemap_importers": 7,
         "oracle_importers": 7,
-        "codemap_transitive_dependents": 154,
+        "codemap_transitive_dependents": 163,
         "oracle_transitive_dependents": 163
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/Environment.ts",
         "codemap_importers": 24,
         "oracle_importers": 24,
-        "codemap_transitive_dependents": 149,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/Utils/utils.ts",
         "codemap_importers": 49,
         "oracle_importers": 49,
-        "codemap_transitive_dependents": 155,
+        "codemap_transitive_dependents": 163,
         "oracle_transitive_dependents": 163
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/Types.ts",
         "codemap_importers": 4,
         "oracle_importers": 4,
-        "codemap_transitive_dependents": 143,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/index.ts",
         "codemap_importers": 56,
         "oracle_importers": 56,
-        "codemap_transitive_dependents": 154,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       },
       {
         "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/visitors.ts",
         "codemap_importers": 41,
         "oracle_importers": 41,
-        "codemap_transitive_dependents": 146,
+        "codemap_transitive_dependents": 160,
         "oracle_transitive_dependents": 160
       }
     ]

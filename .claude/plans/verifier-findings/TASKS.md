@@ -270,3 +270,14 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Check: `npm run typecheck && npm run lint`
 - Predecessors: T15.
 - Status (2026-12-09): completed; `55fbc37`, `b1e7e11`, `748c936`, `52e59dd`, `41f0c0a`, `72988af`.
+
+## T19. Fix the codemap misses the TypeScript oracle found
+
+- Owner paths: `src/graph.rs`, `src/lang/js.rs`, `src/inventory.rs`, `src/render.rs`, `tests/cli.rs`, `docs/how-it-works.mdx`, `docs/usage-guide.mdx`.
+- Owners: the TypeScript import graph and each package's `jest --listTests` in `scripts/measure-oracle.mts`; Jest's default `testMatch` and `testPathIgnorePatterns` (`jest-config` 30.4.2, `build/index.js` lines 115 and 116); oxc 0.160 (`ParserReturn::is_flow_language`, `oxc_parser` `src/lib.rs` line 223).
+- Required change: a pure barrel is checked against every origin that reaches it; in a package that depends on `jest`, a file that Jest's default `testMatch` selects is a test; a Flow file that oxc rejects reports the reason `flow`.
+- Preserved behavior: precision 1.0 for dependents, direct importers and symbols.
+- Acceptance: `npm run bench:oracle` reports the codemap recall for dependents and covering tests as 1 in `docs/_generated/oracle-measurements.json`.
+- Check: `cargo test && npm run bench:oracle && npm run release:verify`
+- Predecessors: T16.
+- Status (2026-12-09): in_progress; dependents 160 of 160 (`d9b54e6`), covering tests 19 of 19 with 1 false hit (`__tests__/test-utils/validateNoUseBeforeDefine.ts`, which that package's `scripts/jest/main.config.js` excludes and codemap does not read). Open: 12 declarations in Flow files, which oxc 0.160 does not parse (`oxc_parser` `src/diagnostics.rs` line 102); `swc_ecma_parser` 48.1.1 with its `flow` feature parsed 904 of the 910 rejected files in a probe, and adopting it is the user's decision.
