@@ -1,0 +1,19 @@
+---
+title: 0.4.0
+description: An LSP server for import problems, Antigravity lifecycle hooks, a Codex PreToolUse hook for apply_patch, and the Claude Code plugin's network hosts.
+type: changelog
+date: "2026-12-09T23:00:00Z"
+changelog:
+  version: 0.4.0
+  category: Features
+---
+
+This release adds `codemap lsp`, restores the Antigravity lifecycle hooks and the Codex `PreToolUse` hook, and lists the hosts the Claude Code plugin's launcher downloads from.
+
+## Highlights
+
+- **`codemap lsp`**: serves the import problems of each open file as LSP diagnostics and publishes them again when a file is saved.
+- **Antigravity hooks**: `antigravity/ast-codemap/hooks.json` runs `codemap hook --agent antigravity`. `SessionStart` injects the repository summary as a system message, and `PostToolUse` on `edit_file` and `write_file` re-indexes the edited file. The hook always exits `0` with JSON and reports its own failures, because Antigravity ignores a hook that exits nonzero.
+- **Codex `PreToolUse`**: `hooks/codex-hooks.json` runs `codemap hook --agent codex pre-edit` on `apply_patch` and adds the dependents, tests, owners and co-changes of each file the patch adds, updates or deletes.
+- **Claude Code network hosts**: `.claude-plugin/plugin.json` lists `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com`, the hosts `scripts/codemap` downloads release binaries from.
+- **Concurrent history updates**: several processes that update the commit history at once count each commit once.

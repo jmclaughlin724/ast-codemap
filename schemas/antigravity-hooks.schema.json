@@ -1,0 +1,154 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "AntigravityEditFileArgs": {
+      "properties": {
+        "Path": {
+          "type": "string"
+        },
+        "Replacement": {
+          "type": "string"
+        },
+        "Target": {
+          "type": "string"
+        }
+      },
+      "required": ["Path", "Target", "Replacement"],
+      "type": "object"
+    },
+    "AntigravityInjectStep": {
+      "properties": {
+        "systemMessage": {
+          "$ref": "#/definitions/AntigravitySystemMessage"
+        }
+      },
+      "required": ["systemMessage"],
+      "type": "object"
+    },
+    "AntigravityPostToolUseInput": {
+      "properties": {
+        "artifactDirectoryPath": {
+          "type": "string"
+        },
+        "conversationId": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "PostToolUse",
+          "type": "string"
+        },
+        "lastUserInput": {
+          "type": "string"
+        },
+        "modelName": {
+          "type": "string"
+        },
+        "stepIdx": {
+          "type": "number"
+        },
+        "toolCall": {
+          "$ref": "#/definitions/AntigravityToolCall"
+        },
+        "transcriptPath": {
+          "type": "string"
+        },
+        "workspacePaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["cwd", "hookEventName", "stepIdx", "toolCall"],
+      "type": "object"
+    },
+    "AntigravitySessionStartInput": {
+      "properties": {
+        "artifactDirectoryPath": {
+          "type": "string"
+        },
+        "conversationId": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "SessionStart",
+          "type": "string"
+        },
+        "lastUserInput": {
+          "type": "string"
+        },
+        "modelName": {
+          "type": "string"
+        },
+        "transcriptPath": {
+          "type": "string"
+        },
+        "workspacePaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["cwd", "hookEventName"],
+      "type": "object"
+    },
+    "AntigravitySessionStartOutput": {
+      "properties": {
+        "injectSteps": {
+          "items": {
+            "$ref": "#/definitions/AntigravityInjectStep"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "AntigravitySystemMessage": {
+      "properties": {
+        "systemMessage": {
+          "type": "string"
+        }
+      },
+      "required": ["systemMessage"],
+      "type": "object"
+    },
+    "AntigravityToolCall": {
+      "properties": {
+        "args": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "name", "args"],
+      "type": "object"
+    },
+    "AntigravityWriteFileArgs": {
+      "properties": {
+        "Content": {
+          "type": "string"
+        },
+        "Path": {
+          "type": "string"
+        }
+      },
+      "required": ["Path", "Content"],
+      "type": "object"
+    }
+  }
+}

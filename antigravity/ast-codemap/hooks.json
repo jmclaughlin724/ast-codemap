@@ -1,0 +1,35 @@
+{
+  "ast-codemap-session": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./scripts/codemap hook --agent antigravity session-start",
+        "timeout": 30
+      }
+    ]
+  },
+  "ast-codemap-post-edit": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/codemap hook --agent antigravity post-edit",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/codemap hook --agent antigravity post-edit",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

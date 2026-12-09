@@ -1,6 +1,6 @@
 {
   "name": "ast-codemap",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Give Claude Code instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
   "author": {
     "name": "jmclaughlin724"
@@ -8,5 +8,8 @@
   "homepage": "https://jmclaughlin724.github.io/ast-codemap",
   "repository": "https://github.com/jmclaughlin724/ast-codemap",
   "license": "MIT",
-  "icon": "./.claude-plugin/icon.png"
+  "icon": "./.claude-plugin/icon.png",
+  "network": {
+    "hosts": ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
+  }
 }

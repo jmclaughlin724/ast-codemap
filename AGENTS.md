@@ -6,6 +6,7 @@
 
 - Rust: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. One integration test: `cargo test --test cli <test_name>`.
 - TypeScript and docs: `npm run lint`, `npm run typecheck`, `npm run format:check`.
+- Plugin manifests: `claude plugin validate .`, `agy plugin validate antigravity/ast-codemap --strict`, and `npm run release:verify`, which checks each manifest against its schema in `schemas/manifests/` and `schemas/claude-code/`.
 - Release: `npm run release:prepare -- <X.Y.Z>`, `npm run release:verify`, `npm run release:cut`. A release is cut only with `release:cut`, because a hand-pushed tag skips its checks.
 
 ## What the code does not show
@@ -21,12 +22,21 @@
 - `src/lang/**`, `src/resolve/**`, `src/store.rs` and `src/graph.rs` import nothing from `src/cli.rs`, `src/mcp.rs`, `src/hooks.rs` or `src/main.rs`, because the core serves every interface. Check: `./scripts/codemap diagnostics --json` reports no boundary violation.
 - Several processes write one index at once (two `SessionStart` hooks, a `FileChanged` hook, the MCP server and the CLI). A write that adds to stored values re-reads, inside `Store::write`, the value it started from, because a read made before the transaction can be stale. Check: `cargo test --test cli concurrent_history_updates_count_each_commit_once`.
 - A test returns `Result` and fails with `bail!`. `Cargo.toml` denies `as` conversions and `#[allow]`, and forbids `unsafe`.
-- Hook input and output types come from `schemas/*.schema.json` through `build.rs`. Refresh a schema with `npm run generate` in `schemas/`; write no hook type by hand.
+- Hook input and output types come from `schemas/*.schema.json` through `build.rs`. Refresh a schema with `npm run generate` in `schemas/`; write no hook type by hand. Antigravity publishes no hook schema, so `schemas/antigravity-hooks.ts` declares its wire format from the field tables of `antigravity.google/docs/hooks.md`, and `generate:antigravity` turns it into a schema.
+
+## Hooks
+
+- `codemap hook --agent <claude|codex|antigravity> <action>` reads each agent's own wire format. The manifests are `hooks/hooks.json` (Claude Code), `hooks/codex-hooks.json` (Codex) and `antigravity/ast-codemap/hooks.json` (Antigravity).
+- Name the tools in every edit-hook matcher, because each agent runs a group without a matcher on every tool call. Claude Code reads `Edit|Write` as a list of exact names. Codex reads a matcher as a regular expression, so `^apply_patch$` is anchored, and Codex reports every file edit as `apply_patch`. Antigravity reads a regular expression too; give each tool (`edit_file`, `write_file`) its own group with the literal name.
+- Antigravity ignores a hook that exits nonzero, so the Antigravity handler always exits `0` with JSON and reports its own failure: in the `SessionStart` `injectSteps` system message, and on stderr for `PostToolUse`, whose only documented output is `{}`.
+- Antigravity runs a plugin hook with the plugin root as its working directory, so its commands use `./scripts/codemap`. Codex and Claude Code use `$PLUGIN_ROOT` and `${CLAUDE_PLUGIN_ROOT}`.
+- No manifest names a `scripts/codemap.cmd`: Codex runs `codemap.ps1` through `commandWindows`, and every other manifest runs `scripts/codemap`. Add a `.cmd` launcher only together with a manifest that runs it.
 
 ## Release and workflows
 
 - Run `cargo publish --dry-run` with `--target-dir target/publish-verify`. In the shared `target` directory the dry-run takes the work tree's debug units, and cargo then calls them fresh after a source edit, so `cargo test` runs an old binary.
 - Pin every workflow action by commit SHA. A step that cannot do its job exits nonzero. Pass a workflow input to a shell step through `env:`.
+- Scripts are TypeScript modules (`.mts`) that `oxnode` runs. `npm run types` writes `docs/_generated/types` from the schemas that `scripts/generate-types.mts` lists; import those types instead of declaring a manifest type again.
 - `scripts/codemap` and `scripts/codemap.ps1` resolve the binary in the same order and read the version from `Cargo.toml` first, then `plugin.json`. Change both together.
 - A push is the only test of a workflow. Say so in the report when a workflow changed and nothing was pushed.
 

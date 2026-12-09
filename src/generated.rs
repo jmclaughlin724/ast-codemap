@@ -1,5 +1,11 @@
 //! Types that build.rs generates with typify from the JSON Schemas in `schemas/`.
 
+/// Google Antigravity `SessionStart` and `PostToolUse` command hook inputs and outputs, from
+/// `schemas/antigravity-hooks.ts` (the field tables of `antigravity.google/docs/hooks.md`).
+pub mod antigravity_hooks {
+    include!(concat!(env!("OUT_DIR"), "/antigravity_hooks.rs"));
+}
+
 /// Claude Code hook inputs and outputs, from `@anthropic-ai/claude-agent-sdk` `sdk.d.ts`.
 pub mod claude_code_hooks {
     include!(concat!(env!("OUT_DIR"), "/claude_code_hooks.rs"));
