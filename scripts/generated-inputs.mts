@@ -62,3 +62,14 @@ export function readVisualWidgets(): VisualWidgets {
   }
   return widgets;
 }
+
+/** A repository SVG as a `data:` URI, the form the image renderers embed. */
+export function svgDataUri(relPath: string): string {
+  const raw = readFileSync(join(REPO_ROOT, relPath), "utf8");
+  return `data:image/svg+xml;base64,${Buffer.from(raw, "utf8").toString("base64")}`;
+}
+
+/** The lines of a file or of command output, with a trailing `\r` of CRLF input removed. */
+export function splitLines(text: string): string[] {
+  return text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+}

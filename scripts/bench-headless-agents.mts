@@ -24,6 +24,7 @@ import { Codex } from "@openai/codex-sdk";
 import { getEncoding } from "js-tiktoken";
 import claudeAgentSdkPackage from "../node_modules/@anthropic-ai/claude-agent-sdk/package.json" with { type: "json" };
 import codexSdkPackage from "../node_modules/@openai/codex-sdk/package.json" with { type: "json" };
+import { splitLines } from "./generated-inputs.mts";
 import {
   errorsText,
   validateAgyPrintResult,
@@ -101,34 +102,34 @@ interface AgentMeta {
   cli: string;
 }
 
-const AGENT_META: Record<AgentId, AgentMeta> = {
-  claude: {
+const AGENT_META: AgentMeta[] = [
+  {
     id: "claude",
     name: "Claude Code",
     logo: "/agents/claude.svg",
     cli: "@anthropic-ai/claude-agent-sdk query()",
   },
-  codex: {
+  {
     id: "codex",
     name: "OpenAI Codex",
     logo: "/agents/codex.svg",
     cli: "@openai/codex-sdk runStreamed()",
   },
-  antigravity: {
+  {
     id: "antigravity",
     name: "Google Antigravity",
     logo: "/agents/antigravity.svg",
     cli: "agy -p",
   },
-  hermes: {
+  {
     id: "hermes",
     name: "Nous Hermes Agent",
     logo: "/agents/hermes.svg",
     cli: "hermes -z",
   },
-};
+];
 
-const ALL_AGENTS: AgentId[] = ["claude", "codex", "antigravity", "hermes"];
+const ALL_AGENTS: AgentId[] = AGENT_META.map((meta) => meta.id);
 
 interface CliOptions {
   only: AgentId[] | null;
@@ -147,8 +148,16 @@ interface SpawnResult {
 }
 
 interface AgentTaskRuns {
-  default: Partial<Record<TaskId, RunMetrics>>;
-  codemap: Partial<Record<TaskId, RunMetrics>>;
+  default: Map<TaskId, RunMetrics>;
+  codemap: Map<TaskId, RunMetrics>;
+}
+
+function agentRuns(results: Map<AgentId, AgentTaskRuns>, agent: AgentId): AgentTaskRuns {
+  const runs = results.get(agent);
+  if (runs === undefined) {
+    throw new Error(`No run results for ${agent}`);
+  }
+  return runs;
 }
 
 interface GroundTruth {
@@ -158,10 +167,6 @@ interface GroundTruth {
   top5Hubs: string[];
   envDecls: number;
   envKeyFiles: string[];
-}
-
-function splitLines(text: string): string[] {
-  return text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
 }
 
 function isWordChar(code: number): boolean {
@@ -809,7 +814,12 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
   }
   const durationMs = Math.round(performance.now() - startedAt);
 
-  const freshInput = Math.max(0, totalInputAll - cachedInput);
+  if (cachedInput > totalInputAll) {
+    throw new Error(
+      `codex [${mode}/${task.id}] reported ${String(cachedInput)} cached of ${String(totalInputAll)} input tokens`,
+    );
+  }
+  const freshInput = totalInputAll - cachedInput;
   const totalTokens = totalInputAll + outputTokens;
   const freshTokens = freshInput + outputTokens;
   const grade = gradeAnswer(task.id, lastMessage);
@@ -823,7 +833,7 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
     fresh_input_tokens: freshInput,
     cached_input_tokens: cachedInput,
     output_tokens: outputTokens,
-    turns: Math.max(1, turns),
+    turns,
     tool_calls: toolCalls,
     codemap_tool_calls: codemapCalls,
     duration_ms: durationMs,
@@ -1060,14 +1070,8 @@ function hermesEnsureGateway(): void {
 }
 
 function hermesRestartGateway(): void {
-  try {
-    execFileSync("hermes", ["gateway", "restart"], { stdio: "pipe", timeout: 30_000 });
-  } catch (err: unknown) {
-    console.error(
-      `   hermes gateway restart failed (${err instanceof Error ? err.message : String(err)}); ensuring a local runtime instead.`,
-    );
-  }
-  hermesEnsureGateway();
+  execFileSync("hermes", ["gateway", "restart"], { stdio: "pipe", timeout: 30_000 });
+  console.log("   Restarted Hermes gateway.");
 }
 
 function hermesInstallCodemap(): boolean {
@@ -1114,11 +1118,19 @@ function summarizeAgent(
   let model: string | undefined;
 
   for (const t of TASKS) {
-    const d = taskRuns.default[t.id];
-    const c = taskRuns.codemap[t.id];
+    const d = taskRuns.default.get(t.id);
+    const c = taskRuns.codemap.get(t.id);
     if (!d && !c) continue;
     model = c?.model ?? d?.model ?? model;
     if (d && c) {
+      if (
+        d.total_tokens === 0 ||
+        c.total_tokens === 0 ||
+        d.fresh_tokens === 0 ||
+        c.fresh_tokens === 0
+      ) {
+        throw new Error(`${agentId} / ${t.id}: a run recorded zero tokens`);
+      }
       completedTaskCount += 1;
       defTotal += d.total_tokens;
       cmTotal += c.total_tokens;
@@ -1137,37 +1149,40 @@ function summarizeAgent(
         default: d,
         codemap: c,
         total_reduction_pct: Number(
-          (((d.total_tokens - c.total_tokens) / Math.max(1, d.total_tokens)) * 100).toFixed(1),
+          (((d.total_tokens - c.total_tokens) / d.total_tokens) * 100).toFixed(1),
         ),
-        total_ratio: Number((d.total_tokens / Math.max(1, c.total_tokens)).toFixed(2)),
+        total_ratio: Number((d.total_tokens / c.total_tokens).toFixed(2)),
         fresh_reduction_pct: Number(
-          (((d.fresh_tokens - c.fresh_tokens) / Math.max(1, d.fresh_tokens)) * 100).toFixed(1),
+          (((d.fresh_tokens - c.fresh_tokens) / d.fresh_tokens) * 100).toFixed(1),
         ),
-        fresh_ratio: Number((d.fresh_tokens / Math.max(1, c.fresh_tokens)).toFixed(2)),
+        fresh_ratio: Number((d.fresh_tokens / c.fresh_tokens).toFixed(2)),
       };
     } else {
       byTask[t.id] = { default: d ?? null, codemap: c ?? null };
     }
   }
 
+  const meta = AGENT_META.find((candidate) => candidate.id === agentId);
+  if (meta === undefined) {
+    throw new Error(`No metadata for agent ${agentId}`);
+  }
+  if (completedTaskCount > 0 && (defTotal === 0 || cmTotal === 0)) {
+    throw new Error(`${agentId}: completed tasks recorded zero tokens`);
+  }
   return {
-    ...AGENT_META[agentId],
+    ...meta,
     cli_version: version,
     model,
     completed_task_count: completedTaskCount,
     aggregate: {
       default_total_tokens: defTotal,
       codemap_total_tokens: cmTotal,
-      total_reduction_pct: Number(
-        (((defTotal - cmTotal) / Math.max(1, defTotal)) * 100).toFixed(1),
-      ),
-      total_ratio: Number((defTotal / Math.max(1, cmTotal)).toFixed(2)),
+      total_reduction_pct: Number((((defTotal - cmTotal) / defTotal) * 100).toFixed(1)),
+      total_ratio: Number((defTotal / cmTotal).toFixed(2)),
       default_fresh_tokens: defFresh,
       codemap_fresh_tokens: cmFresh,
-      fresh_reduction_pct: Number(
-        (((defFresh - cmFresh) / Math.max(1, defFresh)) * 100).toFixed(1),
-      ),
-      fresh_ratio: Number((defFresh / Math.max(1, cmFresh)).toFixed(2)),
+      fresh_reduction_pct: Number((((defFresh - cmFresh) / defFresh) * 100).toFixed(1)),
+      fresh_ratio: Number((defFresh / cmFresh).toFixed(2)),
       default_turns: defTurns,
       codemap_turns: cmTurns,
       default_duration_ms: defMs,
@@ -1188,13 +1203,13 @@ function persistCheckpoint(
   payloads: PayloadMetrics,
   indexedFiles: number,
   versions: Map<AgentId, string>,
-  results: Record<AgentId, AgentTaskRuns>,
+  results: Map<AgentId, AgentTaskRuns>,
   selectedAgents: AgentId[],
 ) {
   const agentsMap: BenchAgents = { ...existingAgents };
   for (const a of selectedAgents) {
-    const r = results[a];
-    if (Object.keys(r.default).length > 0 || Object.keys(r.codemap).length > 0) {
+    const r = agentRuns(results, a);
+    if (r.default.size > 0 || r.codemap.size > 0) {
       const version = versions.get(a);
       if (version === undefined) {
         throw new Error(`No version recorded for ${a}`);
@@ -1226,13 +1241,6 @@ function persistCheckpoint(
   return output;
 }
 
-const EMPTY_RESULTS: Record<AgentId, AgentTaskRuns> = {
-  claude: { default: {}, codemap: {} },
-  codex: { default: {}, codemap: {} },
-  antigravity: { default: {}, codemap: {} },
-  hermes: { default: {}, codemap: {} },
-};
-
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
   if (!existsSync(CODEMAP_BIN)) {
@@ -1257,7 +1265,7 @@ async function main(): Promise<void> {
   const indexedFiles = measureIndexedFiles();
   if (opts.payloadsOnly) {
     if (opts.merge) {
-      persistCheckpoint(existingAgents, payloads, indexedFiles, new Map(), EMPTY_RESULTS, []);
+      persistCheckpoint(existingAgents, payloads, indexedFiles, new Map(), new Map(), []);
       console.log(`\nWrote measured payloads to ${OUT_FILE}; agent entries unchanged.`);
     }
     console.log("\nPayloads-only mode complete.");
@@ -1271,12 +1279,9 @@ async function main(): Promise<void> {
     selectedAgents.map((agent) => [agent, agentVersion(agent)]),
   );
 
-  const results: Record<AgentId, AgentTaskRuns> = {
-    claude: { default: {}, codemap: {} },
-    codex: { default: {}, codemap: {} },
-    antigravity: { default: {}, codemap: {} },
-    hermes: { default: {}, codemap: {} },
-  };
+  const results = new Map<AgentId, AgentTaskRuns>(
+    ALL_AGENTS.map((agent) => [agent, { default: new Map(), codemap: new Map() }]),
+  );
   // With --merge, a rerun replaces only the tasks it runs: every stored run seeds the agent's results.
   for (const agent of selectedAgents) {
     const stored = existingAgents[agent];
@@ -1284,10 +1289,10 @@ async function main(): Promise<void> {
       for (const task of TASKS) {
         const comparison = stored.tasks[task.id];
         if (comparison?.default) {
-          results[agent].default[task.id] = comparison.default;
+          agentRuns(results, agent).default.set(task.id, comparison.default);
         }
         if (comparison?.codemap) {
-          results[agent].codemap[task.id] = comparison.codemap;
+          agentRuns(results, agent).codemap.set(task.id, comparison.codemap);
         }
       }
     }
@@ -1310,14 +1315,20 @@ async function main(): Promise<void> {
       pipelines.push(async () => {
         try {
           await runSequential(selectedTasks, async (task) => {
-            results.claude.default[task.id] = await runWithRetry(
-              () => runClaude(task, "default", opts.timeoutMs),
-              `claude / default / ${task.id}`,
+            agentRuns(results, "claude").default.set(
+              task.id,
+              await runWithRetry(
+                () => runClaude(task, "default", opts.timeoutMs),
+                `claude / default / ${task.id}`,
+              ),
             );
             checkpoint();
-            results.claude.codemap[task.id] = await runWithRetry(
-              () => runClaude(task, "codemap", opts.timeoutMs),
-              `claude / codemap / ${task.id}`,
+            agentRuns(results, "claude").codemap.set(
+              task.id,
+              await runWithRetry(
+                () => runClaude(task, "codemap", opts.timeoutMs),
+                `claude / codemap / ${task.id}`,
+              ),
             );
             checkpoint();
           });
@@ -1334,14 +1345,20 @@ async function main(): Promise<void> {
       pipelines.push(async () => {
         try {
           await runSequential(selectedTasks, async (task) => {
-            results.codex.default[task.id] = await runWithRetry(
-              () => runCodex(task, "default", opts.timeoutMs),
-              `codex / default / ${task.id}`,
+            agentRuns(results, "codex").default.set(
+              task.id,
+              await runWithRetry(
+                () => runCodex(task, "default", opts.timeoutMs),
+                `codex / default / ${task.id}`,
+              ),
             );
             checkpoint();
-            results.codex.codemap[task.id] = await runWithRetry(
-              () => runCodex(task, "codemap", opts.timeoutMs),
-              `codex / codemap / ${task.id}`,
+            agentRuns(results, "codex").codemap.set(
+              task.id,
+              await runWithRetry(
+                () => runCodex(task, "codemap", opts.timeoutMs),
+                `codex / codemap / ${task.id}`,
+              ),
             );
             checkpoint();
           });
@@ -1358,14 +1375,20 @@ async function main(): Promise<void> {
       pipelines.push(async () => {
         try {
           await runSequential(selectedTasks, async (task) => {
-            results.antigravity.default[task.id] = await runWithRetry(
-              () => runAntigravity(task, "default", opts.timeoutMs),
-              `antigravity / default / ${task.id}`,
+            agentRuns(results, "antigravity").default.set(
+              task.id,
+              await runWithRetry(
+                () => runAntigravity(task, "default", opts.timeoutMs),
+                `antigravity / default / ${task.id}`,
+              ),
             );
             checkpoint();
-            results.antigravity.codemap[task.id] = await runWithRetry(
-              () => runAntigravity(task, "codemap", opts.timeoutMs),
-              `antigravity / codemap / ${task.id}`,
+            agentRuns(results, "antigravity").codemap.set(
+              task.id,
+              await runWithRetry(
+                () => runAntigravity(task, "codemap", opts.timeoutMs),
+                `antigravity / codemap / ${task.id}`,
+              ),
             );
             checkpoint();
           });
@@ -1389,7 +1412,7 @@ async function main(): Promise<void> {
               () => runHermes(task, "codemap", opts.timeoutMs, null),
               `hermes / codemap / ${task.id}`,
             );
-            results.hermes.codemap[task.id] = withCodemap;
+            agentRuns(results, "hermes").codemap.set(task.id, withCodemap);
             checkpoint();
             if (withCodemap.provider === undefined || withCodemap.model === undefined) {
               throw new Error(`hermes / codemap / ${task.id} reported no provider or model`);
@@ -1398,9 +1421,12 @@ async function main(): Promise<void> {
               provider: withCodemap.provider,
               model: withCodemap.model,
             };
-            results.hermes.default[task.id] = await runWithRetry(
-              () => runHermes(task, "default", opts.timeoutMs, pinned),
-              `hermes / default / ${task.id}`,
+            agentRuns(results, "hermes").default.set(
+              task.id,
+              await runWithRetry(
+                () => runHermes(task, "default", opts.timeoutMs, pinned),
+                `hermes / default / ${task.id}`,
+              ),
             );
             checkpoint();
           });
@@ -1415,11 +1441,14 @@ async function main(): Promise<void> {
 
     await runSequential(pipelines, (runPipeline) => runPipeline());
   } finally {
-    if (hermesInstalled) {
-      hermesRemoveCodemap();
-      hermesRestartGateway();
+    try {
+      if (hermesInstalled) {
+        hermesRemoveCodemap();
+        hermesRestartGateway();
+      }
+    } finally {
+      cleanupWorktrees();
     }
-    cleanupWorktrees();
   }
 
   console.log("\n[4/4] Finalizing docs/_generated/headless-agent-benchmarks.json...");

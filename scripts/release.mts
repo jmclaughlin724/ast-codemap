@@ -16,7 +16,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join, resolve } from "node:path";
 import type { ValidateFunction } from "ajv";
 import { Octokit } from "@octokit/rest";
-import { readPluginVersion } from "./generated-inputs.mts";
+import { readPluginVersion, splitLines } from "./generated-inputs.mts";
 import type { MarketingManifest, OgManifest, ReleaseStamp } from "./report-types.ts";
 import {
   errorsText,
@@ -44,7 +44,7 @@ const STAMP_PATH = join(REPO_ROOT, ".blume", "release-verified.json");
 interface RunOptions {
   capture?: boolean;
   allowFailure?: boolean;
-  env?: Record<string, string>;
+  env?: NodeJS.ProcessEnv;
 }
 
 interface CaptureOptions {
@@ -72,10 +72,6 @@ function isStrictSemver(value: string): boolean {
     }
   }
   return true;
-}
-
-function splitLines(text: string): string[] {
-  return text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
 }
 
 function run(cmd: string, args: string[], opts: RunOptions = {}): SpawnSyncReturns<string> {
@@ -403,14 +399,6 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   log(`✓ All verification gates passed for v${version} (${stamp.head_sha.slice(0, 7)})`);
 }
 
-async function fetchHttpStatus(
-  url: string,
-  headers: Record<string, string> = {},
-): Promise<{ status: number }> {
-  const res = await fetch(url, { headers });
-  return { status: res.status };
-}
-
 async function listRunsForSha(octokit: Octokit, sha: string) {
   const res = await octokit.rest.actions.listWorkflowRunsForRepo({
     owner: REPO_OWNER,
@@ -585,12 +573,9 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     cmdVerify({ allowDirty: false });
   }
 
-  const crateCheck = await fetchHttpStatus(
-    `https://crates.io/api/v1/crates/ast-codemap/${version}`,
-    {
-      "User-Agent": "ast-codemap-release-script",
-    },
-  );
+  const crateCheck = await fetch(`https://crates.io/api/v1/crates/ast-codemap/${version}`, {
+    headers: { "User-Agent": "ast-codemap-release-script" },
+  });
   const octokit = new Octokit({ auth: capture("gh", ["auth", "token"]) });
   const releases = await octokit.rest.repos.listReleases({
     owner: REPO_OWNER,
@@ -678,9 +663,23 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   });
   const ghRel = ghRelease.data;
   const assetNames = ghRel.assets.map((a) => a.name).toSorted();
-  if (assetNames.length !== 7 || !assetNames.includes("SHA256SUMS")) {
+  // release.yml writes SHA256SUMS from every archive it uploads, so it names the expected assets.
+  const sumsAsset = ghRel.assets.find((asset) => asset.name === "SHA256SUMS");
+  if (sumsAsset === undefined) {
+    fail(`GitHub Release ${tag} has no SHA256SUMS asset: ${assetNames.join(", ")}`);
+  }
+  const sumsResponse = await fetch(sumsAsset.browser_download_url);
+  if (!sumsResponse.ok) {
+    fail(`Could not download SHA256SUMS of ${tag} (HTTP ${String(sumsResponse.status)})`);
+  }
+  const archiveNames = splitLines(await sumsResponse.text())
+    .filter((line) => line.length > 0)
+    .map((line) => line.slice(line.indexOf(" ") + 1).trimStart())
+    .map((name) => (name.startsWith("*") ? name.slice(1) : name));
+  const expectedNames = [...archiveNames, "SHA256SUMS"].toSorted();
+  if (expectedNames.join("\n") !== assetNames.join("\n")) {
     fail(
-      `Expected 7 assets (6 archives + SHA256SUMS) on GitHub Release ${tag}, found ${String(assetNames.length)}: ${assetNames.join(", ")}`,
+      `GitHub Release ${tag} assets differ from its SHA256SUMS: expected ${expectedNames.join(", ")}, found ${assetNames.join(", ")}`,
     );
   }
   log(`✓ GitHub Release ${tag} verified (${String(assetNames.length)} assets): ${ghRel.html_url}`);
@@ -691,8 +690,8 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
 
   async function pollCratesIo(attempt: number): Promise<boolean> {
     if (attempt > 6) return false;
-    const check = await fetchHttpStatus(`https://crates.io/api/v1/crates/ast-codemap/${version}`, {
-      "User-Agent": "ast-codemap-release-script",
+    const check = await fetch(`https://crates.io/api/v1/crates/ast-codemap/${version}`, {
+      headers: { "User-Agent": "ast-codemap-release-script" },
     });
     if (check.status === 200) {
       return true;

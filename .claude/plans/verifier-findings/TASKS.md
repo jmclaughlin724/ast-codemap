@@ -108,7 +108,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - After `--payloads-only --merge`, the `agents` object of the stored report is unchanged (compare with `git show HEAD:docs/_generated/headless-agent-benchmarks.json`).
 - Check: `npm run bench:agents -- --payloads-only`
 - Predecessors: T3, T4.
-- Status (2026-12-09): completed; `npm run bench:agents -- --payloads-only` exit 0 and prints the measured blast-radius bytes, equal to `git -C target/bench/react grep -n Pipeline | wc -c`; after `--payloads-only --merge` the `agents` object equalled the committed one (then the file was restored). Swallowed errors now fail or log with their command; Hermes installs through the documented Git URL form only.
+- Status (2026-12-09): completed; `npm run bench:agents -- --payloads-only` exit 0 and prints the measured blast-radius bytes, equal to `git -C target/bench/react grep -n Pipeline | wc -c`; after `--payloads-only --merge` the `agents` object equalled the committed one (then the file was restored). Swallowed errors now fail or log with their command; Hermes installs the plugin through one form, the `file://` Git URL of the working tree (`hermes plugins install --help`: "Git URL, or owner/repo shorthand").
 
 ## T7. Antigravity and Hermes output is read by its real field names
 
