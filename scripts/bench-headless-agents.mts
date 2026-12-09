@@ -704,7 +704,9 @@ function cleanupWorktrees(): void {
 
 async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Promise<RunMetrics> {
   const cwd = mode === "codemap" ? CODEMAP_DIR : BASELINE_DIR;
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  // Without this, the account's claude.ai connectors connect after the first model call and,
+  // with tool search off, put every connector tool definition into the next request.
+  const env: NodeJS.ProcessEnv = { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" };
   if (mode === "codemap") {
     env["ENABLE_TOOL_SEARCH"] = "false";
     env["CODEMAP_PROJECT_DIR"] = CODEMAP_DIR;

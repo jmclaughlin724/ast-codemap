@@ -182,7 +182,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance: CONTEXT.md states the cause with its evidence, and the runner is fixed when the cause is in it.
 - Check: `git diff --exit-code -- docs/_generated/headless-agent-benchmarks.json`
 - Predecessors: T2, T6.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; `git diff --exit-code -- docs/_generated/headless-agent-benchmarks.json` exit 0. Cause and evidence are in CONTEXT.md ("Claude codemap-mode tokens: cause found"); the runner now sets `ENABLE_CLAUDEAI_MCP_SERVERS=false`, and a logged rerun read the cached prefix on the second call.
 
 ## T12. Refresh the stored benchmark numbers
 
