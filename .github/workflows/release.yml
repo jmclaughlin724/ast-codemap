@@ -100,10 +100,11 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.checkout_ref }}
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
         with:
-          toolchain: 1.100.1
-          targets: ${{ matrix.target }}
+          restore-cache: false
+      - name: Add the release target
+        run: rustup target add ${{ matrix.target }}
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Smoke-test native binary version (Unix)
@@ -207,9 +208,9 @@ jobs:
           fi
       - name: Install Rust toolchain
         if: steps.check.outputs.skip != 'true'
-        uses: dtolnay/rust-toolchain@master
+        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
         with:
-          toolchain: 1.100.1
+          restore-cache: false
       - name: Authenticate with crates.io (Trusted Publishing OIDC)
         id: auth
         if: steps.check.outputs.skip != 'true'

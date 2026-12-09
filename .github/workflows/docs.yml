@@ -65,9 +65,7 @@ jobs:
           node-version-file: package.json
           cache: npm
       - name: Install Rust toolchain (for cargo metadata in blume.config.ts)
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.1
+        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
       - name: Setup Pages
         uses: actions/configure-pages@v6
       - name: Install dependencies

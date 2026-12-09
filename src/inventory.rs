@@ -172,14 +172,14 @@ impl Extracted {
 
 /// Process-wide extraction state: the oxc resolver keeps its tsconfig and file-system caches.
 pub struct Extractors {
-    resolver: oxc_resolver::Resolver,
+    resolvers: js::Resolvers,
     tags: tags::Configs,
 }
 
 impl Extractors {
     pub fn new() -> Result<Extractors> {
         Ok(Extractors {
-            resolver: js::resolver(),
+            resolvers: js::Resolvers::new(),
             tags: tags::Configs::new()?,
         })
     }
@@ -187,7 +187,7 @@ impl Extractors {
     /// Clear `oxc_resolver`'s cached filesystem and tsconfig state. Must be called when no
     /// concurrent resolution is in progress.
     pub fn clear_cache(&self) {
-        self.resolver.clear_cache();
+        self.resolvers.clear_cache();
     }
 
     fn extract(
@@ -204,7 +204,7 @@ impl Extractors {
         };
         match lang {
             Lang::TypeScript | Lang::JavaScript => {
-                js::extract(abs, &repo.root, src, &self.resolver, js_workspaces)
+                js::extract(abs, &repo.root, src, &self.resolvers, js_workspaces)
             }
             Lang::Rust | Lang::Python | Lang::Go => tags::extract(lang, src, &self.tags, worker),
             Lang::Sql => Ok(sql::extract(src, repo.config.sql.dialect)),
@@ -966,11 +966,12 @@ fn relink_js(
         rowid: i64,
         src_path: String,
         specifier: String,
+        kind: ImportKind,
     }
     let mut pending = Vec::new();
     {
         let mut stmt = store.conn().prepare(
-            "SELECT i.rowid, f.path, i.specifier, i.target, i.external
+            "SELECT i.rowid, f.path, i.specifier, i.target, i.external, i.kind
              FROM imports i JOIN files f ON f.id = i.src
              WHERE i.kind IN ('static', 'type', 're_export', 'dynamic', 'require')",
         )?;
@@ -986,6 +987,7 @@ fn relink_js(
                     rowid: r.get(0)?,
                     src_path: r.get(1)?,
                     specifier: r.get(2)?,
+                    kind: r.get(5)?,
                 });
             }
         }
@@ -997,8 +999,13 @@ fn relink_js(
         .par_iter()
         .map(|p| {
             let abs = repo.root.join(&p.src_path);
-            let (target, external) =
-                js::resolve_specifier(&p.specifier, &abs, &repo.root, &ex.resolver, js_workspaces);
+            let (target, external) = js::resolve_specifier(
+                &p.specifier,
+                &abs,
+                &repo.root,
+                ex.resolvers.of(p.kind),
+                js_workspaces,
+            );
             (p.rowid, target, external)
         })
         .collect();

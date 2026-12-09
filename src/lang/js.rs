@@ -36,8 +36,46 @@ use crate::{
     store::ImportKind,
 };
 
-pub fn resolver() -> Resolver {
-    Resolver::new(ResolveOptions {
+/// One resolver per module system, because `import` and `require` match different `exports`
+/// conditions (oxc-resolver `README.md`, "ESM" and "CJS"). Both share one cache.
+pub struct Resolvers {
+    import: Resolver,
+    require: Resolver,
+}
+
+impl Resolvers {
+    pub fn new() -> Resolvers {
+        let import = Resolver::new(resolve_options("import"));
+        let require = import.clone_with_options(resolve_options("require"));
+        Resolvers { import, require }
+    }
+
+    /// The resolver for an import of `kind`.
+    pub fn of(&self, kind: ImportKind) -> &Resolver {
+        if kind == ImportKind::Require {
+            &self.require
+        } else {
+            &self.import
+        }
+    }
+
+    /// Clear `oxc_resolver`'s cached file-system and tsconfig state.
+    pub fn clear_cache(&self) {
+        self.import.clear_cache();
+        self.require.clear_cache();
+    }
+}
+
+impl Default for Resolvers {
+    fn default() -> Resolvers {
+        Resolvers::new()
+    }
+}
+
+/// `condition` is `import` or `require`; `types` is TypeScript's own condition, and the
+/// resolver always matches `default`.
+fn resolve_options(condition: &str) -> ResolveOptions {
+    ResolveOptions {
         tsconfig: Some(TsconfigDiscovery::Auto),
         extensions: [
             ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".js", ".jsx", ".mjs", ".cjs", ".json",
@@ -65,18 +103,16 @@ pub fn resolver() -> Resolver {
             ),
             (".jsx".into(), vec![".tsx".into(), ".jsx".into()]),
         ],
-        condition_names: ["types", "import", "require", "node", "default"]
-            .map(String::from)
-            .to_vec(),
+        condition_names: ["types", condition, "node"].map(String::from).to_vec(),
         ..ResolveOptions::default()
-    })
+    }
 }
 
 pub fn extract(
     abs: &Path,
     root: &Path,
     src: &str,
-    resolver: &Resolver,
+    resolvers: &Resolvers,
     workspaces: &HashMap<String, PathBuf>,
 ) -> Result<Extracted> {
     let mut source_type = SourceType::from_path(abs)?;
@@ -171,7 +207,8 @@ pub fn extract(
         let symbols_str = syms
             .map(|s| s.iter().cloned().collect::<Vec<_>>().join("\n"))
             .unwrap_or_default();
-        let (target, external) = resolve_specifier(spec.as_str(), abs, root, resolver, workspaces);
+        let (target, external) =
+            resolve_specifier(spec.as_str(), abs, root, resolvers.of(kind), workspaces);
         imports.push(Import {
             specifier: spec.to_string(),
             target,
@@ -196,8 +233,13 @@ pub fn extract(
         match node.kind() {
             AstKind::ImportExpression(e) => {
                 if let Some(spec) = literal(&e.source) {
-                    let (target, external) =
-                        resolve_specifier(&spec, abs, root, resolver, workspaces);
+                    let (target, external) = resolve_specifier(
+                        &spec,
+                        abs,
+                        root,
+                        resolvers.of(ImportKind::Dynamic),
+                        workspaces,
+                    );
                     imports.push(Import {
                         specifier: spec,
                         target,
@@ -226,8 +268,13 @@ pub fn extract(
                         .and_then(|a| a.as_expression())
                         .and_then(literal)
                 {
-                    let (target, external) =
-                        resolve_specifier(&spec, abs, root, resolver, workspaces);
+                    let (target, external) = resolve_specifier(
+                        &spec,
+                        abs,
+                        root,
+                        resolvers.of(ImportKind::Require),
+                        workspaces,
+                    );
                     imports.push(Import {
                         specifier: spec,
                         target,
@@ -881,7 +928,7 @@ mod tests {
                 workspaces.insert(name, pkg_dir.to_path_buf());
             }
         }
-        extract(&abs, &root, &src, &resolver(), &workspaces)
+        extract(&abs, &root, &src, &Resolvers::new(), &workspaces)
     }
 
     #[test]
