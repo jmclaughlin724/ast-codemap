@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { GoogleFontFamily } from "takumi-js/helpers";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
-import type { AgentBenchSummary, AgentId, BenchReport } from "./report-types.ts";
+import type { BenchReport } from "./report-types.ts";
 import {
   ajv2020,
   pluginIdentity,
@@ -20,6 +20,8 @@ import {
 export const REPO_ROOT = resolve(import.meta.dirname, "..");
 /** The pinned facebook/react checkout `examples/agent_vs_codemap.rs` clones. */
 export const REACT_CORPUS = join(REPO_ROOT, "target", "bench", "react");
+/** Child-process output limit: execFile's 1 MiB default is too small for corpus listings and agent streams. */
+export const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const BENCH_PATH = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
 const WIDGETS_PATH = join(REPO_ROOT, "docs", "_generated", "visual-widgets.json");
 
@@ -53,18 +55,6 @@ export function readBenchReport(): BenchInput {
   return { report, sha256: createHash("sha256").update(raw, "utf8").digest("hex") };
 }
 
-/**
- * Kept only for `generate-marketing-assets.mts`; `measurement-lookups.ts` owns this lookup.
- * Delete it once that script imports `benchAgent` from there.
- */
-export function benchAgent(report: BenchReport, id: AgentId): AgentBenchSummary {
-  const agent = report.agents[id];
-  if (agent === undefined) {
-    throw new Error(`${BENCH_PATH} has no "${id}" agent`);
-  }
-  return agent;
-}
-
 /** What `examples/agent_vs_codemap.rs` measured, validated against the schema it derives. */
 export function readVisualWidgets(): VisualWidgets {
   const widgets: unknown = JSON.parse(readFileSync(WIDGETS_PATH, "utf8"));
@@ -74,23 +64,4 @@ export function readVisualWidgets(): VisualWidgets {
     );
   }
   return widgets;
-}
-
-/**
- * Kept only for `generate-marketing-assets.mts`: takumi's `image()` takes the file's bytes as its
- * `src` (`ImageNode.src: string | Uint8Array | ArrayBuffer | RgbaImage`), so no data URI is
- * needed. Delete it once that script passes `readFileSync` bytes.
- */
-export function svgDataUri(relPath: string): string {
-  const raw = readFileSync(join(REPO_ROOT, relPath), "utf8");
-  return `data:image/svg+xml;base64,${Buffer.from(raw, "utf8").toString("base64")}`;
-}
-
-/**
- * Kept only for `bench-headless-agents.mts`: the repository stores LF (`.gitattributes`
- * `eol=lf`) and the CLIs it reads print LF, so `text.split("\n")` gives the same lines. Delete it
- * once that script calls `split` directly.
- */
-export function splitLines(text: string): string[] {
-  return text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
 }

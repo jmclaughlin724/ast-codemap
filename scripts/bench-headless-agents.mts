@@ -15,7 +15,7 @@
 
 import { execFile, execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, posix, resolve } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { promisify } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { PreToolUseHookInput, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -24,7 +24,12 @@ import { Codex } from "@openai/codex-sdk";
 import { getEncoding } from "js-tiktoken";
 import claudeAgentSdkPackage from "../node_modules/@anthropic-ai/claude-agent-sdk/package.json" with { type: "json" };
 import codexSdkPackage from "../node_modules/@openai/codex-sdk/package.json" with { type: "json" };
-import { splitLines } from "./generated-inputs.mts";
+import {
+  MAX_OUTPUT_BYTES,
+  REACT_CORPUS,
+  REPO_ROOT,
+  readVisualWidgets,
+} from "./generated-inputs.mts";
 import {
   ajv2020,
   validateAgyStreamEvent,
@@ -54,14 +59,12 @@ if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`Benchmark script must execute from a .mts module, got ${import.meta.filename}`);
 }
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
 const CODEMAP_BIN = process.env["CODEMAP_BIN"] ?? join(REPO_ROOT, "target", "release", "codemap");
-const REACT_CORPUS = join(REPO_ROOT, "target", "bench", "react");
 const REACT_REPO = "facebook/react";
-const COMPILER_SRC = "compiler/packages/babel-plugin-react-compiler/src";
-const PIPELINE_PATH = `${COMPILER_SRC}/Entrypoint/Pipeline.ts`;
-// Antigravity stream-json output and Hermes replies exceed execFile's 1 MiB default maxBuffer.
-const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+// The corpus paths examples/agent_vs_codemap.rs measured.
+const WIDGETS = readVisualWidgets();
+const COMPILER_SRC = WIDGETS.hubs.focus;
+const PIPELINE_PATH = WIDGETS.blast_radius.path;
 const REACT_COMMIT = "edae846a9a17442c00429f2b15375afbfa0376c9";
 const BENCH_TMP = join(REPO_ROOT, "target", "bench", "worktrees");
 const BASELINE_DIR = join(BENCH_TMP, "react-baseline");
@@ -219,7 +222,7 @@ function agentVersion(agent: AgentId): string {
   }
   const bin = agent === "antigravity" ? "agy" : "hermes";
   const out = execFileSync(bin, ["--version"], { encoding: "utf8", timeout: 15_000 }).trim();
-  const firstLine = splitLines(out)[0];
+  const firstLine = out.split("\n")[0];
   if (firstLine === undefined || firstLine.length === 0) {
     throw new Error(`${bin} --version printed nothing`);
   }
@@ -294,12 +297,10 @@ function measurePayloadBpe(): PayloadMetrics {
   const brGrep = measure(grepPipelineLines);
   const brHook = measure(hookCtx);
 
-  const tracked = splitLines(
-    execFileSync("git", ["-C", REACT_CORPUS, "ls-files"], {
-      encoding: "utf8",
-      maxBuffer: MAX_OUTPUT_BYTES,
-    }),
-  );
+  const tracked = execFileSync("git", ["-C", REACT_CORPUS, "ls-files"], {
+    encoding: "utf8",
+    maxBuffer: MAX_OUTPUT_BYTES,
+  }).split("\n");
   const pkgFiles = tracked.filter(
     (p) =>
       p.startsWith(`${COMPILER_SRC}/`) &&
@@ -371,7 +372,7 @@ function measurePayloadBpe(): PayloadMetrics {
       codemap_tokens_cl100k: pmCm.tokensCl100k,
     },
     symbol_lookup: {
-      default_lines: splitLines(grepEnv).filter((l) => l.length > 0).length,
+      default_lines: grepEnv.split("\n").filter((l) => l.length > 0).length,
       default_bytes: slGrep.bytes,
       default_tokens_o200k: slGrep.tokensO200k,
       default_tokens_cl100k: slGrep.tokensCl100k,
@@ -794,7 +795,7 @@ async function runAntigravity(
   let toolCalls = 0;
   let codemapCalls = 0;
   let spillovers = 0;
-  for (const line of splitLines(stdout)) {
+  for (const line of stdout.split("\n")) {
     if (line.length > 0) {
       const event: unknown = JSON.parse(line);
       if (!validateAgyStreamEvent(event)) {

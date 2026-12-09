@@ -1,0 +1,254 @@
+{
+  "$ref": "#/definitions/OracleReport",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "OracleComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_count": {
+          "type": "number"
+        },
+        "false_negative_items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "false_negatives": {
+          "type": "number"
+        },
+        "false_positive_items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "false_positives": {
+          "type": "number"
+        },
+        "oracle_count": {
+          "type": "number"
+        },
+        "precision": {
+          "type": ["number", "null"]
+        },
+        "recall": {
+          "type": ["number", "null"]
+        },
+        "true_positives": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "oracle_count",
+        "codemap_count",
+        "true_positives",
+        "false_positives",
+        "false_negatives",
+        "precision",
+        "recall",
+        "false_positive_items",
+        "false_negative_items"
+      ],
+      "type": "object"
+    },
+    "OracleConfigDiagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string"
+        },
+        "tsconfig": {
+          "type": "string"
+        }
+      },
+      "required": ["tsconfig", "code", "message"],
+      "type": "object"
+    },
+    "OracleGraph": {
+      "additionalProperties": false,
+      "properties": {
+        "declaration_files": {
+          "type": "number"
+        },
+        "external_references": {
+          "type": "number"
+        },
+        "import_references": {
+          "type": "number"
+        },
+        "internal_edges": {
+          "type": "number"
+        },
+        "source_files": {
+          "type": "number"
+        },
+        "tracked_files": {
+          "type": "number"
+        },
+        "tsconfig_files": {
+          "type": "number"
+        },
+        "unresolved_references": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "tracked_files",
+        "source_files",
+        "declaration_files",
+        "tsconfig_files",
+        "import_references",
+        "internal_edges",
+        "external_references",
+        "unresolved_references"
+      ],
+      "type": "object"
+    },
+    "OracleHub": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_importers": {
+          "type": "number"
+        },
+        "codemap_transitive_dependents": {
+          "type": "number"
+        },
+        "oracle_importers": {
+          "type": "number"
+        },
+        "oracle_transitive_dependents": {
+          "type": "number"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "codemap_importers",
+        "oracle_importers",
+        "codemap_transitive_dependents",
+        "oracle_transitive_dependents"
+      ],
+      "type": "object"
+    },
+    "OracleReport": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_version": {
+          "type": "string"
+        },
+        "config_diagnostics": {
+          "items": {
+            "$ref": "#/definitions/OracleConfigDiagnostic"
+          },
+          "type": "array"
+        },
+        "corpus_commit": {
+          "type": "string"
+        },
+        "corpus_root": {
+          "type": "string"
+        },
+        "covering_tests": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "direct_importers": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "generated_at": {
+          "type": "string"
+        },
+        "graph": {
+          "$ref": "#/definitions/OracleGraph"
+        },
+        "hubs": {
+          "items": {
+            "$ref": "#/definitions/OracleHub"
+          },
+          "type": "array"
+        },
+        "symbols": {
+          "items": {
+            "$ref": "#/definitions/OracleSymbolQuery"
+          },
+          "type": "array"
+        },
+        "target": {
+          "type": "string"
+        },
+        "test_packages": {
+          "items": {
+            "$ref": "#/definitions/OracleTestPackage"
+          },
+          "type": "array"
+        },
+        "transitive_dependents": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "typescript_version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "generated_at",
+        "corpus_root",
+        "corpus_commit",
+        "typescript_version",
+        "codemap_version",
+        "graph",
+        "config_diagnostics",
+        "target",
+        "transitive_dependents",
+        "direct_importers",
+        "test_packages",
+        "covering_tests",
+        "symbols",
+        "hubs"
+      ],
+      "type": "object"
+    },
+    "OracleSymbolQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_outside_oracle_scope": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "comparison": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": ["query", "comparison", "codemap_outside_oracle_scope"],
+      "type": "object"
+    },
+    "OracleTestPackage": {
+      "additionalProperties": false,
+      "properties": {
+        "jest_version": {
+          "type": ["string", "null"]
+        },
+        "listed_tests": {
+          "type": "number"
+        },
+        "oracle_dependents": {
+          "type": "number"
+        },
+        "package_dir": {
+          "type": "string"
+        }
+      },
+      "required": ["package_dir", "jest_version", "listed_tests", "oracle_dependents"],
+      "type": "object"
+    }
+  }
+}

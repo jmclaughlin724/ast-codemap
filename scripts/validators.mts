@@ -42,6 +42,7 @@ import hermesUsageSchema from "../schemas/reports/hermes-usage.schema.json" with
 import benchReportSchema from "../schemas/reports/headless-agent-benchmarks.schema.json" with { type: "json" };
 import marketingManifestSchema from "../schemas/reports/marketing-manifest.schema.json" with { type: "json" };
 import ogManifestSchema from "../schemas/reports/og-manifest.schema.json" with { type: "json" };
+import oracleReportSchema from "../schemas/reports/oracle-measurements.schema.json" with { type: "json" };
 import releaseStampSchema from "../schemas/reports/release-stamp.schema.json" with { type: "json" };
 import visualWidgetsSchema from "../schemas/reports/visual-widgets.schema.json" with { type: "json" };
 import type {
@@ -50,6 +51,7 @@ import type {
   HermesUsage,
   MarketingManifest,
   OgManifest,
+  OracleReport,
   ReleaseStamp,
 } from "./report-types.ts";
 
@@ -108,3 +110,5 @@ export function pluginIdentity(manifest: unknown): PluginIdentity {
   }
   return { version: manifest.version, repository: manifest.repository };
 }
+
+export const validateOracleReport = ajvDraft07.compile<OracleReport>(oracleReportSchema);

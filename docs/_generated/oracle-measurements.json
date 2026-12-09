@@ -1,0 +1,302 @@
+{
+  "generated_at": "2026-12-09T16:07:12.031Z",
+  "corpus_root": "target/bench/react",
+  "corpus_commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
+  "typescript_version": "6.0.3",
+  "codemap_version": "codemap 0.3.1",
+  "graph": {
+    "tracked_files": 7280,
+    "source_files": 4447,
+    "declaration_files": 19,
+    "tsconfig_files": 16,
+    "import_references": 11048,
+    "internal_edges": 6864,
+    "external_references": 2372,
+    "unresolved_references": 1061
+  },
+  "config_diagnostics": [
+    {
+      "tsconfig": "compiler/apps/playground/tsconfig.json",
+      "code": 18003,
+      "message": "No inputs were found in config file '/Users/johnmclaughlin/projects/ast-codemap/target/bench/react/compiler/apps/playground/tsconfig.json'. Specified 'include' paths were '[\"next-env.d.ts\",\"**/*.ts\",\"**/*.tsx\",\".next/types/**/*.ts\"]' and 'exclude' paths were '[\"node_modules\",\"../../../**\"]'."
+    }
+  ],
+  "target": "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts",
+  "transitive_dependents": {
+    "oracle_count": 160,
+    "codemap_count": 149,
+    "true_positives": 149,
+    "false_positives": 0,
+    "false_negatives": 11,
+    "precision": 1,
+    "recall": 0.93125,
+    "false_positive_items": [],
+    "false_negative_items": [
+      "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Suppression.ts",
+      "compiler/packages/babel-plugin-react-compiler/src/HIR/ComputeUnconditionalBlocks.ts",
+      "compiler/packages/babel-plugin-react-compiler/src/Optimization/OptimizePropsMethodCalls.ts",
+      "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/FlattenReactiveLoopsHIR.ts",
+      "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/FlattenScopesWithHooksOrUseHIR.ts",
+      "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/PruneAlwaysInvalidatingScopes.ts",
+      "compiler/packages/babel-plugin-react-compiler/src/Transform/NameAnonymousFunctions.ts",
+      "compiler/packages/babel-plugin-react-compiler/src/Validation/ValidateNoJSXInTryStatement.ts",
+      "compiler/packages/babel-plugin-react-compiler/src/Validation/ValidateStaticComponents.ts",
+      "compiler/packages/babel-plugin-react-compiler/src/__tests__/envConfig-test.ts",
+      "compiler/packages/babel-plugin-react-compiler/src/__tests__/test-utils/validateNoUseBeforeDefine.ts"
+    ]
+  },
+  "direct_importers": {
+    "oracle_count": 4,
+    "codemap_count": 4,
+    "true_positives": 4,
+    "false_positives": 0,
+    "false_negatives": 0,
+    "precision": 1,
+    "recall": 1,
+    "false_positive_items": [],
+    "false_negative_items": []
+  },
+  "test_packages": [
+    {
+      "package_dir": "compiler",
+      "jest_version": "29.0.3",
+      "listed_tests": 1876,
+      "oracle_dependents": 5
+    },
+    {
+      "package_dir": "compiler/packages/babel-plugin-react-compiler",
+      "jest_version": "29.0.3",
+      "listed_tests": 11,
+      "oracle_dependents": 123
+    },
+    {
+      "package_dir": "compiler/packages/eslint-plugin-react-compiler",
+      "jest_version": "29.5.0",
+      "listed_tests": 10,
+      "oracle_dependents": 13
+    },
+    {
+      "package_dir": "compiler/packages/react-compiler-healthcheck",
+      "jest_version": null,
+      "listed_tests": 0,
+      "oracle_dependents": 2
+    },
+    {
+      "package_dir": "compiler/packages/react-mcp-server",
+      "jest_version": "29.7.0",
+      "listed_tests": 0,
+      "oracle_dependents": 2
+    },
+    {
+      "package_dir": "compiler/packages/snap",
+      "jest_version": null,
+      "listed_tests": 0,
+      "oracle_dependents": 5
+    },
+    {
+      "package_dir": "fixtures/eslint-v10",
+      "jest_version": null,
+      "listed_tests": 0,
+      "oracle_dependents": 1
+    },
+    {
+      "package_dir": "fixtures/eslint-v9",
+      "jest_version": null,
+      "listed_tests": 0,
+      "oracle_dependents": 1
+    },
+    {
+      "package_dir": "packages/eslint-plugin-react-hooks",
+      "jest_version": "30.4.1",
+      "listed_tests": 4,
+      "oracle_dependents": 8
+    }
+  ],
+  "covering_tests": {
+    "oracle_count": 19,
+    "codemap_count": 8,
+    "true_positives": 8,
+    "false_positives": 0,
+    "false_negatives": 11,
+    "precision": 1,
+    "recall": 0.42105263157894735,
+    "false_positive_items": [],
+    "false_negative_items": [
+      "compiler/packages/babel-plugin-react-compiler/src/__tests__/envConfig-test.ts",
+      "compiler/packages/eslint-plugin-react-compiler/__tests__/ImpureFunctionCallsRule-test.ts",
+      "compiler/packages/eslint-plugin-react-compiler/__tests__/InvalidHooksRule-test.ts",
+      "compiler/packages/eslint-plugin-react-compiler/__tests__/NoAmbiguousJsxRule-test.ts",
+      "compiler/packages/eslint-plugin-react-compiler/__tests__/NoCapitalizedCallsRule-test.ts",
+      "compiler/packages/eslint-plugin-react-compiler/__tests__/NoRefAccessInRender-tests.ts",
+      "compiler/packages/eslint-plugin-react-compiler/__tests__/PluginTest-test.ts",
+      "compiler/packages/eslint-plugin-react-compiler/__tests__/ReactCompilerRuleTypescript-test.ts",
+      "compiler/packages/eslint-plugin-react-compiler/__tests__/RustBackend-test.ts",
+      "packages/eslint-plugin-react-hooks/__tests__/ReactCompilerRuleFlow-test.ts",
+      "packages/eslint-plugin-react-hooks/__tests__/ReactCompilerRuleTypescript-test.ts"
+    ]
+  },
+  "symbols": [
+    {
+      "query": "Environment",
+      "comparison": {
+        "oracle_count": 32,
+        "codemap_count": 21,
+        "true_positives": 21,
+        "false_positives": 0,
+        "false_negatives": 11,
+        "precision": 1,
+        "recall": 0.65625,
+        "false_positive_items": [],
+        "false_negative_items": [
+          "packages/react-devtools-shared/src/__tests__/utils.js:287:createEnvironmentNameFilter",
+          "packages/react-devtools-shared/src/backend/agent.js:1084:getEnvironmentNames",
+          "packages/react-devtools-shared/src/backend/fiber/renderer.js:277:knownEnvironmentNames",
+          "packages/react-devtools-shared/src/backend/fiber/shared/DevToolsFiberInspection.js:59:getSecondaryEnvironmentName",
+          "packages/react-devtools-shared/src/backend/utils/index.js:254:isReactNativeEnvironment",
+          "packages/react-devtools-shared/src/devtools/views/Settings/SettingsModalContext.js:41:fetchEnvironmentNames",
+          "packages/react-devtools-shared/src/devtools/views/SuspenseTab/SuspenseEnvironmentColors.js:12:getClassNameForEnvironment",
+          "packages/react-devtools-shared/src/frontend/types.js:122:EnvironmentNameComponentFilter",
+          "packages/react-devtools-shared/src/frontend/types.js:94:ComponentFilterEnvironmentName",
+          "packages/react-reconciler/src/ReactFiberAct.js:12:isConcurrentActEnvironment",
+          "packages/shared/ReactTypes.js:240:ReactEnvironmentInfo"
+        ]
+      },
+      "codemap_outside_oracle_scope": [
+        "compiler/crates/react_compiler_hir/src/environment.rs:1083:test_environment_has_globals",
+        "compiler/crates/react_compiler_hir/src/environment.rs:41:Environment",
+        "compiler/crates/react_compiler_hir/src/environment_config.rs:81:EnvironmentConfig",
+        "compiler/crates/react_compiler_hir/src/lib.rs:3:environment",
+        "compiler/crates/react_compiler_hir/src/lib.rs:4:environment_config",
+        "compiler/crates/react_compiler_lowering/src/hir_builder.rs:245:environment",
+        "compiler/crates/react_compiler_lowering/src/hir_builder.rs:250:environment_mut"
+      ]
+    },
+    {
+      "query": "lower",
+      "comparison": {
+        "oracle_count": 31,
+        "codemap_count": 30,
+        "true_positives": 30,
+        "false_positives": 0,
+        "false_negatives": 1,
+        "precision": 1,
+        "recall": 0.967741935483871,
+        "false_positive_items": [],
+        "false_negative_items": [
+          "packages/react-reconciler/src/ReactEventPriorities.js:37:lowerEventPriority"
+        ]
+      },
+      "codemap_outside_oracle_scope": [
+        "compiler/crates/react_compiler_diagnostics/src/js_string.rs:329:lowercase_hex_markers_are_not_decoded",
+        "compiler/crates/react_compiler_hir/src/lib.rs:1201:LoweredFunction",
+        "compiler/crates/react_compiler_inference/src/analyse_functions.rs:99:lower_with_mutation_aliasing",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:2584:lower_block_statement",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:2597:lower_block_statement_with_scope",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:2610:lower_block_statement_inner",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:268:lower_value_to_temporary",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:283:lower_value_to_temporary_at",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:2991:lower_statement",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:299:lower_expression_to_temporary",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:363:lower_identifier",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:4277:lower",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:437:lower_arguments",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:4385:lower_identifier_for_assignment",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:4476:lower_assignment",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:4497:lower_assignment_at",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:474:LoweredMemberExpression",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:480:lower_member_expression",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:487:lower_member_expression_with_object",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:5242:lower_optional_member_expression",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:5256:lower_optional_member_expression_impl",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:5372:lower_optional_call_expression",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:5379:lower_optional_call_expression_impl",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:5554:lower_function_to_value",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:5579:lower_function",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:567:lower_member_expression_impl",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:5760:lower_function_declaration",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:5969:lower_function_for_object_method",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:6041:lower_inner",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:6306:lower_jsx_element_name",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:6365:lower_jsx_member_expression",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:6404:lower_jsx_element",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:6533:lower_object_method",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:656:lower_expression",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:6578:lower_object_property_key",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:6617:lower_reorderable_expression",
+        "compiler/crates/react_compiler_lowering/src/build_hir.rs:6778:lower_type_annotation"
+      ]
+    }
+  ],
+  "hubs": [
+    {
+      "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/HIR.ts",
+      "codemap_importers": 51,
+      "oracle_importers": 51,
+      "codemap_transitive_dependents": 158,
+      "oracle_transitive_dependents": 160
+    },
+    {
+      "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/index.ts",
+      "codemap_importers": 66,
+      "oracle_importers": 66,
+      "codemap_transitive_dependents": 158,
+      "oracle_transitive_dependents": 160
+    },
+    {
+      "path": "compiler/packages/babel-plugin-react-compiler/src/CompilerError.ts",
+      "codemap_importers": 69,
+      "oracle_importers": 68,
+      "codemap_transitive_dependents": 153,
+      "oracle_transitive_dependents": 162
+    },
+    {
+      "path": "compiler/packages/babel-plugin-react-compiler/src/Utils/Result.ts",
+      "codemap_importers": 12,
+      "oracle_importers": 12,
+      "codemap_transitive_dependents": 154,
+      "oracle_transitive_dependents": 163
+    },
+    {
+      "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/SourceLocation.ts",
+      "codemap_importers": 7,
+      "oracle_importers": 7,
+      "codemap_transitive_dependents": 154,
+      "oracle_transitive_dependents": 163
+    },
+    {
+      "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/Environment.ts",
+      "codemap_importers": 24,
+      "oracle_importers": 24,
+      "codemap_transitive_dependents": 149,
+      "oracle_transitive_dependents": 160
+    },
+    {
+      "path": "compiler/packages/babel-plugin-react-compiler/src/Utils/utils.ts",
+      "codemap_importers": 49,
+      "oracle_importers": 49,
+      "codemap_transitive_dependents": 155,
+      "oracle_transitive_dependents": 163
+    },
+    {
+      "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/Types.ts",
+      "codemap_importers": 4,
+      "oracle_importers": 4,
+      "codemap_transitive_dependents": 143,
+      "oracle_transitive_dependents": 160
+    },
+    {
+      "path": "compiler/packages/babel-plugin-react-compiler/src/index.ts",
+      "codemap_importers": 56,
+      "oracle_importers": 56,
+      "codemap_transitive_dependents": 154,
+      "oracle_transitive_dependents": 160
+    },
+    {
+      "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/visitors.ts",
+      "codemap_importers": 41,
+      "oracle_importers": 41,
+      "codemap_transitive_dependents": 146,
+      "oracle_transitive_dependents": 160
+    }
+  ]
+}

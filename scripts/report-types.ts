@@ -348,3 +348,86 @@ export interface HermesUsage {
   auxiliary?: HermesAuxiliaryUsage;
   total_including_auxiliary?: HermesUsageTotal;
 }
+
+/** One codemap answer set against the TypeScript oracle's answer to the same question. */
+export interface OracleComparison {
+  oracle_count: number;
+  codemap_count: number;
+  true_positives: number;
+  false_positives: number;
+  false_negatives: number;
+  /** `true_positives / codemap_count`; null when codemap returned nothing. */
+  precision: number | null;
+  /** `true_positives / oracle_count`; null when the oracle found nothing. */
+  recall: number | null;
+  /** Items codemap returned that the oracle did not, sorted. */
+  false_positive_items: string[];
+  /** Items the oracle found that codemap did not return, sorted. */
+  false_negative_items: string[];
+}
+
+/** The import graph TypeScript resolves over the corpus's tracked source files. */
+export interface OracleGraph {
+  tracked_files: number;
+  /** Tracked files TypeScript parses as JS or TS and that are not declaration files. */
+  source_files: number;
+  declaration_files: number;
+  tsconfig_files: number;
+  /** `preProcessFile` import references in the source files. */
+  import_references: number;
+  /** Distinct importer-to-source-file pairs. */
+  internal_edges: number;
+  /** References TypeScript resolved to a file that is not a tracked source file. */
+  external_references: number;
+  unresolved_references: number;
+}
+
+export interface OracleConfigDiagnostic {
+  tsconfig: string;
+  code: number;
+  message: string;
+}
+
+/** The Jest that decides which oracle dependents in one package are tests. */
+export interface OracleTestPackage {
+  /** Directory of the nearest `package.json` of one or more oracle dependents. */
+  package_dir: string;
+  /** `jest --version` of `<package_dir>/node_modules/.bin/jest`; null when yarn linked none there. */
+  jest_version: string | null;
+  /** Files `jest --listTests` lists when run in `package_dir`. */
+  listed_tests: number;
+  oracle_dependents: number;
+}
+
+export interface OracleSymbolQuery {
+  query: string;
+  comparison: OracleComparison;
+  /** codemap hits in files TypeScript does not parse as JS or TS (Rust, Python, ...), sorted. */
+  codemap_outside_oracle_scope: string[];
+}
+
+export interface OracleHub {
+  path: string;
+  codemap_importers: number;
+  oracle_importers: number;
+  codemap_transitive_dependents: number;
+  oracle_transitive_dependents: number;
+}
+
+/** `docs/_generated/oracle-measurements.json`, written by `scripts/measure-oracle.mts`. */
+export interface OracleReport {
+  generated_at: string;
+  corpus_root: string;
+  corpus_commit: string;
+  typescript_version: string;
+  codemap_version: string;
+  graph: OracleGraph;
+  config_diagnostics: OracleConfigDiagnostic[];
+  target: string;
+  transitive_dependents: OracleComparison;
+  direct_importers: OracleComparison;
+  test_packages: OracleTestPackage[];
+  covering_tests: OracleComparison;
+  symbols: OracleSymbolQuery[];
+  hubs: OracleHub[];
+}

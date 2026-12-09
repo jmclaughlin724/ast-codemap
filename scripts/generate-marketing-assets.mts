@@ -11,29 +11,44 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, extname, join, relative, resolve } from "node:path";
+import { basename, extname, join } from "node:path";
 import { render } from "takumi-js";
 import type { ContainerNode, FontLoader, Node } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
+import { COUNT, TOKEN_COUNT } from "../components/scripts/format.ts";
 import {
-  benchAgent,
+  DISPLAY,
+  FONT_FAMILIES,
+  MONO,
+  REPO_ROOT,
   readBenchReport,
   readPluginVersion,
   readVisualWidgets,
-  svgDataUri,
 } from "./generated-inputs.mts";
-import { measuredAgents, microMedianMs } from "./measurement-lookups.ts";
+import {
+  benchAgent,
+  benchComparison,
+  benchRun,
+  hubName,
+  measuredAgents,
+  microMedianMs,
+} from "./measurement-lookups.ts";
 import type {
   AgentBenchSummary,
   MarketingGif,
   MarketingManifest,
   MarketingVideo,
   RunMetrics,
-  RunMode,
-  TaskComparison,
-  TaskId,
 } from "./report-types.ts";
 
 if (!import.meta.filename.endsWith(".mts")) {
@@ -42,7 +57,6 @@ if (!import.meta.filename.endsWith(".mts")) {
   );
 }
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
 const IMG_DIR = join(REPO_ROOT, "marketing", "assets", "images");
 const VID_DIR = join(REPO_ROOT, "marketing", "assets", "videos");
 const GIF_DIR = join(REPO_ROOT, "marketing", "assets", "gifs");
@@ -58,22 +72,6 @@ const WIDGETS = readVisualWidgets();
 /* Every figure the visuals show, read or computed once from the two files    */
 /* -------------------------------------------------------------------------- */
 
-function benchComparison(agent: AgentBenchSummary, task: TaskId): TaskComparison {
-  const comparison = agent.tasks[task];
-  if (comparison === undefined) {
-    throw new Error(`headless-agent-benchmarks.json has no ${task} task for "${agent.id}"`);
-  }
-  return comparison;
-}
-
-function benchRun(agent: AgentBenchSummary, task: TaskId, mode: RunMode): RunMetrics {
-  const run = benchComparison(agent, task)[mode];
-  if (run === null) {
-    throw new Error(`headless-agent-benchmarks.json has no ${mode} ${task} run for "${agent.id}"`);
-  }
-  return run;
-}
-
 /** An optional report field the visuals show; the report must hold it. */
 function measured(value: number | null | undefined, field: string): number {
   if (value === undefined || value === null) {
@@ -85,7 +83,7 @@ function measured(value: number | null | undefined, field: string): number {
 interface AgentFigures {
   /** The report's display name. */
   name: string;
-  icon: string;
+  icon: Uint8Array;
   defaultTokens: number;
   codemapTokens: number;
   /** `aggregate.total_reduction_pct`, rounded. */
@@ -104,14 +102,14 @@ function agentFigures(agent: AgentBenchSummary): AgentFigures {
   const speedRatio = totals.default_duration_ms / totals.codemap_duration_ms;
   return {
     name: agent.name,
-    icon: svgDataUri(`public${agent.logo}`),
+    icon: readFileSync(join(REPO_ROOT, `public${agent.logo}`)),
     defaultTokens: totals.default_total_tokens,
     codemapTokens: totals.codemap_total_tokens,
     cutPct: Math.round(totals.total_reduction_pct),
     speedRatio,
     speedup: speedRatio.toFixed(1),
     codemapPct: (totals.codemap_total_tokens / totals.default_total_tokens) * 100,
-    proof: `${fmtTok(totals.default_total_tokens)} -> ${fmtTok(totals.codemap_total_tokens)} tok · ${totals.default_turns} -> ${totals.codemap_turns} turns`,
+    proof: `${TOKEN_COUNT.format(totals.default_total_tokens)} -> ${TOKEN_COUNT.format(totals.codemap_total_tokens)} tok · ${totals.default_turns} -> ${totals.codemap_turns} turns`,
   };
 }
 
@@ -173,9 +171,9 @@ const BLAST_TOKEN_RATIO = Math.round(
 
 /* The focused package map, against reading the package's source. */
 const MAP_PAYLOAD = BENCH.payloads.package_map;
-const MAP_DEFAULT_TOK = fmtTok(MAP_PAYLOAD.default_tokens_o200k);
+const MAP_DEFAULT_TOK = TOKEN_COUNT.format(MAP_PAYLOAD.default_tokens_o200k);
 const MAP_CODEMAP_TOK = `${(MAP_PAYLOAD.codemap_tokens_o200k / 1000).toFixed(1)}k`;
-const MAP_CODEMAP_TOK_EXACT = fmtComma(MAP_PAYLOAD.codemap_tokens_o200k);
+const MAP_CODEMAP_TOK_EXACT = COUNT.format(MAP_PAYLOAD.codemap_tokens_o200k);
 const MAP_TOKEN_RATIO = Math.round(
   MAP_PAYLOAD.default_tokens_o200k / MAP_PAYLOAD.codemap_tokens_o200k,
 );
@@ -185,7 +183,7 @@ const MAP_CODEMAP_KB = (MAP_PAYLOAD.codemap_bytes / 1000).toFixed(1);
 const BLAST = WIDGETS.blast_radius;
 const GREP_RECALL = BLAST.grep_recall_pct.toFixed(1);
 const GREP_MISSED_PCT = Math.round(100 - BLAST.grep_recall_pct);
-const IMPORT_EDGES = fmtComma(WIDGETS.corpus.import_edges);
+const IMPORT_EDGES = COUNT.format(WIDGETS.corpus.import_edges);
 const INDEX_MIB = (WIDGETS.corpus.index_db_bytes / (1024 * 1024)).toFixed(1);
 
 const SUITES = WIDGETS.covering_tests.suites;
@@ -205,7 +203,7 @@ const HUBS_MISSED_BY_GLOB = HUB_COUNT - HUBS.glob_true_positives;
 const MAP_MS_TEXT = String(Math.round(HUBS.map_ms));
 const TOP_HUBS = HUBS.hubs.slice(0, 4).map((hub, index) => ({
   rank: `#${index + 1}`,
-  file: relative(HUBS.focus, hub.path),
+  file: hubName(WIDGETS, hub.path),
   deps: `${hub.importers} importers`,
 }));
 const TOP_HUB_NAMES = TOP_HUBS.slice(0, 2)
@@ -234,8 +232,8 @@ const CODEOWNERS_MS_TEXT = microMedianMs(
 ).toFixed(1);
 
 const ICONS = {
-  logo: svgDataUri("public/logo.svg"),
-  mcp: svgDataUri("public/agents/mcp.svg"),
+  logo: readFileSync(join(REPO_ROOT, "public", "logo.svg")),
+  mcp: readFileSync(join(REPO_ROOT, "public", "agents", "mcp.svg")),
 };
 
 const PALETTE = {
@@ -267,18 +265,6 @@ const PALETTE = {
   blueTint: "rgba(116, 176, 255, 0.15)",
   blueBorder: "rgba(116, 176, 255, 0.45)",
 };
-
-const DISPLAY = '"Hanken Grotesk"';
-const MONO = '"IBM Plex Mono"';
-
-function fmtTok(n: number): string {
-  if (n < 1000) return `${Math.round(n)}`;
-  return `${Math.round(n / 1000)}k`;
-}
-
-function fmtComma(n: number): string {
-  return Math.round(n).toLocaleString("en-US");
-}
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -2238,7 +2224,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
           style: { display: "flex", gap: 14 },
           children: [
             { l: "TIME", v: `${timeSec.toFixed(1)}s` },
-            { l: "TOKENS", v: fmtTok(tok) },
+            { l: "TOKENS", v: TOKEN_COUNT.format(tok) },
             { l: "COST", v: `$${cost}` },
             { l: "CALLS", v: `${calls}` },
           ].map((k) =>
@@ -2753,7 +2739,7 @@ function renderZeroTouchFrame(t: number): ContainerNode {
                               fontSize: 26,
                               fontWeight: 700,
                             }),
-                            text(`${fmtComma(edgesDone)} import edges · ${msDone} ms`, {
+                            text(`${COUNT.format(edgesDone)} import edges · ${msDone} ms`, {
                               color: idxProg >= 0.99 ? PALETTE.green : PALETTE.brandBright,
                               fontFamily: MONO,
                               fontSize: 24,
@@ -2933,7 +2919,7 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
                       fontSize: 21,
                       fontWeight: 700,
                     }),
-                    text(`${fmtTok(curDef)} tok`, {
+                    text(`${TOKEN_COUNT.format(curDef)} tok`, {
                       color: PALETTE.muted,
                       fontFamily: MONO,
                       fontSize: 23,
@@ -2956,7 +2942,7 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
                       fontSize: 21,
                       fontWeight: 700,
                     }),
-                    text(`${fmtTok(curCm)} tok`, {
+                    text(`${TOKEN_COUNT.format(curCm)} tok`, {
                       color: PALETTE.ink,
                       fontFamily: MONO,
                       fontSize: 23,
@@ -3309,7 +3295,7 @@ function renderContextCrushFrame(t: number): ContainerNode {
                   ),
                 ],
               }),
-              text(`${fmtComma(rawTok)} tokens`, {
+              text(`${COUNT.format(rawTok)} tokens`, {
                 color: PALETTE.red,
                 fontFamily: DISPLAY,
                 fontSize: 64,
@@ -3361,7 +3347,7 @@ function renderContextCrushFrame(t: number): ContainerNode {
                   ),
                 ],
               }),
-              text(`${fmtComma(cmTok)} tokens`, {
+              text(`${COUNT.format(cmTok)} tokens`, {
                 color: PALETTE.green,
                 fontFamily: DISPLAY,
                 fontSize: 64,
@@ -3801,7 +3787,7 @@ function renderVerticalShortContext(t: number): ContainerNode {
                   }),
                 ],
               }),
-              text(`${fmtComma(curTok)} tokens`, {
+              text(`${COUNT.format(curTok)} tokens`, {
                 color: crushP > 0.9 ? PALETTE.green : PALETTE.brandBright,
                 fontFamily: DISPLAY,
                 fontSize: 82,
@@ -3989,10 +3975,7 @@ async function main() {
   mkdirSync(GIF_DIR, { recursive: true });
 
   console.log("Loading Hanken Grotesk & IBM Plex Mono fonts via takumi-js...");
-  const fonts = await googleFonts([
-    { name: "Hanken Grotesk", weight: [400, 500, 600, 700] },
-    { name: "IBM Plex Mono", weight: [400, 500, 600, 700] },
-  ]);
+  const fonts = await googleFonts(FONT_FAMILIES);
 
   const imageSpecs = [
     {

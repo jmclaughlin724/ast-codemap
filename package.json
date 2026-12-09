@@ -8,6 +8,7 @@
     "marketing:assets": "oxnode ./scripts/generate-marketing-assets.mts",
     "marketing:receipt": "oxnode ./scripts/repo-receipt.mts",
     "bench:agents": "oxnode ./scripts/bench-headless-agents.mts",
+    "bench:oracle": "oxnode ./scripts/measure-oracle.mts && oxfmt docs/_generated/oracle-measurements.json",
     "predev": "npm run types",
     "dev": "blume dev",
     "prebuild": "npm run types",
