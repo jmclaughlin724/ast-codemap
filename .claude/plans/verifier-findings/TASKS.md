@@ -236,4 +236,4 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance: the verifier's report lists the commands it ran with their exit codes and ends with `Verdict: PASS`.
 - Check: `npm run release:verify`
 - Predecessors: T1 to T14.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): in_progress; All gates exit 0 on HEAD `14a5e96`: `cargo fmt --all -- --check`, `cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (37 + 41 passed), `cargo publish --dry-run --locked --allow-dirty`, `npm --prefix schemas run generate` and `npm run types` (no drift), `agy plugin validate antigravity/ast-codemap --strict --json` (no findings), `npm run release:verify -- --allow-dirty` ("All verification gates passed for v0.3.1 (14a5e96)"), which runs oxfmt, oxlint, tsrs, both `claude plugin validate` checks and the five blume gates. Blocked: the constraint-verifier's first `run_command` was soft-denied in print mode ("user denied permission to run command"), because `~/.gemini/antigravity-cli/settings.json` allows only `mcp(*)`; granting command permission is the user's decision.
