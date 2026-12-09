@@ -38,6 +38,7 @@ import {
   errorsText,
   validateBenchReport,
   validateImpact,
+  validateProjectInfo,
   validateRepoMap,
   validateSymbolSearch,
   validateSyncHookOutput,
@@ -61,6 +62,7 @@ if (!import.meta.filename.endsWith(".mts")) {
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const CODEMAP_BIN = process.env["CODEMAP_BIN"] ?? join(REPO_ROOT, "target", "release", "codemap");
 const REACT_CORPUS = join(REPO_ROOT, "target", "bench", "react");
+const REACT_REPO = "facebook/react";
 const REACT_COMMIT = "edae846a9a17442c00429f2b15375afbfa0376c9";
 const BENCH_TMP = join(REPO_ROOT, "target", "bench", "worktrees");
 const BASELINE_DIR = join(BENCH_TMP, "react-baseline");
@@ -111,13 +113,13 @@ const AGENT_META: Record<AgentId, AgentMeta> = {
     id: "claude",
     name: "Claude Code",
     logo: "/agents/claude.svg",
-    cli: "claude -p",
+    cli: "@anthropic-ai/claude-agent-sdk query()",
   },
   codex: {
     id: "codex",
     name: "OpenAI Codex",
     logo: "/agents/codex.svg",
-    cli: "codex exec",
+    cli: "@openai/codex-sdk runStreamed()",
   },
   antigravity: {
     id: "antigravity",
@@ -273,13 +275,32 @@ function parseArgs(argv: string[]): CliOptions {
   return opts;
 }
 
-function cmdVersion(bin: string, args: string[] = ["--version"]): string {
-  try {
-    const out = execFileSync(bin, args, { encoding: "utf8", timeout: 15_000 }).trim();
-    return splitLines(out)[0] ?? "unknown";
-  } catch {
-    return "unknown";
+function agentVersion(agent: AgentId): string {
+  if (agent === "claude") {
+    return `@anthropic-ai/claude-agent-sdk ${claudeAgentSdkPackage.version}`;
   }
+  if (agent === "codex") {
+    return `@openai/codex-sdk ${codexSdkPackage.version}`;
+  }
+  const bin = agent === "antigravity" ? "agy" : "hermes";
+  const out = execFileSync(bin, ["--version"], { encoding: "utf8", timeout: 15_000 }).trim();
+  const firstLine = splitLines(out)[0];
+  if (firstLine === undefined || firstLine.length === 0) {
+    throw new Error(`${bin} --version printed nothing`);
+  }
+  return firstLine;
+}
+
+function measureIndexedFiles(): number {
+  const project: unknown = JSON.parse(
+    execFileSync(CODEMAP_BIN, ["project", "--json"], { cwd: REACT_CORPUS, encoding: "utf8" }),
+  );
+  if (!validateProjectInfo(project)) {
+    throw new Error(
+      `codemap project --json fails its output schema: ${errorsText(validateProjectInfo)}`,
+    );
+  }
+  return Object.values(project.languages).reduce((sum, count) => sum + count, 0);
 }
 
 function spawnCapture(
@@ -391,8 +412,6 @@ function measurePayloadBpe(): PayloadMetrics {
 
   const brGrep = measure(grepPipelineLines);
   const brHook = measure(hookCtx);
-  const brDensityO200k = brGrep.tokensO200k / Math.max(1, brGrep.bytes);
-  const brDensityCl100k = brGrep.tokensCl100k / Math.max(1, brGrep.bytes);
 
   const tracked = splitLines(
     execFileSync("git", ["-C", REACT_CORPUS, "ls-files"], {
@@ -408,11 +427,7 @@ function measurePayloadBpe(): PayloadMetrics {
   );
   const pkgRawParts: string[] = [];
   for (const rel of pkgFiles) {
-    try {
-      pkgRawParts.push(readFileSync(join(REACT_CORPUS, rel), "utf8"));
-    } catch {
-      // skip unreadable
-    }
+    pkgRawParts.push(readFileSync(join(REACT_CORPUS, rel), "utf8"));
   }
   const pmRaw = measure(pkgRawParts.join("\n"));
 
@@ -464,9 +479,9 @@ function measurePayloadBpe(): PayloadMetrics {
   const parsed: PayloadMetrics = {
     tokenizer: "tiktoken o200k_base (and cl100k_base)",
     blast_radius: {
-      default_bytes: 81600,
-      default_tokens_o200k: Math.round(81600 * brDensityO200k),
-      default_tokens_cl100k: Math.round(81600 * brDensityCl100k),
+      default_bytes: brGrep.bytes,
+      default_tokens_o200k: brGrep.tokensO200k,
+      default_tokens_cl100k: brGrep.tokensCl100k,
       codemap_bytes: brHook.bytes,
       codemap_tokens_o200k: brHook.tokensO200k,
       codemap_tokens_cl100k: brHook.tokensCl100k,
@@ -672,27 +687,17 @@ function setupWorktrees(): void {
 }
 
 function cleanupWorktrees(): void {
-  try {
+  if (existsSync(BASELINE_DIR)) {
     execFileSync("git", ["-C", REACT_CORPUS, "worktree", "remove", "--force", BASELINE_DIR], {
       stdio: "pipe",
     });
-  } catch {
-    // ignore
   }
-  try {
-    execFileSync("git", ["-C", REACT_CORPUS, "worktree", "prune"], { stdio: "pipe" });
-  } catch {
-    // ignore
-  }
+  execFileSync("git", ["-C", REACT_CORPUS, "worktree", "prune"], { stdio: "pipe" });
   rmSync(BENCH_TMP, { recursive: true, force: true });
   rmSync(join(REACT_CORPUS, ".codex"), { recursive: true, force: true });
   rmSync(join(REACT_CORPUS, ".gemini"), { recursive: true, force: true });
   if (savedGitExclude !== null) {
-    try {
-      writeFileSync(join(REACT_CORPUS, ".git", "info", "exclude"), savedGitExclude);
-    } catch {
-      // ignore
-    }
+    writeFileSync(join(REACT_CORPUS, ".git", "info", "exclude"), savedGitExclude);
     savedGitExclude = null;
   }
 }
@@ -710,6 +715,8 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     abortController.abort();
   }, timeoutMs);
   let result: SDKResultMessage | null = null;
+  let toolCalls = 0;
+  let codemapCalls = 0;
   try {
     for await (const message of query({
       prompt: task.prompt,
@@ -738,6 +745,15 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     })) {
       if (message.type === "result") {
         result = message;
+      } else if (message.type === "assistant") {
+        for (const block of message.message.content) {
+          if (block.type === "tool_use") {
+            toolCalls += 1;
+            if (block.name.includes("codemap")) {
+              codemapCalls += 1;
+            }
+          }
+        }
       }
     }
   } finally {
@@ -756,7 +772,7 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
   const totalTokens = freshInput + cacheRead + outputTokens;
   const freshTokens = freshInput + outputTokens;
   const modelIds = Object.keys(result.modelUsage);
-  const model = modelIds[0] ?? "claude";
+  const model = modelIds[0];
   const fullAnswer = result.subtype === "success" ? result.result : result.errors.join("\n");
   const grade = gradeAnswer(task.id, fullAnswer);
 
@@ -771,7 +787,8 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     cached_input_tokens: cacheRead,
     output_tokens: outputTokens,
     turns: result.num_turns,
-    tool_calls: Math.max(0, result.num_turns - 1),
+    tool_calls: toolCalls,
+    codemap_tool_calls: codemapCalls,
     duration_ms: result.duration_ms,
     cost_usd: Number(result.total_cost_usd.toFixed(4)),
     ...grade,
@@ -845,7 +862,6 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
     agent: "codex",
     mode,
     task: task.id,
-    model: "codex",
     total_tokens: totalTokens,
     fresh_tokens: freshTokens,
     fresh_input_tokens: freshInput,
@@ -1126,53 +1142,28 @@ async function runSequential<T>(
 }
 
 function hermesEnsureGateway(): void {
-  try {
-    execFileSync("hermes", ["gateway", "ensure"], { stdio: "pipe", timeout: 30_000 });
-    console.log("   Ensured Hermes gateway is running.");
-  } catch {
-    // ignore
-  }
+  execFileSync("hermes", ["gateway", "ensure"], { stdio: "pipe", timeout: 30_000 });
+  console.log("   Ensured Hermes gateway is running.");
 }
 
 function hermesRestartGateway(): void {
   try {
     execFileSync("hermes", ["gateway", "restart"], { stdio: "pipe", timeout: 30_000 });
-  } catch {
-    try {
-      execFileSync("hermes", ["gateway", "stop"], { stdio: "pipe", timeout: 15_000 });
-    } catch {
-      // ignore
-    }
+  } catch (err: unknown) {
+    console.error(
+      `   hermes gateway restart failed (${err instanceof Error ? err.message : String(err)}); ensuring a local runtime instead.`,
+    );
   }
   hermesEnsureGateway();
 }
 
 function hermesInstallCodemap(): boolean {
   console.log("   Installing temporary local codemap plugin in Hermes...");
-  try {
-    execFileSync("hermes", ["plugins", "install", "--enable", REPO_ROOT], {
-      stdio: "pipe",
-      timeout: 60_000,
-    });
-    return true;
-  } catch {
-    try {
-      execFileSync("hermes", ["plugins", "install", "--enable", `file://${REPO_ROOT}`], {
-        stdio: "pipe",
-        timeout: 60_000,
-      });
-      return true;
-    } catch {
-      console.log(
-        "   Local path not accepted by Hermes; falling back to jmclaughlin724/ast-codemap...",
-      );
-      execFileSync("hermes", ["plugins", "install", "--enable", "jmclaughlin724/ast-codemap"], {
-        stdio: "pipe",
-        timeout: 60_000,
-      });
-      return true;
-    }
-  }
+  execFileSync("hermes", ["plugins", "install", "--enable", `file://${REPO_ROOT}`], {
+    stdio: "pipe",
+    timeout: 60_000,
+  });
+  return true;
 }
 
 function hermesRemoveCodemap(): void {
@@ -1182,16 +1173,10 @@ function hermesRemoveCodemap(): void {
       timeout: 30_000,
     });
     console.log("   Removed temporary ast-codemap plugin from Hermes.");
-  } catch {
-    try {
-      execFileSync("hermes", ["plugins", "uninstall", "ast-codemap"], {
-        stdio: "pipe",
-        timeout: 30_000,
-      });
-      console.log("   Uninstalled temporary ast-codemap plugin from Hermes.");
-    } catch {
-      // ignore
-    }
+  } catch (err: unknown) {
+    console.error(
+      `   hermes plugins remove ast-codemap failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 }
 
@@ -1213,13 +1198,13 @@ function summarizeAgent(
   let cmRecallSum = 0;
   let recallCount = 0;
   let completedTaskCount = 0;
-  let model = "";
+  let model: string | undefined;
 
   for (const t of TASKS) {
     const d = taskRuns.default[t.id];
     const c = taskRuns.codemap[t.id];
     if (!d && !c) continue;
-    model = c?.model || d?.model || model;
+    model = c?.model ?? d?.model ?? model;
     if (d && c) {
       completedTaskCount += 1;
       defTotal += d.total_tokens;
@@ -1288,7 +1273,8 @@ function summarizeAgent(
 function persistCheckpoint(
   existingAgents: BenchAgents,
   payloads: PayloadMetrics,
-  versions: Record<AgentId, string>,
+  indexedFiles: number,
+  versions: Map<AgentId, string>,
   results: Record<AgentId, AgentTaskRuns>,
   selectedAgents: AgentId[],
 ) {
@@ -1296,7 +1282,11 @@ function persistCheckpoint(
   for (const a of selectedAgents) {
     const r = results[a];
     if (Object.keys(r.default).length > 0 || Object.keys(r.codemap).length > 0) {
-      agentsMap[a] = summarizeAgent(a, versions[a], r);
+      const version = versions.get(a);
+      if (version === undefined) {
+        throw new Error(`No version recorded for ${a}`);
+      }
+      agentsMap[a] = summarizeAgent(a, version, r);
     }
   }
   const orderedAgents: BenchAgents = {};
@@ -1310,9 +1300,9 @@ function persistCheckpoint(
   const output: BenchReport = {
     generated_at: new Date().toISOString(),
     corpus: {
-      repo: "facebook/react",
+      repo: REACT_REPO,
       commit: REACT_COMMIT,
-      indexed_files: 4584,
+      indexed_files: indexedFiles,
     },
     tasks: TASKS.map(({ id, label, short }) => ({ id, label, short })),
     payloads,
@@ -1322,6 +1312,13 @@ function persistCheckpoint(
   writeFileSync(OUT_FILE, `${JSON.stringify(output, null, 2)}\n`);
   return output;
 }
+
+const EMPTY_RESULTS: Record<AgentId, AgentTaskRuns> = {
+  claude: { default: {}, codemap: {} },
+  codex: { default: {}, codemap: {} },
+  antigravity: { default: {}, codemap: {} },
+  hermes: { default: {}, codemap: {} },
+};
 
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
@@ -1344,7 +1341,12 @@ async function main(): Promise<void> {
   }
 
   const payloads = measurePayloadBpe();
+  const indexedFiles = measureIndexedFiles();
   if (opts.payloadsOnly) {
+    if (opts.merge) {
+      persistCheckpoint(existingAgents, payloads, indexedFiles, new Map(), EMPTY_RESULTS, []);
+      console.log(`\nWrote measured payloads to ${OUT_FILE}; agent entries unchanged.`);
+    }
     console.log("\nPayloads-only mode complete.");
     return;
   }
@@ -1352,12 +1354,9 @@ async function main(): Promise<void> {
   const selectedAgents = opts.only ?? ALL_AGENTS;
   const selectedTasks = opts.tasks ? TASKS.filter((t) => opts.tasks?.includes(t.id)) : TASKS;
 
-  const versions: Record<AgentId, string> = {
-    claude: `@anthropic-ai/claude-agent-sdk ${claudeAgentSdkPackage.version}`,
-    codex: `@openai/codex-sdk ${codexSdkPackage.version}`,
-    antigravity: cmdVersion("agy"),
-    hermes: cmdVersion("hermes"),
-  };
+  const versions = new Map<AgentId, string>(
+    selectedAgents.map((agent) => [agent, agentVersion(agent)]),
+  );
 
   const results: Record<AgentId, AgentTaskRuns> = {
     claude: { default: {}, codemap: {} },
@@ -1367,7 +1366,7 @@ async function main(): Promise<void> {
   };
 
   const checkpoint = () =>
-    persistCheckpoint(existingAgents, payloads, versions, results, selectedAgents);
+    persistCheckpoint(existingAgents, payloads, indexedFiles, versions, results, selectedAgents);
 
   let hermesInstalled = false;
   setupWorktrees();

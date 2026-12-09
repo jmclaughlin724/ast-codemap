@@ -96,7 +96,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Owners: `git grep` output measured in `measurePayloadBpe`; `codemap map --json` (`RepoMapOutputSchema.indexed_files`); `SDKAssistantMessage` content blocks from `query()` for tool calls; `ThreadItem` events from `runStreamed()`; `ThreadOptions.model`.
 - Required change:
   - Blast-radius default payload: write the measured bytes and tokens.
-  - `corpus.indexed_files` from `codemap map --json`; `corpus.repo` from the corpus URL constant through `URL`.
+  - Edited 2026-12-09: `corpus.indexed_files` is the sum of `languages` in `codemap project --json` (`map --json` counts only parsed files); `corpus.repo` is the named constant `REACT_REPO` beside `REACT_COMMIT`, because the corpus has no remote and its identity is configuration, not a measurement.
   - `AGENT_META.cli` names the runner that actually runs. Claude `tool_calls` counts `tool_use` blocks. The Codex record holds no model unless one is passed to `startThread`; the report type makes `model` optional and the deck prints it only when present.
   - Each `catch` that discards an error either reports it and fails the run, or logs it with the command, for cleanup steps that must not mask the first failure.
   - Hermes plugin install uses the one form `hermes plugins install --help` documents for a local directory.
@@ -108,7 +108,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - After `--payloads-only --merge`, the `agents` object of the stored report is unchanged (compare with `git show HEAD:docs/_generated/headless-agent-benchmarks.json`).
 - Check: `npm run bench:agents -- --payloads-only`
 - Predecessors: T3, T4.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; `npm run bench:agents -- --payloads-only` exit 0 and prints the measured blast-radius bytes, equal to `git -C target/bench/react grep -n Pipeline | wc -c`; after `--payloads-only --merge` the `agents` object equalled the committed one (then the file was restored). Swallowed errors now fail or log with their command; Hermes installs through the documented Git URL form only.
 
 ## T7. Antigravity and Hermes output is read by its real field names
 

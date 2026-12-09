@@ -13,7 +13,7 @@ export interface RunMetrics {
   agent: AgentId;
   mode: RunMode;
   task: TaskId;
-  model: string;
+  model?: string | undefined;
   provider?: string | undefined;
   conversation_id?: string | undefined;
   total_tokens: number;
@@ -71,7 +71,7 @@ export interface AgentBenchSummary {
   logo: string;
   cli: string;
   cli_version: string;
-  model: string;
+  model?: string | undefined;
   completed_task_count: number;
   note?: string | undefined;
   aggregate: AgentAggregate;

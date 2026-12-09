@@ -104,7 +104,6 @@
         "logo",
         "cli",
         "cli_version",
-        "model",
         "completed_task_count",
         "aggregate",
         "tasks"
@@ -368,16 +367,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "agent",
-        "mode",
-        "task",
-        "model",
-        "total_tokens",
-        "fresh_tokens",
-        "turns",
-        "duration_ms"
-      ],
+      "required": ["agent", "mode", "task", "total_tokens", "fresh_tokens", "turns", "duration_ms"],
       "type": "object"
     },
     "RunMode": {
