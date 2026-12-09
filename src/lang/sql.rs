@@ -432,11 +432,14 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
             Statement::CreateTrigger(ct) => {
                 if let Some((_, _, display)) = split_object_name(&ct.name) {
                     let exported = !ct.temporary;
+                    // sqlparser gives `CREATE TRIGGER` an empty span (`ast/spans.rs`), so the line
+                    // comes from the trigger name's tokens.
+                    let line = line_from_span(ct.name.span(), line);
                     symbols.push(Symbol {
                         name: display,
                         kind: "trigger".to_string(),
                         line,
-                        end_line,
+                        end_line: end_line.max(line),
                         exported,
                         signature: rendered.clone(),
                     });
@@ -604,6 +607,30 @@ SELECT * FROM users JOIN orgs ON orgs.id = users.id;
         }
         if refs.contains(&"users") {
             bail!("CTE `users` must not emit a catalog ref: {refs:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn triggers_start_on_their_own_line() -> Result<()> {
+        let src = "\
+CREATE TABLE a (id INTEGER);
+CREATE TABLE b (id INTEGER);
+CREATE TRIGGER t1 AFTER INSERT ON a BEGIN
+    INSERT INTO b(id) VALUES (new.id);
+END;
+CREATE TRIGGER t2 AFTER DELETE ON a BEGIN
+    DELETE FROM b WHERE id = old.id;
+END;
+";
+        let x = extract(src, SqlDialect::Auto);
+        let lines: Vec<(&str, u32)> = x
+            .symbols
+            .iter()
+            .map(|s| (s.name.as_str(), s.line))
+            .collect();
+        if lines != [("a", 1), ("b", 2), ("t1", 3), ("t2", 6)] {
+            bail!("unexpected symbol lines: {lines:?}");
         }
         Ok(())
     }

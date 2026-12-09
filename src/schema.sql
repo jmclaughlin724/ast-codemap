@@ -37,10 +37,10 @@ CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name);
 CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
     name, content = 'symbols', content_rowid = 'id', tokenize = 'trigram'
 );
-CREATE TRIGGER IF NOT EXISTS symbols_ai AFTER INSERT ON symbols BEGIN
+CREATE TRIGGER symbols_ai AFTER INSERT ON symbols BEGIN
     INSERT INTO symbols_fts(rowid, name) VALUES (new.id, new.name);
 END;
-CREATE TRIGGER IF NOT EXISTS symbols_ad AFTER DELETE ON symbols BEGIN
+CREATE TRIGGER symbols_ad AFTER DELETE ON symbols BEGIN
     INSERT INTO symbols_fts(symbols_fts, rowid, name) VALUES ('delete', old.id, old.name);
 END;
 
