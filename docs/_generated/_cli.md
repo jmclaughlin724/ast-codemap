@@ -187,9 +187,9 @@ Handle an agent lifecycle hook event read from stdin
   - `history`:
     SessionStart (async): bring commit history up to date
   - `pre-edit`:
-    PreToolUse (Write, Edit, apply_patch): once per file per session, note dependents, tests, owners, co-changes
+    PreToolUse (Write, Edit, NotebookEdit, apply_patch): once per file per session, note dependents, tests, owners, co-changes
   - `post-edit`:
-    PostToolUse (Write, Edit, apply_patch, edit_file, write_file): re-index the file and report problems the edit introduced
+    PostToolUse (Write, Edit, NotebookEdit, apply_patch, edit_file, write_file): re-index the file and report problems the edit introduced
   - `file-changed`:
     FileChanged (async): re-sync after HEAD or a watched configuration file changes
   - `session-end`:

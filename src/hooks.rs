@@ -32,7 +32,7 @@ use crate::{
             SessionStartHookSpecificOutputHookEventName, SyncHookJsonOutput,
             SyncHookJsonOutputHookSpecificOutput,
         },
-        claude_code_tools::{FileEditInput, FileWriteInput},
+        claude_code_tools::{FileEditInput, FileWriteInput, NotebookEditInput},
         codex_post_tool_use_input::PostToolUseCommandInput,
         codex_post_tool_use_output::{
             PostToolUseCommandOutput, PostToolUseHookSpecificOutputWire,
@@ -88,9 +88,9 @@ pub enum Action {
     SessionStart,
     /// SessionStart (async): bring commit history up to date.
     History,
-    /// PreToolUse (Write, Edit, apply_patch): once per file per session, note dependents, tests, owners, co-changes.
+    /// PreToolUse (Write, Edit, NotebookEdit, apply_patch): once per file per session, note dependents, tests, owners, co-changes.
     PreEdit,
-    /// PostToolUse (Write, Edit, apply_patch, edit_file, write_file): re-index the file and report problems the edit introduced.
+    /// PostToolUse (Write, Edit, NotebookEdit, apply_patch, edit_file, write_file): re-index the file and report problems the edit introduced.
     PostEdit,
     /// FileChanged (async): re-sync after HEAD or a watched configuration file changes.
     FileChanged,
@@ -161,9 +161,16 @@ fn configured(cwd: &str) -> Result<Configured> {
     }
 }
 
-/// The `file_path` of an `Edit` or `Write` tool input (generated from the Agent SDK's tool types).
+/// The file an `Edit`, `Write` or `NotebookEdit` tool input names (generated from the Agent SDK's
+/// tool types). Claude Code's other tools that change files (`Bash`, `PowerShell`, MCP tools)
+/// name no file in their input, so the next sync picks their changes up.
 fn edited_file(tool_name: &str, tool_input: &serde_json::Value) -> Result<Option<PathBuf>> {
     Ok(match tool_name {
+        "NotebookEdit" => Some(
+            serde_json::from_value::<NotebookEditInput>(tool_input.clone())?
+                .notebook_path
+                .into(),
+        ),
         "Edit" => Some(
             serde_json::from_value::<FileEditInput>(tool_input.clone())?
                 .file_path
@@ -947,6 +954,16 @@ mod tests {
         let edited = edited_file(&i.tool_name, &i.tool_input)?;
         if edited != Some(PathBuf::from("/r/a.ts")) {
             bail!("unexpected edited_file: {edited:?}");
+        }
+        let notebook = edited_file(
+            "NotebookEdit",
+            &serde_json::json!({"notebook_path": "/r/n.ipynb", "new_source": "x"}),
+        )?;
+        if notebook != Some(PathBuf::from("/r/n.ipynb")) {
+            bail!("unexpected NotebookEdit path: {notebook:?}");
+        }
+        if edited_file("Bash", &serde_json::json!({"command": "echo x > /r/a.ts"}))?.is_some() {
+            bail!("a Bash input names no edited file");
         }
         let wrong = parse::<PreToolUseHookInput>(
             r#"{"session_id":"s","transcript_path":"/t","cwd":"/r","hook_event_name":"SessionEnd","reason":"other"}"#,
