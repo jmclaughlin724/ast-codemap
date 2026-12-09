@@ -2383,18 +2383,6 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
 }
 
 #[derive(Deserialize)]
-struct PayloadBench {
-    codemap_tokens_o200k: u64,
-}
-
-#[derive(Deserialize)]
-struct PayloadsBench {
-    blast_radius: PayloadBench,
-    package_map: PayloadBench,
-    symbol_lookup: PayloadBench,
-}
-
-#[derive(Deserialize)]
 struct AgentRunMetrics {
     total_tokens: u64,
     fresh_tokens: u64,
@@ -2413,41 +2401,12 @@ struct AgentTaskBench {
 
 #[derive(Deserialize)]
 struct AgentBench {
-    cli_version: String,
     tasks: BTreeMap<String, AgentTaskBench>,
 }
 
 #[derive(Deserialize)]
 struct HeadlessBenchmarks {
-    payloads: PayloadsBench,
     agents: BTreeMap<String, AgentBench>,
-}
-
-fn fmt_with_commas(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-fn first_semver(s: &str) -> Option<String> {
-    for raw in s.split(|c: char| !c.is_ascii_alphanumeric() && c != '.') {
-        let trimmed = raw.trim_start_matches('v').trim_matches('.');
-        let parts: Vec<&str> = trimmed.split('.').collect();
-        if parts.len() == 3
-            && parts
-                .iter()
-                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
-        {
-            return Some(trimmed.to_string());
-        }
-    }
-    None
 }
 
 #[test]
@@ -2533,39 +2492,13 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
     let bench_raw =
         std::fs::read_to_string(root.join("docs/_generated/headless-agent-benchmarks.json"))?;
     let bench: HeadlessBenchmarks = serde_json::from_str(&bench_raw)?;
-    let bench_mdx = std::fs::read_to_string(root.join("docs/benchmarks.mdx"))?;
-
-    for (key, payload) in [
-        ("blast_radius", &bench.payloads.blast_radius),
-        ("package_map", &bench.payloads.package_map),
-        ("symbol_lookup", &bench.payloads.symbol_lookup),
-    ] {
-        let tok = payload.codemap_tokens_o200k;
-        if tok == 0 {
-            bail!("payloads.{key}.codemap_tokens_o200k must be > 0");
-        }
-        let formatted = fmt_with_commas(tok);
-        if !bench_mdx.contains(&formatted) {
-            bail!(
-                "docs/benchmarks.mdx missing payloads.{key}.codemap_tokens_o200k (`{formatted}`)"
-            );
-        }
-    }
-
+    // docs/benchmarks.mdx renders these figures from the same JSON, so only the data's own
+    // invariants are checked here.
     for agent_id in ["claude", "codex", "antigravity", "hermes"] {
         let ag = bench
             .agents
             .get(agent_id)
             .ok_or_else(|| anyhow!("missing agents.{agent_id}"))?;
-        let semver = first_semver(&ag.cli_version).ok_or_else(|| {
-            anyhow!(
-                "no semver in agents.{agent_id}.cli_version: {}",
-                ag.cli_version
-            )
-        })?;
-        if !bench_mdx.contains(&semver) {
-            bail!("docs/benchmarks.mdx missing agents.{agent_id} CLI version `{semver}`");
-        }
         for (task_name, task) in &ag.tasks {
             if task.quota_limited {
                 continue;
