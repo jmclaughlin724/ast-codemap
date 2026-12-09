@@ -1,6 +1,6 @@
 {
   "version": "0.3.1",
-  "benchmarks_sha256": "7d42095b572e5c06390c8aae4fef38ff3673ec4c1cbb54e3f41d649ea62a38e7",
+  "benchmarks_sha256": "f92f1deb9a577438fc96948f76c04a8cd0d4298121358e51234b25ef60b5316e",
   "images": [
     {
       "file": "images/01-anatomy-missed-blast-radius.png",

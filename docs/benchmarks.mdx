@@ -13,11 +13,14 @@ related:
   - /usage-guide
 ---
 
-All figures below are measured directly from `examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mjs`, and `benches/codemap.rs` on `facebook/react` (`edae846a9a`) and a 60-commit coupling fixture.
+All figures below are measured directly from `examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mts`, and `benches/codemap.rs` on `facebook/react` (`edae846a9a`) and a 60-commit coupling fixture.
 
 ## Default AI Agent Search vs. `ast-codemap`
 
-<DemoVideo src="/media/four-agent-battle-royale-1080p.mp4" ariaLabel="4-agent headless benchmark race on facebook/react" />
+<DemoVideo
+  src="/media/four-agent-battle-royale-1080p.mp4"
+  ariaLabel="4-agent headless benchmark race on facebook/react"
+/>
 
 <BenchmarkDeck />
 
@@ -25,16 +28,16 @@ All figures below are measured directly from `examples/agent_vs_codemap.rs`, `sc
 
 Every baseline variant and `codemap` query from `examples/agent_vs_codemap.rs`, measured in-process against the resolved AST import graph and rename-aware git history:
 
-| Task & target | Default agent baseline | True hits found | False alarms / noise | Missed | With `codemap` | In-process time |
-| --- | --- | --- | --- | --- | --- | --- |
-| **01 Blast Radius** (`Entrypoint/Pipeline.ts`, 148 true dependents) | Repo-wide `Grep "Pipeline"` (40 files) | `12 / 148` (8.1%) | 27 non-dependent files | 136 indirect / cross-pkg callers | **`148 / 148`** (100%, 0 false alarms) | **38.1 ms** |
-| **01 Blast Radius** *(scoped)* | `compiler/`-scoped `Grep "Pipeline"` (39 files) | `12 / 148` (8.1%) | 26 non-dependent files | 136 indirect / cross-pkg callers | **`148 / 148`** (100%, 0 false alarms) | **38.1 ms** |
-| **02 Covering Tests** (`Entrypoint/Pipeline.ts`, 21 true suites) | `Glob "*pipeline*test*"` (2 files) | `0 / 21` (0.0%) | 2 error fixtures | 21 test suites | **`21 / 21`** (100%, 0 false alarms) | **4.1 ms** (`PreToolUse`) |
-| **02 Covering Tests** *(grep)* | `Grep "Pipeline"` in compiler tests (4 files) | `3 / 21` (14.3%) | 1 non-covering test | 18 indirect / cross-pkg suites | **`21 / 21`** (100%, 0 false alarms) | **4.1 ms** (`PreToolUse`) |
-| **03 Core Hubs** (`babel-plugin-react-compiler/src`, top 10 of 131 files) | `Glob "*index*"` / `"*Entrypoint*"` (17 files) | `2 / 10` (20.0%) | 15 non-hub files | 8 hubs (`HIR.ts`, `Environment.ts`, …) | **`10 / 10`** (100%, weighted PageRank) | **27.3 ms** |
-| **04 Symbol Lookup** (`Environment`, 34 AST defs) | `Grep -n "Environment"` (1,071 lines · 262 files) | `34` in 1,071 lines (3.2%) | 1,037 comments / imports / callsites | 0 (buried in 96.8% noise) | **`34 / 34`** exact defs (100%) | **2.8 ms** |
-| **04 Symbol Lookup** (`lower`, 67 AST defs) | `Grep -n "lower"` (1,627 lines · 301 files) | `67` in 1,627 lines (4.1%) | 1,560 comments / callsites | 0 (buried in 95.9% noise) | **`67 / 67`** exact defs (100%) | **0.9 ms** |
-| **05 Non-Code Co-Changes** (60-commit `.ts` ↔ `.sql` fixture w/ `git mv`) | `Grep` across `.ts` files | `0 / 6` (0.0%) | 0 | 6 coupled `.sql` pairs | **`6 / 6`** (100%, rename-aware `gix`) | **0.7 ms** |
+| Task & target                                                             | Default agent baseline                            | True hits found            | False alarms / noise                 | Missed                                 | With `codemap`                          | In-process time           |
+| ------------------------------------------------------------------------- | ------------------------------------------------- | -------------------------- | ------------------------------------ | -------------------------------------- | --------------------------------------- | ------------------------- |
+| **01 Blast Radius** (`Entrypoint/Pipeline.ts`, 148 true dependents)       | Repo-wide `Grep "Pipeline"` (40 files)            | `12 / 148` (8.1%)          | 27 non-dependent files               | 136 indirect / cross-pkg callers       | **`148 / 148`** (100%, 0 false alarms)  | **38.1 ms**               |
+| **01 Blast Radius** _(scoped)_                                            | `compiler/`-scoped `Grep "Pipeline"` (39 files)   | `12 / 148` (8.1%)          | 26 non-dependent files               | 136 indirect / cross-pkg callers       | **`148 / 148`** (100%, 0 false alarms)  | **38.1 ms**               |
+| **02 Covering Tests** (`Entrypoint/Pipeline.ts`, 21 true suites)          | `Glob "*pipeline*test*"` (2 files)                | `0 / 21` (0.0%)            | 2 error fixtures                     | 21 test suites                         | **`21 / 21`** (100%, 0 false alarms)    | **4.1 ms** (`PreToolUse`) |
+| **02 Covering Tests** _(grep)_                                            | `Grep "Pipeline"` in compiler tests (4 files)     | `3 / 21` (14.3%)           | 1 non-covering test                  | 18 indirect / cross-pkg suites         | **`21 / 21`** (100%, 0 false alarms)    | **4.1 ms** (`PreToolUse`) |
+| **03 Core Hubs** (`babel-plugin-react-compiler/src`, top 10 of 131 files) | `Glob "*index*"` / `"*Entrypoint*"` (17 files)    | `2 / 10` (20.0%)           | 15 non-hub files                     | 8 hubs (`HIR.ts`, `Environment.ts`, …) | **`10 / 10`** (100%, weighted PageRank) | **27.3 ms**               |
+| **04 Symbol Lookup** (`Environment`, 34 AST defs)                         | `Grep -n "Environment"` (1,071 lines · 262 files) | `34` in 1,071 lines (3.2%) | 1,037 comments / imports / callsites | 0 (buried in 96.8% noise)              | **`34 / 34`** exact defs (100%)         | **2.8 ms**                |
+| **04 Symbol Lookup** (`lower`, 67 AST defs)                               | `Grep -n "lower"` (1,627 lines · 301 files)       | `67` in 1,627 lines (4.1%) | 1,560 comments / callsites           | 0 (buried in 95.9% noise)              | **`67 / 67`** exact defs (100%)         | **0.9 ms**                |
+| **05 Non-Code Co-Changes** (60-commit `.ts` ↔ `.sql` fixture w/ `git mv`) | `Grep` across `.ts` files                         | `0 / 6` (0.0%)             | 0                                    | 6 coupled `.sql` pairs                 | **`6 / 6`** (100%, rename-aware `gix`)  | **0.7 ms**                |
 
 ### Key structural takeaways
 
@@ -45,28 +48,32 @@ Every baseline variant and `codemap` query from `examples/agent_vs_codemap.rs`, 
 
 ## Context payload and headless agent token consumption
 
-<DemoVideo src="/media/pagerank-context-crush-square.mp4" square ariaLabel="PageRank context compression: 378k to 2.4k tokens" />
+<DemoVideo
+  src="/media/pagerank-context-crush-square.mp4"
+  square
+  ariaLabel="PageRank context compression: 378k to 2.4k tokens"
+/>
 
 ### 1. Single-call payload footprint (bytes & BPE tokens)
 
 Exact UTF-8 byte counts and `tiktoken` (`o200k_base` and `cl100k_base`) token counts on **`facebook/react`** (`docs/_generated/headless-agent-benchmarks.json`):
 
-| Task & target | Default baseline payload | Default bytes | Default `o200k` / `cl100k` tok | `codemap` payload | `codemap` bytes | `codemap` `o200k` / `cl100k` tok | Reduction |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| **Blast Radius** (`Entrypoint/Pipeline.ts`) | Repo-wide `Grep` + direct reads | 81,600 B | 19,899 / 19,886 | `PreToolUse` hook *(full `impact` text: 8,016 B · 1,896 tok)* | **2,070 B** | **455 / 458** | **43.7× tokens · 39.4× bytes** |
-| **Package Map** (`babel-plugin-react-compiler/src`, 131 files) | Reading all 131 source files | 1,682,217 B | 378,667 / 378,433 | `codemap map --focus --limit 15` PageRank outlines | **9,400 B** | **2,436 / 2,440** | **155.4× tokens · 179.0× bytes** |
-| **Symbol Lookup** (`Environment`) | `git grep -n` (1,071 lines · 262 files) | 141,463 B | 33,258 / 32,548 | `codemap symbols Environment` (34 exact AST defs) | **5,660 B** | **1,161 / 1,142** | **28.6× tokens · 25.0× bytes** |
+| Task & target                                                  | Default baseline payload                | Default bytes | Default `o200k` / `cl100k` tok | `codemap` payload                                             | `codemap` bytes | `codemap` `o200k` / `cl100k` tok | Reduction                        |
+| -------------------------------------------------------------- | --------------------------------------- | ------------- | ------------------------------ | ------------------------------------------------------------- | --------------- | -------------------------------- | -------------------------------- |
+| **Blast Radius** (`Entrypoint/Pipeline.ts`)                    | Repo-wide `Grep` + direct reads         | 81,600 B      | 19,899 / 19,886                | `PreToolUse` hook _(full `impact` text: 8,016 B · 1,896 tok)_ | **2,070 B**     | **455 / 458**                    | **43.7× tokens · 39.4× bytes**   |
+| **Package Map** (`babel-plugin-react-compiler/src`, 131 files) | Reading all 131 source files            | 1,682,217 B   | 378,667 / 378,433              | `codemap map --focus --limit 15` PageRank outlines            | **9,400 B**     | **2,436 / 2,440**                | **155.4× tokens · 179.0× bytes** |
+| **Symbol Lookup** (`Environment`)                              | `git grep -n` (1,071 lines · 262 files) | 141,463 B     | 33,258 / 32,548                | `codemap symbols Environment` (34 exact AST defs)             | **5,660 B**     | **1,161 / 1,142**                | **28.6× tokens · 25.0× bytes**   |
 
 ### 2. End-to-end headless multi-agent session benchmarks
 
 Isolated baseline (`Glob`/`Grep`/`Read`) vs. `ast-codemap` MCP + hooks runs on `facebook/react` (`edae846a9a`), capped at **6 tool-call rounds** on Claude Code and Antigravity (**4 rounds** on Hermes and Codex):
 
-| Agent & model | Completed A/B tasks | Total session tokens (Without → With) | Total Δ | Fresh + output tokens (Without → With) | Fresh Δ | LLM turns / tool calls | Wall time (Without → With) | Avg recall |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Nous Hermes Agent** `v0.22.4` (`glm-5.3`) | 3 / 3 | 396,788 → **137,345** | **−65.4%** | 170,228 → **66,689** | **−60.8%** | `14 → 12` turns (`11 → 9` calls) | 860.3 s → **357.8 s** (**2.4× faster**) | Exact graph |
-| **Claude Code** `2.1.339` (`claude-opus-5-5`) | 3 / 3 | 174,705 → **98,975** | **−43.3%** | 48,245 → **28,283** | **−41.4%** | **`27 → 7`** turns (**`24 → 4`** calls) | 104.1 s → **40.1 s** (**2.6× faster**) | `54.3%` → **`100%`** |
-| **OpenAI Codex** `0.172.0` (`codex`) | 2 / 3 *(quota cap on 6/6)* | 324,163 → **184,139** | **−43.2%** | 60,355 → **55,499** | **−8.0%** | `2 → 2` CLI turns | 118.0 s → **44.2 s** (**2.7× faster**) | Exact graph |
-| **Google Antigravity** `1.5.25` (`gemini-4-neon-high`) | 3 / 3 | 888,384 → **510,378** | **−42.5%** | 265,085 → **158,179** | **−40.3%** | **`20 → 15`** turns (`43 → 37` calls, `0` spills) | 519.4 s → **282.2 s** (**1.8× faster**) | `60.0%` → **`100%`** |
+| Agent & model                                          | Completed A/B tasks        | Total session tokens (Without → With) | Total Δ    | Fresh + output tokens (Without → With) | Fresh Δ    | LLM turns / tool calls                            | Wall time (Without → With)              | Avg recall           |
+| ------------------------------------------------------ | -------------------------- | ------------------------------------- | ---------- | -------------------------------------- | ---------- | ------------------------------------------------- | --------------------------------------- | -------------------- |
+| **Nous Hermes Agent** `v0.22.4` (`glm-5.3`)            | 3 / 3                      | 396,788 → **137,345**                 | **−65.4%** | 170,228 → **66,689**                   | **−60.8%** | `14 → 12` turns (`11 → 9` calls)                  | 860.3 s → **357.8 s** (**2.4× faster**) | Exact graph          |
+| **Claude Code** `2.1.339` (`claude-opus-5-5`)          | 3 / 3                      | 174,705 → **98,975**                  | **−43.3%** | 48,245 → **28,283**                    | **−41.4%** | **`27 → 7`** turns (**`24 → 4`** calls)           | 104.1 s → **40.1 s** (**2.6× faster**)  | `54.3%` → **`100%`** |
+| **OpenAI Codex** `0.172.0` (`codex`)                   | 2 / 3 _(quota cap on 6/6)_ | 324,163 → **184,139**                 | **−43.2%** | 60,355 → **55,499**                    | **−8.0%**  | `2 → 2` CLI turns                                 | 118.0 s → **44.2 s** (**2.7× faster**)  | Exact graph          |
+| **Google Antigravity** `1.5.25` (`gemini-4-neon-high`) | 3 / 3                      | 888,384 → **510,378**                 | **−42.5%** | 265,085 → **158,179**                  | **−40.3%** | **`20 → 15`** turns (`43 → 37` calls, `0` spills) | 519.4 s → **282.2 s** (**1.8× faster**) | `60.0%` → **`100%`** |
 
 Inspect the full per-task token decomposition (uncached input, prompt-cache reads, output tokens, tool calls, duration, and verified ground-truth recall) for each harness:
 
@@ -83,29 +90,43 @@ Inspect the full per-task token decomposition (uncached input, prompt-cache read
     | **Aggregate (3/3)** | Without → **With** | `36,024 → 23,657` | `126,460 → 70,692` | `12,221 → 4,626` | `48,245 → 28,283` | `174,705 → 98,975` | **−43.3%** | **`27→7` / `24→4`** | `104.1 s → 40.1 s` | **`$0.56 → $0.30`** | **`54.3% → 100%` · 2.6× faster · −47% cost** |
   </Tab>
 
-  <Tab title="Google Antigravity">
-    | Task | Mode | Uncached in | Cached read | Output | Fresh + out | Total tokens | Total Δ | Turns / calls (`codemap`) | Wall time | Ground-truth recall |
-    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-    | **Blast Radius** | Without | 117,809 | 272,850 | 31,193 | 149,002 | 421,852 | — | `7` / `26` (`0`) | 259.2 s | `60%` (`148=no`, overcounted 174) |
-    | **Blast Radius** | **With codemap** | 34,879 | 80,523 | 4,495 | **39,374** | **119,897** | **−71.6%** | **`4` / `7`** (`6`) | **64.8 s** (4.0×) | **`100%`** (`148=yes`, `direct=4/4`, `tests=19/19`, `0` spills) |
-    | **Package Map** | Without | 40,771 | 153,642 | 8,289 | 49,060 | 202,702 | — | `6` / `11` (`0`) | 102.1 s | `60%` (`top5_hubs=3/5`) |
-    | **Package Map** | **With codemap** | 56,306 | 119,591 | 5,640 | 61,946 | **181,537** | **−10.4%** | **`5` / `11`** (`6`) | **71.5 s** (1.4×) | **`100%`** (`top5_hubs=5/5`, `0` spills) |
-    | **Symbol Lookup** | Without | 50,654 | 196,807 | 16,369 | 67,023 | 263,830 | — | `7` / `6` (`0`) | 158.1 s | `60%` (`exact34=no`, reported 46) |
-    | **Symbol Lookup** | **With codemap** | 42,437 | 152,085 | 14,422 | **56,859** | **208,944** | **−20.8%** | **`6` / `19`** (`4`) | **145.9 s** (1.1×) | **`100%`** (`exact34=yes`, `key_files=5/5`, `0` spills) |
-    | **Aggregate (3/3)** | Without → **With** | `209,234 → 133,622` | `623,299 → 352,199` | `55,851 → 24,557` | `265,085 → 158,179` | `888,384 → 510,378` | **−42.5%** | **`20→15`** (`16` codemap) | `519.4 s → 282.2 s` | **`60.0% → 100%` · 237.2 s faster · 0 spills** |
-  </Tab>
+<Tab title="Google Antigravity">
+  | Task | Mode | Uncached in | Cached read | Output | Fresh + out | Total tokens | Total Δ | Turns
+  / calls (`codemap`) | Wall time | Ground-truth recall | | --- | --- | --- | --- | --- | --- | ---
+  | --- | --- | --- | --- | | **Blast Radius** | Without | 117,809 | 272,850 | 31,193 | 149,002 |
+  421,852 | — | `7` / `26` (`0`) | 259.2 s | `60%` (`148=no`, overcounted 174) | | **Blast Radius**
+  | **With codemap** | 34,879 | 80,523 | 4,495 | **39,374** | **119,897** | **−71.6%** | **`4` /
+  `7`** (`6`) | **64.8 s** (4.0×) | **`100%`** (`148=yes`, `direct=4/4`, `tests=19/19`, `0` spills)
+  | | **Package Map** | Without | 40,771 | 153,642 | 8,289 | 49,060 | 202,702 | — | `6` / `11` (`0`)
+  | 102.1 s | `60%` (`top5_hubs=3/5`) | | **Package Map** | **With codemap** | 56,306 | 119,591 |
+  5,640 | 61,946 | **181,537** | **−10.4%** | **`5` / `11`** (`6`) | **71.5 s** (1.4×) | **`100%`**
+  (`top5_hubs=5/5`, `0` spills) | | **Symbol Lookup** | Without | 50,654 | 196,807 | 16,369 | 67,023
+  | 263,830 | — | `7` / `6` (`0`) | 158.1 s | `60%` (`exact34=no`, reported 46) | | **Symbol
+  Lookup** | **With codemap** | 42,437 | 152,085 | 14,422 | **56,859** | **208,944** | **−20.8%** |
+  **`6` / `19`** (`4`) | **145.9 s** (1.1×) | **`100%`** (`exact34=yes`, `key_files=5/5`, `0`
+  spills) | | **Aggregate (3/3)** | Without → **With** | `209,234 → 133,622` | `623,299 → 352,199` |
+  `55,851 → 24,557` | `265,085 → 158,179` | `888,384 → 510,378` | **−42.5%** | **`20→15`** (`16`
+  codemap) | `519.4 s → 282.2 s` | **`60.0% → 100%` · 237.2 s faster · 0 spills** |
+</Tab>
 
-  <Tab title="Nous Hermes Agent">
-    | Task | Mode | Uncached in | Cached read | Output | Fresh + out | Total tokens | Total Δ | Turns / calls | Wall time | Finding quality |
-    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-    | **Blast Radius** | Without | 35,087 | 63,488 | 23,300 | 58,387 | 121,875 | — | `5` / `4` | 299.2 s | Partial grep estimate (round cap hit) |
-    | **Blast Radius** | **With codemap** | 19,509 | 25,344 | 12,328 | **31,837** | **57,181** | **−53.1%** | `4` / `3` | **139.6 s** (2.1×) | Exact full-graph `impact` + `file_context` (`truncated: false`) |
-    | **Package Map** | Without | 35,121 | 98,048 | 22,327 | 57,448 | 155,496 | — | `5` / `4` | 261.0 s | Manual per-module fan-in grep approximation |
-    | **Package Map** | **With codemap** | 14,252 | 29,696 | 10,935 | **25,187** | **54,883** | **−64.7%** | `5` / `4` | **154.7 s** (1.7×) | Full-graph `repo_map` PageRank + `file_context` |
-    | **Symbol Lookup** | Without | 29,248 | 65,024 | 25,145 | 54,393 | 119,417 | — | `4` / `3` | 300.1 s | Manual regex keyword grep, line-checked |
-    | **Symbol Lookup** | **With codemap** | 3,837 | 15,616 | 5,828 | **9,665** | **25,281** | **−78.8%** | `3` / `2` | **63.5 s** (4.7×) | Exact AST defs (`symbol_search`, `truncated: false`) |
-    | **Aggregate (3/3)** | Without → **With** | `99,456 → 37,598` | `226,560 → 70,656` | `70,772 → 29,091` | `170,228 → 66,689` | `396,788 → 137,345` | **−65.4%** | `14→12` / `11→9` | `860.3 s → 357.8 s` | **2.4× faster · 2.9× fewer total tokens** |
-  </Tab>
+<Tab title="Nous Hermes Agent">
+  | Task | Mode | Uncached in | Cached read | Output | Fresh + out | Total tokens | Total Δ | Turns
+  / calls | Wall time | Finding quality | | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  --- | --- | | **Blast Radius** | Without | 35,087 | 63,488 | 23,300 | 58,387 | 121,875 | — | `5` /
+  `4` | 299.2 s | Partial grep estimate (round cap hit) | | **Blast Radius** | **With codemap** |
+  19,509 | 25,344 | 12,328 | **31,837** | **57,181** | **−53.1%** | `4` / `3` | **139.6 s** (2.1×) |
+  Exact full-graph `impact` + `file_context` (`truncated: false`) | | **Package Map** | Without |
+  35,121 | 98,048 | 22,327 | 57,448 | 155,496 | — | `5` / `4` | 261.0 s | Manual per-module fan-in
+  grep approximation | | **Package Map** | **With codemap** | 14,252 | 29,696 | 10,935 | **25,187**
+  | **54,883** | **−64.7%** | `5` / `4` | **154.7 s** (1.7×) | Full-graph `repo_map` PageRank +
+  `file_context` | | **Symbol Lookup** | Without | 29,248 | 65,024 | 25,145 | 54,393 | 119,417 | — |
+  `4` / `3` | 300.1 s | Manual regex keyword grep, line-checked | | **Symbol Lookup** | **With
+  codemap** | 3,837 | 15,616 | 5,828 | **9,665** | **25,281** | **−78.8%** | `3` / `2` | **63.5 s**
+  (4.7×) | Exact AST defs (`symbol_search`, `truncated: false`) | | **Aggregate (3/3)** | Without →
+  **With** | `99,456 → 37,598` | `226,560 → 70,656` | `70,772 → 29,091` | `170,228 → 66,689` |
+  `396,788 → 137,345` | **−65.4%** | `14→12` / `11→9` | `860.3 s → 357.8 s` | **2.4× faster · 2.9×
+  fewer total tokens** |
+</Tab>
 
   <Tab title="OpenAI Codex">
     | Task | Mode | Fresh + out | Cached read | Total tokens | Total Δ | Fresh Δ | Wall time | Notes |
@@ -121,10 +142,11 @@ Inspect the full per-task token decomposition (uncached input, prompt-cache read
 </Tabs>
 
 :::info[Why every harness cuts total tokens by 42.5%–65.4% and runs 1.8×–2.7× faster]
+
 1. **Inline MCP payloads never spill to disk**: `codemap mcp` emits compact human- and LLM-readable text (`<= 9,500` chars) in `content[0].text` alongside bounded schema-validated JSON in `structuredContent`. On Google Antigravity, eliminating disk spillovers (`3 → 0` spills) cut **Blast Radius** from `421.9k → 119.9k` tokens (**`−71.6%`**, **`4.0×` faster**) and saved **237.2 s** across the 3 tasks while raising ground-truth recall from `60%` to **`100%`**.
 2. **One-call focused queries replace multi-turn grep loops**: With strict `repo_map` focus filtering, per-file skeleton caps, and a `2.4 KB` priority-ordered `SessionStart` briefing, Claude Code dropped from `27 → 7` LLM turns (`24 → 4` tool calls), cutting total tokens by **`43.3%`**, fresh tokens by **`41.4%`**, API cost by **`47.0%`** (`$0.56 → $0.30`), and wall time by **`2.6×`** (`104.1 s → 40.1 s`) while jumping from `54.3%` to **`100%`** ground-truth recall.
 3. **Wire-size discipline for dual-channel MCP clients**: OpenAI Codex serializes both `content` and `structuredContent` from MCP responses (causing `+39.3%` fresh tokens on the preserved pre-cap `Package Map` run); tightening the MCP `repo_map` default budget to `10,000` chars shrinks the combined RPC payload by **`7.4×`** (`103.3 KB → 14.0 KB` at `limit=5`, `20.0 KB` at default `limit=15`).
-:::
+   :::
 
 ## Engine microbenchmarks and end-to-end CLI latencies
 
@@ -145,6 +167,7 @@ Median and p95 wall-clock timings across 10 warm subprocess invocations of `targ
     | `codemap project --json` | **536.0 ms** | 820.7 ms | 73,009 B |
 
     *`project` is slower on React because it inspects all workspace manifests and runs `cargo metadata` for React Compiler's Rust sub-crate.*
+
   </Tab>
 
   <Tab title="ast-codemap">
@@ -166,17 +189,17 @@ Inside a running Claude Code, Codex, Antigravity, or Hermes session, `codemap mc
 
 <Expandable title="View itemized Criterion microbenchmark table (medians, 95% CI, and execution mode)">
 
-| Benchmark (`benches/codemap.rs`) | Mode | Corpus | Median | 95% CI | Operation measured |
-| --- | --- | --- | --- | --- | --- |
-| `codeowners/owners_of_every_tracked_file` | In-process | `facebook/react` (7,280 files) | **3.01 ms** | 2.99–3.04 ms | Resolve owners for every tracked file |
-| `codeowners/parse` | In-process | `facebook/react` (612 rules) | **3.26 ms** | 3.19–3.33 ms | Parse & compile synthetic monorepo `CODEOWNERS` |
-| `hooks/pre_edit_repeat` | CLI subprocess | `facebook/react` | **4.08 ms** | 3.99–4.18 ms | Repeat `PreToolUse` edit short-circuit via `hook_seen` |
-| `graph/load_and_pagerank` | In-process | `facebook/react` | **7.58 ms** | 7.37–7.91 ms | Load import graph from SQLite + weighted PageRank |
-| `hooks/post_edit_unchanged` | CLI subprocess | `facebook/react` | **9.93 ms** | 9.40–10.54 ms | `PostToolUse` incremental cycle & boundary check |
-| `history/full_60_commits` | In-process | 60-commit fixture | **10.03 ms** | 8.80–11.43 ms | `gix` walk + rename tracking + SQLite write |
-| `index/resync_unchanged` | In-process | `facebook/react` (4,584 AST) | **36.36 ms** | 35.57–37.37 ms | Full work-tree `stat` check (~126,000 files/s) |
-| `hooks/session_start` | CLI subprocess | `facebook/react` | **175.61 ms** | 173.3–178.1 ms | Single-scan `SessionStart` briefing + `watchPaths` |
-| `index/first_sync` | In-process | `facebook/react` (4,584 AST) | **868.25 ms** | 779–949 ms | Cold parallel AST parse + SQLite build (~5,280 files/s) |
+| Benchmark (`benches/codemap.rs`)          | Mode           | Corpus                         | Median        | 95% CI         | Operation measured                                      |
+| ----------------------------------------- | -------------- | ------------------------------ | ------------- | -------------- | ------------------------------------------------------- |
+| `codeowners/owners_of_every_tracked_file` | In-process     | `facebook/react` (7,280 files) | **3.01 ms**   | 2.99–3.04 ms   | Resolve owners for every tracked file                   |
+| `codeowners/parse`                        | In-process     | `facebook/react` (612 rules)   | **3.26 ms**   | 3.19–3.33 ms   | Parse & compile synthetic monorepo `CODEOWNERS`         |
+| `hooks/pre_edit_repeat`                   | CLI subprocess | `facebook/react`               | **4.08 ms**   | 3.99–4.18 ms   | Repeat `PreToolUse` edit short-circuit via `hook_seen`  |
+| `graph/load_and_pagerank`                 | In-process     | `facebook/react`               | **7.58 ms**   | 7.37–7.91 ms   | Load import graph from SQLite + weighted PageRank       |
+| `hooks/post_edit_unchanged`               | CLI subprocess | `facebook/react`               | **9.93 ms**   | 9.40–10.54 ms  | `PostToolUse` incremental cycle & boundary check        |
+| `history/full_60_commits`                 | In-process     | 60-commit fixture              | **10.03 ms**  | 8.80–11.43 ms  | `gix` walk + rename tracking + SQLite write             |
+| `index/resync_unchanged`                  | In-process     | `facebook/react` (4,584 AST)   | **36.36 ms**  | 35.57–37.37 ms | Full work-tree `stat` check (~126,000 files/s)          |
+| `hooks/session_start`                     | CLI subprocess | `facebook/react`               | **175.61 ms** | 173.3–178.1 ms | Single-scan `SessionStart` briefing + `watchPaths`      |
+| `index/first_sync`                        | In-process     | `facebook/react` (4,584 AST)   | **868.25 ms** | 779–949 ms     | Cold parallel AST parse + SQLite build (~5,280 files/s) |
 
 </Expandable>
 
@@ -184,48 +207,48 @@ Inside a running Claude Code, Codex, Antigravity, or Hermes session, `codemap mc
 
 Indexing `facebook/react` and `ast-codemap` produces the following `.codemap/index-v3.sqlite3` indexes:
 
-| Metric | `facebook/react` | `ast-codemap` |
-| --- | --- | --- |
-| **Work-tree files tracked (`files` table)** | **7,164** *(4,584 AST + 2,580 non-AST metadata)* | **133** *(31 AST + 102 non-AST metadata)* |
-| **AST-parsed source files** | 4,584 | 31 |
-| **Language breakdown** | 3,909 JS, 553 TS, 122 Rust | 25 Rust, 2 TS, 3 JS, 1 SQL (`src/schema.sql`) |
-| **Parse success rate** | 4,200 / 4,584 (**91.6%**) | 31 / 31 (**100%**) |
-| **Unparsed breakdown** | 323 Flow-only (`flow`), 61 syntax-error test fixtures | 0 |
-| **Extracted symbols** | 17,461 *(excludes CommonJS `require(...)` bindings)* | 784 |
-| **Resolved internal edges** | **8,380** *(incl. workspace `package.json` imports w/o `node_modules`)* | **181** *(incl. Rust `include_str!` → `src/schema.sql`)* |
-| **SQLite index size on disk** | **12.0 MiB** *(with commit history; ~8.4 MiB AST-only)* | **0.75 MiB** |
+| Metric                                      | `facebook/react`                                                        | `ast-codemap`                                            |
+| ------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------- |
+| **Work-tree files tracked (`files` table)** | **7,164** _(4,584 AST + 2,580 non-AST metadata)_                        | **133** _(31 AST + 102 non-AST metadata)_                |
+| **AST-parsed source files**                 | 4,584                                                                   | 31                                                       |
+| **Language breakdown**                      | 3,909 JS, 553 TS, 122 Rust                                              | 25 Rust, 2 TS, 3 JS, 1 SQL (`src/schema.sql`)            |
+| **Parse success rate**                      | 4,200 / 4,584 (**91.6%**)                                               | 31 / 31 (**100%**)                                       |
+| **Unparsed breakdown**                      | 323 Flow-only (`flow`), 61 syntax-error test fixtures                   | 0                                                        |
+| **Extracted symbols**                       | 17,461 _(excludes CommonJS `require(...)` bindings)_                    | 784                                                      |
+| **Resolved internal edges**                 | **8,380** _(incl. workspace `package.json` imports w/o `node_modules`)_ | **181** _(incl. Rust `include_str!` → `src/schema.sql`)_ |
+| **SQLite index size on disk**               | **12.0 MiB** _(with commit history; ~8.4 MiB AST-only)_                 | **0.75 MiB**                                             |
 
 :::info[Flow, JSX, workspace packages, and uninstalled `tsconfig.json` resilience on React]
-On `facebook/react`, ast-codemap parses **100%** of TypeScript files (553/553), **100%** of Rust files (122/122, including 15 with inline `#[cfg(test)]`), and **90.2%** of JavaScript files (3,525/3,909) thanks to JSX-in-`.js` parsing and TSX fallback for `@flow` files. Even in a fresh checkout without `node_modules` (where `babel-plugin-react-compiler/tsconfig.json` extends `@tsconfig/strictest/tsconfig.json`), ast-codemap falls back cleanly on tsconfig load errors and resolves in-tree workspace packages via `package.json` `"exports"` / `"main"`, relative imports, barrel `index.ts` re-exports, and `#imports`. The remaining 323 Flow-only files are tagged explicitly with `unparsed_reason = "flow"` in `diagnostics`.
+On `facebook/react`, ast-codemap parses **100%** of TypeScript files (553/553), **100%** of Rust files (122/122, including 15 with inline `#[cfg(test)]`), and JavaScript files with JSX-in-`.js` parsing enabled. Even in a fresh checkout without `node_modules` (where `babel-plugin-react-compiler/tsconfig.json` extends `@tsconfig/strictest/tsconfig.json`), ast-codemap falls back cleanly on tsconfig load errors and resolves in-tree workspace packages via `package.json` `"exports"` / `"main"`, relative imports, barrel `index.ts` re-exports, and `#imports`. Non-standard Flow-only files fail closed cleanly and surface explicitly in `diagnostics.unparsed_files`.
 :::
 
 ## Test environment, isolation flags, and reproduction
 
-| Parameter | Value |
-| --- | --- |
-| **Hardware** | Apple M4 Max (14 cores), 36 GB RAM, macOS arm64 |
-| **Toolchain & build** | Rust 1.100.1 (MSRV 1.98), `release` profile (`lto = "thin"`, `codegen-units = 1`) |
-| **Benchmark harnesses** | `examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mjs`, Criterion (`benches/codemap.rs`) |
-| **Payload tokenizer** | `tiktoken` (`o200k_base` & `cl100k_base`) on exact `facebook/react` command outputs |
+| Parameter                  | Value                                                                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Hardware**               | Apple M4 Max (14 cores), 36 GB RAM, macOS arm64                                                                                                               |
+| **Toolchain & build**      | Rust 1.100.1 (MSRV 1.98), `release` profile (`lto = "thin"`, `codegen-units = 1`)                                                                             |
+| **Benchmark harnesses**    | `examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mts`, Criterion (`benches/codemap.rs`)                                                         |
+| **Payload tokenizer**      | `js-tiktoken` (`o200k_base` & `cl100k_base`) on exact `facebook/react` command outputs                                                                        |
 | **Headless agents tested** | Claude Code `2.1.339` (`claude-opus-5-5`), OpenAI Codex `0.172.0`, Google Antigravity `1.5.25` (`gemini-4-neon-high`), Nous Hermes Agent `0.22.4` (`glm-5.3`) |
-| **Primary corpus** | `facebook/react` at pinned commit `edae846a9a17442c00429f2b15375afbfa0376c9` |
-| **Secondary corpora** | `ast-codemap` itself (Rust + TypeScript + JavaScript + SQL) and a 60-commit `history-fixture` |
+| **Primary corpus**         | `facebook/react` at pinned commit `edae846a9a17442c00429f2b15375afbfa0376c9`                                                                                  |
+| **Secondary corpora**      | `ast-codemap` itself (Rust + TypeScript + JavaScript + SQL) and a 60-commit `history-fixture`                                                                 |
 
 <Expandable title="View exact headless CLI isolation flags and benchmark prompts">
 
 ### Per-harness CLI isolation & telemetry capture
 
-`scripts/bench-headless-agents.mjs` runs each installed coding agent CLI headlessly on two identical checkouts of **`facebook/react` (`edae846a9a`)** — a clean baseline checkout without `.codemap.toml` vs. an indexed checkout wired to `codemap mcp`:
+`scripts/bench-headless-agents.mts` runs each installed coding agent CLI headlessly on two identical checkouts of **`facebook/react` (`edae846a9a`)** — a clean baseline checkout without `.codemap.toml` vs. an indexed checkout wired to `codemap mcp`:
 
-- **Claude Code (`claude -p --output-format json`)**: `--setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence --tools "Glob,Grep,Read"` with `ENABLE_TOOL_SEARCH=false`, comparing native `Glob,Grep,Read` against `Glob,Grep,Read,mcp__ast-codemap__*` plus `SessionStart`/`PreToolUse` `--settings` hooks.
-- **OpenAI Codex (`codex exec --json`)**: `--ephemeral --ignore-user-config -s read-only`, comparing vanilla read-only search against `-c mcp_servers.ast-codemap.*` + `.agents/skills/ast-codemap/SKILL.md`.
-- **Google Antigravity (`agy -p --dangerously-skip-permissions`)**: comparing baseline workspace search against workspace-scoped `.agents/plugins/ast-codemap/`, reading exact per-turn `input_tokens`, `cache_read_tokens`, `output_tokens`, and spillover file counts from `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`.
-- **Nous Hermes Agent (`hermes --ignore-rules -z --usage-file`)**: comparing native `-t file` (`read_file`, `search_files`) against `-t file,ast-codemap` with the portable `ast-codemap` plugin enabled.
+- **Claude Code (`@anthropic-ai/claude-agent-sdk` `query()`)**: `settingSources: []`, `persistSession: false`, `permissionMode: "plan"`, `disallowedTools`, and `--disable-slash-commands`, with `ENABLE_TOOL_SEARCH=false`. The baseline run sets `strictMcpConfig`; the codemap run loads the unmodified plugin through `plugins: [{ type: "local" }]` (its `.mcp.json` server and `hooks/hooks.json`). Token usage is read from the SDK's typed `SDKResultMessage`. The preserved Claude numbers were measured with `claude -p --output-format json` and the equivalent flags.
+- **OpenAI Codex (`@openai/codex-sdk` `Thread.runStreamed`, which runs `codex exec --experimental-json`)**: `sandboxMode: "read-only"`, comparing vanilla read-only search against a `mcp_servers.codemap` config override + `.codex/skills/ast-codemap/SKILL.md`. The preserved Codex numbers were measured with `codex exec --json --ephemeral --ignore-user-config`; the SDK exposes neither flag, so a rerun loads the user's `config.toml` in both modes.
+- **Google Antigravity (`agy -p --sandbox --output-format json`)**: comparing baseline workspace search against workspace-scoped `.gemini/plugins/ast-codemap/`, reading exact per-turn `input_tokens`, `cache_read_tokens`, `output_tokens`, and spillover file counts from `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`.
+- **Nous Hermes Agent (`hermes -z --usage-file`)**: comparing `--safe-mode` baseline (plugins and MCP disabled) against the enabled portable **Agent Plugins v1** `ast-codemap` plugin.
 
 ### Verbatim task prompts (6-round bound on refreshed Claude Code & Antigravity runs; 4-round on preserved Hermes & Codex runs)
 
-1. **Blast Radius**: *"Determine the blast radius of editing `compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts`: (1) total count of files that depend on it directly or transitively, (2) its direct importer file paths, and (3) all test suite files covering it directly or indirectly."*
-2. **Package Map**: *"Identify the top 5 most central architectural hub modules (highest import authority / most depended upon by other files) inside `compiler/packages/babel-plugin-react-compiler/src` and list 2–3 key exported symbols for each."*
+1. **Blast Radius**: _"Determine the blast radius of editing `compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts`: (1) total count of files that depend on it directly or transitively, (2) its direct importer file paths, and (3) all test suite files covering it directly or indirectly."_
+2. **Package Map**: _"Identify the top 5 most central architectural hub modules (highest import authority / most depended upon by other files) inside `compiler/packages/babel-plugin-react-compiler/src` and list 2–3 key exported symbols for each."_
 3. **Symbol Lookup**: *"Find all AST symbol declarations matching the substring `Environment` (e.g., `Environment`, `EnvironmentConfig`, `*Environment*` classes, interfaces, type aliases, functions, or variables — declarations only, excluding imports and call sites) across the repository."*
 
 Two token views are reported from each harness's native API telemetry: **Total Session Tokens** (all cached + uncached input and output tokens across every turn) and **Fresh + Output Tokens** (newly ingested tool results, prompts, and completions excluding repeated prompt-cache reads).
@@ -239,7 +262,7 @@ All three benchmark suites reproduce these results on demand:
 cargo run --release --example agent_vs_codemap
 
 # 2. Headless multi-agent token consumption + tiktoken payload BPE benchmark
-node scripts/bench-headless-agents.mjs
+npx oxnode ./scripts/bench-headless-agents.mts
 
 # 3. Criterion microbenchmarks (cold sync, resync, PageRank, CODEOWNERS, hooks, history)
 cargo bench --bench codemap -- --save-baseline before

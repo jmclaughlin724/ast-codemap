@@ -63,7 +63,7 @@ jobs:
 Want every pull request log to show exact transitive blast radius, required test suites, and `CODEOWNERS` reviewers for the branch diff? Add one step to the same job:
 
 ```yaml
-      - name: Print branch blast radius & covering tests
-        if: github.event_name == 'pull_request'
-        run: codemap impact --base "origin/${{ github.base_ref }}"
+- name: Print branch blast radius & covering tests
+  if: github.event_name == 'pull_request'
+  run: codemap impact --base "origin/${{ github.base_ref }}"
 ```

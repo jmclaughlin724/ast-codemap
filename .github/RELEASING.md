@@ -1,6 +1,6 @@
 # Releasing `ast-codemap`
 
-All releases follow a deterministic three-command pipeline implemented in `scripts/release.mjs` and enforced by CI (`tests/cli.rs` + `.github/workflows/{ci,docs,release}.yml`).
+All releases follow a deterministic three-command pipeline implemented in `scripts/release.mts` (executed via `oxnode`) and enforced by CI (`tests/cli.rs` + `.github/workflows/{ci,docs,release}.yml`).
 
 ## 1. Author changelog notes
 
@@ -15,10 +15,10 @@ npm run release:prepare -- X.Y.Z
 This single command atomically:
 
 1. Validates `docs/changelog/vX-Y-Z.mdx` frontmatter and description length.
-2. Syncs `X.Y.Z` across `Cargo.toml`, `plugin.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.codex-plugin/plugin.json`, `.antigravity-plugin/plugin.json`, `components/Logo.astro`, and `components/Footer.astro`.
+2. Syncs `X.Y.Z` across `Cargo.toml`, `plugin.json`, `server.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, and `antigravity/ast-codemap/plugin.json`.
 3. Runs `CODEMAP_UPDATE_DOCS=1 cargo test --test cli docs_reference_is_current` to update `Cargo.lock` and `docs/_generated/*`.
-4. Regenerates all three Open Graph PNG cards and stamps `public/og/manifest.json` (`version` + `benchmarks_sha256`).
-5. Runs the full verification suite (`cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build --release --locked`, `./scripts/codemap --version`, `./scripts/codemap diagnostics --json`, `cargo run --release --example agent_vs_codemap` with ground-truth assertions, `cargo publish --dry-run`, and `blume doctor/check/validate/build/audit`).
+4. Regenerates all three Open Graph PNG cards and the marketing assets, stamping `public/og/manifest.json` and `marketing/assets/manifest.json` (`version` + `benchmarks_sha256`).
+5. Runs the full verification suite (zero-`.mjs` check, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build --release --locked`, `./scripts/codemap --version`, `./scripts/codemap diagnostics --json`, `cargo run --release --example agent_vs_codemap`, `cargo publish --dry-run`, `oxfmt --check`, `oxlint --type-aware --type-check`, `tsrs -p . --noEmit`, upstream-schema validation of `plugin.json`, `mcp.json`, `server.json` and `antigravity/ast-codemap/plugin.json`, `claude plugin validate --strict --profile directory .`, `claude plugin validate --strict .claude-plugin/marketplace.json`, `agy plugin validate antigravity/ast-codemap --strict`, and `blume doctor/check/validate/build/audit`).
 
 ## 3. Commit and cut the release
 

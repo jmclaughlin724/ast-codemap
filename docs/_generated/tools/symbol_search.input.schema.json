@@ -1,8 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "required": [
-    "query"
-  ],
+  "required": ["query"],
   "type": "object",
   "properties": {
     "query": {
@@ -11,17 +9,11 @@
     },
     "kind": {
       "description": "Only definitions of this kind (function, method, class, struct, enum, trait, interface, type, const, static, variable, module, macro, table, view, materialized_view, procedure, trigger, index, sequence, schema, policy).",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "path_prefix": {
       "description": "Only definitions in files under this directory (relative to the repository root).",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "exported_only": {
       "description": "Only exported / public definitions.",
@@ -29,25 +21,16 @@
       "default": false
     },
     "limit": {
-      "type": [
-        "integer",
-        "null"
-      ],
+      "type": ["integer", "null"],
       "format": "uint",
       "minimum": 0
     },
     "repo": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "max_chars": {
       "description": "Upper bound on structured result size in characters (default 16000; omit unless truncated).",
-      "type": [
-        "integer",
-        "null"
-      ],
+      "type": ["integer", "null"],
       "format": "uint",
       "minimum": 0
     }

@@ -12,12 +12,12 @@ use std::{
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     lang::{js, sql, tags},
-    repo::{self, Lang, Repo, SqlDialect, rel_string},
-    resolve::{go, python, rust, sql as sql_res},
+    repo::{self, Lang, Repo, rel_string},
+    resolve::{go, python, rust},
     store::{ImportKind, Store, delete_meta, get_meta, set_meta},
 };
 
@@ -190,15 +190,13 @@ impl Extractors {
         self.resolver.clear_cache();
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn extract(
         &self,
+        repo: &Repo,
         lang: Lang,
         abs: &Path,
-        root: &Path,
         bytes: &[u8],
-        sql_dialect: SqlDialect,
-        js_workspaces: &js::WorkspaceMap,
+        js_workspaces: &HashMap<String, PathBuf>,
         worker: &mut tags::Worker,
     ) -> Result<Extracted> {
         let Ok(src) = std::str::from_utf8(bytes) else {
@@ -206,15 +204,15 @@ impl Extractors {
         };
         match lang {
             Lang::TypeScript | Lang::JavaScript => {
-                js::extract(abs, root, src, &self.resolver, js_workspaces)
+                js::extract(abs, &repo.root, src, &self.resolver, js_workspaces)
             }
             Lang::Rust | Lang::Python | Lang::Go => tags::extract(lang, src, &self.tags, worker),
-            Lang::Sql => Ok(sql::extract(src, sql_dialect)),
+            Lang::Sql => Ok(sql::extract(src, repo.config.sql.dialect)),
         }
     }
 }
 
-#[derive(Debug, Default, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct SyncReport {
     /// AST-indexed source files in the index after the sync.
     pub files: usize,
@@ -434,44 +432,33 @@ fn gitattributes_stamp(repo: &Repo) -> String {
     s
 }
 
-fn build_js_workspaces_from_rels(root: &Path, mut rels: Vec<&str>) -> js::WorkspaceMap {
-    let is_fixture = |rel: &str| {
-        rel.starts_with("fixtures/")
-            || rel.contains("/fixtures/")
-            || rel.starts_with("examples/")
-            || rel.contains("/examples/")
-            || rel.contains("/__tests__/")
-    };
+fn build_js_workspaces_from_rels(root: &Path, mut rels: Vec<&str>) -> HashMap<String, PathBuf> {
     rels.sort_by(|a, b| {
-        is_fixture(a)
-            .cmp(&is_fixture(b))
-            .then_with(|| a.matches('/').count().cmp(&b.matches('/').count()))
+        a.matches('/')
+            .count()
+            .cmp(&b.matches('/').count())
             .then_with(|| a.cmp(b))
     });
-    let mut map = js::WorkspaceMap::new();
+    let mut map = HashMap::new();
     for rel in rels {
         let abs = root.join(rel);
         let Ok(raw) = std::fs::read_to_string(&abs) else {
             continue;
         };
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        let Ok(pkg) = serde_json::from_str::<nodejs_package_json::PackageJson>(&raw) else {
             continue;
         };
-        let Some(name) = val.get("name").and_then(serde_json::Value::as_str) else {
+        let Some(name) = pkg.name.filter(|n| !n.is_empty()) else {
             continue;
         };
-        if name.is_empty() {
-            continue;
-        }
         if let Some(dir) = abs.parent() {
-            map.entry(name.to_string())
-                .or_insert_with(|| dir.to_path_buf());
+            map.entry(name).or_insert_with(|| dir.to_path_buf());
         }
     }
     map
 }
 
-fn build_js_workspaces(root: &Path, manifests: &[Manifest]) -> js::WorkspaceMap {
+fn build_js_workspaces(root: &Path, manifests: &[Manifest]) -> HashMap<String, PathBuf> {
     let rels: Vec<&str> = manifests
         .iter()
         .filter(|m| m.kind == ManifestKind::Npm)
@@ -480,7 +467,7 @@ fn build_js_workspaces(root: &Path, manifests: &[Manifest]) -> js::WorkspaceMap 
     build_js_workspaces_from_rels(root, rels)
 }
 
-fn build_js_workspaces_from_db(root: &Path, conn: &Connection) -> Result<js::WorkspaceMap> {
+fn build_js_workspaces_from_db(root: &Path, conn: &Connection) -> Result<HashMap<String, PathBuf>> {
     let rels: Vec<String> = conn
         .prepare("SELECT DISTINCT package FROM files WHERE package LIKE '%package.json'")?
         .query_map([], |r| r.get(0))?
@@ -588,10 +575,9 @@ pub fn sync_with_scan(
     {
         build_js_workspaces(&repo.root, &scan.manifests)
     } else {
-        js::WorkspaceMap::new()
+        HashMap::<String, PathBuf>::new()
     };
 
-    let root = repo.root.as_path();
     let work: Vec<Work> = changed
         .par_iter()
         .map_init(tags::Worker::new, |worker, c| -> Result<Work> {
@@ -619,15 +605,7 @@ pub fn sync_with_scan(
                 });
             }
             let x = ex
-                .extract(
-                    lang,
-                    &c.abs,
-                    root,
-                    &bytes,
-                    sql_dialect,
-                    &js_workspaces,
-                    worker,
-                )
+                .extract(repo, lang, &c.abs, &bytes, &js_workspaces, worker)
                 .with_context(|| format!("extracting {}", c.rel))?;
             Ok(Work::Extract {
                 rel: c.rel.clone(),
@@ -939,7 +917,7 @@ fn relink_js(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
-    js_workspaces: &js::WorkspaceMap,
+    js_workspaces: &HashMap<String, PathBuf>,
     removed: &[String],
     added_any: bool,
     full_relink: bool,
@@ -949,22 +927,18 @@ fn relink_js(
         rowid: i64,
         src_path: String,
         specifier: String,
-        kind: ImportKind,
-        line: u32,
-        weight: u32,
-        symbols: String,
     }
     let mut pending = Vec::new();
     {
         let mut stmt = store.conn().prepare(
-            "SELECT i.rowid, f.path, i.specifier, i.target, i.kind, i.line, i.external, i.weight, i.symbols
+            "SELECT i.rowid, f.path, i.specifier, i.target, i.external
              FROM imports i JOIN files f ON f.id = i.src
              WHERE i.kind IN ('static', 'type', 're_export', 'dynamic', 'require')",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             let target: Option<String> = r.get(3)?;
-            let external: bool = r.get(6)?;
+            let external: bool = r.get(4)?;
             let needs = full_relink
                 || (added_any && target.is_none() && !external)
                 || target.as_deref().is_some_and(|t| removed_set.contains(t));
@@ -973,10 +947,6 @@ fn relink_js(
                     rowid: r.get(0)?,
                     src_path: r.get(1)?,
                     specifier: r.get(2)?,
-                    kind: r.get(4)?,
-                    line: r.get(5)?,
-                    weight: r.get(7)?,
-                    symbols: r.get(8)?,
                 });
             }
         }
@@ -988,18 +958,9 @@ fn relink_js(
         .par_iter()
         .map(|p| {
             let abs = repo.root.join(&p.src_path);
-            let resolved = js::resolve_specifier(
-                &p.specifier,
-                p.kind,
-                p.line,
-                p.weight,
-                p.symbols.clone(),
-                &abs,
-                &repo.root,
-                &ex.resolver,
-                js_workspaces,
-            );
-            (p.rowid, resolved.target, resolved.external)
+            let (target, external) =
+                js::resolve_specifier(&p.specifier, &abs, &repo.root, &ex.resolver, js_workspaces);
+            (p.rowid, target, external)
         })
         .collect();
     store.write(|tx| {
@@ -1166,9 +1127,9 @@ fn link_python(store: &mut Store, manifests: &[Manifest], py_fp: &str) -> Result
 /// Native Go cross-file resolution from `go.mod` / `go.work` and `go_items`.
 fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) -> Result<()> {
     let conn = store.conn();
-    let files: Vec<(i64, String)> = conn
-        .prepare("SELECT id, path FROM files WHERE lang = ?1 ORDER BY path")?
-        .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?)))?
+    let files: Vec<(i64, String, bool)> = conn
+        .prepare("SELECT id, path, has_tests FROM files WHERE lang = ?1 ORDER BY path")?
+        .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let all_files: BTreeSet<String> = conn
         .prepare("SELECT path FROM files")?
@@ -1227,7 +1188,7 @@ fn link_sql(store: &mut Store) -> Result<()> {
         )?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
-            items.push(sql_res::Item {
+            items.push(crate::resolve::sql::Item {
                 file_id: r.get(0)?,
                 path: r.get(1)?,
                 item: SqlItem {
@@ -1239,7 +1200,7 @@ fn link_sql(store: &mut Store) -> Result<()> {
             });
         }
     }
-    let edges = sql_res::link(&all_files, &items);
+    let edges = crate::resolve::sql::link(&all_files, &items);
     store.write(|tx| {
         tx.execute(
             "DELETE FROM imports WHERE src IN (SELECT id FROM files WHERE lang = ?1)",
@@ -1331,29 +1292,8 @@ fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>
     })
 }
 
-/// Default lockfiles treated as generated per GitHub Linguist (`generated.rb`) when
-/// `.gitattributes` leaves `linguist-generated` and `linguist-vendored` unspecified.
-fn is_linguist_default_generated(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    matches!(
-        name,
-        "package-lock.json"
-            | "npm-shrinkwrap.json"
-            | "pnpm-lock.yaml"
-            | "yarn.lock"
-            | "bun.lock"
-            | "bun.lockb"
-            | "Cargo.lock"
-            | "go.sum"
-            | "uv.lock"
-            | "poetry.lock"
-            | "pdm.lock"
-    )
-}
-
 /// Flag files that `.gitattributes` marks `linguist-generated` or `linguist-vendored`
-/// (GitHub Linguist overrides), read through gix's attribute stack, plus Linguist lockfile
-/// defaults when neither attribute is explicitly specified.
+/// (GitHub Linguist overrides), read strictly through gix's attribute stack.
 fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<()> {
     use gix::attrs::StateRef;
     let git = repo.open_git()?;
@@ -1380,13 +1320,7 @@ fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<
                 StateRef::Value(_) | StateRef::Unspecified => {}
             }
         }
-        let generated = if explicit_true {
-            true
-        } else if explicit_false {
-            false
-        } else {
-            is_linguist_default_generated(&row.path)
-        };
+        let generated = explicit_true && !explicit_false;
         if generated != row.generated {
             row.generated = generated;
             updates.push(row);
@@ -1522,14 +1456,13 @@ pub fn sync_file(
                     let js_workspaces = if matches!(lang, Lang::TypeScript | Lang::JavaScript) {
                         build_js_workspaces_from_db(&repo.root, store.conn())?
                     } else {
-                        js::WorkspaceMap::new()
+                        HashMap::<String, PathBuf>::new()
                     };
                     let x = ex.extract(
+                        repo,
                         lang,
                         abs,
-                        &repo.root,
                         &bytes,
-                        repo.config.sql.dialect,
                         &js_workspaces,
                         &mut tags::Worker::new(),
                     )?;
@@ -1579,28 +1512,32 @@ pub fn reset(store: &mut Store) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::bail;
+
     use super::*;
 
     #[test]
-    fn lines_map_offsets() {
+    fn lines_map_offsets() -> Result<()> {
         let src = "a\nbc\n\nd";
         let l = Lines::new(src);
-        assert_eq!(
-            (
-                l.line_of(0),
-                l.line_of(2),
-                l.line_of(3),
-                l.line_of(5),
-                l.line_of(6)
-            ),
-            (1, 2, 2, 3, 4)
+        let got = (
+            l.line_of(0),
+            l.line_of(2),
+            l.line_of(3),
+            l.line_of(5),
+            l.line_of(6),
         );
-        assert_eq!(l.text(src, 3), "bc");
-        assert_eq!(l.text(src, 6), "d");
-
+        if got != (1, 2, 2, 3, 4) {
+            bail!("unexpected lines: {got:?}");
+        }
+        if l.text(src, 3) != "bc" || l.text(src, 6) != "d" {
+            bail!("unexpected line text");
+        }
         let crlf = "fn a() {}\r\nfn b() {}\r\n";
         let lc = Lines::new(crlf);
-        assert_eq!(lc.text(crlf, 0), "fn a() {}");
-        assert_eq!(lc.text(crlf, 11), "fn b() {}");
+        if lc.text(crlf, 0) != "fn a() {}" || lc.text(crlf, 11) != "fn b() {}" {
+            bail!("unexpected crlf line text");
+        }
+        Ok(())
     }
 }

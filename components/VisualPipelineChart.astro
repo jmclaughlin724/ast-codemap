@@ -1,7 +1,21 @@
 ---
+import headlessBench from "../docs/_generated/headless-agent-benchmarks.json";
+import visualWidgets from "../docs/_generated/visual-widgets.json";
+
+const modes = visualWidgets.pipeline.modes;
+const packageMap = headlessBench.payloads.package_map;
+const blastRadius = headlessBench.payloads.blast_radius;
+
+const compressionRatio = Math.round(packageMap.default_bytes / packageMap.codemap_bytes);
+const rawSize = `${(packageMap.default_bytes / 1_000_000).toFixed(2)} MB`;
+const outlineSize = `${(packageMap.codemap_bytes / 1000).toFixed(1)} KB`;
+const hookSize = `${(blastRadius.codemap_bytes / 1000).toFixed(1)} KB`;
+const outlineWidth = ((packageMap.codemap_bytes / packageMap.default_bytes) * 100).toFixed(2);
+const hookWidth = ((blastRadius.codemap_bytes / packageMap.default_bytes) * 100).toFixed(2);
 ---
 
 <div class="cm-rl-vp not-prose my-6 grid gap-5" id="cm-vp-root">
+  <script type="application/json" id="cm-vp-data" set:html={JSON.stringify(visualWidgets.pipeline)} />
   <!-- Panel 1: Incremental Sync Pipeline & Skeleton Compression -->
   <section class="co-card grid gap-5 p-5 sm:p-6" aria-label="Interactive incremental sync pipeline">
     <div class="flex flex-wrap items-end justify-between gap-3">
@@ -20,9 +34,9 @@
         role="tablist"
         aria-label="Sync execution modes"
       >
-        <button type="button" role="tab" data-vp-sync="cold" aria-selected="false">Cold · 868 ms</button>
-        <button type="button" role="tab" data-vp-sync="warm" aria-selected="true">Unchanged · 36.4 ms</button>
-        <button type="button" role="tab" data-vp-sync="edit" aria-selected="false">1-File Edit · 9.9 ms</button>
+        <button type="button" role="tab" data-vp-sync="cold" aria-selected="false">Cold · {modes.cold.lat}</button>
+        <button type="button" role="tab" data-vp-sync="warm" aria-selected="true">Unchanged · {modes.warm.lat}</button>
+        <button type="button" role="tab" data-vp-sync="edit" aria-selected="false">1-File Edit · {modes.edit.lat}</button>
       </div>
     </div>
 
@@ -69,52 +83,52 @@
           <g id="cm-vp-s6" class="vp-stage">
             <rect x="14" y="132" width="196" height="64" rx="10" />
             <text x="112" y="159" text-anchor="middle" class="t">6. SQLite WAL Query</text>
-            <text x="112" y="178" text-anchor="middle" class="s" id="cm-vp-s6-sub">Ready in 36.4 ms</text>
+            <text x="112" y="178" text-anchor="middle" class="s" id="cm-vp-s6-sub">{modes.warm.s6}</text>
           </g>
         </svg>
       </div>
 
-      <!-- Right: Latency readout + 38x compression bars -->
+      <!-- Right: Latency readout + compression bars -->
       <div class="grid gap-3">
         <div class="rounded-[14px] bg-panel p-5 text-panel-foreground">
           <div class="flex items-baseline justify-between gap-2">
             <span class="co-label text-panel-foreground/60">Turn latency</span>
-            <strong class="co-mono text-[22px] font-[600] text-panel-foreground" id="cm-vp-lat">36.4 ms</strong>
+            <strong class="co-mono text-[22px] font-[600] text-panel-foreground" id="cm-vp-lat">{modes.warm.lat}</strong>
           </div>
           <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-white/15">
-            <div id="cm-vp-lat-bar" class="h-full bg-brand transition-[width] duration-500" style="width:14%"></div>
+            <div id="cm-vp-lat-bar" class="h-full bg-brand transition-[width] duration-500" style={`width:${modes.warm.pct}%`}></div>
           </div>
           <p class="m-0 mt-2.5 text-[12.5px] leading-snug text-panel-foreground/75" id="cm-vp-lat-desc">
-            Unchanged files short-circuit at Stage 2 (~126,000 files/sec) with zero parsing.
+            {modes.warm.desc}
           </p>
         </div>
 
         <div class="rounded-[14px] bg-background p-4 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
           <div class="flex items-baseline justify-between gap-2">
             <span class="co-label">AST Skeleton Compression</span>
-            <strong class="co-mono text-[12px] text-brand-ink">179&times; smaller</strong>
+            <strong class="co-mono text-[12px] text-brand-ink">{compressionRatio}&times; smaller</strong>
           </div>
           <div class="mt-3 space-y-2.5">
             <div class="grid grid-cols-[120px_1fr_54px] items-center gap-2 text-[11.5px]">
-              <span class="text-muted-foreground">Raw 131 files</span>
+              <span class="text-muted-foreground">Raw {packageMap.file_count.toLocaleString("en-US")} files</span>
               <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
                 <span class="block h-full bg-foreground/55" style="width:100%"></span>
               </div>
-              <output class="co-mono text-right text-foreground">1.68 MB</output>
+              <output class="co-mono text-right text-foreground">{rawSize}</output>
             </div>
             <div class="grid grid-cols-[120px_1fr_54px] items-center gap-2 text-[11.5px]">
               <span class="text-muted-foreground">Public outlines</span>
               <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
-                <span class="block h-full bg-brand" style="width:1.5%"></span>
+                <span class="block h-full bg-brand" style={`width:${outlineWidth}%`}></span>
               </div>
-              <output class="co-mono text-right text-brand-ink">9.4 KB</output>
+              <output class="co-mono text-right text-brand-ink">{outlineSize}</output>
             </div>
             <div class="grid grid-cols-[120px_1fr_54px] items-center gap-2 text-[11.5px]">
               <span class="text-muted-foreground">PreToolUse hook</span>
               <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
-                <span class="block h-full bg-success" style="width:1%"></span>
+                <span class="block h-full bg-success" style={`width:${hookWidth}%`}></span>
               </div>
-              <output class="co-mono text-right text-foreground">2.1 KB</output>
+              <output class="co-mono text-right text-foreground">{hookSize}</output>
             </div>
           </div>
         </div>
@@ -178,7 +192,7 @@
         <path d="M430 126 H496 V184 H560" class="vp-gedge" id="cm-vp-e-type" />
         <text x="496" y="176" text-anchor="middle" class="gl">import type</text>
         <rect x="560" y="156" width="324" height="54" rx="10" class="vp-gnode" id="cm-vp-n-type" />
-        <text x="578" y="180" class="gt">types.ts (1,321 in React)</text>
+        <text x="578" y="180" class="gt">types.ts</text>
         <text x="868" y="186" text-anchor="end" class="gbadge" id="cm-vp-b-type">NO CYCLE · SAFE</text>
         <text x="578" y="198" class="gs">Compile-time edge excluded from SCC</text>
       </svg>
@@ -247,67 +261,72 @@
     if (!root || root.dataset.ready === "1") return;
     root.dataset.ready = "1";
 
-    const $ = (id) => document.getElementById(id);
-    const MODES = {
-      cold: {
-        on: [1, 2, 3, 4, 5, 6], s2: "0 skipped", s6: "Ready in 868 ms",
-        lat: "868.3 ms", pct: 100, desc: "Cold full index (~5,280 files/sec) into 12.0 MiB SQLite WAL.",
-      },
-      warm: {
-        on: [1, 2, 6], s2: "unchanged skipped", s6: "Ready in 36.4 ms",
-        lat: "36.4 ms", pct: 14, desc: "Unchanged files short-circuit at Stage 2 (~126,000 files/sec) with zero parsing.",
-      },
-      edit: {
-        on: [1, 2, 3, 4, 5, 6], s2: "1 file parsed", s6: "1 file updated · 9.9 ms",
-        lat: "9.9 ms", pct: 6, desc: "Only the 1 modified file hashes, parses, re-links edges, and commits atomically.",
-      },
-    };
+    const dataEl = document.getElementById("cm-vp-data");
+    const PIPELINE = dataEl ? JSON.parse(dataEl.textContent || "{}") : { modes: {} };
+    const MODES = PIPELINE.modes || {};
 
     function setSyncMode(key) {
       const m = MODES[key] || MODES.warm;
+      if (!m) return;
       root.querySelectorAll("[data-vp-sync]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.vpSync === key)));
       for (let i = 1; i <= 6; i++) {
-        const el = $("cm-vp-s" + i);
+        const el = document.getElementById("cm-vp-s" + i);
         const on = m.on.includes(i);
         el?.classList.toggle("is-on", on);
         el?.classList.toggle("is-skip", !on);
       }
       for (let i = 1; i <= 5; i++) {
-        const c = $("cm-vp-c" + i);
+        const c = document.getElementById("cm-vp-c" + i);
         const on = key !== "warm" || i === 1;
         c?.classList.toggle("is-on", on);
         c?.classList.toggle("is-skip", !on);
       }
-      $("cm-vp-s2-sub").textContent = m.s2;
-      $("cm-vp-s6-sub").textContent = m.s6;
-      $("cm-vp-lat").textContent = m.lat;
-      $("cm-vp-lat-bar").style.width = m.pct + "%";
-      $("cm-vp-lat-desc").textContent = m.desc;
+      const s2Sub = document.getElementById("cm-vp-s2-sub");
+      const s6Sub = document.getElementById("cm-vp-s6-sub");
+      const latEl = document.getElementById("cm-vp-lat");
+      const latBar = document.getElementById("cm-vp-lat-bar");
+      const latDesc = document.getElementById("cm-vp-lat-desc");
+      if (s2Sub) s2Sub.textContent = m.s2;
+      if (s6Sub) s6Sub.textContent = m.s6;
+      if (latEl) latEl.textContent = m.lat;
+      if (latBar) latBar.style.width = m.pct + "%";
+      if (latDesc) latDesc.textContent = m.desc;
     }
 
     function setGraphMode(mode) {
       const naive = mode === "naive";
       root.querySelectorAll("[data-vp-graph]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.vpGraph === mode)));
-      $("cm-vp-n-disjoint").setAttribute("class", "vp-gnode " + (naive ? "is-fp" : "is-pruned"));
-      $("cm-vp-e-disjoint").setAttribute("class", "vp-gedge " + (naive ? "is-fp" : "is-pruned"));
-      $("cm-vp-b-disjoint").setAttribute("class", "gbadge " + (naive ? "is-fp" : ""));
-      $("cm-vp-b-disjoint").textContent = naive ? "FALSE ALARM" : "PRUNED · 0 NOISE";
+      document.getElementById("cm-vp-n-disjoint")?.setAttribute("class", "vp-gnode " + (naive ? "is-fp" : "is-pruned"));
+      document.getElementById("cm-vp-e-disjoint")?.setAttribute("class", "vp-gedge " + (naive ? "is-fp" : "is-pruned"));
+      const bDisjoint = document.getElementById("cm-vp-b-disjoint");
+      if (bDisjoint) {
+        bDisjoint.setAttribute("class", "gbadge " + (naive ? "is-fp" : ""));
+        bDisjoint.textContent = naive ? "FALSE ALARM" : "PRUNED · 0 NOISE";
+      }
 
-      $("cm-vp-n-type").setAttribute("class", "vp-gnode " + (naive ? "is-fp" : "is-pruned"));
-      $("cm-vp-e-type").setAttribute("class", "vp-gedge " + (naive ? "is-fp" : "is-pruned"));
-      $("cm-vp-b-type").setAttribute("class", "gbadge " + (naive ? "is-fp" : ""));
-      $("cm-vp-b-type").textContent = naive ? "FALSE CYCLE" : "NO CYCLE · SAFE";
+      document.getElementById("cm-vp-n-type")?.setAttribute("class", "vp-gnode " + (naive ? "is-fp" : "is-pruned"));
+      document.getElementById("cm-vp-e-type")?.setAttribute("class", "vp-gedge " + (naive ? "is-fp" : "is-pruned"));
+      const bType = document.getElementById("cm-vp-b-type");
+      if (bType) {
+        bType.setAttribute("class", "gbadge " + (naive ? "is-fp" : ""));
+        bType.textContent = naive ? "FALSE CYCLE" : "NO CYCLE · SAFE";
+      }
 
-      $("cm-vp-graph-note").textContent = naive
-        ? "Without symbol-level barrel filtering and type-only edge separation, editing auth.ts falsely flags unrelated consumers (calc_view.ts) and triggers false cycle warnings on import type."
-        : "Symbol-aware barrel filtering intersects downstream imported symbols against auth.ts — flagging only app.tsx + auth.spec.ts while pruning calc_view.ts and excluding compile-time import type edges.";
+      const graphNote = document.getElementById("cm-vp-graph-note");
+      if (graphNote) {
+        graphNote.textContent = naive
+          ? "Without symbol-level barrel filtering and type-only edge separation, editing auth.ts falsely flags unrelated consumers (calc_view.ts) and triggers false cycle warnings on import type."
+          : "Symbol-aware barrel filtering intersects downstream imported symbols against auth.ts — flagging only app.tsx + auth.spec.ts while pruning calc_view.ts and excluding compile-time import type edges.";
+      }
     }
 
     root.addEventListener("click", (e) => {
-      const sBtn = e.target.closest("[data-vp-sync]");
-      if (sBtn) setSyncMode(sBtn.dataset.vpSync);
-      const gBtn = e.target.closest("[data-vp-graph]");
-      if (gBtn) setGraphMode(gBtn.dataset.vpGraph);
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const sBtn = target.closest("[data-vp-sync]");
+      if (sBtn instanceof HTMLElement && sBtn.dataset.vpSync) setSyncMode(sBtn.dataset.vpSync);
+      const gBtn = target.closest("[data-vp-graph]");
+      if (gBtn instanceof HTMLElement && gBtn.dataset.vpGraph) setGraphMode(gBtn.dataset.vpGraph);
     });
 
     setSyncMode("warm");

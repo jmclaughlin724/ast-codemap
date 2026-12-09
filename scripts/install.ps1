@@ -40,8 +40,9 @@ try {
 
     $Expected = $null
     foreach ($Line in Get-Content $SumsPath) {
-        if ($Line -match '^([0-9a-fA-F]{64})\s+\*?(.+)$' -and $Matches[2].Trim() -eq $Archive) {
-            $Expected = $Matches[1].ToLowerInvariant()
+        $Parts = $Line.Trim().Split([char[]]@(' ', "`t"), 2, [StringSplitOptions]::RemoveEmptyEntries)
+        if ($Parts.Length -eq 2 -and $Parts[0].Length -eq 64 -and $Parts[1].Trim().TrimStart('*') -eq $Archive) {
+            $Expected = $Parts[0].ToLowerInvariant()
             break
         }
     }

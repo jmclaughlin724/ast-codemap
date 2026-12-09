@@ -28,6 +28,7 @@ Verify the live entry at:
 ## 2. Web MCP Directories (Copy-Paste Form Payloads)
 
 ### Shared Metadata Fields
+
 Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp.so**, and **Cursor Directory**:
 
 - **Server Name:** `ast-codemap`
@@ -87,6 +88,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 ## 3. GitHub Awesome-MCP PR Entries (Ready to Paste)
 
 ### A. `punkpeye/awesome-mcp-servers`
+
 - **Target File:** `README.md`
 - **Target Section:** `### 💻 Coding Agents` (or `### 🛠️ Developer Tools`) — place alphabetically under `jmclaughlin724/ast-codemap`
 - **PR Title:** `Add ast-codemap (local Rust AST, blast radius & git co-change MCP server)`
@@ -97,6 +99,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 ```
 
 ### B. `wong2/awesome-mcp-servers`
+
 - **Target File:** `README.md`
 - **Target Section:** `## Developer Tools` (alphabetical)
 - **PR Title:** `Add ast-codemap MCP server`
@@ -107,6 +110,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 ```
 
 ### C. `appcypher/awesome-mcp-servers`
+
 - **Target File:** `README.md`
 - **Target Section:** `### Developer Tools` (alphabetical)
 - **PR Title:** `Add ast-codemap — local Rust AST repo map & impact analysis MCP server`
@@ -117,6 +121,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 ```
 
 ### D. `modelcontextprotocol/servers` (Community Servers)
+
 - **Target File:** `README.md` (Community Servers section, alphabetical)
 - **PR Title:** `Add ast-codemap community server`
 - **Exact Bullet Line:**

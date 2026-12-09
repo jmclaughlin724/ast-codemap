@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <rect width="256" height="256" rx="56" fill="#141414"/>
+  <rect x="4" y="4" width="248" height="248" rx="52" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="6"/>
+  <!-- AST chevron + graph branches -->
+  <path d="M68 84 L120 128 L68 172" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M120 128 H172" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="176" cy="92" r="14" fill="#FFFFFF"/>
+  <path d="M120 128 L166 98" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="10" stroke-linecap="round"/>
+  <!-- Runlit signature orange cursor/hub square -->
+  <rect x="148" y="146" width="48" height="30" rx="8" fill="#F26A1B"/>
+</svg>

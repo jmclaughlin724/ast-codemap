@@ -345,7 +345,7 @@
             "duration_ms": 259191,
             "recall_pct": 60,
             "accuracy_detail": "148=no, direct=4/4, tests=19/19",
-            "answer_preview": "### Blast Radius of [Pipeline.ts](file:///Users/johnmclaughlin/projects/code-map/target/bench/worktrees/react-baseline/compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts)\n\n---\n\n### 1. Total Dependent Files (Direct + Transitive)\n\n**174 fil"
+            "answer_preview": "### Blast Radius of [Pipeline.ts](file:///Users/johnmclaughlin/projects/ast-codemap/target/bench/worktrees/react-baseline/compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts)\n\n---\n\n### 1. Total Dependent Files (Direct + Transitive)\n\n**174 fil"
           },
           "codemap": {
             "agent": "antigravity",
@@ -365,7 +365,7 @@
             "duration_ms": 64830,
             "recall_pct": 100,
             "accuracy_detail": "148=yes, direct=4/4, tests=19/19",
-            "answer_preview": "Blast radius for [compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts](file:///Users/johnmclaughlin/projects/code-map/target/bench/react/compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts):\n\n### 1. Total Dependent Fil"
+            "answer_preview": "Blast radius for [compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts](file:///Users/johnmclaughlin/projects/ast-codemap/target/bench/react/compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts):\n\n### 1. Total Dependent Fil"
           },
           "total_reduction_pct": 71.6,
           "total_ratio": 3.52,
@@ -411,7 +411,7 @@
             "duration_ms": 71484,
             "recall_pct": 100,
             "accuracy_detail": "top5_hubs=5/5",
-            "answer_preview": "Ranked by import-graph PageRank authority inside `compiler/packages/babel-plugin-react-compiler/src` (via `codemap` `repo_map`):\n\n1. **[HIR.ts](file:///Users/johnmclaughlin/projects/code-map/target/bench/react/compiler/packages/babel-plugin-react-compiler/src/"
+            "answer_preview": "Ranked by import-graph PageRank authority inside `compiler/packages/babel-plugin-react-compiler/src` (via `codemap` `repo_map`):\n\n1. **[HIR.ts](file:///Users/johnmclaughlin/projects/ast-codemap/target/bench/react/compiler/packages/babel-plugin-react-compiler/src/"
           },
           "total_reduction_pct": 10.4,
           "total_ratio": 1.12,
@@ -562,7 +562,7 @@
             "tool_calls": 4,
             "duration_ms": 154694,
             "cost_usd": 0,
-            "answer_preview": "Done within the 4-round budget (tool_describe → repo_map → spillover read → capped repo_map + 3 file_context probes). Here are the verified findings.\n\nCodemap full-graph numbers (repo: /Users/johnmclaughlin/projects/code-map/target/bench/react)\n- 4,200 indexed"
+            "answer_preview": "Done within the 4-round budget (tool_describe → repo_map → spillover read → capped repo_map + 3 file_context probes). Here are the verified findings.\n\nCodemap full-graph numbers (repo: /Users/johnmclaughlin/projects/ast-codemap/target/bench/react)\n- 4,200 indexed"
           },
           "total_reduction_pct": 64.7,
           "total_ratio": 2.83,

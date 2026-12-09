@@ -18,6 +18,7 @@ npm run marketing:receipt -- --all-presets
 ## Directory Map
 
 ### Pre-Launch & In-Repo Distribution Assets
+
 - `public/og/social-card.png` (`1200×630`) — Default docs site & link-unfurl Open Graph card
 - `public/og/benchmarks-card.png` (`1200×630`) — `/benchmarks` Open Graph card
 - `public/og/github-social-preview.png` (`1280×640`) — Upload in GitHub `Settings → General → Social preview`
@@ -27,12 +28,15 @@ npm run marketing:receipt -- --all-presets
 - `Cargo.toml` `[package.metadata.binstall]` — Prebuilt binary support for `cargo binstall ast-codemap`
 
 ### Tier 1 — Ecosystem Registries & Directories (`marketing/tier-1-registries/`)
+
 Seed these **before** public launch day so searchers find `ast-codemap` natively inside MCP directories, agent marketplaces, and Rust/CLI lists:
+
 - [mcp-registries.md](tier-1-registries/mcp-registries.md) — Official MCP Registry (`mcp-publisher`), Smithery, Glama, PulseMCP (directory + newsletter pitch), `mcp.so`, `cursor.directory`, and exact PR diffs for `punkpeye/awesome-mcp-servers`, `wong2/awesome-mcp-servers`, and `appcypher/awesome-mcp-servers`
 - [agent-ecosystems.md](tier-1-registries/agent-ecosystems.md) — `hesreallyhim/awesome-claude-code`, Claude Developers Discord, Nous Research / Hermes Discord `#showcase`, OpenAI Codex & Google Antigravity posts, and Cursor / Windsurf / Cline / Zed copy-paste recipes
 - [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md) — GitHub repo metadata & topics checklist, Homebrew tap formula (`Formula/ast-codemap.rb`, `brew install jmclaughlin724/tap/ast-codemap`), Oxc `"Who's using Oxc"` showcase entry, `rust-unofficial/awesome-rust`, and `agarrharr/awesome-cli-apps`
 
 ### Tier 2 — Visuals, Videos, GIFs, Receipts, Interactive Demo & Launch Copy (`marketing/tier-2-launch/` & `marketing/assets/`)
+
 - **Generated 16:9 Social & Terminal Shot Graphics (`marketing/assets/images/`, `1600×900`):**
   - `01-anatomy-missed-blast-radius.png` — Why `Grep` misses 92% of blast radius & `Glob` misses 100% of tests behind `index.ts` barrels
   - `02-headless-4-agent-scorecard.png` — Headless A/B benchmark scorecard across Claude Code, Codex, Antigravity, and Hermes
@@ -51,8 +55,8 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
   - `four-agent-battle-royale-1080p.mp4` (`1920×1080`, 18.5s) + `gifs/four-agent-battle-royale.gif` — Simultaneous 2×2 race across all 4 coding agents
   - `polyglot-sql-cochange-1080p.mp4` (`1920×1080`, 17.0s) + `gifs/polyglot-sql-cochange.gif` — `.sql` migration edit catching `sqlx`, `//go:embed` & `gix` co-changes
   - `pagerank-context-crush-square.mp4` (`1080×1080`, 16.0s) + `gifs/pagerank-context-crush-square.gif` — `378,667` → `2,436` tokens (`155.4×` smaller) context crush
-  - `vertical-short-grep-lie-9x16.mp4` (`1080×1920`, 19.0s) — Vertical 9:16 Short/Reel/TikTok (*"Your coding agent isn't dumb — Grep is lying to it"*)
-  - `vertical-short-155x-context-9x16.mp4` (`1080×1920`, 17.0s) — Vertical 9:16 Short/Reel/TikTok (*"Fit a 131-file compiler into 2,436 tokens"*)
+  - `vertical-short-grep-lie-9x16.mp4` (`1080×1920`, 19.0s) — Vertical 9:16 Short/Reel/TikTok (_"Your coding agent isn't dumb — Grep is lying to it"_)
+  - `vertical-short-155x-context-9x16.mp4` (`1080×1920`, 17.0s) — Vertical 9:16 Short/Reel/TikTok (_"Fit a 131-file compiler into 2,436 tokens"_)
 - **Viral Repo X-Ray Receipts (`marketing/assets/receipts/`):**
   - `xray-receipt-ast-codemap.{png,txt}` & `xray-receipt-facebook-react.{png,txt}` — `1200×675` PNG cards + copy-paste ASCII receipts (generate for any repo via `npm run marketing:receipt -- /path/to/repo`)
 - **Standalone Interactive HTML Playground (`marketing/assets/interactive/`):**

@@ -1,4 +1,6 @@
 ---
+import { withBase } from "blume/components/islands/base-path.ts";
+
 interface Props {
   src: string;
   caption?: string;
@@ -7,8 +9,7 @@ interface Props {
 }
 
 const { src, caption, square = false, ariaLabel } = Astro.props;
-const base = import.meta.env.BASE_URL.replace(/\/$/, "");
-const resolvedSrc = src.startsWith("http") ? src : `${base}${src}`;
+const resolvedSrc = withBase(src);
 ---
 
 <figure class="not-prose my-6">

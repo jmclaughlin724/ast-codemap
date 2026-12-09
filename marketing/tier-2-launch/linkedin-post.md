@@ -1,6 +1,7 @@
 # Tier 2 Launch: LinkedIn Post & 4-Slide Carousel
 
 ## Carousel Asset Preparation
+
 LinkedIn document carousels get 2–3× higher engagement than static link posts. You can upload the 4 portrait slides (`1080×1350`) directly as a multi-image post OR combine them into a single 4-page PDF using macOS Preview / `img2pdf` / ImageMagick:
 
 ```bash
@@ -56,6 +57,7 @@ Swipe through the 4 slides for the benchmark breakdown — repo & full reproduci
 ```
 
 ### First Comment (Post immediately after publishing)
+
 ```text
 GitHub (MIT, prebuilt binaries + copy-paste AI agent setup prompts):
 https://github.com/jmclaughlin724/ast-codemap

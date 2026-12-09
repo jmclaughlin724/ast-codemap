@@ -1,36 +1,29 @@
-//! Native Go import resolution from `go.mod` / `go.work` and Tree-sitter `import_spec` items.
+//! Native Go import resolution from `go.mod` (`gomod-parser`) and Tree-sitter `import_spec` items.
 //!
-//! Resolves intra-module and workspace package imports to the non-test `.go` files in the target
-//! package directory, links `*_test.go` files to non-test `.go` files in the same package
-//! directory, marks stdlib and external modules as `external = true`, and flags missing
-//! intra-module package paths as unresolved imports.
+//! Resolves intra-module package imports to the non-test `.go` files in the target package
+//! directory, links test `.go` files (AST `has_tests = true`) to non-test `.go` files in the
+//! same package directory, marks stdlib and external modules as `external = true`, and flags
+//! missing intra-module package paths as unresolved imports.
 
 use std::{
     collections::{BTreeSet, HashMap},
     path::Path,
+    str::FromStr,
 };
 
+use anyhow::{Result, anyhow};
 use globset::GlobBuilder;
+use gomod_parser::{GoMod, Replacement};
+use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator};
 
-use crate::{
-    inventory::Import,
-    repo::{is_test_path, rel_string},
-    store::ImportKind,
-};
+use crate::{inventory::Import, repo::rel_string, store::ImportKind};
 
-/// Parsed metadata from a `go.mod` file.
+/// Parsed metadata from a `go.mod` file via `gomod_parser::GoMod`.
 #[derive(Debug, Default, Clone)]
-pub struct GoMod {
+pub struct ParsedGoMod {
     pub module: Option<String>,
     /// Local path replacements (`old_module -> work-tree relative dir`).
     pub replaces: Vec<(String, String)>,
-}
-
-/// Parsed metadata from a `go.work` file.
-#[derive(Debug, Default, Clone)]
-pub struct GoWork {
-    /// Work-tree relative module directories listed in `use (...)`.
-    pub uses: Vec<String>,
 }
 
 /// A stored Go import or `//go:embed` item with its source file.
@@ -49,18 +42,6 @@ pub struct Linked {
     pub import: Import,
 }
 
-fn strip_go_comment(line: &str) -> &str {
-    line.split_once("//").map_or(line, |(l, _)| l).trim()
-}
-
-fn unquote_go_token(tok: &str) -> &str {
-    let t = tok.trim();
-    t.strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .or_else(|| t.strip_prefix('`').and_then(|s| s.strip_suffix('`')))
-        .unwrap_or(t)
-}
-
 fn normalize_rel_dir(base_dir: &str, rel: &str) -> Option<String> {
     let mut parts: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
     for seg in rel.split('/') {
@@ -75,90 +56,21 @@ fn normalize_rel_dir(base_dir: &str, rel: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-pub fn parse_go_mod(mod_dir: &str, text: &str) -> GoMod {
-    let mut out = GoMod::default();
-    let mut in_replace = false;
-    for raw in text.lines() {
-        let line = strip_go_comment(raw);
-        if line.is_empty() {
-            continue;
-        }
-        if in_replace {
-            if line == ")" {
-                in_replace = false;
-                continue;
+pub fn parse_go_mod(mod_dir: &str, text: &str) -> Result<ParsedGoMod> {
+    let parsed = GoMod::from_str(text).map_err(|e| anyhow!("parsing go.mod: {e}"))?;
+    let module = (!parsed.module.is_empty()).then_some(parsed.module);
+    let replaces = parsed
+        .replace
+        .into_iter()
+        .filter_map(|rep| match rep.replacement {
+            Replacement::FilePath(path) => {
+                let dir = normalize_rel_dir(mod_dir, &path)?;
+                Some((rep.module_path, dir))
             }
-            if let Some(pair) = parse_replace_body(mod_dir, line) {
-                out.replaces.push(pair);
-            }
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("module")
-            && rest.starts_with(char::is_whitespace)
-        {
-            if let Some(tok) = rest.split_whitespace().next() {
-                out.module = Some(unquote_go_token(tok).to_string());
-            }
-        } else if let Some(rest) = line.strip_prefix("replace")
-            && rest.starts_with(char::is_whitespace)
-        {
-            let rest = rest.trim();
-            if rest == "(" {
-                in_replace = true;
-            } else if let Some(pair) = parse_replace_body(mod_dir, rest) {
-                out.replaces.push(pair);
-            }
-        }
-    }
-    out
-}
-
-fn parse_replace_body(mod_dir: &str, body: &str) -> Option<(String, String)> {
-    let (lhs, rhs) = body.split_once("=>")?;
-    let old = unquote_go_token(lhs.split_whitespace().next()?);
-    let new_tok = unquote_go_token(rhs.split_whitespace().next()?);
-    if new_tok.starts_with('.') {
-        let dir = normalize_rel_dir(mod_dir, new_tok)?;
-        Some((old.to_string(), dir))
-    } else {
-        None
-    }
-}
-
-pub fn parse_go_work(work_dir: &str, text: &str) -> GoWork {
-    let mut out = GoWork::default();
-    let mut in_use = false;
-    for raw in text.lines() {
-        let line = strip_go_comment(raw);
-        if line.is_empty() {
-            continue;
-        }
-        if in_use {
-            if line == ")" {
-                in_use = false;
-                continue;
-            }
-            let tok = unquote_go_token(line);
-            if let Some(dir) = normalize_rel_dir(work_dir, tok) {
-                out.uses.push(dir);
-            }
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("use")
-            && rest.starts_with(char::is_whitespace)
-        {
-            let rest = rest.trim();
-            if rest == "(" {
-                in_use = true;
-            } else {
-                let tok = unquote_go_token(rest);
-                if let Some(dir) = normalize_rel_dir(work_dir, tok) {
-                    out.uses.push(dir);
-                }
-            }
-        }
-    }
-    out
+            Replacement::Module(_) => None,
+        })
+        .collect();
+    Ok(ParsedGoMod { module, replaces })
 }
 
 /// Discover Go modules (`module_path -> work-tree relative dir`) from all `go.mod` files.
@@ -169,7 +81,9 @@ pub fn discover_modules(root: &Path, go_mods: &[&str]) -> Vec<(String, String)> 
             continue;
         };
         let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
-        let parsed = parse_go_mod(dir, &text);
+        let Ok(parsed) = parse_go_mod(dir, &text) else {
+            continue;
+        };
         if let Some(m) = parsed.module {
             mods.push((m, dir.to_string()));
         }
@@ -181,11 +95,21 @@ pub fn discover_modules(root: &Path, go_mods: &[&str]) -> Vec<(String, String)> 
     mods
 }
 
-/// Find work-tree relative directories under `mod_dir` containing a non-test `package main` file.
-pub fn main_packages(root: &Path, go_files: &[String], mod_dir: &str) -> Vec<String> {
+/// Find work-tree relative directories under `mod_dir` containing a non-test `package main` file,
+/// inspected via the upstream `tree-sitter-go` `package_clause` AST node.
+pub fn main_packages(root: &Path, go_files: &[(String, bool)], mod_dir: &str) -> Vec<String> {
+    let language: tree_sitter::Language = tree_sitter_go::LANGUAGE.into();
+    let mut parser = Parser::new();
+    if parser.set_language(&language).is_err() {
+        return Vec::new();
+    }
+    let Ok(query) = Query::new(&language, "(package_clause (package_identifier) @pkg)") else {
+        return Vec::new();
+    };
+    let mut cursor = QueryCursor::new();
     let mut dirs = BTreeSet::new();
-    for rel in go_files {
-        if is_test_path(rel) {
+    for (rel, has_tests) in go_files {
+        if *has_tests {
             continue;
         }
         let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
@@ -200,11 +124,20 @@ pub fn main_packages(root: &Path, go_files: &[String], mod_dir: &str) -> Vec<Str
         let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
             continue;
         };
-        let is_main = text
-            .lines()
-            .map(strip_go_comment)
-            .find(|l| !l.is_empty() && !l.starts_with("/*"))
-            .is_some_and(|l| l == "package main" || l.starts_with("package main "));
+        let Some(tree) = parser.parse(&text, None) else {
+            continue;
+        };
+        let mut matches = cursor.matches(&query, tree.root_node(), text.as_bytes());
+        let mut is_main = false;
+        while let Some(m) = matches.next() {
+            if m.captures()
+                .iter()
+                .any(|c| c.node.utf8_text(text.as_bytes()).ok() == Some("main"))
+            {
+                is_main = true;
+                break;
+            }
+        }
         if is_main {
             let label = if dir.is_empty() {
                 ".".to_string()
@@ -281,17 +214,17 @@ fn resolve_go_embed(src_dir: &str, raw: &str, all_files: &BTreeSet<String>) -> V
     Vec::new()
 }
 
-/// Resolve Go `import` specs, `//go:embed` directives, and same-package `*_test.go` relationships
-/// into file edges.
+/// Resolve Go `import` specs, `//go:embed` directives, and same-package test relationships
+/// (files with AST `has_tests = true`) into file edges.
 pub fn link(
-    files: &[(i64, String)],
+    files: &[(i64, String, bool)],
     all_files: &BTreeSet<String>,
     items: &[Item],
     modules: &[(String, String)],
 ) -> Vec<Linked> {
     let mut pkg_non_test: HashMap<String, Vec<String>> = HashMap::new();
-    for (_, path) in files {
-        if !is_test_path(path) {
+    for (_, path, has_tests) in files {
+        if !*has_tests {
             let dir = path
                 .rsplit_once('/')
                 .map_or(String::new(), |(d, _)| d.to_string());
@@ -304,9 +237,9 @@ pub fn link(
 
     let mut edges = Vec::new();
 
-    // Link every `*_test.go` to the non-test `.go` files in its own package directory.
-    for (id, path) in files {
-        if !is_test_path(path) {
+    // Link every Go test file (AST `has_tests = true`) to the non-test `.go` files in its package.
+    for (id, path, has_tests) in files {
+        if !*has_tests {
             continue;
         }
         let dir = path.rsplit_once('/').map_or("", |(d, _)| d);
@@ -447,29 +380,31 @@ pub fn link(
 
 #[cfg(test)]
 mod tests {
+    use anyhow::bail;
+
     use super::*;
 
     #[test]
-    fn parses_go_mod_and_go_work() {
+    fn parses_go_mod_via_gomod_parser() -> Result<()> {
         let m = parse_go_mod(
             "svc",
             "// comment\nmodule example.com/org/svc\n\ngo 1.23\n\nreplace (\n  example.com/org/lib => ../lib\n)\n",
-        );
-        assert_eq!(m.module.as_deref(), Some("example.com/org/svc"));
-        assert_eq!(
-            m.replaces,
-            vec![("example.com/org/lib".to_string(), "lib".to_string())]
-        );
-        let w = parse_go_work("", "go 1.23\n\nuse (\n  ./svc\n  ./lib\n)\n");
-        assert_eq!(w.uses, vec!["svc".to_string(), "lib".to_string()]);
+        )?;
+        if m.module.as_deref() != Some("example.com/org/svc") {
+            bail!("unexpected module: {:?}", m.module);
+        }
+        if m.replaces != vec![("example.com/org/lib".to_string(), "lib".to_string())] {
+            bail!("unexpected replaces: {:?}", m.replaces);
+        }
+        Ok(())
     }
 
     #[test]
-    fn links_internal_external_unresolved_and_package_tests() {
+    fn links_internal_external_unresolved_and_package_tests() -> Result<()> {
         let files = vec![
-            (1, "cmd/app/main.go".to_string()),
-            (2, "internal/auth/token.go".to_string()),
-            (3, "internal/auth/token_test.go".to_string()),
+            (1, "cmd/app/main.go".to_string(), false),
+            (2, "internal/auth/token.go".to_string(), false),
+            (3, "internal/auth/token_test.go".to_string(), true),
         ];
         let items = vec![
             Item {
@@ -512,36 +447,48 @@ mod tests {
         .into();
         let modules = vec![("example.com/app".to_string(), String::new())];
         let edges = link(&files, &all_files, &items, &modules);
-        assert!(edges.iter().any(|e| {
+        if !edges.iter().any(|e| {
             e.src == 1
                 && e.import.target.as_deref() == Some("internal/auth/token.go")
                 && e.import.line == 4
-        }));
-        assert!(edges.iter().any(|e| {
+        }) {
+            bail!("missing resolved edge to internal/auth/token.go");
+        }
+        if !edges.iter().any(|e| {
             e.src == 1
                 && e.import.target.is_none()
                 && !e.import.external
                 && e.import.specifier == "example.com/app/internal/missing"
-        }));
-        assert!(edges.iter().any(|e| {
+        }) {
+            bail!("missing unresolved internal import edge");
+        }
+        if !edges.iter().any(|e| {
             e.src == 1
                 && e.import.target.is_none()
                 && e.import.external
                 && e.import.specifier == "fmt"
-        }));
-        assert!(edges.iter().any(|e| {
-            e.src == 3 && e.import.target.as_deref() == Some("internal/auth/token.go")
-        }));
-        assert!(edges.iter().any(|e| {
+        }) {
+            bail!("missing external stdlib edge");
+        }
+        if !edges
+            .iter()
+            .any(|e| e.src == 3 && e.import.target.as_deref() == Some("internal/auth/token.go"))
+        {
+            bail!("missing package test edge");
+        }
+        if !edges.iter().any(|e| {
             e.src == 1
                 && e.import.kind == ImportKind::Include
                 && e.import.target.as_deref() == Some("cmd/app/migrations/001_init.sql")
-        }));
-        assert!(
-            !edges
-                .iter()
-                .any(|e| { e.import.target.as_deref() == Some("cmd/app/migrations/_hidden.sql") }),
-            "without `all:`, `_`-prefixed files are excluded per pkg.go.dev/embed"
-        );
+        }) {
+            bail!("missing go:embed edge");
+        }
+        if edges
+            .iter()
+            .any(|e| e.import.target.as_deref() == Some("cmd/app/migrations/_hidden.sql"))
+        {
+            bail!("without `all:`, `_`-prefixed files must be excluded per pkg.go.dev/embed");
+        }
+        Ok(())
     }
 }

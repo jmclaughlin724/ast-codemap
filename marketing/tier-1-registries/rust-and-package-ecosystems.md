@@ -75,7 +75,7 @@ end
 
 ## 3. Oxc Ecosystem Showcase (`oxc-project`)
 
-Submit to Oxc's *"Who's using Oxc"* GitHub Discussion / Discord `#showcase`:
+Submit to Oxc's _"Who's using Oxc"_ GitHub Discussion / Discord `#showcase`:
 
 ```markdown
 **ast-codemap** — https://github.com/jmclaughlin724/ast-codemap
@@ -83,6 +83,7 @@ Submit to Oxc's *"Who's using Oxc"* GitHub Discussion / Discord `#showcase`:
 A local Rust + SQLite v3 repository map, MCP server, and lifecycle hook engine for AI coding agents (Claude Code, Codex, Antigravity, Hermes).
 
 **How we use Oxc (`oxc` + `oxc_resolver`):**
+
 - Parallel AST extraction, TypeScript/JS declaration skeleton generation, and `import type` vs. load-time edge separation (`1,321` `import type` edges cleanly filtered from runtime cycles on `facebook/react`).
 - Shared `oxc_resolver` resolution for `tsconfig.json` `paths`, ESM `.js` → `.ts` extension aliases, `package.json` `"exports"` / `"#imports"`, and barrel `index.ts` symbol filtering — including a fallback when `tsconfig.json` `"extends"` references an uninstalled npm preset in fresh checkouts without `node_modules`.
 - Cold parallel index of `facebook/react` (4,584 AST files, 8,380 resolved edges): **868 ms** on Apple M4 Max (~5,280 files/s); incremental `stat` sync: **36.4 ms**.
@@ -98,7 +99,7 @@ A local Rust + SQLite v3 repository map, MCP server, and lifecycle hook engine f
 - **Exact Bullet Line:**
 
 ```markdown
-* [ast-codemap](https://github.com/jmclaughlin724/ast-codemap) — Local Rust + SQLite AST import graph, PageRank repository map, blast-radius analysis, `CODEOWNERS`, and git co-change CLI/MCP server for AI coding agents.
+- [ast-codemap](https://github.com/jmclaughlin724/ast-codemap) — Local Rust + SQLite AST import graph, PageRank repository map, blast-radius analysis, `CODEOWNERS`, and git co-change CLI/MCP server for AI coding agents.
 ```
 
 ---

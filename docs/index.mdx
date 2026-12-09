@@ -11,41 +11,47 @@ sidebar:
 
 <VisualOverview />
 
-<DemoVideo src="/media/agent-race-react-1080p.mp4" ariaLabel="Default Grep vs. ast-codemap on facebook/react" />
+<DemoVideo
+  src="/media/agent-race-react-1080p.mp4"
+  ariaLabel="Default Grep vs. ast-codemap on facebook/react"
+/>
 
 <CardGroup cols={3}>
   <Card title="MCP server" icon="wrench" href="/mcp-tools">
-    Seven read-only tools over stdio — from ranked repository outlines to branch-wide blast radius and test discovery.
+    Seven read-only tools over stdio — from ranked repository outlines to branch-wide blast radius
+    and test discovery.
   </Card>
   <Card title="Lifecycle hooks" icon="zap" href="/hooks">
-    Automatic repo summary at session start and risk/bug checks around every file edit, with zero manual tool calls.
+    Automatic repo summary at session start and risk/bug checks around every file edit, with zero
+    manual tool calls.
   </Card>
   <Card title="CLI & CI" icon="terminal" href="/cli">
-    The exact same queries from your terminal or CI pipeline on macOS, Linux, and Windows, in text or JSON.
+    The exact same queries from your terminal or CI pipeline on macOS, Linux, and Windows, in text
+    or JSON.
   </Card>
 </CardGroup>
 
 ## Tool scope
 
-| Question | Best tool | Why |
-| --- | --- | --- |
-| Where do I start in an unfamiliar repo or folder? | **ast-codemap** (`repo_map`) | Ranks core architectural hubs by import graph authority and shows compact declaration outlines. |
-| What breaks if I change this file or branch, and which tests cover it? | **ast-codemap** (`file_context`, `impact`) | Traces real direct and multi-hop imports, inline and external tests, `CODEOWNERS`, and git co-changes. |
-| Are there import cycles, boundary violations, or broken internal imports? | **ast-codemap** (`diagnostics`, `PostToolUse`) | Evaluates load-time cycles and `.codemap.toml` layer rules across the whole repo in milliseconds. |
-| Where is a symbol called, or are there compiler type errors? | **LSP tool** | Language servers hold full compiler type-checking and exact semantic references. |
-| Where does a literal error message, string, or comment appear? | **Grep / Read** | Direct text search and full file reads remain best for implementation details. |
+| Question                                                                  | Best tool                                      | Why                                                                                                    |
+| ------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Where do I start in an unfamiliar repo or folder?                         | **ast-codemap** (`repo_map`)                   | Ranks core architectural hubs by import graph authority and shows compact declaration outlines.        |
+| What breaks if I change this file or branch, and which tests cover it?    | **ast-codemap** (`file_context`, `impact`)     | Traces real direct and multi-hop imports, inline and external tests, `CODEOWNERS`, and git co-changes. |
+| Are there import cycles, boundary violations, or broken internal imports? | **ast-codemap** (`diagnostics`, `PostToolUse`) | Evaluates load-time cycles and `.codemap.toml` layer rules across the whole repo in milliseconds.      |
+| Where is a symbol called, or are there compiler type errors?              | **LSP tool**                                   | Language servers hold full compiler type-checking and exact semantic references.                       |
+| Where does a literal error message, string, or comment appear?            | **Grep / Read**                                | Direct text search and full file reads remain best for implementation details.                         |
 
 ## Supported languages
 
 Every supported ecosystem is indexed into the same local SQLite graph, including mixed-language monorepos. See [How it works](/how-it-works#language-extractors-and-module-resolvers) for AST parser and module-resolver internals.
 
-| Language | Workspaces & manifests | Test conventions | External tools required |
-| --- | --- | --- | --- |
-| **TypeScript / JavaScript** | `package.json` workspaces & `#imports`, `tsconfig.json` `paths` | `__tests__/`, `*.test.*`, `*.spec.*`, `*-test.*` | None |
-| **Rust** | `Cargo.toml` workspaces & crate targets | `tests/`, inline `#[cfg(test)]`, `CARGO_BIN_EXE_` | `cargo` on `PATH` |
-| **Python** | `pyproject.toml` (PEP 621, Poetry, PDM, Hatch), `src/` & flat layouts | `tests/`, `test_*.py`, `*_test.py` | None |
-| **Go** | `go.mod` & multi-module `go.work` workspaces | Same-package `*_test.go` | None |
-| **SQL** | `.sql`, `.ddl`, `.pgsql` (`[sql].dialect = "auto"` or 9 dialects), `psql`/SQLite/MySQL script includes | Embedded query & co-change links (`sqlx::query_file*!`, `include_str!`, `//go:embed`) | None |
+| Language                    | Workspaces & manifests                                                                                 | Test conventions                                                                      | External tools required |
+| --------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- | ----------------------- |
+| **TypeScript / JavaScript** | `package.json` workspaces & `#imports`, `tsconfig.json` `paths`                                        | AST-detected `test`/`it`/`describe`/`suite` calls                                     | None                    |
+| **Rust**                    | `Cargo.toml` workspaces & crate targets                                                                | Cargo test targets, `#[test]` / `#[cfg(test)]`, `CARGO_BIN_EXE_`                      | `cargo` on `PATH`       |
+| **Python**                  | `pyproject.toml` (PEP 621, Poetry, PDM, Hatch), `src/` & flat layouts                                  | AST-detected `pytest` / `unittest` definitions                                        | None                    |
+| **Go**                      | `go.mod` modules                                                                                       | AST-detected `Test*`/`Benchmark*`/`Example*`/`Fuzz*` in `*_test.go`                   | None                    |
+| **SQL**                     | `.sql`, `.ddl`, `.pgsql` (`[sql].dialect = "auto"` or 9 dialects), `psql`/SQLite/MySQL script includes | Embedded query & co-change links (`sqlx::query_file*!`, `include_str!`, `//go:embed`) | None                    |
 
 ## Where to go next
 
@@ -54,12 +60,15 @@ Every supported ecosystem is indexed into the same local SQLite graph, including
     Copy the setup prompt for your coding agent or install manually in under two minutes.
   </Card>
   <Card title="Agent integrations" icon="plug" href="/integrations">
-    Configure user-level or project-level plugins, standalone MCP, and hooks across supported coding agents.
+    Configure user-level or project-level plugins, standalone MCP, and hooks across supported coding
+    agents.
   </Card>
   <Card title="Usage guide" icon="book-open" href="/usage-guide">
-    Roll out ast-codemap in real repositories: local vs. committed config, monorepos, boundaries, and CI gates.
+    Roll out ast-codemap in real repositories: local vs. committed config, monorepos, boundaries,
+    and CI gates.
   </Card>
   <Card title="Benchmarks" icon="gauge" href="/benchmarks">
-    Itemized accuracy, BPE payload compression, headless multi-agent token usage, and Criterion latencies.
+    Itemized accuracy, BPE payload compression, headless multi-agent token usage, and Criterion
+    latencies.
   </Card>
 </CardGroup>

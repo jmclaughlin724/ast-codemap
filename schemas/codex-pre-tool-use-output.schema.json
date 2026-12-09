@@ -1,0 +1,65 @@
+{
+  "$ref": "#/definitions/PreToolUseCommandOutput",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "PreToolUseCommandOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "continue": {
+          "type": "boolean"
+        },
+        "decision": {
+          "$ref": "#/definitions/PreToolUseDecisionWire"
+        },
+        "hookSpecificOutput": {
+          "$ref": "#/definitions/PreToolUseHookSpecificOutputWire"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "stopReason": {
+          "type": "string"
+        },
+        "suppressOutput": {
+          "type": "boolean"
+        },
+        "systemMessage": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PreToolUseDecisionWire": {
+      "enum": ["approve", "block"],
+      "type": "string"
+    },
+    "PreToolUseHookSpecificOutputWire": {
+      "additionalProperties": false,
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "PreToolUse",
+          "type": "string"
+        },
+        "permissionDecision": {
+          "$ref": "#/definitions/PreToolUsePermissionDecisionWire"
+        },
+        "permissionDecisionReason": {
+          "type": "string"
+        },
+        "updatedInput": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": ["hookEventName"],
+      "type": "object"
+    },
+    "PreToolUsePermissionDecisionWire": {
+      "enum": ["allow", "deny", "ask"],
+      "type": "string"
+    }
+  }
+}

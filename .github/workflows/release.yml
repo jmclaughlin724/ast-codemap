@@ -50,9 +50,9 @@ jobs:
       - name: Verify Cargo.toml version matches release tag
         id: verify
         run: |
-          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          ver=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "ast-codemap") | .version')
           if [ -z "$ver" ]; then
-            echo "::error::Could not parse package version from Cargo.toml"
+            echo "::error::Could not read ast-codemap package version from cargo metadata"
             exit 1
           fi
           tag="${{ steps.resolve.outputs.release_tag }}"

@@ -33,31 +33,42 @@ The first `SessionStart` hook indexes the source tree automatically and kicks of
   <Tab title="TypeScript & JavaScript">
     - **Path aliases & workspaces**: Nearest `tsconfig.json` (`extends` + `compilerOptions.paths`), Node `#imports`, workspace packages, and ESM `.js` → `.ts`/`.tsx` extension aliases resolve automatically. Editing `tsconfig*.json` triggers a resync via `watchPaths`.
     - **Pure re-export barrels**: Barrel files (`index.ts` that only re-export symbols) are pruned by symbol during transitive `impact`, so editing one module does not falsely mark unrelated barrel consumers as impacted.
-    - **Tests & Flow**: Recognizes `__tests__/`, `tests/`, `*.test.*`, `*.spec.*`, and `*-test.*` on full multi-dot stems (`auth.service.ts` ↔ `auth.service.spec.ts`). Files with `@flow` fall back to TSX; Flow-only syntax that cannot parse surfaces explicitly in `diagnostics.unparsed_files`.
+    - **Tests & Flow**: Detects test files directly from AST test calls (`test`, `it`, `describe`, `suite`). Non-standard Flow syntax in `.js` files is rejected cleanly by upstream `oxc` and surfaces explicitly in `diagnostics.unparsed_files`.
   </Tab>
 
-  <Tab title="Rust">
-    - **Workspaces & targets**: Discovers every library, binary, example, benchmark, and integration test target via `cargo metadata --no-deps` for each `Cargo.toml` workspace root.
-    - **Inline modules, tests & embedded SQL**: Resolves `mod` (including `#[path = "..."]`), `use` trees, qualified paths (`crate::...`), `CARGO_BIN_EXE_` integration tests, inline `#[cfg(test)]` modules, and file-relative `include_str!`/`include_bytes!` or `CARGO_MANIFEST_DIR`-relative `sqlx::query_file*!` edges so `file_context` and `impact` link Rust code directly to `.sql` and embedded assets.
-    - **No sibling blast-radius inflation**: `mod` containment edges link `lib.rs` to submodules without pulling unrelated siblings into transitive `impact`.
-  </Tab>
+<Tab title="Rust">
+  - **Workspaces & targets**: Discovers every library, binary, example, benchmark, and integration
+  test target via `cargo metadata --no-deps` for each `Cargo.toml` workspace root. - **Inline
+  modules, tests & embedded SQL**: Resolves `mod` (including `#[path = "..."]`), `use` trees,
+  qualified paths (`crate::...`), `CARGO_BIN_EXE_` integration tests, inline `#[cfg(test)]` modules,
+  and file-relative `include_str!`/`include_bytes!` or `CARGO_MANIFEST_DIR`-relative
+  `sqlx::query_file*!` edges so `file_context` and `impact` link Rust code directly to `.sql` and
+  embedded assets. - **No sibling blast-radius inflation**: `mod` containment edges link `lib.rs` to
+  submodules without pulling unrelated siblings into transitive `impact`.
+</Tab>
 
-  <Tab title="Python">
-    - **Zero runtime setup**: Flat layouts, `src/` layouts, `__init__.py` packages, `.pyi` stubs, and PEP 420 namespaces resolve natively with no Python interpreter or `ruff` on `PATH`.
-    - **Type-only guards**: Imports inside `if TYPE_CHECKING:` remain visible in `file_context` while never triggering false runtime import cycles in `diagnostics`.
-    - **Project scripts**: Reads `pyproject.toml` (`[project.scripts]`, Poetry, PDM, Hatch) so `project_info` surfaces runnable commands automatically.
-  </Tab>
+<Tab title="Python">
+  - **Zero runtime setup**: Flat layouts, `src/` layouts, `__init__.py` packages, `.pyi` stubs, and
+  PEP 420 namespaces resolve natively with no Python interpreter or `ruff` on `PATH`. - **Type-only
+  guards**: Imports inside `if TYPE_CHECKING:` remain visible in `file_context` while never
+  triggering false runtime import cycles in `diagnostics`. - **Project scripts**: Reads
+  `pyproject.toml` (`[project.scripts]`, Poetry, PDM, Hatch) so `project_info` surfaces runnable
+  commands automatically.
+</Tab>
 
-  <Tab title="Go">
-    - **Multi-module workspaces**: Reads `go.mod` and `go.work` natively with no `go` toolchain required on `PATH`.
-    - **Package tests & `//go:embed`**: `*_test.go` files link automatically to same-package production `.go` files, and `//go:embed` file, glob, and `all:` directory directives link embedded `.sql` queries and assets into `file_context` and `impact`.
-    - **Diagnostics**: Missing intra-module package imports appear in `diagnostics.unresolved_imports`; standard-library and third-party packages are classified as external.
-  </Tab>
+<Tab title="Go">
+  - **Module resolution**: Reads `go.mod` via `gomod-parser` with no `go` toolchain required on
+  `PATH`. - **Package tests & `//go:embed`**: `*_test.go` files link automatically to same-package
+  production `.go` files, and `//go:embed` file, glob, and `all:` directory directives link embedded
+  `.sql` queries and assets into `file_context` and `impact`. - **Diagnostics**: Missing
+  intra-module package imports appear in `diagnostics.unresolved_imports`; standard-library and
+  third-party packages are classified as external.
+</Tab>
 
   <Tab title="SQL">
     - **Multi-dialect DDL & skeletons**: Parses `.sql`, `.ddl`, and `.pgsql` files with pure-Rust `sqlparser` (`[sql] dialect = "auto"` default, or `postgres`, `sqlite`, `mysql`, `bigquery`, `snowflake`, `duckdb`, `mssql`, `clickhouse`, `ansi`), extracting tables, views, functions, triggers, indexes, types, and policies.
     - **Catalog links & script includes**: Links CTE-scope-aware catalog references (`FROM`/`JOIN`, foreign keys, `ALTER TABLE`, triggers, policies) as propagating `sql` edges without creating false load-time cycles, while `psql` `\i`/`\ir`, SQLite `.read`, and MySQL `SOURCE` directives resolve as load-time `sql_include` edges.
-    - **Cross-language & templates**: Rust (`sqlx::query_file*!`, `include_str!`) and Go (`//go:embed`) link directly to `.sql` files so schema edits surface code callers and tests. Jinja/dbt-templated `.sql` files are tagged explicitly with `unparsed_reason = "templated sql"` in `diagnostics`.
+    - **Cross-language & templates**: Rust (`sqlx::query_file*!`, `include_str!`) and Go (`//go:embed`) link directly to `.sql` files so schema edits surface code callers and tests. Non-standard Jinja/dbt-templated `.sql` files fail closed as syntax errors in `diagnostics.unparsed_files`.
   </Tab>
 </Tabs>
 
@@ -110,7 +121,8 @@ deny = ["tests/**", "**/__fixtures__/**"]
 ```
 
 Once configured, violations surface in two places automatically:
-1. **Immediately on edit**: The `PostToolUse` hook re-indexes the edited file and warns the agent only if that edit *introduced* a new violation.
+
+1. **Immediately on edit**: The `PostToolUse` hook re-indexes the edited file and warns the agent only if that edit _introduced_ a new violation.
 2. **Across the repository**: `codemap diagnostics` (CLI and MCP) lists every violation with file path, line number, target, and rule name.
 
 ## 5. Tune history, bots, and ownership
@@ -194,12 +206,12 @@ jobs:
         run: |
           out=$(codemap diagnostics --json)
           echo "$out" | jq '{
-            cycles: (.cycles | length),
+            import_cycles: (.import_cycles | length),
             boundary_violations: (.boundary_violations | length),
             codeowners_errors: (.codeowners_errors | length)
           }'
           echo "$out" | jq -e '
-            (.cycles | length) == 0 and
+            (.import_cycles | length) == 0 and
             (.boundary_violations | length) == 0 and
             (.codeowners_errors | length) == 0
           ' > /dev/null

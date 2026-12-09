@@ -14,7 +14,7 @@ use std::{collections::HashMap, path::Path};
 
 use anyhow::{Context, Result};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const LOCATIONS: [&str; 3] = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
 
@@ -75,7 +75,7 @@ impl GroupBuilder {
     }
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct OwnersError {
     pub file: String,
     pub line: usize,
@@ -92,7 +92,7 @@ pub struct CodeOwners {
     pub errors: Vec<OwnersError>,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct Owned {
     /// Owners of the file; empty when the last matching rule names none.
     pub owners: Vec<String>,
@@ -306,6 +306,8 @@ impl CodeOwners {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::bail;
+
     use super::*;
 
     const GITHUB_EXAMPLE: &str = "\
@@ -328,114 +330,139 @@ apps/ @octocat
         co.owners_of(path).map(|o| o.owners).unwrap_or_default()
     }
 
-    #[test]
-    fn github_documented_examples() {
-        let co = CodeOwners::parse(".github/CODEOWNERS", GITHUB_EXAMPLE);
-        assert!(co.errors.is_empty(), "{:?}", co.errors);
-        assert_eq!(
-            owners(&co, "README.md"),
-            ["@global-owner1", "@global-owner2"]
-        );
-        assert_eq!(owners(&co, "src/a/b.js"), ["@js-owner"]);
-        assert_eq!(owners(&co, "main.go"), ["docs@example.com"]);
-        assert_eq!(owners(&co, "notes/x.txt"), ["@octo-org/octocats"]);
-        assert_eq!(owners(&co, "docs/getting-started.md"), ["@doctocat"]);
-        assert_eq!(
-            owners(&co, "docs/build-app/troubleshooting.md"),
-            ["@doctocat"]
-        );
-        assert_eq!(owners(&co, "scripts/deploy.sh"), ["@doctocat", "@octocat"]);
-        assert_eq!(owners(&co, "deeply/nested/logs/a.txt"), ["@octocat"]);
-        assert_eq!(owners(&co, "build/logs/a.log"), ["@octocat"]);
-        assert_eq!(owners(&co, "lib/apps/x.rb"), ["@octocat"]);
-        assert_eq!(owners(&co, "apps/web/x.rb"), ["@octocat"]);
-        assert!(owners(&co, "apps/github/x.rb").is_empty());
-        assert_eq!(
-            co.owners_of("apps/github/x.rb").unwrap().pattern,
-            "/apps/github"
-        );
+    fn check_owners(co: &CodeOwners, path: &str, expected: &[&str]) -> Result<()> {
+        let got = owners(co, path);
+        if got != expected {
+            bail!("owners({path:?}) = {got:?}, expected {expected:?}");
+        }
+        Ok(())
     }
 
     #[test]
-    fn trailing_wildcard_does_not_own_nested_files_but_dir_wildcard_does() {
+    fn github_documented_examples() -> Result<()> {
+        let co = CodeOwners::parse(".github/CODEOWNERS", GITHUB_EXAMPLE);
+        if !co.errors.is_empty() {
+            bail!("unexpected parse errors: {:?}", co.errors);
+        }
+        check_owners(&co, "README.md", &["@global-owner1", "@global-owner2"])?;
+        check_owners(&co, "src/a/b.js", &["@js-owner"])?;
+        check_owners(&co, "main.go", &["docs@example.com"])?;
+        check_owners(&co, "notes/x.txt", &["@octo-org/octocats"])?;
+        check_owners(&co, "docs/getting-started.md", &["@doctocat"])?;
+        check_owners(&co, "docs/build-app/troubleshooting.md", &["@doctocat"])?;
+        check_owners(&co, "scripts/deploy.sh", &["@doctocat", "@octocat"])?;
+        check_owners(&co, "deeply/nested/logs/a.txt", &["@octocat"])?;
+        check_owners(&co, "build/logs/a.log", &["@octocat"])?;
+        check_owners(&co, "lib/apps/x.rb", &["@octocat"])?;
+        check_owners(&co, "apps/web/x.rb", &["@octocat"])?;
+        check_owners(&co, "apps/github/x.rb", &[])?;
+        let Some(owned) = co.owners_of("apps/github/x.rb") else {
+            bail!("missing rule match for apps/github/x.rb");
+        };
+        if owned.pattern != "/apps/github" {
+            bail!("unexpected pattern: {}", owned.pattern);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn trailing_wildcard_does_not_own_nested_files_but_dir_wildcard_does() -> Result<()> {
         let co = CodeOwners::parse(
             "CODEOWNERS",
             "docs/* docs@example.com\n/packages/foo*/ @org/foo\n",
         );
-        assert!(co.errors.is_empty(), "{:?}", co.errors);
-        assert_eq!(owners(&co, "docs/getting-started.md"), ["docs@example.com"]);
-        assert!(co.owners_of("docs/build-app/troubleshooting.md").is_none());
-        assert_eq!(owners(&co, "packages/foobar/index.ts"), ["@org/foo"]);
-        assert_eq!(owners(&co, "packages/foobar/sub/a.ts"), ["@org/foo"]);
+        if !co.errors.is_empty() {
+            bail!("unexpected parse errors: {:?}", co.errors);
+        }
+        check_owners(&co, "docs/getting-started.md", &["docs@example.com"])?;
+        if co.owners_of("docs/build-app/troubleshooting.md").is_some() {
+            bail!("docs/* should not match nested file");
+        }
+        check_owners(&co, "packages/foobar/index.ts", &["@org/foo"])?;
+        check_owners(&co, "packages/foobar/sub/a.ts", &["@org/foo"])?;
+        Ok(())
     }
 
     #[test]
-    fn escaped_spaces_and_owner_validation() {
+    fn escaped_spaces_and_owner_validation() -> Result<()> {
         let co = CodeOwners::parse(
             "CODEOWNERS",
             "docs/getting\\ started.md @docs\nmy folder/ @bad\n",
         );
-        assert_eq!(owners(&co, "docs/getting started.md"), ["@docs"]);
-        assert_eq!(co.errors.len(), 1, "{:?}", co.errors);
-        assert_eq!(co.errors[0].line, 2);
+        check_owners(&co, "docs/getting started.md", &["@docs"])?;
+        if co.errors.len() != 1 || co.errors[0].line != 2 {
+            bail!("unexpected errors: {:?}", co.errors);
+        }
+        Ok(())
     }
 
     #[test]
-    fn later_owner_overrides_subdirectory() {
+    fn later_owner_overrides_subdirectory() -> Result<()> {
         let co = CodeOwners::parse("CODEOWNERS", "/apps/ @octocat\n/apps/github @doctocat\n");
-        assert_eq!(owners(&co, "apps/github/x"), ["@doctocat"]);
-        assert_eq!(owners(&co, "apps/web/x"), ["@octocat"]);
+        check_owners(&co, "apps/github/x", &["@doctocat"])?;
+        check_owners(&co, "apps/web/x", &["@octocat"])?;
+        Ok(())
     }
 
     #[test]
-    fn the_later_rule_wins_across_both_kinds_of_pattern() {
+    fn the_later_rule_wins_across_both_kinds_of_pattern() -> Result<()> {
         let co = CodeOwners::parse("CODEOWNERS", "/docs/ @dir\ndocs/* @files\n");
-        assert_eq!(owners(&co, "docs/a.md"), ["@files"]);
-        assert_eq!(owners(&co, "docs/deep/b.md"), ["@dir"]);
+        check_owners(&co, "docs/a.md", &["@files"])?;
+        check_owners(&co, "docs/deep/b.md", &["@dir"])?;
         let co = CodeOwners::parse("CODEOWNERS", "docs/* @files\n/docs/ @dir\n");
-        assert_eq!(owners(&co, "docs/a.md"), ["@dir"]);
+        check_owners(&co, "docs/a.md", &["@dir"])?;
         let co = CodeOwners::parse("CODEOWNERS", "*.rs @first\n*.rs @second\n");
-        assert_eq!(owners(&co, "src/lib.rs"), ["@second"]);
+        check_owners(&co, "src/lib.rs", &["@second"])?;
+        Ok(())
     }
 
     #[test]
-    fn paths_are_case_sensitive() {
+    fn paths_are_case_sensitive() -> Result<()> {
         let co = CodeOwners::parse("CODEOWNERS", "/Docs/ @docs\n");
-        assert!(co.owners_of("docs/a.md").is_none());
-        assert_eq!(owners(&co, "Docs/a.md"), ["@docs"]);
+        if co.owners_of("docs/a.md").is_some() {
+            bail!("expected case-sensitive mismatch");
+        }
+        check_owners(&co, "Docs/a.md", &["@docs"])?;
+        Ok(())
     }
 
     #[test]
-    fn files_of_3_mb_or_more_are_not_loaded() {
-        let dir = tempfile::tempdir().unwrap();
+    fn files_of_3_mb_or_more_are_not_loaded() -> Result<()> {
+        let dir = tempfile::tempdir()?;
         let mut text = "* @a\n".to_string();
-        text.push_str(&"#".repeat(usize::try_from(MAX_BYTES).unwrap()));
-        std::fs::write(dir.path().join("CODEOWNERS"), text).unwrap();
-        let co = CodeOwners::load(dir.path()).unwrap().unwrap();
-        assert!(co.owners_of("a.rs").is_none());
-        assert_eq!(co.errors.len(), 1, "{:?}", co.errors);
+        text.push_str(&"#".repeat(usize::try_from(MAX_BYTES)?));
+        std::fs::write(dir.path().join("CODEOWNERS"), text)?;
+        let Some(co) = CodeOwners::load(dir.path())? else {
+            bail!("expected CODEOWNERS load result");
+        };
+        if co.owners_of("a.rs").is_some() || co.errors.len() != 1 {
+            bail!("expected oversized CODEOWNERS error: {:?}", co.errors);
+        }
+        Ok(())
     }
 
     #[test]
-    fn later_parent_directory_overrides_earlier_narrower_rule() {
+    fn later_parent_directory_overrides_earlier_narrower_rule() -> Result<()> {
         let co = CodeOwners::parse("CODEOWNERS", "/a/b/ @child-team\n/a/ @parent-team\n");
-        assert_eq!(owners(&co, "a/b/file.ts"), ["@parent-team"]);
+        check_owners(&co, "a/b/file.ts", &["@parent-team"])?;
 
         let co = CodeOwners::parse("CODEOWNERS", "glossary.md @docs\n/server/ @backend\n");
-        assert_eq!(owners(&co, "server/glossary.md"), ["@backend"]);
-        assert_eq!(owners(&co, "docs/glossary.md"), ["@docs"]);
+        check_owners(&co, "server/glossary.md", &["@backend"])?;
+        check_owners(&co, "docs/glossary.md", &["@docs"])?;
 
         let co = CodeOwners::parse("CODEOWNERS", "/server/ @backend\nglossary.md @docs\n");
-        assert_eq!(owners(&co, "server/glossary.md"), ["@docs"]);
+        check_owners(&co, "server/glossary.md", &["@docs"])?;
+        Ok(())
     }
 
     #[test]
-    fn unsupported_syntax_is_reported_and_skipped() {
+    fn unsupported_syntax_is_reported_and_skipped() -> Result<()> {
         let co = CodeOwners::parse("CODEOWNERS", "* @a\n!x.js @b\n[ab].md @c\n\\#x @d\n");
-        assert_eq!(
-            co.errors.iter().map(|e| e.line).collect::<Vec<_>>(),
-            vec![2, 3, 4]
-        );
-        assert_eq!(owners(&co, "x.js"), ["@a"]);
+        let lines: Vec<usize> = co.errors.iter().map(|e| e.line).collect();
+        if lines != vec![2, 3, 4] {
+            bail!("unexpected error lines: {lines:?}");
+        }
+        check_owners(&co, "x.js", &["@a"])?;
+        Ok(())
     }
 }

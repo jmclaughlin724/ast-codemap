@@ -400,19 +400,24 @@ mod tests {
         }
     }
 
-    fn rank(g: &Graph, focus: &[usize]) -> Vec<f64> {
-        g.rank(focus, &Config::recommended().pagerank).unwrap()
+    fn rank(g: &Graph, focus: &[usize]) -> Result<Vec<f64>> {
+        g.rank(focus, &Config::recommended().pagerank)
     }
 
     #[test]
-    fn pagerank_matches_closed_form_two_node_case() {
-        let r = rank(&graph(&["a", "b"], &[edge(0, 1, true)]), &[]);
-        assert!((r[0] - 0.5 / 1.425).abs() < 1e-5, "{r:?}");
-        assert!((r.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+    fn pagerank_matches_closed_form_two_node_case() -> Result<()> {
+        let r = rank(&graph(&["a", "b"], &[edge(0, 1, true)]), &[])?;
+        if (r[0] - 0.5 / 1.425).abs() >= 1e-5 {
+            bail!("unexpected rank: {r:?}");
+        }
+        if (r.iter().sum::<f64>() - 1.0).abs() >= 1e-9 {
+            bail!("ranks did not sum to 1: {r:?}");
+        }
+        Ok(())
     }
 
     #[test]
-    fn weighted_pagerank_favors_heavier_edges() {
+    fn weighted_pagerank_favors_heavier_edges() -> Result<()> {
         let g = graph(
             &["app", "heavy", "light"],
             &[
@@ -432,21 +437,29 @@ mod tests {
                 },
             ],
         );
-        let r = rank(&g, &[]);
-        assert!(r[1] > r[2], "{r:?}");
+        let r = rank(&g, &[])?;
+        if r[1] <= r[2] {
+            bail!("expected heavier edge to rank higher: {r:?}");
+        }
+        Ok(())
     }
 
     #[test]
-    fn personalization_moves_rank_toward_focus() {
+    fn personalization_moves_rank_toward_focus() -> Result<()> {
         let g = graph(&["a", "b", "c", "d"], &[edge(0, 2, true), edge(1, 3, true)]);
-        let uniform = rank(&g, &[]);
-        assert!((uniform[2] - uniform[3]).abs() < 1e-9);
-        let focused = rank(&g, &[0]);
-        assert!(focused[2] > focused[3], "{focused:?}");
+        let uniform = rank(&g, &[])?;
+        if (uniform[2] - uniform[3]).abs() >= 1e-9 {
+            bail!("expected symmetric uniform ranks: {uniform:?}");
+        }
+        let focused = rank(&g, &[0])?;
+        if focused[2] <= focused[3] {
+            bail!("expected focused node target to rank higher: {focused:?}");
+        }
+        Ok(())
     }
 
     #[test]
-    fn cycles_ignore_non_load_time_edges() {
+    fn cycles_ignore_non_load_time_edges() -> Result<()> {
         let g = graph(
             &["a", "b", "c", "d"],
             &[
@@ -456,22 +469,26 @@ mod tests {
                 edge(3, 2, false),
             ],
         );
-        assert_eq!(g.cycles(), vec![vec!["a".to_string(), "b".to_string()]]);
+        if g.cycles() != vec![vec!["a".to_string(), "b".to_string()]] {
+            bail!("unexpected cycles: {:?}", g.cycles());
+        }
+        Ok(())
     }
 
     #[test]
-    fn duplicate_edges_merge_and_keep_load_time() {
+    fn duplicate_edges_merge_and_keep_load_time() -> Result<()> {
         let g = graph(
             &["a", "b"],
             &[edge(0, 1, false), edge(0, 1, true), edge(1, 0, true)],
         );
-        assert_eq!(g.out[0].len(), 1);
-        assert!(g.out[0][0].load_time);
-        assert_eq!(g.cycles().len(), 1);
+        if g.out[0].len() != 1 || !g.out[0][0].load_time || g.cycles().len() != 1 {
+            bail!("duplicate edges did not merge cleanly");
+        }
+        Ok(())
     }
 
     #[test]
-    fn reverse_reachability_reports_depths_and_skips_non_propagating_mod_edges() {
+    fn reverse_reachability_reports_depths_and_skips_non_propagating_mod_edges() -> Result<()> {
         let g = graph(
             &["leaf", "lib", "caller"],
             &[
@@ -485,15 +502,20 @@ mod tests {
                 edge(2, 1, true),
             ],
         );
-        assert!(g.reverse_reachable(&[0]).is_empty());
-        assert_eq!(
-            g.reverse_reachable(&[1]),
-            vec![Reached { node: 2, depth: 1 }]
-        );
+        if !g.reverse_reachable(&[0]).is_empty() {
+            bail!("non-propagating mod edge leaked reachability");
+        }
+        if g.reverse_reachable(&[1]) != vec![Reached { node: 2, depth: 1 }] {
+            bail!(
+                "unexpected reverse_reachable: {:?}",
+                g.reverse_reachable(&[1])
+            );
+        }
+        Ok(())
     }
 
     #[test]
-    fn pure_barrel_filters_disjoint_symbol_consumers() {
+    fn pure_barrel_filters_disjoint_symbol_consumers() -> Result<()> {
         let paths = ["a.ts", "b.ts", "index.ts", "uses_a.ts", "uses_b.ts"]
             .map(String::from)
             .to_vec();
@@ -525,9 +547,9 @@ mod tests {
         );
         let mut r = g.reverse_reachable(&[0]);
         r.sort();
-        assert_eq!(
-            r,
-            vec![Reached { node: 2, depth: 1 }, Reached { node: 3, depth: 2 }]
-        );
+        if r != vec![Reached { node: 2, depth: 1 }, Reached { node: 3, depth: 2 }] {
+            bail!("unexpected barrel reachability: {r:?}");
+        }
+        Ok(())
     }
 }

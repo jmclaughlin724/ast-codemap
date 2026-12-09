@@ -206,6 +206,8 @@ pub fn link(all_files: &HashSet<String>, items: &[Item]) -> Vec<Linked> {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::{Result, bail};
+
     use super::*;
 
     fn mk(id: i64, path: &str, kind: SqlItemKind, schema: &str, name: &str, line: u32) -> Item {
@@ -222,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn resolves_catalog_refs_and_script_includes() {
+    fn resolves_catalog_refs_and_script_includes() -> Result<()> {
         let all: HashSet<String> = [
             "db/001_users.sql",
             "db/002_views.sql",
@@ -261,31 +263,42 @@ mod tests {
             ),
         ];
         let edges = link(&all, &items);
-        let ref_e = edges
+        let Some(ref_e) = edges
             .iter()
             .find(|e| e.src == 2 && e.import.kind == ImportKind::Sql)
-            .unwrap();
-        assert_eq!(ref_e.import.target.as_deref(), Some("db/001_users.sql"));
-        assert_eq!(ref_e.import.symbols, "users");
-        assert!(
-            !edges.iter().any(|e| e.import.specifier == "unknown_fn"),
-            "unknown SQL catalog/builtin refs must not become unresolved imports"
-        );
-        assert!(edges.iter().any(|e| {
+        else {
+            bail!("missing Sql edge");
+        };
+        if ref_e.import.target.as_deref() != Some("db/001_users.sql")
+            || ref_e.import.symbols != "users"
+        {
+            bail!("unexpected sql ref edge: {ref_e:?}");
+        }
+        if edges.iter().any(|e| e.import.specifier == "unknown_fn") {
+            bail!("unknown SQL catalog/builtin refs must not become unresolved imports");
+        }
+        if !edges.iter().any(|e| {
             e.src == 3
                 && e.import.kind == ImportKind::SqlInclude
                 && e.import.target.as_deref() == Some("db/001_users.sql")
-        }));
-        assert!(edges.iter().any(|e| {
+        }) {
+            bail!("missing resolved IncludeRel edge");
+        }
+        if !edges.iter().any(|e| {
             e.src == 3
                 && e.import.kind == ImportKind::SqlInclude
                 && e.import.specifier == "./missing.sql"
                 && e.import.target.is_none()
-        }));
-        assert!(edges.iter().any(|e| {
+        }) {
+            bail!("missing unresolved IncludeRel edge");
+        }
+        if !edges.iter().any(|e| {
             e.src == 3
                 && e.import.kind == ImportKind::SqlInclude
                 && e.import.target.as_deref() == Some("db/common.sql")
-        }));
+        }) {
+            bail!("missing resolved IncludeRoot edge");
+        }
+        Ok(())
     }
 }

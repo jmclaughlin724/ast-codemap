@@ -1,5 +1,28 @@
 {
-  "extends": "astro/tsconfigs/strict",
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "preserve",
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "isolatedModules": true,
+    "skipLibCheck": false,
+    "strict": true,
+    "noImplicitAny": true,
+    "allowJs": false,
+    "checkJs": false,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "allowImportingTsExtensions": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "resolveJsonModule": true,
+    "noEmit": true
+  },
   "include": [".blume/.astro/types.d.ts", "**/*"],
-  "exclude": ["target", "dist", "node_modules", "schemas/node_modules"]
+  "exclude": [".blume", "target", "dist", "node_modules", "schemas/node_modules"]
 }

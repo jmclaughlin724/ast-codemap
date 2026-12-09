@@ -16,11 +16,7 @@
           "minimum": 0
         }
       },
-      "required": [
-        "path",
-        "kind",
-        "line"
-      ]
+      "required": ["path", "kind", "line"]
     },
     "UnresolvedImport": {
       "type": "object",
@@ -37,11 +33,7 @@
           "minimum": 0
         }
       },
-      "required": [
-        "path",
-        "specifier",
-        "line"
-      ]
+      "required": ["path", "specifier", "line"]
     },
     "Owned": {
       "type": "object",
@@ -58,10 +50,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "owners",
-        "pattern"
-      ]
+      "required": ["owners", "pattern"]
     },
     "Developer": {
       "type": "object",
@@ -85,12 +74,7 @@
           "format": "int64"
         }
       },
-      "required": [
-        "name",
-        "revisions",
-        "total_revisions",
-        "ownership"
-      ]
+      "required": ["name", "revisions", "total_revisions", "ownership"]
     },
     "Coupled": {
       "description": "A pair's logical coupling (code-maat `coupling`).",
@@ -113,12 +97,7 @@
           "format": "int64"
         }
       },
-      "required": [
-        "path",
-        "degree",
-        "shared_revisions",
-        "average_revisions"
-      ]
+      "required": ["path", "degree", "shared_revisions", "average_revisions"]
     },
     "SymbolOut": {
       "type": "object",
@@ -141,13 +120,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "name",
-        "kind",
-        "line",
-        "exported",
-        "signature"
-      ]
+      "required": ["name", "kind", "line", "exported", "signature"]
     }
   },
   "type": "object",
@@ -157,17 +130,11 @@
     },
     "lang": {
       "description": "Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`, `sql`), or `None` for\ntracked non-AST work-tree files (docs, glossaries, configs, schemas, assets).",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "package": {
       "description": "Nearest manifest of the file's ecosystem.",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "generated": {
       "description": "Marked `linguist-generated` or `linguist-vendored` in .gitattributes.",
@@ -178,10 +145,7 @@
     },
     "unparsed_reason": {
       "description": "Why parsing failed when `parsed` is false (`flow`, `syntax error`, `non-utf8`).",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "imports": {
       "type": "array",

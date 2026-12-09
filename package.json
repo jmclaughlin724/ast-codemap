@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "types": "json2ts -i 'docs/_generated/**/*.schema.json' -o docs/_generated/types",
-    "og": "node scripts/generate-og-images.mjs",
-    "marketing:assets": "node scripts/generate-marketing-assets.mjs",
-    "marketing:receipt": "node scripts/repo-receipt.mjs",
+    "types": "json2ts -i 'docs/_generated/**/*.schema.json' -o docs/_generated/types --no-additionalProperties --bannerComment '' && json2ts -i 'schemas/manifests/*.schema.json' -o docs/_generated/types --no-additionalProperties --bannerComment '' && oxfmt docs/_generated/types",
+    "og": "oxnode ./scripts/generate-og-images.mts",
+    "marketing:assets": "oxnode ./scripts/generate-marketing-assets.mts",
+    "marketing:receipt": "oxnode ./scripts/repo-receipt.mts",
+    "bench:agents": "oxnode ./scripts/bench-headless-agents.mts",
     "predev": "npm run types",
     "dev": "blume dev",
     "prebuild": "npm run types",
@@ -18,17 +19,28 @@
     "validate": "npm run types && blume validate",
     "audit": "blume audit",
     "eval": "blume eval --agent claude",
-    "release:prepare": "node scripts/release.mjs prepare",
-    "release:verify": "node scripts/release.mjs verify",
-    "release:cut": "node scripts/release.mjs cut"
+    "release:prepare": "oxnode ./scripts/release.mts prepare",
+    "release:verify": "oxnode ./scripts/release.mts verify",
+    "release:cut": "oxnode ./scripts/release.mts cut"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.111",
     "blume": "^2.2.7"
   },
   "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.337",
+    "@openai/codex-sdk": "^0.175.0",
+    "@oxc-node/cli": "^1.0.4",
+    "@oxc-node/core": "^1.0.4",
+    "@types/node": "^26.6.11",
+    "ajv": "^8.20.0",
+    "js-tiktoken": "^1.0.21",
     "json-schema-to-typescript": "^16.0.0",
-    "smol-toml": "^1.9.1"
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "tsrs": "^7.1.0-rc.2",
+    "zod": "^4.6.7"
   },
   "engines": {
     "node": ">=22.19.0"

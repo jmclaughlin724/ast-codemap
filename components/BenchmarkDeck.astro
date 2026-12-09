@@ -1,23 +1,74 @@
 ---
+import { withBase } from "blume/components/islands/base-path.ts";
 import headlessBench from "../docs/_generated/headless-agent-benchmarks.json";
+import visualWidgets from "../docs/_generated/visual-widgets.json";
 
-const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const agentsWithBase = Object.fromEntries(
   Object.entries(headlessBench.agents).map(([id, ag]) => [
     id,
-    { ...ag, logoUrl: `${base}${ag.logo}` },
+    { ...ag, logoUrl: withBase(ag.logo) },
   ])
 );
+
+const accuracyTasks = visualWidgets.benchmarks.tasks;
+const impactTask = accuracyTasks.find((task) => task.id === "impact");
+if (impactTask === undefined) {
+  throw new Error('visual-widgets.json: benchmarks.tasks has no "impact" record');
+}
+const resyncBench = visualWidgets.benchmarks.micro.find((bench) => bench.name === "index/resync_unchanged");
+if (resyncBench === undefined) {
+  throw new Error('visual-widgets.json: benchmarks.micro has no "index/resync_unchanged" record');
+}
+const pagerankBench = visualWidgets.benchmarks.micro.find((bench) => bench.name === "graph/load_and_pagerank");
+if (pagerankBench === undefined) {
+  throw new Error('visual-widgets.json: benchmarks.micro has no "graph/load_and_pagerank" record');
+}
+
+const indexedFiles = headlessBench.corpus.indexed_files;
+const indexDbBytes = visualWidgets.measured.index_db_bytes;
+const bytesPerMib = 1024 * 1024;
+
 const clientBench = {
+  corpus: { indexed_files: indexedFiles, index_db_bytes: indexDbBytes },
+  scale: { resync_ms: resyncBench.val, pagerank_ms: pagerankBench.val },
+  headlessTasks: headlessBench.tasks,
   payloads: headlessBench.payloads,
   agents: agentsWithBase,
+  tasks: accuracyTasks,
+  micro: visualWidgets.benchmarks.micro,
 };
+
+const formatBytes = (bytes: number): string => {
+  if (bytes < 1000) return `${Math.round(bytes)} B`;
+  if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} KB`;
+  return `${(bytes / 1_000_000).toFixed(2)} MB`;
+};
+const formatTokens = (tokens: number): string => {
+  if (tokens < 1000) return `${Math.round(tokens)} tok`;
+  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(1)}k tok`;
+  return `${(tokens / 1_000_000).toFixed(2)}M tok`;
+};
+const formatMultiple = (ratio: number): string => (ratio >= 20 ? `${Math.round(ratio)}×` : `${ratio.toFixed(1)}×`);
+
+const blastRadius = headlessBench.payloads.blast_radius;
+const packageMap = headlessBench.payloads.package_map;
+const symbolLookup = headlessBench.payloads.symbol_lookup;
+const blastRadiusTokenRatio = blastRadius.default_tokens_o200k / blastRadius.codemap_tokens_o200k;
+const packageMapTokenRatio = packageMap.default_tokens_o200k / packageMap.codemap_tokens_o200k;
+const symbolLookupTokenRatio = symbolLookup.default_tokens_o200k / symbolLookup.codemap_tokens_o200k;
+const minTokenRatio = Math.min(blastRadiusTokenRatio, packageMapTokenRatio, symbolLookupTokenRatio);
+const maxTokenRatio = Math.max(blastRadiusTokenRatio, packageMapTokenRatio, symbolLookupTokenRatio);
+
+const sliderMin = 200;
+const sliderMax = 10_000;
+const sliderStep = 20;
+const sliderFillPct = (((indexedFiles - sliderMin) / (sliderMax - sliderMin)) * 100).toFixed(1);
 ---
 
 <div class="cm-rl-bd not-prose my-6 grid gap-5" id="cm-bd-root">
   <script type="application/json" id="cm-bd-headless-data" set:html={JSON.stringify(clientBench)} />
 
-  <!-- Section 1: Interactive 5-Task Head-to-Head Accuracy Deck -->
+  <!-- Section 1: Interactive Head-to-Head Accuracy Deck -->
   <section class="co-card grid gap-5 p-5 sm:p-6" aria-label="Interactive head-to-head accuracy benchmark">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
@@ -26,7 +77,7 @@ const clientBench = {
           <span>facebook/react</span>
         </p>
         <h2 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
-          Finding accuracy <span class="co-quiet">across 5 real tasks</span>
+          Finding accuracy <span class="co-quiet">across {accuracyTasks.length} real tasks</span>
         </h2>
       </div>
       <div
@@ -44,7 +95,7 @@ const clientBench = {
         id="cm-bd-acc-svg"
         viewBox="0 0 900 228"
         role="img"
-        aria-label="Grouped bar chart comparing finding accuracy of Default Glob/Grep search versus ast-codemap across 5 engineering tasks"
+        aria-label={`Grouped bar chart comparing finding accuracy of Default Glob/Grep search versus ast-codemap across ${accuracyTasks.length} engineering tasks`}
       ></svg>
     </div>
 
@@ -53,11 +104,11 @@ const clientBench = {
       <article class="flex flex-col justify-between gap-4 p-5">
         <div class="flex items-baseline justify-between gap-3">
           <span class="co-label">Default Agent &middot; Glob / Grep / Read</span>
-          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-muted-foreground" id="cm-bd-def-f1">12 / 148 found</strong>
+          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-muted-foreground" id="cm-bd-def-f1">{impactTask.def.f1}</strong>
         </div>
         <p class="co-body m-0 text-[13.5px]" id="cm-bd-def-desc"></p>
         <div class="h-1.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
-          <div id="cm-bd-def-bar" class="h-full bg-foreground/50 transition-[width] duration-500" style="width:9%"></div>
+          <div id="cm-bd-def-bar" class="h-full bg-foreground/50 transition-[width] duration-500" style={`width:${impactTask.def.pct}%`}></div>
         </div>
         <dl class="m-0 grid grid-cols-3 gap-3 border-t border-border pt-3" id="cm-bd-def-stats"></dl>
       </article>
@@ -65,11 +116,11 @@ const clientBench = {
       <article class="flex flex-col justify-between gap-4 bg-panel! p-5 text-panel-foreground">
         <div class="flex items-baseline justify-between gap-3">
           <span class="co-label text-panel-foreground/65">With ast-codemap &middot; AST + SQLite</span>
-          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-panel-foreground" id="cm-bd-cm-f1">148 / 148 found</strong>
+          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-panel-foreground" id="cm-bd-cm-f1">{impactTask.cm.f1}</strong>
         </div>
         <p class="m-0 text-[13.5px] leading-relaxed text-panel-foreground/80" id="cm-bd-cm-desc"></p>
         <div class="h-1.5 overflow-hidden rounded-full bg-white/15">
-          <div id="cm-bd-cm-bar" class="h-full bg-brand transition-[width] duration-500" style="width:100%"></div>
+          <div id="cm-bd-cm-bar" class="h-full bg-brand transition-[width] duration-500" style={`width:${impactTask.cm.pct}%`}></div>
         </div>
         <dl class="m-0 grid grid-cols-3 gap-3 border-t border-white/15 pt-3" id="cm-bd-cm-stats"></dl>
       </article>
@@ -85,7 +136,7 @@ const clientBench = {
           <span>Context Footprint &middot; Tokens &amp; Bytes Delivered</span>
         </p>
         <h2 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
-          <span id="cm-bd-scale-range">29&times; to 155&times;</span> <span class="co-quiet">fewer payload tokens</span>
+          <span id="cm-bd-scale-range">{formatMultiple(minTokenRatio)} to {formatMultiple(maxTokenRatio)}</span> <span class="co-quiet">fewer payload tokens</span>
         </h2>
       </div>
       <div class="grid w-full max-w-[300px] gap-1">
@@ -97,18 +148,18 @@ const clientBench = {
               id="cm-bd-repo-reset"
               class="co-mono hidden cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-brand-ink shadow-[inset_0_0_0_1px_var(--border)] transition-colors hover:bg-[rgb(from_var(--co-ink)_r_g_b/0.06)]"
             >Reset</button>
-            <output id="cm-bd-repo-out" class="co-mono font-medium text-foreground">4,584 files</output>
+            <output id="cm-bd-repo-out" class="co-mono font-medium text-foreground">{indexedFiles.toLocaleString("en-US")} files</output>
           </div>
         </div>
         <input
           class="co-range"
           id="cm-bd-repo-size"
           type="range"
-          min="200"
-          max="10000"
-          step="20"
-          value="4584"
-          style="--co-fill-pct:45%"
+          min={sliderMin}
+          max={sliderMax}
+          step={sliderStep}
+          value={indexedFiles}
+          style={`--co-fill-pct:${sliderFillPct}%`}
         />
       </div>
     </div>
@@ -119,18 +170,18 @@ const clientBench = {
         <div class="grid gap-2.5 p-4 sm:grid-cols-[196px_1fr] sm:items-center sm:gap-4">
           <div>
             <strong class="block font-display text-[14.5px] font-[600] text-foreground">Blast Radius</strong>
-            <span id="cm-bd-br-ratio" class="co-mono text-[11px] text-brand-ink">44&times; fewer tok &middot; 39&times; bytes</span>
+            <span id="cm-bd-br-ratio" class="co-mono text-[11px] text-brand-ink">{formatMultiple(blastRadiusTokenRatio)} fewer tok &middot; {formatMultiple(blastRadius.default_bytes / blastRadius.codemap_bytes)} bytes</span>
           </div>
           <div class="space-y-2">
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
               <span class="text-muted-foreground">Grep direct</span>
               <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
-              <output id="cm-bd-br-def" class="co-mono whitespace-nowrap text-right text-foreground">19.9k tok &middot; 81.6 KB</output>
+              <output id="cm-bd-br-def" class="co-mono whitespace-nowrap text-right text-foreground">{formatTokens(blastRadius.default_tokens_o200k)} &middot; {formatBytes(blastRadius.default_bytes)}</output>
             </div>
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
               <span class="text-muted-foreground">PreToolUse hook</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-br-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:2.3%"></span></div>
-              <output id="cm-bd-br-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">455 tok &middot; 2.1 KB</output>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-br-bar" class="block h-full bg-brand transition-[width] duration-200" style={`width:${(100 / blastRadiusTokenRatio).toFixed(1)}%`}></span></div>
+              <output id="cm-bd-br-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">{formatTokens(blastRadius.codemap_tokens_o200k)} &middot; {formatBytes(blastRadius.codemap_bytes)}</output>
             </div>
           </div>
         </div>
@@ -138,18 +189,18 @@ const clientBench = {
         <div class="grid gap-2.5 p-4 sm:grid-cols-[196px_1fr] sm:items-center sm:gap-4">
           <div>
             <strong class="block font-display text-[14.5px] font-[600] text-foreground">Package Map</strong>
-            <span id="cm-bd-pm-ratio" class="co-mono text-[11px] text-brand-ink">155&times; fewer tok &middot; 179&times; bytes</span>
+            <span id="cm-bd-pm-ratio" class="co-mono text-[11px] text-brand-ink">{formatMultiple(packageMapTokenRatio)} fewer tok &middot; {formatMultiple(packageMap.default_bytes / packageMap.codemap_bytes)} bytes</span>
           </div>
           <div class="space-y-2">
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
-              <span id="cm-bd-pm-def-lbl" class="text-muted-foreground">Raw 131 files</span>
+              <span id="cm-bd-pm-def-lbl" class="text-muted-foreground">Raw {packageMap.file_count.toLocaleString("en-US")} files</span>
               <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
-              <output id="cm-bd-pm-def" class="co-mono whitespace-nowrap text-right text-foreground">378.7k tok &middot; 1.68 MB</output>
+              <output id="cm-bd-pm-def" class="co-mono whitespace-nowrap text-right text-foreground">{formatTokens(packageMap.default_tokens_o200k)} &middot; {formatBytes(packageMap.default_bytes)}</output>
             </div>
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
               <span class="text-muted-foreground">codemap map</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-pm-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:1.4%"></span></div>
-              <output id="cm-bd-pm-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">2.4k tok &middot; 9.4 KB</output>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-pm-bar" class="block h-full bg-brand transition-[width] duration-200" style={`width:${(100 / packageMapTokenRatio).toFixed(1)}%`}></span></div>
+              <output id="cm-bd-pm-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">{formatTokens(packageMap.codemap_tokens_o200k)} &middot; {formatBytes(packageMap.codemap_bytes)}</output>
             </div>
           </div>
         </div>
@@ -157,18 +208,18 @@ const clientBench = {
         <div class="grid gap-2.5 p-4 sm:grid-cols-[196px_1fr] sm:items-center sm:gap-4">
           <div>
             <strong class="block font-display text-[14.5px] font-[600] text-foreground">Symbol Lookup</strong>
-            <span id="cm-bd-sl-ratio" class="co-mono text-[11px] text-brand-ink">29&times; fewer tok &middot; 25&times; bytes</span>
+            <span id="cm-bd-sl-ratio" class="co-mono text-[11px] text-brand-ink">{formatMultiple(symbolLookupTokenRatio)} fewer tok &middot; {formatMultiple(symbolLookup.default_bytes / symbolLookup.codemap_bytes)} bytes</span>
           </div>
           <div class="space-y-2">
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
-              <span id="cm-bd-sl-def-lbl" class="text-muted-foreground">1,071 Grep lines</span>
+              <span id="cm-bd-sl-def-lbl" class="text-muted-foreground">{symbolLookup.default_lines.toLocaleString("en-US")} Grep lines</span>
               <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
-              <output id="cm-bd-sl-def" class="co-mono whitespace-nowrap text-right text-foreground">33.3k tok &middot; 141.5 KB</output>
+              <output id="cm-bd-sl-def" class="co-mono whitespace-nowrap text-right text-foreground">{formatTokens(symbolLookup.default_tokens_o200k)} &middot; {formatBytes(symbolLookup.default_bytes)}</output>
             </div>
             <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
-              <span id="cm-bd-sl-cm-lbl" class="text-muted-foreground">34 AST decls</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-sl-bar" class="block h-full bg-brand transition-[width] duration-200" style="width:3.5%"></span></div>
-              <output id="cm-bd-sl-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">1.2k tok &middot; 5.7 KB</output>
+              <span id="cm-bd-sl-cm-lbl" class="text-muted-foreground">{symbolLookup.codemap_decls.toLocaleString("en-US")} AST decls</span>
+              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-sl-bar" class="block h-full bg-brand transition-[width] duration-200" style={`width:${(100 / symbolLookupTokenRatio).toFixed(1)}%`}></span></div>
+              <output id="cm-bd-sl-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">{formatTokens(symbolLookup.codemap_tokens_o200k)} &middot; {formatBytes(symbolLookup.codemap_bytes)}</output>
             </div>
           </div>
         </div>
@@ -217,15 +268,15 @@ const clientBench = {
       <dl class="co-hairgrid m-0 grid-cols-1 sm:grid-cols-3">
         <div class="p-4">
           <dt class="co-label">Estimated Stat Sync</dt>
-          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-sync">36 ms</dd>
+          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-sync">{Math.round(resyncBench.val)} ms</dd>
         </div>
         <div class="p-4">
           <dt class="co-label">Graph + PageRank</dt>
-          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-pr">7.6 ms</dd>
+          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-pr">{pagerankBench.val.toFixed(1)} ms</dd>
         </div>
         <div class="p-4">
           <dt class="co-label">SQLite Index Size</dt>
-          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-db">12.0 MiB</dd>
+          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-db">{(indexDbBytes / bytesPerMib).toFixed(1)} MiB</dd>
         </div>
       </dl>
     </div>
@@ -299,57 +350,49 @@ const clientBench = {
 
 <script is:inline>
 (() => {
+  function fmtBytes(bytes) {
+    if (bytes < 1000) return `${Math.round(bytes)} B`;
+    if (bytes < 1000000) return `${(bytes / 1000).toFixed(1)} KB`;
+    return `${(bytes / 1000000).toFixed(2)} MB`;
+  }
+
+  function fmtTokens(tok) {
+    if (tok < 1000) return `${Math.round(tok)} tok`;
+    if (tok < 1000000) return `${(tok / 1000).toFixed(1)}k tok`;
+    return `${(tok / 1000000).toFixed(2)}M tok`;
+  }
+
+  function fmtTokShort(tok) {
+    if (tok < 1000) return `${Math.round(tok)}`;
+    if (tok < 1000000) return `${(tok / 1000).toFixed(1)}k`;
+    return `${(tok / 1000000).toFixed(2)}M`;
+  }
+
+  function fmtMult(ratio) {
+    return ratio >= 20 ? `${Math.round(ratio)}×` : `${ratio.toFixed(1)}×`;
+  }
+
+  function fmtSecs(ms) {
+    const s = ms / 1000;
+    return s >= 100 ? `${Math.round(s)}s` : `${s.toFixed(1)}s`;
+  }
+
   function initBenchmarkDeck() {
     const root = document.getElementById("cm-bd-root");
     if (!root || root.dataset.ready === "1") return;
     root.dataset.ready = "1";
 
-    const $ = (id) => document.getElementById(id);
-    const dataNode = $("cm-bd-headless-data");
-    const BENCH = dataNode ? JSON.parse(dataNode.textContent || "{}") : { payloads: {}, agents: {} };
-
-    const TASKS = [
-      {
-        id: "impact", label: "01 Blast Radius", short: "Blast Radius",
-        def: { f1: "12 / 148 found", pct: 8.1, desc: 'Grep "Pipeline" returns 40 matches: 12 real dependents, 27 false alarms in docs/comments, and 136 missed indirect callers.', stats: [["False alarms", "27 files"], ["Missed", "136 files"], ["Payload", "19.9k tok"]] },
-        cm: { f1: "148 / 148 found", pct: 100, desc: "codemap impact walks resolved AST & workspace imports (pruning unrelated index.ts barrel exports) with zero false alarms.", stats: [["False alarms", "0"], ["Pre-edit hook", "455 tok (44×)"], ["In-process", "38.1 ms"]] },
-      },
-      {
-        id: "tests", label: "02 Tests", short: "Covering Tests",
-        def: { f1: "3 / 21 suites", pct: 14.3, desc: 'Glob "*pipeline*test*" hits 0 suites (2 error fixtures); Grep "Pipeline" finds 3 suites and misses 18 indirect/cross-package suites.', stats: [["Glob hits", "0 / 21"], ["Missed suites", "18"], ["Search turns", "6+"]] },
-        cm: { f1: "21 / 21 suites", pct: 100, desc: "ast-codemap surfaces all 21 covering test suites (including cross-package & multi-hop barrel tests) automatically.", stats: [["False hits", "0"], ["Manual searches", "0"], ["Hook time", "4.1 ms"]] },
-      },
-      {
-        id: "hubs", label: "03 Core Hubs", short: "Core Hubs",
-        def: { f1: "2 / 10 hubs", pct: 20.0, desc: "Filename Glob (*index*, *Entrypoint*) returns 17 files, missing core modules like HIR.ts, CompilerError.ts, and Environment.ts.", stats: [["Non-hub noise", "15 files"], ["Missed hubs", "8"], ["Raw package", "378.7k tok"]] },
-        cm: { f1: "10 / 10 hubs", pct: 100, desc: "codemap map --focus ranks the 10 most-imported modules by weighted PageRank and renders compact public outlines.", stats: [["Outlines", "2.4k tok"], ["Compression", "155× fewer tok"], ["Latency", "27.3 ms"]] },
-      },
-      {
-        id: "symbols", label: "04 Symbols", short: "Symbol Defs",
-        def: { f1: "34 in 1,071 lines", pct: 3.2, desc: 'Grep "Environment" dumps 1,071 lines (96.8% comments, imports, and callsites); "lower" dumps 1,627 lines across 301 files.', stats: [["Noise lines", "1,037"], ["Payload", "33.3k tok"], ["Files hit", "262"]] },
-        cm: { f1: "34 / 34 exact", pct: 100, desc: "codemap symbols queries indexed AST declarations directly (34 exact defs for Environment excluding CommonJS require bindings; 67 for lower) with zero noise.", stats: [["Payload", "1.2k tok"], ["Compression", "29× fewer tok"], ["Latency", "2.8 ms"]] },
-      },
-      {
-        id: "coupling", label: "05 Co-Changes", short: "Git Co-Changes",
-        def: { f1: "0 / 6 pairs", pct: 0.0, desc: "Grep across .ts source files finds zero coupled .sql migrations because non-code schemas share no TypeScript identifiers.", stats: [["Coupled found", "0"], ["Across git mv", "None"], ["Source search", "Blind"]] },
-        cm: { f1: "6 / 6 pairs", pct: 100, desc: "gix commit walk tracks git mv renames chronologically and flags all 6 coupled .ts <-> .sql migration pairs.", stats: [["Rename-safe", "Yes"], ["False pairs", "0"], ["Query time", "0.7 ms"]] },
-      },
-    ];
-
-    const MICRO = [
-      { name: "codeowners/owners_of_every_tracked_file", val: 3.01, ms: "3.01 ms", desc: "Owners for all 7,280 tracked files · 95% CI 2.99–3.04 ms" },
-      { name: "codeowners/parse", val: 3.26, ms: "3.26 ms", desc: "Compile 612 CODEOWNERS rules · 95% CI 3.19–3.33 ms" },
-      { name: "hooks/pre_edit_repeat", val: 4.08, ms: "4.08 ms", desc: "PreToolUse hook subprocess on seen file · 95% CI 3.99–4.18 ms" },
-      { name: "graph/load_and_pagerank", val: 7.58, ms: "7.58 ms", desc: "8,380 AST edges + PageRank · 95% CI 7.37–7.91 ms" },
-      { name: "hooks/post_edit_unchanged", val: 9.93, ms: "9.93 ms", desc: "PostToolUse cycle & boundary check · 95% CI 9.40–10.54 ms" },
-      { name: "history/full_60_commits", val: 10.03, ms: "10.03 ms", desc: "gix walk + rename tracking + SQLite write · 95% CI 8.80–11.43 ms" },
-      { name: "index/resync_unchanged", val: 36.36, ms: "36.36 ms", desc: "Work-tree stat check (~126k files/s) · 95% CI 35.57–37.37 ms" },
-      { name: "hooks/session_start", val: 175.61, ms: "175.61 ms", desc: "Full SessionStart repo briefing on React · 95% CI 173.3–178.1 ms" },
-      { name: "index/first_sync", val: 868.25, ms: "868.25 ms", desc: "Cold full AST + SQLite index (~5,280 files/s) · 95% CI 779–949 ms" },
-    ];
+    const dataNode = document.getElementById("cm-bd-headless-data");
+    if (!dataNode?.textContent) throw new Error("cm-bd-headless-data: serialized benchmark data is missing");
+    const BENCH = JSON.parse(dataNode.textContent);
+    const TASKS = BENCH.tasks;
+    const MICRO = BENCH.micro;
+    const HEADLESS_TASKS = BENCH.headlessTasks;
+    const INDEXED_FILES = BENCH.corpus.indexed_files;
 
     function renderAccSvg(selectedId) {
-      const svg = $("cm-bd-acc-svg");
+      const svg = document.getElementById("cm-bd-acc-svg");
+      if (!svg) return;
       const baseY = 180, topY = 28, chartH = baseY - topY;
       let html = [0, 25, 50, 75, 100]
         .map((pct) => {
@@ -370,31 +413,43 @@ const clientBench = {
             `<rect x="${x0 + 22}" y="${baseY - defH}" width="42" height="${defH}" rx="4" fill="var(--muted-foreground)" fill-opacity="0.55" />` +
             `<text x="${x0 + 43}" y="${baseY - defH - 6}" text-anchor="middle" class="val-def">${t.def.pct.toFixed(1)}%</text>` +
             `<rect x="${x0 + 82}" y="${baseY - cmH}" width="42" height="${cmH}" rx="4" fill="var(--brand)" />` +
-            `<text x="${x0 + 103}" y="${baseY - cmH - 6}" text-anchor="middle" class="val-cm">100%</text>` +
+            `<text x="${x0 + 103}" y="${baseY - cmH - 6}" text-anchor="middle" class="val-cm">${t.cm.pct}%</text>` +
             `<text x="${x0 + 75}" y="204" text-anchor="middle" class="cat-t">${t.short}</text>` +
           `</g>`;
       });
       svg.innerHTML = html;
     }
 
-    $("cm-bd-tabs").innerHTML = TASKS.map(
-      (t, i) => `<button type="button" role="tab" data-bd-task="${t.id}" aria-selected="${i === 0}">${t.label}</button>`
-    ).join("");
+    const tabsEl = document.getElementById("cm-bd-tabs");
+    if (tabsEl) {
+      tabsEl.innerHTML = TASKS.map(
+        (t, i) => `<button type="button" role="tab" data-bd-task="${t.id}" aria-selected="${i === 0}">${t.label}</button>`
+      ).join("");
+    }
 
     function selectTask(id) {
       const t = TASKS.find((x) => x.id === id) || TASKS[0];
+      if (!t) return;
       root.querySelectorAll("button[data-bd-task]").forEach((btn) => {
         btn.setAttribute("aria-selected", String(btn.dataset.bdTask === t.id));
       });
       renderAccSvg(t.id);
-      $("cm-bd-def-f1").textContent = t.def.f1;
-      $("cm-bd-cm-f1").textContent = t.cm.f1;
-      $("cm-bd-def-desc").textContent = t.def.desc;
-      $("cm-bd-cm-desc").textContent = t.cm.desc;
-      $("cm-bd-def-bar").style.width = Math.max(2, t.def.pct) + "%";
-      $("cm-bd-cm-bar").style.width = t.cm.pct + "%";
-      $("cm-bd-def-stats").innerHTML = t.def.stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
-      $("cm-bd-cm-stats").innerHTML = t.cm.stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+      const defF1 = document.getElementById("cm-bd-def-f1");
+      const cmF1 = document.getElementById("cm-bd-cm-f1");
+      const defDesc = document.getElementById("cm-bd-def-desc");
+      const cmDesc = document.getElementById("cm-bd-cm-desc");
+      const defBar = document.getElementById("cm-bd-def-bar");
+      const cmBar = document.getElementById("cm-bd-cm-bar");
+      const defStats = document.getElementById("cm-bd-def-stats");
+      const cmStats = document.getElementById("cm-bd-cm-stats");
+      if (defF1) defF1.textContent = t.def.f1;
+      if (cmF1) cmF1.textContent = t.cm.f1;
+      if (defDesc) defDesc.textContent = t.def.desc;
+      if (cmDesc) cmDesc.textContent = t.cm.desc;
+      if (defBar) defBar.style.width = Math.max(2, t.def.pct) + "%";
+      if (cmBar) cmBar.style.width = t.cm.pct + "%";
+      if (defStats) defStats.innerHTML = t.def.stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+      if (cmStats) cmStats.innerHTML = t.cm.stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
     }
 
     function renderMicro(q = "") {
@@ -402,8 +457,10 @@ const clientBench = {
       const filtered = MICRO.filter(
         (m) => !term || m.name.toLowerCase().includes(term) || m.desc.toLowerCase().includes(term) || m.ms.toLowerCase().includes(term)
       );
-      const maxLog = Math.log10(900 + 1);
-      $("cm-bd-lat-bars").innerHTML = filtered
+      const maxLog = Math.log10(Math.max(...MICRO.map((m) => m.val)) + 1);
+      const latBars = document.getElementById("cm-bd-lat-bars");
+      if (!latBars) return;
+      latBars.innerHTML = filtered
         .map((m) => {
           const pct = Math.max(5, (Math.log10(m.val + 1) / maxLog) * 100);
           const color = m.val < 15 ? "var(--brand)" : "var(--foreground)";
@@ -418,75 +475,55 @@ const clientBench = {
         .join("");
     }
 
-    function fmtBytes(bytes) {
-      if (bytes < 1000) return `${Math.round(bytes)} B`;
-      if (bytes < 1000000) return `${(bytes / 1000).toFixed(1)} KB`;
-      return `${(bytes / 1000000).toFixed(2)} MB`;
-    }
+    // Exact tiktoken o200k_base anchors at the indexed file count of the benchmark corpus
+    const P = BENCH.payloads;
+    const BR_DEF_B = P.blast_radius.default_bytes;
+    const BR_DEF_T = P.blast_radius.default_tokens_o200k;
+    const BR_CM_B = P.blast_radius.codemap_bytes;
+    const BR_CM_T = P.blast_radius.codemap_tokens_o200k;
 
-    function fmtTokens(tok) {
-      if (tok < 1000) return `${Math.round(tok)} tok`;
-      if (tok < 1000000) return `${(tok / 1000).toFixed(1)}k tok`;
-      return `${(tok / 1000000).toFixed(2)}M tok`;
-    }
+    const PM_FILES = P.package_map.file_count;
+    const PM_DEF_B = P.package_map.default_bytes;
+    const PM_DEF_T = P.package_map.default_tokens_o200k;
+    const PM_CM_B = P.package_map.codemap_bytes;
+    const PM_CM_T = P.package_map.codemap_tokens_o200k;
 
-    function fmtTokShort(tok) {
-      if (tok < 1000) return `${Math.round(tok)}`;
-      if (tok < 1000000) return `${(tok / 1000).toFixed(1)}k`;
-      return `${(tok / 1000000).toFixed(2)}M`;
-    }
-
-    function fmtMult(ratio) {
-      return ratio >= 20 ? `${Math.round(ratio)}×` : `${ratio.toFixed(1)}×`;
-    }
-
-    function fmtSecs(ms) {
-      const s = ms / 1000;
-      return s >= 100 ? `${Math.round(s)}s` : `${s.toFixed(1)}s`;
-    }
-
-    // Exact tiktoken o200k_base anchors at 4,584 files (facebook/react)
-    const P = BENCH.payloads || {};
-    const BR_DEF_B = P.blast_radius?.default_bytes ?? 81600;
-    const BR_DEF_T = P.blast_radius?.default_tokens_o200k ?? 19899;
-    const BR_CM_B = P.blast_radius?.codemap_bytes ?? 2070;
-    const BR_CM_T = P.blast_radius?.codemap_tokens_o200k ?? 455;
-
-    const PM_FILES = P.package_map?.file_count ?? 131;
-    const PM_DEF_B = P.package_map?.default_bytes ?? 1682217;
-    const PM_DEF_T = P.package_map?.default_tokens_o200k ?? 378667;
-    const PM_CM_B = P.package_map?.codemap_bytes ?? 9400;
-    const PM_CM_T = P.package_map?.codemap_tokens_o200k ?? 2436;
-
-    const SL_LINES = P.symbol_lookup?.default_lines ?? 1071;
-    const SL_DEF_B = P.symbol_lookup?.default_bytes ?? 141463;
-    const SL_DEF_T = P.symbol_lookup?.default_tokens_o200k ?? 33258;
-    const SL_DECLS = P.symbol_lookup?.codemap_decls ?? 34;
-    const SL_CM_B = P.symbol_lookup?.codemap_bytes ?? 5660;
-    const SL_CM_T = P.symbol_lookup?.codemap_tokens_o200k ?? 1161;
+    const SL_LINES = P.symbol_lookup.default_lines;
+    const SL_DEF_B = P.symbol_lookup.default_bytes;
+    const SL_DEF_T = P.symbol_lookup.default_tokens_o200k;
+    const SL_DECLS = P.symbol_lookup.codemap_decls;
+    const SL_CM_B = P.symbol_lookup.codemap_bytes;
+    const SL_CM_T = P.symbol_lookup.codemap_tokens_o200k;
 
     function updateScale(rawFiles) {
-      const files = rawFiles !== 4584 && Math.abs(rawFiles - 4584) <= 35 ? 4584 : rawFiles;
-      const scale = files / 4584;
+      const files = rawFiles !== INDEXED_FILES && Math.abs(rawFiles - INDEXED_FILES) <= 35 ? INDEXED_FILES : rawFiles;
+      const scale = files / INDEXED_FILES;
 
-      const slider = $("cm-bd-repo-size");
-      if (slider && Number(slider.value) !== files) slider.value = String(files);
-      $("cm-bd-repo-out").textContent = files.toLocaleString("en-US") + " files";
-      const pct = ((files - 200) / 9800) * 100;
-      slider?.style.setProperty("--co-fill-pct", pct.toFixed(1) + "%");
-      $("cm-bd-repo-reset")?.classList.toggle("hidden", files === 4584);
+      const slider = document.getElementById("cm-bd-repo-size");
+      if (!(slider instanceof HTMLInputElement)) return;
+      if (Number(slider.value) !== files) slider.value = String(files);
+      const repoOut = document.getElementById("cm-bd-repo-out");
+      if (repoOut) repoOut.textContent = files.toLocaleString("en-US") + " files";
+      const sliderMin = Number(slider.min);
+      const pct = ((files - sliderMin) / (Number(slider.max) - sliderMin)) * 100;
+      slider.style.setProperty("--co-fill-pct", pct.toFixed(1) + "%");
+      document.getElementById("cm-bd-repo-reset")?.classList.toggle("hidden", files === INDEXED_FILES);
 
-      // Blast Radius: repo-wide Grep scales linearly vs. PreToolUse <= 2,070-byte budget
+      // Blast Radius: repo-wide Grep scales linearly vs. the measured PreToolUse hook payload size
       const brDefB = Math.round(BR_DEF_B * scale);
       const brDefT = Math.round(BR_DEF_T * scale);
-      const brCmB = Math.min(2070, Math.round(380 + (BR_CM_B - 380) * Math.pow(scale, 0.55)));
+      const brCmB = Math.min(BR_CM_B, Math.round(380 + (BR_CM_B - 380) * Math.pow(scale, 0.55)));
       const brCmT = Math.max(85, Math.round(BR_CM_T * (brCmB / BR_CM_B)));
       const brTokRatio = brDefT / Math.max(1, brCmT);
       const brByteRatio = brDefB / Math.max(1, brCmB);
-      $("cm-bd-br-ratio").textContent = `${fmtMult(brTokRatio)} fewer tok · ${fmtMult(brByteRatio)} bytes`;
-      $("cm-bd-br-def").textContent = `${fmtTokens(brDefT)} · ${fmtBytes(brDefB)}`;
-      $("cm-bd-br-cm").textContent = `${fmtTokens(brCmT)} · ${fmtBytes(brCmB)}`;
-      $("cm-bd-br-bar").style.width = `${Math.max(1.2, Math.min(100, (brCmT / brDefT) * 100)).toFixed(1)}%`;
+      const brRatioEl = document.getElementById("cm-bd-br-ratio");
+      const brDefEl = document.getElementById("cm-bd-br-def");
+      const brCmEl = document.getElementById("cm-bd-br-cm");
+      const brBarEl = document.getElementById("cm-bd-br-bar");
+      if (brRatioEl) brRatioEl.textContent = `${fmtMult(brTokRatio)} fewer tok · ${fmtMult(brByteRatio)} bytes`;
+      if (brDefEl) brDefEl.textContent = `${fmtTokens(brDefT)} · ${fmtBytes(brDefB)}`;
+      if (brCmEl) brCmEl.textContent = `${fmtTokens(brCmT)} · ${fmtBytes(brCmB)}`;
+      if (brBarEl) brBarEl.style.width = `${Math.max(1.2, Math.min(100, (brCmT / brDefT) * 100)).toFixed(1)}%`;
 
       // Package Map: raw subsystem files vs. PageRank outlines capped by 10 KB MCP default
       const pkgFiles = Math.max(12, Math.round(PM_FILES * scale));
@@ -497,11 +534,16 @@ const clientBench = {
       const pmCmT = Math.round(PM_CM_T * (pmCmB / PM_CM_B));
       const pmTokRatio = pmDefT / Math.max(1, pmCmT);
       const pmByteRatio = pmDefB / Math.max(1, pmCmB);
-      $("cm-bd-pm-ratio").textContent = `${fmtMult(pmTokRatio)} fewer tok · ${fmtMult(pmByteRatio)} bytes`;
-      $("cm-bd-pm-def-lbl").textContent = `Raw ${pkgFiles.toLocaleString("en-US")} files`;
-      $("cm-bd-pm-def").textContent = `${fmtTokens(pmDefT)} · ${fmtBytes(pmDefB)}`;
-      $("cm-bd-pm-cm").textContent = `${fmtTokens(pmCmT)} · ${fmtBytes(pmCmB)}`;
-      $("cm-bd-pm-bar").style.width = `${Math.max(1.4, Math.min(100, (pmCmT / pmDefT) * 100)).toFixed(1)}%`;
+      const pmRatioEl = document.getElementById("cm-bd-pm-ratio");
+      const pmDefLblEl = document.getElementById("cm-bd-pm-def-lbl");
+      const pmDefEl = document.getElementById("cm-bd-pm-def");
+      const pmCmEl = document.getElementById("cm-bd-pm-cm");
+      const pmBarEl = document.getElementById("cm-bd-pm-bar");
+      if (pmRatioEl) pmRatioEl.textContent = `${fmtMult(pmTokRatio)} fewer tok · ${fmtMult(pmByteRatio)} bytes`;
+      if (pmDefLblEl) pmDefLblEl.textContent = `Raw ${pkgFiles.toLocaleString("en-US")} files`;
+      if (pmDefEl) pmDefEl.textContent = `${fmtTokens(pmDefT)} · ${fmtBytes(pmDefB)}`;
+      if (pmCmEl) pmCmEl.textContent = `${fmtTokens(pmCmT)} · ${fmtBytes(pmCmB)}`;
+      if (pmBarEl) pmBarEl.style.width = `${Math.max(1.4, Math.min(100, (pmCmT / pmDefT) * 100)).toFixed(1)}%`;
 
       // Symbol Lookup: noisy text matches scale linearly vs. sublinear AST declarations
       const grepLines = Math.max(45, Math.round(SL_LINES * scale));
@@ -514,20 +556,29 @@ const clientBench = {
       const slCmT = Math.round(SL_CM_T * slCmScale);
       const slTokRatio = slDefT / Math.max(1, slCmT);
       const slByteRatio = slDefB / Math.max(1, slCmB);
-      $("cm-bd-sl-ratio").textContent = `${fmtMult(slTokRatio)} fewer tok · ${fmtMult(slByteRatio)} bytes`;
-      $("cm-bd-sl-def-lbl").textContent = `${grepLines.toLocaleString("en-US")} Grep lines`;
-      $("cm-bd-sl-def").textContent = `${fmtTokens(slDefT)} · ${fmtBytes(slDefB)}`;
-      $("cm-bd-sl-cm-lbl").textContent = `${astDecls.toLocaleString("en-US")} AST decls`;
-      $("cm-bd-sl-cm").textContent = `${fmtTokens(slCmT)} · ${fmtBytes(slCmB)}`;
-      $("cm-bd-sl-bar").style.width = `${Math.max(1.8, Math.min(100, (slCmT / slDefT) * 100)).toFixed(1)}%`;
+      const slRatioEl = document.getElementById("cm-bd-sl-ratio");
+      const slDefLblEl = document.getElementById("cm-bd-sl-def-lbl");
+      const slDefEl = document.getElementById("cm-bd-sl-def");
+      const slCmLblEl = document.getElementById("cm-bd-sl-cm-lbl");
+      const slCmEl = document.getElementById("cm-bd-sl-cm");
+      const slBarEl = document.getElementById("cm-bd-sl-bar");
+      if (slRatioEl) slRatioEl.textContent = `${fmtMult(slTokRatio)} fewer tok · ${fmtMult(slByteRatio)} bytes`;
+      if (slDefLblEl) slDefLblEl.textContent = `${grepLines.toLocaleString("en-US")} Grep lines`;
+      if (slDefEl) slDefEl.textContent = `${fmtTokens(slDefT)} · ${fmtBytes(slDefB)}`;
+      if (slCmLblEl) slCmLblEl.textContent = `${astDecls.toLocaleString("en-US")} AST decls`;
+      if (slCmEl) slCmEl.textContent = `${fmtTokens(slCmT)} · ${fmtBytes(slCmB)}`;
+      if (slBarEl) slBarEl.style.width = `${Math.max(1.8, Math.min(100, (slCmT / slDefT) * 100)).toFixed(1)}%`;
 
       const minRatio = Math.min(brTokRatio, pmTokRatio, slTokRatio);
       const maxRatio = Math.max(brTokRatio, pmTokRatio, slTokRatio);
-      $("cm-bd-scale-range").textContent = `${fmtMult(minRatio)} to ${fmtMult(maxRatio)}`;
-
-      $("cm-bd-sim-sync").textContent = `${Math.max(2, Math.round(files * 0.00793))} ms`;
-      $("cm-bd-sim-pr").textContent = `${Math.max(0.4, files * 0.00165).toFixed(1)} ms`;
-      $("cm-bd-sim-db").textContent = `${Math.max(0.4, files * 0.00262).toFixed(1)} MiB`;
+      const scaleRangeEl = document.getElementById("cm-bd-scale-range");
+      const simSyncEl = document.getElementById("cm-bd-sim-sync");
+      const simPrEl = document.getElementById("cm-bd-sim-pr");
+      const simDbEl = document.getElementById("cm-bd-sim-db");
+      if (scaleRangeEl) scaleRangeEl.textContent = `${fmtMult(minRatio)} to ${fmtMult(maxRatio)}`;
+      if (simSyncEl) simSyncEl.textContent = `${Math.max(2, Math.round(BENCH.scale.resync_ms * scale))} ms`;
+      if (simPrEl) simPrEl.textContent = `${Math.max(0.4, BENCH.scale.pagerank_ms * scale).toFixed(1)} ms`;
+      if (simDbEl) simDbEl.textContent = `${Math.max(0.4, (BENCH.corpus.index_db_bytes * scale) / (1024 * 1024)).toFixed(1)} MiB`;
     }
 
     // Headless Multi-Agent Token Consumption panel
@@ -535,7 +586,7 @@ const clientBench = {
     let headlessMetric = "total";
 
     function renderHeadless() {
-      const grid = $("cm-bd-headless-grid");
+      const grid = document.getElementById("cm-bd-headless-grid");
       if (!grid) return;
 
       root.querySelectorAll("button[data-bd-htask]").forEach((btn) => {
@@ -566,7 +617,7 @@ const clientBench = {
                       `<span class="co-mono text-[10.5px] text-muted-foreground">${ag.cli} &middot; ${ag.cli_version}</span>` +
                     `</div>` +
                   `</div>` +
-                  `<span class="co-mono rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]">Quota cap (2/3)</span>` +
+                  `<span class="co-mono rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]">Quota cap (${ag.completed_task_count}/${HEADLESS_TASKS.length})</span>` +
                 `</div>` +
                 `<div class="space-y-2">` +
                   `<div class="grid grid-cols-[106px_1fr_110px] items-center gap-2 text-[11.5px]">` +
@@ -574,7 +625,7 @@ const clientBench = {
                     `<div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>` +
                     `<output class="co-mono whitespace-nowrap text-right text-foreground">${fmtTokens(defVal)}</output>` +
                   `</div>` +
-                  `<p class="m-0 text-[11.5px] text-muted-foreground">With-ast-codemap run skipped after ChatGPT account usage cap hit on run 6/6. Select <strong>All Measured</strong>, <strong>Blast Radius</strong>, or <strong>Package Map</strong> for full Codex A/B numbers.</p>` +
+                  `<p class="m-0 text-[11.5px] text-muted-foreground">${ag.note ?? ""} Select <strong>All Measured</strong>, <strong>Blast Radius</strong>, or <strong>Package Map</strong> for full Codex A/B numbers.</p>` +
                 `</div>` +
               `</article>`
             );
@@ -615,8 +666,8 @@ const clientBench = {
                 cmCalls += entry.codemap.tool_calls ?? 0;
               }
             }
-            if (ag.completed_task_count < 3) {
-              taskSuffix = ` · ${ag.completed_task_count}/3 tasks`;
+            if (ag.completed_task_count < HEADLESS_TASKS.length) {
+              taskSuffix = ` · ${ag.completed_task_count}/${HEADLESS_TASKS.length} tasks`;
             }
           } else {
             defTotal = taskEntry.default.total_tokens;
@@ -663,8 +714,8 @@ const clientBench = {
           const recallSuffix = defRecall !== null && cmRecall !== null
             ? ` · ${defRecall}% → ${cmRecall}% ground-truth recall`
             : " · exact AST graph & symbol index";
-          const footnote = ag.completed_task_count < 3 && isAll
-            ? "2 completed A/B tasks (Blast Radius + Package Map) before account quota cap."
+          const footnote = ag.completed_task_count < HEADLESS_TASKS.length && isAll
+            ? `${ag.completed_task_count} completed A/B tasks (Blast Radius + Package Map) before account quota cap.`
             : "";
 
           const breakdownDl = hasGranular
@@ -715,30 +766,41 @@ const clientBench = {
     }
 
     root.addEventListener("click", (e) => {
-      const taskBtn = e.target.closest("[data-bd-task]");
-      if (taskBtn) selectTask(taskBtn.dataset.bdTask);
-      const hTaskBtn = e.target.closest("[data-bd-htask]");
-      if (hTaskBtn) {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const taskBtn = target.closest("[data-bd-task]");
+      if (taskBtn instanceof HTMLElement && taskBtn.dataset.bdTask) selectTask(taskBtn.dataset.bdTask);
+      const hTaskBtn = target.closest("[data-bd-htask]");
+      if (hTaskBtn instanceof HTMLElement && hTaskBtn.dataset.bdHtask) {
         headlessTask = hTaskBtn.dataset.bdHtask;
         renderHeadless();
       }
-      const hMetricBtn = e.target.closest("[data-bd-hmetric]");
-      if (hMetricBtn) {
+      const hMetricBtn = target.closest("[data-bd-hmetric]");
+      if (hMetricBtn instanceof HTMLElement && hMetricBtn.dataset.bdHmetric) {
         headlessMetric = hMetricBtn.dataset.bdHmetric;
         renderHeadless();
       }
     });
     root.addEventListener("keydown", (e) => {
-      const g = e.target.closest(".bar-group[data-bd-task]");
-      if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectTask(g.dataset.bdTask); }
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const g = target.closest(".bar-group[data-bd-task]");
+      if (g instanceof HTMLElement && g.dataset.bdTask && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        selectTask(g.dataset.bdTask);
+      }
     });
-    $("cm-bd-filter")?.addEventListener("input", (e) => renderMicro(e.target.value));
-    $("cm-bd-repo-size")?.addEventListener("input", (e) => updateScale(Number(e.target.value)));
-    $("cm-bd-repo-reset")?.addEventListener("click", () => updateScale(4584));
+    document.getElementById("cm-bd-filter")?.addEventListener("input", (e) => {
+      if (e.target instanceof HTMLInputElement) renderMicro(e.target.value);
+    });
+    document.getElementById("cm-bd-repo-size")?.addEventListener("input", (e) => {
+      if (e.target instanceof HTMLInputElement) updateScale(Number(e.target.value));
+    });
+    document.getElementById("cm-bd-repo-reset")?.addEventListener("click", () => updateScale(INDEXED_FILES));
 
     selectTask("impact");
     renderMicro("");
-    updateScale(4584);
+    updateScale(INDEXED_FILES);
     renderHeadless();
   }
 

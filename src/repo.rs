@@ -4,7 +4,7 @@
 use std::{
     fmt,
     fs::{self, OpenOptions},
-    io::{ErrorKind, Write as _},
+    io::{ErrorKind, Write},
     path::{Component, Path, PathBuf},
 };
 
@@ -52,16 +52,15 @@ impl std::error::Error for MissingConfig {}
 
 /// The git repository containing `start`, or `None` when `start` is not inside one.
 fn discover_git(start: &Path) -> Result<Option<gix::Repository>> {
-    use gix::discover::upwards::Error as Up;
     match gix::discover(start) {
         Ok(repo) => Ok(Some(repo)),
         Err(e)
             if matches!(
-                e.downcast_any_ref::<Up>(),
+                e.downcast_any_ref::<gix::discover::upwards::Error>(),
                 Some(
-                    Up::NoGitRepository { .. }
-                        | Up::NoGitRepositoryWithinCeiling { .. }
-                        | Up::NoGitRepositoryWithinFs { .. }
+                    gix::discover::upwards::Error::NoGitRepository { .. }
+                        | gix::discover::upwards::Error::NoGitRepositoryWithinCeiling { .. }
+                        | gix::discover::upwards::Error::NoGitRepositoryWithinFs { .. }
                 )
             ) =>
         {
@@ -156,8 +155,8 @@ pub fn ensure_config_schema(root: &Path) -> Result<()> {
 }
 
 /// Create `.codemap/` with a `.gitignore` that ignores everything in it, as ruff does for its cache
-/// directory (ruff crates/ruff/src/cache.rs, `init`), clean up stale v1 index files, and optionally
-/// refresh the config's JSON Schema for Taplo's `#:schema` directive.
+/// directory (ruff crates/ruff/src/cache.rs, `init`), and optionally refresh the config's JSON
+/// Schema for Taplo's `#:schema` directive.
 fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
     let dir = root.join(STATE_DIR);
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -169,18 +168,6 @@ fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
         Ok(mut f) => f.write_all(b"# Automatically created by codemap.\n*\n")?,
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e).with_context(|| format!("creating {}/.gitignore", dir.display())),
-    }
-    for stale in [
-        "index-v1.sqlite3",
-        "index-v1.sqlite3-wal",
-        "index-v1.sqlite3-shm",
-        "index-v1.lock",
-        "index-v2.sqlite3",
-        "index-v2.sqlite3-wal",
-        "index-v2.sqlite3-shm",
-        "index-v2.lock",
-    ] {
-        let _ = fs::remove_file(dir.join(stale));
     }
     let path = dir.join(CONFIG_SCHEMA_FILE);
     if write_schema || !path.is_file() {
@@ -255,65 +242,6 @@ impl Lang {
             "sql" | "ddl" | "pgsql" => Lang::Sql,
             _ => return None,
         })
-    }
-}
-
-/// File stem without its final extension (`auth.service.ts` -> `auth.service`).
-pub fn file_stem(name: &str) -> &str {
-    name.rsplit_once('.').map_or(name, |(s, _)| s)
-}
-
-/// Strip test naming affixes from a file name (`auth.service.spec.ts` -> `auth.service`,
-/// `test_models.py` -> `models`, `models_test.go` -> `models`).
-pub fn base_stem(name: &str) -> &str {
-    let stem = file_stem(name);
-    for suffix in [".test", ".spec", "_test", "-test"] {
-        if let Some(s) = stem.strip_suffix(suffix) {
-            return s;
-        }
-    }
-    for prefix in ["test_", "test-"] {
-        if let Some(s) = stem.strip_prefix(prefix) {
-            return s;
-        }
-    }
-    stem
-}
-
-/// Test-file conventions documented by each ecosystem's default test discovery:
-/// Jest / Vitest / Node test runner (`*.test.*`, `*.spec.*`, `*_test.*`, `*-test.*`,
-/// `test_*.*`, `test-*.*`, `__tests__/`, `test/`, `tests/`), pytest (`test_*.py`, `*_test.py`,
-/// `conftest.py`), Go (`*_test.go`), and Cargo integration tests (`tests/`).
-pub fn is_test_path(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let in_dir = |d: &str| path.starts_with(&format!("{d}/")) || path.contains(&format!("/{d}/"));
-    let stem = file_stem(name);
-    match Lang::from_path(Path::new(name)) {
-        Some(Lang::TypeScript | Lang::JavaScript) => {
-            stem.ends_with(".test")
-                || stem.ends_with(".spec")
-                || stem.ends_with("_test")
-                || stem.ends_with("-test")
-                || stem.starts_with("test_")
-                || stem.starts_with("test-")
-                || in_dir("__tests__")
-                || in_dir("test")
-                || in_dir("tests")
-        }
-        Some(Lang::Python) => {
-            stem.starts_with("test_") || stem.ends_with("_test") || name == "conftest.py"
-        }
-        Some(Lang::Go) => name.ends_with("_test.go"),
-        Some(Lang::Rust) => in_dir("tests"),
-        Some(Lang::Sql) => {
-            stem.ends_with(".test")
-                || stem.ends_with("_test")
-                || stem.starts_with("test_")
-                || in_dir("tests")
-                || in_dir("test")
-                || in_dir("pgtap")
-        }
-        None => false,
     }
 }
 
@@ -578,72 +506,68 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::bail;
+
     use super::*;
 
     #[test]
-    fn test_conventions() {
-        assert!(is_test_path("src/ui/card.test.ts"));
-        assert!(is_test_path("src/ui/card-test.js"));
-        assert!(is_test_path("src/ui/card_test.ts"));
-        assert!(is_test_path("src/__tests__/card.ts"));
-        assert!(is_test_path("test/card.ts"));
-        assert!(is_test_path("pkg/test_models.py"));
-        assert!(is_test_path("pkg/models_test.py"));
-        assert!(is_test_path("pkg/foo.bar_test.py"));
-        assert!(is_test_path("pkg/conftest.py"));
-        assert!(is_test_path("cmd/main_test.go"));
-        assert!(is_test_path("tests/cli.rs"));
-        assert!(is_test_path("crates/a/tests/it.rs"));
-        assert!(!is_test_path("src/ui/card.ts"));
-        assert!(!is_test_path("src/contest.py"));
-        assert!(!is_test_path("src/lib.rs"));
-        assert_eq!(base_stem("auth.service.spec.ts"), "auth.service");
-        assert_eq!(base_stem("auth.controller.spec.ts"), "auth.controller");
-        assert_eq!(base_stem("test_models.py"), "models");
-        assert_eq!(base_stem("foo.bar_test.py"), "foo.bar");
-    }
-
-    #[test]
-    fn config_rejects_unknown_keys_and_defaults_omitted_keys() {
-        let err = toml::from_str::<Config>("hub = 3").unwrap_err();
-        assert!(err.to_string().contains("unknown field"), "{err}");
-        let recommended = toml::to_string(&Config::recommended()).unwrap();
+    fn config_rejects_unknown_keys_and_defaults_omitted_keys() -> Result<()> {
+        let Err(err) = toml::from_str::<Config>("hub = 3") else {
+            bail!("expected unknown key error");
+        };
+        if !err.to_string().contains("unknown field") {
+            bail!("unexpected error: {err}");
+        }
+        let recommended = toml::to_string(&Config::recommended())?;
         let without_pagerank = recommended.replace("[pagerank]", "[unused]");
-        let err = toml::from_str::<Config>(&without_pagerank).unwrap_err();
-        assert!(err.to_string().contains("unknown field `unused`"), "{err}");
-        let partial: Config = toml::from_str("").unwrap();
-        assert_eq!(partial.coupling, Coupling::default());
-        assert_eq!(partial.history.max_commits, 10_000);
-        assert_eq!(partial.session_start.hubs, 10);
-        assert!((partial.pagerank.alpha - 0.85).abs() < 1e-12);
+        let Err(err) = toml::from_str::<Config>(&without_pagerank) else {
+            bail!("expected unknown section error");
+        };
+        if !err.to_string().contains("unknown field `unused`") {
+            bail!("unexpected error: {err}");
+        }
+        let partial: Config = toml::from_str("")?;
+        if partial.coupling != Coupling::default() {
+            bail!("unexpected coupling default");
+        }
+        if partial.history.max_commits != 10_000 {
+            bail!("unexpected max_commits: {}", partial.history.max_commits);
+        }
+        if partial.session_start.hubs != 10 {
+            bail!("unexpected hubs: {}", partial.session_start.hubs);
+        }
+        if (partial.pagerank.alpha - 0.85).abs() >= 1e-12 {
+            bail!("unexpected alpha: {}", partial.pagerank.alpha);
+        }
+        Ok(())
     }
 
     #[test]
-    fn boundary_globs_do_not_cross_directories_with_single_star() {
-        let dir = tempfile::tempdir().unwrap();
+    fn boundary_globs_do_not_cross_directories_with_single_star() -> Result<()> {
+        let dir = tempfile::tempdir()?;
         let mut config = Config::recommended();
         config.boundaries.push(BoundaryRule {
             name: "ui-no-db".into(),
             from: vec!["src/ui/*".into()],
             deny: vec!["src/db/**".into()],
         });
-        std::fs::write(
-            dir.path().join(CONFIG_FILE),
-            toml::to_string(&config).unwrap(),
-        )
-        .unwrap();
-        let c = Config::load(dir.path()).unwrap();
-        assert_eq!(
-            c.violated_rules("src/ui/card.ts", "src/db/client.ts"),
-            vec!["ui-no-db"]
-        );
-        assert!(
-            c.violated_rules("src/ui/nested/card.ts", "src/db/client.ts")
-                .is_empty()
-        );
-        assert!(
-            c.violated_rules("src/ui/card.ts", "src/api/client.ts")
-                .is_empty()
-        );
+        std::fs::write(dir.path().join(CONFIG_FILE), toml::to_string(&config)?)?;
+        let c = Config::load(dir.path())?;
+        if c.violated_rules("src/ui/card.ts", "src/db/client.ts") != vec!["ui-no-db"] {
+            bail!("expected ui-no-db violation");
+        }
+        if !c
+            .violated_rules("src/ui/nested/card.ts", "src/db/client.ts")
+            .is_empty()
+        {
+            bail!("single star should not cross directories");
+        }
+        if !c
+            .violated_rules("src/ui/card.ts", "src/api/client.ts")
+            .is_empty()
+        {
+            bail!("unexpected violation on api import");
+        }
+        Ok(())
     }
 }

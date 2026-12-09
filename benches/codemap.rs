@@ -34,7 +34,9 @@ fn git(dir: &Path, args: &[&str]) {
         .args(args)
         .status()
         .expect("running git");
-    assert!(status.success(), "git {args:?} failed");
+    if !status.success() {
+        panic!("git {args:?} failed with {status}");
+    }
 }
 
 /// The corpus work tree, fetched at `REACT_COMMIT` and configured with `codemap init`.
@@ -169,37 +171,101 @@ fn hook(action: &str, input: &str) {
         .expect("stdin")
         .write_all(input.as_bytes())
         .expect("writing hook input");
-    assert!(
-        child.wait().expect("waiting for codemap").success(),
-        "codemap hook {action} failed"
-    );
+    let status = child.wait().expect("waiting for codemap");
+    if !status.success() {
+        panic!("codemap hook {action} failed with {status}");
+    }
 }
 
 fn hooks(c: &mut Criterion) {
+    use codemap::generated::{
+        claude_code_hooks::{
+            ExitReason, PostToolUseHookInput, PostToolUseHookInputHookEventName,
+            PreToolUseHookInput, PreToolUseHookInputHookEventName, SessionEndHookInput,
+            SessionEndHookInputHookEventName, SessionStartHookInput,
+            SessionStartHookInputHookEventName, SessionStartHookInputSource,
+        },
+        claude_code_tools::FileEditInput,
+    };
     let dir = dunce::canonicalize(corpus()).expect("resolving the corpus");
     let cwd = dir.display().to_string();
     let file = dir
         .join("compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts")
         .display()
         .to_string();
-    let base = serde_json::json!({"session_id": "bench", "transcript_path": "/t", "cwd": cwd});
-    let with = |extra: serde_json::Value| {
-        let mut v = base.clone();
-        v.as_object_mut()
-            .expect("object")
-            .extend(extra.as_object().expect("object").clone());
-        v.to_string()
-    };
-    let session_start =
-        with(serde_json::json!({"hook_event_name": "SessionStart", "source": "startup"}));
-    let edit = serde_json::json!({"file_path": file, "old_string": "a", "new_string": "b"});
-    let pre_edit = with(
-        serde_json::json!({"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_use_id": "u", "tool_input": edit}),
-    );
-    let post_edit = with(
-        serde_json::json!({"hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_use_id": "u", "tool_input": edit, "tool_response": {}}),
-    );
-    let session_end = with(serde_json::json!({"hook_event_name": "SessionEnd", "reason": "other"}));
+    let session_start = serde_json::to_string(&SessionStartHookInput {
+        agent_id: None,
+        agent_type: None,
+        context_tokens: None,
+        cwd: cwd.clone(),
+        effort: None,
+        estimated_cache_write_usd: None,
+        hook_event_name: SessionStartHookInputHookEventName::SessionStart,
+        model: None,
+        permission_mode: None,
+        prompt_cache_likely_expired: None,
+        prompt_id: None,
+        seconds_since_last_response: None,
+        session_id: "bench".to_string(),
+        session_title: None,
+        source: SessionStartHookInputSource::Startup,
+        transcript_path: "/t".to_string(),
+    })
+    .expect("serializing SessionStartHookInput");
+    let edit = serde_json::to_value(&FileEditInput {
+        file_path: file,
+        new_string: "b".to_string(),
+        old_string: "a".to_string(),
+        replace_all: None,
+    })
+    .expect("serializing FileEditInput");
+    let pre_edit = serde_json::to_string(&PreToolUseHookInput {
+        agent_id: None,
+        agent_type: None,
+        cwd: cwd.clone(),
+        effort: None,
+        hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
+        mcp_server: None,
+        permission_mode: None,
+        prompt_id: None,
+        session_id: "bench".to_string(),
+        tool_input: edit.clone(),
+        tool_name: "Edit".to_string(),
+        tool_use_id: "u".to_string(),
+        transcript_path: "/t".to_string(),
+    })
+    .expect("serializing PreToolUseHookInput");
+    let post_edit = serde_json::to_string(&PostToolUseHookInput {
+        agent_id: None,
+        agent_type: None,
+        cwd: cwd.clone(),
+        duration_ms: None,
+        effort: None,
+        hook_event_name: PostToolUseHookInputHookEventName::PostToolUse,
+        mcp_server: None,
+        permission_mode: None,
+        prompt_id: None,
+        session_id: "bench".to_string(),
+        tool_input: edit,
+        tool_name: "Edit".to_string(),
+        tool_response: serde_json::Value::Object(serde_json::Map::new()),
+        tool_use_id: "u".to_string(),
+        transcript_path: "/t".to_string(),
+    })
+    .expect("serializing PostToolUseHookInput");
+    let session_end = serde_json::to_string(&SessionEndHookInput {
+        agent_id: None,
+        agent_type: None,
+        cwd,
+        effort: None,
+        hook_event_name: SessionEndHookInputHookEventName::SessionEnd,
+        permission_mode: None,
+        prompt_id: None,
+        reason: ExitReason::Other,
+        session_id: "bench".to_string(),
+        transcript_path: "/t".to_string(),
+    })
+    .expect("serializing SessionEndHookInput");
     // Warm the index, and note the file once so pre-edit measures the repeat-edit path.
     hook("session-start", &session_start);
     hook("pre-edit", &pre_edit);

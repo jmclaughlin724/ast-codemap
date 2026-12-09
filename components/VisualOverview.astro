@@ -1,11 +1,44 @@
 ---
-const base = import.meta.env.BASE_URL.replace(/\/$/, "");
-const quickstartHref = `${base}/quickstart`;
-const benchmarksHref = `${base}/benchmarks`;
-const integrationsHref = `${base}/integrations`;
+import { withBase } from "blume/components/islands/base-path.ts";
+import headlessBench from "../docs/_generated/headless-agent-benchmarks.json";
+import visualWidgets from "../docs/_generated/visual-widgets.json";
+
+const quickstartHref = withBase("/quickstart");
+const benchmarksHref = withBase("/benchmarks");
+const integrationsHref = withBase("/integrations");
+
+const reactRepo = visualWidgets.overview.repos.find((repo) => repo.label === headlessBench.corpus.repo);
+if (reactRepo === undefined) {
+  throw new Error(`visual-widgets.json: overview.repos has no "${headlessBench.corpus.repo}" record`);
+}
+const preStage = visualWidgets.overview.stages.find((stage) => stage.id === "pre");
+if (preStage === undefined) {
+  throw new Error('visual-widgets.json: overview.stages has no "pre" record');
+}
+
+const measured = visualWidgets.measured;
+const modes = visualWidgets.pipeline.modes;
+const payloads = headlessBench.payloads;
+const hookTokens = payloads.blast_radius.codemap_tokens_o200k.toLocaleString("en-US");
+const hookSize = `${(payloads.blast_radius.codemap_bytes / 1000).toFixed(1)} KB`;
+const tokenRatios = [payloads.blast_radius, payloads.package_map, payloads.symbol_lookup].map((payload) =>
+  Math.round(payload.default_tokens_o200k / payload.codemap_tokens_o200k),
+);
+const minTokenRatio = Math.min(...tokenRatios);
+const maxTokenRatio = Math.max(...tokenRatios);
+
+const aggregates = Object.values(headlessBench.agents).map((agent) => agent.aggregate);
+const agentCount = aggregates.length;
+const reductions = aggregates.map((aggregate) => Math.round(aggregate.total_reduction_pct));
+const minReduction = Math.min(...reductions);
+const maxReduction = Math.max(...reductions);
+const speedups = aggregates.map((aggregate) => aggregate.default_duration_ms / aggregate.codemap_duration_ms);
+const minSpeedup = Math.min(...speedups).toFixed(1);
+const maxSpeedup = Math.max(...speedups).toFixed(1);
 ---
 
 <div class="cm-rl-vo not-prose my-6 grid gap-5" id="cm-vo-root" data-co-paused="false">
+  <script type="application/json" id="cm-vo-data" set:html={JSON.stringify(visualWidgets.overview)} />
   <!-- Hero Band: Squared Engineering Paper + Interactive PixelField + Working codemap Terminal -->
   <section
     class="co-card relative isolate overflow-hidden p-5 sm:p-8"
@@ -61,7 +94,7 @@ const integrationsHref = `${base}/integrations`;
               <span class="co-ping absolute inset-0 bg-brand"></span>
               <span class="relative size-1.5 bg-brand"></span>
             </span>
-            <span id="cm-vo-repo-lbl">facebook/react</span>
+            <span id="cm-vo-repo-lbl">{reactRepo.label}</span>
           </button>
         </div>
 
@@ -82,7 +115,7 @@ const integrationsHref = `${base}/integrations`;
             <!-- Populated by script -->
           </div>
           <p class="co-mono m-0 mt-2.5 text-[10.5px] text-terminal-muted" id="cm-vo-term-foot">
-            measured on facebook/react @ edae846a9a · local SQLite WAL
+            {reactRepo.foot}
           </p>
         </div>
       </div>
@@ -94,23 +127,23 @@ const integrationsHref = `${base}/integrations`;
     <div class="flex flex-col justify-between gap-2 p-5">
       <dt class="co-label flex items-center justify-between">
         <span>Blast Radius</span>
-        <span class="text-brand-ink">vs 12 / 148 Grep</span>
+        <span class="text-brand-ink">vs {measured.grep_true_dependents} / {measured.true_dependents} Grep</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        148 / 148
+        {measured.true_dependents} / {measured.true_dependents}
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Every dependent &amp; 21 / 21 test suites found (0 false alarms)</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Every dependent &amp; {measured.true_test_suites} / {measured.true_test_suites} test suites found (0 false alarms)</p>
     </div>
 
     <div class="flex flex-col justify-between gap-2 p-5">
       <dt class="co-label flex items-center justify-between">
         <span>Context Footprint</span>
-        <span class="text-brand-ink">455 tok &middot; 2.1 KB</span>
+        <span class="text-brand-ink">{hookTokens} tok &middot; {hookSize}</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        29&times;&ndash;155&times; fewer tokens
+        {minTokenRatio}&times;&ndash;{maxTokenRatio}&times; fewer tokens
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Compact MCP &amp; hook context vs raw grep/reads; 43%&ndash;65% lower agent session tokens</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Compact MCP &amp; hook context vs raw grep/reads; {minReduction}%&ndash;{maxReduction}% lower agent session tokens</p>
     </div>
 
     <div class="flex flex-col justify-between gap-2 p-5">
@@ -119,20 +152,20 @@ const integrationsHref = `${base}/integrations`;
         <span>mtime stat</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        36.4 ms
+        {modes.warm.lat}
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Skips unchanged files; edited files re-index in ~10 ms</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Skips unchanged files; edited files re-index in {modes.edit.lat}</p>
     </div>
 
     <div class="flex flex-col justify-between gap-2 p-5">
       <dt class="co-label flex items-center justify-between">
-        <span>4-Agent Savings</span>
-        <span class="text-brand-ink">1.8&times;&ndash;2.7&times; faster</span>
+        <span>{agentCount}-Agent Savings</span>
+        <span class="text-brand-ink">{minSpeedup}&times;&ndash;{maxSpeedup}&times; faster</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        &minus;43% to &minus;65%
+        &minus;{minReduction}% to &minus;{maxReduction}%
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Measured headless A/B session tokens across 4 agents</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Measured headless A/B session tokens across {agentCount} agents</p>
     </div>
   </dl>
 
@@ -160,7 +193,7 @@ const integrationsHref = `${base}/integrations`;
         <svg viewBox="0 0 760 228" class="block h-auto w-full min-w-[580px]" role="img" aria-label="Agent turn trace comparing Glob/Grep detours against ast-codemap direct graph query">
           <!-- Top lane: Without codemap -->
           <text x="12" y="20" class="cm-svg-mono" fill="var(--dim)">WITHOUT CODEMAP · GLOB / GREP / READ</text>
-          <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def">8–15 TURNS · 81.6 KB · 12 / 148 FOUND</text>
+          <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def">{preStage.tDef}</text>
 
           <path d="M148 64 H206" fill="none" stroke="var(--foreground)" stroke-opacity="0.28" stroke-width="1.4" stroke-dasharray="4 4" />
           <path d="M356 54 H390 V46 H420" fill="none" stroke="var(--warning)" stroke-width="1.5" stroke-dasharray="4 4" />
@@ -173,24 +206,24 @@ const integrationsHref = `${base}/integrations`;
 
           <rect x="206" y="36" width="150" height="56" rx="10" fill="var(--popover)" stroke="var(--border)" />
           <text x="281" y="60" text-anchor="middle" class="cm-svg-t">Glob &amp; Grep</text>
-          <text x="281" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-n2">40 text matches</text>
+          <text x="281" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-n2">{preStage.defN2}</text>
 
           <rect x="420" y="29" width="148" height="32" rx="7" fill="var(--card)" stroke="var(--warning)" stroke-dasharray="3 3" />
-          <text x="494" y="49" text-anchor="middle" class="cm-svg-mono" fill="var(--foreground)" id="cm-vo-def-fp">27 false alarms</text>
+          <text x="494" y="49" text-anchor="middle" class="cm-svg-mono" fill="var(--foreground)" id="cm-vo-def-fp">{preStage.defFp}</text>
 
           <rect x="420" y="68" width="148" height="32" rx="7" fill="var(--card)" stroke="var(--border)" stroke-dasharray="3 3" />
-          <text x="494" y="88" text-anchor="middle" class="cm-svg-mono" fill="var(--muted-foreground)" id="cm-vo-def-fn">136 missed callers</text>
+          <text x="494" y="88" text-anchor="middle" class="cm-svg-mono" fill="var(--muted-foreground)" id="cm-vo-def-fn">{preStage.defFn}</text>
 
           <rect x="618" y="36" width="130" height="56" rx="10" fill="var(--popover)" stroke="var(--warning)" />
-          <text x="683" y="60" text-anchor="middle" class="cm-svg-t" id="cm-vo-def-out">Partial view</text>
-          <text x="683" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-sub">18/21 tests missed</text>
+          <text x="683" y="60" text-anchor="middle" class="cm-svg-t" id="cm-vo-def-out">{preStage.defOut}</text>
+          <text x="683" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-sub">{preStage.defSub}</text>
 
           <!-- Divider -->
           <line x1="12" y1="114" x2="748" y2="114" stroke="var(--border)" />
 
           <!-- Bottom lane: With codemap -->
           <text x="12" y="136" class="cm-svg-mono" fill="var(--brand-ink)">WITH CODEMAP · AST + SQLITE GRAPH</text>
-          <text x="748" y="136" text-anchor="end" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-t-cm">1 HOOK · 2.1 KB · 148 / 148 FOUND</text>
+          <text x="748" y="136" text-anchor="end" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-t-cm">{preStage.tCm}</text>
 
           <path d="M148 182 H206" fill="none" stroke="var(--foreground)" stroke-opacity="0.4" stroke-width="1.6" />
           <path d="M356 182 H414" fill="none" stroke="var(--brand)" stroke-width="1.8" />
@@ -199,7 +232,7 @@ const integrationsHref = `${base}/integrations`;
 
           <rect x="12" y="152" width="136" height="60" rx="10" fill="var(--popover)" stroke="var(--foreground)" id="cm-vo-n-work" />
           <text x="80" y="176" text-anchor="middle" class="cm-svg-t">Work Tree</text>
-          <text x="80" y="194" text-anchor="middle" class="cm-svg-s">mtime 36.4 ms</text>
+          <text x="80" y="194" text-anchor="middle" class="cm-svg-s">mtime {modes.warm.lat}</text>
 
           <rect x="206" y="152" width="150" height="60" rx="10" fill="var(--popover)" stroke="var(--border)" id="cm-vo-n-parse" />
           <text x="281" y="176" text-anchor="middle" class="cm-svg-t">AST + gix</text>
@@ -211,8 +244,8 @@ const integrationsHref = `${base}/integrations`;
 
           <rect x="618" y="152" width="130" height="60" rx="10" fill="var(--popover)" stroke="var(--brand)" stroke-width="2" id="cm-vo-n-out" />
           <rect x="626" y="160" width="6" height="6" fill="var(--success)" />
-          <text x="685" y="177" text-anchor="middle" class="cm-svg-t" id="cm-vo-cm-out">Pre-Edit Note</text>
-          <text x="685" y="195" text-anchor="middle" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-cm-sub">2.1 KB · 4.1 ms</text>
+          <text x="685" y="177" text-anchor="middle" class="cm-svg-t" id="cm-vo-cm-out">{preStage.cmOut}</text>
+          <text x="685" y="195" text-anchor="middle" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-cm-sub">{preStage.cmSub}</text>
         </svg>
       </div>
     </div>
@@ -220,29 +253,29 @@ const integrationsHref = `${base}/integrations`;
     <!-- Right solid ink/panel telemetry card (Runlit InfraSection right column) -->
     <div class="flex flex-col justify-between gap-5 rounded-[18px] bg-panel p-6 text-panel-foreground lg:col-span-4">
       <p class="co-label m-0 flex items-center justify-between text-panel-foreground/60">
-        <span id="cm-vo-stage-kicker">02 · PRETOOLUSE</span>
-        <span class="tracking-normal normal-case" id="cm-vo-stage-lat">4.1 ms</span>
+        <span id="cm-vo-stage-kicker">{preStage.kicker}</span>
+        <span class="tracking-normal normal-case" id="cm-vo-stage-lat">{preStage.lat}</span>
       </p>
 
       <div>
         <p class="m-0 font-display text-[44px] leading-none font-[560] tracking-[-0.045em] text-panel-foreground" id="cm-vo-stage-big">
-          148 / 148
+          {preStage.big}
         </p>
         <p class="m-0 mt-2 text-[14px] leading-relaxed text-panel-foreground/75" id="cm-vo-stage-cm-note">
-          PreToolUse injects all 148 cross-package callers, 21/21 covering test suites, CODEOWNERS, and .sql co-changes in 2.1 KB (455 tokens).
+          {preStage.cmNote}
         </p>
       </div>
 
       <div class="space-y-2 border-t border-white/15 pt-4">
         <div class="flex items-center justify-between text-[12px]">
           <span class="co-mono text-panel-foreground/60">Default Glob/Grep</span>
-          <span class="co-mono text-warning" id="cm-vo-stage-def-val">12 / 148 (8%)</span>
+          <span class="co-mono text-warning" id="cm-vo-stage-def-val">{preStage.defVal}</span>
         </div>
         <div class="h-1.5 overflow-hidden rounded-full bg-white/12">
-          <div id="cm-vo-stage-def-bar" class="h-full bg-warning transition-[width] duration-500" style="width:8%"></div>
+          <div id="cm-vo-stage-def-bar" class="h-full bg-warning transition-[width] duration-500" style={`width:${preStage.defPct}%`}></div>
         </div>
         <p class="m-0 text-[12px] leading-snug text-panel-foreground/60" id="cm-vo-stage-def-note">
-          27 false alarms and 136 missed indirect &amp; cross-package callers behind index.ts.
+          {preStage.defNote}
         </p>
       </div>
     </div>
@@ -310,11 +343,12 @@ const integrationsHref = `${base}/integrations`;
     if (!root || root.dataset.ready === "1") return;
     root.dataset.ready = "1";
 
-    const $ = (id) => document.getElementById(id);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const dataEl = document.getElementById("cm-vo-data");
+    const OVERVIEW = dataEl ? JSON.parse(dataEl.textContent || "{}") : { repos: [], queries: [], stages: [] };
 
     /* --- Lightweight Runlit PixelField on the squared paper --- */
-    const canvas = $("cm-vo-pixels");
+    const canvas = document.getElementById("cm-vo-pixels");
     const ctx = canvas?.getContext("2d");
     const C = 32;
     let cols = 0, rows = 0, dpr = 1, lit = new Float32Array(0), running = false;
@@ -409,84 +443,36 @@ const integrationsHref = `${base}/integrations`;
     }
 
     /* --- Interactive Terminal Presets (Runlit CommandCard pattern) --- */
-    const REPOS = [
-      { label: "facebook/react", foot: "measured on facebook/react @ edae846a9a · local SQLite WAL" },
-      { label: "ast-codemap · Rust + TS", foot: "measured on ast-codemap (0.44 MiB SQLite index · 100% parsed)" },
-    ];
+    const REPOS = OVERVIEW.repos;
     let repoIdx = 0;
-
-    const QUERIES = [
-      {
-        id: "impact",
-        chip: "Blast radius",
-        cmd: "codemap impact .../Entrypoint/Pipeline.ts",
-        lines: [
-          { t: "muted", s: "# AST + workspace reverse walk · pure barrel symbol filter enabled" },
-          { t: "ok", s: "148 / 148 transitive dependents found (0 false positives)" },
-          { t: "ok", s: "21 / 21 covering test suites (incl. cross-package & barrel tests)" },
-          { t: "brand", s: "PreToolUse payload: 2.1 KB / 455 tok (44x fewer tok than Grep)" },
-          { t: "done", s: "All 148 callers & 21 test suites vs 12/148 Grep · 4.1 ms" },
-        ],
-      },
-      {
-        id: "tests",
-        chip: "Covering tests",
-        cmd: "codemap context .../Entrypoint/Pipeline.ts",
-        lines: [
-          { t: "muted", s: "# Multi-hop & cross-package test discovery + CODEOWNERS" },
-          { t: "ok", s: "CodegenReactiveFunction-test.ts (hop 2 via index.ts)" },
-          { t: "ok", s: "DisjointSet-test.ts · Logger-test.ts · parseConfigPragma-test.ts" },
-          { t: "brand", s: "Glob '*pipeline*test*' missed 21/21 · Grep missed 18/21" },
-          { t: "done", s: "21 / 21 suites surfaced before first edit · exit 0" },
-        ],
-      },
-      {
-        id: "hubs",
-        chip: "Core hubs",
-        cmd: "codemap map --focus babel-plugin-react-compiler/src",
-        lines: [
-          { t: "muted", s: "# Weighted PageRank over 8,380 AST import edges (7.6 ms)" },
-          { t: "ok", s: "1. HIR/HIR.ts · 2. CompilerError.ts · 3. Utils/Result.ts" },
-          { t: "ok", s: "4. HIR/Environment.ts · 5. HIR/Types.ts (10/10 hubs)" },
-          { t: "brand", s: "9.4 KB public outlines vs 1.68 MB raw source (179x smaller)" },
-          { t: "done", s: "10 / 10 core hubs vs 2 / 10 Glob heuristic · exit 0" },
-        ],
-      },
-      {
-        id: "coupling",
-        chip: ".sql co-changes",
-        cmd: "codemap owners --path-prefix db/",
-        lines: [
-          { t: "muted", s: "# gix chronological commit walk · rename tracking active" },
-          { t: "ok", s: "6 / 6 coupled .ts <-> .sql migration pairs detected" },
-          { t: "ok", s: "Renames tracked across git mv (history preserved)" },
-          { t: "brand", s: "Text Grep finds 0 / 6 non-code co-changes" },
-          { t: "done", s: "6 / 6 pairs surfaced in 0.6 ms from SQLite · exit 0" },
-        ],
-      },
-    ];
+    const QUERIES = OVERVIEW.queries;
 
     function renderQuery(id, triggerBurst) {
       const q = QUERIES.find((x) => x.id === id) || QUERIES[0];
-      $("cm-vo-cmd").textContent = q.cmd;
-      $("cm-vo-out").innerHTML = q.lines
-        .map((l) => {
-          const cls =
-            l.t === "done"
-              ? "text-[#5fd393] pt-1"
-              : l.t === "brand"
-                ? "text-brand-soft"
-                : l.t === "ok"
-                  ? "text-terminal-foreground"
-                  : "text-terminal-muted";
-          return `<p class="m-0 ${cls}">${l.t === "done" ? "✓ " : l.t === "ok" ? "  " : ""}${l.s}</p>`;
-        })
-        .join("");
+      if (!q) return;
+      const cmdEl = document.getElementById("cm-vo-cmd");
+      if (cmdEl) cmdEl.textContent = q.cmd;
+      const outEl = document.getElementById("cm-vo-out");
+      if (outEl) {
+        outEl.innerHTML = q.lines
+          .map((l) => {
+            const cls =
+              l.t === "done"
+                ? "text-[#5fd393] pt-1"
+                : l.t === "brand"
+                  ? "text-brand-soft"
+                  : l.t === "ok"
+                    ? "text-terminal-foreground"
+                    : "text-terminal-muted";
+            return `<p class="m-0 ${cls}">${l.t === "done" ? "✓ " : l.t === "ok" ? "  " : ""}${l.s}</p>`;
+          })
+          .join("");
+      }
       root.querySelectorAll("#cm-vo-chips [role='tab']").forEach((btn) => {
         btn.setAttribute("aria-selected", String(btn.dataset.voQuery === q.id));
       });
       if (triggerBurst) {
-        const term = $("cm-vo-term");
+        const term = document.getElementById("cm-vo-term");
         if (term) {
           const r = term.getBoundingClientRect();
           burstAt(r.left - 16, r.top + r.height * 0.45);
@@ -494,82 +480,55 @@ const integrationsHref = `${base}/integrations`;
       }
     }
 
-    $("cm-vo-chips").innerHTML = QUERIES.map(
-      (q, i) => `<button type="button" role="tab" data-vo-query="${q.id}" aria-selected="${i === 0}">${q.chip}</button>`
-    ).join("");
+    const chipsEl = document.getElementById("cm-vo-chips");
+    if (chipsEl) {
+      chipsEl.innerHTML = QUERIES.map(
+        (q, i) => `<button type="button" role="tab" data-vo-query="${q.id}" aria-selected="${i === 0}">${q.chip}</button>`
+      ).join("");
+    }
 
     /* --- Interactive Agent-Turn Stages --- */
-    const STAGES = [
-      {
-        id: "orient", label: "01 Session", kicker: "01 · SESSIONSTART", lat: "175.6 ms",
-        tDef: "BLIND GLOB · 1.68 MB · 2 / 10 HUBS", tCm: "FOCUSED MAP · 9.4 KB · 10 / 10 HUBS",
-        defN2: "17 filename guesses", defFp: "15 non-hub files", defFn: "8/10 hubs missed",
-        defOut: "Wrong entrypoints", defSub: "2/10 hubs hit",
-        cmOut: "Ranked Outlines", cmSub: "9.4 KB · 7.6 ms",
-        big: "10 / 10 Hubs", cmNote: "Weighted PageRank surfaces all 10/10 true architectural hubs in compact outlines (179x smaller than raw package).",
-        defVal: "2 / 10 (20%)", defPct: 20, defNote: "Heuristic Glob (*index*, *Entrypoint*) misses HIR.ts, CompilerError.ts, and Environment.ts.",
-        hot: "cm-vo-n-db",
-      },
-      {
-        id: "pre", label: "02 Pre-Edit", kicker: "02 · PRETOOLUSE", lat: "4.1 ms",
-        tDef: "8–15 TURNS · 81.6 KB · 12 / 148 FOUND", tCm: "1 HOOK · 2.1 KB · 148 / 148 FOUND",
-        defN2: "40 text matches", defFp: "27 false alarms", defFn: "136 missed callers",
-        defOut: "Partial view", defSub: "18/21 tests missed",
-        cmOut: "Pre-Edit Note", cmSub: "2.1 KB · 4.1 ms",
-        big: "148 / 148", cmNote: "PreToolUse injects all 148 cross-package callers, 21/21 covering test suites, CODEOWNERS, and .sql co-changes in 2.1 KB (455 tokens).",
-        defVal: "12 / 148 (8%)", defPct: 8, defNote: "Grep returns 27 false alarms while missing 136 indirect & cross-package callers behind index.ts.",
-        hot: "cm-vo-n-out",
-      },
-      {
-        id: "sync", label: "03 Sync", kicker: "03 · INCREMENTAL SYNC", lat: "36.4 ms",
-        tDef: "FULL TREE RE-SCAN EVERY TURN", tCm: "STAT SHORT-CIRCUIT · 36.4 MS",
-        defN2: "Re-greps raw files", defFp: "Re-reads unchanged", defFn: "No graph cache",
-        defOut: "Repeated burn", defSub: "Zero persistence",
-        cmOut: "Delta Parse", cmSub: "4,583 skipped",
-        big: "36.4 ms", cmNote: "mtime/size stat skips unchanged files at ~126,000 files/sec; edited files re-index atomically in ~10 ms.",
-        defVal: "0% Cache", defPct: 4, defNote: "Text search rescans source files on every turn with zero persistent AST graph.",
-        hot: "cm-vo-n-parse",
-      },
-      {
-        id: "post", label: "04 Guard", kicker: "04 · POSTTOOLUSE", lat: "9.9 ms",
-        tDef: "NO AUTOMATIC POST-EDIT CHECKS", tCm: "POST-EDIT GUARD · 9.9 MS",
-        defN2: "Waits for CI", defFp: "import type noise", defFn: "Layer leaks",
-        defOut: "Late CI failure", defSub: "Found minutes later",
-        cmOut: "Cycle Guard", cmSub: "0 false cycles",
-        big: "9.9 ms", cmNote: "Tarjan SCC checks load-time cycles (ignoring 1,321 import type edges) and .codemap.toml boundaries right after edit.",
-        defVal: "0 Checks", defPct: 3, defNote: "Default agents cannot verify architectural layer rules or load-time cycles after edits.",
-        hot: "cm-vo-n-work",
-      },
-    ];
+    const STAGES = OVERVIEW.stages;
 
-    $("cm-vo-stage-tabs").innerHTML = STAGES.map(
-      (s, i) => `<button type="button" role="tab" data-vo-stage="${i}" aria-selected="${i === 1}">${s.label}</button>`
-    ).join("");
+    const stageTabsEl = document.getElementById("cm-vo-stage-tabs");
+    if (stageTabsEl) {
+      stageTabsEl.innerHTML = STAGES.map(
+        (s, i) => `<button type="button" role="tab" data-vo-stage="${i}" aria-selected="${i === 1}">${s.label}</button>`
+      ).join("");
+    }
 
     function selectStage(idx) {
       const s = STAGES[idx] || STAGES[1];
+      if (!s) return;
       root.querySelectorAll("[data-vo-stage]").forEach((b, i) => {
         b.setAttribute("aria-selected", String(i === idx));
       });
-      $("cm-vo-t-def").textContent = s.tDef;
-      $("cm-vo-t-cm").textContent = s.tCm;
-      $("cm-vo-def-n2").textContent = s.defN2;
-      $("cm-vo-def-fp").textContent = s.defFp;
-      $("cm-vo-def-fn").textContent = s.defFn;
-      $("cm-vo-def-out").textContent = s.defOut;
-      $("cm-vo-def-sub").textContent = s.defSub;
-      $("cm-vo-cm-out").textContent = s.cmOut;
-      $("cm-vo-cm-sub").textContent = s.cmSub;
-      $("cm-vo-stage-kicker").textContent = s.kicker;
-      $("cm-vo-stage-lat").textContent = s.lat;
-      $("cm-vo-stage-big").textContent = s.big;
-      $("cm-vo-stage-cm-note").textContent = s.cmNote;
-      $("cm-vo-stage-def-val").textContent = s.defVal;
-      $("cm-vo-stage-def-bar").style.width = s.defPct + "%";
-      $("cm-vo-stage-def-note").textContent = s.defNote;
+      const textUpdates = [
+        ["cm-vo-t-def", s.tDef],
+        ["cm-vo-t-cm", s.tCm],
+        ["cm-vo-def-n2", s.defN2],
+        ["cm-vo-def-fp", s.defFp],
+        ["cm-vo-def-fn", s.defFn],
+        ["cm-vo-def-out", s.defOut],
+        ["cm-vo-def-sub", s.defSub],
+        ["cm-vo-cm-out", s.cmOut],
+        ["cm-vo-cm-sub", s.cmSub],
+        ["cm-vo-stage-kicker", s.kicker],
+        ["cm-vo-stage-lat", s.lat],
+        ["cm-vo-stage-big", s.big],
+        ["cm-vo-stage-cm-note", s.cmNote],
+        ["cm-vo-stage-def-val", s.defVal],
+        ["cm-vo-stage-def-note", s.defNote],
+      ];
+      for (const [elId, val] of textUpdates) {
+        const node = document.getElementById(elId);
+        if (node) node.textContent = val;
+      }
+      const defBar = document.getElementById("cm-vo-stage-def-bar");
+      if (defBar) defBar.style.width = s.defPct + "%";
 
       ["cm-vo-n-work", "cm-vo-n-parse", "cm-vo-n-db", "cm-vo-n-out"].forEach((id) => {
-        const el = $(id);
+        const el = document.getElementById(id);
         if (!el) return;
         const isHot = id === s.hot;
         el.setAttribute("stroke", isHot ? "var(--brand)" : id === "cm-vo-n-work" ? "var(--foreground)" : "var(--border)");
@@ -578,19 +537,24 @@ const integrationsHref = `${base}/integrations`;
     }
 
     root.addEventListener("click", (e) => {
-      const qBtn = e.target.closest("[data-vo-query]");
-      if (qBtn) renderQuery(qBtn.dataset.voQuery, true);
-      const sBtn = e.target.closest("[data-vo-stage]");
-      if (sBtn) selectStage(Number(sBtn.dataset.voStage));
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const qBtn = target.closest("[data-vo-query]");
+      if (qBtn instanceof HTMLElement && qBtn.dataset.voQuery) renderQuery(qBtn.dataset.voQuery, true);
+      const sBtn = target.closest("[data-vo-stage]");
+      if (sBtn instanceof HTMLElement && sBtn.dataset.voStage) selectStage(Number(sBtn.dataset.voStage));
     });
 
-    $("cm-vo-repo-btn")?.addEventListener("click", () => {
+    document.getElementById("cm-vo-repo-btn")?.addEventListener("click", () => {
+      if (!REPOS.length) return;
       repoIdx = (repoIdx + 1) % REPOS.length;
-      $("cm-vo-repo-lbl").textContent = REPOS[repoIdx].label;
-      $("cm-vo-term-foot").textContent = REPOS[repoIdx].foot;
+      const repoLbl = document.getElementById("cm-vo-repo-lbl");
+      const termFoot = document.getElementById("cm-vo-term-foot");
+      if (repoLbl) repoLbl.textContent = REPOS[repoIdx].label;
+      if (termFoot) termFoot.textContent = REPOS[repoIdx].foot;
     });
 
-    const pauseBtn = $("cm-vo-pause");
+    const pauseBtn = document.getElementById("cm-vo-pause");
     pauseBtn?.addEventListener("click", () => {
       const paused = root.getAttribute("data-co-paused") === "true";
       root.setAttribute("data-co-paused", paused ? "false" : "true");

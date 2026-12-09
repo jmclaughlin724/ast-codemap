@@ -12,14 +12,14 @@ use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     repo::{Coupling, Repo},
     store::{Store, delete_meta, set_meta},
 };
 
-#[derive(Debug, Default, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct HistoryReport {
     /// Commits added to the history counts in this update.
     pub commits: usize,
@@ -400,7 +400,9 @@ pub struct PairRevisions {
 }
 
 /// A pair's logical coupling (code-maat `coupling`).
-#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq, PartialOrd, Ord,
+)]
 pub struct Strength {
     /// Percent of the pair's average revisions in which both changed.
     pub degree: i64,
@@ -433,7 +435,7 @@ impl Strength {
     }
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct Coupled {
     pub path: String,
     #[serde(flatten)]
@@ -476,7 +478,7 @@ pub fn coupled(conn: &Connection, path: &str, c: &Coupling) -> Result<Vec<Couple
     Ok(out)
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct Developer {
     pub name: String,
     /// Commits by this author touching the file.
@@ -515,12 +517,15 @@ pub fn revisions(conn: &Connection, path: &str) -> Result<i64> {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::bail;
+
     use super::*;
 
     #[test]
-    fn degree_matches_code_maat() {
-        assert_eq!(degree(5, 6, 8), 71);
-        assert_eq!(degree(4, 4, 4), 100);
-        assert_eq!(degree(0, 0, 0), 0);
+    fn degree_matches_code_maat() -> Result<()> {
+        if degree(5, 6, 8) != 71 || degree(4, 4, 4) != 100 || degree(0, 0, 0) != 0 {
+            bail!("degree mismatch");
+        }
+        Ok(())
     }
 }

@@ -3,23 +3,14 @@
   "properties": {
     "path_prefix": {
       "description": "Only files under this directory (relative to the repository root).",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "repo": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "max_chars": {
       "description": "Upper bound on structured result size in characters (default 16000; omit unless truncated).",
-      "type": [
-        "integer",
-        "null"
-      ],
+      "type": ["integer", "null"],
       "format": "uint",
       "minimum": 0
     }

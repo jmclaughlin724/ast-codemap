@@ -540,35 +540,41 @@ mod tests {
     }
 
     #[test]
-    fn module_file_rules() {
+    fn module_file_rules() -> anyhow::Result<()> {
+        use anyhow::bail;
         let none: &[String] = &[];
-        assert_eq!(
-            mod_candidates("src/lib.rs", none, "a", true),
-            ["src/a.rs".to_string(), "src/a/mod.rs".to_string()]
-        );
-        assert_eq!(
-            mod_candidates("src/a.rs", none, "b", false),
-            ["src/a/b.rs".to_string(), "src/a/b/mod.rs".to_string()]
-        );
-        assert_eq!(
-            mod_candidates("src/a/mod.rs", none, "b", true),
-            ["src/a/b.rs".to_string(), "src/a/b/mod.rs".to_string()]
-        );
-        assert_eq!(
-            mod_candidates("src/a/b.rs", &["inline".to_string()], "inner", false),
-            [
-                "src/a/b/inline/inner.rs".to_string(),
-                "src/a/b/inline/inner/mod.rs".to_string()
-            ]
-        );
-        assert_eq!(
-            mod_candidates("lib.rs", &["lang".to_string()], "js", true),
-            ["lang/js.rs".to_string(), "lang/js/mod.rs".to_string()]
-        );
+        let checks = [
+            (
+                mod_candidates("src/lib.rs", none, "a", true),
+                ["src/a.rs", "src/a/mod.rs"],
+            ),
+            (
+                mod_candidates("src/a.rs", none, "b", false),
+                ["src/a/b.rs", "src/a/b/mod.rs"],
+            ),
+            (
+                mod_candidates("src/a/mod.rs", none, "b", true),
+                ["src/a/b.rs", "src/a/b/mod.rs"],
+            ),
+            (
+                mod_candidates("src/a/b.rs", &["inline".to_string()], "inner", false),
+                ["src/a/b/inline/inner.rs", "src/a/b/inline/inner/mod.rs"],
+            ),
+            (
+                mod_candidates("lib.rs", &["lang".to_string()], "js", true),
+                ["lang/js.rs", "lang/js/mod.rs"],
+            ),
+        ];
+        for (got, want) in checks {
+            if got != want {
+                bail!("mod_candidates mismatch: got {got:?}, want {want:?}");
+            }
+        }
+        Ok(())
     }
 
     #[test]
-    fn links_mods_uses_paths_bin_exe_and_workspace_crates() {
+    fn links_mods_uses_paths_bin_exe_and_workspace_crates() -> anyhow::Result<()> {
         let files: HashSet<String> = [
             "core/src/lib.rs",
             "core/src/a.rs",
@@ -693,15 +699,16 @@ mod tests {
             "1 schema.sql Some(\"core/src/schema.sql\") include",
             "5 queries/users.sql Some(\"cli/queries/users.sql\") include",
         ] {
-            assert!(got.iter().any(|g| g == want), "missing {want:?} in {got:?}");
+            if !got.iter().any(|g| g == want) {
+                anyhow::bail!("missing {want:?} in {got:?}");
+            }
         }
-        assert!(
-            !got.iter().any(|g| g.contains("Config::default")),
-            "{got:?}"
-        );
-        assert!(
-            !got.iter().any(|g| g.starts_with("2 super::Thing")),
-            "{got:?}"
-        );
+        if got.iter().any(|g| g.contains("Config::default")) {
+            anyhow::bail!("Config::default should not link: {got:?}");
+        }
+        if got.iter().any(|g| g.starts_with("2 super::Thing")) {
+            anyhow::bail!("inline test super::Thing should not self-link: {got:?}");
+        }
+        Ok(())
     }
 }

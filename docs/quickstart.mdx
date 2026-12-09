@@ -14,9 +14,21 @@ Get `ast-codemap` running in your coding agent and terminal (`codemap`) in under
 
 <SpecStrip
   items={[
-    { label: "Install", value: "cargo install ast-codemap", note: "Or brew install jmclaughlin724/tap/ast-codemap" },
-    { label: "Languages", value: "TS · JS · Rust · Py · Go · SQL", note: "Built-in AST & module resolvers" },
-    { label: "Scope Model", value: "User plugin · Per-repo init", note: "Install once globally; opt in per project" },
+    {
+      label: "Install",
+      value: "cargo install ast-codemap",
+      note: "Or brew install jmclaughlin724/tap/ast-codemap",
+    },
+    {
+      label: "Languages",
+      value: "TS · JS · Rust · Py · Go · SQL",
+      note: "Built-in AST & module resolvers",
+    },
+    {
+      label: "Scope Model",
+      value: "User plugin · Per-repo init",
+      note: "Install once globally; opt in per project",
+    },
   ]}
 />
 
@@ -49,7 +61,8 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks sta
     # cargo binstall ast-codemap
     ```
 
-    Only `git` is required at runtime (`cargo` is needed only when indexing Rust workspaces). When using a native agent plugin, the tracked launchers (`scripts/codemap`, `scripts/codemap.cmd`, `scripts/codemap.ps1`) also auto-download the matching prebuilt release binary with no Rust toolchain required.
+    Only `git` is required at runtime (`cargo` is needed only when indexing Rust workspaces). When using a native agent plugin, the tracked launchers (`scripts/codemap` and `scripts/codemap.ps1`) also auto-download the matching prebuilt release binary with no Rust toolchain required.
+
   </Step>
 
   <Step title="Load the plugin in your agent (user level)">
@@ -70,8 +83,8 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks sta
       </Tab>
       <Tab title="Antigravity">
         ```bash
-        agy plugin validate /path/to/ast-codemap
-        agy plugin install /path/to/ast-codemap
+        agy plugin validate /path/to/ast-codemap/antigravity/ast-codemap --strict
+        agy plugin install /path/to/ast-codemap/antigravity/ast-codemap
         ```
       </Tab>
       <Tab title="Hermes">
@@ -83,6 +96,7 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks sta
     </Tabs>
 
     Need project-committed team scope (`--scope project`, `.codex/`), standalone stdio MCP (`codemap mcp`), or hook validation commands? See [Agent integrations](/integrations).
+
   </Step>
 
   <Step title="Initialize a repository and run your first queries">
@@ -114,5 +128,6 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks sta
     ```
 
     Add `--json` to any CLI subcommand to emit the exact structured schema returned by the [MCP tools](/mcp-tools).
+
   </Step>
 </Steps>

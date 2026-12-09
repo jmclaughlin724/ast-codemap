@@ -1,20 +1,34 @@
 ---
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { withBase } from "blume/components/islands/base-path.ts";
+
 interface Props {
   compact?: boolean;
 }
 
 const { compact = false } = Astro.props;
-const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const uid = "cmp-" + Math.random().toString(36).slice(2, 8);
 
-const STEP_1_CLI = `1. Install the \`codemap\` CLI onto PATH at the user level if \`codemap --version\` is not already available:
-   - If \`brew\` is installed (macOS/Linux): run \`brew install jmclaughlin724/tap/ast-codemap\`; or if \`cargo\` is installed: run \`cargo install ast-codemap\`.
-   - Otherwise, download and SHA-256-verify the matching prebuilt archive (\`aarch64-apple-darwin\`, \`x86_64-apple-darwin\`, \`x86_64-unknown-linux-gnu\`, \`aarch64-unknown-linux-gnu\`, \`x86_64-pc-windows-msvc\`, or \`aarch64-pc-windows-msvc\`) against \`SHA256SUMS\` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into \`~/.local/bin\` (or \`%USERPROFILE%\\.local\\bin\` on Windows).`;
+const readmeSource = readFileSync(join(process.cwd(), "README.md"), "utf8");
 
-const STEP_3_VERIFY = `3. Activate and verify \`ast-codemap\` in this git project:
-   - If neither \`.codemap.toml\` nor \`.codemap/config.toml\` exists at the repository root, ask whether to create a team-shared \`.codemap.toml\` (\`codemap init\`) or a personal gitignored config (\`codemap init --local\`; default to \`--local\` if running non-interactively).
-   - Run \`codemap index --full\`, \`codemap map\`, and \`codemap diagnostics\` to build the index and confirm setup succeeded.
-   - Reference https://jmclaughlin724.github.io/ast-codemap/llms.txt if you need configuration or MCP tool details.`;
+function readReadmePrompt(heading: string): string {
+  const anchor = readmeSource.indexOf(heading);
+  if (anchor < 0) {
+    throw new Error(`README.md missing agent prompt heading: ${heading}`);
+  }
+  const openFence = "```text\n";
+  const startFence = readmeSource.indexOf(openFence, anchor);
+  if (startFence < 0) {
+    throw new Error(`README.md missing \`\`\`text fence after: ${heading}`);
+  }
+  const contentStart = startFence + openFence.length;
+  const endFence = readmeSource.indexOf("\n```", contentStart);
+  if (endFence < 0) {
+    throw new Error(`README.md missing closing fence after: ${heading}`);
+  }
+  return readmeSource.slice(contentStart, endFence);
+}
 
 interface AgentPromptItem {
   id: string;
@@ -26,91 +40,51 @@ interface AgentPromptItem {
   prompt: string;
 }
 
-const AGENTS: AgentPromptItem[] = [
+const AGENTS: [AgentPromptItem, ...AgentPromptItem[]] = [
   {
     id: "claude",
     name: "Claude Code",
     shortName: "Claude Code",
     badge: "Plugin + 6 hooks",
-    icon: `${base}/agents/claude.svg`,
+    icon: withBase("/agents/claude.svg"),
     file: "setup-ast-codemap-claude.prompt.txt",
-    prompt: `Install and configure \`ast-codemap\` (https://github.com/jmclaughlin724/ast-codemap) in Claude Code for this repository:
-
-${STEP_1_CLI}
-
-2. Enable the \`ast-codemap\` Claude Code plugin at **user-level** scope (install once; lifecycle hooks stay silent in uninitialized repos), unless I asked for project-committed team scope:
-   - Run \`claude plugin marketplace add jmclaughlin724/ast-codemap && claude plugin install --scope user ast-codemap@ast-codemap\`.
-   - (Use \`--scope project\` only if sharing enablement via \`.claude/settings.json\`, or \`--scope local\` for this repo privately. If configuring standalone MCP instead of the plugin, run \`claude mcp add --scope user --transport stdio ast-codemap -- codemap mcp\`.)
-
-${STEP_3_VERIFY}`,
+    prompt: readReadmePrompt("<strong>Claude Code</strong>"),
   },
   {
     id: "codex",
     name: "OpenAI Codex",
     shortName: "OpenAI Codex",
     badge: "Plugin + hooks",
-    icon: `${base}/agents/codex.svg`,
+    icon: withBase("/agents/codex.svg"),
     file: "setup-ast-codemap-codex.prompt.txt",
-    prompt: `Install and configure \`ast-codemap\` (https://github.com/jmclaughlin724/ast-codemap) in OpenAI Codex for this repository:
-
-${STEP_1_CLI}
-
-2. Enable the \`ast-codemap\` OpenAI Codex plugin at **user-level** scope (\`~/.codex/\` — install once; lifecycle hooks stay silent in uninitialized repos), unless I asked for project-committed team scope:
-   - Run \`codex plugin marketplace add jmclaughlin724/ast-codemap && codex plugin add ast-codemap@ast-codemap\`.
-   - (If the Codex plugin CLI is unavailable, register standalone MCP via \`codex mcp add ast-codemap -- codemap mcp\`. For project-committed team config, declare \`[mcp_servers.ast-codemap]\` in \`.codex/config.toml\` and \`codemap hook --agent codex\` entries in \`.codex/hooks.json\`.)
-
-${STEP_3_VERIFY}`,
+    prompt: readReadmePrompt("<strong>OpenAI Codex</strong>"),
   },
   {
     id: "antigravity",
     name: "Google Antigravity",
     shortName: "Antigravity",
-    badge: "agy plugin + hooks",
-    icon: `${base}/agents/antigravity.svg`,
+    badge: "agy plugin + MCP + skill",
+    icon: withBase("/agents/antigravity.svg"),
     file: "setup-ast-codemap-antigravity.prompt.txt",
-    prompt: `Install and configure \`ast-codemap\` (https://github.com/jmclaughlin724/ast-codemap) in Google Antigravity for this repository:
-
-${STEP_1_CLI}
-
-2. Install the \`ast-codemap\` Antigravity plugin into your **user-level** profile (\`~/.gemini/config/plugins/\` — install once; hooks stay silent in uninitialized repos):
-   - Clone \`https://github.com/jmclaughlin724/ast-codemap.git\` to \`~/.local/share/ast-codemap\` (or \`git -C ~/.local/share/ast-codemap pull --ff-only\` if already present), then run \`agy plugin install ~/.local/share/ast-codemap\`.
-   - (If \`agy\` CLI is not on PATH, register \`"ast-codemap": { "command": "codemap", "args": ["mcp"] }\` under \`"mcpServers"\` in \`~/.gemini/config/mcp_config.json\`. Pass this workspace's path in the \`repo\` argument when calling \`ast-codemap\` MCP tools.)
-
-${STEP_3_VERIFY}`,
+    prompt: readReadmePrompt("<strong>Google Antigravity</strong>"),
   },
   {
     id: "hermes",
     name: "Nous Hermes Agent",
     shortName: "Hermes Agent",
     badge: "Agent Plugins v1",
-    icon: `${base}/agents/hermes.svg`,
+    icon: withBase("/agents/hermes.svg"),
     file: "setup-ast-codemap-hermes.prompt.txt",
-    prompt: `Install and configure \`ast-codemap\` (https://github.com/jmclaughlin724/ast-codemap) in Nous Hermes Agent for this repository:
-
-${STEP_1_CLI}
-
-2. Install and enable the portable Agent Plugins v1 \`ast-codemap\` package at the **user level** (\`~/.hermes/\` — install once; hooks stay silent in uninitialized repos):
-   - Run \`hermes plugins install jmclaughlin724/ast-codemap && hermes plugins enable ast-codemap\`.
-   - (Optionally wire \`pre_llm_call\` -> \`codemap hook --agent hermes session-start\` and \`post_tool_call\` (\`write_file|patch\`) -> \`codemap hook --agent hermes post-edit\` in \`~/.hermes/config.yaml\`, then verify with \`hermes hooks doctor\`. Pass this workspace's path in the \`repo\` argument when calling \`ast-codemap\` MCP tools.)
-
-${STEP_3_VERIFY}`,
+    prompt: readReadmePrompt("<strong>Nous Hermes Agent</strong>"),
   },
   {
     id: "mcp",
     name: "Other MCP Agents",
     shortName: "Other MCP",
     badge: "Cursor · Windsurf · Zed",
-    icon: `${base}/agents/mcp.svg`,
+    icon: withBase("/agents/mcp.svg"),
     file: "setup-ast-codemap-mcp.prompt.txt",
-    prompt: `Install and configure \`ast-codemap\` (https://github.com/jmclaughlin724/ast-codemap) via MCP for this repository:
-
-${STEP_1_CLI}
-
-2. Register \`ast-codemap\` as a **user-level** stdio MCP server in your coding agent's MCP configuration (install once; \`ast-codemap\` activates only in initialized repositories), unless I asked for a project-committed MCP config:
-   - Command: \`codemap\`, Args: \`["mcp"]\` (for example \`{ "mcpServers": { "ast-codemap": { "command": "codemap", "args": ["mcp"] } } }\`).
-   - Pass this workspace's root path in the \`repo\` argument when calling \`ast-codemap\` MCP tools (\`repo_map\`, \`file_context\`, \`impact\`, \`symbol_search\`, \`ownership\`, \`project_info\`, \`diagnostics\`).
-
-${STEP_3_VERIFY}`,
+    prompt: readReadmePrompt("<strong>Other MCP Agents</strong>"),
   },
 ];
 

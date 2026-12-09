@@ -1,0 +1,429 @@
+{
+  "measured": {
+    "index_db_bytes": 11046912,
+    "true_dependents": 148,
+    "grep_true_dependents": 12,
+    "true_test_suites": 8
+  },
+  "overview": {
+    "repos": [
+      {
+        "label": "facebook/react",
+        "foot": "measured on facebook/react @ edae846a9a · local SQLite WAL"
+      },
+      {
+        "label": "ast-codemap · Rust + TS",
+        "foot": "measured on ast-codemap · local SQLite WAL"
+      }
+    ],
+    "queries": [
+      {
+        "id": "impact",
+        "chip": "Blast radius",
+        "cmd": "codemap impact .../Entrypoint/Pipeline.ts",
+        "lines": [
+          {
+            "t": "muted",
+            "s": "# AST + workspace reverse walk · pure barrel symbol filter enabled"
+          },
+          {
+            "t": "ok",
+            "s": "148 / 148 transitive dependents found (0 false positives)"
+          },
+          {
+            "t": "ok",
+            "s": "8 / 8 AST-detected covering test suites"
+          },
+          {
+            "t": "brand",
+            "s": "PreToolUse payload: 2.1 KB / 455 tok (44x fewer tok than Grep)"
+          },
+          {
+            "t": "done",
+            "s": "All 148 callers & 8 test suites vs 12/148 Grep · 4.0 ms"
+          }
+        ]
+      },
+      {
+        "id": "tests",
+        "chip": "Covering tests",
+        "cmd": "codemap context .../Entrypoint/Pipeline.ts",
+        "lines": [
+          {
+            "t": "muted",
+            "s": "# Multi-hop & cross-package AST test discovery + CODEOWNERS"
+          },
+          {
+            "t": "ok",
+            "s": "CodegenReactiveFunction-test.ts"
+          },
+          {
+            "t": "ok",
+            "s": "DisjointSet-test.ts · Logger-test.ts · parseConfigPragma-test.ts"
+          },
+          {
+            "t": "brand",
+            "s": "Glob '*pipeline*test*' hit 0/8 · Grep hit 0/8"
+          },
+          {
+            "t": "done",
+            "s": "8 / 8 suites surfaced before first edit · exit 0"
+          }
+        ]
+      },
+      {
+        "id": "hubs",
+        "chip": "Core hubs",
+        "cmd": "codemap map --focus babel-plugin-react-compiler/src",
+        "lines": [
+          {
+            "t": "muted",
+            "s": "# Weighted PageRank over AST import edges (7.2 ms)"
+          },
+          {
+            "t": "ok",
+            "s": "1. HIR/HIR.ts · 2. HIR/index.ts · 3. CompilerError.ts"
+          },
+          {
+            "t": "ok",
+            "s": "4. Utils/Result.ts · 5. HIR/SourceLocation.ts (10/10 hubs)"
+          },
+          {
+            "t": "brand",
+            "s": "9.4 KB public outlines vs 1.68 MB raw source (179x smaller)"
+          },
+          {
+            "t": "done",
+            "s": "10 / 10 core hubs vs 2 / 10 Glob heuristic · exit 0"
+          }
+        ]
+      },
+      {
+        "id": "coupling",
+        "chip": ".sql co-changes",
+        "cmd": "codemap owners --path-prefix db/",
+        "lines": [
+          {
+            "t": "muted",
+            "s": "# gix chronological commit walk · rename tracking active"
+          },
+          {
+            "t": "ok",
+            "s": "6 / 6 coupled .ts <-> .sql migration pairs detected"
+          },
+          {
+            "t": "ok",
+            "s": "Renames tracked across git mv (history preserved)"
+          },
+          {
+            "t": "brand",
+            "s": "Text Grep finds 0 / 6 non-code co-changes"
+          },
+          {
+            "t": "done",
+            "s": "6 / 6 pairs surfaced in 0.6 ms from SQLite · exit 0"
+          }
+        ]
+      }
+    ],
+    "stages": [
+      {
+        "id": "orient",
+        "label": "01 Session",
+        "kicker": "01 · SESSIONSTART",
+        "lat": "172.0 ms",
+        "tDef": "BLIND GLOB · 1.68 MB · 2 / 10 HUBS",
+        "tCm": "FOCUSED MAP · 9.4 KB · 10 / 10 HUBS",
+        "defN2": "17 filename guesses",
+        "defFp": "15 non-hub files",
+        "defFn": "8/10 hubs missed",
+        "defOut": "Wrong entrypoints",
+        "defSub": "2/10 hubs hit",
+        "cmOut": "Ranked Outlines",
+        "cmSub": "9.4 KB · 7.2 ms",
+        "big": "10 / 10 Hubs",
+        "cmNote": "Weighted PageRank surfaces all 10/10 true architectural hubs in compact outlines (179x smaller than raw package).",
+        "defVal": "2 / 10 (20%)",
+        "defPct": 20.0,
+        "defNote": "Heuristic Glob (*index*, *Entrypoint*) misses HIR.ts, CompilerError.ts, Result.ts.",
+        "hot": "cm-vo-n-db"
+      },
+      {
+        "id": "pre",
+        "label": "02 Pre-Edit",
+        "kicker": "02 · PRETOOLUSE",
+        "lat": "4.0 ms",
+        "tDef": "1–10 TURNS · 81.6 KB · 12 / 148 FOUND",
+        "tCm": "1 HOOK · 2.1 KB · 148 / 148 FOUND",
+        "defN2": "40 text matches",
+        "defFp": "27 false alarms",
+        "defFn": "136 missed callers",
+        "defOut": "Partial view",
+        "defSub": "8/8 tests missed",
+        "cmOut": "Pre-Edit Note",
+        "cmSub": "2.1 KB · 4.0 ms",
+        "big": "148 / 148",
+        "cmNote": "PreToolUse injects all 148 cross-package callers, 8/8 covering test suites, CODEOWNERS, and .sql co-changes in 2.1 KB (455 tokens).",
+        "defVal": "12 / 148 (8%)",
+        "defPct": 8.1,
+        "defNote": "Grep returns 27 false alarms while missing 136 indirect & cross-package callers behind index.ts.",
+        "hot": "cm-vo-n-out"
+      },
+      {
+        "id": "sync",
+        "label": "03 Sync",
+        "kicker": "03 · INCREMENTAL SYNC",
+        "lat": "36.3 ms",
+        "tDef": "FULL TREE RE-SCAN EVERY TURN",
+        "tCm": "STAT SHORT-CIRCUIT · 36.3 MS",
+        "defN2": "Re-greps raw files",
+        "defFp": "Re-reads unchanged",
+        "defFn": "No graph cache",
+        "defOut": "Repeated burn",
+        "defSub": "Zero persistence",
+        "cmOut": "Delta Parse",
+        "cmSub": "4583 skipped",
+        "big": "36.3 ms",
+        "cmNote": "mtime/size stat skips unchanged files; edited files re-index atomically in 8.8 ms.",
+        "defVal": "0% Cache",
+        "defPct": 0.0,
+        "defNote": "Text search rescans source files on every turn with zero persistent AST graph.",
+        "hot": "cm-vo-n-parse"
+      },
+      {
+        "id": "post",
+        "label": "04 Guard",
+        "kicker": "04 · POSTTOOLUSE",
+        "lat": "8.8 ms",
+        "tDef": "NO AUTOMATIC POST-EDIT CHECKS",
+        "tCm": "POST-EDIT GUARD · 8.8 MS",
+        "defN2": "Waits for CI",
+        "defFp": "import type noise",
+        "defFn": "Layer leaks",
+        "defOut": "Late CI failure",
+        "defSub": "Found minutes later",
+        "cmOut": "Cycle Guard",
+        "cmSub": "import type ignored",
+        "big": "8.8 ms",
+        "cmNote": "Tarjan SCC checks load-time cycles (ignoring import type edges) and .codemap.toml boundaries right after edit.",
+        "defVal": "0 Checks",
+        "defPct": 0.0,
+        "defNote": "Default agents cannot verify architectural layer rules or load-time cycles after edits.",
+        "hot": "cm-vo-n-work"
+      }
+    ]
+  },
+  "pipeline": {
+    "modes": {
+      "cold": {
+        "on": [1, 2, 3, 4, 5, 6],
+        "s2": "0 skipped",
+        "s6": "Ready in 778 ms",
+        "lat": "778.3 ms",
+        "pct": 100.0,
+        "desc": "Cold full AST + SQLite WAL index."
+      },
+      "warm": {
+        "on": [1, 2, 6],
+        "s2": "unchanged skipped",
+        "s6": "Ready in 36.3 ms",
+        "lat": "36.3 ms",
+        "pct": 4.7,
+        "desc": "Unchanged files short-circuit at Stage 2 with zero parsing."
+      },
+      "edit": {
+        "on": [1, 2, 3, 4, 5, 6],
+        "s2": "1 file parsed",
+        "s6": "1 file updated · 8.8 ms",
+        "lat": "8.8 ms",
+        "pct": 1.1,
+        "desc": "Only the 1 modified file hashes, parses, re-links edges, and commits atomically."
+      }
+    }
+  },
+  "benchmarks": {
+    "tasks": [
+      {
+        "id": "impact",
+        "label": "01 Blast Radius",
+        "short": "Blast Radius",
+        "def": {
+          "f1": "12 / 148 found",
+          "pct": 8.1,
+          "desc": "Grep \"Pipeline\" returns 40 matches: 12 real dependents, 27 false alarms in docs/comments, and 136 missed indirect callers.",
+          "stats": [
+            ["False alarms", "27 files"],
+            ["Missed", "136 files"],
+            ["Payload", "19.9k tok"]
+          ]
+        },
+        "cm": {
+          "f1": "148 / 148 found",
+          "pct": 100.0,
+          "desc": "codemap impact walks resolved AST & workspace imports (pruning unrelated index.ts barrel exports) with zero false alarms.",
+          "stats": [
+            ["False alarms", "0"],
+            ["Pre-edit hook", "455 tok (44×)"],
+            ["In-process", "24.4 ms"]
+          ]
+        }
+      },
+      {
+        "id": "tests",
+        "label": "02 Tests",
+        "short": "Covering Tests",
+        "def": {
+          "f1": "0 / 8 suites",
+          "pct": 0.0,
+          "desc": "Glob \"*pipeline*test*\" hits 0/8 suites; Grep \"Pipeline\" finds 0 suites and misses 8 indirect/cross-package suites.",
+          "stats": [
+            ["Glob hits", "0 / 8"],
+            ["Grep hits", "0 / 8"],
+            ["Missed suites", "8"]
+          ]
+        },
+        "cm": {
+          "f1": "8 / 8 suites",
+          "pct": 100.0,
+          "desc": "ast-codemap surfaces all 8 AST-detected covering test suites automatically.",
+          "stats": [
+            ["False hits", "0"],
+            ["Manual searches", "0"],
+            ["Hook time", "4.0 ms"]
+          ]
+        }
+      },
+      {
+        "id": "hubs",
+        "label": "03 Core Hubs",
+        "short": "Core Hubs",
+        "def": {
+          "f1": "2 / 10 hubs",
+          "pct": 20.0,
+          "desc": "Filename Glob (*index*, *Entrypoint*) returns 17 files, missing core modules like HIR.ts, CompilerError.ts, Result.ts.",
+          "stats": [
+            ["Non-hub noise", "15 files"],
+            ["Missed hubs", "8"],
+            ["Raw package", "378.7k tok"]
+          ]
+        },
+        "cm": {
+          "f1": "10 / 10 hubs",
+          "pct": 100.0,
+          "desc": "codemap map --focus ranks the 10 most-imported modules by weighted PageRank and renders compact public outlines.",
+          "stats": [
+            ["Outlines", "2.4k tok"],
+            ["Compression", "155× fewer tok"],
+            ["Latency", "20.8 ms"]
+          ]
+        }
+      },
+      {
+        "id": "symbols",
+        "label": "04 Symbols",
+        "short": "Symbol Defs",
+        "def": {
+          "f1": "28 in 1071 lines",
+          "pct": 2.6,
+          "desc": "Grep \"Environment\" dumps 1071 lines (comments, imports, and callsites); \"lower\" dumps 1627 lines.",
+          "stats": [
+            ["Noise lines", "1043"],
+            ["Payload", "33.3k tok"],
+            ["AST defs", "28"]
+          ]
+        },
+        "cm": {
+          "f1": "28 / 28 exact",
+          "pct": 100.0,
+          "desc": "codemap symbols queries indexed AST declarations directly (28 exact defs for Environment; 67 for lower) with zero noise.",
+          "stats": [
+            ["Payload", "1.2k tok"],
+            ["Compression", "29× fewer tok"],
+            ["Latency", "3.3 ms"]
+          ]
+        }
+      },
+      {
+        "id": "coupling",
+        "label": "05 Co-Changes",
+        "short": "Git Co-Changes",
+        "def": {
+          "f1": "0 / 6 pairs",
+          "pct": 0.0,
+          "desc": "Grep across .ts source files finds 0 of 6 coupled .sql migrations because non-code schemas share no TypeScript identifiers.",
+          "stats": [
+            ["Coupled found", "0"],
+            ["Across git mv", "None"],
+            ["Source search", "Blind"]
+          ]
+        },
+        "cm": {
+          "f1": "6 / 6 pairs",
+          "pct": 100.0,
+          "desc": "gix commit walk tracks git mv renames chronologically and flags 6 of 6 coupled .ts <-> .sql migration pairs.",
+          "stats": [
+            ["Rename-safe", "Yes"],
+            ["False pairs", "0"],
+            ["Query time", "0.6 ms"]
+          ]
+        }
+      }
+    ],
+    "micro": [
+      {
+        "name": "codeowners/owners_of_every_tracked_file",
+        "val": 2.98,
+        "ms": "2.98 ms",
+        "desc": "Owners for all tracked files"
+      },
+      {
+        "name": "codeowners/parse",
+        "val": 3.19,
+        "ms": "3.19 ms",
+        "desc": "Compile CODEOWNERS rules"
+      },
+      {
+        "name": "hooks/pre_edit_repeat",
+        "val": 3.98,
+        "ms": "3.98 ms",
+        "desc": "PreToolUse hook subprocess on seen file"
+      },
+      {
+        "name": "graph/load_and_pagerank",
+        "val": 7.2,
+        "ms": "7.20 ms",
+        "desc": "AST edges + weighted PageRank"
+      },
+      {
+        "name": "hooks/post_edit_unchanged",
+        "val": 8.78,
+        "ms": "8.78 ms",
+        "desc": "PostToolUse cycle & boundary check"
+      },
+      {
+        "name": "history/full_60_commits",
+        "val": 11.25,
+        "ms": "11.25 ms",
+        "desc": "gix walk + rename tracking + SQLite write"
+      },
+      {
+        "name": "index/resync_unchanged",
+        "val": 36.29,
+        "ms": "36.29 ms",
+        "desc": "Work-tree stat check"
+      },
+      {
+        "name": "hooks/session_start",
+        "val": 171.98,
+        "ms": "171.98 ms",
+        "desc": "Full SessionStart repo briefing on React"
+      },
+      {
+        "name": "index/first_sync",
+        "val": 778.29,
+        "ms": "778.29 ms",
+        "desc": "Cold full AST + SQLite index"
+      }
+    ]
+  }
+}

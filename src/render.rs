@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     graph::Graph,
@@ -18,7 +18,7 @@ use crate::{
     inventory::{index_notes, is_unresolved_import},
     owners::{CodeOwners, Owned, OwnersError},
     project::{self, GitState, ManifestInfo},
-    repo::{Lang, Repo, base_stem, file_stem, is_test_path, rel_string},
+    repo::{Lang, Repo, rel_string},
     store::{ImportKind, Store},
 };
 
@@ -118,7 +118,7 @@ fn fit(total: usize, max: usize, mut lists: Vec<&mut dyn Shrink>) -> bool {
 // ---------------------------------------------------------------------------------------------
 // repo_map
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct MapFile {
     pub path: String,
     /// Weighted PageRank of the file in the import graph (personalized to `focus` when given).
@@ -136,7 +136,7 @@ pub struct MapFile {
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct RepoMap {
     pub root: String,
     pub focus: Vec<String>,
@@ -399,27 +399,27 @@ pub fn repo_map(
 // ---------------------------------------------------------------------------------------------
 // file_context
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Dep {
     pub path: String,
     pub kind: String,
     pub line: u32,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct UnresolvedImport {
     pub path: String,
     pub specifier: String,
     pub line: u32,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct UnparsedFile {
     pub path: String,
     pub reason: String,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SymbolOut {
     pub name: String,
     pub kind: String,
@@ -428,7 +428,7 @@ pub struct SymbolOut {
     pub signature: String,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct FileContext {
     pub path: String,
     /// Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`, `sql`), or `None` for
@@ -466,49 +466,26 @@ pub struct FileContext {
     pub truncated: bool,
 }
 
-fn same_stem_tests(conn: &Connection, path: &str) -> Result<Vec<String>> {
-    let (dir, name) = path.rsplit_once('/').map_or(("", path), |(d, n)| (d, n));
-    let target_stem = file_stem(name);
-    let like = |s: &str| {
-        s.replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_")
-    };
-    let mut patterns = Vec::new();
-    if dir.is_empty() {
-        patterns.push("%".to_string());
-    } else {
-        patterns.push(format!("{}/%", like(dir)));
-        patterns.push("tests/%".to_string());
-        patterns.push("test/%".to_string());
-    }
-    let mut found = BTreeSet::new();
-    let mut stmt = conn.prepare("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")?;
-    for pat in patterns {
-        let rows: Vec<String> = stmt
-            .query_map([pat], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        for p in rows {
-            if p == path || !is_test_path(&p) {
-                continue;
-            }
-            let (d, n) = p.rsplit_once('/').map_or(("", p.as_str()), |(d, n)| (d, n));
-            let dir_ok = d == dir
-                || d == format!("{dir}/__tests__")
-                || d == format!("{dir}/tests")
-                || d == format!("{dir}/test")
-                || (dir.is_empty() && matches!(d, "__tests__" | "tests" | "test"))
-                || d == "tests"
-                || d == "test";
-            if !dir_ok {
-                continue;
-            }
-            if base_stem(n) == target_stem {
-                found.insert(p);
+/// Paths of files that contain AST-detected tests (`files.has_tests = 1`) or are Cargo test targets.
+fn test_files(ctx: &Ctx<'_>) -> Result<HashSet<String>> {
+    let mut out: HashSet<String> = ctx
+        .conn()
+        .prepare("SELECT path FROM files WHERE has_tests = 1")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for w in crate::inventory::cached_workspaces(ctx.conn())? {
+        for p in &w.packages {
+            for t in &p.targets {
+                if t.is_test()
+                    && let Ok(rel) = t.src_path.as_std_path().strip_prefix(&ctx.repo.root)
+                    && let Some(s) = rel_string(rel)
+                {
+                    out.insert(s);
+                }
             }
         }
     }
-    Ok(found.into_iter().collect())
+    Ok(out)
 }
 
 /// The `files` row of one file.
@@ -627,13 +604,13 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         .node(&rel)
         .map(|n| graph.reverse_reachable(&[n]))
         .unwrap_or_default();
+    let known_tests = test_files(ctx)?;
     let mut tests: BTreeSet<String> = reach
         .iter()
         .map(|r| graph.paths[r.node].clone())
-        .filter(|p| is_test_path(p))
+        .filter(|p| known_tests.contains(p))
         .collect();
-    tests.extend(same_stem_tests(conn, &rel)?);
-    if has_tests {
+    if has_tests || known_tests.contains(&rel) {
         tests.insert(rel.clone());
     }
     let symbols = {
@@ -696,7 +673,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
 // ---------------------------------------------------------------------------------------------
 // symbol_search
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SymbolHit {
     pub path: String,
     pub name: String,
@@ -707,7 +684,7 @@ pub struct SymbolHit {
     pub signature: String,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SymbolHits {
     pub query: String,
     /// Total matching declarations before `limit` or `max_chars` truncation.
@@ -799,14 +776,14 @@ pub fn symbol_search(
 // ---------------------------------------------------------------------------------------------
 // impact
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Dependent {
     pub path: String,
     /// Import distance from the nearest changed file.
     pub depth: u32,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Impact {
     /// Revision the change set was compared with, if any.
     pub base: Option<String>,
@@ -863,15 +840,11 @@ pub fn impact(
             depth: r.depth,
         })
         .collect();
-    let inline_tested: HashSet<String> = ctx
-        .conn()
-        .prepare("SELECT path FROM files WHERE has_tests = 1")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    let known_tests = test_files(ctx)?;
     let tests: BTreeSet<String> = changed
         .iter()
         .chain(dependents.iter().map(|d| &d.path))
-        .filter(|p| is_test_path(p) || inline_tested.contains(p.as_str()))
+        .filter(|p| known_tests.contains(p.as_str()))
         .cloned()
         .collect();
     let owners = CodeOwners::load(&ctx.repo.root)?;
@@ -917,7 +890,7 @@ pub fn impact(
 // ---------------------------------------------------------------------------------------------
 // ownership
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct FileOwnership {
     pub path: String,
     pub generated: bool,
@@ -926,7 +899,7 @@ pub struct FileOwnership {
     pub main_developer: Option<Developer>,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct CoupledPair {
     pub a: String,
     pub b: String,
@@ -934,7 +907,7 @@ pub struct CoupledPair {
     pub strength: history::Strength,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Ownership {
     pub path_prefix: Option<String>,
     pub codeowners_file: Option<String>,
@@ -1055,7 +1028,7 @@ pub fn ownership(
 // ---------------------------------------------------------------------------------------------
 // diagnostics
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct BoundaryViolation {
     pub rule: String,
     pub from: String,
@@ -1063,7 +1036,7 @@ pub struct BoundaryViolation {
     pub line: u32,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Diagnostics {
     pub path_prefix: Option<String>,
     /// Load-time import cycles (type-only imports, `import()`, and Rust `mod` edges excluded).
@@ -1207,7 +1180,7 @@ pub fn diagnostics_with_graph(
 // ---------------------------------------------------------------------------------------------
 // project_info
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ProjectInfo {
     pub root: String,
     pub git: GitState,

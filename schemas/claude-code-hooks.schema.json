@@ -14,19 +14,13 @@
           "type": "array"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "ElicitationHookSpecificOutput": {
       "properties": {
         "action": {
-          "enum": [
-            "accept",
-            "decline",
-            "cancel"
-          ],
+          "enum": ["accept", "decline", "cancel"],
           "type": "string"
         },
         "content": {
@@ -38,19 +32,13 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "ElicitationResultHookSpecificOutput": {
       "properties": {
         "action": {
-          "enum": [
-            "accept",
-            "decline",
-            "cancel"
-          ],
+          "enum": ["accept", "decline", "cancel"],
           "type": "string"
         },
         "content": {
@@ -62,19 +50,11 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "ExitReason": {
-      "enum": [
-        "clear",
-        "resume",
-        "logout",
-        "prompt_input_exit",
-        "other"
-      ],
+      "enum": ["clear", "resume", "logout", "prompt_input_exit", "other"],
       "type": "string"
     },
     "FileChangedHookInput": {
@@ -94,17 +74,11 @@
               "type": "string"
             }
           },
-          "required": [
-            "level"
-          ],
+          "required": ["level"],
           "type": "object"
         },
         "event": {
-          "enum": [
-            "change",
-            "add",
-            "unlink"
-          ],
+          "enum": ["change", "add", "unlink"],
           "type": "string"
         },
         "file_path": {
@@ -127,14 +101,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "cwd",
-        "event",
-        "file_path",
-        "hook_event_name",
-        "session_id",
-        "transcript_path"
-      ],
+      "required": ["cwd", "event", "file_path", "hook_event_name", "session_id", "transcript_path"],
       "type": "object"
     },
     "FileChangedHookSpecificOutput": {
@@ -150,18 +117,11 @@
           "type": "array"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "HookPermissionDecision": {
-      "enum": [
-        "allow",
-        "deny",
-        "ask",
-        "defer"
-      ],
+      "enum": ["allow", "deny", "ask", "defer"],
       "type": "string"
     },
     "McpServerProvenance": {
@@ -177,10 +137,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "name",
-        "source"
-      ],
+      "required": ["name", "source"],
       "type": "object"
     },
     "MessageDisplayHookSpecificOutput": {
@@ -193,9 +150,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "NotificationHookSpecificOutput": {
@@ -208,17 +163,11 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "PermissionBehavior": {
-      "enum": [
-        "allow",
-        "deny",
-        "ask"
-      ],
+      "enum": ["allow", "deny", "ask"],
       "type": "string"
     },
     "PermissionDeniedHookSpecificOutput": {
@@ -231,20 +180,11 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "PermissionMode": {
-      "enum": [
-        "default",
-        "acceptEdits",
-        "bypassPermissions",
-        "plan",
-        "dontAsk",
-        "auto"
-      ],
+      "enum": ["default", "acceptEdits", "bypassPermissions", "plan", "dontAsk", "auto"],
       "type": "string"
     },
     "PermissionRequestHookSpecificOutput": {
@@ -268,9 +208,7 @@
                   "type": "array"
                 }
               },
-              "required": [
-                "behavior"
-              ],
+              "required": ["behavior"],
               "type": "object"
             },
             {
@@ -286,9 +224,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "behavior"
-              ],
+              "required": ["behavior"],
               "type": "object"
             }
           ]
@@ -298,10 +234,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName",
-        "decision"
-      ],
+      "required": ["hookEventName", "decision"],
       "type": "object"
     },
     "PermissionRuleValue": {
@@ -313,9 +246,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "toolName"
-      ],
+      "required": ["toolName"],
       "type": "object"
     },
     "PermissionUpdate": {
@@ -339,12 +270,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "type",
-            "rules",
-            "behavior",
-            "destination"
-          ],
+          "required": ["type", "rules", "behavior", "destination"],
           "type": "object"
         },
         {
@@ -366,12 +292,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "type",
-            "rules",
-            "behavior",
-            "destination"
-          ],
+          "required": ["type", "rules", "behavior", "destination"],
           "type": "object"
         },
         {
@@ -393,12 +314,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "type",
-            "rules",
-            "behavior",
-            "destination"
-          ],
+          "required": ["type", "rules", "behavior", "destination"],
           "type": "object"
         },
         {
@@ -414,11 +330,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "type",
-            "mode",
-            "destination"
-          ],
+          "required": ["type", "mode", "destination"],
           "type": "object"
         },
         {
@@ -437,11 +349,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "type",
-            "directories",
-            "destination"
-          ],
+          "required": ["type", "directories", "destination"],
           "type": "object"
         },
         {
@@ -460,23 +368,13 @@
               "type": "string"
             }
           },
-          "required": [
-            "type",
-            "directories",
-            "destination"
-          ],
+          "required": ["type", "directories", "destination"],
           "type": "object"
         }
       ]
     },
     "PermissionUpdateDestination": {
-      "enum": [
-        "userSettings",
-        "projectSettings",
-        "localSettings",
-        "session",
-        "cliArg"
-      ],
+      "enum": ["userSettings", "projectSettings", "localSettings", "session", "cliArg"],
       "type": "string"
     },
     "PostModelSwitchHookSpecificOutput": {
@@ -489,9 +387,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "PostToolBatchHookSpecificOutput": {
@@ -504,9 +400,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "PostToolUseFailureHookSpecificOutput": {
@@ -519,9 +413,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "PostToolUseHookInput": {
@@ -544,9 +436,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "level"
-          ],
+          "required": ["level"],
           "type": "object"
         },
         "hook_event_name": {
@@ -604,9 +494,7 @@
         "updatedMCPToolOutput": {},
         "updatedToolOutput": {}
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "PreModelSwitchHookSpecificOutput": {
@@ -616,20 +504,14 @@
           "type": "string"
         },
         "permissionDecision": {
-          "enum": [
-            "allow",
-            "deny",
-            "ask"
-          ],
+          "enum": ["allow", "deny", "ask"],
           "type": "string"
         },
         "permissionDecisionReason": {
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "PreSkillShellCommandHookSpecificOutput": {
@@ -649,9 +531,7 @@
           "type": "object"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "PreToolUseHookInput": {
@@ -671,9 +551,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "level"
-          ],
+          "required": ["level"],
           "type": "object"
         },
         "hook_event_name": {
@@ -734,9 +612,7 @@
           "type": "object"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "SessionEndHookInput": {
@@ -756,9 +632,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "level"
-          ],
+          "required": ["level"],
           "type": "object"
         },
         "hook_event_name": {
@@ -781,13 +655,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "cwd",
-        "hook_event_name",
-        "reason",
-        "session_id",
-        "transcript_path"
-      ],
+      "required": ["cwd", "hook_event_name", "reason", "session_id", "transcript_path"],
       "type": "object"
     },
     "SessionStartHookInput": {
@@ -810,9 +678,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "level"
-          ],
+          "required": ["level"],
           "type": "object"
         },
         "estimated_cache_write_usd": {
@@ -844,26 +710,14 @@
           "type": "string"
         },
         "source": {
-          "enum": [
-            "startup",
-            "resume",
-            "clear",
-            "compact",
-            "fork"
-          ],
+          "enum": ["startup", "resume", "clear", "compact", "fork"],
           "type": "string"
         },
         "transcript_path": {
           "type": "string"
         }
       },
-      "required": [
-        "cwd",
-        "hook_event_name",
-        "session_id",
-        "source",
-        "transcript_path"
-      ],
+      "required": ["cwd", "hook_event_name", "session_id", "source", "transcript_path"],
       "type": "object"
     },
     "SessionStartHookSpecificOutput": {
@@ -891,9 +745,7 @@
           "type": "array"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "SetupHookSpecificOutput": {
@@ -906,9 +758,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "StopHookSpecificOutput": {
@@ -921,9 +771,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "SubagentStartHookSpecificOutput": {
@@ -936,9 +784,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "SubagentStopHookSpecificOutput": {
@@ -951,9 +797,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "SyncHookJSONOutput": {
@@ -962,10 +806,7 @@
           "type": "boolean"
         },
         "decision": {
-          "enum": [
-            "approve",
-            "block"
-          ],
+          "enum": ["approve", "block"],
           "type": "string"
         },
         "hookSpecificOutput": {
@@ -1072,9 +913,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "UserPromptSubmitHookSpecificOutput": {
@@ -1093,9 +932,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "hookEventName"
-      ],
+      "required": ["hookEventName"],
       "type": "object"
     },
     "WorktreeCreateHookSpecificOutput": {
@@ -1108,10 +945,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "hookEventName",
-        "worktreePath"
-      ],
+      "required": ["hookEventName", "worktreePath"],
       "type": "object"
     }
   }

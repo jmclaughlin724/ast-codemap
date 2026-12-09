@@ -35,13 +35,7 @@
           ]
         }
       },
-      "required": [
-        "path",
-        "generated",
-        "revisions",
-        "codeowners",
-        "main_developer"
-      ]
+      "required": ["path", "generated", "revisions", "codeowners", "main_developer"]
     },
     "Owned": {
       "type": "object",
@@ -58,10 +52,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "owners",
-        "pattern"
-      ]
+      "required": ["owners", "pattern"]
     },
     "Developer": {
       "type": "object",
@@ -85,12 +76,7 @@
           "format": "int64"
         }
       },
-      "required": [
-        "name",
-        "revisions",
-        "total_revisions",
-        "ownership"
-      ]
+      "required": ["name", "revisions", "total_revisions", "ownership"]
     },
     "CoupledPair": {
       "description": "A pair's logical coupling (code-maat `coupling`).",
@@ -116,28 +102,16 @@
           "format": "int64"
         }
       },
-      "required": [
-        "a",
-        "b",
-        "degree",
-        "shared_revisions",
-        "average_revisions"
-      ]
+      "required": ["a", "b", "degree", "shared_revisions", "average_revisions"]
     }
   },
   "type": "object",
   "properties": {
     "path_prefix": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "codeowners_file": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "files": {
       "description": "Files by revision count, most changed first (code-maat hotspots).",
@@ -157,11 +131,5 @@
       "type": "boolean"
     }
   },
-  "required": [
-    "path_prefix",
-    "codeowners_file",
-    "files",
-    "couplings",
-    "truncated"
-  ]
+  "required": ["path_prefix", "codeowners_file", "files", "couplings", "truncated"]
 }

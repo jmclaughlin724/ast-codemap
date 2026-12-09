@@ -57,10 +57,14 @@ if (Test-FreshBinary $CacheBin) {
 
 $PkgVer = ""
 $CargoToml = Join-Path $Root "Cargo.toml"
-if (Test-Path -LiteralPath $CargoToml -PathType Leaf) {
+$PluginJson = Join-Path $Root "plugin.json"
+if (Test-Path -LiteralPath $PluginJson -PathType Leaf) {
+  $PkgVer = (Get-Content -Raw -LiteralPath $PluginJson | ConvertFrom-Json).version
+} elseif (Test-Path -LiteralPath $CargoToml -PathType Leaf) {
   foreach ($line in (Get-Content -LiteralPath $CargoToml)) {
-    if ($line -match '^version = "([^"]+)"') {
-      $PkgVer = $Matches[1]
+    $trimmed = $line.Trim()
+    if ($trimmed.StartsWith('version = "') -and $trimmed.EndsWith('"')) {
+      $PkgVer = $trimmed.Substring(11, $trimmed.Length - 12)
       break
     }
   }
@@ -73,9 +77,10 @@ function Get-WindowsTarget {
   } catch {
     $arch = $env:PROCESSOR_ARCHITECTURE
   }
-  switch -Regex ($arch) {
-    '^(Arm64|ARM64)$' { return "aarch64-pc-windows-msvc" }
-    '^(X64|AMD64)$' { return "x86_64-pc-windows-msvc" }
+  switch ($arch.ToUpperInvariant()) {
+    "ARM64" { return "aarch64-pc-windows-msvc" }
+    "X64" { return "x86_64-pc-windows-msvc" }
+    "AMD64" { return "x86_64-pc-windows-msvc" }
     default { return $null }
   }
 }
@@ -133,9 +138,11 @@ function Try-DownloadRelease {
 
     $expected = $null
     foreach ($line in (Get-Content -LiteralPath $sumsPath)) {
-      if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
-        if ($Matches[2] -eq $archive) {
-          $expected = $Matches[1].ToLowerInvariant()
+      $parts = $line.Trim().Split([char[]]@(' ', "`t"), 2, [StringSplitOptions]::RemoveEmptyEntries)
+      if ($parts.Length -eq 2 -and $parts[0].Length -eq 64) {
+        $entryFile = $parts[1].Trim().TrimStart('*')
+        if ($entryFile -eq $archive) {
+          $expected = $parts[0].ToLowerInvariant()
           break
         }
       }

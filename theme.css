@@ -123,8 +123,8 @@
   --blume-muted: var(--muted);
   --blume-muted-foreground: var(--muted-foreground);
   --blume-border: var(--border);
-  --blume-accent: #B44708;
-  --blume-accent-foreground: #FFFFFF;
+  --blume-accent: #b44708;
+  --blume-accent-foreground: #ffffff;
   --blume-action: var(--foreground);
   --blume-action-foreground: var(--background);
   --blume-code-background: rgb(from var(--co-ink) r g b / 0.06);
@@ -187,10 +187,10 @@
   --blume-muted: var(--muted);
   --blume-muted-foreground: var(--muted-foreground);
   --blume-border: var(--border);
-  --blume-accent: #F26A1B;
-  --blume-accent-foreground: #0E0E0D;
+  --blume-accent: #f26a1b;
+  --blume-accent-foreground: #0e0e0d;
   --blume-action: var(--brand);
-  --blume-action-foreground: #0E0E0D;
+  --blume-action-foreground: #0e0e0d;
   --blume-code-background: rgb(from var(--co-ink) r g b / 0.085);
 
   accent-color: var(--brand);
@@ -221,7 +221,11 @@
   }
 
   .co-dots {
-    background-image: radial-gradient(circle at 1px 1px, rgb(from var(--co-ink) r g b / 0.14) 1px, transparent 1.5px);
+    background-image: radial-gradient(
+      circle at 1px 1px,
+      rgb(from var(--co-ink) r g b / 0.14) 1px,
+      transparent 1.5px
+    );
     background-size: 24px 24px;
   }
 
@@ -301,7 +305,10 @@
     white-space: nowrap;
     text-decoration: none !important;
     cursor: pointer;
-    transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+    transition:
+      background-color 0.2s ease,
+      color 0.2s ease,
+      box-shadow 0.2s ease;
   }
 
   .co-btn-ink {
@@ -459,19 +466,29 @@
 }
 
 @keyframes co-caret {
-  50% { opacity: 0; }
+  50% {
+    opacity: 0;
+  }
 }
 
 @keyframes co-ping {
-  75%, 100% { transform: scale(2.4); opacity: 0; }
+  75%,
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
 }
 
 @keyframes co-shimmer {
-  to { background-position: -200% 0; }
+  to {
+    background-position: -200% 0;
+  }
 }
 
 @keyframes co-travel {
-  to { stroke-dashoffset: -32; }
+  to {
+    stroke-dashoffset: -32;
+  }
 }
 
 /* ============================================================================
@@ -511,7 +528,9 @@
   font-weight: 560;
   padding-inline: 1rem;
   height: 2.25rem;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
 }
 
 [data-blume-header] a.bg-accent:hover {
@@ -647,7 +666,9 @@ main h3,
  * Specificity >= (0, 1, 2) so it cleanly overrides Blume's built-in inline code rule,
  * and covers inline code inside not-prose MDX wrappers (Steps, Tabs, Callout, Card). */
 .prose :not(pre) > code:not(:where([class~="not-prose"] *)),
-:is([data-blume-step], [data-blume-tab-panel], [data-blume-callout], [data-blume-card]) :not(pre) > code {
+:is([data-blume-step], [data-blume-tab-panel], [data-blume-callout], [data-blume-card])
+  :not(pre)
+  > code {
   font-family: var(--blume-font-mono);
   font-size: 0.84em;
   font-weight: 500;
@@ -662,8 +683,12 @@ main h3,
 
 .prose :not(pre) > code::before,
 .prose :not(pre) > code::after,
-:is([data-blume-step], [data-blume-tab-panel], [data-blume-callout], [data-blume-card]) :not(pre) > code::before,
-:is([data-blume-step], [data-blume-tab-panel], [data-blume-callout], [data-blume-card]) :not(pre) > code::after {
+:is([data-blume-step], [data-blume-tab-panel], [data-blume-callout], [data-blume-card])
+  :not(pre)
+  > code::before,
+:is([data-blume-step], [data-blume-tab-panel], [data-blume-callout], [data-blume-card])
+  :not(pre)
+  > code::after {
   content: none !important;
 }
 
@@ -677,7 +702,10 @@ main h3,
 
 .prose a:not([data-blume-card], .blume-heading-anchor) > code {
   color: inherit;
-  transition: background-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    box-shadow 0.15s ease,
+    color 0.15s ease;
 }
 
 .prose a:not([data-blume-card], .blume-heading-anchor):hover > code {
@@ -731,7 +759,9 @@ blume-tabs [data-blume-tab-panel]:has(> :not(pre, template)) > pre[data-language
 }
 
 [data-blume-step] pre[data-language][data-title]:not(blume-tabs pre)::before,
-blume-tabs [data-blume-tab-panel]:has(> :not(pre, template)) > pre[data-language][data-title]::before {
+blume-tabs
+  [data-blume-tab-panel]:has(> :not(pre, template))
+  > pre[data-language][data-title]::before {
   content: attr(data-title);
 }
 
@@ -795,7 +825,10 @@ blume-tabs [data-blume-copy] svg.text-green-600 {
 
 .prose > pre[data-language] > :is([data-blume-copy], [data-blume-ask]),
 [data-blume-step] pre[data-language]:not(blume-tabs pre) > :is([data-blume-copy], [data-blume-ask]),
-blume-tabs [data-blume-tab-panel]:has(> :not(pre, template)) > pre[data-language] > :is([data-blume-copy], [data-blume-ask]) {
+blume-tabs
+  [data-blume-tab-panel]:has(> :not(pre, template))
+  > pre[data-language]
+  > :is([data-blume-copy], [data-blume-ask]) {
   top: 0.4375rem !important;
 }
 
@@ -907,7 +940,9 @@ blume-tabs [role="tab"][aria-selected="true"] {
 
 /* Code-switcher blume-tabs (CodeGroup & code-only Tabs) -> single dark terminal card */
 blume-tabs:has(> [data-blume-tab-content] > pre),
-blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))) {
+blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(
+    :has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))
+  ) {
   color-scheme: dark;
   background: var(--terminal) !important;
   border: 1px solid var(--terminal-line) !important;
@@ -916,43 +951,61 @@ blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:h
 }
 
 :is(
-  blume-tabs:has(> [data-blume-tab-content] > pre),
-  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
-) :is([data-blume-tablist], [data-blume-tab-actions]) {
+    blume-tabs:has(> [data-blume-tab-content] > pre),
+    blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(
+        :has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))
+      )
+  )
+  :is([data-blume-tablist], [data-blume-tab-actions]) {
   border-bottom-color: var(--terminal-line) !important;
 }
 
 :is(
-  blume-tabs:has(> [data-blume-tab-content] > pre),
-  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
-) [role="tab"] {
+    blume-tabs:has(> [data-blume-tab-content] > pre),
+    blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(
+        :has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))
+      )
+  )
+  [role="tab"] {
   color: var(--terminal-muted) !important;
 }
 
 :is(
-  blume-tabs:has(> [data-blume-tab-content] > pre),
-  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
-) [role="tab"]:hover,
+    blume-tabs:has(> [data-blume-tab-content] > pre),
+    blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(
+        :has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))
+      )
+  )
+  [role="tab"]:hover,
 :is(
-  blume-tabs:has(> [data-blume-tab-content] > pre),
-  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
-) [role="tab"][aria-selected="true"] {
+    blume-tabs:has(> [data-blume-tab-content] > pre),
+    blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(
+        :has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))
+      )
+  )
+  [role="tab"][aria-selected="true"] {
   color: var(--terminal-foreground) !important;
 }
 
 :is(
-  blume-tabs:has(> [data-blume-tab-content] > pre),
-  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
-) select {
+    blume-tabs:has(> [data-blume-tab-content] > pre),
+    blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(
+        :has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))
+      )
+  )
+  select {
   background: var(--terminal) !important;
   border-color: var(--terminal-line) !important;
   color: var(--terminal-foreground) !important;
 }
 
 :is(
-  blume-tabs:has(> [data-blume-tab-content] > pre),
-  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template)))
-) pre {
+    blume-tabs:has(> [data-blume-tab-content] > pre),
+    blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(
+        :has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))
+      )
+  )
+  pre {
   background: transparent !important;
   border: 0 !important;
   border-radius: 0 !important;
@@ -966,7 +1019,9 @@ nav[aria-label="Pagination"] a {
   border: 0 !important;
   background: var(--card);
   box-shadow: inset 0 0 0 1px rgb(from var(--co-ink) r g b / 0.08);
-  transition: box-shadow 0.2s ease, background-color 0.2s ease;
+  transition:
+    box-shadow 0.2s ease,
+    background-color 0.2s ease;
 }
 
 nav[aria-label="Pagination"] a:hover {
@@ -990,7 +1045,9 @@ nav[aria-label="Pagination"] a:hover {
   .prose pre.astro-code,
   blume-tabs pre.astro-code,
   blume-tabs:has(> [data-blume-tab-content] > pre),
-  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(:has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))) {
+  blume-tabs:has(> [data-blume-tab-content] > [data-blume-tab-panel] > pre):not(
+      :has(> [data-blume-tab-content] > [data-blume-tab-panel] > :not(pre, template))
+    ) {
     background: var(--card) !important;
     border: 1px solid var(--border) !important;
     color: var(--shiki-light, var(--foreground)) !important;

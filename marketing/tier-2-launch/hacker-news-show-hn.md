@@ -1,8 +1,9 @@
 # Tier 2 Launch: Hacker News (`Show HN`)
 
 ## Posting Checklist
+
 - **Best Window:** Tuesday–Thursday, 8:30–10:00 AM ET
-- **Target URL:** `https://github.com/jmclaughlin724/ast-codemap` *(or your live hosted version of `flagship-benchmark-article.md`)*
+- **Target URL:** `https://github.com/jmclaughlin724/ast-codemap` _(or your live hosted version of `flagship-benchmark-article.md`)_
 - **Rule of Thumb:** Stay online for the first 4–6 hours to answer technical questions concisely and without defensiveness.
 
 ---
@@ -30,7 +31,7 @@ What ast-codemap does instead:
 - Cold parallel index on `facebook/react` takes ~868 ms on M4 Max; subsequent `stat`-based incremental resyncs take ~36 ms across 4,584 files.
 - Delivers context both via 7 read-only stdio MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`) and automatic lifecycle hooks (`SessionStart`, `PreToolUse` in ~4 ms, `PostToolUse` in ~10 ms) for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent — plus any MCP client (Cursor, Windsurf, Zed) and CI.
 
-We also wrote a reproducible headless A/B harness (`scripts/bench-headless-agents.mjs`) that runs 4 coding agent CLIs against pinned `facebook/react` (`edae846a9a`) with and without ast-codemap:
+We also wrote a reproducible headless A/B harness (`scripts/bench-headless-agents.mts`) that runs 4 coding agent CLIs against pinned `facebook/react` (`edae846a9a`) with and without ast-codemap:
 - Claude Code (`claude-opus-5-5`): 27 → 7 turns, −43.3% total tokens, −47% cost ($0.56 → $0.30), 2.6× faster, recall 54.3% → 100%.
 - Google Antigravity (`gemini-4-neon-high`): −42.5% total tokens (−71.6% / 4.0× faster on Blast Radius after eliminating 3 → 0 disk spillovers), recall 60% → 100%.
 - Nous Hermes (`glm-5.3`): −65.4% total tokens, 2.4× faster.
@@ -52,19 +53,25 @@ Happy to answer questions about the parser/resolver tradeoffs, barrel symbol fil
 ## Pre-Written Responses for Top 6 HN Technical Questions
 
 ### Q1: "Why not just give the agent an LSP server?"
+
 > They solve complementary layers. An LSP is authoritative for compiler type errors, exact symbol go-to-definition, and semantic references — and ast-codemap's skill explicitly instructs the agent to use LSP for those. What LSP doesn't give you cleanly (especially across polyglot repos without running 5 background language servers) is: (1) a PageRank-ranked repository overview with stripped declaration skeletons, (2) transitive multi-hop test suite discovery + `CODEOWNERS` in a 4 ms pre-edit hook, (3) rename-aware git co-change coupling linking `.ts`/`.rs`/`.go` to `.sql` migrations and configs, and (4) CI-enforceable `.codemap.toml` `[[boundaries]]` rules in a single static binary.
 
 ### Q2: "How does this differ from Aider's tree-sitter repo map?"
+
 > Aider pioneered the PageRank + stripped-skeleton repo map idea, and `codemap map` builds directly on that intuition. The main differences are: (1) real module resolution (`oxc_resolver` for `tsconfig` paths, ESM `.js`→`.ts` aliases, `package.json` `"exports"`/`#imports`, and pure barrel `index.ts` symbol filtering — even with no `node_modules`), rather than identifier-name co-occurrence; (2) persistent incremental SQLite v3 graph (~36 ms stat sync on React); (3) automatic `PreToolUse` / `PostToolUse` lifecycle hooks and 7 read-only MCP tools; (4) `CODEOWNERS`, rename-aware `gix` co-changes, load-time vs. `import type` cycle separation, and native SQL + `sqlx`/`//go:embed` cross-language edges.
 
 ### Q3: "What about dynamic imports, reflection, or metaprogramming?"
+
 > Static AST resolution can't see arbitrary runtime string concatenation or reflection — we're explicit about that. Two things help in practice: (1) `ast-codemap` also tracks git co-change coupling chronologically via `gix` (preserving history across `git mv`), so files that historically change together without a static import (migrations, DI registries, `.proto`, feature-flag configs) still surface automatically in `file_context` and `PreToolUse`; and (2) `diagnostics` reports any unresolved internal imports and unparsed files (with explicit reasons like `flow` or `templated sql`) instead of silently pretending coverage is 100%.
 
 ### Q4: "Why not embeddings / vector RAG / Sourcegraph?"
-> Embeddings are probabilistic — if you're refactoring `Pipeline.ts` and need *all* 21 test suites and *all* 148 dependents, top-K cosine similarity will reliably drop edge-case callers, and many teams can't upload proprietary repositories to a cloud RAG index. `ast-codemap` is deterministic, runs 100% locally (`0` cloud bytes), has no background daemon or GPU requirement, and fits `facebook/react`'s entire index in a 12 MiB SQLite file.
+
+> Embeddings are probabilistic — if you're refactoring `Pipeline.ts` and need _all_ 21 test suites and _all_ 148 dependents, top-K cosine similarity will reliably drop edge-case callers, and many teams can't upload proprietary repositories to a cloud RAG index. `ast-codemap` is deterministic, runs 100% locally (`0` cloud bytes), has no background daemon or GPU requirement, and fits `facebook/react`'s entire index in a 12 MiB SQLite file.
 
 ### Q5: "Does indexing slow down every edit in huge monorepos?"
+
 > On `facebook/react` (4,584 AST / 7,164 tracked files), cold sync is 868 ms, unchanged `stat` resync is 36.4 ms (~126,000 files/s), a single edited file re-indexes in ~10 ms, repeat `PreToolUse` hooks short-circuit via `hook_seen` in 4.1 ms, and `PostToolUse` incremental cycle + boundary checks take 9.9 ms. Hooks also stay completely silent (zero disk/token overhead) in any repository without `.codemap.toml` or `.codemap/config.toml`.
 
 ### Q6: "Why does `ast-codemap` separate `import type` in cycle detection?"
+
 > `facebook/react` has 1,321 TypeScript `import type` statements. Naive graph checkers flag type-only cross-references as circular dependencies, drowning real runtime cycles in false positives. `oxc` lets us tag type-only edges cleanly (and similarly skip Python `if TYPE_CHECKING:` blocks), so Tarjan SCC checks only load-time edges.

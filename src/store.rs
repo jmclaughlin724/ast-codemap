@@ -200,61 +200,68 @@ impl FromSql for Lang {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::bail;
+
     use super::*;
 
     #[test]
-    fn open_creates_schema_and_round_trips_enums() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(&dir.path().join("i.sqlite3")).unwrap();
-        store
-            .write(|tx| {
-                tx.execute(
-                    "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed) VALUES ('a.ts', ?1, 0, 0, x'00', 1)",
-                    [Lang::TypeScript],
-                )?;
-                tx.execute("INSERT INTO imports(src, specifier, target, kind, line, external) VALUES (1, './b', 'b.ts', ?1, 1, 0)", [ImportKind::Type])?;
-                set_meta(tx, "k", "v")?;
-                Ok(())
-            })
-            .unwrap();
-        let (lang, kind): (Lang, ImportKind) = store
-            .conn()
-            .query_row(
-                "SELECT f.lang, i.kind FROM files f JOIN imports i ON i.src = f.id",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!((lang, kind), (Lang::TypeScript, ImportKind::Type));
-        assert_eq!(store.meta("k").unwrap().as_deref(), Some("v"));
+    fn open_creates_schema_and_round_trips_enums() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(&dir.path().join("i.sqlite3"))?;
+        store.write(|tx| {
+            tx.execute(
+                "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed) VALUES ('a.ts', ?1, 0, 0, x'00', 1)",
+                [Lang::TypeScript],
+            )?;
+            tx.execute(
+                "INSERT INTO imports(src, specifier, target, kind, line, external) VALUES (1, './b', 'b.ts', ?1, 1, 0)",
+                [ImportKind::Type],
+            )?;
+            set_meta(tx, "k", "v")?;
+            Ok(())
+        })?;
+        let (lang, kind): (Lang, ImportKind) = store.conn().query_row(
+            "SELECT f.lang, i.kind FROM files f JOIN imports i ON i.src = f.id",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if (lang, kind) != (Lang::TypeScript, ImportKind::Type) {
+            bail!("unexpected (lang, kind): {:?}", (lang, kind));
+        }
+        if store.meta("k")?.as_deref() != Some("v") {
+            bail!("unexpected meta k");
+        }
         drop(store);
-        // Reopening an existing index keeps it.
-        let store = Store::open(&dir.path().join("i.sqlite3")).unwrap();
-        assert_eq!(store.meta("k").unwrap().as_deref(), Some("v"));
+        let store = Store::open(&dir.path().join("i.sqlite3"))?;
+        if store.meta("k")?.as_deref() != Some("v") {
+            bail!("reopened store lost meta k");
+        }
+        Ok(())
     }
 
     #[test]
-    fn trigram_fts_matches_camel_case_substrings() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(&dir.path().join("i.sqlite3")).unwrap();
-        store
-            .write(|tx| {
-                tx.execute("INSERT INTO files(path, lang, mtime_ns, size, hash, parsed) VALUES ('a.ts', 'typescript', 0, 0, x'00', 1)", [])?;
-                tx.execute(
-                    "INSERT INTO symbols(file_id, name, kind, line, end_line, exported, signature) VALUES (1, 'handleAuthRequest', 'function', 1, 1, 1, '')",
-                    [],
-                )?;
-                Ok(())
-            })
-            .unwrap();
-        let n: i64 = store
-            .conn()
-            .query_row(
-                "SELECT count(*) FROM symbols_fts WHERE symbols_fts MATCH '\"Auth\"'",
+    fn trigram_fts_matches_camel_case_substrings() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(&dir.path().join("i.sqlite3"))?;
+        store.write(|tx| {
+            tx.execute(
+                "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed) VALUES ('a.ts', 'typescript', 0, 0, x'00', 1)",
                 [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(n, 1);
+            )?;
+            tx.execute(
+                "INSERT INTO symbols(file_id, name, kind, line, end_line, exported, signature) VALUES (1, 'handleAuthRequest', 'function', 1, 1, 1, '')",
+                [],
+            )?;
+            Ok(())
+        })?;
+        let n: i64 = store.conn().query_row(
+            "SELECT count(*) FROM symbols_fts WHERE symbols_fts MATCH '\"Auth\"'",
+            [],
+            |r| r.get(0),
+        )?;
+        if n != 1 {
+            bail!("expected 1 FTS hit, got {n}");
+        }
+        Ok(())
     }
 }

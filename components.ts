@@ -6,8 +6,6 @@ export default defineComponents({
     Footer: "./components/Footer.astro",
   },
   mdx: {
-    Callout: "./components/Callout.astro",
-    Card: "./components/Card.astro",
     SpecStrip: "./components/SpecStrip.astro",
     DemoVideo: "./components/DemoVideo.astro",
     RunlitFigure: "./components/RunlitFigure.astro",

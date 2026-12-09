@@ -11,26 +11,17 @@
     },
     "limit": {
       "description": "Maximum number of ranked files to return (default 15 over MCP).",
-      "type": [
-        "integer",
-        "null"
-      ],
+      "type": ["integer", "null"],
       "format": "uint",
       "minimum": 0
     },
     "repo": {
       "description": "Any path inside the target git repository.",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "max_chars": {
       "description": "Upper bound on structured result size in characters (default 10000; omit unless truncated).",
-      "type": [
-        "integer",
-        "null"
-      ],
+      "type": ["integer", "null"],
       "format": "uint",
       "minimum": 0
     }

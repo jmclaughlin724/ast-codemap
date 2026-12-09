@@ -1,6 +1,6 @@
 ---
 title: Agent lifecycle hooks
-description: How ast-codemap's hooks inject repository context at session start and catch regressions across Claude, Codex, Antigravity, and Hermes.
+description: How ast-codemap's hooks inject repository context at session start and catch regressions across Claude Code and OpenAI Codex.
 icon: zap
 sidebar:
   label: Lifecycle hooks
@@ -10,19 +10,31 @@ related:
   - /benchmarks
 ---
 
-`codemap hook [--agent <claude|codex|antigravity|hermes>] <action>` reads lifecycle events from `stdin` and emits each harness's wire JSON.
+`codemap hook [--agent <claude|codex>] <action>` reads lifecycle events from `stdin` and emits the generated hook wire JSON for Claude Code or OpenAI Codex.
 
 <SpecStrip
   items={[
-    { label: "SessionStart", value: "175.6 ms briefing", note: "Hubs, scripts, owners, diagnostics" },
-    { label: "PreToolUse", value: "4.1 ms · ≤ 2 KB", note: "Blast radius, covering tests, .sql pairs" },
+    {
+      label: "SessionStart",
+      value: "175.6 ms briefing",
+      note: "Hubs, scripts, owners, diagnostics",
+    },
+    {
+      label: "PreToolUse",
+      value: "4.1 ms · ≤ 2 KB",
+      note: "Blast radius, covering tests, .sql pairs",
+    },
     { label: "PostToolUse", value: "9.9 ms guard", note: "Load-time cycles & [[boundaries]]" },
   ]}
 />
 
-<DemoVideo src="/media/lifecycle-guardrails-square.mp4" square ariaLabel="Automatic SessionStart, PreToolUse, and PostToolUse lifecycle guardrails" />
+<DemoVideo
+  src="/media/lifecycle-guardrails-square.mp4"
+  square
+  ariaLabel="Automatic SessionStart, PreToolUse, and PostToolUse lifecycle guardrails"
+/>
 
-`--agent` selects the wire format (`claude` default, `codex`, `antigravity`, or `hermes`) — see [Agent integrations](/integrations#setup-by-agent) for config files.
+`--agent` selects the generated wire format (`claude` default or `codex`) — see [Agent integrations](/integrations#setup-by-agent) for config files and why Google Antigravity and Nous Hermes Agent use MCP + skills rather than shell hook adapters. Because `matcher` is optional in both Claude Code and OpenAI Codex hook schemas, `hooks/hooks.json` and `hooks/codex-hooks.json` omit `matcher` completely and `codemap hook` filters `Write`, `Edit`, and `apply_patch` events inside Rust.
 
 ## Session lifecycle
 
@@ -61,14 +73,14 @@ sequenceDiagram
 
 ## Hook actions
 
-| Event | Action | Budget | What it does |
-| --- | --- | --- | --- |
-| `SessionStart` | `session-start` | `<= 2,400` chars | Runs a single work-tree scan (`sync` + manifest/config discovery), then injects a priority-ordered briefing: branch/dirty state, top `[session_start].hubs` non-generated files, diagnostics counts (with unparsed reason breakdown), exact MCP tool signatures, and up to 6 non-fixture manifests with runnable scripts. Also returns `watchPaths`. |
-| `SessionStart` | `history` | Async (silent) | Runs asynchronously in the background so startup never blocks on git history, bringing `file_revs`, `author_revs`, and `pair_revs` up to date. |
-| `PreToolUse` (`Write`, `Edit`) | `pre-edit` | `<= 2,000` chars | Checks `hook_seen` first — if the file was already annotated in this session (and history hasn't newly finished), returns silently in ~4 ms without scanning the tree. Otherwise syncs and injects direct/transitive dependents, related tests, `CODEOWNERS`, main developer, and logically coupled files. If `history` finishes after the first edit, the next edit injects only the newly available history facts. |
-| `PostToolUse` (`Write`, `Edit`) | `post-edit` | `<= 2,000` chars | Re-indexes only the edited file (~10 ms on `facebook/react`) and reports strictly the problems **that edit introduced**: broken internal imports, boundary-rule violations, unparsed syntax errors, or `.codemap.toml` parse errors when editing the config file itself. |
-| `FileChanged` | `file-changed` | Async (silent) | Triggered when Claude Code observes changes to any registered `watchPaths` entry; brings both the source index and commit history up to date. |
-| `SessionEnd` | `session-end` | Silent | Deletes `hook_seen` rows for the ending `session_id` so the next session starts fresh. |
+| Event                           | Action          | Budget           | What it does                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------- | --------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SessionStart`                  | `session-start` | `<= 2,400` chars | Runs a single work-tree scan (`sync` + manifest/config discovery), then injects a priority-ordered briefing: branch/dirty state, top `[session_start].hubs` non-generated files, diagnostics counts (with unparsed reason breakdown), exact MCP tool signatures, and up to 6 non-fixture manifests with runnable scripts. Also returns `watchPaths`.                                                                 |
+| `SessionStart`                  | `history`       | Async (silent)   | Runs asynchronously in the background so startup never blocks on git history, bringing `file_revs`, `author_revs`, and `pair_revs` up to date.                                                                                                                                                                                                                                                                       |
+| `PreToolUse` (`Write`, `Edit`)  | `pre-edit`      | `<= 2,000` chars | Checks `hook_seen` first — if the file was already annotated in this session (and history hasn't newly finished), returns silently in ~4 ms without scanning the tree. Otherwise syncs and injects direct/transitive dependents, related tests, `CODEOWNERS`, main developer, and logically coupled files. If `history` finishes after the first edit, the next edit injects only the newly available history facts. |
+| `PostToolUse` (`Write`, `Edit`) | `post-edit`     | `<= 2,000` chars | Re-indexes only the edited file (~10 ms on `facebook/react`) and reports strictly the problems **that edit introduced**: broken internal imports, boundary-rule violations, unparsed syntax errors, or `.codemap.toml` parse errors when editing the config file itself.                                                                                                                                             |
+| `FileChanged`                   | `file-changed`  | Async (silent)   | Triggered when Claude Code observes changes to any registered `watchPaths` entry; brings both the source index and commit history up to date.                                                                                                                                                                                                                                                                        |
+| `SessionEnd`                    | `session-end`   | Silent           | Deletes `hook_seen` rows for the ending `session_id` so the next session starts fresh.                                                                                                                                                                                                                                                                                                                               |
 
 ## Watched paths (`watchPaths`)
 
@@ -78,7 +90,7 @@ sequenceDiagram
 - `.codemap.toml` or `.codemap/config.toml`
 - `CODEOWNERS` (`.github/CODEOWNERS`, `CODEOWNERS`, or `docs/CODEOWNERS`)
 - `.gitattributes` (changes to `linguist-generated` / `linguist-vendored`)
-- Discovered package manifests (`package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `go.work`)
+- Discovered package manifests (`package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`)
 - `tsconfig*.json` files (path alias or `extends` updates)
 
 ## When hooks stay silent

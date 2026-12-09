@@ -3,9 +3,7 @@
 //! output schema, and reports failures as tool errors (`isError`) that Claude can act on.
 
 use std::{
-    borrow::Cow,
     collections::HashMap,
-    fmt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -13,11 +11,8 @@ use std::{
 use anyhow::{Context, Result, anyhow};
 use rmcp::{
     ServerHandler, ServiceExt,
-    handler::server::{tool::IntoCallToolResult, wrapper::Parameters},
-    model::{
-        CallToolResponse, CallToolResult, ContentBlock, Implementation, ServerCapabilities,
-        ServerConfig,
-    },
+    handler::server::wrapper::{Json, Parameters},
+    model::{Implementation, ServerCapabilities, ServerConfig},
     tool, tool_handler, tool_router,
     transport::stdio,
 };
@@ -40,63 +35,6 @@ const MCP_REPO_MAP_DEFAULT_LIMIT: usize = 15;
 const MCP_DEFAULT_MAX_CHARS: usize = 16_000;
 /// Upper bound on caller-supplied `max_chars` over MCP so one tool call cannot flood context.
 const MCP_MAX_CHARS_CAP: usize = 25_000;
-/// Upper bound on `result.content[0].text` so MCP hosts with ~10 KB inline limits never spill
-/// responses to disk and force an extra `read_file` turn.
-const MCP_INLINE_TEXT_LIMIT: usize = 9_500;
-
-/// MCP tool result wrapper: advertises `outputSchema` via `JsonSchema` and populates
-/// `structuredContent` with the exact typed JSON object, while emitting token-dense `Display`
-/// text in `content[0].text` capped under `MCP_INLINE_TEXT_LIMIT` to prevent host file-spillover.
-struct McpOut<T>(T);
-
-impl<T: JsonSchema> JsonSchema for McpOut<T> {
-    fn schema_name() -> Cow<'static, str> {
-        T::schema_name()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        T::json_schema(generator)
-    }
-}
-
-fn cap_inline_text(text: String, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text;
-    }
-    let footer = "\n...(inline output capped at 9500 chars; narrow with focus/path_prefix/limit)";
-    let budget = limit.saturating_sub(footer.chars().count());
-    let mut out = String::new();
-    let mut used = 0usize;
-    for line in text.lines() {
-        let len = line.chars().count();
-        let extra = if out.is_empty() { len } else { len + 1 };
-        if used + extra > budget {
-            break;
-        }
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str(line);
-        used += extra;
-    }
-    out.push_str(footer);
-    out
-}
-
-impl<T: Serialize + JsonSchema + fmt::Display + 'static> IntoCallToolResult for McpOut<T> {
-    fn into_call_tool_result(self) -> std::result::Result<CallToolResponse, rmcp::ErrorData> {
-        let text = cap_inline_text(self.0.to_string(), MCP_INLINE_TEXT_LIMIT);
-        let value = serde_json::to_value(self.0).map_err(|e| {
-            rmcp::ErrorData::internal_error(
-                format!("Failed to serialize structured content: {e}"),
-                None,
-            )
-        })?;
-        let mut res = CallToolResult::structured(value);
-        res.content = vec![ContentBlock::text(text)];
-        Ok(res.into())
-    }
-}
 
 const INSTRUCTIONS: &str = "\
 ast-codemap indexes a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, Go, and SQL, \
@@ -123,7 +61,7 @@ pub struct CodeMap {
     locks: Arc<Mutex<HashMap<PathBuf, Arc<RepoLocks>>>>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RepoMapArgs {
     /// Paths (files or directories) to center ranking on and filter results to; empty ranks the whole repository.
     #[serde(default)]
@@ -136,7 +74,7 @@ pub struct RepoMapArgs {
     pub max_chars: Option<usize>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct PathArgs {
     /// File path, relative to the repository root or absolute.
     pub path: String,
@@ -145,7 +83,7 @@ pub struct PathArgs {
     pub max_chars: Option<usize>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SymbolArgs {
     /// Substring of the definition name (case-insensitive).
     pub query: String,
@@ -162,7 +100,7 @@ pub struct SymbolArgs {
     pub max_chars: Option<usize>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ImpactArgs {
     /// Changed files; empty means the work tree's uncommitted changes (plus `base` changes).
     #[serde(default)]
@@ -174,7 +112,7 @@ pub struct ImpactArgs {
     pub max_chars: Option<usize>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct PrefixArgs {
     /// Only files under this directory (relative to the repository root).
     pub path_prefix: Option<String>,
@@ -183,7 +121,7 @@ pub struct PrefixArgs {
     pub max_chars: Option<usize>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RepoArgs {
     pub repo: Option<String>,
     /// Upper bound on structured result size in characters (default 16000; omit unless truncated).
@@ -225,7 +163,7 @@ impl CodeMap {
         repo: Option<String>,
         needs: Needs,
         f: impl FnOnce(&Ctx<'_>) -> Result<T> + Send + 'static,
-    ) -> Result<McpOut<T>, String> {
+    ) -> Result<Json<T>, String> {
         let start = match repo {
             Some(r) => {
                 let p = PathBuf::from(r);
@@ -277,7 +215,7 @@ impl CodeMap {
             })
         });
         match task.await {
-            Ok(Ok(v)) => Ok(McpOut(v)),
+            Ok(Ok(v)) => Ok(Json(v)),
             Ok(Err(e)) => Err(format!("{e:#}")),
             Err(e) => Err(format!("codemap task failed: {e}")),
         }
@@ -298,7 +236,7 @@ impl CodeMap {
     async fn repo_map(
         &self,
         Parameters(a): Parameters<RepoMapArgs>,
-    ) -> Result<McpOut<render::RepoMap>, String> {
+    ) -> Result<Json<render::RepoMap>, String> {
         let limit = Some(a.limit.unwrap_or(MCP_REPO_MAP_DEFAULT_LIMIT));
         let max_chars = mcp_budget(a.max_chars, MCP_REPO_MAP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::Index, move |c| {
@@ -315,7 +253,7 @@ impl CodeMap {
     async fn file_context(
         &self,
         Parameters(a): Parameters<PathArgs>,
-    ) -> Result<McpOut<render::FileContext>, String> {
+    ) -> Result<Json<render::FileContext>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::IndexAndHistory, move |c| {
             render::file_context(c, &a.path, max_chars)
@@ -331,7 +269,7 @@ impl CodeMap {
     async fn symbol_search(
         &self,
         Parameters(a): Parameters<SymbolArgs>,
-    ) -> Result<McpOut<render::SymbolHits>, String> {
+    ) -> Result<Json<render::SymbolHits>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::Index, move |c| {
             render::symbol_search(
@@ -355,7 +293,7 @@ impl CodeMap {
     async fn impact(
         &self,
         Parameters(a): Parameters<ImpactArgs>,
-    ) -> Result<McpOut<render::Impact>, String> {
+    ) -> Result<Json<render::Impact>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::Index, move |c| {
             render::impact(c, &a.paths, a.base.as_deref(), max_chars)
@@ -371,7 +309,7 @@ impl CodeMap {
     async fn ownership(
         &self,
         Parameters(a): Parameters<PrefixArgs>,
-    ) -> Result<McpOut<render::Ownership>, String> {
+    ) -> Result<Json<render::Ownership>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::IndexAndHistory, move |c| {
             render::ownership(c, a.path_prefix.as_deref(), max_chars)
@@ -387,7 +325,7 @@ impl CodeMap {
     async fn diagnostics(
         &self,
         Parameters(a): Parameters<PrefixArgs>,
-    ) -> Result<McpOut<render::Diagnostics>, String> {
+    ) -> Result<Json<render::Diagnostics>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::Index, move |c| {
             render::diagnostics(c, a.path_prefix.as_deref(), max_chars)
@@ -403,7 +341,7 @@ impl CodeMap {
     async fn project_info(
         &self,
         Parameters(a): Parameters<RepoArgs>,
-    ) -> Result<McpOut<render::ProjectInfo>, String> {
+    ) -> Result<Json<render::ProjectInfo>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::Index, move |c| {
             render::project_info(c, max_chars)
@@ -473,10 +411,15 @@ pub fn serve() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::bail;
+
     use super::*;
 
     #[test]
-    fn instructions_fit_claude_code_limit() {
-        assert!(INSTRUCTIONS.len() < 4096, "{}", INSTRUCTIONS.len());
+    fn instructions_fit_claude_code_limit() -> Result<()> {
+        if INSTRUCTIONS.len() >= 4096 {
+            bail!("INSTRUCTIONS length {} >= 4096", INSTRUCTIONS.len());
+        }
+        Ok(())
     }
 }

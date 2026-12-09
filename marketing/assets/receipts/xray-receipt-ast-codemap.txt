@@ -1,19 +1,19 @@
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ AST-CODEMAP REPO X-RAY RECEIPT · jmclaughlin724/ast-codemap              │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ AST FILES: 33   |   TRACKED: 184                                         │
-│ QUERY TIME: 179 ms   |   LANGUAGES: RUST · SQL                           │
+│ AST FILES: 33   |   TRACKED: 205                                         │
+│ QUERY TIME: 203 ms   |   LANGUAGES: RUST · SQL                           │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ TOP 5 PAGERANK ARCHITECTURAL HUBS                                        │
 │   #1 src/repo.rs (17 direct · 20 reach)                                  │
-│   #2 src/inventory.rs (14 direct · 16 reach)                             │
+│   #2 src/inventory.rs (15 direct · 16 reach)                             │
 │   #3 src/store.rs (16 direct · 19 reach)                                 │
-│   #4 src/schema.sql (2 direct · 20 reach)                                │
-│   #5 src/hooks.rs (2 direct · 4 reach)                                   │
+│   #4 src/schema.sql (1 direct · 20 reach)                                │
+│   #5 src/generated.rs (3 direct · 5 reach)                               │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ HOTSPOT: src/repo.rs -> 20 deps · 15 tests                               │
 │ CO-CHANGE: Cargo.lock <-> Cargo.toml (100%)                              │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ HEALTH: 0 cycles · 0 boundary errs · 0 unresolved                        │
+│ HEALTH: 0 cycles · 0 boundary errs · 4 unresolved                        │
 │ Generate yours: codemap init --local && codemap map                      │
 └──────────────────────────────────────────────────────────────────────────┘

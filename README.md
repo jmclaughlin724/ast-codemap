@@ -155,8 +155,8 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
    - If `brew` is installed (macOS/Linux): run `brew install jmclaughlin724/tap/ast-codemap`; or if `cargo` is installed: run `cargo install ast-codemap`.
    - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
 
-2. Install the `ast-codemap` Antigravity plugin into your **user-level** profile (`~/.gemini/config/plugins/` — install once; hooks stay silent in uninitialized repos):
-   - Clone `https://github.com/jmclaughlin724/ast-codemap.git` to `~/.local/share/ast-codemap` (or `git -C ~/.local/share/ast-codemap pull --ff-only` if already present), then run `agy plugin install ~/.local/share/ast-codemap`.
+2. Install the `ast-codemap` Antigravity plugin into your **user-level** profile (`~/.gemini/config/plugins/` — install once):
+   - Clone `https://github.com/jmclaughlin724/ast-codemap.git` to `~/.local/share/ast-codemap` (or `git -C ~/.local/share/ast-codemap pull --ff-only` if already present), then run `agy plugin install ~/.local/share/ast-codemap/antigravity/ast-codemap`.
    - (If `agy` CLI is not on PATH, register `"ast-codemap": { "command": "codemap", "args": ["mcp"] }` under `"mcpServers"` in `~/.gemini/config/mcp_config.json`. Pass this workspace's path in the `repo` argument when calling `ast-codemap` MCP tools.)
 
 3. Activate and verify `ast-codemap` in this git project:
@@ -177,9 +177,9 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
    - If `brew` is installed (macOS/Linux): run `brew install jmclaughlin724/tap/ast-codemap`; or if `cargo` is installed: run `cargo install ast-codemap`.
    - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
 
-2. Install and enable the portable Agent Plugins v1 `ast-codemap` package at the **user level** (`~/.hermes/` — install once; hooks stay silent in uninitialized repos):
+2. Install and enable the portable Agent Plugins v1 `ast-codemap` package at the **user level** (`~/.hermes/` — install once):
    - Run `hermes plugins install jmclaughlin724/ast-codemap && hermes plugins enable ast-codemap`.
-   - (Optionally wire `pre_llm_call` -> `codemap hook --agent hermes session-start` and `post_tool_call` (`write_file|patch`) -> `codemap hook --agent hermes post-edit` in `~/.hermes/config.yaml`, then verify with `hermes hooks doctor`. Pass this workspace's path in the `repo` argument when calling `ast-codemap` MCP tools.)
+   - (Pass this workspace's path in the `repo` argument when calling `ast-codemap` MCP tools.)
 
 3. Activate and verify `ast-codemap` in this git project:
    - If neither `.codemap.toml` nor `.codemap/config.toml` exists at the repository root, ask whether to create a team-shared `.codemap.toml` (`codemap init`) or a personal gitignored config (`codemap init --local`; default to `--local` if running non-interactively).
@@ -260,8 +260,8 @@ codex mcp add ast-codemap -- codemap mcp
 
 ```bash
 # Validate and install local checkout as an Antigravity plugin
-agy plugin validate /path/to/ast-codemap
-agy plugin install /path/to/ast-codemap
+agy plugin validate /path/to/ast-codemap/antigravity/ast-codemap --strict
+agy plugin install /path/to/ast-codemap/antigravity/ast-codemap
 ```
 
 #### Nous Hermes Agent

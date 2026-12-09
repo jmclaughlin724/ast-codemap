@@ -14,20 +14,14 @@
           "minimum": 0
         }
       },
-      "required": [
-        "path",
-        "depth"
-      ]
+      "required": ["path", "depth"]
     }
   },
   "type": "object",
   "properties": {
     "base": {
       "description": "Revision the change set was compared with, if any.",
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "changed": {
       "type": "array",

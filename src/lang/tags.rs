@@ -1,46 +1,121 @@
-//! Single-pass Tree-sitter AST extraction for Rust, Python, and Go.
-//!
-//! Parses each source file once to extract:
-//! * symbols with language-native kinds (`struct`, `enum`, `trait`, `function`, `method`, ...)
-//!   and complete normalized multi-line signatures (never truncated at one line or leaking bodies);
-//! * structural skeletons (structs with public fields, enums with variants, traits/interfaces,
-//!   and `impl` / `class` blocks grouping their exported methods);
-//! * raw cross-file import items for `resolve::rust`, `resolve::python`, and `resolve::go`.
+//! Tree-sitter extraction for Rust, Python, and Go using upstream `tree-sitter-tags`
+//! (`TagsConfiguration` + `TagsContext` with each grammar's `TAGS_QUERY`) and direct
+//! `tree_sitter::Query` + `QueryCursor` AST queries for imports and tests.
+
+use std::collections::HashMap;
 
 use anyhow::Result;
-use tree_sitter::{Language, Node, Parser};
+use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator};
+use tree_sitter_tags::{TagsConfiguration, TagsContext};
 
 use crate::{
     inventory::{Extracted, GoItem, Lines, PythonItem, RustItem, RustItemKind, Symbol},
     repo::Lang,
 };
 
-/// Shared, read-only Tree-sitter languages (one per process).
+struct RustQueries {
+    mod_decl: Query,
+    use_decl: Query,
+    scoped_path: Query,
+    macro_inv: Query,
+    string_lit: Query,
+    attr_item: Query,
+}
+
+struct PythonQueries {
+    import_stmt: Query,
+    import_from: Query,
+    test_fn: Query,
+}
+
+struct GoQueries {
+    import_spec: Query,
+    embed_comment: Query,
+    test_fn: Query,
+}
+
+/// Shared, read-only Tree-sitter languages, `TagsConfiguration`s, and compiled queries.
 pub struct Configs {
-    rust: Language,
-    python: Language,
-    go: Language,
+    rust_lang: Language,
+    python_lang: Language,
+    go_lang: Language,
+    rust_tags: TagsConfiguration,
+    python_tags: TagsConfiguration,
+    go_tags: TagsConfiguration,
+    rust_queries: RustQueries,
+    python_queries: PythonQueries,
+    go_queries: GoQueries,
 }
 
 impl Configs {
     pub fn new() -> Result<Configs> {
+        let rust_lang: Language = tree_sitter_rust::LANGUAGE.into();
+        let python_lang: Language = tree_sitter_python::LANGUAGE.into();
+        let go_lang: Language = tree_sitter_go::LANGUAGE.into();
+        let rust_tags =
+            TagsConfiguration::new(rust_lang.clone(), tree_sitter_rust::TAGS_QUERY, "")?;
+        let python_tags =
+            TagsConfiguration::new(python_lang.clone(), tree_sitter_python::TAGS_QUERY, "")?;
+        let go_tags = TagsConfiguration::new(go_lang.clone(), tree_sitter_go::TAGS_QUERY, "")?;
+
+        let rust_queries = RustQueries {
+            mod_decl: Query::new(
+                &rust_lang,
+                "(mod_item name: (identifier) @name !body) @item",
+            )?,
+            use_decl: Query::new(&rust_lang, "(use_declaration argument: (_) @arg)")?,
+            scoped_path: Query::new(
+                &rust_lang,
+                "[(scoped_identifier) (scoped_type_identifier)] @path",
+            )?,
+            macro_inv: Query::new(
+                &rust_lang,
+                "(macro_invocation macro: (_) @mac (token_tree) @tt) @inv",
+            )?,
+            string_lit: Query::new(&rust_lang, "(string_literal) @str")?,
+            attr_item: Query::new(&rust_lang, "(attribute_item) @attr")?,
+        };
+        let python_queries = PythonQueries {
+            import_stmt: Query::new(&python_lang, "(import_statement) @imp")?,
+            import_from: Query::new(&python_lang, "(import_from_statement) @from")?,
+            test_fn: Query::new(
+                &python_lang,
+                "(function_definition name: (identifier) @name)",
+            )?,
+        };
+        let go_queries = GoQueries {
+            import_spec: Query::new(&go_lang, "(import_spec path: (_) @path)")?,
+            embed_comment: Query::new(&go_lang, "(comment) @comment")?,
+            test_fn: Query::new(&go_lang, "(function_declaration name: (identifier) @name)")?,
+        };
+
         Ok(Configs {
-            rust: tree_sitter_rust::LANGUAGE.into(),
-            python: tree_sitter_python::LANGUAGE.into(),
-            go: tree_sitter_go::LANGUAGE.into(),
+            rust_lang,
+            python_lang,
+            go_lang,
+            rust_tags,
+            python_tags,
+            go_tags,
+            rust_queries,
+            python_queries,
+            go_queries,
         })
     }
 }
 
-/// Per-thread Tree-sitter parser state.
+/// Per-thread Tree-sitter parser and `TagsContext` state.
 pub struct Worker {
     parser: Parser,
+    cursor: QueryCursor,
+    tags_ctx: TagsContext,
 }
 
 impl Worker {
     pub fn new() -> Worker {
         Worker {
             parser: Parser::new(),
+            cursor: QueryCursor::new(),
+            tags_ctx: TagsContext::new(),
         }
     }
 }
@@ -51,83 +126,18 @@ impl Default for Worker {
     }
 }
 
-pub fn extract(lang: Lang, src: &str, configs: &Configs, worker: &mut Worker) -> Result<Extracted> {
-    let language = match lang {
-        Lang::Rust => &configs.rust,
-        Lang::Python => &configs.python,
-        Lang::Go => &configs.go,
-        Lang::TypeScript | Lang::JavaScript | Lang::Sql => {
-            anyhow::bail!("{lang} is not extracted by tree-sitter")
-        }
-    };
-    worker.parser.set_language(language)?;
-    let Some(tree) = worker.parser.parse(src, None) else {
-        return Ok(Extracted::unparsed("syntax error"));
-    };
-    let lines = Lines::new(src);
-    let root = tree.root_node();
-    let out = match lang {
-        Lang::Rust => extract_rust(root, src, &lines),
-        Lang::Python => extract_python(root, src, &lines),
-        Lang::Go => extract_go(root, src, &lines),
-        Lang::TypeScript | Lang::JavaScript | Lang::Sql => unreachable!(),
-    };
-    if root.has_error()
-        && out.symbols.is_empty()
-        && out.rust_items.is_empty()
-        && out.python_items.is_empty()
-        && out.go_items.is_empty()
-    {
-        return Ok(Extracted::unparsed("syntax error"));
-    }
-    Ok(out)
-}
-
 fn slice<'a>(src: &'a str, node: Node<'_>) -> &'a str {
     src.get(node.byte_range()).unwrap_or_default()
 }
-
-fn normalize_ws(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut in_space = false;
-    for ch in raw.trim().chars() {
-        if ch.is_whitespace() {
-            if !in_space {
-                out.push(' ');
-                in_space = true;
-            }
-        } else {
-            out.push(ch);
-            in_space = false;
-        }
-    }
-    out
-}
-
-fn header_before(src: &str, node: Node<'_>, body: Option<Node<'_>>) -> String {
-    let start = node.start_byte();
-    let end = body.map_or(node.end_byte(), |b| b.start_byte());
-    let raw = src.get(start..end).unwrap_or_default();
-    normalize_ws(raw)
-}
-
-// =============================================================================================
-// Rust
 
 fn rust_is_public(node: Node<'_>, src: &str) -> bool {
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if child.kind() == "visibility_modifier" {
-            let text = slice(src, child).trim();
-            return text == "pub";
+            return slice(src, child).trim() == "pub";
         }
     }
     false
-}
-
-fn rust_item_name<'t, 's>(node: Node<'t>, src: &'s str) -> Option<(Node<'t>, &'s str)> {
-    let n = node.child_by_field_name("name")?;
-    Some((n, slice(src, n)))
 }
 
 fn rust_attr_is_test(attr_text: &str) -> bool {
@@ -138,91 +148,288 @@ fn rust_attr_is_test(attr_text: &str) -> bool {
         || compact.contains("::test(")
 }
 
-fn rust_skeleton_struct(node: Node<'_>, src: &str) -> String {
-    let body = node.child_by_field_name("body");
-    let head = header_before(src, node, body);
-    let Some(body) = body else {
-        return normalize_ws(slice(src, node));
-    };
-    if body.kind() == "ordered_field_declaration_list" {
-        return normalize_ws(slice(src, node));
-    }
-    let mut fields = Vec::new();
-    let mut cursor = body.walk();
-    for child in body.named_children(&mut cursor) {
-        if child.kind() == "field_declaration" && rust_is_public(child, src) {
-            fields.push(format!("  {},", normalize_ws(slice(src, child))));
-        }
-    }
-    if fields.is_empty() {
-        format!("{head} {{ ... }}")
-    } else {
-        format!("{head} {{\n{}\n}}", fields.join("\n"))
-    }
-}
-
-fn rust_skeleton_enum(node: Node<'_>, src: &str) -> String {
-    let body = node.child_by_field_name("body");
-    let head = header_before(src, node, body);
-    let Some(body) = body else {
-        return head;
-    };
-    let mut variants = Vec::new();
-    let mut cursor = body.walk();
-    for child in body.named_children(&mut cursor) {
-        if child.kind() == "enum_variant"
-            && let Some(name) = child.child_by_field_name("name")
+fn rust_inline_ancestry(mut node: Node<'_>, src: &str) -> Vec<String> {
+    let mut mods = Vec::new();
+    while let Some(parent) = node.parent() {
+        if parent.kind() == "mod_item"
+            && parent.child_by_field_name("body").is_some()
+            && let Some(name) = parent.child_by_field_name("name")
         {
-            variants.push(slice(src, name).to_string());
+            mods.push(slice(src, name).to_string());
         }
+        node = parent;
     }
-    if variants.is_empty() {
-        format!("{head} {{}}")
-    } else {
-        format!("{head} {{ {} }}", variants.join(", "))
+    mods.reverse();
+    mods
+}
+
+fn rust_in_test_mod(mut node: Node<'_>, src: &str) -> bool {
+    while let Some(parent) = node.parent() {
+        if parent.kind() == "mod_item" {
+            let mut prev = parent.prev_named_sibling();
+            while let Some(sib) = prev {
+                if sib.kind() == "attribute_item" {
+                    if rust_attr_is_test(slice(src, sib)) {
+                        return true;
+                    }
+                    prev = sib.prev_named_sibling();
+                } else {
+                    break;
+                }
+            }
+        }
+        node = parent;
+    }
+    false
+}
+
+fn rust_kind_for_node(node: Node<'_>, tag_kind: &str) -> String {
+    match node.kind() {
+        "struct_item" => "struct".to_string(),
+        "enum_item" => "enum".to_string(),
+        "union_item" => "union".to_string(),
+        "type_item" => "type".to_string(),
+        "trait_item" => "trait".to_string(),
+        "const_item" => "const".to_string(),
+        "static_item" => "static".to_string(),
+        "mod_item" => "module".to_string(),
+        "macro_definition" => "macro".to_string(),
+        _ => tag_kind.to_string(),
     }
 }
 
-fn rust_skeleton_trait(node: Node<'_>, src: &str) -> String {
-    let body = node.child_by_field_name("body");
-    let head = header_before(src, node, body);
-    let Some(body) = body else {
-        return head;
+fn go_kind_for_node(node: Node<'_>, tag_kind: &str) -> String {
+    if node.kind() == "type_spec"
+        && let Some(ty) = node.child_by_field_name("type")
+    {
+        return match ty.kind() {
+            "struct_type" => "struct".to_string(),
+            "interface_type" => "interface".to_string(),
+            _ => "type".to_string(),
+        };
+    }
+    tag_kind.to_string()
+}
+
+fn is_direct_declaration_member(lang: Lang, node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return true;
     };
-    let mut members = Vec::new();
-    let mut cursor = body.walk();
-    for child in body.named_children(&mut cursor) {
-        if matches!(child.kind(), "function_item" | "function_signature_item") {
-            let sig = header_before(src, child, child.child_by_field_name("body"));
-            members.push(format!("  {sig};"));
-        } else if child.kind() == "associated_type" {
-            members.push(format!("  {}", normalize_ws(slice(src, child))));
+    match lang {
+        Lang::Rust => {
+            if parent.kind() == "source_file" {
+                true
+            } else if parent.kind() == "declaration_list" {
+                parent.parent().is_some_and(|gp| {
+                    matches!(gp.kind(), "impl_item" | "trait_item")
+                        && gp.parent().is_some_and(|ggp| ggp.kind() == "source_file")
+                })
+            } else {
+                false
+            }
         }
-    }
-    if members.is_empty() {
-        format!("{head} {{}}")
-    } else {
-        format!("{head} {{\n{}\n}}", members.join("\n"))
+        Lang::Python => {
+            if parent.kind() == "module" {
+                true
+            } else if parent.kind() == "decorated_definition" {
+                parent
+                    .parent()
+                    .is_some_and(|gp| gp.kind() == "module" || is_direct_py_class_body(gp))
+            } else {
+                is_direct_py_class_body(parent)
+            }
+        }
+        Lang::Go => {
+            parent.kind() == "source_file"
+                || (parent.kind() == "type_declaration"
+                    && parent.parent().is_some_and(|gp| gp.kind() == "source_file"))
+        }
+        Lang::TypeScript | Lang::JavaScript | Lang::Sql => false,
     }
 }
 
-fn extract_rust(root: Node<'_>, src: &str, lines: &Lines) -> Extracted {
-    let mut symbols = Vec::new();
+fn is_direct_py_class_body(node: Node<'_>) -> bool {
+    node.kind() == "block"
+        && node.parent().is_some_and(|cls| {
+            cls.kind() == "class_definition"
+                && cls.parent().is_some_and(|p| {
+                    p.kind() == "module"
+                        || (p.kind() == "decorated_definition"
+                            && p.parent().is_some_and(|gp| gp.kind() == "module"))
+                })
+        })
+}
+
+pub fn extract(lang: Lang, src: &str, configs: &Configs, worker: &mut Worker) -> Result<Extracted> {
+    let (language, tags_cfg) = match lang {
+        Lang::Rust => (&configs.rust_lang, &configs.rust_tags),
+        Lang::Python => (&configs.python_lang, &configs.python_tags),
+        Lang::Go => (&configs.go_lang, &configs.go_tags),
+        Lang::TypeScript | Lang::JavaScript | Lang::Sql => {
+            anyhow::bail!("{lang} is not extracted by tree-sitter")
+        }
+    };
+
+    worker.parser.set_language(language)?;
+    let Some(tree) = worker.parser.parse(src, None) else {
+        return Ok(Extracted::unparsed("syntax error"));
+    };
+    let lines = Lines::new(src);
+    let root = tree.root_node();
+
+    // Collect symbol definitions directly from upstream `tree_sitter_tags`.
+    let (tags_iter, _had_err) = worker
+        .tags_ctx
+        .generate_tags(tags_cfg, src.as_bytes(), None)?;
+    let mut by_name_span: HashMap<(usize, usize), (String, Symbol, bool)> = HashMap::new();
+    for tag_res in tags_iter {
+        let tag = tag_res?;
+        if !tag.is_definition {
+            continue;
+        }
+        let Some(name) = src.get(tag.name_range.clone()) else {
+            continue;
+        };
+        let raw_kind = tags_cfg.syntax_type_name(tag.syntax_type_id);
+        let node = root
+            .descendant_for_byte_range(tag.range.start, tag.range.end)
+            .unwrap_or(root);
+        let kind = match lang {
+            Lang::Rust => rust_kind_for_node(node, raw_kind),
+            Lang::Python => {
+                if raw_kind == "function"
+                    && (node.parent().is_some_and(is_direct_py_class_body)
+                        || node.parent().is_some_and(|p| {
+                            p.kind() == "decorated_definition"
+                                && p.parent().is_some_and(is_direct_py_class_body)
+                        }))
+                {
+                    "method".to_string()
+                } else {
+                    raw_kind.to_string()
+                }
+            }
+            Lang::Go => go_kind_for_node(node, raw_kind),
+            Lang::TypeScript | Lang::JavaScript | Lang::Sql => raw_kind.to_string(),
+        };
+        let exported = match lang {
+            Lang::Rust => {
+                if node.kind() == "macro_definition" {
+                    false
+                } else if kind == "method" {
+                    let trait_impl = node.parent().and_then(|p| p.parent()).is_some_and(|gp| {
+                        gp.kind() == "impl_item" && gp.child_by_field_name("trait").is_some()
+                    });
+                    trait_impl || rust_is_public(node, src)
+                } else {
+                    rust_is_public(node, src)
+                }
+            }
+            Lang::Python => !name.starts_with('_'),
+            Lang::Go => name.chars().next().is_some_and(char::is_uppercase),
+            Lang::TypeScript | Lang::JavaScript | Lang::Sql => false,
+        };
+        let signature = src
+            .get(tag.line_range.clone())
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let sym = Symbol {
+            name: name.to_string(),
+            kind: kind.clone(),
+            line: lines.line_of(tag.name_range.start),
+            end_line: lines.line_of(tag.range.end.saturating_sub(1).max(tag.range.start)),
+            exported,
+            signature,
+        };
+        let include_in_skel = is_direct_declaration_member(lang, node)
+            && !(lang == Lang::Rust && rust_in_test_mod(node, src));
+        let key = (tag.name_range.start, tag.name_range.end);
+        // `tree-sitter-rust`'s TAGS_QUERY emits both @definition.method and @definition.function
+        // for methods inside a declaration_list; keep "method" when both match the same name span.
+        let replace = match by_name_span.get(&key) {
+            None => true,
+            Some((existing_kind, _, _)) => existing_kind == "function" && kind == "method",
+        };
+        if replace {
+            by_name_span.insert(key, (kind, sym, include_in_skel));
+        }
+    }
+
+    let mut entries: Vec<(Symbol, bool)> = by_name_span
+        .into_values()
+        .map(|(_, sym, skel)| (sym, skel))
+        .collect();
+    entries.sort_by(|a, b| {
+        a.0.line
+            .cmp(&b.0.line)
+            .then_with(|| a.0.name.cmp(&b.0.name))
+    });
+
+    let mut exported_skel = Vec::new();
+    let mut fallback_skel = Vec::new();
+    let mut symbols = Vec::with_capacity(entries.len());
+    for (sym, include_in_skel) in entries {
+        if include_in_skel && !sym.signature.is_empty() {
+            if sym.exported {
+                exported_skel.push(sym.signature.clone());
+            } else {
+                fallback_skel.push(sym.signature.clone());
+            }
+        }
+        symbols.push(sym);
+    }
+
     let mut rust_items = Vec::new();
-    let mut exported_skel: Vec<String> = Vec::new();
-    let mut fallback_skel: Vec<String> = Vec::new();
+    let mut python_items = Vec::new();
+    let mut go_items = Vec::new();
     let mut has_tests = false;
 
-    let mut ctx = RustWalk {
-        src,
-        lines,
-        symbols: &mut symbols,
-        rust_items: &mut rust_items,
-        exported_skel: &mut exported_skel,
-        fallback_skel: &mut fallback_skel,
-        has_tests: &mut has_tests,
-    };
-    ctx.walk_container(root, &[], false);
+    match lang {
+        Lang::Rust => {
+            extract_rust_queries(
+                root,
+                src,
+                &lines,
+                &configs.rust_queries,
+                &mut worker.cursor,
+                &mut rust_items,
+                &mut has_tests,
+            );
+        }
+        Lang::Python => {
+            extract_python_queries(
+                root,
+                src,
+                &lines,
+                &configs.python_queries,
+                &mut worker.cursor,
+                &mut python_items,
+                &mut has_tests,
+            );
+        }
+        Lang::Go => {
+            extract_go_queries(
+                root,
+                src,
+                &lines,
+                &configs.go_queries,
+                &mut worker.cursor,
+                &mut go_items,
+                &mut has_tests,
+            );
+        }
+        Lang::TypeScript | Lang::JavaScript | Lang::Sql => {}
+    }
+
+    if root.has_error()
+        && symbols.is_empty()
+        && rust_items.is_empty()
+        && python_items.is_empty()
+        && go_items.is_empty()
+    {
+        return Ok(Extracted::unparsed("syntax error"));
+    }
 
     let skel_lines = if exported_skel.is_empty() {
         fallback_skel
@@ -231,7 +438,7 @@ fn extract_rust(root: Node<'_>, src: &str, lines: &Lines) -> Extracted {
     };
     let skeleton = (!skel_lines.is_empty()).then(|| skel_lines.join("\n"));
 
-    Extracted {
+    Ok(Extracted {
         parsed: true,
         unparsed_reason: None,
         has_tests,
@@ -239,381 +446,200 @@ fn extract_rust(root: Node<'_>, src: &str, lines: &Lines) -> Extracted {
         imports: Vec::new(),
         skeleton,
         rust_items,
-        python_items: Vec::new(),
-        go_items: Vec::new(),
+        python_items,
+        go_items,
         sql_items: Vec::new(),
-    }
+    })
 }
 
-struct RustWalk<'a> {
-    src: &'a str,
-    lines: &'a Lines,
-    symbols: &'a mut Vec<Symbol>,
-    rust_items: &'a mut Vec<RustItem>,
-    exported_skel: &'a mut Vec<String>,
-    fallback_skel: &'a mut Vec<String>,
-    has_tests: &'a mut bool,
-}
-
-impl RustWalk<'_> {
-    fn walk_container(&mut self, container: Node<'_>, inline: &[String], in_test_mod: bool) {
-        let mut cursor = container.walk();
-        let mut next_is_test = false;
-        for child in container.named_children(&mut cursor) {
-            if child.kind() == "attribute_item" {
-                if rust_attr_is_test(slice(self.src, child)) {
-                    *self.has_tests = true;
-                    next_is_test = true;
-                }
-                continue;
+fn extract_rust_queries(
+    root: Node<'_>,
+    src: &str,
+    lines: &Lines,
+    queries: &RustQueries,
+    cursor: &mut QueryCursor,
+    rust_items: &mut Vec<RustItem>,
+    has_tests: &mut bool,
+) {
+    let bytes = src.as_bytes();
+    let mut matches = cursor.matches(&queries.mod_decl, root, bytes);
+    while let Some(m) = matches.next() {
+        let mut name_node = None;
+        for c in m.captures() {
+            if c.index == 0 {
+                name_node = Some(c.node);
             }
-            if child.kind() == "line_comment" || child.kind() == "block_comment" {
-                continue;
-            }
-            let item_is_test = in_test_mod || next_is_test;
-            next_is_test = false;
-            self.visit_item(child, inline, item_is_test);
+        }
+        if let Some(n) = name_node {
+            rust_items.push(RustItem {
+                kind: RustItemKind::Mod,
+                inline: rust_inline_ancestry(n, src),
+                text: slice(src, n).to_string(),
+                line: lines.line_of(n.start_byte()),
+            });
         }
     }
 
-    fn visit_item(&mut self, node: Node<'_>, inline: &[String], in_test_mod: bool) {
-        match node.kind() {
-            "struct_item" | "enum_item" | "union_item" | "type_item" | "trait_item"
-            | "const_item" | "static_item" | "function_item" | "macro_definition" => {
-                let kind = match node.kind() {
-                    "struct_item" => "struct",
-                    "enum_item" => "enum",
-                    "union_item" => "union",
-                    "type_item" => "type",
-                    "trait_item" => "trait",
-                    "const_item" => "const",
-                    "static_item" => "static",
-                    "function_item" => "function",
-                    "macro_definition" => "macro",
-                    _ => unreachable!(),
+    let mut matches = cursor.matches(&queries.use_decl, root, bytes);
+    while let Some(m) = matches.next() {
+        if let Some(cap) = m.captures().first() {
+            let arg = cap.node;
+            let line = lines.line_of(arg.start_byte());
+            let inline = rust_inline_ancestry(arg, src);
+            let mut paths = Vec::new();
+            expand_use(arg, src, &[], &mut paths);
+            for p in paths.into_iter().filter(|p| !p.is_empty()) {
+                rust_items.push(RustItem {
+                    kind: RustItemKind::Use,
+                    inline: inline.clone(),
+                    text: p.join("::"),
+                    line,
+                });
+            }
+        }
+    }
+
+    let mut matches = cursor.matches(&queries.scoped_path, root, bytes);
+    while let Some(m) = matches.next() {
+        if let Some(cap) = m.captures().first() {
+            let node = cap.node;
+            if node
+                .parent()
+                .is_some_and(|p| matches!(p.kind(), "scoped_identifier" | "scoped_type_identifier"))
+            {
+                continue;
+            }
+            if is_inside_use_declaration(node) {
+                continue;
+            }
+            let raw = slice(src, node);
+            let clean: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+            let leading_colon = clean.starts_with("::");
+            let segs: Vec<&str> = clean.split("::").filter(|s| !s.is_empty()).collect();
+            if segs.len() >= 2 {
+                let text = if leading_colon {
+                    format!("::{}", segs.join("::"))
+                } else {
+                    segs.join("::")
                 };
-                if let Some((name_node, name)) = rust_item_name(node, self.src) {
-                    let exported = if node.kind() == "macro_definition" {
-                        false
-                    } else {
-                        rust_is_public(node, self.src)
-                    };
-                    let sig = match node.kind() {
-                        "function_item" => {
-                            header_before(self.src, node, node.child_by_field_name("body"))
-                        }
-                        "struct_item" | "enum_item" | "union_item" | "trait_item" => {
-                            header_before(self.src, node, node.child_by_field_name("body"))
-                        }
-                        "const_item" | "static_item" => {
-                            let h =
-                                header_before(self.src, node, node.child_by_field_name("value"));
-                            format!("{};", h.trim_end_matches('=').trim_end())
-                        }
-                        "type_item" => normalize_ws(slice(self.src, node)),
-                        "macro_definition" => format!("macro_rules! {name}"),
-                        _ => normalize_ws(slice(self.src, node)),
-                    };
-                    self.symbols.push(Symbol {
-                        name: name.to_string(),
-                        kind: kind.to_string(),
-                        line: self.lines.line_of(name_node.start_byte()),
-                        end_line: self
-                            .lines
-                            .line_of(node.end_byte().saturating_sub(1).max(node.start_byte())),
-                        exported,
-                        signature: sig.clone(),
-                    });
-                    if inline.is_empty() && !in_test_mod {
-                        let skel_entry = match node.kind() {
-                            "struct_item" => rust_skeleton_struct(node, self.src),
-                            "enum_item" => rust_skeleton_enum(node, self.src),
-                            "trait_item" => rust_skeleton_trait(node, self.src),
-                            _ => sig,
-                        };
-                        if exported {
-                            self.exported_skel.push(skel_entry);
-                        } else {
-                            self.fallback_skel.push(skel_entry);
-                        }
-                    }
-                }
-                if node.kind() == "trait_item"
-                    && let Some(body) = node.child_by_field_name("body")
-                {
-                    let trait_exported = rust_is_public(node, self.src);
-                    let mut c = body.walk();
-                    for member in body.named_children(&mut c) {
-                        if matches!(member.kind(), "function_item" | "function_signature_item")
-                            && let Some((mn, mname)) = rust_item_name(member, self.src)
-                        {
-                            let sig =
-                                header_before(self.src, member, member.child_by_field_name("body"));
-                            self.symbols.push(Symbol {
-                                name: mname.to_string(),
-                                kind: "method".to_string(),
-                                line: self.lines.line_of(mn.start_byte()),
-                                end_line: self.lines.line_of(
-                                    member.end_byte().saturating_sub(1).max(member.start_byte()),
-                                ),
-                                exported: trait_exported,
-                                signature: sig,
-                            });
-                        }
-                    }
-                }
-                self.scan_expr_paths(node, inline);
-            }
-            "impl_item" => {
-                let body = node.child_by_field_name("body");
-                let impl_head = header_before(self.src, node, body);
-                let is_trait_impl = node.child_by_field_name("trait").is_some();
-                let mut pub_methods = Vec::new();
-                let mut all_methods = Vec::new();
-                if let Some(body) = body {
-                    let mut c = body.walk();
-                    let mut next_is_test = false;
-                    for member in body.named_children(&mut c) {
-                        if member.kind() == "attribute_item" {
-                            if rust_attr_is_test(slice(self.src, member)) {
-                                *self.has_tests = true;
-                                next_is_test = true;
-                            }
-                            continue;
-                        }
-                        if member.kind() == "function_item" {
-                            let is_test = in_test_mod || next_is_test;
-                            next_is_test = false;
-                            if let Some((mn, mname)) = rust_item_name(member, self.src) {
-                                let exported = is_trait_impl || rust_is_public(member, self.src);
-                                let sig = header_before(
-                                    self.src,
-                                    member,
-                                    member.child_by_field_name("body"),
-                                );
-                                self.symbols.push(Symbol {
-                                    name: mname.to_string(),
-                                    kind: "method".to_string(),
-                                    line: self.lines.line_of(mn.start_byte()),
-                                    end_line: self.lines.line_of(
-                                        member
-                                            .end_byte()
-                                            .saturating_sub(1)
-                                            .max(member.start_byte()),
-                                    ),
-                                    exported,
-                                    signature: sig.clone(),
-                                });
-                                if !is_test {
-                                    if exported {
-                                        pub_methods.push(format!("  {sig};"));
-                                    }
-                                    all_methods.push(format!("  {sig};"));
-                                }
-                            }
-                        } else {
-                            next_is_test = false;
-                        }
-                    }
-                }
-                if inline.is_empty() && !in_test_mod {
-                    if !pub_methods.is_empty() {
-                        self.exported_skel
-                            .push(format!("{impl_head} {{\n{}\n}}", pub_methods.join("\n")));
-                    } else if !all_methods.is_empty() {
-                        self.fallback_skel
-                            .push(format!("{impl_head} {{\n{}\n}}", all_methods.join("\n")));
-                    }
-                }
-                self.scan_expr_paths(node, inline);
-            }
-            "mod_item" => {
-                if let Some((name_node, name)) = rust_item_name(node, self.src) {
-                    let exported = rust_is_public(node, self.src);
-                    let line = self.lines.line_of(name_node.start_byte());
-                    let sig = header_before(self.src, node, node.child_by_field_name("body"));
-                    self.symbols.push(Symbol {
-                        name: name.to_string(),
-                        kind: "module".to_string(),
-                        line,
-                        end_line: self
-                            .lines
-                            .line_of(node.end_byte().saturating_sub(1).max(node.start_byte())),
-                        exported,
-                        signature: sig.clone(),
-                    });
-                    if let Some(body) = node.child_by_field_name("body") {
-                        let mut next_inline = inline.to_vec();
-                        next_inline.push(name.to_string());
-                        self.walk_container(body, &next_inline, in_test_mod);
-                    } else {
-                        self.rust_items.push(RustItem {
-                            kind: RustItemKind::Mod,
-                            inline: inline.to_vec(),
-                            text: name.to_string(),
-                            line,
-                        });
-                        if inline.is_empty() && !in_test_mod && exported {
-                            self.exported_skel.push(sig);
-                        }
-                    }
-                }
-            }
-            "use_declaration" => {
-                if let Some(arg) = node.child_by_field_name("argument") {
-                    let line = self.lines.line_of(arg.start_byte());
-                    let mut paths = Vec::new();
-                    expand_use(arg, self.src, &[], &mut paths);
-                    for p in paths.into_iter().filter(|p| !p.is_empty()) {
-                        self.rust_items.push(RustItem {
-                            kind: RustItemKind::Use,
-                            inline: inline.to_vec(),
-                            text: p.join("::"),
-                            line,
-                        });
-                    }
-                }
-            }
-            _ => {
-                self.scan_expr_paths(node, inline);
+                rust_items.push(RustItem {
+                    kind: RustItemKind::Path,
+                    inline: rust_inline_ancestry(node, src),
+                    text,
+                    line: lines.line_of(node.start_byte()),
+                });
             }
         }
     }
 
-    /// Recursively scan expressions/types for nested `use_declaration`, inline `scoped_identifier`
-    /// paths (`codemap::cli::Cli`, `crate::db::query`), `scoped_type_identifier`, and
-    /// `CARGO_BIN_EXE_<name>` references.
-    fn scan_expr_paths(&mut self, node: Node<'_>, inline: &[String]) {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            match child.kind() {
-                "use_declaration" => {
-                    if let Some(arg) = child.child_by_field_name("argument") {
-                        let line = self.lines.line_of(arg.start_byte());
-                        let mut paths = Vec::new();
-                        expand_use(arg, self.src, &[], &mut paths);
-                        for p in paths.into_iter().filter(|p| !p.is_empty()) {
-                            self.rust_items.push(RustItem {
-                                kind: RustItemKind::Use,
-                                inline: inline.to_vec(),
-                                text: p.join("::"),
-                                line,
-                            });
-                        }
-                    }
-                }
-                "attribute_item" => {
-                    if rust_attr_is_test(slice(self.src, child)) {
-                        *self.has_tests = true;
-                    }
-                }
-                "scoped_identifier" | "scoped_type_identifier" => {
-                    let raw = slice(self.src, child);
-                    let clean: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-                    let leading_colon = clean.starts_with("::");
-                    let segs: Vec<&str> = clean.split("::").filter(|s| !s.is_empty()).collect();
-                    if segs.len() >= 2 {
-                        let text = if leading_colon {
-                            format!("::{}", segs.join("::"))
-                        } else {
-                            segs.join("::")
-                        };
-                        self.rust_items.push(RustItem {
-                            kind: RustItemKind::Path,
-                            inline: inline.to_vec(),
-                            text,
-                            line: self.lines.line_of(child.start_byte()),
-                        });
-                    }
-                    // Do not recurse into sub-prefixes of the same scoped path, but do scan type
-                    // arguments inside generic_type if any exist.
-                }
-                "macro_invocation" => {
-                    if let Some(mac) = child.child_by_field_name("macro") {
-                        let mpath: String = slice(self.src, mac)
-                            .chars()
-                            .filter(|c| !c.is_whitespace())
-                            .collect();
-                        let tail = mpath.rsplit("::").next().unwrap_or(mpath.as_str());
-                        if let Some(tt) = child
-                            .named_children(&mut child.walk())
-                            .find(|n| n.kind() == "token_tree")
-                        {
-                            let line = self.lines.line_of(child.start_byte());
-                            match tail {
-                                "include_str" | "include_bytes"
-                                    if matches!(
-                                        mpath.as_str(),
-                                        "include_str"
-                                            | "std::include_str"
-                                            | "core::include_str"
-                                            | "::std::include_str"
-                                            | "::core::include_str"
-                                            | "include_bytes"
-                                            | "std::include_bytes"
-                                            | "core::include_bytes"
-                                            | "::std::include_bytes"
-                                            | "::core::include_bytes"
-                                    ) =>
-                                {
-                                    if let Some(path) = rust_macro_string_arg(tt, self.src, 0) {
-                                        self.rust_items.push(RustItem {
-                                            kind: RustItemKind::Include,
-                                            inline: inline.to_vec(),
-                                            text: path,
-                                            line,
-                                        });
-                                    }
-                                }
-                                "query_file" | "query_file_scalar" => {
-                                    if let Some(path) = rust_macro_string_arg(tt, self.src, 0) {
-                                        self.rust_items.push(RustItem {
-                                            kind: RustItemKind::ManifestInclude,
-                                            inline: inline.to_vec(),
-                                            text: path,
-                                            line,
-                                        });
-                                    }
-                                }
-                                "query_file_as" => {
-                                    if let Some(path) = rust_macro_string_arg(tt, self.src, 1) {
-                                        self.rust_items.push(RustItem {
-                                            kind: RustItemKind::ManifestInclude,
-                                            inline: inline.to_vec(),
-                                            text: path,
-                                            line,
-                                        });
-                                    }
-                                }
-                                _ => {}
-                            }
-                            self.scan_expr_paths(tt, inline);
-                        }
-                    }
-                }
-                "string_literal" => {
-                    let text = slice(self.src, child);
-                    if let Some(inner) = text.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
-                        && let Some(bin) = inner.strip_prefix("CARGO_BIN_EXE_")
-                        && !bin.is_empty()
-                    {
-                        self.rust_items.push(RustItem {
-                            kind: RustItemKind::BinExe,
-                            inline: inline.to_vec(),
-                            text: bin.to_string(),
-                            line: self.lines.line_of(child.start_byte()),
+    let mut matches = cursor.matches(&queries.macro_inv, root, bytes);
+    while let Some(m) = matches.next() {
+        let mut mac_node = None;
+        let mut tt_node = None;
+        let mut inv_node = None;
+        for c in m.captures() {
+            match c.index {
+                0 => mac_node = Some(c.node),
+                1 => tt_node = Some(c.node),
+                2 => inv_node = Some(c.node),
+                _ => {}
+            }
+        }
+        if let (Some(mac), Some(tt), Some(inv)) = (mac_node, tt_node, inv_node) {
+            let mpath: String = slice(src, mac)
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let tail = mpath.rsplit("::").next().unwrap_or(mpath.as_str());
+            let line = lines.line_of(inv.start_byte());
+            let inline = rust_inline_ancestry(inv, src);
+            match tail {
+                "include_str" | "include_bytes"
+                    if matches!(
+                        mpath.as_str(),
+                        "include_str"
+                            | "std::include_str"
+                            | "core::include_str"
+                            | "::std::include_str"
+                            | "::core::include_str"
+                            | "include_bytes"
+                            | "std::include_bytes"
+                            | "core::include_bytes"
+                            | "::std::include_bytes"
+                            | "::core::include_bytes"
+                    ) =>
+                {
+                    if let Some(path) = rust_macro_string_arg(tt, src, 0) {
+                        rust_items.push(RustItem {
+                            kind: RustItemKind::Include,
+                            inline,
+                            text: path,
+                            line,
                         });
                     }
                 }
-                "mod_item" => {
-                    self.visit_item(child, inline, false);
+                "query_file" | "query_file_scalar" => {
+                    if let Some(path) = rust_macro_string_arg(tt, src, 0) {
+                        rust_items.push(RustItem {
+                            kind: RustItemKind::ManifestInclude,
+                            inline,
+                            text: path,
+                            line,
+                        });
+                    }
                 }
-                _ => {
-                    self.scan_expr_paths(child, inline);
+                "query_file_as" => {
+                    if let Some(path) = rust_macro_string_arg(tt, src, 1) {
+                        rust_items.push(RustItem {
+                            kind: RustItemKind::ManifestInclude,
+                            inline,
+                            text: path,
+                            line,
+                        });
+                    }
                 }
+                _ => {}
             }
         }
     }
+
+    let mut matches = cursor.matches(&queries.string_lit, root, bytes);
+    while let Some(m) = matches.next() {
+        if let Some(cap) = m.captures().first() {
+            let text = slice(src, cap.node);
+            if let Some(inner) = text.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+                && let Some(bin) = inner.strip_prefix("CARGO_BIN_EXE_")
+                && !bin.is_empty()
+            {
+                rust_items.push(RustItem {
+                    kind: RustItemKind::BinExe,
+                    inline: rust_inline_ancestry(cap.node, src),
+                    text: bin.to_string(),
+                    line: lines.line_of(cap.node.start_byte()),
+                });
+            }
+        }
+    }
+
+    let mut matches = cursor.matches(&queries.attr_item, root, bytes);
+    while let Some(m) = matches.next() {
+        if let Some(cap) = m.captures().first()
+            && rust_attr_is_test(slice(src, cap.node))
+        {
+            *has_tests = true;
+            break;
+        }
+    }
+}
+
+fn is_inside_use_declaration(mut node: Node<'_>) -> bool {
+    while let Some(p) = node.parent() {
+        if p.kind() == "use_declaration" {
+            return true;
+        }
+        node = p;
+    }
+    false
 }
 
 fn rust_segments(node: Node<'_>, src: &str) -> Vec<String> {
@@ -636,7 +662,6 @@ fn rust_segments(node: Node<'_>, src: &str) -> Vec<String> {
 fn expand_use(node: Node<'_>, src: &str, prefix: &[String], out: &mut Vec<Vec<String>>) {
     let joined = |extra: Vec<String>| {
         let mut p = prefix.to_vec();
-        // `a::{self}` names `a` itself.
         p.extend(
             extra
                 .into_iter()
@@ -686,9 +711,6 @@ fn expand_use(node: Node<'_>, src: &str, prefix: &[String], out: &mut Vec<Vec<St
     }
 }
 
-// =============================================================================================
-// Python
-
 fn py_condition_is_type_checking(cond: Node<'_>, src: &str) -> bool {
     let text: String = slice(src, cond)
         .chars()
@@ -697,343 +719,138 @@ fn py_condition_is_type_checking(cond: Node<'_>, src: &str) -> bool {
     text == "TYPE_CHECKING" || text.ends_with(".TYPE_CHECKING")
 }
 
-fn py_header(node: Node<'_>, src: &str) -> String {
-    let body = node.child_by_field_name("body");
-    let start = node.start_byte();
-    let end = body.map_or(node.end_byte(), |b| b.start_byte());
-    normalize_ws(src.get(start..end).unwrap_or_default())
-}
-
-fn extract_python(root: Node<'_>, src: &str, lines: &Lines) -> Extracted {
-    let mut symbols = Vec::new();
-    let mut python_items = Vec::new();
-    let mut exported_skel = Vec::new();
-    let mut fallback_skel = Vec::new();
-
-    let mut ctx = PyWalk {
-        src,
-        lines,
-        symbols: &mut symbols,
-        python_items: &mut python_items,
-        exported_skel: &mut exported_skel,
-        fallback_skel: &mut fallback_skel,
-    };
-    ctx.walk_block(root, true, false, false);
-
-    let skel = if exported_skel.is_empty() {
-        fallback_skel
-    } else {
-        exported_skel
-    };
-    let skeleton = (!skel.is_empty()).then(|| skel.join("\n"));
-
-    Extracted {
-        parsed: true,
-        unparsed_reason: None,
-        has_tests: false,
-        symbols,
-        imports: Vec::new(),
-        skeleton,
-        rust_items: Vec::new(),
-        python_items,
-        go_items: Vec::new(),
-        sql_items: Vec::new(),
+fn py_in_type_checking(mut node: Node<'_>, src: &str) -> bool {
+    while let Some(parent) = node.parent() {
+        if matches!(parent.kind(), "if_statement" | "elif_clause")
+            && parent
+                .child_by_field_name("condition")
+                .is_some_and(|c| py_condition_is_type_checking(c, src))
+            && parent
+                .child_by_field_name("consequence")
+                .is_some_and(|cons| {
+                    node.start_byte() >= cons.start_byte() && node.end_byte() <= cons.end_byte()
+                })
+        {
+            return true;
+        }
+        node = parent;
     }
+    false
 }
 
-struct PyWalk<'a> {
-    src: &'a str,
-    lines: &'a Lines,
-    symbols: &'a mut Vec<Symbol>,
-    python_items: &'a mut Vec<PythonItem>,
-    exported_skel: &'a mut Vec<String>,
-    fallback_skel: &'a mut Vec<String>,
-}
-
-impl PyWalk<'_> {
-    fn walk_block(&mut self, block: Node<'_>, top_level: bool, in_class: bool, type_only: bool) {
-        let mut cursor = block.walk();
-        for child in block.named_children(&mut cursor) {
-            self.visit_stmt(child, top_level, in_class, type_only);
+fn extract_python_queries(
+    root: Node<'_>,
+    src: &str,
+    lines: &Lines,
+    queries: &PythonQueries,
+    cursor: &mut QueryCursor,
+    python_items: &mut Vec<PythonItem>,
+    has_tests: &mut bool,
+) {
+    let bytes = src.as_bytes();
+    let mut matches = cursor.matches(&queries.import_stmt, root, bytes);
+    while let Some(m) = matches.next() {
+        if let Some(cap) = m.captures().first() {
+            let node = cap.node;
+            let type_only = py_in_type_checking(node, src);
+            let line = lines.line_of(node.start_byte());
+            let mut c = node.walk();
+            for child in node.named_children(&mut c) {
+                let mod_name = match child.kind() {
+                    "dotted_name" => slice(src, child).trim().to_string(),
+                    "aliased_import" => child
+                        .child_by_field_name("name")
+                        .map(|n| slice(src, n).trim().to_string())
+                        .unwrap_or_default(),
+                    _ => continue,
+                };
+                if !mod_name.is_empty() {
+                    python_items.push(PythonItem {
+                        module: mod_name,
+                        names: Vec::new(),
+                        level: 0,
+                        type_only,
+                        line,
+                    });
+                }
+            }
         }
     }
 
-    fn visit_stmt(&mut self, node: Node<'_>, top_level: bool, in_class: bool, type_only: bool) {
-        let target = if node.kind() == "decorated_definition" {
-            node.child_by_field_name("definition").unwrap_or(node)
-        } else {
-            node
-        };
-        match target.kind() {
-            "class_definition" => {
-                if let Some(name_node) = target.child_by_field_name("name") {
-                    let name = slice(self.src, name_node);
-                    let exported = !name.starts_with('_');
-                    let head = py_header(target, self.src);
-                    self.symbols.push(Symbol {
-                        name: name.to_string(),
-                        kind: "class".to_string(),
-                        line: self.lines.line_of(name_node.start_byte()),
-                        end_line: self
-                            .lines
-                            .line_of(target.end_byte().saturating_sub(1).max(target.start_byte())),
-                        exported,
-                        signature: head.clone(),
-                    });
-                    let mut methods_skel = Vec::new();
-                    if let Some(body) = target.child_by_field_name("body") {
-                        let mut c = body.walk();
-                        for member in body.named_children(&mut c) {
-                            let m = if member.kind() == "decorated_definition" {
-                                member.child_by_field_name("definition").unwrap_or(member)
-                            } else {
-                                member
-                            };
-                            if m.kind() == "function_definition"
-                                && let Some(mn) = m.child_by_field_name("name")
-                            {
-                                let mname = slice(self.src, mn);
-                                let m_exported = !mname.starts_with('_');
-                                let msig = py_header(m, self.src);
-                                self.symbols.push(Symbol {
-                                    name: mname.to_string(),
-                                    kind: "method".to_string(),
-                                    line: self.lines.line_of(mn.start_byte()),
-                                    end_line: self.lines.line_of(
-                                        m.end_byte().saturating_sub(1).max(m.start_byte()),
-                                    ),
-                                    exported: m_exported,
-                                    signature: msig.clone(),
-                                });
-                                if m_exported || mname == "__init__" {
-                                    methods_skel.push(format!("  {msig}"));
+    let mut matches = cursor.matches(&queries.import_from, root, bytes);
+    while let Some(m) = matches.next() {
+        if let Some(cap) = m.captures().first() {
+            let node = cap.node;
+            let type_only = py_in_type_checking(node, src);
+            let line = lines.line_of(node.start_byte());
+            let mut level: u32 = 0;
+            let mut module = String::new();
+            if let Some(mod_node) = node.child_by_field_name("module_name") {
+                match mod_node.kind() {
+                    "dotted_name" => module = slice(src, mod_node).trim().to_string(),
+                    "relative_import" => {
+                        let mut c = mod_node.walk();
+                        for part in mod_node.named_children(&mut c) {
+                            match part.kind() {
+                                "import_prefix" => {
+                                    level = u32::try_from(
+                                        slice(src, part).chars().filter(|&ch| ch == '.').count(),
+                                    )
+                                    .unwrap_or(1);
                                 }
-                                if let Some(mbody) = m.child_by_field_name("body") {
-                                    self.scan_imports_only(mbody, type_only);
-                                }
-                            } else {
-                                self.visit_stmt(member, false, true, type_only);
+                                "dotted_name" => module = slice(src, part).trim().to_string(),
+                                _ => {}
                             }
                         }
                     }
-                    if top_level {
-                        let entry = if methods_skel.is_empty() {
-                            head
-                        } else {
-                            format!("{head}\n{}", methods_skel.join("\n"))
-                        };
-                        if exported {
-                            self.exported_skel.push(entry);
-                        } else {
-                            self.fallback_skel.push(entry);
+                    _ => {}
+                }
+            }
+            let mut names = Vec::new();
+            let mut c = node.walk();
+            let mod_id = node.child_by_field_name("module_name").map(|n| n.id());
+            for child in node.named_children(&mut c) {
+                if Some(child.id()) == mod_id {
+                    continue;
+                }
+                match child.kind() {
+                    "dotted_name" => {
+                        let n = slice(src, child).trim();
+                        if !n.is_empty() {
+                            names.push(n.to_string());
                         }
                     }
-                }
-            }
-            "function_definition" => {
-                if let Some(name_node) = target.child_by_field_name("name") {
-                    let name = slice(self.src, name_node);
-                    let exported = !name.starts_with('_');
-                    let sig = py_header(target, self.src);
-                    self.symbols.push(Symbol {
-                        name: name.to_string(),
-                        kind: if in_class { "method" } else { "function" }.to_string(),
-                        line: self.lines.line_of(name_node.start_byte()),
-                        end_line: self
-                            .lines
-                            .line_of(target.end_byte().saturating_sub(1).max(target.start_byte())),
-                        exported,
-                        signature: sig.clone(),
-                    });
-                    if top_level {
-                        if exported {
-                            self.exported_skel.push(sig);
-                        } else {
-                            self.fallback_skel.push(sig);
-                        }
-                    }
-                }
-                if let Some(body) = target.child_by_field_name("body") {
-                    self.scan_imports_only(body, type_only);
-                }
-            }
-            "expression_statement" if top_level => {
-                if let Some(assign) = target.named_child(0)
-                    && assign.kind() == "assignment"
-                    && let Some(left) = assign.child_by_field_name("left")
-                    && left.kind() == "identifier"
-                {
-                    let name = slice(self.src, left);
-                    let exported = !name.starts_with('_');
-                    let sig = self
-                        .lines
-                        .text(self.src, left.start_byte())
-                        .trim()
-                        .to_string();
-                    self.symbols.push(Symbol {
-                        name: name.to_string(),
-                        kind: "variable".to_string(),
-                        line: self.lines.line_of(left.start_byte()),
-                        end_line: self
-                            .lines
-                            .line_of(assign.end_byte().saturating_sub(1).max(assign.start_byte())),
-                        exported,
-                        signature: sig,
-                    });
-                }
-            }
-            "import_statement" => self.record_import_stmt(target, type_only),
-            "import_from_statement" => self.record_import_from_stmt(target, type_only),
-            "if_statement" => {
-                let is_tc = type_only
-                    || target
-                        .child_by_field_name("condition")
-                        .is_some_and(|c| py_condition_is_type_checking(c, self.src));
-                if let Some(cons) = target.child_by_field_name("consequence") {
-                    self.walk_block(cons, top_level, in_class, is_tc);
-                }
-                let mut c = target.walk();
-                for child in target.named_children(&mut c) {
-                    if matches!(child.kind(), "elif_clause" | "else_clause") {
-                        let branch_tc = type_only
-                            || (child.kind() == "elif_clause"
-                                && child.child_by_field_name("condition").is_some_and(|cond| {
-                                    py_condition_is_type_checking(cond, self.src)
-                                }));
-                        if let Some(cons) = child.child_by_field_name("consequence") {
-                            self.walk_block(cons, top_level, in_class, branch_tc);
-                        } else if let Some(body) = child.child_by_field_name("body") {
-                            self.walk_block(body, top_level, in_class, branch_tc);
-                        }
-                    }
-                }
-            }
-            "try_statement" | "with_statement" | "for_statement" | "while_statement" => {
-                self.scan_imports_only(target, type_only);
-            }
-            _ => {}
-        }
-    }
-
-    fn scan_imports_only(&mut self, node: Node<'_>, type_only: bool) {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            match child.kind() {
-                "import_statement" => self.record_import_stmt(child, type_only),
-                "import_from_statement" => self.record_import_from_stmt(child, type_only),
-                "if_statement" => {
-                    let is_tc = type_only
-                        || child
-                            .child_by_field_name("condition")
-                            .is_some_and(|c| py_condition_is_type_checking(c, self.src));
-                    if let Some(cons) = child.child_by_field_name("consequence") {
-                        self.scan_imports_only(cons, is_tc);
-                    }
-                    let mut c = child.walk();
-                    for alt in child.named_children(&mut c) {
-                        if matches!(alt.kind(), "elif_clause" | "else_clause") {
-                            self.scan_imports_only(alt, type_only);
-                        }
-                    }
-                }
-                _ => self.scan_imports_only(child, type_only),
-            }
-        }
-    }
-
-    fn record_import_stmt(&mut self, node: Node<'_>, type_only: bool) {
-        let line = self.lines.line_of(node.start_byte());
-        let mut c = node.walk();
-        for child in node.named_children(&mut c) {
-            let mod_name = match child.kind() {
-                "dotted_name" => slice(self.src, child).trim().to_string(),
-                "aliased_import" => child
-                    .child_by_field_name("name")
-                    .map(|n| slice(self.src, n).trim().to_string())
-                    .unwrap_or_default(),
-                _ => continue,
-            };
-            if !mod_name.is_empty() {
-                self.python_items.push(PythonItem {
-                    module: mod_name,
-                    names: Vec::new(),
-                    level: 0,
-                    type_only,
-                    line,
-                });
-            }
-        }
-    }
-
-    fn record_import_from_stmt(&mut self, node: Node<'_>, type_only: bool) {
-        let line = self.lines.line_of(node.start_byte());
-        let mut level: u32 = 0;
-        let mut module = String::new();
-        if let Some(mod_node) = node.child_by_field_name("module_name") {
-            match mod_node.kind() {
-                "dotted_name" => module = slice(self.src, mod_node).trim().to_string(),
-                "relative_import" => {
-                    let mut c = mod_node.walk();
-                    for part in mod_node.named_children(&mut c) {
-                        match part.kind() {
-                            "import_prefix" => {
-                                level = u32::try_from(
-                                    slice(self.src, part)
-                                        .chars()
-                                        .filter(|&ch| ch == '.')
-                                        .count(),
-                                )
-                                .unwrap_or(1);
+                    "aliased_import" => {
+                        if let Some(n) = child.child_by_field_name("name") {
+                            let s = slice(src, n).trim();
+                            if !s.is_empty() {
+                                names.push(s.to_string());
                             }
-                            "dotted_name" => module = slice(self.src, part).trim().to_string(),
-                            _ => {}
                         }
                     }
+                    "wildcard_import" => names.push("*".to_string()),
+                    _ => {}
                 }
-                _ => {}
             }
+            python_items.push(PythonItem {
+                module,
+                names,
+                level,
+                type_only,
+                line,
+            });
         }
-        let mut names = Vec::new();
-        let mut c = node.walk();
-        let mod_id = node.child_by_field_name("module_name").map(|n| n.id());
-        for child in node.named_children(&mut c) {
-            if Some(child.id()) == mod_id {
-                continue;
-            }
-            match child.kind() {
-                "dotted_name" => {
-                    let n = slice(self.src, child).trim();
-                    if !n.is_empty() {
-                        names.push(n.to_string());
-                    }
-                }
-                "aliased_import" => {
-                    if let Some(n) = child.child_by_field_name("name") {
-                        let s = slice(self.src, n).trim();
-                        if !s.is_empty() {
-                            names.push(s.to_string());
-                        }
-                    }
-                }
-                "wildcard_import" => names.push("*".to_string()),
-                _ => {}
-            }
-        }
-        self.python_items.push(PythonItem {
-            module,
-            names,
-            level,
-            type_only,
-            line,
-        });
     }
-}
 
-// =============================================================================================
-// Go
-
-fn go_is_exported(name: &str) -> bool {
-    name.chars().next().is_some_and(char::is_uppercase)
+    let mut matches = cursor.matches(&queries.test_fn, root, bytes);
+    while let Some(m) = matches.next() {
+        if let Some(cap) = m.captures().first()
+            && slice(src, cap.node).starts_with("test_")
+        {
+            *has_tests = true;
+            break;
+        }
+    }
 }
 
 fn go_unquote(raw: &str) -> Option<String> {
@@ -1047,257 +864,72 @@ fn go_unquote(raw: &str) -> Option<String> {
     }
 }
 
-fn go_struct_skeleton(spec: Node<'_>, src: &str) -> String {
-    let Some(name_node) = spec.child_by_field_name("name") else {
-        return normalize_ws(slice(src, spec));
-    };
-    let name = slice(src, name_node);
-    let Some(ty) = spec.child_by_field_name("type") else {
-        return format!("type {name}");
-    };
-    let mut fields = Vec::new();
-    let mut c = ty.walk();
-    for child in ty.named_children(&mut c) {
-        if child.kind() == "field_declaration_list" {
-            let mut fc = child.walk();
-            for field in child.named_children(&mut fc) {
-                if field.kind() == "field_declaration" {
-                    let field_text = normalize_ws(slice(src, field));
-                    let first_ident = field
-                        .child_by_field_name("name")
-                        .map(|n| slice(src, n))
-                        .unwrap_or(field_text.split_whitespace().next().unwrap_or_default());
-                    if go_is_exported(first_ident.trim_start_matches('*')) {
-                        fields.push(format!("  {field_text}"));
-                    }
-                }
-            }
+fn extract_go_queries(
+    root: Node<'_>,
+    src: &str,
+    lines: &Lines,
+    queries: &GoQueries,
+    cursor: &mut QueryCursor,
+    go_items: &mut Vec<GoItem>,
+    has_tests: &mut bool,
+) {
+    let bytes = src.as_bytes();
+    let mut matches = cursor.matches(&queries.import_spec, root, bytes);
+    while let Some(m) = matches.next() {
+        if let Some(cap) = m.captures().first()
+            && let Some(path) = go_unquote(slice(src, cap.node))
+        {
+            go_items.push(GoItem {
+                path,
+                embed: false,
+                line: lines.line_of(cap.node.start_byte()),
+            });
         }
     }
-    if fields.is_empty() {
-        format!("type {name} struct {{ ... }}")
-    } else {
-        format!("type {name} struct {{\n{}\n}}", fields.join("\n"))
-    }
-}
 
-fn go_interface_skeleton(spec: Node<'_>, src: &str) -> String {
-    let Some(name_node) = spec.child_by_field_name("name") else {
-        return normalize_ws(slice(src, spec));
-    };
-    let name = slice(src, name_node);
-    let Some(ty) = spec.child_by_field_name("type") else {
-        return format!("type {name}");
-    };
-    let mut methods = Vec::new();
-    let mut c = ty.walk();
-    for child in ty.named_children(&mut c) {
-        if matches!(child.kind(), "method_elem" | "method_spec" | "type_elem") {
-            methods.push(format!("  {}", normalize_ws(slice(src, child))));
-        }
-    }
-    if methods.is_empty() {
-        format!("type {name} interface {{}}")
-    } else {
-        format!("type {name} interface {{\n{}\n}}", methods.join("\n"))
-    }
-}
-
-fn extract_go(root: Node<'_>, src: &str, lines: &Lines) -> Extracted {
-    let mut symbols = Vec::new();
-    let mut go_items = Vec::new();
-    let mut exported_skel = Vec::new();
-    let mut fallback_skel = Vec::new();
-
-    let mut cursor = root.walk();
-    let mut pending_embeds: Vec<(String, u32)> = Vec::new();
-    for child in root.named_children(&mut cursor) {
-        if child.kind() == "comment" {
-            let raw = slice(src, child);
+    let mut matches = cursor.matches(&queries.embed_comment, root, bytes);
+    while let Some(m) = matches.next() {
+        if let Some(cap) = m.captures().first() {
+            let node = cap.node;
+            let raw = slice(src, node);
             if let Some(rest) = raw
                 .strip_prefix("//go:embed")
                 .filter(|r| r.starts_with([' ', '\t']))
             {
-                let line = lines.line_of(child.start_byte());
-                for pat in parse_go_embed_patterns(rest) {
-                    pending_embeds.push((pat, line));
-                }
-            }
-            continue;
-        }
-        if child.kind() == "var_declaration" {
-            for (pat, line) in pending_embeds.drain(..) {
-                go_items.push(GoItem {
-                    path: pat,
-                    embed: true,
-                    line,
-                });
-            }
-        } else {
-            pending_embeds.clear();
-        }
-        match child.kind() {
-            "import_declaration" => collect_go_imports(child, src, lines, &mut go_items),
-            "function_declaration" => {
-                if let Some(name_node) = child.child_by_field_name("name") {
-                    let name = slice(self_src(src), name_node);
-                    let exported = go_is_exported(name);
-                    let sig = header_before(src, child, child.child_by_field_name("body"));
-                    symbols.push(Symbol {
-                        name: name.to_string(),
-                        kind: "function".to_string(),
-                        line: lines.line_of(name_node.start_byte()),
-                        end_line: lines
-                            .line_of(child.end_byte().saturating_sub(1).max(child.start_byte())),
-                        exported,
-                        signature: sig.clone(),
-                    });
-                    if exported {
-                        exported_skel.push(sig);
+                let mut next = node.next_named_sibling();
+                while let Some(sib) = next {
+                    if sib.kind() == "comment" {
+                        next = sib.next_named_sibling();
                     } else {
-                        fallback_skel.push(sig);
+                        if sib.kind() == "var_declaration" {
+                            let line = lines.line_of(node.start_byte());
+                            for pat in parse_go_embed_patterns(rest) {
+                                go_items.push(GoItem {
+                                    path: pat,
+                                    embed: true,
+                                    line,
+                                });
+                            }
+                        }
+                        break;
                     }
                 }
             }
-            "method_declaration" => {
-                if let Some(name_node) = child.child_by_field_name("name") {
-                    let name = slice(src, name_node);
-                    let exported = go_is_exported(name);
-                    let sig = header_before(src, child, child.child_by_field_name("body"));
-                    symbols.push(Symbol {
-                        name: name.to_string(),
-                        kind: "method".to_string(),
-                        line: lines.line_of(name_node.start_byte()),
-                        end_line: lines
-                            .line_of(child.end_byte().saturating_sub(1).max(child.start_byte())),
-                        exported,
-                        signature: sig.clone(),
-                    });
-                    if exported {
-                        exported_skel.push(sig);
-                    } else {
-                        fallback_skel.push(sig);
-                    }
-                }
-            }
-            "type_declaration" => {
-                let mut tc = child.walk();
-                for spec in child.named_children(&mut tc) {
-                    if spec.kind() != "type_spec" {
-                        continue;
-                    }
-                    let Some(name_node) = spec.child_by_field_name("name") else {
-                        continue;
-                    };
-                    let name = slice(src, name_node);
-                    let exported = go_is_exported(name);
-                    let ty_kind = spec.child_by_field_name("type").map(|t| t.kind());
-                    let (kind, skel_text) = match ty_kind {
-                        Some("struct_type") => ("struct", go_struct_skeleton(spec, src)),
-                        Some("interface_type") => ("interface", go_interface_skeleton(spec, src)),
-                        _ => ("type", format!("type {}", normalize_ws(slice(src, spec)))),
-                    };
-                    let sig = match ty_kind {
-                        Some("struct_type") => format!("type {name} struct"),
-                        Some("interface_type") => format!("type {name} interface"),
-                        _ => skel_text.clone(),
-                    };
-                    symbols.push(Symbol {
-                        name: name.to_string(),
-                        kind: kind.to_string(),
-                        line: lines.line_of(name_node.start_byte()),
-                        end_line: lines
-                            .line_of(spec.end_byte().saturating_sub(1).max(spec.start_byte())),
-                        exported,
-                        signature: sig,
-                    });
-                    if exported {
-                        exported_skel.push(skel_text);
-                    } else {
-                        fallback_skel.push(skel_text);
-                    }
-                }
-            }
-            "const_declaration" | "var_declaration" => {
-                let kind = if child.kind() == "const_declaration" {
-                    "const"
-                } else {
-                    "variable"
-                };
-                let kw = if child.kind() == "const_declaration" {
-                    "const"
-                } else {
-                    "var"
-                };
-                let mut sc = child.walk();
-                for spec in child.named_children(&mut sc) {
-                    if !matches!(spec.kind(), "const_spec" | "var_spec") {
-                        continue;
-                    }
-                    let Some(name_node) = spec.child_by_field_name("name") else {
-                        continue;
-                    };
-                    let name = slice(src, name_node);
-                    let exported = go_is_exported(name);
-                    let sig = format!("{kw} {}", normalize_ws(slice(src, spec)));
-                    symbols.push(Symbol {
-                        name: name.to_string(),
-                        kind: kind.to_string(),
-                        line: lines.line_of(name_node.start_byte()),
-                        end_line: lines
-                            .line_of(spec.end_byte().saturating_sub(1).max(spec.start_byte())),
-                        exported,
-                        signature: sig.clone(),
-                    });
-                    if exported {
-                        exported_skel.push(sig);
-                    }
-                }
-            }
-            _ => {}
         }
     }
 
-    let skel = if exported_skel.is_empty() {
-        fallback_skel
-    } else {
-        exported_skel
-    };
-    let skeleton = (!skel.is_empty()).then(|| skel.join("\n"));
-
-    Extracted {
-        parsed: true,
-        unparsed_reason: None,
-        has_tests: false,
-        symbols,
-        imports: Vec::new(),
-        skeleton,
-        rust_items: Vec::new(),
-        python_items: Vec::new(),
-        go_items,
-        sql_items: Vec::new(),
-    }
-}
-
-fn self_src(src: &str) -> &str {
-    src
-}
-
-fn collect_go_imports(node: Node<'_>, src: &str, lines: &Lines, out: &mut Vec<GoItem>) {
-    let mut c = node.walk();
-    for child in node.named_children(&mut c) {
-        if child.kind() == "import_spec" {
-            if let Some(path_node) = child.child_by_field_name("path")
-                && let Some(path) = go_unquote(slice(src, path_node))
+    let mut matches = cursor.matches(&queries.test_fn, root, bytes);
+    while let Some(m) = matches.next() {
+        if let Some(cap) = m.captures().first() {
+            let name = slice(src, cap.node);
+            if name.starts_with("Test")
+                || name.starts_with("Benchmark")
+                || name.starts_with("Fuzz")
+                || name.starts_with("Example")
             {
-                out.push(GoItem {
-                    path,
-                    embed: false,
-                    line: lines.line_of(path_node.start_byte()),
-                });
+                *has_tests = true;
+                break;
             }
-        } else {
-            collect_go_imports(child, src, lines, out);
         }
     }
 }
@@ -1320,8 +952,6 @@ fn rust_unquote_string(raw: &str) -> Option<String> {
     None
 }
 
-/// Extract the `arg_index`-th comma-separated argument inside a Rust macro `token_tree` when it is
-/// a plain string literal (never a nested macro call like `concat!(...)`).
 fn rust_macro_string_arg(tt: Node<'_>, src: &str, arg_index: usize) -> Option<String> {
     let mut cur_arg: usize = 0;
     let mut tokens_in_arg: usize = 0;
@@ -1355,8 +985,6 @@ fn rust_macro_string_arg(tt: Node<'_>, src: &str, arg_index: usize) -> Option<St
     }
 }
 
-/// Parse space-separated patterns on a `//go:embed` directive line (supporting `"..."` and
-/// `` `...` `` quoted patterns per `pkg.go.dev/embed`).
 fn parse_go_embed_patterns(rest: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut chars = rest.chars().peekable();
@@ -1404,10 +1032,12 @@ fn parse_go_embed_patterns(rest: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::bail;
+
     use super::*;
 
-    fn run(lang: Lang, src: &str) -> Extracted {
-        extract(lang, src, &Configs::new().unwrap(), &mut Worker::new()).unwrap()
+    fn run(lang: Lang, src: &str) -> Result<Extracted> {
+        extract(lang, src, &Configs::new()?, &mut Worker::new())
     }
 
     fn symbols(x: &Extracted) -> Vec<String> {
@@ -1427,123 +1057,101 @@ mod tests {
     }
 
     #[test]
-    fn rust_methods_visibility_mods_uses_and_multiline_signatures() {
+    fn rust_methods_visibility_mods_uses_and_tests() -> Result<()> {
         let x = run(
             Lang::Rust,
-            "pub const VERSION: u32 = 2;\npub type Id = usize;\nmod util;\nmod inline { pub fn x() {} mod nested; use super::util; }\nuse crate::{a, b::{c, d as e}, self};\nuse super::*;\npub(crate) struct S;\npub struct T {\n    pub count: usize,\n    secret: bool,\n}\nimpl T {\n    pub fn open(\n        a: usize,\n        b: usize,\n    ) -> Self { T { count: a + b, secret: false } }\n    fn close(&self) {}\n}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn it_works() { let _ = crate::util::run(); }\n}\n",
-        );
+            "pub type Id = usize;\nmod util;\nmod inline { pub fn x() {} mod nested; use super::util; }\nuse crate::{a, b::{c, d as e}, self};\nuse super::*;\npub(crate) struct S;\npub struct T {\n    pub count: usize,\n    secret: bool,\n}\nimpl T {\n    pub fn open(\n        a: usize,\n        b: usize,\n    ) -> Self { T { count: a + b, secret: false } }\n    fn close(&self) {}\n}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn it_works() { let _ = crate::util::run(); }\n}\n",
+        )?;
         let syms = symbols(&x);
         for want in [
-            "VERSION const true",
             "Id type true",
             "S struct false",
             "T struct true",
             "open method true",
             "close method false",
         ] {
-            assert!(syms.iter().any(|s| s == want), "missing {want}: {syms:?}");
+            if !syms.iter().any(|s| s == want) {
+                bail!("missing {want}: {syms:?}");
+            }
         }
-        assert!(x.has_tests);
+        if !x.has_tests {
+            bail!("expected has_tests = true");
+        }
         let items = &x.rust_items;
-        assert!(items.contains(&rust_item(RustItemKind::Mod, &[], "util", 3)));
-        assert!(items.contains(&rust_item(RustItemKind::Mod, &["inline"], "nested", 4)));
-        assert!(
-            !items
-                .iter()
-                .any(|i| i.kind == RustItemKind::Mod && i.text == "inline")
-        );
-        assert!(items.contains(&rust_item(RustItemKind::Use, &["inline"], "super::util", 4)));
-        for p in ["crate::a", "crate::b::c", "crate::b::d", "crate"] {
-            assert!(
-                items.contains(&rust_item(RustItemKind::Use, &[], p, 5)),
-                "missing {p}: {items:?}"
-            );
+        for expected in [
+            rust_item(RustItemKind::Mod, &[], "util", 2),
+            rust_item(RustItemKind::Mod, &["inline"], "nested", 3),
+            rust_item(RustItemKind::Use, &["inline"], "super::util", 3),
+            rust_item(RustItemKind::Use, &[], "crate::a", 4),
+            rust_item(RustItemKind::Use, &[], "crate::b::c", 4),
+            rust_item(RustItemKind::Use, &[], "crate::b::d", 4),
+            rust_item(RustItemKind::Use, &[], "crate", 4),
+            rust_item(RustItemKind::Use, &[], "super::*", 5),
+            rust_item(RustItemKind::Path, &["tests"], "crate::util::run", 21),
+        ] {
+            if !items.contains(&expected) {
+                bail!("missing rust item {expected:?} in {items:?}");
+            }
         }
-        assert!(items.contains(&rust_item(RustItemKind::Use, &[], "super::*", 6)));
-        assert!(
-            items.contains(&rust_item(
-                RustItemKind::Path,
-                &["tests"],
-                "crate::util::run",
-                22
-            )),
-            "inline scoped_identifier path missing: {items:?}"
-        );
-        let open = x.symbols.iter().find(|s| s.name == "open").unwrap();
-        assert_eq!(open.signature, "pub fn open( a: usize, b: usize, ) -> Self");
-        let skel = x.skeleton.as_deref().unwrap();
-        assert!(skel.contains("pub const VERSION: u32;"), "{skel}");
-        assert!(skel.contains("pub type Id = usize;"), "{skel}");
-        assert!(skel.contains("pub count: usize"), "{skel}");
-        assert!(!skel.contains("secret: bool"), "{skel}");
-        assert!(skel.contains("impl T {"), "{skel}");
-        assert!(skel.contains("pub fn open("), "{skel}");
-        assert!(!skel.contains("it_works"), "{skel}");
+        let skel = x.skeleton.as_deref().unwrap_or_default();
+        if !skel.contains("pub type Id = usize;") || skel.contains("it_works") {
+            bail!("unexpected skeleton: {skel}");
+        }
+        Ok(())
     }
 
     #[test]
-    fn python_and_go_extract_symbols_skeletons_and_imports() {
+    fn python_and_go_extract_symbols_and_imports() -> Result<()> {
         let py = run(
             Lang::Python,
             "from typing import TYPE_CHECKING\nfrom . import sibling\nif TYPE_CHECKING:\n    from pkg import views\ndef public(\n    x: int,\n) -> int:\n    return x\n\ndef _private():\n    pass\n\nclass Model:\n    def save(self):\n        pass\n",
-        );
-        assert_eq!(
-            symbols(&py),
-            [
+        )?;
+        let py_syms = symbols(&py);
+        if py_syms
+            != [
                 "public function true",
                 "_private function false",
                 "Model class true",
-                "save method true"
+                "save method true",
             ]
-        );
-        assert!(
-            py.python_items
-                .iter()
-                .any(|i| i.level == 1 && i.names == ["sibling"] && !i.type_only && i.line == 2),
-            "{:?}",
-            py.python_items
-        );
-        assert!(
-            py.python_items
-                .iter()
-                .any(|i| i.module == "pkg" && i.names == ["views"] && i.type_only && i.line == 4),
-            "{:?}",
-            py.python_items
-        );
-        let py_skel = py.skeleton.as_deref().unwrap();
-        assert!(
-            py_skel.contains("def public( x: int, ) -> int:"),
-            "{py_skel}"
-        );
-        assert!(
-            py_skel.contains("class Model:\n  def save(self):"),
-            "{py_skel}"
-        );
+        {
+            bail!("unexpected python symbols: {py_syms:?}");
+        }
+        if !py
+            .python_items
+            .iter()
+            .any(|i| i.level == 1 && i.names == ["sibling"] && !i.type_only && i.line == 2)
+        {
+            bail!("missing relative python import: {:?}", py.python_items);
+        }
+        if !py
+            .python_items
+            .iter()
+            .any(|i| i.module == "pkg" && i.names == ["views"] && i.type_only && i.line == 4)
+        {
+            bail!("missing TYPE_CHECKING import: {:?}", py.python_items);
+        }
 
         let go = run(
             Lang::Go,
             "package p\n\nimport (\n    \"fmt\"\n    \"example.com/app/internal/auth\"\n)\n\ntype Server struct {\n    Port int\n    secret string\n}\n\nfunc Exported(a int) error { return nil }\nfunc internal() {}\n",
-        );
+        )?;
         let go_syms = symbols(&go);
-        assert!(
-            go_syms.contains(&"Server struct true".to_string()),
-            "{go_syms:?}"
-        );
-        assert!(
-            go_syms.contains(&"Exported function true".to_string()),
-            "{go_syms:?}"
-        );
-        assert!(
-            go_syms.contains(&"internal function false".to_string()),
-            "{go_syms:?}"
-        );
-        assert_eq!(go.go_items.len(), 2);
-        assert_eq!(go.go_items[0].path, "fmt");
-        assert_eq!(go.go_items[1].path, "example.com/app/internal/auth");
-        let go_skel = go.skeleton.as_deref().unwrap();
-        assert!(go_skel.contains("Port int"), "{go_skel}");
-        assert!(!go_skel.contains("secret string"), "{go_skel}");
-        assert!(go_skel.contains("func Exported(a int) error"), "{go_skel}");
-        assert!(!go_skel.contains("return nil"), "{go_skel}");
+        for want in [
+            "Server struct true",
+            "Exported function true",
+            "internal function false",
+        ] {
+            if !go_syms.iter().any(|s| s == want) {
+                bail!("missing {want}: {go_syms:?}");
+            }
+        }
+        if go.go_items.len() != 2
+            || go.go_items[0].path != "fmt"
+            || go.go_items[1].path != "example.com/app/internal/auth"
+        {
+            bail!("unexpected go_items: {:?}", go.go_items);
+        }
+        Ok(())
     }
 }

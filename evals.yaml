@@ -64,7 +64,7 @@ questions:
   - id: ci-architectural-gate
     question: How can I enforce zero import cycles and boundary violations in CI with ast-codemap?
     expected:
-      - run codemap diagnostics --json and assert cycles, boundary_violations, and codeowners_errors are empty (for example with jq -e)
+      - run codemap diagnostics --json and assert import_cycles, boundary_violations, and codeowners_errors are empty (for example with jq -e)
     routes:
       - /usage-guide
   - id: codeowners-rules
@@ -127,7 +127,7 @@ questions:
     expected:
       - Claude Code supports --plugin-dir or claude plugin marketplace add jmclaughlin724/ast-codemap && claude plugin install ast-codemap@ast-codemap
       - OpenAI Codex supports codex plugin marketplace add jmclaughlin724/ast-codemap && codex plugin add ast-codemap@ast-codemap or codex mcp add
-      - Google Antigravity supports agy plugin validate and agy plugin install using .antigravity-plugin/plugin.json, mcp_config.json, and hooks.json
+      - Google Antigravity supports agy plugin validate --strict and agy plugin install on antigravity/ast-codemap (plugin.json, mcp_config.json, and skills/ast-codemap/SKILL.md)
       - Hermes Agent supports hermes plugins install jmclaughlin724/ast-codemap && hermes plugins enable ast-codemap using Agent Plugins v1 plugin.json and mcp.json
     routes:
       - /integrations

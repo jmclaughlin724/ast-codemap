@@ -16,11 +16,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "file_path",
-        "old_string",
-        "new_string"
-      ],
+      "required": ["file_path", "old_string", "new_string"],
       "type": "object"
     },
     "FileWriteInput": {
@@ -32,10 +28,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "file_path",
-        "content"
-      ],
+      "required": ["file_path", "content"],
       "type": "object"
     }
   }

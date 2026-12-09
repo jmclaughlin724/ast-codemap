@@ -1,32 +1,113 @@
-#!/usr/bin/env node
+#!/usr/bin/env oxnode
 /**
  * Generate rich, billboard-legible Open Graph & Social Preview cards from live benchmark data:
  *   - public/og/social-card.png (1200x630 — default docs site OG / X / Reddit / Discord card)
  *   - public/og/benchmarks-card.png (1200x630 — dedicated /benchmarks OG card)
  *   - public/og/github-social-preview.png (1280x640 — GitHub Settings > Social preview 2:1 card)
  *
- * Uses takumi-js (already installed by Blume) + Hanken Grotesk & IBM Plex Mono fonts.
+ * Uses takumi-js + Hanken Grotesk & IBM Plex Mono fonts.
  */
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parse as parseToml } from "smol-toml";
 import { render } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
+import { z } from "zod";
+
+if (!import.meta.filename.endsWith(".mts")) {
+  throw new Error(`OG script must execute from a .mts module, got ${import.meta.filename}`);
+}
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const OUT_DIR = join(REPO_ROOT, "public", "og");
 
-const cargoPkg = parseToml(readFileSync(join(REPO_ROOT, "Cargo.toml"), "utf8")).package;
+const OgManifestSchema = z
+  .object({
+    version: z.string(),
+    benchmarks_sha256: z.string(),
+    cards: z.array(
+      z.object({
+        file: z.string(),
+        width: z.number(),
+        height: z.number(),
+      }),
+    ),
+  })
+  .strict();
+
+const CargoMetadataSchema = z.object({
+  packages: z.array(
+    z.object({
+      name: z.string(),
+      version: z.string(),
+    }),
+  ),
+});
+
+const TaskRunSchema = z.object({
+  total_tokens: z.number(),
+  duration_ms: z.number(),
+});
+
+const BlastRadiusTaskSchema = z.object({
+  default: TaskRunSchema.optional(),
+  codemap: TaskRunSchema.optional(),
+  total_reduction_pct: z.number(),
+});
+
+const AgentEntrySchema = z.object({
+  aggregate: z.object({
+    total_reduction_pct: z.number(),
+  }),
+  tasks: z.object({
+    blast_radius: BlastRadiusTaskSchema.optional(),
+  }),
+});
+
+const BenchmarksSchema = z.object({
+  payloads: z.object({
+    blast_radius: z.object({
+      default_tokens_o200k: z.number(),
+      codemap_tokens_o200k: z.number(),
+    }),
+    package_map: z.object({
+      default_tokens_o200k: z.number(),
+      codemap_tokens_o200k: z.number(),
+    }),
+  }),
+  agents: z.object({
+    claude: AgentEntrySchema,
+    codex: AgentEntrySchema,
+    antigravity: AgentEntrySchema,
+    hermes: AgentEntrySchema,
+  }),
+});
+
+function readCrateVersion(): string {
+  const raw = execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const meta = CargoMetadataSchema.parse(JSON.parse(raw));
+  const pkg = meta.packages.find((entry) => entry.name === "ast-codemap");
+  if (!pkg) {
+    throw new Error("cargo metadata returned no ast-codemap package");
+  }
+  return pkg.version;
+}
+
+const CRATE_VERSION = readCrateVersion();
 const BENCH_RAW = readFileSync(
   join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json"),
-  "utf8"
+  "utf8",
 );
-const BENCH = JSON.parse(BENCH_RAW);
+const BENCH = BenchmarksSchema.parse(JSON.parse(BENCH_RAW));
 const BENCH_SHA256 = createHash("sha256").update(BENCH_RAW, "utf8").digest("hex");
 
-function svgDataUri(relPath) {
+function svgDataUri(relPath: string): string {
   const raw = readFileSync(join(REPO_ROOT, relPath), "utf8");
   return `data:image/svg+xml;base64,${Buffer.from(raw, "utf8").toString("base64")}`;
 }
@@ -60,38 +141,51 @@ const PALETTE = {
 const DISPLAY = '"Hanken Grotesk"';
 const MONO = '"IBM Plex Mono"';
 
-function getBlastRadiusRows() {
-  const order = ["antigravity", "codex", "hermes", "claude"];
-  const shortNames = {
-    codex: "Codex",
-    hermes: "Hermes",
-    claude: "Claude Code",
-    antigravity: "Antigravity",
-  };
-  return order
-    .map((id) => {
-      const ag = BENCH.agents?.[id];
-      const br = ag?.tasks?.blast_radius;
-      if (!ag || !br?.default || !br?.codemap) return null;
-      const defTok = br.default.total_tokens;
-      const cmTok = br.codemap.total_tokens;
-      const pct = br.total_reduction_pct;
-      const speed = (br.default.duration_ms / Math.max(1, br.codemap.duration_ms)).toFixed(1);
-      return {
-        id,
-        name: shortNames[id],
-        icon: ICONS[id],
-        defTok,
-        cmTok,
-        pct,
-        speed,
-      };
-    })
-    .filter(Boolean)
-    .sort((a, b) => b.pct - a.pct);
+type AgentId = "antigravity" | "codex" | "hermes" | "claude";
+
+interface BlastRadiusRow {
+  id: AgentId;
+  name: string;
+  icon: string;
+  defTok: number;
+  cmTok: number;
+  pct: number;
+  speed: string;
 }
 
-function agentBarRow(row, opts = {}) {
+function getBlastRadiusRows(): BlastRadiusRow[] {
+  const entries: { id: AgentId; name: string; icon: string }[] = [
+    { id: "antigravity", name: "Antigravity", icon: ICONS.antigravity },
+    { id: "codex", name: "Codex", icon: ICONS.codex },
+    { id: "hermes", name: "Hermes", icon: ICONS.hermes },
+    { id: "claude", name: "Claude Code", icon: ICONS.claude },
+  ];
+  const rows: BlastRadiusRow[] = [];
+  for (const entry of entries) {
+    const br = BENCH.agents[entry.id].tasks.blast_radius;
+    if (!br?.default || !br.codemap) continue;
+    rows.push({
+      id: entry.id,
+      name: entry.name,
+      icon: entry.icon,
+      defTok: br.default.total_tokens,
+      cmTok: br.codemap.total_tokens,
+      pct: br.total_reduction_pct,
+      speed: (br.default.duration_ms / Math.max(1, br.codemap.duration_ms)).toFixed(1),
+    });
+  }
+  return rows.toSorted((a, b) => b.pct - a.pct);
+}
+
+interface AgentBarOptions {
+  nameSize?: number;
+  badgeSize?: number;
+  iconSize?: number;
+  barHeight?: number;
+  isLast?: boolean;
+}
+
+function agentBarRow(row: BlastRadiusRow, opts: AgentBarOptions = {}) {
   const nameSize = opts.nameSize ?? 21;
   const badgeSize = opts.badgeSize ?? 17;
   const iconSize = opts.iconSize ?? 22;
@@ -142,7 +236,7 @@ function agentBarRow(row, opts = {}) {
               paddingBottom: 3,
             },
             children: [
-              text(`−${Math.round(row.pct)}% · ${row.speed}×`, {
+              text(`−${String(Math.round(row.pct))}% · ${row.speed}×`, {
                 color: PALETTE.brandBright,
                 fontFamily: MONO,
                 fontSize: badgeSize,
@@ -167,7 +261,7 @@ function agentBarRow(row, opts = {}) {
             children: [
               container({
                 style: {
-                  width: `${defPct}%`,
+                  width: `${String(defPct)}%`,
                   height: barHeight,
                   borderRadius: 999,
                   backgroundColor: PALETTE.barDef,
@@ -187,7 +281,7 @@ function agentBarRow(row, opts = {}) {
             children: [
               container({
                 style: {
-                  width: `${cmPct}%`,
+                  width: `${String(cmPct)}%`,
                   height: barHeight,
                   borderRadius: 999,
                   backgroundColor: PALETTE.brand,
@@ -201,7 +295,10 @@ function agentBarRow(row, opts = {}) {
   });
 }
 
-function agentLogoRow({ tileSize = 44, iconSize = 24, gap = 10 } = {}) {
+function agentLogoRow(opts: { tileSize?: number; iconSize?: number; gap?: number } = {}) {
+  const tileSize = opts.tileSize ?? 44;
+  const iconSize = opts.iconSize ?? 24;
+  const gap = opts.gap ?? 10;
   const icons = [ICONS.claude, ICONS.codex, ICONS.antigravity, ICONS.hermes, ICONS.mcp];
   return container({
     style: {
@@ -224,20 +321,30 @@ function agentLogoRow({ tileSize = 44, iconSize = 24, gap = 10 } = {}) {
           borderRadius: 11,
         },
         children: [image({ src, width: iconSize, height: iconSize })],
-      })
+      }),
     ),
   });
 }
 
-function buildMainSocialCard({ width, height, padX, padY }) {
+function buildMainSocialCard({
+  width,
+  height,
+  padX,
+  padY,
+}: {
+  width: number;
+  height: number;
+  padX: number;
+  padY: number;
+}) {
   const rows = getBlastRadiusRows();
-  const brTokDef = BENCH.payloads?.blast_radius?.default_tokens_o200k ?? 19899;
-  const brTokCm = BENCH.payloads?.blast_radius?.codemap_tokens_o200k ?? 455;
+  const brTokDef = BENCH.payloads.blast_radius.default_tokens_o200k;
+  const brTokCm = BENCH.payloads.blast_radius.codemap_tokens_o200k;
   const brRatio = Math.round(brTokDef / Math.max(1, brTokCm));
 
   const kpis = [
     { value: "148 / 148", label: "Blast radius + 21 tests" },
-    { value: `${brRatio}× smaller`, label: `Pre-edit context (${brTokCm} tok)` },
+    { value: `${String(brRatio)}× smaller`, label: `Pre-edit context (${String(brTokCm)} tok)` },
     { value: "36 ms", label: "Incremental graph sync" },
   ];
 
@@ -255,7 +362,6 @@ function buildMainSocialCard({ width, height, padX, padY }) {
       paddingBottom: padY - 10,
     },
     children: [
-      // Top Bar: Brand + 1-row Agent Logos (no version pill, no written-out names)
       container({
         style: {
           display: "flex",
@@ -281,7 +387,6 @@ function buildMainSocialCard({ width, height, padX, padY }) {
         ],
       }),
 
-      // Full-Width 1-Line H1
       container({
         style: { display: "flex", marginTop: 14 },
         children: [
@@ -296,7 +401,6 @@ function buildMainSocialCard({ width, height, padX, padY }) {
         ],
       }),
 
-      // 2-Column Body: Left KPIs + Right Benchmark Panel
       container({
         style: {
           display: "flex",
@@ -307,7 +411,6 @@ function buildMainSocialCard({ width, height, padX, padY }) {
           alignItems: "stretch",
         },
         children: [
-          // Left Column: 3 Stacked KPI Cards
           container({
             style: {
               flex: 0.8,
@@ -344,11 +447,10 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                     fontWeight: 600,
                   }),
                 ],
-              })
+              }),
             ),
           }),
 
-          // Right Column: Measured Benchmark Panel
           container({
             style: {
               display: "flex",
@@ -364,7 +466,6 @@ function buildMainSocialCard({ width, height, padX, padY }) {
               paddingBottom: 14,
             },
             children: [
-              // Panel header
               container({
                 style: {
                   display: "flex",
@@ -401,18 +502,37 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                         style: { display: "flex", alignItems: "center", gap: 6 },
                         children: [
                           container({
-                            style: { width: 10, height: 10, borderRadius: 3, backgroundColor: PALETTE.barDef },
+                            style: {
+                              width: 10,
+                              height: 10,
+                              borderRadius: 3,
+                              backgroundColor: PALETTE.barDef,
+                            },
                           }),
-                          text("Default", { color: PALETTE.muted, fontFamily: MONO, fontSize: 14 }),
+                          text("Default", {
+                            color: PALETTE.muted,
+                            fontFamily: MONO,
+                            fontSize: 14,
+                          }),
                         ],
                       }),
                       container({
                         style: { display: "flex", alignItems: "center", gap: 6 },
                         children: [
                           container({
-                            style: { width: 10, height: 10, borderRadius: 3, backgroundColor: PALETTE.brand },
+                            style: {
+                              width: 10,
+                              height: 10,
+                              borderRadius: 3,
+                              backgroundColor: PALETTE.brand,
+                            },
                           }),
-                          text("Codemap", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 14, fontWeight: 600 }),
+                          text("Codemap", {
+                            color: PALETTE.brandBright,
+                            fontFamily: MONO,
+                            fontSize: 14,
+                            fontWeight: 600,
+                          }),
                         ],
                       }),
                     ],
@@ -420,7 +540,6 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                 ],
               }),
 
-              // 4-Agent Blast Radius Token Rows
               container({
                 style: { flex: 1, display: "flex", flexDirection: "column" },
                 children: rows.map((r, idx) =>
@@ -430,7 +549,7 @@ function buildMainSocialCard({ width, height, padX, padY }) {
                     iconSize: 21,
                     barHeight: 11,
                     isLast: idx === rows.length - 1,
-                  })
+                  }),
                 ),
               }),
             ],
@@ -438,7 +557,6 @@ function buildMainSocialCard({ width, height, padX, padY }) {
         ],
       }),
 
-      // Bottom Footer Rule
       container({
         style: {
           display: "flex",
@@ -474,12 +592,12 @@ function buildBenchmarksCard() {
       BENCH.agents.hermes.aggregate.total_reduction_pct,
       BENCH.agents.claude.aggregate.total_reduction_pct,
       BENCH.agents.codex.aggregate.total_reduction_pct,
-      BENCH.agents.antigravity.aggregate.total_reduction_pct
-    )
+      BENCH.agents.antigravity.aggregate.total_reduction_pct,
+    ),
   );
   const mapPayloadRatio = Math.round(
-    (BENCH.payloads?.package_map?.default_tokens_o200k ?? 378667) /
-      Math.max(1, BENCH.payloads?.package_map?.codemap_tokens_o200k ?? 2436)
+    BENCH.payloads.package_map.default_tokens_o200k /
+      Math.max(1, BENCH.payloads.package_map.codemap_tokens_o200k),
   );
 
   const accuracyTasks = [
@@ -504,7 +622,6 @@ function buildBenchmarksCard() {
       paddingBottom: 26,
     },
     children: [
-      // Top header
       container({
         style: {
           display: "flex",
@@ -531,15 +648,39 @@ function buildBenchmarksCard() {
               container({
                 style: { display: "flex", alignItems: "center", gap: 7 },
                 children: [
-                  container({ style: { width: 12, height: 12, borderRadius: 3, backgroundColor: PALETTE.barDef } }),
-                  text("Default", { color: PALETTE.muted, fontFamily: MONO, fontSize: 16, fontWeight: 600 }),
+                  container({
+                    style: {
+                      width: 12,
+                      height: 12,
+                      borderRadius: 3,
+                      backgroundColor: PALETTE.barDef,
+                    },
+                  }),
+                  text("Default", {
+                    color: PALETTE.muted,
+                    fontFamily: MONO,
+                    fontSize: 16,
+                    fontWeight: 600,
+                  }),
                 ],
               }),
               container({
                 style: { display: "flex", alignItems: "center", gap: 7 },
                 children: [
-                  container({ style: { width: 12, height: 12, borderRadius: 3, backgroundColor: PALETTE.brand } }),
-                  text("ast-codemap", { color: PALETTE.brandBright, fontFamily: MONO, fontSize: 16, fontWeight: 600 }),
+                  container({
+                    style: {
+                      width: 12,
+                      height: 12,
+                      borderRadius: 3,
+                      backgroundColor: PALETTE.brand,
+                    },
+                  }),
+                  text("ast-codemap", {
+                    color: PALETTE.brandBright,
+                    fontFamily: MONO,
+                    fontSize: 16,
+                    fontWeight: 600,
+                  }),
                 ],
               }),
             ],
@@ -547,7 +688,6 @@ function buildBenchmarksCard() {
         ],
       }),
 
-      // Two-panel benchmark dashboard
       container({
         style: {
           display: "flex",
@@ -557,7 +697,6 @@ function buildBenchmarksCard() {
           marginTop: 20,
         },
         children: [
-          // Left Panel: Headless Agent Token Consumption
           container({
             style: {
               display: "flex",
@@ -607,7 +746,7 @@ function buildBenchmarksCard() {
                     iconSize: 20,
                     barHeight: 11,
                     isLast: idx === rows.length - 1,
-                  })
+                  }),
                 ),
               }),
 
@@ -626,7 +765,7 @@ function buildBenchmarksCard() {
                   marginTop: 8,
                 },
                 children: [
-                  text(`4-task aggregate: up to −${maxAggPct}% tokens`, {
+                  text(`4-task aggregate: up to −${String(maxAggPct)}% tokens`, {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
                     fontSize: 16,
@@ -637,7 +776,6 @@ function buildBenchmarksCard() {
             ],
           }),
 
-          // Right Panel: 5-Task Finding Accuracy & Payload Compression
           container({
             style: {
               display: "flex",
@@ -691,7 +829,11 @@ function buildBenchmarksCard() {
                     },
                     children: [
                       container({
-                        style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
+                        style: {
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                        },
                         children: [
                           text(t.label, {
                             color: PALETTE.ink,
@@ -722,7 +864,7 @@ function buildBenchmarksCard() {
                             children: [
                               container({
                                 style: {
-                                  width: `${Math.max(3, t.defPct)}%`,
+                                  width: `${String(Math.max(3, t.defPct))}%`,
                                   height: 10,
                                   borderRadius: 999,
                                   backgroundColor: PALETTE.barDef,
@@ -742,7 +884,7 @@ function buildBenchmarksCard() {
                         ],
                       }),
                     ],
-                  })
+                  }),
                 ),
               }),
 
@@ -761,7 +903,7 @@ function buildBenchmarksCard() {
                   marginTop: 8,
                 },
                 children: [
-                  text(`Up to ${mapPayloadRatio}× smaller MCP payloads`, {
+                  text(`Up to ${String(mapPayloadRatio)}× smaller MCP payloads`, {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
                     fontSize: 16,
@@ -774,7 +916,6 @@ function buildBenchmarksCard() {
         ],
       }),
 
-      // Footer
       container({
         style: {
           display: "flex",
@@ -803,7 +944,7 @@ function buildBenchmarksCard() {
   });
 }
 
-async function main() {
+async function main(): Promise<void> {
   mkdirSync(OUT_DIR, { recursive: true });
   console.log("Loading Hanken Grotesk & IBM Plex Mono fonts via takumi-js...");
   const fonts = await googleFonts([
@@ -832,29 +973,35 @@ async function main() {
     },
   ];
 
-  for (const spec of specs) {
-    const buf = await render(spec.node, {
-      fonts,
-      format: "png",
-      width: spec.width,
-      height: spec.height,
-    });
-    const outPath = join(OUT_DIR, spec.file);
-    writeFileSync(outPath, buf);
-    console.log(`✓ Generated ${outPath} (${spec.width}×${spec.height}, ${(buf.length / 1024).toFixed(1)} KB)`);
-  }
+  await Promise.all(
+    specs.map(async (spec) => {
+      const buf = await render(spec.node, {
+        fonts,
+        format: "png",
+        width: spec.width,
+        height: spec.height,
+      });
+      const outPath = join(OUT_DIR, spec.file);
+      writeFileSync(outPath, buf);
+      console.log(
+        `✓ Generated ${outPath} (${String(spec.width)}×${String(spec.height)}, ${(buf.length / 1024).toFixed(1)} KB)`,
+      );
+    }),
+  );
 
-  const manifest = {
-    version: cargoPkg.version,
+  const manifest = OgManifestSchema.parse({
+    version: CRATE_VERSION,
     benchmarks_sha256: BENCH_SHA256,
     cards: specs.map(({ file, width, height }) => ({ file, width, height })),
-  };
+  });
   const manifestPath = join(OUT_DIR, "manifest.json");
-  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
-  console.log(`✓ Wrote ${manifestPath} (v${manifest.version}, sha256=${BENCH_SHA256.slice(0, 12)}…)`);
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  console.log(
+    `✓ Wrote ${manifestPath} (v${manifest.version}, sha256=${BENCH_SHA256.slice(0, 12)}…)`,
+  );
 }
 
-main().catch((err) => {
+main().catch((err: unknown) => {
   console.error("Failed to generate OG images:", err);
   process.exit(1);
 });

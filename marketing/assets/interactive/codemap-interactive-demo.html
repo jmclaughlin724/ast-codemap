@@ -1,642 +1,1005 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ast-codemap — Interactive Benchmark Simulator & Team ROI Calculator</title>
-  <style>
-    :root {
-      --bg: #0E0E0D;
-      --terminal: #0A0A09;
-      --card: #151513;
-      --inset: #1B1B18;
-      --border: #2A2925;
-      --ink: #F2F1EC;
-      --muted: #A4A29A;
-      --dim: #76746D;
-      --brand: #F26A1B;
-      --brand-bright: #FF8A47;
-      --brand-tint: rgba(242, 106, 27, 0.14);
-      --brand-border: rgba(242, 106, 27, 0.42);
-      --green: #34B374;
-      --green-tint: rgba(52, 179, 116, 0.14);
-      --green-border: rgba(52, 179, 116, 0.42);
-      --amber: #D99B26;
-      --red: #E05A47;
-      --red-tint: rgba(224, 90, 71, 0.14);
-      --red-border: rgba(224, 90, 71, 0.42);
-      --font-sans: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
-      --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--ink);
-      font-family: var(--font-sans);
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-    }
-    .wrap {
-      max-width: 1120px;
-      margin: 0 auto;
-      padding: 28px 20px 56px;
-    }
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 16px;
-      padding-bottom: 20px;
-      border-bottom: 1px solid var(--border);
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: 9px;
-      background: #141414;
-      border: 1px solid var(--border);
-      display: grid;
-      place-items: center;
-    }
-    .brand h1 {
-      margin: 0;
-      font-size: 20px;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-    }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--muted);
-    }
-    .pill.brand { color: var(--brand-bright); background: var(--brand-tint); border-color: var(--brand-border); }
-    .pill.green { color: var(--green); background: var(--green-tint); border-color: var(--green-border); }
-    .pill.red { color: var(--red); background: var(--red-tint); border-color: var(--red-border); }
-    nav.tabs {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 22px;
-    }
-    button.tab, button.btn {
-      font-family: var(--font-mono);
-      font-size: 13px;
-      font-weight: 600;
-      border-radius: 10px;
-      padding: 10px 16px;
-      cursor: pointer;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--muted);
-      transition: border-color 0.15s, color 0.15s, background 0.15s;
-    }
-    button.tab:hover, button.btn:hover { color: var(--ink); border-color: #46443D; }
-    button.tab.active {
-      color: var(--ink);
-      background: var(--brand-tint);
-      border-color: var(--brand-border);
-    }
-    button.btn.primary {
-      background: var(--brand);
-      border-color: var(--brand);
-      color: #0E0E0D;
-    }
-    button.btn.primary:hover { background: var(--brand-bright); border-color: var(--brand-bright); }
-    section.panel { display: none; margin-top: 22px; }
-    section.panel.active { display: block; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 22px;
-    }
-    .grid-2 {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-      gap: 18px;
-      margin-top: 16px;
-    }
-    .kicker {
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      letter-spacing: 0.07em;
-      color: var(--brand-bright);
-      font-weight: 600;
-      text-transform: uppercase;
-    }
-    h2 {
-      margin: 6px 0 8px;
-      font-size: 26px;
-      letter-spacing: -0.03em;
-      line-height: 1.15;
-    }
-    p.sub { margin: 0; color: var(--muted); font-size: 15px; }
-    .controls {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-top: 16px;
-    }
-    .scenario-bar { display: flex; flex-wrap: wrap; gap: 8px; }
-    .term {
-      background: var(--terminal);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px;
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      min-height: 220px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .term-line { color: var(--ink); }
-    .term-out { color: var(--muted); padding-left: 14px; }
-    .kpis {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-      margin: 14px 0;
-    }
-    .kpi {
-      background: var(--terminal);
-      border: 1px solid #22211E;
-      border-radius: 10px;
-      padding: 10px 12px;
-    }
-    .kpi span { display: block; font-family: var(--font-mono); font-size: 10px; color: var(--dim); }
-    .kpi strong { font-family: var(--font-mono); font-size: 17px; color: var(--ink); }
-    .bar-track {
-      height: 10px;
-      border-radius: 999px;
-      background: #242320;
-      overflow: hidden;
-      margin-bottom: 12px;
-    }
-    .bar-fill {
-      height: 100%;
-      border-radius: 999px;
-      width: 2%;
-      transition: width 0.25s ease;
-    }
-    .verdict {
-      margin-top: 12px;
-      padding: 12px 14px;
-      border-radius: 10px;
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      border: 1px solid var(--border);
-      background: var(--inset);
-      color: var(--muted);
-    }
-    .verdict.good { border-color: var(--green-border); background: var(--green-tint); color: var(--green); }
-    .verdict.bad { border-color: var(--red-border); background: var(--red-tint); color: var(--red); }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      margin-top: 14px;
-      font-family: var(--font-mono);
-      font-size: 13px;
-    }
-    th, td {
-      text-align: left;
-      padding: 11px 12px;
-      border-bottom: 1px solid var(--border);
-    }
-    th { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
-    .slider-row {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 18px;
-      margin-top: 18px;
-    }
-    label.slider-box {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      background: var(--terminal);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px;
-    }
-    label.slider-box .top {
-      display: flex;
-      justify-content: space-between;
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-    }
-    input[type="range"] { accent-color: var(--brand); width: 100%; }
-    .roi-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 14px;
-      margin-top: 18px;
-    }
-    .roi-card {
-      background: var(--terminal);
-      border: 1px solid var(--brand-border);
-      border-radius: 14px;
-      padding: 18px;
-    }
-    .roi-card small { font-family: var(--font-mono); font-size: 11px; color: var(--dim); text-transform: uppercase; }
-    .roi-card .big { font-size: 32px; font-weight: 700; color: var(--brand-bright); letter-spacing: -0.03em; margin-top: 4px; }
-    .roi-card .note { font-family: var(--font-mono); font-size: 12px; color: var(--muted); margin-top: 4px; }
-    footer {
-      margin-top: 30px;
-      padding-top: 16px;
-      border-top: 1px solid var(--border);
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 10px;
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      color: var(--dim);
-    }
-    a { color: var(--brand-bright); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    @media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <header>
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
-            <path d="M8.5 10.5 L14.5 16 L8.5 21.5" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M14.5 16 L20.5 11.5" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1.6" stroke-linecap="round"/>
-            <circle cx="21.5" cy="11" r="2" fill="#FFFFFF"/>
-            <rect x="17.5" y="18.2" width="7" height="4" rx="1.2" fill="#F26A1B"/>
-          </svg>
-        </div>
-        <h1>ast-codemap</h1>
-        <span class="pill brand">v0.3.1 · Rust + SQLite v3</span>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <span class="pill">facebook/react · 4,584 files</span>
-        <span class="pill green">100% local · 0 cloud bytes</span>
-      </div>
-    </header>
-
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="sim" type="button">01 · Live A/B Agent Race</button>
-      <button class="tab" data-tab="telemetry" type="button">02 · 4-Harness Telemetry</button>
-      <button class="tab" data-tab="roi" type="button">03 · Team Token &amp; ROI Calculator</button>
-    </nav>
-
-    <!-- PANEL 1: A/B SIMULATOR -->
-    <section id="panel-sim" class="panel active">
-      <div class="card">
-        <div class="kicker">Interactive Replay · Measured Telemetry</div>
-        <h2>Default Glob/Grep vs. ast-codemap Local AST Graph</h2>
-        <p class="sub">Pick an engineering scenario from <code>facebook/react</code> or our polyglot SQL fixture and run the head-to-head replay.</p>
-
-        <div class="controls">
-          <div class="scenario-bar">
-            <button class="tab active" data-scenario="blast" type="button">Blast Radius (Pipeline.ts)</button>
-            <button class="tab" data-scenario="map" type="button">Package Map (131 files)</button>
-            <button class="tab" data-scenario="sql" type="button">.sql + sqlx Co-Change</button>
-          </div>
-          <button class="btn primary" id="btn-run-race" type="button">▶ Replay Side-by-Side Race</button>
-        </div>
-
-        <div class="grid-2">
-          <div class="card" style="padding:18px;border-color:var(--border);">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong style="font-family:var(--font-mono);font-size:13px;color:var(--muted);">WITHOUT CODEMAP · GLOB / GREP</strong>
-              <span class="pill red" id="sim-def-badge">READY</span>
-            </div>
-            <div class="kpis">
-              <div class="kpi"><span>TIME</span><strong id="sim-def-time">0.0 s</strong></div>
-              <div class="kpi"><span>TOKENS</span><strong id="sim-def-tok">0</strong></div>
-              <div class="kpi"><span>CALLS</span><strong id="sim-def-calls">0</strong></div>
-              <div class="kpi"><span>RECALL</span><strong id="sim-def-recall">—</strong></div>
-            </div>
-            <div class="bar-track"><div class="bar-fill" id="sim-def-bar" style="background:var(--amber);"></div></div>
-            <div class="term" id="sim-def-term"></div>
-            <div class="verdict" id="sim-def-verdict">Click Replay to run the side-by-side simulation.</div>
-          </div>
-
-          <div class="card" style="padding:18px;border-color:var(--brand-border);">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong style="font-family:var(--font-mono);font-size:13px;color:var(--brand-bright);">WITH CODEMAP · RUST AST + SQLITE v3</strong>
-              <span class="pill green" id="sim-cm-badge">READY</span>
-            </div>
-            <div class="kpis">
-              <div class="kpi"><span>TIME</span><strong id="sim-cm-time">0.0 s</strong></div>
-              <div class="kpi"><span>TOKENS</span><strong id="sim-cm-tok">0</strong></div>
-              <div class="kpi"><span>CALLS</span><strong id="sim-cm-calls">0</strong></div>
-              <div class="kpi"><span>RECALL</span><strong id="sim-cm-recall">—</strong></div>
-            </div>
-            <div class="bar-track"><div class="bar-fill" id="sim-cm-bar" style="background:var(--brand);"></div></div>
-            <div class="term" id="sim-cm-term"></div>
-            <div class="verdict" id="sim-cm-verdict">Click Replay to run the side-by-side simulation.</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- PANEL 2: 4-HARNESS TELEMETRY -->
-    <section id="panel-telemetry" class="panel">
-      <div class="card">
-        <div class="kicker">Headless CLI Runs · facebook/react (edae846a9a)</div>
-        <h2>4 AI Coding Agents Benchmarked Head-to-Head</h2>
-        <p class="sub">Every harness was run headlessly with native API token telemetry on identical baseline vs. ast-codemap checkouts.</p>
-        <div class="scenario-bar" style="margin-top:16px;">
-          <button class="tab active" data-agent="claude" type="button">Claude Code (Opus 5.5)</button>
-          <button class="tab" data-agent="hermes" type="button">Nous Hermes (glm-5.3)</button>
-          <button class="tab" data-agent="codex" type="button">OpenAI Codex</button>
-          <button class="tab" data-agent="antigravity" type="button">Google Antigravity</button>
-        </div>
-        <div id="agent-detail" style="margin-top:16px;"></div>
-      </div>
-    </section>
-
-    <!-- PANEL 3: TEAM ROI CALCULATOR -->
-    <section id="panel-roi" class="panel">
-      <div class="card">
-        <div class="kicker">Grounded in Real Claude Code &amp; Hermes Telemetry</div>
-        <h2>Estimate Your Team's Monthly Token &amp; Wall-Time Savings</h2>
-        <p class="sub">Adjust team size, daily code-research tasks per engineer, and harness to project monthly savings.</p>
-
-        <div class="slider-row">
-          <label class="slider-box">
-            <div class="top"><span>Engineers on team</span><strong id="roi-devs-val" style="color:var(--brand-bright);">10</strong></div>
-            <input type="range" id="roi-devs" min="1" max="50" value="10" />
-          </label>
-          <label class="slider-box">
-            <div class="top"><span>Agent tasks / dev / day</span><strong id="roi-tasks-val" style="color:var(--brand-bright);">20</strong></div>
-            <input type="range" id="roi-tasks" min="5" max="60" value="20" />
-          </label>
-          <label class="slider-box">
-            <div class="top"><span>Primary harness</span><strong id="roi-harness-val" style="color:var(--brand-bright);">Claude Code</strong></div>
-            <select id="roi-harness" style="background:var(--card);color:var(--ink);border:1px solid var(--border);border-radius:8px;padding:8px;font-family:var(--font-mono);font-size:13px;">
-              <option value="claude">Claude Code (-43.3% tok · 2.6× faster)</option>
-              <option value="hermes">Nous Hermes (-65.4% tok · 2.4× faster)</option>
-              <option value="codex">OpenAI Codex (-43.2% tok · 2.7× faster)</option>
-              <option value="antigravity">Google Antigravity (-42.5% tok · 1.8× faster)</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="roi-grid">
-          <div class="roi-card">
-            <small>Monthly Tokens Saved</small>
-            <div class="big" id="roi-out-tokens">111.1M</div>
-            <div class="note" id="roi-out-pct">-43.3% fewer total session tokens</div>
-          </div>
-          <div class="roi-card">
-            <small>Developer Wait-Time Saved</small>
-            <div class="big" id="roi-out-hours" style="color:var(--green);">26.1 hrs</div>
-            <div class="note">22 workdays/mo · fewer grep turns</div>
-          </div>
-          <div class="roi-card">
-            <small>Est. Monthly API Savings</small>
-            <div class="big" id="roi-out-cost">$383</div>
-            <div class="note">Based on measured Opus 5.5 cost delta</div>
-          </div>
-          <div class="roi-card">
-            <small>ast-codemap License &amp; Cloud Cost</small>
-            <div class="big" style="color:var(--ink);">$0</div>
-            <div class="note">MIT open source · 0 cloud bytes</div>
-          </div>
-        </div>
-
-        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:20px;">
-          <button class="btn primary" id="btn-copy-share" type="button">Copy Shareable Post Summary</button>
-          <button class="btn" id="btn-copy-install" type="button">Copy 1-Line CLI Install Command</button>
-          <span id="copy-status" style="font-family:var(--font-mono);font-size:12.5px;color:var(--green);align-self:center;"></span>
-        </div>
-      </div>
-    </section>
-
-    <footer>
-      <span>100% local Rust + SQLite v3 · MIT License · Reproducible via <code>cargo run --release --example agent_vs_codemap</code></span>
-      <span><a href="https://github.com/jmclaughlin724/ast-codemap" target="_blank" rel="noopener">GitHub</a> &middot; <a href="https://jmclaughlin724.github.io/ast-codemap/benchmarks" target="_blank" rel="noopener">Full Benchmarks</a></span>
-    </footer>
-  </div>
-
-  <script>
-    const SCENARIOS = {
-      blast: {
-        def: {
-          time: 35.7, tok: 85320, calls: 9, recall: "43%",
-          badge: "43% RECALL",
-          verdict: '"Within the 6-round limit, the transitive graph is too big to count exactly." Missed 136/148 dependents & 18–21 tests.',
-          steps: [
-            ['> Grep "Pipeline" compiler/', '39 matches (26 docs/comments/noise)'],
-            ['> Glob "*pipeline*test*"', '2 error fixtures · 0 real test suites'],
-            ['> Read Entrypoint/index.ts', 'Barrel re-export hides indirect callers...'],
-            ['> Grep "babel-plugin-react-compiler"', 'Cross-package consumers (partial)'],
-            ['> Hit 6-round cap (9 tool calls)', '85,320 tok · $0.22 · 35.7 s']
-          ]
-        },
-        cm: {
-          time: 16.9, tok: 47960, calls: 2, recall: "100%",
-          badge: "100% RECALL",
-          verdict: 'Exact answer in 16.9 s (2.1× faster · -43.8% tokens · $0.13): 148/148 dependents, 4 direct importers, 21/21 covering test suites.',
-          steps: [
-            ['[SessionStart · 175.6 ms]', 'Indexed facebook/react (4,584 files · 8,380 edges)'],
-            ['> codemap.impact(Entrypoint/Pipeline.ts)', '38.1 ms · 148 dependents (depths 1–5) · 4 direct'],
-            ['> codemap.file_context(Pipeline.ts)', '4.1 ms · 21 test suites · @react-compiler owners'],
-            ['> Final verified response (2 calls)', '47,960 tok · $0.13 · 0 false alarms']
-          ]
-        }
-      },
-      map: {
-        def: {
-          time: 35.3, tok: 59894, calls: 12, recall: "60%",
-          badge: "60% RECALL",
-          verdict: '13 LLM turns, 12 grep calls, $0.22. Found only 3/5 top hubs (filename Glob hits 2/10; raw package is 378,667 tokens).',
-          steps: [
-            ['> Glob "*index*" / "*Entrypoint*"', '17 files -> only 2/10 real compiler hubs'],
-            ['> Grep "from \\"../" compiler/src', 'Approximating fan-in across 131 files...'],
-            ['> Read 8 candidate modules', 'Manual import counting (noise from import type)'],
-            ['> Stopped after 12 tool calls', '59,894 tok · $0.22 · top5_hubs = 3/5']
-          ]
-        },
-        cm: {
-          time: 10.2, tok: 25907, calls: 1, recall: "100%",
-          badge: "100% RECALL",
-          verdict: 'Finished in 10.2 s (3.5× faster · -56.7% tokens · $0.085) in ONE repo_map call: 5/5 core hubs (155× smaller than raw files).',
-          steps: [
-            ['> codemap.repo_map(focus="compiler/src", limit=5)', '7.6 ms weighted PageRank · 2,436 tok outlines'],
-            ['  #1 HIR/HIR.ts · #2 CompilerError.ts · #3 Result.ts', 'Exact public signatures + dependent counts'],
-            ['  #4 HIR/SourceLocation.ts · #5 HIR/Environment.ts', '100% top-5 hubs in 1 tool call ($0.085)']
-          ]
-        }
-      },
-      sql: {
-        def: {
-          time: 24.0, tok: 41200, calls: 6, recall: "0%",
-          badge: "0/6 PAIRS",
-          verdict: 'Grep finds 0/6 coupled .sql <-> code pairs because SQL migrations and application modules rarely share raw identifiers.',
-          steps: [
-            ['> Edit db/002_active_users.sql', 'Renaming column legacy_tier -> plan_tier'],
-            ['> Grep "002_active_users" src/', '0 matches in TypeScript billing module'],
-            ['> Grep "active_users" internal/', 'Misses //go:embed db/*.sql glob'],
-            ['> Agent ships PR without updating callers', '0/6 coupled pairs found']
-          ]
-        },
-        cm: {
-          time: 4.2, tok: 4120, calls: 1, recall: "100%",
-          badge: "6/6 CAUGHT",
-          verdict: 'Caught 100% of cross-language embedded SQL callers + rename-aware git co-changes (6/6 pairs in 0.7 ms in-process).',
-          steps: [
-            ['> codemap.impact("db/002_active_users.sql")', '0.7 ms SQLite v3 catalog + gix history lookup'],
-            ['  [sqlx] src/db/users.rs:18 · [go:embed] embed.go:7', 'Cross-language AST embed edges resolved'],
-            ['  [gix 88%] src/billing/tier.ts (across git mv)', 'Rename-aware git co-change surfaced'],
-            ['  [tests] users_integration.rs · store_test.go', '100% caught before PR']
-          ]
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ast-codemap — Interactive Benchmark Simulator & Team ROI Calculator</title>
+    <style>
+      :root {
+        --bg: #0e0e0d;
+        --terminal: #0a0a09;
+        --card: #151513;
+        --inset: #1b1b18;
+        --border: #2a2925;
+        --ink: #f2f1ec;
+        --muted: #a4a29a;
+        --dim: #76746d;
+        --brand: #f26a1b;
+        --brand-bright: #ff8a47;
+        --brand-tint: rgba(242, 106, 27, 0.14);
+        --brand-border: rgba(242, 106, 27, 0.42);
+        --green: #34b374;
+        --green-tint: rgba(52, 179, 116, 0.14);
+        --green-border: rgba(52, 179, 116, 0.42);
+        --amber: #d99b26;
+        --red: #e05a47;
+        --red-tint: rgba(224, 90, 71, 0.14);
+        --red-border: rgba(224, 90, 71, 0.42);
+        --font-sans:
+          "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+        --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--font-sans);
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+      .wrap {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 28px 20px 56px;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        padding-bottom: 20px;
+        border-bottom: 1px solid var(--border);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .brand-mark {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        background: #141414;
+        border: 1px solid var(--border);
+        display: grid;
+        place-items: center;
+      }
+      .brand h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--muted);
+      }
+      .pill.brand {
+        color: var(--brand-bright);
+        background: var(--brand-tint);
+        border-color: var(--brand-border);
+      }
+      .pill.green {
+        color: var(--green);
+        background: var(--green-tint);
+        border-color: var(--green-border);
+      }
+      .pill.red {
+        color: var(--red);
+        background: var(--red-tint);
+        border-color: var(--red-border);
+      }
+      nav.tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 22px;
+      }
+      button.tab,
+      button.btn {
+        font-family: var(--font-mono);
+        font-size: 13px;
+        font-weight: 600;
+        border-radius: 10px;
+        padding: 10px 16px;
+        cursor: pointer;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--muted);
+        transition:
+          border-color 0.15s,
+          color 0.15s,
+          background 0.15s;
+      }
+      button.tab:hover,
+      button.btn:hover {
+        color: var(--ink);
+        border-color: #46443d;
+      }
+      button.tab.active {
+        color: var(--ink);
+        background: var(--brand-tint);
+        border-color: var(--brand-border);
+      }
+      button.btn.primary {
+        background: var(--brand);
+        border-color: var(--brand);
+        color: #0e0e0d;
+      }
+      button.btn.primary:hover {
+        background: var(--brand-bright);
+        border-color: var(--brand-bright);
+      }
+      section.panel {
+        display: none;
+        margin-top: 22px;
+      }
+      section.panel.active {
+        display: block;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 22px;
+      }
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+        gap: 18px;
+        margin-top: 16px;
+      }
+      .kicker {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        letter-spacing: 0.07em;
+        color: var(--brand-bright);
+        font-weight: 600;
+        text-transform: uppercase;
+      }
+      h2 {
+        margin: 6px 0 8px;
+        font-size: 26px;
+        letter-spacing: -0.03em;
+        line-height: 1.15;
+      }
+      p.sub {
+        margin: 0;
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 16px;
+      }
+      .scenario-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .term {
+        background: var(--terminal);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 16px;
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        min-height: 220px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .term-line {
+        color: var(--ink);
+      }
+      .term-out {
+        color: var(--muted);
+        padding-left: 14px;
+      }
+      .kpis {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+        margin: 14px 0;
+      }
+      .kpi {
+        background: var(--terminal);
+        border: 1px solid #22211e;
+        border-radius: 10px;
+        padding: 10px 12px;
+      }
+      .kpi span {
+        display: block;
+        font-family: var(--font-mono);
+        font-size: 10px;
+        color: var(--dim);
+      }
+      .kpi strong {
+        font-family: var(--font-mono);
+        font-size: 17px;
+        color: var(--ink);
+      }
+      .bar-track {
+        height: 10px;
+        border-radius: 999px;
+        background: #242320;
+        overflow: hidden;
+        margin-bottom: 12px;
+      }
+      .bar-fill {
+        height: 100%;
+        border-radius: 999px;
+        width: 2%;
+        transition: width 0.25s ease;
+      }
+      .verdict {
+        margin-top: 12px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        border: 1px solid var(--border);
+        background: var(--inset);
+        color: var(--muted);
+      }
+      .verdict.good {
+        border-color: var(--green-border);
+        background: var(--green-tint);
+        color: var(--green);
+      }
+      .verdict.bad {
+        border-color: var(--red-border);
+        background: var(--red-tint);
+        color: var(--red);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 14px;
+        font-family: var(--font-mono);
+        font-size: 13px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 11px 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      th {
+        color: var(--dim);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .slider-row {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 18px;
+        margin-top: 18px;
+      }
+      label.slider-box {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        background: var(--terminal);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 16px;
+      }
+      label.slider-box .top {
+        display: flex;
+        justify-content: space-between;
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+      }
+      input[type="range"] {
+        accent-color: var(--brand);
+        width: 100%;
+      }
+      .roi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 14px;
+        margin-top: 18px;
+      }
+      .roi-card {
+        background: var(--terminal);
+        border: 1px solid var(--brand-border);
+        border-radius: 14px;
+        padding: 18px;
+      }
+      .roi-card small {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--dim);
+        text-transform: uppercase;
+      }
+      .roi-card .big {
+        font-size: 32px;
+        font-weight: 700;
+        color: var(--brand-bright);
+        letter-spacing: -0.03em;
+        margin-top: 4px;
+      }
+      .roi-card .note {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 4px;
+      }
+      footer {
+        margin-top: 30px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 10px;
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        color: var(--dim);
+      }
+      a {
+        color: var(--brand-bright);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      @media (max-width: 640px) {
+        .kpis {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
       }
-    };
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
+              <path
+                d="M8.5 10.5 L14.5 16 L8.5 21.5"
+                stroke="#FFFFFF"
+                stroke-width="2.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <path
+                d="M14.5 16 L20.5 11.5"
+                stroke="#FFFFFF"
+                stroke-opacity="0.65"
+                stroke-width="1.6"
+                stroke-linecap="round"
+              />
+              <circle cx="21.5" cy="11" r="2" fill="#FFFFFF" />
+              <rect x="17.5" y="18.2" width="7" height="4" rx="1.2" fill="#F26A1B" />
+            </svg>
+          </div>
+          <h1>ast-codemap</h1>
+          <span class="pill brand">v0.3.1 · Rust + SQLite v3</span>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+          <span class="pill">facebook/react · 4,584 files</span>
+          <span class="pill green">100% local · 0 cloud bytes</span>
+        </div>
+      </header>
 
-    const AGENTS = {
-      claude: {
-        summary: "Claude Code 2.1.339 (claude-opus-5-5) · −43.3% total tokens · 27 → 7 turns · −47% cost ($0.56 → $0.30) · 2.6× faster · 54.3% → 100% recall",
-        rows: [
-          ["Blast Radius", "85,320 -> 47,960", "-43.8%", "10 -> 3 turns", "35.7s -> 16.9s (2.1×)", "43% -> 100%"],
-          ["Package Map", "59,894 -> 25,907", "-56.7%", "13 -> 2 turns", "35.3s -> 10.2s (3.5×)", "60% -> 100%"],
-          ["Symbol Lookup", "29,491 -> 25,108", "-14.9%", "4 -> 2 turns", "33.1s -> 13.0s (2.5×)", "60% -> 100%"]
-        ]
-      },
-      hermes: {
-        summary: "Nous Hermes Agent v0.22.4 (glm-5.3) · −65.4% total tokens (396.8k → 137.3k) · −60.8% fresh tokens · 2.4× faster",
-        rows: [
-          ["Blast Radius", "121,875 -> 57,181", "-53.1%", "5 -> 4 turns", "299.2s -> 139.6s (2.1×)", "Exact graph"],
-          ["Package Map", "155,496 -> 54,883", "-64.7%", "5 -> 5 turns", "261.0s -> 154.7s (1.7×)", "Exact PageRank"],
-          ["Symbol Lookup", "119,417 -> 25,281", "-78.8%", "4 -> 3 turns", "300.1s -> 63.5s (4.7×)", "Exact AST defs"]
-        ]
-      },
-      codex: {
-        summary: "OpenAI Codex 0.172.0 (codex exec) · −43.2% total tokens (2 completed A/B tasks) · 2.7× faster · Blast Radius −57.3% (3.1× faster)",
-        rows: [
-          ["Blast Radius", "161,278 -> 68,942", "-57.3%", "1 -> 1 CLI turn", "63.9s -> 20.6s (3.1×)", "Exact graph"],
-          ["Package Map", "162,885 -> 115,197", "-29.3%", "1 -> 1 CLI turn", "54.1s -> 23.6s (2.3×)", "Dual-RPC tuned 7.4×"]
-        ]
-      },
-      antigravity: {
-        summary: "Google Antigravity 1.5.25 (gemini-4-neon-high) · −42.5% total tokens · Blast Radius −71.6% (4.0× faster) · 3 → 0 disk spills · 60% → 100% recall",
-        rows: [
-          ["Blast Radius", "421,852 -> 119,897", "-71.6%", "7 -> 4 turns", "259.2s -> 64.8s (4.0×)", "60% -> 100% (0 spills)"],
-          ["Package Map", "202,702 -> 181,537", "-10.4%", "6 -> 5 turns", "102.1s -> 71.5s (1.4×)", "60% -> 100% (0 spills)"],
-          ["Symbol Lookup", "263,830 -> 208,944", "-20.8%", "7 -> 6 turns", "158.1s -> 145.9s (1.1×)", "60% -> 100% (0 spills)"]
-        ]
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="sim" type="button">01 · Live A/B Agent Race</button>
+        <button class="tab" data-tab="telemetry" type="button">02 · 4-Harness Telemetry</button>
+        <button class="tab" data-tab="roi" type="button">
+          03 · Team Token &amp; ROI Calculator
+        </button>
+      </nav>
+
+      <!-- PANEL 1: A/B SIMULATOR -->
+      <section id="panel-sim" class="panel active">
+        <div class="card">
+          <div class="kicker">Interactive Replay · Measured Telemetry</div>
+          <h2>Default Glob/Grep vs. ast-codemap Local AST Graph</h2>
+          <p class="sub">
+            Pick an engineering scenario from <code>facebook/react</code> or our polyglot SQL
+            fixture and run the head-to-head replay.
+          </p>
+
+          <div class="controls">
+            <div class="scenario-bar">
+              <button class="tab active" data-scenario="blast" type="button">
+                Blast Radius (Pipeline.ts)
+              </button>
+              <button class="tab" data-scenario="map" type="button">Package Map (131 files)</button>
+              <button class="tab" data-scenario="sql" type="button">.sql + sqlx Co-Change</button>
+            </div>
+            <button class="btn primary" id="btn-run-race" type="button">
+              ▶ Replay Side-by-Side Race
+            </button>
+          </div>
+
+          <div class="grid-2">
+            <div class="card" style="padding: 18px; border-color: var(--border)">
+              <div style="display: flex; justify-content: space-between; align-items: center">
+                <strong style="font-family: var(--font-mono); font-size: 13px; color: var(--muted)"
+                  >WITHOUT CODEMAP · GLOB / GREP</strong
+                >
+                <span class="pill red" id="sim-def-badge">READY</span>
+              </div>
+              <div class="kpis">
+                <div class="kpi"><span>TIME</span><strong id="sim-def-time">0.0 s</strong></div>
+                <div class="kpi"><span>TOKENS</span><strong id="sim-def-tok">0</strong></div>
+                <div class="kpi"><span>CALLS</span><strong id="sim-def-calls">0</strong></div>
+                <div class="kpi"><span>RECALL</span><strong id="sim-def-recall">—</strong></div>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" id="sim-def-bar" style="background: var(--amber)"></div>
+              </div>
+              <div class="term" id="sim-def-term"></div>
+              <div class="verdict" id="sim-def-verdict">
+                Click Replay to run the side-by-side simulation.
+              </div>
+            </div>
+
+            <div class="card" style="padding: 18px; border-color: var(--brand-border)">
+              <div style="display: flex; justify-content: space-between; align-items: center">
+                <strong
+                  style="font-family: var(--font-mono); font-size: 13px; color: var(--brand-bright)"
+                  >WITH CODEMAP · RUST AST + SQLITE v3</strong
+                >
+                <span class="pill green" id="sim-cm-badge">READY</span>
+              </div>
+              <div class="kpis">
+                <div class="kpi"><span>TIME</span><strong id="sim-cm-time">0.0 s</strong></div>
+                <div class="kpi"><span>TOKENS</span><strong id="sim-cm-tok">0</strong></div>
+                <div class="kpi"><span>CALLS</span><strong id="sim-cm-calls">0</strong></div>
+                <div class="kpi"><span>RECALL</span><strong id="sim-cm-recall">—</strong></div>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" id="sim-cm-bar" style="background: var(--brand)"></div>
+              </div>
+              <div class="term" id="sim-cm-term"></div>
+              <div class="verdict" id="sim-cm-verdict">
+                Click Replay to run the side-by-side simulation.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANEL 2: 4-HARNESS TELEMETRY -->
+      <section id="panel-telemetry" class="panel">
+        <div class="card">
+          <div class="kicker">Headless CLI Runs · facebook/react (edae846a9a)</div>
+          <h2>4 AI Coding Agents Benchmarked Head-to-Head</h2>
+          <p class="sub">
+            Every harness was run headlessly with native API token telemetry on identical baseline
+            vs. ast-codemap checkouts.
+          </p>
+          <div class="scenario-bar" style="margin-top: 16px">
+            <button class="tab active" data-agent="claude" type="button">
+              Claude Code (Opus 5.5)
+            </button>
+            <button class="tab" data-agent="hermes" type="button">Nous Hermes (glm-5.3)</button>
+            <button class="tab" data-agent="codex" type="button">OpenAI Codex</button>
+            <button class="tab" data-agent="antigravity" type="button">Google Antigravity</button>
+          </div>
+          <div id="agent-detail" style="margin-top: 16px"></div>
+        </div>
+      </section>
+
+      <!-- PANEL 3: TEAM ROI CALCULATOR -->
+      <section id="panel-roi" class="panel">
+        <div class="card">
+          <div class="kicker">Grounded in Real Claude Code &amp; Hermes Telemetry</div>
+          <h2>Estimate Your Team's Monthly Token &amp; Wall-Time Savings</h2>
+          <p class="sub">
+            Adjust team size, daily code-research tasks per engineer, and harness to project monthly
+            savings.
+          </p>
+
+          <div class="slider-row">
+            <label class="slider-box">
+              <div class="top">
+                <span>Engineers on team</span
+                ><strong id="roi-devs-val" style="color: var(--brand-bright)">10</strong>
+              </div>
+              <input type="range" id="roi-devs" min="1" max="50" value="10" />
+            </label>
+            <label class="slider-box">
+              <div class="top">
+                <span>Agent tasks / dev / day</span
+                ><strong id="roi-tasks-val" style="color: var(--brand-bright)">20</strong>
+              </div>
+              <input type="range" id="roi-tasks" min="5" max="60" value="20" />
+            </label>
+            <label class="slider-box">
+              <div class="top">
+                <span>Primary harness</span
+                ><strong id="roi-harness-val" style="color: var(--brand-bright)"
+                  >Claude Code</strong
+                >
+              </div>
+              <select
+                id="roi-harness"
+                style="
+                  background: var(--card);
+                  color: var(--ink);
+                  border: 1px solid var(--border);
+                  border-radius: 8px;
+                  padding: 8px;
+                  font-family: var(--font-mono);
+                  font-size: 13px;
+                "
+              >
+                <option value="claude">Claude Code (-43.3% tok · 2.6× faster)</option>
+                <option value="hermes">Nous Hermes (-65.4% tok · 2.4× faster)</option>
+                <option value="codex">OpenAI Codex (-43.2% tok · 2.7× faster)</option>
+                <option value="antigravity">Google Antigravity (-42.5% tok · 1.8× faster)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="roi-grid">
+            <div class="roi-card">
+              <small>Monthly Tokens Saved</small>
+              <div class="big" id="roi-out-tokens">111.1M</div>
+              <div class="note" id="roi-out-pct">-43.3% fewer total session tokens</div>
+            </div>
+            <div class="roi-card">
+              <small>Developer Wait-Time Saved</small>
+              <div class="big" id="roi-out-hours" style="color: var(--green)">26.1 hrs</div>
+              <div class="note">22 workdays/mo · fewer grep turns</div>
+            </div>
+            <div class="roi-card">
+              <small>Est. Monthly API Savings</small>
+              <div class="big" id="roi-out-cost">$383</div>
+              <div class="note">Based on measured Opus 5.5 cost delta</div>
+            </div>
+            <div class="roi-card">
+              <small>ast-codemap License &amp; Cloud Cost</small>
+              <div class="big" style="color: var(--ink)">$0</div>
+              <div class="note">MIT open source · 0 cloud bytes</div>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px">
+            <button class="btn primary" id="btn-copy-share" type="button">
+              Copy Shareable Post Summary
+            </button>
+            <button class="btn" id="btn-copy-install" type="button">
+              Copy 1-Line CLI Install Command
+            </button>
+            <span
+              id="copy-status"
+              style="
+                font-family: var(--font-mono);
+                font-size: 12.5px;
+                color: var(--green);
+                align-self: center;
+              "
+            ></span>
+          </div>
+        </div>
+      </section>
+
+      <footer>
+        <span
+          >100% local Rust + SQLite v3 · MIT License · Reproducible via
+          <code>cargo run --release --example agent_vs_codemap</code></span
+        >
+        <span
+          ><a href="https://github.com/jmclaughlin724/ast-codemap" target="_blank" rel="noopener"
+            >GitHub</a
+          >
+          &middot;
+          <a
+            href="https://jmclaughlin724.github.io/ast-codemap/benchmarks"
+            target="_blank"
+            rel="noopener"
+            >Full Benchmarks</a
+          ></span
+        >
+      </footer>
+    </div>
+
+    <script>
+      const SCENARIOS = {
+        blast: {
+          def: {
+            time: 35.7,
+            tok: 85320,
+            calls: 9,
+            recall: "43%",
+            badge: "43% RECALL",
+            verdict:
+              '"Within the 6-round limit, the transitive graph is too big to count exactly." Missed 136/148 dependents & 18–21 tests.',
+            steps: [
+              ['> Grep "Pipeline" compiler/', "39 matches (26 docs/comments/noise)"],
+              ['> Glob "*pipeline*test*"', "2 error fixtures · 0 real test suites"],
+              ["> Read Entrypoint/index.ts", "Barrel re-export hides indirect callers..."],
+              ['> Grep "babel-plugin-react-compiler"', "Cross-package consumers (partial)"],
+              ["> Hit 6-round cap (9 tool calls)", "85,320 tok · $0.22 · 35.7 s"],
+            ],
+          },
+          cm: {
+            time: 16.9,
+            tok: 47960,
+            calls: 2,
+            recall: "100%",
+            badge: "100% RECALL",
+            verdict:
+              "Exact answer in 16.9 s (2.1× faster · -43.8% tokens · $0.13): 148/148 dependents, 4 direct importers, 21/21 covering test suites.",
+            steps: [
+              ["[SessionStart · 175.6 ms]", "Indexed facebook/react (4,584 files · 8,380 edges)"],
+              [
+                "> codemap.impact(Entrypoint/Pipeline.ts)",
+                "38.1 ms · 148 dependents (depths 1–5) · 4 direct",
+              ],
+              [
+                "> codemap.file_context(Pipeline.ts)",
+                "4.1 ms · 21 test suites · @react-compiler owners",
+              ],
+              ["> Final verified response (2 calls)", "47,960 tok · $0.13 · 0 false alarms"],
+            ],
+          },
+        },
+        map: {
+          def: {
+            time: 35.3,
+            tok: 59894,
+            calls: 12,
+            recall: "60%",
+            badge: "60% RECALL",
+            verdict:
+              "13 LLM turns, 12 grep calls, $0.22. Found only 3/5 top hubs (filename Glob hits 2/10; raw package is 378,667 tokens).",
+            steps: [
+              ['> Glob "*index*" / "*Entrypoint*"', "17 files -> only 2/10 real compiler hubs"],
+              ['> Grep "from \\"../" compiler/src', "Approximating fan-in across 131 files..."],
+              ["> Read 8 candidate modules", "Manual import counting (noise from import type)"],
+              ["> Stopped after 12 tool calls", "59,894 tok · $0.22 · top5_hubs = 3/5"],
+            ],
+          },
+          cm: {
+            time: 10.2,
+            tok: 25907,
+            calls: 1,
+            recall: "100%",
+            badge: "100% RECALL",
+            verdict:
+              "Finished in 10.2 s (3.5× faster · -56.7% tokens · $0.085) in ONE repo_map call: 5/5 core hubs (155× smaller than raw files).",
+            steps: [
+              [
+                '> codemap.repo_map(focus="compiler/src", limit=5)',
+                "7.6 ms weighted PageRank · 2,436 tok outlines",
+              ],
+              [
+                "  #1 HIR/HIR.ts · #2 CompilerError.ts · #3 Result.ts",
+                "Exact public signatures + dependent counts",
+              ],
+              [
+                "  #4 HIR/SourceLocation.ts · #5 HIR/Environment.ts",
+                "100% top-5 hubs in 1 tool call ($0.085)",
+              ],
+            ],
+          },
+        },
+        sql: {
+          def: {
+            time: 24.0,
+            tok: 41200,
+            calls: 6,
+            recall: "0%",
+            badge: "0/6 PAIRS",
+            verdict:
+              "Grep finds 0/6 coupled .sql <-> code pairs because SQL migrations and application modules rarely share raw identifiers.",
+            steps: [
+              ["> Edit db/002_active_users.sql", "Renaming column legacy_tier -> plan_tier"],
+              ['> Grep "002_active_users" src/', "0 matches in TypeScript billing module"],
+              ['> Grep "active_users" internal/', "Misses //go:embed db/*.sql glob"],
+              ["> Agent ships PR without updating callers", "0/6 coupled pairs found"],
+            ],
+          },
+          cm: {
+            time: 4.2,
+            tok: 4120,
+            calls: 1,
+            recall: "100%",
+            badge: "6/6 CAUGHT",
+            verdict:
+              "Caught 100% of cross-language embedded SQL callers + rename-aware git co-changes (6/6 pairs in 0.7 ms in-process).",
+            steps: [
+              [
+                '> codemap.impact("db/002_active_users.sql")',
+                "0.7 ms SQLite v3 catalog + gix history lookup",
+              ],
+              [
+                "  [sqlx] src/db/users.rs:18 · [go:embed] embed.go:7",
+                "Cross-language AST embed edges resolved",
+              ],
+              [
+                "  [gix 88%] src/billing/tier.ts (across git mv)",
+                "Rename-aware git co-change surfaced",
+              ],
+              ["  [tests] users_integration.rs · store_test.go", "100% caught before PR"],
+            ],
+          },
+        },
+      };
+
+      const AGENTS = {
+        claude: {
+          summary:
+            "Claude Code 2.1.339 (claude-opus-5-5) · −43.3% total tokens · 27 → 7 turns · −47% cost ($0.56 → $0.30) · 2.6× faster · 54.3% → 100% recall",
+          rows: [
+            [
+              "Blast Radius",
+              "85,320 -> 47,960",
+              "-43.8%",
+              "10 -> 3 turns",
+              "35.7s -> 16.9s (2.1×)",
+              "43% -> 100%",
+            ],
+            [
+              "Package Map",
+              "59,894 -> 25,907",
+              "-56.7%",
+              "13 -> 2 turns",
+              "35.3s -> 10.2s (3.5×)",
+              "60% -> 100%",
+            ],
+            [
+              "Symbol Lookup",
+              "29,491 -> 25,108",
+              "-14.9%",
+              "4 -> 2 turns",
+              "33.1s -> 13.0s (2.5×)",
+              "60% -> 100%",
+            ],
+          ],
+        },
+        hermes: {
+          summary:
+            "Nous Hermes Agent v0.22.4 (glm-5.3) · −65.4% total tokens (396.8k → 137.3k) · −60.8% fresh tokens · 2.4× faster",
+          rows: [
+            [
+              "Blast Radius",
+              "121,875 -> 57,181",
+              "-53.1%",
+              "5 -> 4 turns",
+              "299.2s -> 139.6s (2.1×)",
+              "Exact graph",
+            ],
+            [
+              "Package Map",
+              "155,496 -> 54,883",
+              "-64.7%",
+              "5 -> 5 turns",
+              "261.0s -> 154.7s (1.7×)",
+              "Exact PageRank",
+            ],
+            [
+              "Symbol Lookup",
+              "119,417 -> 25,281",
+              "-78.8%",
+              "4 -> 3 turns",
+              "300.1s -> 63.5s (4.7×)",
+              "Exact AST defs",
+            ],
+          ],
+        },
+        codex: {
+          summary:
+            "OpenAI Codex 0.172.0 (codex exec) · −43.2% total tokens (2 completed A/B tasks) · 2.7× faster · Blast Radius −57.3% (3.1× faster)",
+          rows: [
+            [
+              "Blast Radius",
+              "161,278 -> 68,942",
+              "-57.3%",
+              "1 -> 1 CLI turn",
+              "63.9s -> 20.6s (3.1×)",
+              "Exact graph",
+            ],
+            [
+              "Package Map",
+              "162,885 -> 115,197",
+              "-29.3%",
+              "1 -> 1 CLI turn",
+              "54.1s -> 23.6s (2.3×)",
+              "Dual-RPC tuned 7.4×",
+            ],
+          ],
+        },
+        antigravity: {
+          summary:
+            "Google Antigravity 1.5.25 (gemini-4-neon-high) · −42.5% total tokens · Blast Radius −71.6% (4.0× faster) · 3 → 0 disk spills · 60% → 100% recall",
+          rows: [
+            [
+              "Blast Radius",
+              "421,852 -> 119,897",
+              "-71.6%",
+              "7 -> 4 turns",
+              "259.2s -> 64.8s (4.0×)",
+              "60% -> 100% (0 spills)",
+            ],
+            [
+              "Package Map",
+              "202,702 -> 181,537",
+              "-10.4%",
+              "6 -> 5 turns",
+              "102.1s -> 71.5s (1.4×)",
+              "60% -> 100% (0 spills)",
+            ],
+            [
+              "Symbol Lookup",
+              "263,830 -> 208,944",
+              "-20.8%",
+              "7 -> 6 turns",
+              "158.1s -> 145.9s (1.1×)",
+              "60% -> 100% (0 spills)",
+            ],
+          ],
+        },
+      };
+
+      const ROI_PROFILES = {
+        claude: {
+          name: "Claude Code",
+          pct: 43.3,
+          tokSavedPerTask: 25243,
+          secSavedPerTask: 21.3,
+          usdSavedPerTask: 0.087,
+        },
+        hermes: {
+          name: "Nous Hermes",
+          pct: 65.4,
+          tokSavedPerTask: 86481,
+          secSavedPerTask: 167.5,
+          usdSavedPerTask: 0.095,
+        },
+        codex: {
+          name: "OpenAI Codex",
+          pct: 43.2,
+          tokSavedPerTask: 70012,
+          secSavedPerTask: 36.9,
+          usdSavedPerTask: 0.085,
+        },
+        antigravity: {
+          name: "Google Antigravity",
+          pct: 42.5,
+          tokSavedPerTask: 126002,
+          secSavedPerTask: 79.1,
+          usdSavedPerTask: 0.092,
+        },
+      };
+
+      let activeScenario = "blast";
+      let raceTimer = null;
+
+      document.querySelectorAll("nav.tabs .tab").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("nav.tabs .tab").forEach((b) => b.classList.remove("active"));
+          document.querySelectorAll("section.panel").forEach((p) => p.classList.remove("active"));
+          btn.classList.add("active");
+          document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+        });
+      });
+
+      function renderLines(el, steps, count) {
+        el.innerHTML = "";
+        steps.slice(0, count).forEach(([cmd, out]) => {
+          const d1 = document.createElement("div");
+          d1.className = "term-line";
+          d1.textContent = cmd;
+          const d2 = document.createElement("div");
+          d2.className = "term-out";
+          d2.textContent = out;
+          el.append(d1, d2);
+        });
       }
-    };
 
-    const ROI_PROFILES = {
-      claude: { name: "Claude Code", pct: 43.3, tokSavedPerTask: 25243, secSavedPerTask: 21.3, usdSavedPerTask: 0.087 },
-      hermes: { name: "Nous Hermes", pct: 65.4, tokSavedPerTask: 86481, secSavedPerTask: 167.5, usdSavedPerTask: 0.095 },
-      codex: { name: "OpenAI Codex", pct: 43.2, tokSavedPerTask: 70012, secSavedPerTask: 36.9, usdSavedPerTask: 0.085 },
-      antigravity: { name: "Google Antigravity", pct: 42.5, tokSavedPerTask: 126002, secSavedPerTask: 79.1, usdSavedPerTask: 0.092 }
-    };
+      function runRace() {
+        if (raceTimer) clearInterval(raceTimer);
+        const sc = SCENARIOS[activeScenario];
+        const maxT = sc.def.time;
+        let tick = 0;
+        const totalTicks = 40;
 
-    let activeScenario = "blast";
-    let raceTimer = null;
+        document.getElementById("sim-def-verdict").className = "verdict";
+        document.getElementById("sim-cm-verdict").className = "verdict";
+        document.getElementById("sim-def-verdict").textContent =
+          "Running default Glob/Grep/Read loop...";
+        document.getElementById("sim-cm-verdict").textContent =
+          "Querying local SQLite v3 AST graph...";
 
-    document.querySelectorAll("nav.tabs .tab").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll("nav.tabs .tab").forEach((b) => b.classList.remove("active"));
-        document.querySelectorAll("section.panel").forEach((p) => p.classList.remove("active"));
-        btn.classList.add("active");
-        document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+        raceTimer = setInterval(() => {
+          tick++;
+          const simT = (tick / totalTicks) * maxT;
+          const defP = Math.min(1, simT / sc.def.time);
+          const cmP = Math.min(1, simT / sc.cm.time);
+
+          document.getElementById("sim-def-time").textContent =
+            (sc.def.time * defP).toFixed(1) + " s";
+          document.getElementById("sim-def-tok").textContent = Math.round(
+            sc.def.tok * defP,
+          ).toLocaleString();
+          document.getElementById("sim-def-calls").textContent = String(
+            Math.max(1, Math.round(sc.def.calls * defP)),
+          );
+          document.getElementById("sim-def-bar").style.width = Math.max(3, defP * 100) + "%";
+          document.getElementById("sim-def-recall").textContent = defP >= 1 ? sc.def.recall : "...";
+          document.getElementById("sim-def-badge").textContent =
+            defP >= 1 ? sc.def.badge : "GREPPING...";
+          renderLines(
+            document.getElementById("sim-def-term"),
+            sc.def.steps,
+            Math.max(1, Math.ceil(defP * sc.def.steps.length)),
+          );
+
+          document.getElementById("sim-cm-time").textContent = (sc.cm.time * cmP).toFixed(1) + " s";
+          document.getElementById("sim-cm-tok").textContent = Math.round(
+            sc.cm.tok * cmP,
+          ).toLocaleString();
+          document.getElementById("sim-cm-calls").textContent = String(
+            Math.max(1, Math.round(sc.cm.calls * cmP)),
+          );
+          document.getElementById("sim-cm-bar").style.width =
+            Math.max(3, ((sc.cm.tok * cmP) / sc.def.tok) * 100) + "%";
+          document.getElementById("sim-cm-bar").style.background =
+            cmP >= 1 ? "var(--green)" : "var(--brand)";
+          document.getElementById("sim-cm-recall").textContent = cmP >= 1 ? sc.cm.recall : "...";
+          document.getElementById("sim-cm-badge").textContent =
+            cmP >= 1 ? sc.cm.badge : "QUERYING...";
+          renderLines(
+            document.getElementById("sim-cm-term"),
+            sc.cm.steps,
+            Math.max(1, Math.ceil(cmP * sc.cm.steps.length)),
+          );
+
+          if (cmP >= 1) {
+            document.getElementById("sim-cm-verdict").className = "verdict good";
+            document.getElementById("sim-cm-verdict").textContent = sc.cm.verdict;
+          }
+          if (defP >= 1) {
+            document.getElementById("sim-def-verdict").className = "verdict bad";
+            document.getElementById("sim-def-verdict").textContent = sc.def.verdict;
+            clearInterval(raceTimer);
+            raceTimer = null;
+          }
+        }, 90);
+      }
+
+      document.querySelectorAll("[data-scenario]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("[data-scenario]").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          activeScenario = btn.dataset.scenario;
+          runRace();
+        });
       });
-    });
+      document.getElementById("btn-run-race").addEventListener("click", runRace);
 
-    function renderLines(el, steps, count) {
-      el.innerHTML = "";
-      steps.slice(0, count).forEach(([cmd, out]) => {
-        const d1 = document.createElement("div");
-        d1.className = "term-line";
-        d1.textContent = cmd;
-        const d2 = document.createElement("div");
-        d2.className = "term-out";
-        d2.textContent = out;
-        el.append(d1, d2);
-      });
-    }
-
-    function runRace() {
-      if (raceTimer) clearInterval(raceTimer);
-      const sc = SCENARIOS[activeScenario];
-      const maxT = sc.def.time;
-      let tick = 0;
-      const totalTicks = 40;
-
-      document.getElementById("sim-def-verdict").className = "verdict";
-      document.getElementById("sim-cm-verdict").className = "verdict";
-      document.getElementById("sim-def-verdict").textContent = "Running default Glob/Grep/Read loop...";
-      document.getElementById("sim-cm-verdict").textContent = "Querying local SQLite v3 AST graph...";
-
-      raceTimer = setInterval(() => {
-        tick++;
-        const simT = (tick / totalTicks) * maxT;
-        const defP = Math.min(1, simT / sc.def.time);
-        const cmP = Math.min(1, simT / sc.cm.time);
-
-        document.getElementById("sim-def-time").textContent = (sc.def.time * defP).toFixed(1) + " s";
-        document.getElementById("sim-def-tok").textContent = Math.round(sc.def.tok * defP).toLocaleString();
-        document.getElementById("sim-def-calls").textContent = String(Math.max(1, Math.round(sc.def.calls * defP)));
-        document.getElementById("sim-def-bar").style.width = Math.max(3, defP * 100) + "%";
-        document.getElementById("sim-def-recall").textContent = defP >= 1 ? sc.def.recall : "...";
-        document.getElementById("sim-def-badge").textContent = defP >= 1 ? sc.def.badge : "GREPPING...";
-        renderLines(document.getElementById("sim-def-term"), sc.def.steps, Math.max(1, Math.ceil(defP * sc.def.steps.length)));
-
-        document.getElementById("sim-cm-time").textContent = (sc.cm.time * cmP).toFixed(1) + " s";
-        document.getElementById("sim-cm-tok").textContent = Math.round(sc.cm.tok * cmP).toLocaleString();
-        document.getElementById("sim-cm-calls").textContent = String(Math.max(1, Math.round(sc.cm.calls * cmP)));
-        document.getElementById("sim-cm-bar").style.width = Math.max(3, (sc.cm.tok * cmP / sc.def.tok) * 100) + "%";
-        document.getElementById("sim-cm-bar").style.background = cmP >= 1 ? "var(--green)" : "var(--brand)";
-        document.getElementById("sim-cm-recall").textContent = cmP >= 1 ? sc.cm.recall : "...";
-        document.getElementById("sim-cm-badge").textContent = cmP >= 1 ? sc.cm.badge : "QUERYING...";
-        renderLines(document.getElementById("sim-cm-term"), sc.cm.steps, Math.max(1, Math.ceil(cmP * sc.cm.steps.length)));
-
-        if (cmP >= 1) {
-          document.getElementById("sim-cm-verdict").className = "verdict good";
-          document.getElementById("sim-cm-verdict").textContent = sc.cm.verdict;
-        }
-        if (defP >= 1) {
-          document.getElementById("sim-def-verdict").className = "verdict bad";
-          document.getElementById("sim-def-verdict").textContent = sc.def.verdict;
-          clearInterval(raceTimer);
-          raceTimer = null;
-        }
-      }, 90);
-    }
-
-    document.querySelectorAll("[data-scenario]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll("[data-scenario]").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        activeScenario = btn.dataset.scenario;
-        runRace();
-      });
-    });
-    document.getElementById("btn-run-race").addEventListener("click", runRace);
-
-    function renderAgent(id) {
-      const a = AGENTS[id];
-      const rowsHtml = a.rows.map((r) => `
+      function renderAgent(id) {
+        const a = AGENTS[id];
+        const rowsHtml = a.rows
+          .map(
+            (r) => `
         <tr>
           <td style="color:var(--ink);font-weight:600;">${r[0]}</td>
           <td>${r[1]}</td>
@@ -644,72 +1007,78 @@
           <td>${r[3]}</td>
           <td style="color:var(--green);">${r[4]}</td>
           <td style="color:var(--ink);">${r[5]}</td>
-        </tr>`).join("");
-      document.getElementById("agent-detail").innerHTML = `
+        </tr>`,
+          )
+          .join("");
+        document.getElementById("agent-detail").innerHTML = `
         <div class="verdict good" style="margin-top:0;margin-bottom:12px;">${a.summary}</div>
         <table>
           <thead><tr><th>Task</th><th>Total Tokens</th><th>Delta</th><th>Turns</th><th>Wall Time</th><th>Recall</th></tr></thead>
           <tbody>${rowsHtml}</tbody>
         </table>`;
-    }
-    document.querySelectorAll("[data-agent]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll("[data-agent]").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        renderAgent(btn.dataset.agent);
+      }
+      document.querySelectorAll("[data-agent]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("[data-agent]").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          renderAgent(btn.dataset.agent);
+        });
       });
-    });
 
-    function updateRoi() {
-      const devs = Number(document.getElementById("roi-devs").value);
-      const tasks = Number(document.getElementById("roi-tasks").value);
-      const key = document.getElementById("roi-harness").value;
-      const p = ROI_PROFILES[key];
-      const monthlyTasks = devs * tasks * 22;
-      const tokM = (monthlyTasks * p.tokSavedPerTask) / 1_000_000;
-      const hrs = (monthlyTasks * p.secSavedPerTask) / 3600;
-      const usd = Math.round(monthlyTasks * p.usdSavedPerTask);
+      function updateRoi() {
+        const devs = Number(document.getElementById("roi-devs").value);
+        const tasks = Number(document.getElementById("roi-tasks").value);
+        const key = document.getElementById("roi-harness").value;
+        const p = ROI_PROFILES[key];
+        const monthlyTasks = devs * tasks * 22;
+        const tokM = (monthlyTasks * p.tokSavedPerTask) / 1_000_000;
+        const hrs = (monthlyTasks * p.secSavedPerTask) / 3600;
+        const usd = Math.round(monthlyTasks * p.usdSavedPerTask);
 
-      document.getElementById("roi-devs-val").textContent = String(devs);
-      document.getElementById("roi-tasks-val").textContent = String(tasks);
-      document.getElementById("roi-harness-val").textContent = p.name;
-      document.getElementById("roi-out-tokens").textContent = tokM >= 1000 ? (tokM / 1000).toFixed(2) + "B" : tokM.toFixed(1) + "M";
-      document.getElementById("roi-out-pct").textContent = `-${p.pct}% fewer total session tokens (${p.name})`;
-      document.getElementById("roi-out-hours").textContent = hrs.toFixed(1) + " hrs";
-      document.getElementById("roi-out-cost").textContent = "$" + usd.toLocaleString();
-    }
-    ["roi-devs", "roi-tasks", "roi-harness"].forEach((id) => {
-      document.getElementById(id).addEventListener("input", updateRoi);
-    });
-
-    function copyMsg(textToCopy, label) {
-      navigator.clipboard?.writeText(textToCopy).then(() => {
-        const el = document.getElementById("copy-status");
-        el.textContent = label;
-        setTimeout(() => { el.textContent = ""; }, 2400);
+        document.getElementById("roi-devs-val").textContent = String(devs);
+        document.getElementById("roi-tasks-val").textContent = String(tasks);
+        document.getElementById("roi-harness-val").textContent = p.name;
+        document.getElementById("roi-out-tokens").textContent =
+          tokM >= 1000 ? (tokM / 1000).toFixed(2) + "B" : tokM.toFixed(1) + "M";
+        document.getElementById("roi-out-pct").textContent =
+          `-${p.pct}% fewer total session tokens (${p.name})`;
+        document.getElementById("roi-out-hours").textContent = hrs.toFixed(1) + " hrs";
+        document.getElementById("roi-out-cost").textContent = "$" + usd.toLocaleString();
+      }
+      ["roi-devs", "roi-tasks", "roi-harness"].forEach((id) => {
+        document.getElementById(id).addEventListener("input", updateRoi);
       });
-    }
-    document.getElementById("btn-copy-share").addEventListener("click", () => {
-      const devs = document.getElementById("roi-devs").value;
-      const tok = document.getElementById("roi-out-tokens").textContent;
-      const hrs = document.getElementById("roi-out-hours").textContent;
-      const cost = document.getElementById("roi-out-cost").textContent;
-      const harness = document.getElementById("roi-harness-val").textContent;
-      copyMsg(
-        `For a ${devs}-engineer team using ${harness}, replacing blind Glob/Grep loops with ast-codemap (local Rust AST + SQLite graph) saves ~${tok} tokens, ${hrs} of wait time, and ~${cost}/mo — with 100% blast-radius recall & 0 cloud bytes: https://github.com/jmclaughlin724/ast-codemap`,
-        "✓ Copied shareable ROI post"
-      );
-    });
-    document.getElementById("btn-copy-install").addEventListener("click", () => {
-      copyMsg(
-        "brew install jmclaughlin724/tap/ast-codemap && codemap init --local && codemap map",
-        "✓ Copied Homebrew 1-line install command"
-      );
-    });
 
-    renderAgent("claude");
-    updateRoi();
-    runRace();
-  </script>
-</body>
+      function copyMsg(textToCopy, label) {
+        navigator.clipboard?.writeText(textToCopy).then(() => {
+          const el = document.getElementById("copy-status");
+          el.textContent = label;
+          setTimeout(() => {
+            el.textContent = "";
+          }, 2400);
+        });
+      }
+      document.getElementById("btn-copy-share").addEventListener("click", () => {
+        const devs = document.getElementById("roi-devs").value;
+        const tok = document.getElementById("roi-out-tokens").textContent;
+        const hrs = document.getElementById("roi-out-hours").textContent;
+        const cost = document.getElementById("roi-out-cost").textContent;
+        const harness = document.getElementById("roi-harness-val").textContent;
+        copyMsg(
+          `For a ${devs}-engineer team using ${harness}, replacing blind Glob/Grep loops with ast-codemap (local Rust AST + SQLite graph) saves ~${tok} tokens, ${hrs} of wait time, and ~${cost}/mo — with 100% blast-radius recall & 0 cloud bytes: https://github.com/jmclaughlin724/ast-codemap`,
+          "✓ Copied shareable ROI post",
+        );
+      });
+      document.getElementById("btn-copy-install").addEventListener("click", () => {
+        copyMsg(
+          "brew install jmclaughlin724/tap/ast-codemap && codemap init --local && codemap map",
+          "✓ Copied Homebrew 1-line install command",
+        );
+      });
+
+      renderAgent("claude");
+      updateRoi();
+      runRace();
+    </script>
+  </body>
 </html>

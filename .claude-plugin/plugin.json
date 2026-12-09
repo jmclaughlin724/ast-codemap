@@ -8,12 +8,5 @@
   "homepage": "https://jmclaughlin724.github.io/ast-codemap",
   "repository": "https://github.com/jmclaughlin724/ast-codemap",
   "license": "MIT",
-  "icon": "./.claude-plugin/icon.png",
-  "network": {
-    "hosts": [
-      "github.com",
-      "objects.githubusercontent.com",
-      "release-assets.githubusercontent.com"
-    ]
-  }
+  "icon": "./.claude-plugin/icon.png"
 }

@@ -1,23 +1,39 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { defineConfig } from "blume";
 import { anthropic } from "blume/ai";
 import { node } from "blume/deploy";
-import { parse } from "smol-toml";
+import { z } from "zod";
 
 // GitHub Pages serves files only, so the published site is a static build. `DOCS_SERVER=1`
 // builds the Node server instead, which adds the in-page assistant and the docs MCP server
 // (both need server output: useblume.dev/docs/configuration/assistant#server-output-required).
-const server = process.env.DOCS_SERVER === "1";
+const server = process.env["DOCS_SERVER"] === "1";
 const site = "https://jmclaughlin724.github.io";
 const base = "/ast-codemap";
 const repository = "https://github.com/jmclaughlin724/ast-codemap";
 
-// The version comes from Cargo.toml, the crate's own record of it.
-const pkg = parse(readFileSync("Cargo.toml", "utf8")).package;
-if (typeof pkg !== "object" || pkg === null || !("version" in pkg) || typeof pkg.version !== "string") {
-  throw new Error("Cargo.toml has no [package] version");
+// The version comes from Cargo metadata, the crate's own canonical record of it.
+const CargoMetadataSchema = z.object({
+  packages: z.array(
+    z.object({
+      name: z.string(),
+      version: z.string(),
+    }),
+  ),
+});
+const cargoMeta = CargoMetadataSchema.parse(
+  JSON.parse(
+    execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+  ),
+);
+const cratePkg = cargoMeta.packages.find((pkg) => pkg.name === "ast-codemap");
+if (!cratePkg) {
+  throw new Error("cargo metadata returned no ast-codemap package");
 }
-const version = pkg.version;
+const version = cratePkg.version;
 
 export default defineConfig({
   title: "ast-codemap",
@@ -113,7 +129,7 @@ export default defineConfig({
   agents: {
     llmsTxt: {
       details:
-        "Use ast-codemap when an agent needs a repository's structure before editing it: which files matter most, what imports a file, what a change affects, its tests and owners, files that change together (including non-code files), import cycles, boundary violations, and project commands. It indexes TypeScript, JavaScript, Rust, Python, Go, and SQL natively (plus every non-ignored work-tree file for CODEOWNERS, ownership, and git co-change history), ships native plugin, MCP, skill, and hook bundles for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent plus the `codemap` CLI, and activates in git work trees with a `.codemap.toml` (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`). Definitions, references, and type errors come from the host's LSP tool instead.",
+        "Use ast-codemap when an agent needs a repository's structure before editing it: which files matter most, what imports a file, what a change affects, its tests and owners, files that change together (including non-code files), import cycles, boundary violations, and project commands. It indexes TypeScript, JavaScript, Rust, Python, Go, and SQL natively (plus every non-ignored work-tree file for CODEOWNERS, ownership, and git co-change history), ships native plugin, MCP, and skill bundles for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent plus Claude/Codex lifecycle hooks and the `codemap` CLI, and activates in git work trees with a `.codemap.toml` (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`). Definitions, references, and type errors come from the host's LSP tool instead.",
     },
     // The plugin's own skill, published as the site's skill (same name as the site title).
     skills: "./skills",

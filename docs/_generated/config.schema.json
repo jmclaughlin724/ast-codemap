@@ -82,11 +82,7 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "name",
-        "from",
-        "deny"
-      ]
+      "required": ["name", "from", "deny"]
     },
     "Coupling": {
       "description": "Logical-coupling thresholds, as code-maat's `coupling` analysis defines them.",

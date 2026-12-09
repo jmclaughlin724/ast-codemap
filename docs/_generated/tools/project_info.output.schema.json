@@ -6,17 +6,11 @@
       "properties": {
         "branch": {
           "description": "Current branch, or `None` when HEAD is detached or unborn.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "head": {
           "description": "Abbreviated HEAD commit.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "changed_files": {
           "description": "Files with staged, unstaged, or untracked changes.",
@@ -26,11 +20,7 @@
           }
         }
       },
-      "required": [
-        "branch",
-        "head",
-        "changed_files"
-      ]
+      "required": ["branch", "head", "changed_files"]
     },
     "ManifestInfo": {
       "type": "object",
@@ -43,17 +33,11 @@
           "type": "string"
         },
         "name": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "runner": {
-          "description": "Package manager or runner named by the manifest or a lockfile (`pnpm`, `uv`, ...).",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "Package manager or runner declared by the manifest (`pnpm`, `cargo`, `go`, ...).",
+          "type": ["string", "null"]
         },
         "scripts": {
           "type": "array",
@@ -75,10 +59,7 @@
         },
         "error": {
           "description": "Why the manifest could not be read; the fields above are then empty.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         }
       },
       "required": [
@@ -102,10 +83,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "name",
-        "command"
-      ]
+      "required": ["name", "command"]
     }
   },
   "type": "object",
@@ -138,12 +116,5 @@
       "type": "boolean"
     }
   },
-  "required": [
-    "root",
-    "git",
-    "languages",
-    "other_files",
-    "manifests",
-    "truncated"
-  ]
+  "required": ["root", "git", "languages", "other_files", "manifests", "truncated"]
 }

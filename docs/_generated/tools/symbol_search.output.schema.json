@@ -28,15 +28,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "path",
-        "name",
-        "kind",
-        "line",
-        "exported",
-        "generated",
-        "signature"
-      ]
+      "required": ["path", "name", "kind", "line", "exported", "generated", "signature"]
     }
   },
   "type": "object",
@@ -60,10 +52,5 @@
       "type": "boolean"
     }
   },
-  "required": [
-    "query",
-    "total_hits",
-    "hits",
-    "truncated"
-  ]
+  "required": ["query", "total_hits", "hits", "truncated"]
 }

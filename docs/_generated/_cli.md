@@ -2,18 +2,18 @@ This document contains the help content for the `codemap` command-line program.
 
 **Command Overview:**
 
-* [`codemap`↴](#codemap)
-* [`codemap init`↴](#codemap-init)
-* [`codemap index`↴](#codemap-index)
-* [`codemap map`↴](#codemap-map)
-* [`codemap context`↴](#codemap-context)
-* [`codemap symbols`↴](#codemap-symbols)
-* [`codemap impact`↴](#codemap-impact)
-* [`codemap owners`↴](#codemap-owners)
-* [`codemap diagnostics`↴](#codemap-diagnostics)
-* [`codemap project`↴](#codemap-project)
-* [`codemap mcp`↴](#codemap-mcp)
-* [`codemap hook`↴](#codemap-hook)
+- [`codemap`↴](#codemap)
+- [`codemap init`↴](#codemap-init)
+- [`codemap index`↴](#codemap-index)
+- [`codemap map`↴](#codemap-map)
+- [`codemap context`↴](#codemap-context)
+- [`codemap symbols`↴](#codemap-symbols)
+- [`codemap impact`↴](#codemap-impact)
+- [`codemap owners`↴](#codemap-owners)
+- [`codemap diagnostics`↴](#codemap-diagnostics)
+- [`codemap project`↴](#codemap-project)
+- [`codemap mcp`↴](#codemap-mcp)
+- [`codemap hook`↴](#codemap-hook)
 
 ## `codemap`
 
@@ -23,24 +23,22 @@ Repository code map: import graph, ranked skeletons, impact, ownership, co-chang
 
 ### **Subcommands:**
 
-* `init` — Write `.codemap.toml` with every setting at its recommended value
-* `index` — Bring the index and commit history up to date
-* `map` — Files ranked by importance with their declaration skeletons
-* `context` — One file's imports, dependents, tests, owners, co-changes, and definitions
-* `symbols` — Definitions whose name contains QUERY
-* `impact` — Files affected by a change, their tests, and reviewers (default: uncommitted changes)
-* `owners` — Hotspots, CODEOWNERS and commit ownership, and logically coupled files
-* `diagnostics` — Import cycles, boundary violations, unresolved imports, CODEOWNERS errors
-* `project` — Branch, changed files, languages, and manifests with scripts and entry points
-* `mcp` — Serve the MCP tools over stdio
-* `hook` — Handle an agent lifecycle hook event read from stdin
+- `init` — Write `.codemap.toml` with every setting at its recommended value
+- `index` — Bring the index and commit history up to date
+- `map` — Files ranked by importance with their declaration skeletons
+- `context` — One file's imports, dependents, tests, owners, co-changes, and definitions
+- `symbols` — Definitions whose name contains QUERY
+- `impact` — Files affected by a change, their tests, and reviewers (default: uncommitted changes)
+- `owners` — Hotspots, CODEOWNERS and commit ownership, and logically coupled files
+- `diagnostics` — Import cycles, boundary violations, unresolved imports, CODEOWNERS errors
+- `project` — Branch, changed files, languages, and manifests with scripts and entry points
+- `mcp` — Serve the MCP tools over stdio
+- `hook` — Handle an agent lifecycle hook event read from stdin
 
 ### **Options:**
 
-* `--root <PATH>` — Any path inside the git work tree to use (default: the current directory)
-* `--json` — Print JSON (the same schema as the MCP tools) instead of text
-
-
+- `--root <PATH>` — Any path inside the git work tree to use (default: the current directory)
+- `--json` — Print JSON (the same schema as the MCP tools) instead of text
 
 ## `codemap init`
 
@@ -50,9 +48,7 @@ Write `.codemap.toml` with every setting at its recommended value
 
 ### **Options:**
 
-* `--local` — Write `.codemap/config.toml` (gitignored) instead of `.codemap.toml`
-
-
+- `--local` — Write `.codemap/config.toml` (gitignored) instead of `.codemap.toml`
 
 ## `codemap index`
 
@@ -62,9 +58,7 @@ Bring the index and commit history up to date
 
 ### **Options:**
 
-* `--full` — Drop the index and rebuild it
-
-
+- `--full` — Drop the index and rebuild it
 
 ## `codemap map`
 
@@ -74,11 +68,9 @@ Files ranked by importance with their declaration skeletons
 
 ### **Options:**
 
-* `--focus <PATH>` — Center the ranking on these files or directories (filters returned files to focus)
-* `--limit <N>` — Maximum number of ranked files to return
-* `--max-chars <N>`
-
-
+- `--focus <PATH>` — Center the ranking on these files or directories (filters returned files to focus)
+- `--limit <N>` — Maximum number of ranked files to return
+- `--max-chars <N>`
 
 ## `codemap context`
 
@@ -88,13 +80,11 @@ One file's imports, dependents, tests, owners, co-changes, and definitions
 
 ### **Arguments:**
 
-* `<PATH>`
+- `<PATH>`
 
 ### **Options:**
 
-* `--max-chars <N>`
-
-
+- `--max-chars <N>`
 
 ## `codemap symbols`
 
@@ -104,17 +94,15 @@ Definitions whose name contains QUERY
 
 ### **Arguments:**
 
-* `<QUERY>`
+- `<QUERY>`
 
 ### **Options:**
 
-* `--kind <KIND>`
-* `--path-prefix <PATH>` — Only definitions in files under this directory (relative to the repository root)
-* `--exported-only` — Only exported / public definitions
-* `--limit <LIMIT>`
-* `--max-chars <N>`
-
-
+- `--kind <KIND>`
+- `--path-prefix <PATH>` — Only definitions in files under this directory (relative to the repository root)
+- `--exported-only` — Only exported / public definitions
+- `--limit <LIMIT>`
+- `--max-chars <N>`
 
 ## `codemap impact`
 
@@ -124,14 +112,12 @@ Files affected by a change, their tests, and reviewers (default: uncommitted cha
 
 ### **Arguments:**
 
-* `<PATHS>`
+- `<PATHS>`
 
 ### **Options:**
 
-* `--base <REV>` — Also include changes since the merge base with this revision
-* `--max-chars <N>`
-
-
+- `--base <REV>` — Also include changes since the merge base with this revision
+- `--max-chars <N>`
 
 ## `codemap owners`
 
@@ -141,13 +127,11 @@ Hotspots, CODEOWNERS and commit ownership, and logically coupled files
 
 ### **Arguments:**
 
-* `<PATH_PREFIX>`
+- `<PATH_PREFIX>`
 
 ### **Options:**
 
-* `--max-chars <N>`
-
-
+- `--max-chars <N>`
 
 ## `codemap diagnostics`
 
@@ -157,13 +141,11 @@ Import cycles, boundary violations, unresolved imports, CODEOWNERS errors
 
 ### **Arguments:**
 
-* `<PATH_PREFIX>`
+- `<PATH_PREFIX>`
 
 ### **Options:**
 
-* `--max-chars <N>`
-
-
+- `--max-chars <N>`
 
 ## `codemap project`
 
@@ -173,17 +155,13 @@ Branch, changed files, languages, and manifests with scripts and entry points
 
 ### **Options:**
 
-* `--max-chars <N>`
-
-
+- `--max-chars <N>`
 
 ## `codemap mcp`
 
 Serve the MCP tools over stdio
 
 **Usage:** `codemap mcp`
-
-
 
 ## `codemap hook`
 
@@ -193,7 +171,7 @@ Handle an agent lifecycle hook event read from stdin
 
 ### **Arguments:**
 
-* `<ACTION>`
+- `<ACTION>`
 
   Possible values:
   - `session-start`:
@@ -201,18 +179,17 @@ Handle an agent lifecycle hook event read from stdin
   - `history`:
     SessionStart (async): bring commit history up to date
   - `pre-edit`:
-    PreToolUse Write|Edit: once per file per session, note dependents, tests, owners, co-changes
+    PreToolUse (Write, Edit): once per file per session, note dependents, tests, owners, co-changes
   - `post-edit`:
-    PostToolUse Write|Edit: re-index the file and report problems the edit introduced
+    PostToolUse (Write, Edit, apply_patch): re-index the file and report problems the edit introduced
   - `file-changed`:
     FileChanged (async): re-sync after HEAD or a watched configuration file changes
   - `session-end`:
     SessionEnd: forget the session's PreToolUse notes
 
-
 ### **Options:**
 
-* `--agent <AGENT>` — Agent harness wire format
+- `--agent <AGENT>` — Agent harness wire format
 
   Default value: `claude`
 
@@ -221,11 +198,3 @@ Handle an agent lifecycle hook event read from stdin
     Claude Code hook JSON wire format (default)
   - `codex`:
     OpenAI Codex CLI hook JSON wire format
-  - `antigravity`:
-    Google Antigravity lifecycle hook JSON wire format
-  - `hermes`:
-    Nous Hermes Agent shell-hook JSON wire format
-
-
-
-

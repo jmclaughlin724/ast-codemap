@@ -1,19 +1,18 @@
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ AST-CODEMAP REPO X-RAY RECEIPT · facebook/react                          │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ TOP REACH: 141   |   AST EDGES: 8,380                                    │
-│ STAT SYNC: 36 ms   |   LANGUAGES: JS · TS · RS                           │
+│ AST FILES: 3674   |   TRACKED: 236                                       │
+│ QUERY TIME: 566 ms   |   LANGUAGES: TYPESCRIPT · JAVASCRIPT · RUST       │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ TOP 5 PAGERANK ARCHITECTURAL HUBS                                        │
-│   #1 compiler/.../HIR/HIR.ts (112 direct · 141 reach)                    │
-│   #2 compiler/.../CompilerError.ts (94 direct · 138 reach)               │
-│   #3 compiler/.../Utils/Result.ts (71 direct · 129 reach)                │
-│   #4 compiler/.../HIR/SourceLocation.ts (68 direct · 124 reach)          │
-│   #5 compiler/.../HIR/Environment.ts (63 direct · 118 reach)             │
+│   #1 compiler/packages/snap/src/sprout/shared-runtime.ts (546 direct · 5 │
+│   #2 packages/internal-test-utils/index.js (242 direct · 259 reach)      │
+│   #3 compiler/crates/react_compiler_hir/src/lib.rs (84 direct · 98 reach │
+│   #4 compiler/packages/babel-plugin-react-compiler/src/HIR/HIR.ts (51 di │
+│   #5 compiler/crates/react_compiler_diagnostics/src/lib.rs (59 direct ·  │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ HOTSPOT: compiler/.../Entrypoint/Pipeline.ts -> 148 deps · 21 tests      │
-│ CO-CHANGE: Entrypoint/Pipeline.ts <-> Entrypoint/Options.ts (78%)        │
+│ HOTSPOT: compiler/packages/snap/src/sprout/shared-runtime.ts -> 549 deps │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ HEALTH: 0 cycles · 0 boundary errs · 0 unresolved                        │
+│ HEALTH: 1 cycles · 0 boundary errs · 158 unresolved                      │
 │ Generate yours: codemap init --local && codemap map                      │
 └──────────────────────────────────────────────────────────────────────────┘

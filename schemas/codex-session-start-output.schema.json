@@ -1,0 +1,41 @@
+{
+  "$ref": "#/definitions/SessionStartCommandOutput",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "SessionStartCommandOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "continue": {
+          "type": "boolean"
+        },
+        "hookSpecificOutput": {
+          "$ref": "#/definitions/SessionStartHookSpecificOutputWire"
+        },
+        "stopReason": {
+          "type": "string"
+        },
+        "suppressOutput": {
+          "type": "boolean"
+        },
+        "systemMessage": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SessionStartHookSpecificOutputWire": {
+      "additionalProperties": false,
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "SessionStart",
+          "type": "string"
+        }
+      },
+      "required": ["hookEventName"],
+      "type": "object"
+    }
+  }
+}

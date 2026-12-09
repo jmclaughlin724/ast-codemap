@@ -43,7 +43,25 @@ fi
 
 PKG_VER=""
 if [ -f "$ROOT/Cargo.toml" ]; then
-  PKG_VER=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n 1)
+  while IFS= read -r line; do
+    case "$line" in
+      'version = "'*'"')
+        v=${line#'version = "'}
+        PKG_VER=${v%'"'}
+        break
+        ;;
+    esac
+  done < "$ROOT/Cargo.toml"
+elif [ -f "$ROOT/plugin.json" ]; then
+  while IFS= read -r line; do
+    case "$line" in
+      *'"version": "'*'"'*)
+        v=${line#*'"version": "'}
+        PKG_VER=${v%%'"'*}
+        break
+        ;;
+    esac
+  done < "$ROOT/plugin.json"
 fi
 
 detect_target() {

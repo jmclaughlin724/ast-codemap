@@ -2,36 +2,33 @@
 
 use std::{collections::BTreeSet, path::Path};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use cargo_metadata::Metadata;
+use deno_package_json::PackageJsonBins;
+use nodejs_package_json::{ImportExportField, PackageJson, WorkspacesField};
 use pyproject_toml::PyProjectToml;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    generated::package_json::{
-        JsonSchemaForNpmPackageJsonFiles as PackageJson,
-        JsonSchemaForNpmPackageJsonFilesBin as Bin,
-        JsonSchemaForNpmPackageJsonFilesWorkspaces as Workspaces,
-    },
     inventory::{Manifest, ManifestKind, cached_workspaces, scan},
     repo::{Lang, Repo, rel_string},
     resolve::go,
     store::Store,
 };
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct Script {
     pub name: String,
     pub command: String,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct ManifestInfo {
     pub path: String,
     /// `npm`, `cargo`, `python`, or `go`.
     pub ecosystem: String,
     pub name: Option<String>,
-    /// Package manager or runner named by the manifest or a lockfile (`pnpm`, `uv`, ...).
+    /// Package manager or runner declared by the manifest (`pnpm`, `cargo`, `go`, ...).
     pub runner: Option<String>,
     pub scripts: Vec<Script>,
     pub entry_points: Vec<String>,
@@ -40,7 +37,7 @@ pub struct ManifestInfo {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct GitState {
     /// Current branch, or `None` when HEAD is detached or unborn.
     pub branch: Option<String>,
@@ -48,68 +45,6 @@ pub struct GitState {
     pub head: Option<String>,
     /// Files with staged, unstaged, or untracked changes.
     pub changed_files: Vec<String>,
-}
-
-/// A lockfile name and the tool that writes it.
-struct Lockfile {
-    file: &'static str,
-    runner: &'static str,
-}
-
-const NPM_LOCKFILES: [Lockfile; 6] = [
-    Lockfile {
-        file: "pnpm-lock.yaml",
-        runner: "pnpm",
-    },
-    Lockfile {
-        file: "yarn.lock",
-        runner: "yarn",
-    },
-    Lockfile {
-        file: "bun.lock",
-        runner: "bun",
-    },
-    Lockfile {
-        file: "bun.lockb",
-        runner: "bun",
-    },
-    Lockfile {
-        file: "package-lock.json",
-        runner: "npm",
-    },
-    Lockfile {
-        file: "npm-shrinkwrap.json",
-        runner: "npm",
-    },
-];
-
-const PYTHON_LOCKFILES: [Lockfile; 3] = [
-    Lockfile {
-        file: "uv.lock",
-        runner: "uv",
-    },
-    Lockfile {
-        file: "poetry.lock",
-        runner: "poetry",
-    },
-    Lockfile {
-        file: "pdm.lock",
-        runner: "pdm",
-    },
-];
-
-/// The runner of the nearest lockfile in the manifest's directory or above it.
-fn lockfile_runner(root: &Path, manifest: &str, locks: &[Lockfile]) -> Option<String> {
-    let mut dir = manifest.rsplit_once('/').map_or("", |(d, _)| d);
-    loop {
-        if let Some(l) = locks.iter().find(|l| root.join(dir).join(l.file).is_file()) {
-            return Some(l.runner.to_string());
-        }
-        if dir.is_empty() {
-            return None;
-        }
-        dir = dir.rsplit_once('/').map_or("", |(p, _)| p);
-    }
 }
 
 fn manifest(rel: &str, kind: ManifestKind) -> ManifestInfo {
@@ -125,55 +60,60 @@ fn manifest(rel: &str, kind: ManifestKind) -> ManifestInfo {
     }
 }
 
-/// package.json through the types generated from SchemaStore's package.json schema.
+/// `package.json` parsed directly through upstream `nodejs_package_json` and `deno_package_json`.
 fn npm(root: &Path, rel: &str) -> Result<ManifestInfo> {
-    let v: PackageJson = serde_json::from_str(&std::fs::read_to_string(root.join(rel))?)
-        .with_context(|| format!("parsing {rel}"))?;
+    let abs = root.join(rel);
+    let raw = std::fs::read_to_string(&abs)?;
+    let v: PackageJson = serde_json::from_str(&raw).with_context(|| format!("parsing {rel}"))?;
     let mut info = manifest(rel, ManifestKind::Npm);
-    info.name = v.name.map(String::from);
+    info.name = v.name;
     info.runner = v
         .package_manager
-        .map(|p| {
-            p.to_string()
-                .split('@')
-                .next()
-                .unwrap_or_default()
-                .to_string()
-        })
-        .or_else(|| lockfile_runner(root, rel, &NPM_LOCKFILES));
-    if let Some(scripts) = &v.scripts
-        && let serde_json::Value::Object(m) = serde_json::to_value(scripts)?
-    {
-        info.scripts = m
+        .map(|p| p.split('@').next().unwrap_or_default().to_string());
+    if let Some(scripts) = v.scripts {
+        info.scripts = scripts
             .into_iter()
-            .filter_map(|(name, c)| {
-                Some(Script {
-                    name,
-                    command: c.as_str()?.to_string(),
-                })
-            })
+            .map(|(name, command)| Script { name, command })
             .collect();
     }
-    match v.bin {
-        Some(Bin::String(s)) => info.entry_points.push(format!("bin: {s}")),
-        Some(Bin::Object(m)) => info
-            .entry_points
-            .extend(m.into_iter().map(|(k, p)| format!("bin {k}: {p}"))),
-        None => {}
+    if let Ok(deno_pkg) = deno_package_json::PackageJson::load_from_string(abs.clone(), &raw)
+        && let Ok(bins) = deno_pkg.resolve_bins()
+    {
+        let pkg_dir = abs.parent().unwrap_or(root);
+        match bins {
+            PackageJsonBins::Directory(d) => {
+                let display = d
+                    .strip_prefix(pkg_dir)
+                    .ok()
+                    .and_then(rel_string)
+                    .unwrap_or_else(|| d.display().to_string());
+                info.entry_points.push(format!("bin: {display}"));
+            }
+            PackageJsonBins::Bins(m) => {
+                for (k, p) in m {
+                    let display = p
+                        .strip_prefix(pkg_dir)
+                        .ok()
+                        .and_then(rel_string)
+                        .unwrap_or_else(|| p.display().to_string());
+                    info.entry_points.push(format!("bin {k}: {display}"));
+                }
+            }
+        }
     }
     if let Some(m) = v.main {
-        info.entry_points.push(format!("main: {m}"));
+        info.entry_points.push(format!("main: {}", m.display()));
     }
-    match v.exports.as_ref().map(serde_json::to_value).transpose()? {
-        Some(serde_json::Value::String(s)) => info.entry_points.push(format!("exports: {s}")),
-        Some(serde_json::Value::Object(m)) => info
+    match v.exports {
+        Some(ImportExportField::String(s)) => info.entry_points.push(format!("exports: {s}")),
+        Some(ImportExportField::Map(m)) => info
             .entry_points
             .extend(m.keys().map(|k| format!("exports {k}"))),
-        _ => {}
+        Some(ImportExportField::None | ImportExportField::Array(_)) | None => {}
     }
     info.members = match v.workspaces {
-        Some(Workspaces::Array(a)) => a,
-        Some(Workspaces::Object { packages, .. }) => packages,
+        Some(WorkspacesField::Globs(a)) => a,
+        Some(WorkspacesField::Config { packages, .. }) => packages,
         None => Vec::new(),
     };
     Ok(info)
@@ -223,11 +163,10 @@ fn cargo(root: &Path, rel: &str, workspaces: &[Metadata]) -> ManifestInfo {
     info
 }
 
-/// pyproject.toml `[project]` (PEP 621) plus Poetry, uv workspace, Poe, and Hatch tables.
+/// `pyproject.toml` parsed strictly via upstream `pyproject_toml::PyProjectToml` (PEP 621).
 fn python(root: &Path, rel: &str) -> Result<ManifestInfo> {
     let raw = std::fs::read_to_string(root.join(rel))?;
     let v = PyProjectToml::new(&raw).with_context(|| format!("parsing {rel}"))?;
-    let table: toml::Table = toml::from_str(&raw).with_context(|| format!("parsing {rel}"))?;
     let mut info = manifest(rel, ManifestKind::Python);
     if let Some(project) = v.project {
         info.name = Some(project.name);
@@ -235,103 +174,29 @@ fn python(root: &Path, rel: &str) -> Result<ManifestInfo> {
             .scripts
             .into_iter()
             .flatten()
+            .chain(project.gui_scripts.into_iter().flatten())
             .map(|(k, e)| format!("{k} = {e}"))
             .collect();
     }
-    if let Some(tool) = table.get("tool").and_then(toml::Value::as_table) {
-        if let Some(poetry) = tool.get("poetry").and_then(toml::Value::as_table) {
-            if info.name.is_none()
-                && let Some(n) = poetry.get("name").and_then(toml::Value::as_str)
-            {
-                info.name = Some(n.to_string());
-            }
-            if let Some(scripts) = poetry.get("scripts").and_then(toml::Value::as_table) {
-                for (k, val) in scripts {
-                    if let Some(s) = val.as_str() {
-                        let entry = format!("{k} = {s}");
-                        if !info.entry_points.contains(&entry) {
-                            info.entry_points.push(entry);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(uv_ws) = tool
-            .get("uv")
-            .and_then(toml::Value::as_table)
-            .and_then(|u| u.get("workspace"))
-            .and_then(toml::Value::as_table)
-            .and_then(|w| w.get("members"))
-            .and_then(toml::Value::as_array)
-        {
-            info.members.extend(
-                uv_ws
-                    .iter()
-                    .filter_map(toml::Value::as_str)
-                    .map(str::to_string),
-            );
-        }
-        if let Some(poe) = tool
-            .get("poe")
-            .and_then(toml::Value::as_table)
-            .and_then(|p| p.get("tasks"))
-            .and_then(toml::Value::as_table)
-        {
-            for (k, val) in poe {
-                let cmd = val.as_str().map(str::to_string).or_else(|| {
-                    val.as_table()
-                        .and_then(|t| t.get("cmd").or_else(|| t.get("shell")))
-                        .and_then(toml::Value::as_str)
-                        .map(str::to_string)
-                });
-                if let Some(command) = cmd {
-                    info.scripts.push(Script {
-                        name: k.clone(),
-                        command,
-                    });
-                }
-            }
-        }
-        if let Some(hatch) = tool
-            .get("hatch")
-            .and_then(toml::Value::as_table)
-            .and_then(|h| h.get("envs"))
-            .and_then(toml::Value::as_table)
-            .and_then(|e| e.get("default"))
-            .and_then(toml::Value::as_table)
-            .and_then(|d| d.get("scripts"))
-            .and_then(toml::Value::as_table)
-        {
-            for (k, val) in hatch {
-                if let Some(s) = val.as_str() {
-                    info.scripts.push(Script {
-                        name: k.clone(),
-                        command: s.to_string(),
-                    });
-                }
-            }
-        }
-    }
-    info.runner = lockfile_runner(root, rel, &PYTHON_LOCKFILES);
     Ok(info)
 }
 
-fn golang(root: &Path, rel: &str, go_files: &[String]) -> Result<ManifestInfo> {
+fn golang(root: &Path, rel: &str, go_files: &[(String, bool)]) -> Result<ManifestInfo> {
     let text = std::fs::read_to_string(root.join(rel))?;
     let mut info = manifest(rel, ManifestKind::Go);
     info.runner = Some("go".into());
     let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
     if rel.ends_with("go.work") {
-        let parsed = go::parse_go_work(dir, &text);
-        info.members = parsed.uses;
-    } else {
-        let parsed = go::parse_go_mod(dir, &text);
-        info.name = parsed.module;
-        info.entry_points = go::main_packages(root, go_files, dir)
-            .into_iter()
-            .map(|d| format!("main: {d}"))
-            .collect();
+        return Err(anyhow!(
+            "go.work has no upstream Rust parser crate on crates.io (gomod-parser parses go.mod only)"
+        ));
     }
+    let parsed = go::parse_go_mod(dir, &text).with_context(|| format!("parsing {rel}"))?;
+    info.name = parsed.module;
+    info.entry_points = go::main_packages(root, go_files, dir)
+        .into_iter()
+        .map(|d| format!("main: {d}"))
+        .collect();
     Ok(info)
 }
 
@@ -347,11 +212,11 @@ pub fn manifests_from_scan(
 ) -> Result<Vec<ManifestInfo>> {
     let workspaces = cached_workspaces(store.conn())?;
     let has_go = scanned.iter().any(|m| m.kind == ManifestKind::Go);
-    let go_files: Vec<String> = if has_go {
+    let go_files: Vec<(String, bool)> = if has_go {
         store
             .conn()
-            .prepare("SELECT path FROM files WHERE lang = ?1 ORDER BY path")?
-            .query_map([Lang::Go], |r| r.get(0))?
+            .prepare("SELECT path, has_tests FROM files WHERE lang = ?1 ORDER BY path")?
+            .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?
     } else {
         Vec::new()
@@ -381,6 +246,23 @@ pub fn manifests_from_scan(
         .collect())
 }
 
+fn collect_import_export_targets(field: &ImportExportField, out: &mut Vec<String>) {
+    match field {
+        ImportExportField::None => {}
+        ImportExportField::String(s) => out.push(s.clone()),
+        ImportExportField::Array(arr) => {
+            for item in arr {
+                collect_import_export_targets(item, out);
+            }
+        }
+        ImportExportField::Map(map) => {
+            for val in map.values() {
+                collect_import_export_targets(val, out);
+            }
+        }
+    }
+}
+
 /// Work-tree relative indexed source files that serve as repository entry points (Cargo bin/lib
 /// roots, package.json main/bin/exports targets, Go `package main` files).
 pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
@@ -403,22 +285,24 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
             }
         }
     }
-    let go_files: Vec<String> = indexed
-        .iter()
-        .filter(|p| p.ends_with(".go"))
-        .cloned()
-        .collect();
+    let go_files: Vec<(String, bool)> = store
+        .conn()
+        .prepare(
+            "SELECT path, has_tests FROM files WHERE lang = ?1 AND generated = 0 AND parsed = 1",
+        )?
+        .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
     if !go_files.is_empty() {
         for dir in go::main_packages(&repo.root, &go_files, "") {
-            for f in &go_files {
+            for (f, has_tests) in &go_files {
                 let fdir = f.rsplit_once('/').map_or(".", |(d, _)| d);
-                if fdir == dir && !crate::repo::is_test_path(f) {
+                if fdir == dir && !*has_tests {
                     out.insert(f.clone());
                 }
             }
         }
     }
-    // Check package.json main / bin / exports targets.
+    // Check package.json main / bin / exports targets using typed crates.
     let mut pkg_stmt = store
         .conn()
         .prepare("SELECT DISTINCT package FROM files WHERE package LIKE '%package.json'")?;
@@ -426,7 +310,8 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for rel in pkg_paths {
-        let Ok(text) = std::fs::read_to_string(repo.root.join(&rel)) else {
+        let abs = repo.root.join(&rel);
+        let Ok(text) = std::fs::read_to_string(&abs) else {
             continue;
         };
         let Ok(v) = serde_json::from_str::<PackageJson>(&text) else {
@@ -435,15 +320,22 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
         let base_dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
         let mut raw_paths = Vec::new();
         if let Some(m) = v.main {
-            raw_paths.push(m);
+            raw_paths.push(m.to_string_lossy().into_owned());
         }
-        match v.bin {
-            Some(Bin::String(s)) => raw_paths.push(s),
-            Some(Bin::Object(m)) => raw_paths.extend(m.into_values()),
-            None => {}
+        if let Ok(deno_pkg) = deno_package_json::PackageJson::load_from_string(abs.clone(), &text)
+            && let Ok(PackageJsonBins::Bins(m)) = deno_pkg.resolve_bins()
+        {
+            for p in m.into_values() {
+                if let Ok(r) = p.strip_prefix(&repo.root)
+                    && let Some(norm) = rel_string(r)
+                    && indexed.contains(&norm)
+                {
+                    out.insert(norm);
+                }
+            }
         }
-        if let Ok(Some(val)) = v.exports.as_ref().map(serde_json::to_value).transpose() {
-            collect_export_strings(&val, &mut raw_paths);
+        if let Some(exports) = &v.exports {
+            collect_import_export_targets(exports, &mut raw_paths);
         }
         for rp in raw_paths {
             let candidate = if base_dir.is_empty() {
@@ -459,23 +351,6 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
         }
     }
     Ok(out.into_iter().collect())
-}
-
-fn collect_export_strings(v: &serde_json::Value, out: &mut Vec<String>) {
-    match v {
-        serde_json::Value::String(s) => out.push(s.clone()),
-        serde_json::Value::Object(m) => {
-            for val in m.values() {
-                collect_export_strings(val, out);
-            }
-        }
-        serde_json::Value::Array(a) => {
-            for val in a {
-                collect_export_strings(val, out);
-            }
-        }
-        _ => {}
-    }
 }
 
 pub fn git_state(repo: &Repo) -> Result<GitState> {

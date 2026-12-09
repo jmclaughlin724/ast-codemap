@@ -16,7 +16,11 @@ Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google A
   items={[
     { label: "Transport", value: "stdio JSON-RPC", note: "Long-lived local process" },
     { label: "Turn Freshness", value: "36.4 ms stat sync", note: "Split index & history locks" },
-    { label: "Tool Surface", value: "7 read-only tools", note: "Bounded max_chars · structured JSON schemas" },
+    {
+      label: "Tool Surface",
+      value: "7 read-only tools",
+      note: "Bounded max_chars · structured JSON schemas",
+    },
   ]}
 />
 
@@ -25,20 +29,20 @@ Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google A
 - **Always fresh**: Before answering, every tool brings the work-tree index up to date via an incremental `stat` sync (~36 ms when unchanged).
 - **Split concurrency locks**: Inside the long-lived MCP server, each repository holds separate `index` and `history` locks. Fast structural calls (`repo_map`, `symbol_search`, `diagnostics`, `impact`) never block while a commit-history update is running.
 - **Repository targeting**: Every tool accepts an optional `repo` path (any file or directory inside a configured git work tree). When `CODEMAP_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, or `CODEX_PROJECT_DIR` is set — or when the server runs inside a workspace — `repo` defaults to that directory; when launched inside `PLUGIN_ROOT` as a global plugin (Antigravity, Hermes, Codex), callers pass the workspace path explicitly in `repo` (see [Agent integrations](/integrations)).
-- **Bounded responses**: Every MCP tool returns compact, LLM-readable inline text in `content[0].text` (`<= 9,500` chars so MCP hosts never spill tool outputs to disk) alongside schema-validated JSON in `structuredContent`. `max_chars` defaults to `10,000` for `repo_map` and `16,000` for other MCP tools (capped at `25,000` over MCP; `50,000` default on CLI `--json`), truncating lower-priority entries and trimming per-file skeletons cleanly so one large file never starves other hubs.
+- **Bounded responses**: Every MCP tool returns typed `rmcp` `Json<T>` structured output (`structuredContent` alongside serialized JSON text content) bounded by `max_chars`. `max_chars` defaults to `10,000` for `repo_map` and `16,000` for other MCP tools (capped at `25,000` over MCP; `50,000` default on CLI `--json`), truncating lower-priority entries and trimming per-file skeletons cleanly so one large file never starves other hubs.
 - **Type errors & go-to-definition**: Use your host's LSP tool ([Tool scope](/#tool-scope)).
 
 ## Tool selection guide
 
-| Question | Tool | Key inputs |
-| --- | --- | --- |
-| Which files matter most here, and what do they export? | [`repo_map`](#repo_map) | `focus`, `limit`, `max_chars` |
-| What imports this file, what tests cover it, and what changes with it? | [`file_context`](#file_context) | `path` |
-| Where is a symbol matching substring `X` defined? | [`symbol_search`](#symbol_search) | `query`, `kind`, `path_prefix`, `exported_only`, `limit` |
-| What does my diff or branch break, which tests run, and who reviews it? | [`impact`](#impact) | `paths` or `base` |
-| Which files churn most, who owns them, and what co-changes? | [`ownership`](#ownership) | `path_prefix` |
-| Are there import cycles, boundary violations, or broken imports? | [`diagnostics`](#diagnostics) | `repo` |
-| What branch, changed files, manifests, scripts, and entry points exist? | [`project_info`](#project_info) | `repo` |
+| Question                                                                | Tool                              | Key inputs                                               |
+| ----------------------------------------------------------------------- | --------------------------------- | -------------------------------------------------------- |
+| Which files matter most here, and what do they export?                  | [`repo_map`](#repo_map)           | `focus`, `limit`, `max_chars`                            |
+| What imports this file, what tests cover it, and what changes with it?  | [`file_context`](#file_context)   | `path`                                                   |
+| Where is a symbol matching substring `X` defined?                       | [`symbol_search`](#symbol_search) | `query`, `kind`, `path_prefix`, `exported_only`, `limit` |
+| What does my diff or branch break, which tests run, and who reviews it? | [`impact`](#impact)               | `paths` or `base`                                        |
+| Which files churn most, who owns them, and what co-changes?             | [`ownership`](#ownership)         | `path_prefix`                                            |
+| Are there import cycles, boundary violations, or broken imports?        | [`diagnostics`](#diagnostics)     | `repo`                                                   |
+| What branch, changed files, manifests, scripts, and entry points exist? | [`project_info`](#project_info)   | `repo`                                                   |
 
 Each tool's description, arguments, and result below are generated directly from the server's `tools/list` response.
 
@@ -48,11 +52,17 @@ Each tool's description, arguments, and result below are generated directly from
 
 ### Arguments
 
-<AutoTypeTable path="./docs/_generated/types/repo_map.input.schema.d.ts" name="RepoMapInputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/repo_map.input.schema.d.ts"
+  name="RepoMapInputSchema"
+/>
 
 ### Result
 
-<AutoTypeTable path="./docs/_generated/types/repo_map.output.schema.d.ts" name="RepoMapOutputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/repo_map.output.schema.d.ts"
+  name="RepoMapOutputSchema"
+/>
 
 ## `file_context`
 
@@ -60,11 +70,17 @@ Each tool's description, arguments, and result below are generated directly from
 
 ### Arguments
 
-<AutoTypeTable path="./docs/_generated/types/file_context.input.schema.d.ts" name="FileContextInputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/file_context.input.schema.d.ts"
+  name="FileContextInputSchema"
+/>
 
 ### Result
 
-<AutoTypeTable path="./docs/_generated/types/file_context.output.schema.d.ts" name="FileContextOutputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/file_context.output.schema.d.ts"
+  name="FileContextOutputSchema"
+/>
 
 ## `symbol_search`
 
@@ -72,11 +88,17 @@ Each tool's description, arguments, and result below are generated directly from
 
 ### Arguments
 
-<AutoTypeTable path="./docs/_generated/types/symbol_search.input.schema.d.ts" name="SymbolSearchInputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/symbol_search.input.schema.d.ts"
+  name="SymbolSearchInputSchema"
+/>
 
 ### Result
 
-<AutoTypeTable path="./docs/_generated/types/symbol_search.output.schema.d.ts" name="SymbolSearchOutputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/symbol_search.output.schema.d.ts"
+  name="SymbolSearchOutputSchema"
+/>
 
 ## `impact`
 
@@ -96,11 +118,17 @@ Each tool's description, arguments, and result below are generated directly from
 
 ### Arguments
 
-<AutoTypeTable path="./docs/_generated/types/ownership.input.schema.d.ts" name="OwnershipInputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/ownership.input.schema.d.ts"
+  name="OwnershipInputSchema"
+/>
 
 ### Result
 
-<AutoTypeTable path="./docs/_generated/types/ownership.output.schema.d.ts" name="OwnershipOutputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/ownership.output.schema.d.ts"
+  name="OwnershipOutputSchema"
+/>
 
 ## `diagnostics`
 
@@ -108,11 +136,17 @@ Each tool's description, arguments, and result below are generated directly from
 
 ### Arguments
 
-<AutoTypeTable path="./docs/_generated/types/diagnostics.input.schema.d.ts" name="DiagnosticsInputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/diagnostics.input.schema.d.ts"
+  name="DiagnosticsInputSchema"
+/>
 
 ### Result
 
-<AutoTypeTable path="./docs/_generated/types/diagnostics.output.schema.d.ts" name="DiagnosticsOutputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/diagnostics.output.schema.d.ts"
+  name="DiagnosticsOutputSchema"
+/>
 
 ## `project_info`
 
@@ -120,8 +154,14 @@ Each tool's description, arguments, and result below are generated directly from
 
 ### Arguments
 
-<AutoTypeTable path="./docs/_generated/types/project_info.input.schema.d.ts" name="ProjectInfoInputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/project_info.input.schema.d.ts"
+  name="ProjectInfoInputSchema"
+/>
 
 ### Result
 
-<AutoTypeTable path="./docs/_generated/types/project_info.output.schema.d.ts" name="ProjectInfoOutputSchema" />
+<AutoTypeTable
+  path="./docs/_generated/types/project_info.output.schema.d.ts"
+  name="ProjectInfoOutputSchema"
+/>

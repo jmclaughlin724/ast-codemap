@@ -35,15 +35,30 @@ blake3 = "1.8"
 cargo_metadata = "0.23"
 clap = { version = "4.6", features = ["derive"] }
 dunce = "1"
-gix = { version = "0.91", default-features = false, features = ["attributes", "blob-diff", "mailmap", "max-performance", "revision", "sha1", "status"] }
+deno_package_json = "0.63"
+gix = { version = "0.91", default-features = false, features = [
+  "attributes",
+  "blob-diff",
+  "mailmap",
+  "max-performance",
+  "revision",
+  "sha1",
+  "status",
+] }
 globset = "0.4"
+gomod-parser = "0.6"
 ignore = "0.4"
-oxc = { version = "0.160", features = ["ast_visit", "codegen", "isolated_declarations", "semantic"] }
+nodejs_package_json = "0.5"
+oxc = { version = "0.160", features = [
+  "ast_visit",
+  "codegen",
+  "isolated_declarations",
+  "semantic",
+] }
 oxc_resolver = "11.24"
 petgraph = "0.8"
 pyproject-toml = "0.13.7"
 rayon = "1"
-regress = "0.12"
 rmcp = { version = "3.12", features = ["macros", "server", "transport-io"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 schemars = "1.2"
@@ -57,6 +72,7 @@ tree-sitter = "0.27"
 tree-sitter-go = "0.25"
 tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
+tree-sitter-tags = "0.27"
 
 [build-dependencies]
 prettyplease = "0.2.37"
@@ -78,6 +94,7 @@ harness = false
 unsafe_code = "forbid"
 
 [lints.clippy]
+allow_attributes = "deny"
 as_conversions = "deny"
 cast_possible_truncation = "deny"
 cast_possible_wrap = "deny"

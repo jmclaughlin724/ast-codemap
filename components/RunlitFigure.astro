@@ -12,16 +12,29 @@ import contextDark from "../docs/images/chart-context-reduction-dark.svg";
 import latenciesLight from "../docs/images/chart-latencies.svg";
 import latenciesDark from "../docs/images/chart-latencies-dark.svg";
 
-const FIGURES = {
+type FigureName =
+  | "agent-vs-codemap-race"
+  | "how-it-works-explainer"
+  | "architecture-pipeline"
+  | "chart-accuracy"
+  | "chart-context-reduction"
+  | "chart-latencies";
+
+interface FigureEntry {
+  light: ImageMetadata;
+  dark: ImageMetadata;
+  width: number;
+  height: number;
+}
+
+const FIGURES: Record<FigureName, FigureEntry> = {
   "agent-vs-codemap-race": { light: raceLight, dark: raceDark, width: 1120, height: 436 },
   "how-it-works-explainer": { light: explainerLight, dark: explainerDark, width: 1120, height: 346 },
   "architecture-pipeline": { light: pipelineLight, dark: pipelineDark, width: 1120, height: 316 },
   "chart-accuracy": { light: accuracyLight, dark: accuracyDark, width: 1040, height: 368 },
   "chart-context-reduction": { light: contextLight, dark: contextDark, width: 1040, height: 255 },
   "chart-latencies": { light: latenciesLight, dark: latenciesDark, width: 1040, height: 328 },
-} as const;
-
-type FigureName = keyof typeof FIGURES;
+};
 
 interface Props {
   name: FigureName;

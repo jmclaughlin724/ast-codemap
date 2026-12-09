@@ -1,0 +1,55 @@
+{
+  "$ref": "#/definitions/PostToolUseCommandOutput",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "BlockDecisionWire": {
+      "const": "block",
+      "type": "string"
+    },
+    "PostToolUseCommandOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "continue": {
+          "type": "boolean"
+        },
+        "decision": {
+          "$ref": "#/definitions/BlockDecisionWire"
+        },
+        "hookSpecificOutput": {
+          "$ref": "#/definitions/PostToolUseHookSpecificOutputWire"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "stopReason": {
+          "type": "string"
+        },
+        "suppressOutput": {
+          "type": "boolean"
+        },
+        "systemMessage": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PostToolUseHookSpecificOutputWire": {
+      "additionalProperties": false,
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "PostToolUse",
+          "type": "string"
+        },
+        "updatedMCPToolOutput": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": ["hookEventName"],
+      "type": "object"
+    }
+  }
+}

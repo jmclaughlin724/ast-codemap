@@ -343,10 +343,12 @@ pub fn link(files: &HashSet<String>, items: &[Item], manifests: &[&str]) -> Vec<
 
 #[cfg(test)]
 mod tests {
+    use anyhow::{Result, bail};
+
     use super::*;
 
     #[test]
-    fn resolves_absolute_relative_src_layout_type_checking_and_unresolved() {
+    fn resolves_absolute_relative_src_layout_type_checking_and_unresolved() -> Result<()> {
         let files: HashSet<String> = [
             "src/pkg/__init__.py",
             "src/pkg/a.py",
@@ -402,24 +404,33 @@ mod tests {
             },
         ];
         let edges = link(&files, &items, &["pyproject.toml"]);
-        assert!(edges.iter().any(|e| {
+        if !edges.iter().any(|e| {
             e.import.target.as_deref() == Some("src/pkg/b.py")
                 && e.import.kind == ImportKind::Python
                 && e.import.line == 1
-        }));
-        assert!(edges.iter().any(|e| {
+        }) {
+            bail!("missing resolved src/pkg/b.py edge");
+        }
+        if !edges.iter().any(|e| {
             e.import.target.as_deref() == Some("src/pkg/types.py")
                 && e.import.kind == ImportKind::PythonType
                 && e.import.line == 4
-        }));
-        assert!(edges.iter().any(|e| {
+        }) {
+            bail!("missing resolved src/pkg/types.py edge");
+        }
+        if !edges.iter().any(|e| {
             e.import.target.is_none()
                 && !e.import.external
                 && e.import.specifier == ".missing"
                 && e.import.line == 6
-        }));
-        assert!(edges.iter().any(|e| {
+        }) {
+            bail!("missing unresolved .missing edge");
+        }
+        if !edges.iter().any(|e| {
             e.import.target.is_none() && e.import.external && e.import.specifier == "fastapi"
-        }));
+        }) {
+            bail!("missing external fastapi edge");
+        }
+        Ok(())
     }
 }
