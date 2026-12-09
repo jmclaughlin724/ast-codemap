@@ -23,6 +23,8 @@ import {
   validateAgentPlugin,
   validateAgentPluginsMcp,
   validateAntigravityPlugin,
+  validateClaudeCodeMarketplace,
+  validateClaudeCodePlugin,
   validateDiagnostics,
   validateMarketingManifest,
   validateOgManifest,
@@ -191,6 +193,8 @@ function verifyUpstreamManifests(): void {
     { relPath: "mcp.json", validate: validateAgentPluginsMcp },
     { relPath: "antigravity/ast-codemap/plugin.json", validate: validateAntigravityPlugin },
     { relPath: "server.json", validate: validateServerRegistry },
+    { relPath: ".claude-plugin/plugin.json", validate: validateClaudeCodePlugin },
+    { relPath: ".claude-plugin/marketplace.json", validate: validateClaudeCodeMarketplace },
   ];
   for (const check of checks) {
     const manifest: unknown = JSON.parse(readFileSync(join(REPO_ROOT, check.relPath), "utf8"));

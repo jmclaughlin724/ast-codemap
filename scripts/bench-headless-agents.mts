@@ -936,8 +936,9 @@ interface HermesModel {
 }
 
 /**
- * `--safe-mode` reads no profile default and requires `--provider` and `--model`, so the default
- * run is given the pair the codemap run of the same task reported.
+ * `--safe-mode` implies `--ignore-user-config`, so no profile model applies; Hermes then exits with
+ * "read no profile default: pass --model explicitly". The default run therefore passes the
+ * provider and model the codemap run of the same task reported.
  */
 async function runHermes(
   task: BenchTask,

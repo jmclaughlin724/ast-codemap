@@ -34,6 +34,8 @@ import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.sche
 import agentPluginSchema from "../schemas/manifests/agent-plugin.schema.json" with { type: "json" };
 import agentPluginsMcpSchema from "../schemas/manifests/agent-plugins-mcp.schema.json" with { type: "json" };
 import antigravityPluginSchema from "../schemas/manifests/antigravity-plugin.schema.json" with { type: "json" };
+import claudeCodeMarketplaceSchema from "../schemas/claude-code/marketplace.schema.json" with { type: "json" };
+import claudeCodePluginSchema from "../schemas/claude-code/plugin.schema.json" with { type: "json" };
 import claudeSyncHookOutputSchema from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
 import mcpRegistryServerSchema from "../schemas/manifests/mcp-registry-server.schema.json" with { type: "json" };
 import agyPrintResultSchema from "../schemas/reports/agy-print-result.schema.json" with { type: "json" };
@@ -72,6 +74,9 @@ export const validateAntigravityPlugin =
   ajv2020.compile<AntigravityPluginManifest>(antigravityPluginSchema);
 export const validateServerRegistry =
   ajvDraft07.compile<ServerJsonDefiningAModelContextProtocolMCPServer>(mcpRegistryServerSchema);
+/** SchemaStore's Claude Code schemas; the release check needs only their verdict, so no type is generated. */
+export const validateClaudeCodePlugin = ajvDraft07.compile(claudeCodePluginSchema);
+export const validateClaudeCodeMarketplace = ajvDraft07.compile(claudeCodeMarketplaceSchema);
 export const validateSyncHookOutput = ajvDraft07.compile<ClaudeSyncHookOutput>(
   claudeSyncHookOutputSchema,
 );

@@ -361,64 +361,6 @@
     background: var(--brand);
   }
 
-  /* Range input styled to Runlit palette */
-  .co-range {
-    --co-fill-pct: 50%;
-    width: 100%;
-    height: 28px;
-    margin: 0;
-    background: transparent;
-    cursor: pointer;
-    -webkit-appearance: none;
-    appearance: none;
-  }
-
-  .co-range:focus-visible {
-    outline: 2px solid var(--brand);
-    outline-offset: 4px;
-    border-radius: 4px;
-  }
-
-  .co-range::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 999px;
-    background: linear-gradient(
-      90deg,
-      var(--brand) 0 var(--co-fill-pct),
-      rgb(from var(--co-ink) r g b / 0.14) var(--co-fill-pct)
-    );
-  }
-
-  .co-range::-moz-range-track {
-    height: 4px;
-    border-radius: 999px;
-    background: linear-gradient(
-      90deg,
-      var(--brand) 0 var(--co-fill-pct),
-      rgb(from var(--co-ink) r g b / 0.14) var(--co-fill-pct)
-    );
-  }
-
-  .co-range::-webkit-slider-thumb {
-    width: 16px;
-    height: 16px;
-    margin-top: -6px;
-    border-radius: 4px;
-    border: 2px solid var(--brand);
-    background: var(--popover);
-    box-shadow: 0 2px 8px rgb(from var(--co-shadow) r g b / 0.22);
-    -webkit-appearance: none;
-    appearance: none;
-  }
-
-  .co-range::-moz-range-thumb {
-    width: 12px;
-    height: 12px;
-    border-radius: 4px;
-    border: 2px solid var(--brand);
-    background: var(--popover);
-  }
-
   @media (prefers-reduced-motion: no-preference) {
     .co-caret {
       animation: co-caret 1s steps(1) infinite;

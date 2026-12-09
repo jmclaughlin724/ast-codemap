@@ -206,13 +206,21 @@ export interface AgyPrintUsage {
   total_tokens: number;
 }
 
+export interface AgyJsonObject {
+  [key: string]: unknown;
+}
+
 /**
- * What `agy -p --output-format json` prints for a successful run. Antigravity publishes no schema
- * for it; these are the fields of a run captured from agy 1.5.25 on 2026-12-09.
+ * What `agy -p --output-format json` prints: the envelope fields table of
+ * https://antigravity.google/docs/cli/headless.md ("The envelope contains these fields:").
+ * Antigravity publishes no JSON Schema for it.
  */
 export interface AgyPrintResult {
   conversation_id: string;
   status: string;
+  error?: string;
+  structured_output?: AgyJsonObject;
+  json_schema?: AgyJsonObject;
   response: string;
   duration_seconds: number;
   num_turns: number;
@@ -229,8 +237,9 @@ export interface AgyToolCall {
 }
 
 /**
- * One line of `~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`,
- * from the same captured run. Model steps carry `model` and the token counts.
+ * One line of `~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`.
+ * No Antigravity page documents these lines; the fields are those of a run captured with
+ * `agy 1.5.27` on 2026-12-09. Model steps carry `model` and the token counts.
  */
 export interface AgyTranscriptStep {
   step_index: number;

@@ -2,6 +2,10 @@
   "$ref": "#/definitions/AgyPrintResult",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
+    "AgyJsonObject": {
+      "additionalProperties": {},
+      "type": "object"
+    },
     "AgyPrintResult": {
       "additionalProperties": false,
       "properties": {
@@ -11,6 +15,12 @@
         "duration_seconds": {
           "type": "number"
         },
+        "error": {
+          "type": "string"
+        },
+        "json_schema": {
+          "$ref": "#/definitions/AgyJsonObject"
+        },
         "num_turns": {
           "type": "number"
         },
@@ -19,6 +29,9 @@
         },
         "status": {
           "type": "string"
+        },
+        "structured_output": {
+          "$ref": "#/definitions/AgyJsonObject"
         },
         "usage": {
           "$ref": "#/definitions/AgyPrintUsage"
