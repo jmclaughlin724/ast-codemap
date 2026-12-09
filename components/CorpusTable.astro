@@ -1,0 +1,36 @@
+---
+import { count } from "./scripts/benchmark-tables.ts";
+import { formatBytes } from "./scripts/format.ts";
+import { widgets } from "./scripts/measurements.ts";
+
+const corpus = widgets.corpus;
+---
+
+<div class="blume-table-scroll" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th>Metric</th>
+        <th><code>{corpus.repo}</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Pinned commit</strong></td>
+        <td><code>{corpus.commit}</code></td>
+      </tr>
+      <tr>
+        <td><strong>AST-indexed source files</strong></td>
+        <td>{count(corpus.indexed_files)}</td>
+      </tr>
+      <tr>
+        <td><strong>Resolved file-to-file import edges</strong></td>
+        <td>{count(corpus.import_edges)}</td>
+      </tr>
+      <tr>
+        <td><strong>SQLite index size on disk</strong></td>
+        <td>{formatBytes(corpus.index_db_bytes)} ({count(corpus.index_db_bytes)} B)</td>
+      </tr>
+    </tbody>
+  </table>
+</div>

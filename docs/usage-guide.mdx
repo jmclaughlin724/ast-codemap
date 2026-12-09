@@ -158,7 +158,7 @@ flowchart LR
   SS --> RM["repo_map --focus (orient in 1 call)"]
   RM --> PRE["PreToolUse / file_context (tests + coupling)"]
   PRE --> ED["Edit / Write"]
-  ED --> POST["PostToolUse (~10 ms delta check)"]
+  ED --> POST["PostToolUse (delta check)"]
   POST --> IMP["impact --base main (PR blast radius)"]
   IMP --> CI["CI: diagnostics --json"]
 ```
@@ -189,7 +189,7 @@ This returns every file affected directly or transitively (with hop depth), ever
 
 ### Running ast-codemap as a CI architectural gate
 
-Because `codemap diagnostics --json` requires no language servers or test execution, it runs in under 200 ms even on multi-thousand-file monorepos — making it ideal as a fast pull-request check:
+Because `codemap diagnostics --json` requires no language servers or test execution, it makes a fast pull-request check:
 
 ```yaml .github/workflows/codemap-check.yml
 name: Architectural diagnostics

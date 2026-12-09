@@ -1,0 +1,51 @@
+---
+import type { AgentId } from "../scripts/report-types.ts";
+import { agentRunTable } from "./scripts/benchmark-tables.ts";
+
+interface Props {
+  agent: AgentId;
+}
+
+const { agent } = Astro.props;
+const table = agentRunTable(agent);
+---
+
+<div class="blume-table-scroll" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th>Task</th>
+        <th>Mode</th>
+        <th>Uncached in</th>
+        <th>Cached read</th>
+        <th>Output</th>
+        <th>Fresh + out</th>
+        <th>Total tokens</th>
+        <th>Total Δ</th>
+        <th>Turns / calls</th>
+        <th>Wall time</th>
+        <th>API cost</th>
+        <th>Ground-truth recall</th>
+      </tr>
+    </thead>
+    <tbody>
+      {table.rows.map((row) => (
+        <tr>
+          <td><strong>{row.task}</strong></td>
+          <td>{row.strong ? <strong>{row.mode}</strong> : row.mode}</td>
+          <td>{row.uncached}</td>
+          <td>{row.cached}</td>
+          <td>{row.output}</td>
+          <td>{row.fresh}</td>
+          <td>{row.strong ? <strong>{row.total}</strong> : row.total}</td>
+          <td>{row.strong ? <strong>{row.totalChange}</strong> : row.totalChange}</td>
+          <td>{row.turnsCalls}</td>
+          <td>{row.wallTime}</td>
+          <td>{row.cost}</td>
+          <td>{row.recall}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+{table.note !== undefined && <p>{table.note}</p>}

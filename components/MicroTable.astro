@@ -1,0 +1,26 @@
+---
+import { microRows } from "./scripts/benchmark-content.ts";
+
+const rows = microRows();
+---
+
+<div class="blume-table-scroll" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th>Benchmark (<code>benches/codemap.rs</code>)</th>
+        <th>Median</th>
+        <th>Operation measured</th>
+      </tr>
+    </thead>
+    <tbody>
+      {rows.map((row) => (
+        <tr>
+          <td><code>{row.name}</code></td>
+          <td><strong>{row.latency}</strong></td>
+          <td>{row.description}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>

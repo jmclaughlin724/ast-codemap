@@ -1,0 +1,60 @@
+---
+import { count } from "./scripts/benchmark-tables.ts";
+import { measuredAgents, report, widgets } from "./scripts/measurements.ts";
+
+const agents = measuredAgents();
+---
+
+<div class="blume-table-scroll" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th>Parameter</th>
+        <th>Value</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Hardware</strong></td>
+        <td>Apple M4 Max (14 cores), 36 GB RAM, macOS arm64</td>
+      </tr>
+      <tr>
+        <td><strong>Toolchain &amp; build</strong></td>
+        <td>Rust 1.100.1 (MSRV 1.98), <code>release</code> profile (<code>lto = "thin"</code>, <code>codegen-units = 1</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>Benchmark harnesses</strong></td>
+        <td><code>examples/agent_vs_codemap.rs</code>, <code>scripts/bench-headless-agents.mts</code>, Criterion (<code>benches/codemap.rs</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>Payload tokenizer</strong></td>
+        <td><code>js-tiktoken</code>: {report.payloads.tokenizer}</td>
+      </tr>
+      <tr>
+        <td><strong>Headless agents tested</strong></td>
+        <td>
+          <ul>
+            {agents.map((agent) => (
+              <li>
+                {`${agent.name} `}<code>{agent.cli_version}</code>
+                {agent.model !== undefined && <Fragment> (<code>{agent.model}</code>)</Fragment>}
+              </li>
+            ))}
+          </ul>
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Agent report written</strong></td>
+        <td><code>{report.generated_at}</code></td>
+      </tr>
+      <tr>
+        <td><strong>Primary corpus</strong></td>
+        <td><code>{widgets.corpus.repo}</code> at pinned commit <code>{widgets.corpus.commit}</code></td>
+      </tr>
+      <tr>
+        <td><strong>Secondary corpus</strong></td>
+        <td>A generated {count(widgets.coupling.commits)}-commit <code>history-fixture</code></td>
+      </tr>
+    </tbody>
+  </table>
+</div>

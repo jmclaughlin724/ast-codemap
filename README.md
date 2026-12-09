@@ -23,7 +23,7 @@
 
 ## Benchmarks
 
-Measured on `facebook/react` (`edae846a9a`) and a 60-commit coupling fixture:
+Measured on `facebook/react` and a generated commit-history fixture. The [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks) shows every current figure, read from the generated benchmark data:
 
 <img alt="4-agent headless A/B benchmark race on facebook/react" src="marketing/assets/gifs/four-agent-battle-royale.gif" width="1040" />
 
@@ -48,24 +48,26 @@ Measured on `facebook/react` (`edae846a9a`) and a 60-commit coupling fixture:
 <details>
 <summary><strong>1. Blast radius &amp; covering tests on <code>Pipeline.ts</code></strong></summary>
 
-- **Default search:** `Glob "*pipeline*test*"` hits **0 / 21** real test suites. `Grep "Pipeline"` returns 40 matches (27 false alarms) and misses **136 / 148** indirect callers importing through `Entrypoint/index.ts` or workspace package exports.
-- **`ast-codemap`:** Walks resolved AST and workspace `package.json` edges with pure barrel symbol filtering to return all **148 / 148** dependents and **21 / 21** test suites in `2.1 KB` (`455` tokens, `4.1 ms` pre-edit hook).
+- **Default search:** A file-name search for `pipeline` test files misses the real covering test suites. `Grep "Pipeline"` lists files that only mention the name and misses the indirect callers that import through `Entrypoint/index.ts` or workspace package exports.
+- **`ast-codemap`:** Walks resolved AST and workspace `package.json` edges with pure barrel symbol filtering to return every dependent and covering test suite in one compact `PreToolUse` hook context.
+- **Figures:** The [accuracy table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#itemized-5-task-accuracy-and-noise-breakdown) lists the counts, recall, and timings, and the [payload table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#1-single-call-payload-footprint-bytes--bpe-tokens) lists the bytes and tokens.
 
 </details>
 
 <details>
 <summary><strong>2. Architecture hubs via weighted PageRank</strong></summary>
 
-- **Default search:** `Glob "*index*" / "*Entrypoint*"` hits **2 / 10** real hubs in `babel-plugin-react-compiler/src`, missing `HIR/HIR.ts`, `CompilerError.ts`, `Utils/Result.ts`, and `HIR/Environment.ts`.
-- **`ast-codemap`:** Weighted PageRank returns **10 / 10** hubs with stripped declaration outlines in `9.4 KB` (`2,436` tokens vs. `1.68 MB` / `378,667` tokens raw — **155× fewer tokens**).
+- **Default search:** `Glob "*index*" / "*Entrypoint*"` in `babel-plugin-react-compiler/src` misses core hubs such as `HIR/HIR.ts`, `CompilerError.ts`, `Utils/Result.ts`, and `HIR/Environment.ts`.
+- **`ast-codemap`:** Weighted PageRank returns every top hub with stripped declaration outlines, a small fraction of the tokens in the package's raw source. The [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks#1-single-call-payload-footprint-bytes--bpe-tokens) lists the measured sizes.
 
 </details>
 
 <details>
 <summary><strong>3. Non-code <code>.sql</code> co-changes &amp; zero false cycles</strong></summary>
 
-- **Git co-changes:** Tracks `.sql`, `.proto`, and config co-changes chronologically via `gix` across `git mv` renames (`6 / 6` pairs in `0.7 ms`).
-- **Load-time cycles &amp; boundaries:** Excludes `1,321` `import type` statements (and Python `if TYPE_CHECKING:`) from cycle detection while enforcing `.codemap.toml` `[[boundaries]]` in `9.9 ms` after every edit.
+- **Git co-changes:** Tracks `.sql`, `.proto`, and config co-changes chronologically via `gix` across `git mv` renames.
+- **Load-time cycles &amp; boundaries:** Excludes `import type` statements (and Python `if TYPE_CHECKING:`) from cycle detection while enforcing `.codemap.toml` `[[boundaries]]` after every edit.
+- **Figures:** The [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks#itemized-5-task-accuracy-and-noise-breakdown) lists the co-change recall and the hook timings.
 
 </details>
 
@@ -89,8 +91,8 @@ cargo bench --bench codemap
   <img alt="How ast-codemap builds a local SQLite map and runs across every agent turn" src="docs/images/how-it-works-explainer.svg" width="1040" />
 </picture>
 
-- **Index (`~868 ms` cold):** Parses declarations, import/SQL edges, tests, `CODEOWNERS`, and git co-changes into `.codemap/index-v3.sqlite3`.
-- **Sync (`~36 ms` warm):** `mtime`/size short-circuit skips unchanged files; single-file edits re-index in `~10 ms`.
+- **Index:** Parses declarations, import/SQL edges, tests, `CODEOWNERS`, and git co-changes into `.codemap/index-v3.sqlite3`.
+- **Sync:** `mtime`/size short-circuit skips unchanged files; a single-file edit re-indexes only that file. The [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks) lists the cold-index and warm-sync medians.
 - **Deliver:** Automatic `SessionStart`, `PreToolUse`, and `PostToolUse` hooks, 7 read-only MCP tools, and a CLI.
 
 ---

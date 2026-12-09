@@ -348,7 +348,7 @@ interface TokenDetail {
   toolCalls: number;
 }
 
-interface CompleteRuns {
+export interface CompleteRuns {
   default: RunMetrics;
   codemap: RunMetrics;
 }
@@ -363,7 +363,7 @@ interface Comparison {
   codemapRecallPct: number | undefined;
 }
 
-function completeRuns(entry: TaskComparison | undefined): CompleteRuns | undefined {
+export function completeRuns(entry: TaskComparison | undefined): CompleteRuns | undefined {
   if (
     entry === undefined ||
     entry.quota_limited === true ||
