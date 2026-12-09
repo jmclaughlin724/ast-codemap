@@ -45,9 +45,11 @@ Every CLI command, MCP tool call, and modifying hook runs `inventory::sync` befo
 
 ## Import graph, edge weights, and transitive precision
 
-Edges stored in the `imports` table carry a `kind`, a `weight` (the number of imported or re-exported symbols, minimum `1`), and the imported `symbols` list:
+Edges stored in the `imports` table carry a `kind`, a `weight` (the number of imported or re-exported symbols, minimum `1`), and the imported `symbols` list.
 
-- **Load-time import cycles**: Tarjan's strongly connected components algorithm runs strictly over load-time edges (`static`, `re_export`, `require`, `python`, `go`, `include`). Type-only imports (`import type`, `if TYPE_CHECKING:`), dynamic `import()`, declarative SQL catalog references (`sql`), and Rust `mod`/`use` declarations never produce false cycles.
+<include>./_generated/_edge-kinds.md</include>
+
+- **Load-time import cycles**: Tarjan's strongly connected components algorithm runs strictly over the load-time edge kinds. Type-only imports (`import type`, `if TYPE_CHECKING:`), dynamic `import()`, declarative SQL catalog references (`sql`), and Rust `mod`/`use` declarations never produce false cycles.
 - **Pure re-export barrel filtering**: During reverse reachability (`file_context` and `impact`), if an intermediate file is a pure re-export barrel (`index.ts` whose outgoing edges are re-exports), ast-codemap checks whether the downstream consumer's imported symbol set intersects the symbols re-exported from the changed target. Disjoint consumers are pruned, preventing barrel files from falsely marking an entire monorepo as impacted.
 - **Rust `mod` containment**: `mod foo;` in `lib.rs` links `lib.rs` to `foo.rs` structurally, but `mod` edges do not propagate transitive reverse reachability across `lib.rs` to unrelated callers that never import `foo`.
 

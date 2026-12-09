@@ -1,0 +1,1 @@
+An edge's `kind` is one of these. Load-time kinds, which can form an import cycle: `static`, `re_export`, `require`, `python`, `go`, `include`. Other kinds, which cannot: `type`, `dynamic`, `mod`, `use`, `python_type`, `sql`.

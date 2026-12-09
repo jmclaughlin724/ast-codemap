@@ -2070,10 +2070,21 @@ fn lsp_server_republishes_open_files_on_a_save_and_clears_on_close_and_shutdown(
     }
 
     client.send(&serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "shutdown"}))?;
-    if !client.published(&other)?.is_empty() {
-        bail!("shutdown did not clear the diagnostics of the open src/a.ts");
+    // The response and the clearing notification arrive in either order.
+    let (mut responded, mut cleared) = (false, false);
+    while !(responded && cleared) {
+        let message = client.wait(|_| true)?;
+        if message.get("method").is_none() && message["id"] == 2 {
+            responded = true;
+        } else if message["method"] == "textDocument/publishDiagnostics"
+            && message["params"]["uri"] == other
+        {
+            if !lsp_diagnostics(&message["params"]["diagnostics"])?.is_empty() {
+                bail!("shutdown did not clear the diagnostics of the open src/a.ts");
+            }
+            cleared = true;
+        }
     }
-    client.wait(|m| m.get("method").is_none() && m["id"] == 2)?;
     client.exit()
 }
 
@@ -2695,6 +2706,21 @@ fn docs_reference_is_current() -> Result<()> {
     expected.push(Generated {
         path: dir.join("_cli.md"),
         text: cli,
+    });
+    let kinds = |load_time: bool| {
+        <codemap::store::ImportKind as strum::IntoEnumIterator>::iter()
+            .filter(|kind| kind.is_load_time() == load_time)
+            .map(|kind| format!("`{kind}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    expected.push(Generated {
+        path: dir.join("_edge-kinds.md"),
+        text: format!(
+            "An edge's `kind` is one of these. Load-time kinds, which can form an import cycle: {}. Other kinds, which cannot: {}.\n",
+            kinds(true),
+            kinds(false)
+        ),
     });
     let update = std::env::var_os("CODEMAP_UPDATE_DOCS").is_some();
     let mut stale = Vec::new();

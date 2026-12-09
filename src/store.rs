@@ -119,7 +119,16 @@ pub fn delete_meta(tx: &Transaction<'_>, key: &str) -> Result<()> {
 
 /// How a file depends on another. The stored text form (`static`, `re_export`, ...) is derived by strum.
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::EnumString, strum::IntoStaticStr,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    strum::Display,
+    strum::EnumIter,
+    strum::EnumString,
+    strum::IntoStaticStr,
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum ImportKind {
