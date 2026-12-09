@@ -110,7 +110,8 @@ pub fn extract(
             ImportImportName::Name(n) => {
                 set.insert(n.name.to_string());
             }
-            ImportImportName::NamespaceObject => {
+            // `import source x from "mod"` binds the module itself.
+            ImportImportName::NamespaceObject | ImportImportName::Source(_) => {
                 set.insert("*".to_string());
             }
             ImportImportName::Default(_) => {
@@ -134,7 +135,9 @@ pub fn extract(
                 ExportImportName::Name(n) => {
                     set.insert(n.name.to_string());
                 }
-                ExportImportName::All | ExportImportName::AllButDefault => {
+                ExportImportName::All
+                | ExportImportName::AllButDefault
+                | ExportImportName::Source(_) => {
                     set.insert("*".to_string());
                 }
                 ExportImportName::Null => {}

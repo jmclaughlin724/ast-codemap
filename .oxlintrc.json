@@ -1,6 +1,13 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise", "node"],
+  "options": {
+    "typeAware": true,
+    "typeCheck": true,
+    "denyWarnings": true,
+    "respectEslintDisableDirectives": false,
+    "reportUnusedDisableDirectives": "deny"
+  },
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -8,21 +15,48 @@
   },
   "rules": {
     "eslint/no-new-func": "error",
+    "eslint/no-restricted-globals": [
+      "error",
+      {
+        "name": "RegExp",
+        "message": "Use fixed-string search or the owning parser; this project uses no regular expressions."
+      }
+    ],
+    "eslint/no-restricted-properties": [
+      "error",
+      {
+        "property": "match",
+        "message": "String search with this method compiles a regular expression; use includes or indexOf."
+      },
+      {
+        "property": "matchAll",
+        "message": "String search with this method compiles a regular expression; use includes or indexOf."
+      },
+      {
+        "property": "search",
+        "message": "String search with this method compiles a regular expression; use includes or indexOf."
+      }
+    ],
     "eslint/no-warning-comments": [
       "error",
       {
         "terms": ["oxlint-disable", "eslint-disable"]
       }
     ],
+    "import/no-amd": "error",
+    "import/no-commonjs": "error",
     "import/no-cycle": "error",
+    "import/no-duplicates": "error",
     "import/no-dynamic-require": [
       "error",
       {
         "esmodule": true
       }
     ],
+    "import/no-mutable-exports": "error",
     "import/no-namespace": "error",
     "oxc/no-barrel-file": "error",
+    "oxc/no-const-enum": "error",
     "promise/catch-or-return": "error",
     "typescript/ban-ts-comment": [
       "error",
@@ -40,6 +74,7 @@
       }
     ],
     "typescript/consistent-type-exports": "error",
+    "typescript/consistent-type-imports": "error",
     "typescript/no-deprecated": "error",
     "typescript/no-dynamic-delete": "error",
     "typescript/no-explicit-any": "error",
@@ -48,6 +83,27 @@
     "typescript/no-namespace": "error",
     "typescript/no-non-null-assertion": "error",
     "typescript/no-require-imports": "error",
+    "typescript/no-restricted-types": [
+      "error",
+      {
+        "types": {
+          "Partial": "Name the declared type; a derived utility type hides its owner.",
+          "Required": "Name the declared type; a derived utility type hides its owner.",
+          "Readonly": "Name the declared type; a derived utility type hides its owner.",
+          "Record": "Name the declared type; a derived utility type hides its owner.",
+          "Pick": "Name the declared type; a derived utility type hides its owner.",
+          "Omit": "Name the declared type; a derived utility type hides its owner.",
+          "Exclude": "Name the declared type; a derived utility type hides its owner.",
+          "Extract": "Name the declared type; a derived utility type hides its owner.",
+          "NonNullable": "Name the declared type; a derived utility type hides its owner.",
+          "ReturnType": "Name the declared type; a derived utility type hides its owner.",
+          "Parameters": "Name the declared type; a derived utility type hides its owner.",
+          "ConstructorParameters": "Name the declared type; a derived utility type hides its owner.",
+          "InstanceType": "Name the declared type; a derived utility type hides its owner.",
+          "Awaited": "Name the declared type; a derived utility type hides its owner."
+        }
+      }
+    ],
     "typescript/no-unsafe-argument": "error",
     "typescript/no-unsafe-assignment": "error",
     "typescript/no-unsafe-call": "error",
