@@ -13,9 +13,10 @@
  *   oxnode ./scripts/bench-headless-agents.mts --payloads-only
  */
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
+import { promisify } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { PreToolUseHookInput, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { FileEditInput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
@@ -57,6 +58,10 @@ const REPO_ROOT = resolve(import.meta.dirname, "..");
 const CODEMAP_BIN = process.env["CODEMAP_BIN"] ?? join(REPO_ROOT, "target", "release", "codemap");
 const REACT_CORPUS = join(REPO_ROOT, "target", "bench", "react");
 const REACT_REPO = "facebook/react";
+const COMPILER_SRC = "compiler/packages/babel-plugin-react-compiler/src";
+const PIPELINE_PATH = `${COMPILER_SRC}/Entrypoint/Pipeline.ts`;
+// Antigravity stream-json output and Hermes replies exceed execFile's 1 MiB default maxBuffer.
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 const REACT_COMMIT = "edae846a9a17442c00429f2b15375afbfa0376c9";
 const BENCH_TMP = join(REPO_ROOT, "target", "bench", "worktrees");
 const BASELINE_DIR = join(BENCH_TMP, "react-baseline");
@@ -138,14 +143,6 @@ interface CliOptions {
   timeoutMs: number;
 }
 
-interface SpawnResult {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-  timedOut: boolean;
-  durationMs: number;
-}
-
 interface AgentTaskRuns {
   default: Map<TaskId, RunMetrics>;
   codemap: Map<TaskId, RunMetrics>;
@@ -168,27 +165,7 @@ interface GroundTruth {
   envKeyFiles: string[];
 }
 
-function isWordChar(code: number): boolean {
-  return (
-    (code >= 48 && code <= 57) ||
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    code === 95
-  );
-}
-
-function containsWholeNumber(text: string, target: number): boolean {
-  const needle = String(target);
-  let pos = text.indexOf(needle);
-  while (pos !== -1) {
-    const beforeOk = pos === 0 || !isWordChar(text.charCodeAt(pos - 1));
-    const afterIdx = pos + needle.length;
-    const afterOk = afterIdx >= text.length || !isWordChar(text.charCodeAt(afterIdx));
-    if (beforeOk && afterOk) return true;
-    pos = text.indexOf(needle, pos + 1);
-  }
-  return false;
-}
+const WORD_SEGMENTER = new Intl.Segmenter("en", { granularity: "word" });
 
 function parseArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
@@ -261,57 +238,6 @@ function measureIndexedFiles(): number {
   return Object.values(project.languages).reduce((sum, count) => sum + count, 0);
 }
 
-function spawnCapture(
-  cmd: string,
-  args: string[],
-  opts: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; stdin?: string },
-): Promise<SpawnResult> {
-  const timeoutMs = opts.timeoutMs ?? 240_000;
-  return new Promise((resolvePromise, rejectPromise) => {
-    const t0 = Date.now();
-    const child = spawn(cmd, args, {
-      cwd: opts.cwd,
-      env: opts.env ?? process.env,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 5_000).unref();
-    }, timeoutMs);
-
-    child.stdout.on("data", (d: Buffer) => {
-      stdout += d.toString("utf8");
-    });
-    child.stderr.on("data", (d: Buffer) => {
-      stderr += d.toString("utf8");
-    });
-    child.on("error", (err: Error) => {
-      clearTimeout(timer);
-      rejectPromise(err);
-    });
-    child.on("close", (code: number | null) => {
-      clearTimeout(timer);
-      resolvePromise({
-        code,
-        stdout,
-        stderr,
-        timedOut,
-        durationMs: Date.now() - t0,
-      });
-    });
-
-    if (opts.stdin && opts.stdin.length > 0) {
-      child.stdin.write(opts.stdin);
-    }
-    child.stdin.end();
-  });
-}
-
 function measurePayloadBpe(): PayloadMetrics {
   console.log(
     "\n[1/4] Measuring exact BPE token counts on deterministic facebook/react payloads...",
@@ -327,14 +253,11 @@ function measurePayloadBpe(): PayloadMetrics {
 
   const grepPipelineLines = execFileSync("git", ["-C", REACT_CORPUS, "grep", "-n", "Pipeline"], {
     encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: MAX_OUTPUT_BYTES,
   });
 
   const editToolInput: FileEditInput = {
-    file_path: join(
-      REACT_CORPUS,
-      "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts",
-    ),
+    file_path: join(REACT_CORPUS, PIPELINE_PATH),
     old_string: "a",
     new_string: "b",
   };
@@ -374,12 +297,12 @@ function measurePayloadBpe(): PayloadMetrics {
   const tracked = splitLines(
     execFileSync("git", ["-C", REACT_CORPUS, "ls-files"], {
       encoding: "utf8",
-      maxBuffer: 32 * 1024 * 1024,
+      maxBuffer: MAX_OUTPUT_BYTES,
     }),
   );
   const pkgFiles = tracked.filter(
     (p) =>
-      p.startsWith("compiler/packages/babel-plugin-react-compiler/src/") &&
+      p.startsWith(`${COMPILER_SRC}/`) &&
       !p.includes("/__tests__/") &&
       (p.endsWith(".ts") || p.endsWith(".js")),
   );
@@ -389,31 +312,22 @@ function measurePayloadBpe(): PayloadMetrics {
   }
   const pmRaw = measure(pkgRawParts.join("\n"));
 
-  const impactOut = execFileSync(
-    CODEMAP_BIN,
-    ["impact", "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts"],
-    { cwd: REACT_CORPUS, encoding: "utf8" },
-  );
+  const impactOut = execFileSync(CODEMAP_BIN, ["impact", PIPELINE_PATH], {
+    cwd: REACT_CORPUS,
+    encoding: "utf8",
+  });
   const brImpact = measure(impactOut);
 
   const mapOut = execFileSync(
     CODEMAP_BIN,
-    [
-      "map",
-      "--focus",
-      "compiler/packages/babel-plugin-react-compiler/src",
-      "--limit",
-      "15",
-      "--max-chars",
-      "10000",
-    ],
+    ["map", "--focus", COMPILER_SRC, "--limit", "15", "--max-chars", "10000"],
     { cwd: REACT_CORPUS, encoding: "utf8" },
   );
   const pmCm = measure(mapOut);
 
   const grepEnv = execFileSync("git", ["-C", REACT_CORPUS, "grep", "-n", "Environment"], {
     encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: MAX_OUTPUT_BYTES,
   });
   const slGrep = measure(grepEnv);
 
@@ -493,18 +407,18 @@ let groundTruth: GroundTruth = {
   envKeyFiles: [],
 };
 
-function tailSegments(path: string, segments: number): string {
-  const parts = path.split("/");
-  return parts.slice(-segments).join("/");
-}
-
 function gradeAnswer(
   taskId: TaskId,
   answerText: string,
 ): { recall_pct: number | null; accuracy_detail: string } {
   const txt = answerText;
+  const answerWords = new Set(
+    [...WORD_SEGMENTER.segment(txt)]
+      .filter((segment) => segment.isWordLike === true)
+      .map((segment) => segment.segment),
+  );
   if (taskId === "blast_radius") {
-    const hasExact = containsWholeNumber(txt, groundTruth.totalDependents);
+    const hasExact = answerWords.has(String(groundTruth.totalDependents));
     const directHits = groundTruth.directImporters.filter((p) => txt.includes(p)).length;
     const testHits = groundTruth.tests.filter((p) => txt.includes(p)).length;
     const directRatio =
@@ -519,8 +433,8 @@ function gradeAnswer(
   if (taskId === "package_map") {
     const hubs = groundTruth.top5Hubs;
     const matched = hubs.filter((p) => {
-      const base = p.split("/").at(-1) ?? p;
-      const prefix = "compiler/packages/babel-plugin-react-compiler/src/";
+      const base = posix.basename(p);
+      const prefix = `${COMPILER_SRC}/`;
       const short = p.startsWith(prefix) ? p.slice(prefix.length) : p;
       return txt.includes(short) || txt.includes(base);
     }).length;
@@ -530,7 +444,7 @@ function gradeAnswer(
       accuracy_detail: `top5_hubs=${String(matched)}/${String(hubs.length)}`,
     };
   }
-  const hasCount = containsWholeNumber(txt, groundTruth.envDecls);
+  const hasCount = answerWords.has(String(groundTruth.envDecls));
   const fileHits = groundTruth.envKeyFiles.filter((p) => txt.includes(p)).length;
   const keyRatio =
     groundTruth.envKeyFiles.length > 0 ? fileHits / groundTruth.envKeyFiles.length : 0;
@@ -565,15 +479,10 @@ function setupWorktrees(): void {
   }
 
   const verifyImp: unknown = JSON.parse(
-    execFileSync(
-      CODEMAP_BIN,
-      [
-        "impact",
-        "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts",
-        "--json",
-      ],
-      { cwd: CODEMAP_DIR, encoding: "utf8" },
-    ),
+    execFileSync(CODEMAP_BIN, ["impact", PIPELINE_PATH, "--json"], {
+      cwd: CODEMAP_DIR,
+      encoding: "utf8",
+    }),
   );
   if (!validateImpact(verifyImp)) {
     throw new Error(
@@ -581,18 +490,10 @@ function setupWorktrees(): void {
     );
   }
   const verifyMap: unknown = JSON.parse(
-    execFileSync(
-      CODEMAP_BIN,
-      [
-        "map",
-        "--focus",
-        "compiler/packages/babel-plugin-react-compiler/src",
-        "--limit",
-        "5",
-        "--json",
-      ],
-      { cwd: CODEMAP_DIR, encoding: "utf8" },
-    ),
+    execFileSync(CODEMAP_BIN, ["map", "--focus", COMPILER_SRC, "--limit", "5", "--json"], {
+      cwd: CODEMAP_DIR,
+      encoding: "utf8",
+    }),
   );
   if (!validateRepoMap(verifyMap)) {
     throw new Error(
@@ -613,10 +514,10 @@ function setupWorktrees(): void {
 
   const directImporters = verifyImp.dependents
     .filter((d) => d.depth === 1)
-    .map((d) => tailSegments(d.path, 2));
-  const tests = verifyImp.tests.map((p) => tailSegments(p, 1));
+    .map((d) => posix.join(posix.basename(posix.dirname(d.path)), posix.basename(d.path)));
+  const tests = verifyImp.tests.map((p) => posix.basename(p));
   const mapFiles = verifyMap.files.map((f) => f.path);
-  const envKeyFiles = Array.from(new Set(verifySym.hits.map((h) => tailSegments(h.path, 1)))).slice(
+  const envKeyFiles = Array.from(new Set(verifySym.hits.map((h) => posix.basename(h.path)))).slice(
     0,
     5,
   );
@@ -631,7 +532,7 @@ function setupWorktrees(): void {
   };
 
   console.log(
-    `   ✓ Ground truth derived from ${CODEMAP_DIR}: ${String(groundTruth.totalDependents)} dependents, ${String(groundTruth.tests.length)} tests, top-5 hubs (${mapFiles.map((p) => p.split("/").at(-1) ?? p).join(", ")}), ${String(groundTruth.envDecls)} Environment decls`,
+    `   ✓ Ground truth derived from ${CODEMAP_DIR}: ${String(groundTruth.totalDependents)} dependents, ${String(groundTruth.tests.length)} tests, top-5 hubs (${mapFiles.map((p) => posix.basename(p)).join(", ")}), ${String(groundTruth.envDecls)} Environment decls`,
   );
 
   // Stage canonical Codex workspace skill and canonical Antigravity workspace plugin (zero .agents/, zero hooks.json)
@@ -875,16 +776,14 @@ async function runAntigravity(
   if (mode === "codemap") {
     env["CODEMAP_PROJECT_DIR"] = CODEMAP_DIR;
   }
-  const res = await spawnCapture(
+  // execFile rejects on a non-zero exit or on the timeout, with stdout and stderr on the error.
+  const startedAt = performance.now();
+  const { stdout } = await promisify(execFile)(
     "agy",
     ["-p", task.prompt, "--sandbox", "--output-format", "stream-json", "--print-timeout", "5m"],
-    { cwd, env, timeoutMs },
+    { cwd, env, timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES },
   );
-  if (res.code !== 0 || res.timedOut) {
-    throw new Error(
-      `agy [${mode}/${task.id}] failed (code=${String(res.code)}, timedOut=${String(res.timedOut)}): ${res.stderr.slice(0, 400)} ${res.stdout.slice(0, 400)}`,
-    );
-  }
+  const durationMs = Math.round(performance.now() - startedAt);
 
   let result: AgyPrintResult | undefined;
   let model: string | undefined;
@@ -892,7 +791,7 @@ async function runAntigravity(
   let toolCalls = 0;
   let codemapCalls = 0;
   let spillovers = 0;
-  for (const line of splitLines(res.stdout)) {
+  for (const line of splitLines(stdout)) {
     if (line.length > 0) {
       const event: unknown = JSON.parse(line);
       if (!validateAgyStreamEvent(event)) {
@@ -954,7 +853,7 @@ async function runAntigravity(
     tool_calls: toolCalls,
     codemap_tool_calls: codemapCalls,
     spillovers,
-    duration_ms: res.durationMs,
+    duration_ms: durationMs,
     ...grade,
     answer_preview: fullAnswer.slice(0, 260),
   };
@@ -1004,11 +903,16 @@ async function runHermes(
     args.unshift("--safe-mode", "--provider", pinned.provider, "--model", pinned.model);
   }
 
-  const res = await spawnCapture("hermes", args, { cwd, env, timeoutMs });
-  if (res.code !== 0 || res.timedOut || !existsSync(usageFile)) {
-    throw new Error(
-      `hermes [${mode}/${task.id}] failed (code=${String(res.code)}, timedOut=${String(res.timedOut)}): ${res.stderr.slice(0, 400)} ${res.stdout.slice(0, 400)}`,
-    );
+  const startedAt = performance.now();
+  const { stdout } = await promisify(execFile)("hermes", args, {
+    cwd,
+    env,
+    timeout: timeoutMs,
+    maxBuffer: MAX_OUTPUT_BYTES,
+  });
+  const durationMs = Math.round(performance.now() - startedAt);
+  if (!existsSync(usageFile)) {
+    throw new Error(`hermes [${mode}/${task.id}] wrote no usage file at ${usageFile}`);
   }
 
   const report: unknown = JSON.parse(readFileSync(usageFile, "utf8"));
@@ -1022,7 +926,7 @@ async function runHermes(
   const freshInput = report.input_tokens + report.cache_write_tokens;
   const totalTokens = freshInput + cachedInput + outputTokens;
   const freshTokens = freshInput + outputTokens;
-  const fullAnswer = res.stdout.trim();
+  const fullAnswer = stdout.trim();
   const grade = gradeAnswer(task.id, fullAnswer);
 
   return {
@@ -1037,7 +941,7 @@ async function runHermes(
     cached_input_tokens: cachedInput,
     output_tokens: outputTokens,
     turns: report.api_calls,
-    duration_ms: res.durationMs,
+    duration_ms: durationMs,
     cost_usd: Number(report.estimated_cost_usd.toFixed(4)),
     ...grade,
     answer_preview: fullAnswer.slice(0, 260),
@@ -1082,39 +986,6 @@ async function runSequential<T>(
   if (item === undefined) return;
   await fn(item);
   return runSequential(items, fn, idx + 1);
-}
-
-function hermesEnsureGateway(): void {
-  execFileSync("hermes", ["gateway", "ensure"], { stdio: "pipe", timeout: 30_000 });
-  console.log("   Ensured Hermes gateway is running.");
-}
-
-function hermesRestartGateway(): void {
-  execFileSync("hermes", ["gateway", "restart"], { stdio: "pipe", timeout: 30_000 });
-  console.log("   Restarted Hermes gateway.");
-}
-
-function hermesInstallCodemap(): boolean {
-  console.log("   Installing temporary local codemap plugin in Hermes...");
-  execFileSync("hermes", ["plugins", "install", "--enable", `file://${REPO_ROOT}`], {
-    stdio: "pipe",
-    timeout: 60_000,
-  });
-  return true;
-}
-
-function hermesRemoveCodemap(): void {
-  try {
-    execFileSync("hermes", ["plugins", "remove", "ast-codemap"], {
-      stdio: "pipe",
-      timeout: 30_000,
-    });
-    console.log("   Removed temporary ast-codemap plugin from Hermes.");
-  } catch (err: unknown) {
-    console.error(
-      `   hermes plugins remove ast-codemap failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
 }
 
 function summarizeAgent(
@@ -1426,9 +1297,13 @@ async function main(): Promise<void> {
     if (selectedAgents.includes("hermes")) {
       pipelines.push(async () => {
         try {
-          hermesEnsureGateway();
-          hermesInstalled = hermesInstallCodemap();
-          hermesRestartGateway();
+          execFileSync("hermes", ["gateway", "ensure"], { stdio: "pipe", timeout: 30_000 });
+          execFileSync("hermes", ["plugins", "install", "--enable", `file://${REPO_ROOT}`], {
+            stdio: "pipe",
+            timeout: 60_000,
+          });
+          hermesInstalled = true;
+          execFileSync("hermes", ["gateway", "restart"], { stdio: "pipe", timeout: 30_000 });
           await runSequential(selectedTasks, async (task) => {
             const withCodemap = await runWithRetry(
               () => runHermes(task, "codemap", opts.timeoutMs, null),
@@ -1465,8 +1340,11 @@ async function main(): Promise<void> {
   } finally {
     try {
       if (hermesInstalled) {
-        hermesRemoveCodemap();
-        hermesRestartGateway();
+        execFileSync("hermes", ["plugins", "remove", "ast-codemap"], {
+          stdio: "pipe",
+          timeout: 30_000,
+        });
+        execFileSync("hermes", ["gateway", "restart"], { stdio: "pipe", timeout: 30_000 });
       }
     } finally {
       cleanupWorktrees();
