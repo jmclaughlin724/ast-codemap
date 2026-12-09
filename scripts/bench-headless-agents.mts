@@ -23,8 +23,7 @@ import type { FileEditInput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { Codex } from "@openai/codex-sdk";
 import { getEncoding } from "js-tiktoken";
 import { format } from "oxfmt";
-import claudeAgentSdkPackage from "../node_modules/@anthropic-ai/claude-agent-sdk/package.json" with { type: "json" };
-import codexSdkPackage from "../node_modules/@openai/codex-sdk/package.json" with { type: "json" };
+import packageLock from "../package-lock.json" with { type: "json" };
 import {
   MAX_OUTPUT_BYTES,
   REACT_CORPUS,
@@ -270,10 +269,10 @@ function parseArgs(argv: string[]): CliOptions {
 
 function agentVersion(agent: AgentId): string {
   if (agent === "claude") {
-    return `@anthropic-ai/claude-agent-sdk ${claudeAgentSdkPackage.version}`;
+    return `@anthropic-ai/claude-agent-sdk ${packageLock.packages["node_modules/@anthropic-ai/claude-agent-sdk"].version}`;
   }
   if (agent === "codex") {
-    return `@openai/codex-sdk ${codexSdkPackage.version}`;
+    return `@openai/codex-sdk ${packageLock.packages["node_modules/@openai/codex-sdk"].version}`;
   }
   const bin = agent === "antigravity" ? "agy" : "hermes";
   const out = execFileSync(bin, ["--version"], { encoding: "utf8", timeout: 15_000 }).trim();
