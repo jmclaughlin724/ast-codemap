@@ -2225,12 +2225,14 @@ fn lsp_server_is_silent_outside_a_configured_work_tree_and_reports_a_bad_config(
         "textDocument/diagnostic",
         serde_json::json!({"textDocument": {"uri": in_unconfigured_repo}}),
     )?;
-    if failed["error"]["message"]
-        .as_str()
-        .unwrap_or_default()
-        .is_empty()
+    // LSP 3.17 `RequestFailed`: a valid request that failed, with the reason in the message.
+    if failed["error"]["code"] != -32803
+        || failed["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
     {
-        bail!("expected an error response for the bad config, got {failed}");
+        bail!("expected a RequestFailed error for the bad config, got {failed}");
     }
     pulling.finish(3)
 }

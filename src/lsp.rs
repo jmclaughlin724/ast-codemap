@@ -23,7 +23,7 @@ use tower_lsp_server::{
         DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
         DocumentDiagnosticParams, DocumentDiagnosticReport, FileSystemWatcher,
         FullDocumentDiagnosticReport, GlobPattern, InitializeParams, InitializeResult,
-        InitializedParams, Message, MessageType, Position, Range, Registration,
+        InitializedParams, LspErrorCodes, Message, MessageType, Position, Range, Registration,
         RelatedFullDocumentDiagnosticReport, Save, SaveOptions, ServerCapabilities, ServerInfo,
         TextDocumentSync, TextDocumentSyncOptions, Uri,
     },
@@ -318,7 +318,9 @@ impl LanguageServer for Backend {
             .diagnostics(&params.text_document.uri)
             .await
             .map_err(|e| jsonrpc::Error {
-                code: jsonrpc::ErrorCode::ServerError(1),
+                code: jsonrpc::ErrorCode::ServerError(i64::from(i32::from(
+                    LspErrorCodes::RequestFailed,
+                ))),
                 message: format!("{e:#}").into(),
                 data: None,
             })?;
