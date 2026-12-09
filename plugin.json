@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ast-codemap",
   "version": "0.3.1",
-  "description": "Give AI coding agents instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
+  "description": "Give AI coding agents instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
   "author": {
     "name": "jmclaughlin724"
   },

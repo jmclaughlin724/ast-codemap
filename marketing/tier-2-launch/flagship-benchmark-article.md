@@ -23,8 +23,8 @@ Here is what default text search sees vs. the actual resolved import graph:
 | Task & Target                                        | Default Agent Baseline              | What the Baseline Misses                                                           | With `ast-codemap`                                  |
 | ---------------------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------- |
 | **Blast Radius** (`Pipeline.ts`)                     | Repo-wide `Grep "Pipeline"`         | Indirect and cross-package callers; it also flags files that only mention the name | Every resolved direct and transitive dependent      |
-| **Covering Tests** (`Pipeline.ts`)                   | `Glob "*pipeline*test*"`            | Every real covering suite, because none of their names contain `pipeline`          | Every covering test suite, reached through imports  |
-| **Covering Tests** _(grep)_                          | `Grep "Pipeline"` in compiler tests | Suites that reach `Pipeline.ts` only through barrels or other packages             | Every covering test suite, reached through imports  |
+| **Covering Tests** (`Pipeline.ts`)                   | `Glob "*pipeline*test*"`            | Every real covering suite, because none of their names contain `pipeline`          | Covering test files reached through imports         |
+| **Covering Tests** _(grep)_                          | `Grep "Pipeline"` in compiler tests | Suites that reach `Pipeline.ts` only through barrels or other packages             | Covering test files reached through imports         |
 | **Core Architecture Hubs** (`compiler/src`)          | `Glob "*index*"` / `"*Entrypoint*"` | Hubs such as `HIR.ts`, `CompilerError.ts`, and `Environment.ts`                    | The top hubs by weighted PageRank                   |
 | **Symbol Lookup** (`Environment`)                    | `Grep -n "Environment"`             | Precision: the declarations are buried among comments and call sites               | Exact AST declarations only                         |
 | **Non-Code Co-Changes** (`.ts` ↔ `.sql` w/ `git mv`) | `Grep` across `.ts` files           | Coupled `.sql` files that share no code identifiers                                | Every coupled pair, from rename-aware `gix` history |
@@ -35,9 +35,9 @@ Why does `Grep` miss most of the dependents and covering test suites?
 
 Because real TypeScript code rarely imports internal modules directly by leaf filename. Downstream callers — including multi-hop test suites like `DisjointSet-test.ts`, `CodegenReactiveFunction-test.ts`, `Logger-test.ts`, and `parseConfigPragma-test.ts`, plus cross-package workspace consumers — import through `Entrypoint/index.ts` re-export barrels or workspace `package.json` `"exports"` without ever mentioning `"Pipeline"` in their text.
 
-Even when a default agent tries to trace barrels manually, it hits a brick wall. In our live headless runs of **Claude Code** without `ast-codemap`, Claude searched and read files across several turns and still returned an approximate count with partial ground-truth recall.
+Even when a default agent tries to trace barrels manually, it hits a brick wall. In our live headless runs of **Claude Code** without `ast-codemap`, Claude searched and read files across several turns and still returned an approximate count.
 
-With `ast-codemap` wired in, the exact same Claude Code prompt finished in fewer turns and tool calls, used fewer tokens, and found every dependent and covering test. The [Claude Code run table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks) lists each run's tokens, tool calls, duration, and recall.
+With `ast-codemap` wired in, the exact same Claude Code prompt finished in fewer turns and tool calls, and used fewer tokens. The [Claude Code run table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks) lists each run's tokens, tool calls, and duration.
 
 ---
 
@@ -65,7 +65,7 @@ In the stored runs, every harness used fewer total session tokens and less wall 
 
 A few highlights from the per-task breakdown:
 
-- **Claude Code** needed far fewer LLM turns and tool calls and raised ground-truth recall to every expected file.
+- **Claude Code** needed far fewer LLM turns and tool calls.
 - **Google Antigravity** saw its largest token and wall-time savings on Blast Radius.
 - **OpenAI Codex** also saw its largest token savings on Blast Radius.
 - **Nous Hermes Agent** saw its largest token and wall-time savings on Symbol Lookup.
@@ -91,7 +91,7 @@ The MCP specification allows returning both human-readable `content` and schema-
 Three edge cases separate a demo AST parser from one that survives production monorepos:
 
 1. **Broken `tsconfig.json` `"extends"` in fresh clones:** In a fresh checkout of `facebook/react` without `node_modules`, `babel-plugin-react-compiler/tsconfig.json` extends `@tsconfig/strictest/tsconfig.json`, which isn't installed on disk. Falling back gracefully in `oxc_resolver` preserves relative imports, barrel `index.ts` re-exports, ESM `.js` → `.ts` extension aliases, and workspace `package.json` `"exports"` without requiring `npm install`.
-2. **Pure barrel symbol filtering:** If `Entrypoint/index.ts` re-exports many modules, a naive file-level graph treats every consumer of `index.ts` as depending on all of them. Filtering barrel edges by imported symbol names keeps blast radius exact with zero false alarms.
+2. **Pure barrel symbol filtering:** If `Entrypoint/index.ts` re-exports many modules, a naive file-level graph treats every consumer of `index.ts` as depending on all of them. Filtering barrel edges by imported symbol names keeps disjoint barrel consumers out of the blast radius.
 3. **Zero false cycles on type-only imports:** `facebook/react` contains many TypeScript `import type` statements. Naive cycle detectors flag those as circular dependencies. Separating load-time edges from `import type` (and skipping Python `if TYPE_CHECKING:` blocks) keeps Tarjan SCC cycle checks noise-free.
 
 ---

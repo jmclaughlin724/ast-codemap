@@ -237,3 +237,36 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Check: `npm run release:verify`
 - Predecessors: T1 to T14.
 - Status (2026-12-09): in_progress; All gates exit 0 on the committed tree. Blocked: the constraint-verifier runs through `agy`, whose Gemini quota is 0% until 2026-12-13 and Claude/GPT quota 0% until 2026-12-14 (`agy usage`, 2026-12-09); rerun it then with the prompt that asks for outside-sandbox builds. Open decisions for the user: Hermes usage type, an independent oracle for the codemap "100%" figures, and recorded tool steps for the race video.
+
+## T16. Measure codemap against an independent oracle and show that measurement
+
+- Owner paths: `scripts/measure-oracle.mts`, `scripts/report-types.ts` (`Oracle*`, `RunMetrics`), `examples/agent_vs_codemap.rs`, `scripts/bench-headless-agents.mts`, every consumer of accuracy figures (components, OG and marketing generators, docs, product descriptions).
+- Owners: the TypeScript compiler API (`preProcessFile`, `resolveModuleName`, AST) for the import graph and declarations; each package's own `jest --listTests` for test files; the corpus's `yarn@1.22.22` workspace install for package links.
+- Required change: `docs/_generated/oracle-measurements.json` owns every accuracy figure (codemap and each grep or glob baseline against the oracle set); `visual-widgets.json` keeps only performance; the bench grades agent answers against the oracle and records `graded_against`; consumers show codemap's precision and recall against the oracle and show agent recall only for graded runs.
+- Preserved behavior: performance figures, the coupling fixture and token measurements are unchanged in meaning.
+- Acceptance: no figure shows codemap at 100% unless the measured value is 1.0 in `docs/_generated/oracle-measurements.json` as `npm run bench:oracle` writes it, and each accuracy figure names its ground truth.
+- Check: `npm run bench:oracle && npm run typecheck && npm run lint && npm run build`
+- Predecessors: T5, T6.
+- Status (2026-12-09): completed; oracle owns every accuracy figure (codemap 149/160 dependents, 8/19 tests, 21/32 Environment, 7/10 hubs; precision 1.0); widgets hold timings only; bench grades against the oracle; agent recall hidden until runs carry `graded_against`; `npm run typecheck`, `npm run lint`, `npm run build`, `cargo test --test cli` exit 0
+
+## T17. Record bench tool steps and replay them in the race video
+
+- Owner paths: `scripts/bench-headless-agents.mts` (`runClaude`), `scripts/report-types.ts` (`RunStep`), `scripts/generate-marketing-assets.mts` (`raceProgress`).
+- Owners: the Claude Agent SDK's assistant messages (`message.id`, `content[].tool_use`, `usage`).
+- Required change: each model call records its tools, input tokens and `elapsed_ms`; `duration_ms` is wall time on the same clock; the race video replays the steps at their measured times.
+- Preserved behavior: the other agents' metrics.
+- Acceptance: the race shows no step, time or token count that the stored run does not hold.
+- Check: `npm run marketing:assets`
+- Predecessors: T9.
+- Status (2026-12-09): completed; `35121df`, `67ebd8a`, `d8fe626` (Claude blast-radius pair rerun: default 6 calls in 39.6 s, codemap 2 calls in 20.8 s).
+
+## T18. Replace helpers with native calls and remove duplicates
+
+- Owner paths: every script and component module.
+- Owners: Node (`execFile`, `node:timers/promises`, `node:path` `posix`), ECMA-402 (`Intl.NumberFormat`, `Intl.Segmenter`), takumi (`image` accepts bytes), Octokit, oxfmt's `format()`.
+- Required change: a function that only forwards to a native call is replaced by that call; each duplicated constant, lookup, palette, builder and gate command has one owner.
+- Preserved behavior: the same figures; Intl formatting changes are listed in the T18 commit messages.
+- Acceptance: no helper wraps a single native call, and no logic exists twice.
+- Check: `npm run typecheck && npm run lint`
+- Predecessors: T15.
+- Status (2026-12-09): completed; `55fbc37`, `b1e7e11`, `748c936`, `52e59dd`, `41f0c0a`, `72988af`.

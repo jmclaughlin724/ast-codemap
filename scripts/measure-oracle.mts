@@ -3,7 +3,9 @@
  * Measures codemap's answers on the facebook/react corpus against an oracle that shares no code
  * with codemap. The TypeScript compiler API decides the import graph (`preProcessFile`,
  * `resolveModuleName`) and the declarations (its parser), and each package's own Jest decides which
- * files are tests (`jest --listTests`). Writes `docs/_generated/oracle-measurements.json`.
+ * files are tests (`jest --listTests`). The searches an agent runs without codemap (`git grep`,
+ * `git ls-files`) are graded against the same oracle. Writes
+ * `docs/_generated/oracle-measurements.json`, the one owner of every accuracy figure.
  *
  * TypeScript resolves a workspace package name only through the link the corpus's package manager
  * creates, so install both yarn workspaces of the corpus first, in `target/bench/react` and in
@@ -15,7 +17,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { format } from "oxfmt";
 import {
   Extension,
@@ -75,6 +77,7 @@ import {
   REPO_ROOT,
   readVisualWidgets,
 } from "./generated-inputs.mts";
+import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import type {
   OracleComparison,
   OracleConfigDiagnostic,
@@ -99,8 +102,16 @@ const OUT_FILE = join(REPO_ROOT, "docs", "_generated", "oracle-measurements.json
 const WIDGETS = readVisualWidgets();
 const TARGET = WIDGETS.blast_radius.path;
 const HUB_FOCUS = WIDGETS.hubs.focus;
-const HUB_LIMIT = WIDGETS.hubs.hubs.length;
+const HUB_LIMIT = WIDGETS.hubs.limit;
 const SYMBOL_QUERIES = WIDGETS.symbols.map((lookup) => lookup.query);
+// An agent without codemap searches for the target's file stem, across the corpus and within the
+// target's top-level directory.
+const TARGET_STEM = basename(TARGET, extname(TARGET));
+const TARGET_SCOPE_END = TARGET.indexOf("/");
+if (TARGET_SCOPE_END < 1) {
+  throw new Error(`${TARGET} has no top-level directory to scope a search to`);
+}
+const TARGET_SCOPE = TARGET.slice(0, TARGET_SCOPE_END);
 
 for (const workspaceRoot of [CORPUS, join(CORPUS, "compiler")]) {
   if (!existsSync(join(workspaceRoot, "node_modules"))) {
@@ -164,9 +175,9 @@ function bindingIdentifiers(name: BindingName): Identifier[] {
  * The declarations of one file that codemap's symbol search covers (`src/lang/js.rs`, `extract`):
  * one per top-level binding name (functions, classes, interfaces, type aliases, enums,
  * namespaces, variables; not imports or CommonJS require bindings), and the non-private methods,
- * accessors and function-valued properties of top-level classes. Keys are `path:line:name`.
+ * accessors and function-valued properties of top-level classes, as `[path:line, name]` pairs.
  */
-function declarationsOf(path: string, sourceFile: SourceFile): Map<string, string> {
+function declarationsOf(path: string, sourceFile: SourceFile): [string, string][] {
   const topLevel = new Map<string, Identifier>();
   const classes: ClassDeclaration[] = [];
   for (const statement of sourceFile.statements) {
@@ -206,10 +217,10 @@ function declarationsOf(path: string, sourceFile: SourceFile): Map<string, strin
       classes.push(statement);
     }
   }
-  const out = new Map<string, string>();
+  const out: [string, string][] = [];
   for (const [name, node] of topLevel) {
     const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
-    out.set(`${path}:${line}:${name}`, name);
+    out.push([`${path}:${line}`, name]);
   }
   for (const classDeclaration of classes) {
     for (const member of classDeclaration.members) {
@@ -227,23 +238,28 @@ function declarationsOf(path: string, sourceFile: SourceFile): Map<string, strin
         (isIdentifier(member.name) || isStringLiteral(member.name))
       ) {
         const line = sourceFile.getLineAndCharacterOfPosition(member.getStart(sourceFile)).line + 1;
-        out.set(`${path}:${line}:${member.name.text}`, member.name.text);
+        out.push([`${path}:${line}`, member.name.text]);
       }
     }
   }
   return out;
 }
 
+/** The source files that import `path` directly; fails for a path that is not an oracle source file. */
+function importersOf(path: string): Set<string> {
+  const direct = importers.get(path);
+  if (direct === undefined) {
+    throw new Error(`${path} is not a tracked source file of ${CORPUS}`);
+  }
+  return direct;
+}
+
 /** Every source file that reaches `start` over import edges, `start` excluded. */
-function dependentsOf(start: string, importers: Map<string, Set<string>>): Set<string> {
+function dependentsOf(start: string): Set<string> {
   const reached = new Set<string>([start]);
   const queue = [start];
   for (const current of queue) {
-    const direct = importers.get(current);
-    if (direct === undefined) {
-      continue;
-    }
-    for (const importer of direct) {
+    for (const importer of importersOf(current)) {
       if (!reached.has(importer)) {
         reached.add(importer);
         queue.push(importer);
@@ -254,21 +270,55 @@ function dependentsOf(start: string, importers: Map<string, Set<string>>): Set<s
   return reached;
 }
 
-function compare(oracle: Set<string>, codemap: Set<string>): OracleComparison {
-  const truePositives = codemap.intersection(oracle).size;
-  const falsePositiveItems = [...codemap.difference(oracle)].toSorted();
-  const falseNegativeItems = [...oracle.difference(codemap)].toSorted();
+/** `found`, produced by `candidate`, against the oracle's answer to the same question. */
+function compare(candidate: string, oracle: Set<string>, found: Set<string>): OracleComparison {
+  const truePositives = found.intersection(oracle).size;
+  const falsePositiveItems = [...found.difference(oracle)].toSorted();
+  const falseNegativeItems = [...oracle.difference(found)].toSorted();
   return {
+    candidate,
+    candidate_count: found.size,
     oracle_count: oracle.size,
-    codemap_count: codemap.size,
     true_positives: truePositives,
     false_positives: falsePositiveItems.length,
     false_negatives: falseNegativeItems.length,
-    precision: codemap.size === 0 ? null : truePositives / codemap.size,
+    precision: found.size === 0 ? null : truePositives / found.size,
     recall: oracle.size === 0 ? null : truePositives / oracle.size,
     false_positive_items: falsePositiveItems,
     false_negative_items: falseNegativeItems,
   };
+}
+
+/**
+ * The `path:line` keys of `[path:line, name]` pairs from `source`. Fails when one line holds two
+ * names, because one `path:line` item would then stand for two declarations.
+ */
+function lineKeys(source: string, pairs: [string, string][]): Set<string> {
+  for (const [key, group] of Map.groupBy(pairs, ([lineKey]) => lineKey)) {
+    const names = new Set(group.map(([, name]) => name));
+    if (names.size > 1) {
+      throw new Error(
+        `${source} has ${[...names].join(", ")} on ${key}; a path:line item merges them`,
+      );
+    }
+  }
+  return new Set(pairs.map(([key]) => key));
+}
+
+/** `codemap impact <path> --json`, validated against its output schema. */
+function impactOf(path: string): ImpactOutput {
+  const impact: unknown = JSON.parse(
+    execFileSync(CODEMAP, ["impact", path, "--root", CORPUS, "--json"], {
+      encoding: "utf8",
+      maxBuffer: MAX_OUTPUT_BYTES,
+    }),
+  );
+  if (!validateImpact(impact)) {
+    throw new Error(
+      `codemap impact --json fails its output schema: ${ajv2020.errorsText(validateImpact.errors)}`,
+    );
+  }
+  return impact;
 }
 
 const tracked = execFileSync("git", ["-C", CORPUS, "ls-files", "-z"], {
@@ -329,7 +379,7 @@ function optionsFor(directory: string): CompilerOptions {
 
 const scriptFiles = new Set<string>();
 const sourceFiles = new Set<string>();
-const declarations = new Map<string, string>();
+const declarations: [string, string][] = [];
 const resolvedTargets = new Map<string, (string | undefined)[]>();
 let importReferences = 0;
 let unresolvedReferences = 0;
@@ -351,9 +401,7 @@ for (const path of tracked) {
     true,
   );
   scriptFiles.add(path);
-  for (const [key, name] of declarationsOf(path, sourceFile)) {
-    declarations.set(key, name);
-  }
+  declarations.push(...declarationsOf(path, sourceFile));
   if (sourceFile.isDeclarationFile) {
     continue;
   }
@@ -385,11 +433,9 @@ for (const path of tracked) {
   resolvedTargets.set(path, targets);
 }
 
-if (!sourceFiles.has(TARGET)) {
-  throw new Error(`${TARGET} is not a tracked source file of ${CORPUS}`);
-}
-
-const importers = new Map<string, Set<string>>();
+const importers = new Map<string, Set<string>>(
+  [...sourceFiles].map((path) => [path, new Set<string>()]),
+);
 let externalReferences = 0;
 let internalEdges = 0;
 for (const [importer, targets] of resolvedTargets) {
@@ -397,15 +443,16 @@ for (const [importer, targets] of resolvedTargets) {
     if (target === undefined || !sourceFiles.has(target)) {
       externalReferences += 1;
     } else if (target !== importer) {
-      const set = importers.get(target) ?? new Set<string>();
-      if (!set.has(importer)) {
-        set.add(importer);
+      const direct = importersOf(target);
+      if (!direct.has(importer)) {
+        direct.add(importer);
         internalEdges += 1;
       }
-      importers.set(target, set);
     }
   }
 }
+const oracleDependents = dependentsOf(TARGET);
+const oracleDirect = importersOf(TARGET);
 
 // codemap keeps each file's import resolution until that file, a `package.json` or a tsconfig
 // changes (`src/inventory.rs`, `sync_with_scan`); installing `node_modules` changes none of them,
@@ -414,23 +461,34 @@ execFileSync(CODEMAP, ["index", "--full", "--root", CORPUS], {
   stdio: ["ignore", "ignore", "inherit"],
 });
 
-// a. Blast radius.
-const impact: unknown = JSON.parse(
-  execFileSync(CODEMAP, ["impact", TARGET, "--root", CORPUS, "--json"], {
-    encoding: "utf8",
-    maxBuffer: MAX_OUTPUT_BYTES,
-  }),
-);
-if (!validateImpact(impact)) {
-  throw new Error(
-    `codemap impact --json fails its output schema: ${ajv2020.errorsText(validateImpact.errors)}`,
-  );
-}
+// a. Blast radius, and the content searches an agent runs for it without codemap. The target
+// matches its own stem, and no agent lists it as its own dependent, so the searches leave it out.
+const impact = impactOf(TARGET);
 if (impact.truncated) {
   throw new Error(`codemap impact truncated its lists for ${TARGET}`);
 }
-const oracleDependents = dependentsOf(TARGET, importers);
-const oracleDirect = importers.get(TARGET) ?? new Set<string>();
+const grepRepoArgs = ["grep", "-l", "-z", "-F", TARGET_STEM];
+const grepScopedArgs = [...grepRepoArgs, "--", TARGET_SCOPE];
+const grepRepo = new Set(
+  execFileSync("git", ["-C", CORPUS, ...grepRepoArgs], {
+    encoding: "utf8",
+    maxBuffer: MAX_OUTPUT_BYTES,
+  })
+    .split("\0")
+    .filter((path) => path !== "" && path !== TARGET),
+);
+const grepScoped = new Set(
+  execFileSync("git", ["-C", CORPUS, ...grepScopedArgs], {
+    encoding: "utf8",
+    maxBuffer: MAX_OUTPUT_BYTES,
+  })
+    .split("\0")
+    .filter((path) => path !== "" && path !== TARGET),
+);
+const dependentBaselines = (oracle: Set<string>): OracleComparison[] => [
+  compare(`git ${grepRepoArgs.join(" ")}, the target left out`, oracle, grepRepo),
+  compare(`git ${grepScopedArgs.join(" ")}, the target left out`, oracle, grepScoped),
+];
 
 // b. Covering tests: each dependent's package decides with the Jest yarn linked for it.
 const packageOf = new Map<string, string>();
@@ -492,8 +550,34 @@ for (const packageDir of [...new Set(packageOf.values())].toSorted()) {
     oracle_dependents: dependents.length,
   });
 }
+// The file-name search and the content search an agent runs for the tests without codemap.
+const stemFolded = TARGET_STEM.toLowerCase();
+const testBaselines: OracleComparison[] = [
+  compare(
+    `git ls-files: paths containing "${stemFolded}" and "test" or "spec", case-insensitive`,
+    oracleTests,
+    new Set(
+      tracked.filter((path) => {
+        const folded = path.toLowerCase();
+        return folded.includes(stemFolded) && (folded.includes("test") || folded.includes("spec"));
+      }),
+    ),
+  ),
+  compare(
+    `git ${grepScopedArgs.join(" ")}: paths containing "test" or "spec", case-insensitive`,
+    oracleTests,
+    new Set(
+      [...grepScoped].filter((path) => {
+        const folded = path.toLowerCase();
+        return folded.includes("test") || folded.includes("spec");
+      }),
+    ),
+  ),
+];
 
-// c. Symbol lookup, case-insensitive substring like codemap's FTS5 trigram index.
+// c. Symbol lookup, case-insensitive substring like codemap's FTS5 trigram index, and the
+// `git grep -n` an agent runs for it without codemap, over the files the oracle parses.
+const scriptPathspecs = scriptExtensions.map((extension) => `*${extension}`);
 const symbolQueries: OracleSymbolQuery[] = [];
 for (const query of SYMBOL_QUERIES) {
   const hits: unknown = JSON.parse(
@@ -513,30 +597,61 @@ for (const query of SYMBOL_QUERIES) {
     );
   }
   const folded = query.toLowerCase();
-  const oracle = new Set<string>();
-  for (const [key, name] of declarations) {
-    if (name.toLowerCase().includes(folded)) {
-      oracle.add(key);
+  const oracle = lineKeys(
+    "the oracle",
+    declarations.filter(([, name]) => name.toLowerCase().includes(folded)),
+  );
+  const codemap = lineKeys(
+    `codemap symbols ${query}`,
+    hits.hits
+      .filter((hit) => scriptFiles.has(hit.path))
+      .map((hit): [string, string] => [`${hit.path}:${hit.line}`, hit.name]),
+  );
+  const grepArgs = ["grep", "-n", "-z", "-F", query, "--", ...scriptPathspecs];
+  const grepped = new Set<string>();
+  for (const line of execFileSync("git", ["-C", CORPUS, ...grepArgs], {
+    encoding: "utf8",
+    maxBuffer: MAX_OUTPUT_BYTES,
+  }).split("\n")) {
+    if (line === "") {
+      continue;
     }
-  }
-  const inScope = new Set<string>();
-  const outside = new Set<string>();
-  for (const hit of hits.hits) {
-    const key = `${hit.path}:${hit.line}:${hit.name}`;
-    if (scriptFiles.has(hit.path)) {
-      inScope.add(key);
-    } else {
-      outside.add(key);
+    const fields = line.split("\0");
+    const [path, lineNumber] = fields;
+    if (
+      fields.length !== 3 ||
+      path === undefined ||
+      lineNumber === undefined ||
+      !scriptFiles.has(path)
+    ) {
+      throw new Error(
+        `git ${grepArgs.join(" ")} printed a line that is not path, line and text of an oracle file: ${line}`,
+      );
     }
+    grepped.add(`${path}:${lineNumber}`);
   }
   symbolQueries.push({
     query,
-    comparison: compare(oracle, inScope),
-    codemap_outside_oracle_scope: [...outside].toSorted(),
+    declarations: {
+      oracle_items: [...oracle].toSorted(),
+      codemap: compare(`codemap symbols ${query} --json`, oracle, codemap),
+      baselines: [compare(`git ${grepArgs.join(" ")}`, oracle, grepped)],
+    },
+    grep_lines: execFileSync("git", ["-C", CORPUS, "grep", "-n", "-F", query], {
+      encoding: "utf8",
+      maxBuffer: MAX_OUTPUT_BYTES,
+    })
+      .split("\n")
+      .filter((line) => line !== "").length,
+    codemap_outside_oracle_scope: hits.hits
+      .filter((hit) => !scriptFiles.has(hit.path))
+      .map((hit) => `${hit.path}:${hit.line}:${hit.name}`)
+      .toSorted(),
   });
 }
 
-// d. Hubs.
+// d. Hubs: codemap ranks the files under the focus by PageRank; the oracle ranks them by their
+// direct importers.
 const map: unknown = JSON.parse(
   execFileSync(
     CODEMAP,
@@ -552,18 +667,35 @@ if (!validateRepoMap(map)) {
 if (map.files.length !== HUB_LIMIT) {
   throw new Error(`codemap map returned ${map.files.length} of ${HUB_LIMIT} files`);
 }
-const hubs: OracleHub[] = map.files.map((file) => {
-  if (!sourceFiles.has(file.path)) {
-    throw new Error(`codemap hub ${file.path} is not an oracle source file`);
-  }
-  return {
-    path: file.path,
-    codemap_importers: file.importers,
-    oracle_importers: importers.get(file.path)?.size ?? 0,
-    codemap_transitive_dependents: file.transitive_dependents,
-    oracle_transitive_dependents: dependentsOf(file.path, importers).size,
-  };
-});
+const hubRows: OracleHub[] = map.files.map((file) => ({
+  path: file.path,
+  codemap_importers: file.importers,
+  oracle_importers: importersOf(file.path).size,
+  codemap_transitive_dependents: file.transitive_dependents,
+  oracle_transitive_dependents: dependentsOf(file.path).size,
+}));
+// Sorting by path first breaks importer-count ties by path: `toSorted` is stable.
+const oracleRanking: OracleHub[] = [...sourceFiles]
+  .filter((path) => path.startsWith(`${HUB_FOCUS}/`))
+  .toSorted()
+  .toSorted((a, b) => importersOf(b).size - importersOf(a).size)
+  .slice(0, HUB_LIMIT)
+  .map((path) => {
+    const counts = impactOf(path);
+    return {
+      path,
+      codemap_importers: counts.direct_dependents,
+      oracle_importers: importersOf(path).size,
+      codemap_transitive_dependents: counts.total_dependents,
+      oracle_transitive_dependents: dependentsOf(path).size,
+    };
+  });
+if (oracleRanking.length !== HUB_LIMIT) {
+  throw new Error(
+    `the oracle has ${oracleRanking.length} of ${HUB_LIMIT} source files under ${HUB_FOCUS}`,
+  );
+}
+const rankedPaths = new Set(oracleRanking.map((hub) => hub.path));
 
 const report: OracleReport = {
   generated_at: new Date().toISOString(),
@@ -583,22 +715,63 @@ const report: OracleReport = {
   },
   config_diagnostics: configDiagnostics,
   target: TARGET,
-  transitive_dependents: compare(
-    oracleDependents,
-    new Set(impact.dependents.map((dependent) => dependent.path)),
-  ),
-  direct_importers: compare(
-    oracleDirect,
-    new Set(
-      impact.dependents
-        .filter((dependent) => dependent.depth === 1)
-        .map((dependent) => dependent.path),
+  transitive_dependents: {
+    oracle_items: [...oracleDependents].toSorted(),
+    codemap: compare(
+      `codemap impact ${TARGET} --json: dependents`,
+      oracleDependents,
+      new Set(impact.dependents.map((dependent) => dependent.path)),
     ),
-  ),
+    baselines: dependentBaselines(oracleDependents),
+  },
+  direct_importers: {
+    oracle_items: [...oracleDirect].toSorted(),
+    codemap: compare(
+      `codemap impact ${TARGET} --json: dependents at depth 1`,
+      oracleDirect,
+      new Set(
+        impact.dependents
+          .filter((dependent) => dependent.depth === 1)
+          .map((dependent) => dependent.path),
+      ),
+    ),
+    baselines: dependentBaselines(oracleDirect),
+  },
   test_packages: testPackages,
-  covering_tests: compare(oracleTests, new Set(impact.tests)),
+  covering_tests: {
+    oracle_items: [...oracleTests].toSorted(),
+    codemap: compare(`codemap impact ${TARGET} --json: tests`, oracleTests, new Set(impact.tests)),
+    baselines: testBaselines,
+  },
   symbols: symbolQueries,
-  hubs,
+  hubs: {
+    focus: HUB_FOCUS,
+    limit: HUB_LIMIT,
+    oracle_ranking: oracleRanking,
+    codemap: compare(
+      `codemap map --focus ${HUB_FOCUS} --limit ${HUB_LIMIT} --json`,
+      rankedPaths,
+      new Set(hubRows.map((hub) => hub.path)),
+    ),
+    baselines: [
+      compare(
+        `git ls-files -- ${HUB_FOCUS}: ${Extension.Ts} and ${Extension.Js} files outside __tests__ whose path contains "index" or "entrypoint", case-insensitive`,
+        rankedPaths,
+        new Set(
+          tracked.filter((path) => {
+            const folded = path.toLowerCase();
+            return (
+              path.startsWith(`${HUB_FOCUS}/`) &&
+              !path.includes("/__tests__/") &&
+              (path.endsWith(Extension.Ts) || path.endsWith(Extension.Js)) &&
+              (folded.includes("index") || folded.includes("entrypoint"))
+            );
+          }),
+        ),
+      ),
+    ],
+    rows: hubRows,
+  },
 };
 if (!validateOracleReport(report)) {
   throw new Error(

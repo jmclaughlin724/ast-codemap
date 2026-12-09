@@ -1,8 +1,8 @@
 ---
 import { withBase } from "blume/components/islands/base-path.ts";
-import { measuredAgents, microMedianMs } from "../scripts/measurement-lookups.ts";
+import { bestBaseline, measuredAgents, microMedianMs } from "../scripts/measurement-lookups.ts";
 import { BYTES, COUNT, MILLISECONDS, MULTIPLE, quotient } from "./scripts/format.ts";
-import { report, widgets } from "./scripts/measurements.ts";
+import { oracle, report, widgets } from "./scripts/measurements.ts";
 import { overviewQueries, overviewStages } from "./scripts/overview-content.ts";
 
 const quickstartHref = withBase("/quickstart");
@@ -40,8 +40,9 @@ const nodeStroke = (nodeId: string): string =>
 const nodeStrokeWidth = (nodeId: string): string =>
   nodeId === selectedStage.hotNode ? "2" : "1";
 
-const blast = widgets.blast_radius;
-const suiteCount = widgets.covering_tests.suites.length;
+const dependents = oracle.transitive_dependents;
+const dependentsBaseline = bestBaseline(dependents.baselines, "transitive dependents");
+const tests = oracle.covering_tests.codemap;
 const payloads = report.payloads;
 const hookTokens = COUNT.format(payloads.blast_radius.codemap_tokens_o200k);
 const hookSize = BYTES.format(payloads.blast_radius.codemap_bytes);
@@ -164,12 +165,12 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
     <div class="flex flex-col justify-between gap-2 p-5">
       <dt class="co-label flex items-center justify-between">
         <span>Blast Radius</span>
-        <span class="text-brand-ink">vs {blast.grep_true_positives} / {blast.dependents} Grep</span>
+        <span class="text-brand-ink">vs {COUNT.format(dependentsBaseline.true_positives)} / {COUNT.format(dependentsBaseline.oracle_count)} Grep</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        {blast.dependents} / {blast.dependents}
+        {COUNT.format(dependents.codemap.true_positives)} / {COUNT.format(dependents.codemap.oracle_count)}
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Every dependent &amp; {suiteCount} / {suiteCount} test suites found (0 false alarms)</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Dependents in the TypeScript {oracle.typescript_version} import graph; {COUNT.format(tests.true_positives)} / {COUNT.format(tests.oracle_count)} Jest test files; {COUNT.format(dependents.codemap.false_positives)} false hits</p>
     </div>
 
     <div class="flex flex-col justify-between gap-2 p-5">

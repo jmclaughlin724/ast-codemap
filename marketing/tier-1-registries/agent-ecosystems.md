@@ -13,7 +13,7 @@ Copy-paste PR entries, Discord `#showcase` posts, and editor recipes tailored to
 - **Exact Entry:**
 
 ```markdown
-- [ast-codemap](https://github.com/jmclaughlin724/ast-codemap) - Native Claude Code marketplace plugin (`claude plugin marketplace add jmclaughlin724/ast-codemap`) shipping 7 read-only MCP tools and automatic lifecycle hooks (`SessionStart`, `PreToolUse`, `PostToolUse`) backed by a local Rust + SQLite v3 AST/git graph. Cuts Claude Code turns and tokens with full recall on `facebook/react` ([benchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks)).
+- [ast-codemap](https://github.com/jmclaughlin724/ast-codemap) - Native Claude Code marketplace plugin (`claude plugin marketplace add jmclaughlin724/ast-codemap`) shipping 7 read-only MCP tools and automatic lifecycle hooks (`SessionStart`, `PreToolUse`, `PostToolUse`) backed by a local Rust + SQLite v3 AST/git graph. Cuts Claude Code turns and tokens on `facebook/react` ([benchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks)).
 ```
 
 ### Claude Developers Discord `#showcase` Post
@@ -26,7 +26,7 @@ Built **ast-codemap** (`v0.3.1`) — a local Rust + SQLite plugin for Claude Cod
 - Turns and tool calls: **far fewer**
 - Total tokens: **lower**
 - Wall time: **shorter**
-- Ground-truth recall: **every expected file** (finds all dependents & covering test suites on `Pipeline.ts`, where `Grep` finds only a small share)
+- Accuracy: graded against the TypeScript compiler's import graph on `Pipeline.ts`, codemap finds far more dependents and covering tests than `Grep` ([accuracy table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#itemized-5-task-accuracy-and-noise-breakdown))
 - Every figure: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
 **Install once at user scope (silent in uninitialized repos):**
@@ -53,7 +53,7 @@ Benchmarks & docs: https://jmclaughlin724.github.io/ast-codemap/benchmarks
 ```markdown
 Shipped **ast-codemap v0.3.1** as a portable **Agent Plugins v1** package for **Nous Hermes Agent** (`hermes plugins install jmclaughlin724/ast-codemap`).
 
-It gives Hermes a fully local Rust + SQLite v3 AST import graph, PageRank architecture hubs, exact transitive blast radius, covering tests, `CODEOWNERS`, and rename-aware git co-change coupling across TypeScript, JavaScript, Rust, Python, Go, and SQL — zero cloud calls, zero daemon.
+It gives Hermes a fully local Rust + SQLite v3 AST import graph, PageRank architecture hubs, transitive blast radius, covering tests, `CODEOWNERS`, and rename-aware git co-change coupling across TypeScript, JavaScript, Rust, Python, Go, and SQL — zero cloud calls, zero daemon.
 
 **Headless Hermes A/B results on `facebook/react`:**
 - Total tokens: **far fewer**
@@ -110,7 +110,7 @@ Repo & docs: https://github.com/jmclaughlin724/ast-codemap · https://jmclaughli
 
 **Headless `agy` A/B results on `facebook/react`:**
 - Blast Radius (`Pipeline.ts`): **far fewer tokens**, **faster**, and no disk spillovers
-- 3-task aggregate: **fewer tokens**, **faster**, and ground-truth recall up to **every expected file**
+- 3-task aggregate: **fewer tokens** and **faster**
 - Every figure, with the `agy` version and model: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
 **Install:**
@@ -135,7 +135,7 @@ Docs & reproducible benchmarks: https://jmclaughlin724.github.io/ast-codemap/ben
 ```markdown
 If you work in a medium-to-large TypeScript, Rust, Python, Go, or SQL repo, you've probably seen your agent grep for a filename, miss everything imported through `index.ts` barrels or workspace packages, and skip half the relevant tests.
 
-I built **ast-codemap** (`MIT`, pure Rust + local SQLite v3, fast incremental sync) to give any MCP editor exact answers in one tool call:
+I built **ast-codemap** (`MIT`, pure Rust + local SQLite v3, fast incremental sync) to give any MCP editor structural answers in one tool call:
 
 1. **Install the binary (no Rust toolchain needed):**
    ```bash
@@ -183,7 +183,7 @@ I built **ast-codemap** (`MIT`, pure Rust + local SQLite v3, fast incremental sy
 What it adds alongside your editor's LSP:
 
 - `repo_map` — PageRank-ranked architecture hubs with compact public signatures (a small fraction of the tokens of reading a package)
-- `impact` — Exact direct + transitive blast radius, all covering tests, and `CODEOWNERS` reviewers
+- `impact` — Direct + transitive blast radius, covering tests, and `CODEOWNERS` reviewers
 - `file_context` — Imports, dependents, tests, and rename-aware git co-change files (catches `.sql` migrations, `.proto`, and config pairs that never share code identifiers)
 - `diagnostics` — Load-time import cycles (ignores `import type`) and `.codemap.toml` `[[boundaries]]` checks
 

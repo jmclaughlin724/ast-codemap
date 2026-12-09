@@ -32,8 +32,8 @@ What ast-codemap does instead:
 - Delivers context both via 7 read-only stdio MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`) and automatic lifecycle hooks (`SessionStart`, `PreToolUse`, `PostToolUse`) for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent — plus any MCP client (Cursor, Windsurf, Zed) and CI.
 
 We also wrote a reproducible headless A/B harness (`scripts/bench-headless-agents.mts`) that runs 4 coding agent CLIs against a pinned `facebook/react` commit with and without ast-codemap:
-- Claude Code: far fewer turns, fewer total tokens, faster, and full ground-truth recall.
-- Google Antigravity: fewer total tokens, with the largest cut on Blast Radius after we eliminated its disk spillovers; full recall.
+- Claude Code: far fewer turns, fewer total tokens, and faster.
+- Google Antigravity: fewer total tokens, with the largest cut on Blast Radius after we eliminated its disk spillovers.
 - Nous Hermes: fewer total tokens and faster.
 - OpenAI Codex: fewer total tokens (the largest cut on Blast Radius) and faster.
 

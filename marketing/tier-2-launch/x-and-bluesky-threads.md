@@ -27,7 +27,7 @@ Why does Grep fail so badly on real monorepos?
 
 Most of Pipeline.ts's dependents import through Entrypoint/index.ts barrels or workspace exports — they never mention "Pipeline" in text.
 
-ast-codemap resolves real AST edges & returns every dependent + covering test.
+ast-codemap resolves real AST edges & returns the dependents + covering tests they reach.
 ```
 
 ### Post 3 — Attach `marketing/assets/images/02-headless-4-agent-scorecard.png`
@@ -38,9 +38,9 @@ _(265 chars)_
 Headless A/B results across 4 harnesses on facebook/react:
 
 • Nous Hermes: far fewer tokens · faster
-• Claude Code (Opus): far fewer turns · full recall
+• Claude Code (Opus): far fewer turns
 • OpenAI Codex: biggest savings on Blast Radius
-• Antigravity: biggest savings on Blast Radius · full recall
+• Antigravity: biggest savings on Blast Radius
 ```
 
 ### Post 4 — Attach `marketing/assets/images/03-codemap-vs-lsp-grep-rag.png`
@@ -129,7 +129,7 @@ Small systems detail we shipped in ast-codemap v0.3.1:
 
 It parses SQL (9 dialects via sqlparser) AND links Rust `sqlx::query_file!` / `include_str!` and Go `//go:embed` straight into the AST blast-radius graph.
 
-Edit a `.sql` migration -> your agent sees every caller & test.
+Edit a `.sql` migration -> your agent sees its callers & tests.
 ```
 
 _(Reply with link: `https://github.com/jmclaughlin724/ast-codemap` — tag Oxc / Rust tooling accounts authentically if replying to relevant discussions.)_

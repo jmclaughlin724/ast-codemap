@@ -1,12 +1,14 @@
 /**
  * The text `BenchmarkDeck.astro` renders: the five accuracy tasks, the headless agent cards for
  * every task and token-accounting mode, and the Criterion rows. The copy lives here; each figure
- * in it comes from the two data files.
+ * in it comes from the data files, and every accuracy figure from `oracle-measurements.json`.
  */
 
+import { posix } from "node:path";
 import type {
   AgentBenchSummary,
   BlastRadiusPayload,
+  OracleComparison,
   PackageMapPayload,
   RunMetrics,
   SymbolLookupPayload,
@@ -16,7 +18,12 @@ import type {
 import {
   benchComparison,
   benchRun,
+  bestBaseline,
+  gradedByOracle,
+  measured,
   measuredAgents,
+  oracleRecallPct,
+  oracleSymbols,
   symbolLookup,
 } from "../../scripts/measurement-lookups.ts";
 import {
@@ -30,7 +37,7 @@ import {
   change,
   quotient,
 } from "./format.ts";
-import { missedHubNames, report, widgets } from "./measurements.ts";
+import { oracle, report, widgets } from "./measurements.ts";
 
 export interface Stat {
   label: string;
@@ -53,21 +60,40 @@ export interface AccuracyTask {
   withCodemap: AccuracySide;
 }
 
-export function accuracyTasks(): AccuracyTask[] {
-  const blast = widgets.blast_radius;
-  const tests = widgets.covering_tests;
-  const hubs = widgets.hubs;
-  const coupling = widgets.coupling;
-  const environment = symbolLookup(widgets, "Environment");
-  const lower = symbolLookup(widgets, "lower");
-  const payloads = report.payloads;
+/**
+ * One side of an accuracy task: a candidate's answer set graded against the oracle set of
+ * `oracle-measurements.json`.
+ */
+function gradedSide(
+  comparison: OracleComparison,
+  unit: string,
+  description: string,
+  extra: Stat,
+): AccuracySide {
+  return {
+    score: `${COUNT.format(comparison.true_positives)} / ${COUNT.format(comparison.oracle_count)} ${unit}`,
+    pct: measured(comparison.recall, `${comparison.candidate} recall`) * 100,
+    description,
+    stats: [
+      { label: "False hits", value: COUNT.format(comparison.false_positives) },
+      { label: "Missed", value: COUNT.format(comparison.false_negatives) },
+      extra,
+    ],
+  };
+}
 
-  const dependents = String(blast.dependents);
-  const suites = tests.suites.length;
-  const suiteCount = String(suites);
-  const missedSuites = String(suites - tests.grep_true_positives);
-  const hubCount = String(hubs.hubs.length);
-  const missedHubs = missedHubNames().slice(0, 3).join(", ");
+export function accuracyTasks(): AccuracyTask[] {
+  const dependents = oracle.transitive_dependents;
+  const dependentsBaseline = bestBaseline(dependents.baselines, "transitive dependents");
+  const tests = oracle.covering_tests;
+  const testsBaseline = bestBaseline(tests.baselines, "covering tests");
+  const hubs = oracle.hubs;
+  const hubsBaseline = bestBaseline(hubs.baselines, "hubs");
+  const environment = oracleSymbols(oracle, "Environment");
+  const environmentBaseline = bestBaseline(environment.declarations.baselines, "Environment");
+  const coupling = widgets.coupling;
+  const payloads = report.payloads;
+  const tsc = `TypeScript ${oracle.typescript_version}`;
   const pairCount = String(coupling.pairs);
 
   return [
@@ -75,140 +101,89 @@ export function accuracyTasks(): AccuracyTask[] {
       id: "impact",
       label: "01 Blast Radius",
       short: "Blast Radius",
-      withoutCodemap: {
-        score: `${String(blast.grep_true_positives)} / ${dependents} found`,
-        pct: blast.grep_recall_pct,
-        description: `Grep "Pipeline" returns ${String(blast.grep_files)} matches: ${String(blast.grep_true_positives)} real dependents, ${String(blast.grep_false_positives)} false alarms in docs/comments, and ${String(blast.grep_false_negatives)} missed indirect callers.`,
-        stats: [
-          { label: "False alarms", value: `${String(blast.grep_false_positives)} files` },
-          { label: "Missed", value: `${String(blast.grep_false_negatives)} files` },
-          {
-            label: "Payload",
-            value: `${TOKEN_COUNT.format(payloads.blast_radius.default_tokens_o200k)} tok`,
-          },
-        ],
-      },
-      withCodemap: {
-        score: `${dependents} / ${dependents} found`,
-        pct: quotient(blast.dependents, blast.dependents, "blast_radius.dependents") * 100,
-        description:
-          "codemap impact walks resolved AST & workspace imports (pruning unrelated index.ts barrel exports) with zero false alarms.",
-        stats: [
-          { label: "Direct importers", value: String(blast.direct_dependents) },
-          {
-            label: "Pre-edit hook",
-            value: `${String(payloads.blast_radius.codemap_tokens_o200k)} tok (${COUNT.format(quotient(payloads.blast_radius.default_tokens_o200k, payloads.blast_radius.codemap_tokens_o200k, "blast_radius token ratio"))}×)`,
-          },
-          { label: "In-process", value: MILLISECONDS.format(blast.impact_ms) },
-        ],
-      },
+      withoutCodemap: gradedSide(
+        dependentsBaseline,
+        "found",
+        `${dependentsBaseline.candidate} returns ${COUNT.format(dependentsBaseline.candidate_count)} files: ${COUNT.format(dependentsBaseline.true_positives)} of the ${COUNT.format(dependentsBaseline.oracle_count)} files the ${tsc} import graph makes depend on Pipeline.ts, and ${COUNT.format(dependentsBaseline.false_positives)} that do not.`,
+        {
+          label: "Payload",
+          value: `${TOKEN_COUNT.format(payloads.blast_radius.default_tokens_o200k)} tok`,
+        },
+      ),
+      withCodemap: gradedSide(
+        dependents.codemap,
+        "found",
+        `${dependents.codemap.candidate} returns ${COUNT.format(dependents.codemap.true_positives)} of the ${COUNT.format(dependents.codemap.oracle_count)} dependents the ${tsc} import graph holds, with ${COUNT.format(dependents.codemap.false_positives)} false hits.`,
+        {
+          label: "Pre-edit hook",
+          value: `${String(payloads.blast_radius.codemap_tokens_o200k)} tok (${COUNT.format(quotient(payloads.blast_radius.default_tokens_o200k, payloads.blast_radius.codemap_tokens_o200k, "blast_radius token ratio"))}×)`,
+        },
+      ),
     },
     {
       id: "tests",
       label: "02 Tests",
       short: "Covering Tests",
-      withoutCodemap: {
-        score: `${String(tests.grep_true_positives)} / ${suiteCount} suites`,
-        pct: tests.grep_recall_pct,
-        description: `Glob "*pipeline*test*" hits ${String(tests.glob_true_positives)}/${suiteCount} suites; Grep "Pipeline" finds ${String(tests.grep_true_positives)} suites and misses ${missedSuites} indirect/cross-package suites.`,
-        stats: [
-          { label: "Glob hits", value: `${String(tests.glob_true_positives)} / ${suiteCount}` },
-          { label: "Grep hits", value: `${String(tests.grep_true_positives)} / ${suiteCount}` },
-          { label: "Missed suites", value: missedSuites },
-        ],
-      },
-      withCodemap: {
-        score: `${suiteCount} / ${suiteCount} suites`,
-        pct: quotient(suites, suites, "covering_tests.suites") * 100,
-        description: `ast-codemap surfaces all ${suiteCount} AST-detected covering test suites automatically.`,
-        stats: [
-          { label: "Suites found", value: suiteCount },
-          {
-            label: "Hook payload",
-            value: `${TOKEN_COUNT.format(payloads.blast_radius.codemap_tokens_o200k)} tok`,
-          },
-          { label: "Impact query", value: MILLISECONDS.format(blast.impact_ms) },
-        ],
-      },
+      withoutCodemap: gradedSide(
+        testsBaseline,
+        "suites",
+        `${testsBaseline.candidate} finds ${COUNT.format(testsBaseline.true_positives)} of the ${COUNT.format(testsBaseline.oracle_count)} test files that each package's own jest --listTests lists among the dependents.`,
+        { label: "Matched files", value: COUNT.format(testsBaseline.candidate_count) },
+      ),
+      withCodemap: gradedSide(
+        tests.codemap,
+        "suites",
+        `codemap lists ${COUNT.format(tests.codemap.true_positives)} of the ${COUNT.format(tests.codemap.oracle_count)} test files Jest lists among the dependents, with ${COUNT.format(tests.codemap.false_positives)} false hits.`,
+        { label: "Impact query", value: MILLISECONDS.format(widgets.blast_radius.impact_ms) },
+      ),
     },
     {
       id: "hubs",
       label: "03 Core Hubs",
       short: "Core Hubs",
-      withoutCodemap: {
-        score: `${String(hubs.glob_true_positives)} / ${hubCount} hubs`,
-        pct: hubs.glob_recall_pct,
-        description: `Filename Glob (*index*, *Entrypoint*) returns ${String(hubs.glob_files)} files, missing core modules like ${missedHubs}.`,
-        stats: [
-          {
-            label: "Non-hub noise",
-            value: `${String(hubs.glob_files - hubs.glob_true_positives)} files`,
-          },
-          { label: "Missed hubs", value: String(hubs.hubs.length - hubs.glob_true_positives) },
-          {
-            label: "Raw package",
-            value: `${TOKEN_COUNT.format(payloads.package_map.default_tokens_o200k)} tok`,
-          },
-        ],
-      },
-      withCodemap: {
-        score: `${hubCount} / ${hubCount} hubs`,
-        pct: quotient(hubs.hubs.length, hubs.hubs.length, "hubs.hubs") * 100,
-        description: `codemap map --focus ranks the ${hubCount} most-imported modules by weighted PageRank and renders compact public outlines.`,
-        stats: [
-          {
-            label: "Outlines",
-            value: `${TOKEN_COUNT.format(payloads.package_map.codemap_tokens_o200k)} tok`,
-          },
-          {
-            label: "Compression",
-            value: `${COUNT.format(quotient(payloads.package_map.default_tokens_o200k, payloads.package_map.codemap_tokens_o200k, "package_map token ratio"))}× fewer tok`,
-          },
-          { label: "Latency", value: MILLISECONDS.format(hubs.map_ms) },
-        ],
-      },
+      withoutCodemap: gradedSide(
+        hubsBaseline,
+        "hubs",
+        `${hubsBaseline.candidate} returns ${COUNT.format(hubsBaseline.candidate_count)} files and misses ${hubsBaseline.false_negative_items
+          .slice(0, 3)
+          .map((path) => posix.basename(path))
+          .join(
+            ", ",
+          )} among the ${COUNT.format(hubs.limit)} files with the most direct importers in the ${tsc} graph.`,
+        {
+          label: "Raw package",
+          value: `${TOKEN_COUNT.format(payloads.package_map.default_tokens_o200k)} tok`,
+        },
+      ),
+      withCodemap: gradedSide(
+        hubs.codemap,
+        "hubs",
+        `codemap map ranks by PageRank; ${COUNT.format(hubs.codemap.true_positives)} of its top ${COUNT.format(hubs.limit)} are also among the ${COUNT.format(hubs.limit)} files with the most direct importers in the ${tsc} graph.`,
+        { label: "Latency", value: MILLISECONDS.format(widgets.hubs.map_ms) },
+      ),
     },
     {
       id: "symbols",
       label: "04 Symbols",
       short: "Symbol Defs",
-      withoutCodemap: {
-        score: `${String(environment.declarations)} in ${String(environment.grep_lines)} lines`,
-        pct: environment.grep_precision_pct,
-        description: `Grep "Environment" dumps ${String(environment.grep_lines)} lines (comments, imports, and callsites); "lower" dumps ${String(lower.grep_lines)} lines.`,
-        stats: [
-          {
-            label: "Noise lines",
-            value: String(environment.grep_lines - environment.declarations),
-          },
-          {
-            label: "Payload",
-            value: `${TOKEN_COUNT.format(payloads.symbol_lookup.default_tokens_o200k)} tok`,
-          },
-          { label: "AST defs", value: String(environment.declarations) },
-        ],
-      },
-      withCodemap: {
-        score: `${String(environment.declarations)} / ${String(environment.declarations)} exact`,
-        pct:
-          quotient(
-            environment.declarations,
-            environment.declarations,
-            "symbols Environment declarations",
-          ) * 100,
-        description: `codemap symbols queries indexed AST declarations directly (${String(environment.declarations)} exact defs for Environment; ${String(lower.declarations)} for lower) with zero noise.`,
-        stats: [
-          {
-            label: "Payload",
-            value: `${TOKEN_COUNT.format(payloads.symbol_lookup.codemap_tokens_o200k)} tok`,
-          },
-          {
-            label: "Compression",
-            value: `${COUNT.format(quotient(payloads.symbol_lookup.default_tokens_o200k, payloads.symbol_lookup.codemap_tokens_o200k, "symbol_lookup token ratio"))}× fewer tok`,
-          },
-          { label: "Latency", value: MILLISECONDS.format(environment.search_ms) },
-        ],
-      },
+      withoutCodemap: gradedSide(
+        environmentBaseline,
+        "defs",
+        `${environmentBaseline.candidate} prints ${COUNT.format(environment.grep_lines)} lines; ${COUNT.format(environmentBaseline.true_positives)} of them are among the ${COUNT.format(environmentBaseline.oracle_count)} JS/TS declarations the ${tsc} AST holds.`,
+        {
+          label: "Payload",
+          value: `${TOKEN_COUNT.format(payloads.symbol_lookup.default_tokens_o200k)} tok`,
+        },
+      ),
+      withCodemap: gradedSide(
+        environment.declarations.codemap,
+        "defs",
+        `codemap symbols returns ${COUNT.format(environment.declarations.codemap.true_positives)} of the ${COUNT.format(environment.declarations.codemap.oracle_count)} JS/TS declarations the ${tsc} AST holds, with ${COUNT.format(environment.declarations.codemap.false_positives)} false hits.`,
+        {
+          label: "Latency",
+          value: MILLISECONDS.format(symbolLookup(widgets, "Environment").search_ms),
+        },
+      ),
     },
     {
       id: "coupling",
@@ -217,7 +192,7 @@ export function accuracyTasks(): AccuracyTask[] {
       withoutCodemap: {
         score: `${String(coupling.grep_pairs)} / ${pairCount} pairs`,
         pct: coupling.grep_recall_pct,
-        description: `Grep across .ts source files finds ${String(coupling.grep_pairs)} of ${pairCount} coupled .sql migrations because non-code schemas share no TypeScript identifiers.`,
+        description: `Grep across .ts source files finds ${String(coupling.grep_pairs)} of the ${pairCount} .ts and .sql pairs the fixture's ${String(coupling.commits)} commits change together.`,
         stats: [
           { label: "Coupled found", value: String(coupling.grep_pairs) },
           { label: "Missed pairs", value: String(coupling.pairs - coupling.grep_pairs) },
@@ -227,7 +202,7 @@ export function accuracyTasks(): AccuracyTask[] {
       withCodemap: {
         score: `${String(coupling.found_pairs)} / ${pairCount} pairs`,
         pct: coupling.recall_pct,
-        description: `gix walks the commit history and flags ${String(coupling.found_pairs)} of ${pairCount} coupled .ts <-> .sql migration pairs.`,
+        description: `codemap owners finds ${String(coupling.found_pairs)} of the ${pairCount} pairs the fixture changes together, with ${String(coupling.false_pairs)} false pairs.`,
         stats: [
           { label: "Commits walked", value: String(coupling.commits) },
           { label: "False pairs", value: String(coupling.false_pairs) },
@@ -455,8 +430,8 @@ function aggregateComparison(agent: AgentBenchSummary): Comparison {
     },
     defaultDetail: tokenDetail(runs, "default"),
     codemapDetail: tokenDetail(runs, "codemap"),
-    defaultRecallPct: aggregate.default_avg_recall_pct,
-    codemapRecallPct: aggregate.codemap_avg_recall_pct,
+    defaultRecallPct: gradedByOracle(agent) ? aggregate.default_avg_recall_pct : undefined,
+    codemapRecallPct: gradedByOracle(agent) ? aggregate.codemap_avg_recall_pct : undefined,
   };
 }
 
@@ -466,8 +441,8 @@ function taskComparison(runs: CompleteRuns): Comparison {
     codemap: runTotals(runs.codemap),
     defaultDetail: tokenDetail([runs], "default"),
     codemapDetail: tokenDetail([runs], "codemap"),
-    defaultRecallPct: runs.default.recall_pct ?? undefined,
-    codemapRecallPct: runs.codemap.recall_pct ?? undefined,
+    defaultRecallPct: oracleRecallPct(runs.default),
+    codemapRecallPct: oracleRecallPct(runs.codemap),
   };
 }
 
@@ -534,7 +509,7 @@ function comparisonCard(
   const speed = speedRatio >= 1.05 ? ` · ${MULTIPLE.format(speedRatio)}× faster` : "";
   const recall =
     comparison.defaultRecallPct !== undefined && comparison.codemapRecallPct !== undefined
-      ? ` · ${String(comparison.defaultRecallPct)}% → ${String(comparison.codemapRecallPct)}% ground-truth recall`
+      ? ` · ${String(comparison.defaultRecallPct)}% → ${String(comparison.codemapRecallPct)}% answer recall vs the TypeScript oracle`
       : " · exact AST graph & symbol index";
   const taskShare = `${String(agent.completed_task_count)}/${String(report.tasks.length)} tasks`;
   return {
@@ -661,7 +636,7 @@ export function payloadFootprint(): PayloadFootprint {
       payload: payloads.symbol_lookup,
     },
   ];
-  const measured = labelled.map((row) => ({
+  const ratios = labelled.map((row) => ({
     row,
     tokenMultiple: quotient(
       row.payload.default_tokens_o200k,
@@ -674,10 +649,10 @@ export function payloadFootprint(): PayloadFootprint {
       `${row.title} byte ratio`,
     ),
   }));
-  const multiples = measured.map((entry) => entry.tokenMultiple);
+  const multiples = ratios.map((entry) => entry.tokenMultiple);
   return {
     range: `${MULTIPLE.format(Math.min(...multiples))}× to ${MULTIPLE.format(Math.max(...multiples))}×`,
-    rows: measured.map(({ row, tokenMultiple, byteMultiple }) => ({
+    rows: ratios.map(({ row, tokenMultiple, byteMultiple }) => ({
       title: row.title,
       ratio: `${MULTIPLE.format(tokenMultiple)}× fewer tok · ${MULTIPLE.format(byteMultiple)}× bytes`,
       defaultLabel: row.defaultLabel,

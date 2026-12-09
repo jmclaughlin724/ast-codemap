@@ -7,7 +7,7 @@
 ## 1. `r/ClaudeCode` & `r/ClaudeAI`
 
 - **Best Media:** Upload `marketing/assets/videos/agent-race-react-1080p.mp4` (or `02-headless-4-agent-scorecard.png`)
-- **Title:** `I built a local Rust AST + git graph plugin for Claude Code — fewer Opus turns, fewer tokens, and full recall on facebook/react`
+- **Title:** `I built a local Rust AST + git graph plugin for Claude Code — fewer Opus turns and fewer tokens on facebook/react`
 - **Body:**
 
 ````markdown
@@ -17,16 +17,15 @@ So I built **ast-codemap** (`v0.3.1`, MIT, pure Rust + local SQLite v3) as a nat
 
 ### What happens on a real monorepo (`facebook/react`)
 
-When asked for the blast radius and covering tests of `Entrypoint/Pipeline.ts`, default Claude Code (Opus) searched and read files across several turns, then returned an approximate count and missed part of the ground truth — the indirect dependents behind `Entrypoint/index.ts` and workspace exports.
+When asked for the blast radius and covering tests of `Entrypoint/Pipeline.ts`, default Claude Code (Opus) searched and read files across several turns, then returned an approximate count.
 
 With `ast-codemap` enabled:
 
-- **Blast Radius:** far fewer turns and tool calls, fewer tokens, and **full recall** of every dependent and covering test suite
+- **Blast Radius:** far fewer turns and tool calls, and fewer tokens
 - **3-task aggregate (Blast Radius + Package Map + Symbol Lookup):**
   - Turns and tool calls: **far fewer**
   - Total tokens: **lower**
   - Wall time: **shorter**
-  - Ground-truth recall: **every expected file**
 - Every run's tokens, turns, duration, and recall: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
 ### Why hooks matter (not just MCP)
@@ -127,7 +126,7 @@ The agent table lists the Hermes version, its model, and every figure: https://j
 ### Why it helps smaller context windows so much
 
 - **Package orientation (`babel-plugin-react-compiler/src`):** Reading the raw source floods the context window. `codemap map --focus` returns the top PageRank hubs with stripped declaration skeletons in a small fraction of the tokens.
-- **Pre-edit blast radius (`Pipeline.ts`):** `Grep` + direct reads still miss most callers. `codemap` returns every dependent and covering test in a compact `PreToolUse` note that uses far fewer tokens.
+- **Pre-edit blast radius (`Pipeline.ts`):** `Grep` + direct reads still miss most callers. `codemap` returns the dependents and covering tests it resolves through imports in a compact `PreToolUse` note that uses far fewer tokens.
 - **Zero embeddings/GPU needed:** Pure deterministic AST + `gix` git history in one local SQLite file with a fast incremental sync.
 
 The payload table lists the bytes and tokens of each call: https://jmclaughlin724.github.io/ast-codemap/benchmarks#1-single-call-payload-footprint-bytes--bpe-tokens
@@ -159,9 +158,9 @@ Every count, ratio, and timing: https://jmclaughlin724.github.io/ast-codemap/ben
 ### Live Headless A/B Token Savings Across 4 Agents
 
 - **Nous Hermes:** fewer total tokens · faster
-- **Claude Code (Opus):** fewer total tokens and turns · faster · full recall
+- **Claude Code (Opus):** fewer total tokens and turns · faster
 - **OpenAI Codex:** fewer total tokens (the largest cut on Blast Radius) · faster
-- **Google Antigravity:** fewer total tokens (the largest cut on Blast Radius) · faster · full recall
+- **Google Antigravity:** fewer total tokens (the largest cut on Blast Radius) · faster
 
 Per-agent figures: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 

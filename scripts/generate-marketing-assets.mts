@@ -21,19 +21,20 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { join } from "node:path";
 import { render } from "takumi-js";
 import type { ContainerNode, FontLoader, Node } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
 import { PALETTE, agentLogoRow, bar } from "./image-theme.ts";
 import type { LogoRowDims } from "./image-theme.ts";
-import { COUNT, TOKEN_COUNT } from "../components/scripts/format.ts";
+import { COUNT, PERCENT, SHARE, TOKEN_COUNT } from "../components/scripts/format.ts";
 import {
   DISPLAY,
   FONT_FAMILIES,
   MONO,
   REPO_ROOT,
   readBenchReport,
+  readOracleReport,
   readPluginVersion,
   readVisualWidgets,
 } from "./generated-inputs.mts";
@@ -41,9 +42,13 @@ import {
   benchAgent,
   benchComparison,
   benchRun,
+  bestBaseline,
+  gradedByOracle,
   hubName,
+  measured,
   measuredAgents,
   microMedianMs,
+  oracleRecallPct,
 } from "./measurement-lookups.ts";
 import type {
   AgentBenchSummary,
@@ -69,18 +74,11 @@ const BENCH_INPUT = readBenchReport();
 const BENCH = BENCH_INPUT.report;
 const BENCH_SHA256 = BENCH_INPUT.sha256;
 const WIDGETS = readVisualWidgets();
+const ORACLE = readOracleReport();
 
 /* -------------------------------------------------------------------------- */
-/* Every figure the visuals show, read or computed once from the two files    */
+/* Every figure the visuals show, read or computed once from the three files  */
 /* -------------------------------------------------------------------------- */
-
-/** An optional report field the visuals show; the report must hold it. */
-function measured(value: number | null | undefined, field: string): number {
-  if (value === undefined || value === null) {
-    throw new Error(`headless-agent-benchmarks.json has no ${field}`);
-  }
-  return value;
-}
 
 interface AgentFigures {
   /** The report's display name. */
@@ -124,15 +122,14 @@ const AGENT_FIGS = AGENTS.map((agent) => agentFigures(agent));
 const TOKEN_CUT_MIN = Math.min(...AGENT_FIGS.map((fig) => fig.cutPct));
 const TOKEN_CUT_MAX = Math.max(...AGENT_FIGS.map((fig) => fig.cutPct));
 const SPEEDUP_MAX = Math.max(...AGENT_FIGS.map((fig) => fig.speedRatio)).toFixed(1);
-const GRADED_RECALLS = AGENTS.flatMap((agent) =>
-  agent.aggregate.codemap_avg_recall_pct === undefined
-    ? []
-    : [agent.aggregate.codemap_avg_recall_pct],
-);
-if (GRADED_RECALLS.length === 0) {
-  throw new Error("headless-agent-benchmarks.json grades no agent's codemap recall");
-}
-const GRADED_RECALL_MIN = Math.min(...GRADED_RECALLS);
+/* The lowest codemap-mode answer recall, shown only when the oracle graded every agent's runs. */
+const GRADED_RECALL_MIN = AGENTS.every((agent) => gradedByOracle(agent))
+  ? Math.min(
+      ...AGENTS.map((agent) =>
+        measured(agent.aggregate.codemap_avg_recall_pct, `${agent.id} codemap_avg_recall_pct`),
+      ),
+    )
+  : undefined;
 
 /* Claude Code's runs, which the split-screen race replays. */
 const CLAUDE = benchAgent(BENCH, "claude");
@@ -153,8 +150,10 @@ const RACE_CODEMAP = benchRun(CLAUDE, "blast_radius", "codemap");
 const RACE_DEFAULT_SEC = RACE_DEFAULT.duration_ms / 1000;
 const RACE_CODEMAP_SEC = RACE_CODEMAP.duration_ms / 1000;
 const RACE_DEFAULT_CALLS = measured(RACE_DEFAULT.tool_calls, "claude blast_radius default calls");
-const RACE_DEFAULT_RECALL = measured(RACE_DEFAULT.recall_pct, "claude blast_radius default recall");
-const RACE_CODEMAP_RECALL = measured(RACE_CODEMAP.recall_pct, "claude blast_radius codemap recall");
+const RACE_CODEMAP_CALLS = measured(RACE_CODEMAP.tool_calls, "claude blast_radius codemap calls");
+/* Each run's answer recall, shown only when the oracle graded the run. */
+const RACE_DEFAULT_RECALL = oracleRecallPct(RACE_DEFAULT);
+const RACE_CODEMAP_RECALL = oracleRecallPct(RACE_CODEMAP);
 const RACE_SPEEDUP = (RACE_DEFAULT.duration_ms / RACE_CODEMAP.duration_ms).toFixed(1);
 const RACE_TOKEN_CUT = Math.round(
   measured(
@@ -182,31 +181,60 @@ const MAP_TOKEN_RATIO = Math.round(
 const MAP_DEFAULT_MB = (MAP_PAYLOAD.default_bytes / 1_000_000).toFixed(2);
 const MAP_CODEMAP_KB = (MAP_PAYLOAD.codemap_bytes / 1000).toFixed(1);
 
-const BLAST = WIDGETS.blast_radius;
-const GREP_RECALL = BLAST.grep_recall_pct.toFixed(1);
-const GREP_MISSED_PCT = Math.round(100 - BLAST.grep_recall_pct);
 const IMPORT_EDGES = COUNT.format(WIDGETS.corpus.import_edges);
 const INDEX_MIB = (WIDGETS.corpus.index_db_bytes / (1024 * 1024)).toFixed(1);
 
-const SUITES = WIDGETS.covering_tests.suites;
-const SUITE_COUNT = SUITES.length;
-const GLOB_SUITES = WIDGETS.covering_tests.glob_true_positives;
-const GLOB_SUITE_PCT = (GLOB_SUITES / SUITE_COUNT) * 100;
-const [FIRST_SUITE, SECOND_SUITE] = SUITES;
-if (FIRST_SUITE === undefined || SECOND_SUITE === undefined) {
-  throw new Error("visual-widgets.json lists fewer than two covering test suites");
-}
-const SUITE_SAMPLE = `${basename(FIRST_SUITE, extname(FIRST_SUITE))}, ${basename(SECOND_SUITE, extname(SECOND_SUITE))}, +${SUITE_COUNT - 2}`;
+/*
+ * codemap's answers and the best default search's answers for the blast-radius file, graded
+ * against the oracle: TypeScript's import graph decides the dependents and Jest's own test lists
+ * decide which dependents are tests.
+ */
+const ORACLE_NAME = `TypeScript ${ORACLE.typescript_version} import graph + Jest test lists`;
+const DEPENDENTS = ORACLE.transitive_dependents.codemap;
+const DEPENDENTS_RECALL = measured(DEPENDENTS.recall, "transitive_dependents codemap recall");
+const DEPENDENTS_PRECISION = measured(
+  DEPENDENTS.precision,
+  "transitive_dependents codemap precision",
+);
+const DEPENDENTS_FOUND = `${DEPENDENTS.true_positives} / ${DEPENDENTS.oracle_count}`;
+const DEPENDENTS_GREP = bestBaseline(
+  ORACLE.transitive_dependents.baselines,
+  "transitive_dependents",
+);
+const DEPENDENTS_GREP_RECALL = measured(
+  DEPENDENTS_GREP.recall,
+  "transitive_dependents baseline recall",
+);
+const DEPENDENTS_GREP_PRECISION = measured(
+  DEPENDENTS_GREP.precision,
+  "transitive_dependents baseline precision",
+);
+const DEPENDENTS_GREP_FOUND = `${DEPENDENTS_GREP.true_positives} / ${DEPENDENTS_GREP.oracle_count}`;
+const DIRECT = ORACLE.direct_importers.codemap;
 
-const HUBS = WIDGETS.hubs;
-const HUB_COUNT = HUBS.hubs.length;
-const HUB_GLOB_PCT = Math.round(HUBS.glob_recall_pct);
-const HUBS_MISSED_BY_GLOB = HUB_COUNT - HUBS.glob_true_positives;
-const MAP_MS_TEXT = String(Math.round(HUBS.map_ms));
-const TOP_HUBS = HUBS.hubs.slice(0, 4).map((hub, index) => ({
+const TESTS = ORACLE.covering_tests.codemap;
+const TESTS_RECALL = measured(TESTS.recall, "covering_tests codemap recall");
+const TESTS_FOUND = `${TESTS.true_positives} / ${TESTS.oracle_count}`;
+const TESTS_SEARCH = bestBaseline(ORACLE.covering_tests.baselines, "covering_tests");
+const TESTS_SEARCH_RECALL = measured(TESTS_SEARCH.recall, "covering_tests baseline recall");
+const TESTS_SEARCH_FOUND = `${TESTS_SEARCH.true_positives} / ${TESTS_SEARCH.oracle_count}`;
+
+/*
+ * codemap's top-ranked files under the focus against the oracle's files with the most importers,
+ * and the one file-name search against the same files.
+ */
+const HUB_RANKING = ORACLE.hubs.codemap;
+const HUBS_FOUND = `${HUB_RANKING.true_positives} / ${HUB_RANKING.oracle_count}`;
+const HUBS_AGREEMENT = measured(HUB_RANKING.recall, "hubs codemap recall");
+const HUB_SEARCH = bestBaseline(ORACLE.hubs.baselines, "hubs");
+const HUB_SEARCH_FOUND = `${HUB_SEARCH.true_positives} / ${HUB_SEARCH.oracle_count}`;
+const HUB_SEARCH_RECALL = measured(HUB_SEARCH.recall, "hubs baseline recall");
+const HUB_SEARCH_MISSED = HUB_SEARCH.false_negatives;
+const MAP_MS_TEXT = String(Math.round(WIDGETS.hubs.map_ms));
+const TOP_HUBS = ORACLE.hubs.rows.slice(0, 4).map((hub, index) => ({
   rank: `#${index + 1}`,
-  file: hubName(WIDGETS, hub.path),
-  deps: `${hub.importers} importers`,
+  file: hubName(ORACLE.hubs, hub.path),
+  deps: `${hub.codemap_importers} importers`,
 }));
 const TOP_HUB_NAMES = TOP_HUBS.slice(0, 2)
   .map((hub) => hub.file)
@@ -466,7 +494,9 @@ function buildCard01Anatomy() {
       gap: 22,
     },
     children: [
-      cardHeader(`Why Grep misses ${GREP_MISSED_PCT}% of blast radius`),
+      cardHeader(
+        `Why Grep misses ${DEPENDENTS_GREP.false_negatives} of ${DEPENDENTS_GREP.oracle_count} dependents`,
+      ),
       container({
         style: { display: "flex", flexDirection: "column", gap: 22, flex: 1 },
         children: [
@@ -492,28 +522,31 @@ function buildCard01Anatomy() {
                     fontSize: 22,
                     fontWeight: 700,
                   }),
-                  pill(`${GREP_RECALL}% RECALL · ${BLAST_GREP_TOK} TOK`, {
-                    color: PALETTE.amber,
-                    bg: PALETTE.amberTint,
-                    border: PALETTE.amberBorder,
-                    fontSize: 21,
-                  }),
+                  pill(
+                    `${SHARE.format(DEPENDENTS_GREP_RECALL)} RECALL · ${SHARE.format(DEPENDENTS_GREP_PRECISION)} PRECISION · ${BLAST_GREP_TOK} TOK`,
+                    {
+                      color: PALETTE.amber,
+                      bg: PALETTE.amberTint,
+                      border: PALETTE.amberBorder,
+                      fontSize: 21,
+                    },
+                  ),
                 ],
               }),
               container({
                 style: { display: "flex", alignItems: "center", gap: 18, flex: 1 },
                 children: [
-                  stepBox('Grep "Pipeline"', `${BLAST.grep_files} raw text hits`),
+                  stepBox('Grep "Pipeline"', `${DEPENDENTS_GREP.candidate_count} raw text hits`),
                   arrow(PALETTE.amber),
-                  stepBox(`${BLAST.grep_false_positives} False Hits`, "Not dependents", {
+                  stepBox(`${DEPENDENTS_GREP.false_positives} False Hits`, "Not dependents", {
                     border: PALETTE.amberBorder,
                     bg: PALETTE.amberTint,
                     accent: PALETTE.amber,
                   }),
                   arrow(PALETTE.red),
                   stepBox(
-                    `${BLAST.grep_true_positives} / ${BLAST.dependents} Callers`,
-                    `${GLOB_SUITES} / ${SUITE_COUNT} Glob tests`,
+                    `${DEPENDENTS_GREP_FOUND} Dependents`,
+                    `${TESTS_SEARCH_FOUND} tests found`,
                     {
                       border: PALETTE.redBorder,
                       bg: PALETTE.redTint,
@@ -522,7 +555,7 @@ function buildCard01Anatomy() {
                   ),
                 ],
               }),
-              bar(BLAST.grep_recall_pct, PALETTE.red, 22),
+              bar(DEPENDENTS_GREP_RECALL * 100, PALETTE.red, 22),
             ],
           }),
           container({
@@ -548,7 +581,7 @@ function buildCard01Anatomy() {
                     fontWeight: 700,
                   }),
                   pill(
-                    `${RACE_CODEMAP_RECALL}% RECALL · ${HOOK_TOKENS} TOK (${BLAST_TOKEN_RATIO}× SMALLER)`,
+                    `${SHARE.format(DEPENDENTS_RECALL)} RECALL · ${SHARE.format(DEPENDENTS_PRECISION)} PRECISION · ${HOOK_TOKENS} TOK (${BLAST_TOKEN_RATIO}× SMALLER)`,
                     {
                       color: PALETTE.green,
                       bg: PALETTE.greenTint,
@@ -571,23 +604,19 @@ function buildCard01Anatomy() {
                     accent: PALETTE.brandBright,
                   }),
                   arrow(PALETTE.green),
-                  stepBox(
-                    `${BLAST.dependents} / ${BLAST.dependents} Callers`,
-                    `${SUITE_COUNT} / ${SUITE_COUNT} test suites`,
-                    {
-                      border: PALETTE.greenBorder,
-                      bg: PALETTE.greenTint,
-                      accent: PALETTE.green,
-                    },
-                  ),
+                  stepBox(`${DEPENDENTS_FOUND} Dependents`, `${TESTS_FOUND} tests found`, {
+                    border: PALETTE.greenBorder,
+                    bg: PALETTE.greenTint,
+                    accent: PALETTE.green,
+                  }),
                 ],
               }),
-              bar(RACE_CODEMAP_RECALL, PALETTE.green, 22),
+              bar(DEPENDENTS_RECALL * 100, PALETTE.green, 22),
             ],
           }),
         ],
       }),
-      cardFooter(null, "github.com/jmclaughlin724/ast-codemap"),
+      cardFooter(`vs ${ORACLE_NAME}`, "github.com/jmclaughlin724/ast-codemap"),
     ],
   });
 }
@@ -737,17 +766,20 @@ const cell = (
 function buildCard03DecisionMatrix() {
   const rows = [
     {
-      q: "Blast radius & tests",
-      cm: { dot: PALETTE.brandBright, text: `${RACE_CODEMAP_RECALL}% (${PRE_EDIT_MS_TEXT} ms)` },
+      q: "Blast radius recall",
+      cm: {
+        dot: PALETTE.brandBright,
+        text: `${SHARE.format(DEPENDENTS_RECALL)} · ${PRE_EDIT_MS_TEXT} ms`,
+      },
       lsp: { dot: PALETTE.amber, text: "Single-symbol" },
-      grep: { dot: PALETTE.red, text: `Misses ${GREP_MISSED_PCT}%` },
+      grep: { dot: PALETTE.red, text: `${SHARE.format(DEPENDENTS_GREP_RECALL)} text` },
       rag: { dot: PALETTE.amber, text: "Top-K guess" },
     },
     {
-      q: "Architecture hubs",
-      cm: { dot: PALETTE.brandBright, text: `PageRank (${PAGERANK_MS_TEXT} ms)` },
+      q: "Top-10 hubs",
+      cm: { dot: PALETTE.brandBright, text: `PageRank ${SHARE.format(HUBS_AGREEMENT)}` },
       lsp: { dot: PALETTE.red, text: "None" },
-      grep: { dot: PALETTE.red, text: `${HUB_GLOB_PCT}% by name` },
+      grep: { dot: PALETTE.red, text: `${SHARE.format(HUB_SEARCH_RECALL)} by name` },
       rag: { dot: PALETTE.red, text: "No graph" },
     },
     {
@@ -848,7 +880,10 @@ function buildCard03DecisionMatrix() {
           ),
         ],
       }),
-      cardFooter(null, "jmclaughlin724.github.io/ast-codemap"),
+      cardFooter(
+        `Recall vs TypeScript ${ORACLE.typescript_version} import graph · co-changes vs ${COUPLING.commits}-commit fixture`,
+        "jmclaughlin724.github.io/ast-codemap",
+      ),
     ],
   });
 }
@@ -1058,13 +1093,13 @@ function buildCard05PreToolUseShot() {
             children: [
               row(
                 "Blast radius",
-                `${BLAST.dependents} dependents (${BLAST.direct_dependents} direct, ${BLAST.deeper_dependents} indirect)`,
+                `${DEPENDENTS_FOUND} dependents (${SHARE.format(DEPENDENTS_RECALL)}) · ${DIRECT.true_positives} / ${DIRECT.oracle_count} direct`,
                 PALETTE.brandBright,
                 PALETTE.brandBright,
               ),
               row(
-                "Test suites",
-                `${SUITE_COUNT} suites (${SUITE_SAMPLE})`,
+                "Test files",
+                `${TESTS_FOUND} tests (${SHARE.format(TESTS_RECALL)}) · ${TESTS.false_positives} false`,
                 PALETTE.green,
                 PALETTE.green,
               ),
@@ -1088,16 +1123,13 @@ function buildCard05PreToolUseShot() {
                   paddingBottom: 18,
                 },
                 children: [
-                  text(
-                    `${BLAST_TOKEN_RATIO}× fewer tokens than Grep · lists all ${SUITE_COUNT} covering tests`,
-                    {
-                      color: PALETTE.ink,
-                      fontFamily: DISPLAY,
-                      fontSize: 26,
-                      fontWeight: 700,
-                    },
-                  ),
-                  text(`${RACE_CODEMAP_RECALL}% recall`, {
+                  text(`${BLAST_TOKEN_RATIO}× fewer tokens than Grep`, {
+                    color: PALETTE.ink,
+                    fontFamily: DISPLAY,
+                    fontSize: 26,
+                    fontWeight: 700,
+                  }),
+                  text(`vs TypeScript ${ORACLE.typescript_version} + Jest`, {
                     color: PALETTE.green,
                     fontFamily: MONO,
                     fontSize: 24,
@@ -1580,34 +1612,34 @@ function buildLinkedInSlide01() {
     "Grep is lying to your coding agent.",
     [
       statCard(
-        `${GREP_MISSED_PCT}%`,
-        "Blast radius missed",
-        `Grep found ${BLAST.grep_true_positives} of ${BLAST.dependents} callers`,
-        BLAST.grep_recall_pct,
+        String(DEPENDENTS_GREP.false_negatives),
+        "Dependents Grep missed",
+        `Grep found ${DEPENDENTS_GREP.true_positives} of ${DEPENDENTS_GREP.oracle_count} (${SHARE.format(DEPENDENTS_GREP_RECALL)})`,
+        DEPENDENTS_GREP_RECALL * 100,
         PALETTE.amber,
         PALETTE.amberBorder,
         PALETTE.amberTint,
       ),
       statCard(
-        `${GLOB_SUITES}/${SUITE_COUNT}`,
-        "Tests missed by Glob",
-        `${GLOB_SUITES} real suites matched by name`,
-        GLOB_SUITE_PCT,
+        TESTS_SEARCH_FOUND,
+        "Tests found by search",
+        `${TESTS_SEARCH.false_positives} false hits · vs Jest lists`,
+        TESTS_SEARCH_RECALL * 100,
         PALETTE.red,
         PALETTE.redBorder,
         PALETTE.redTint,
       ),
       statCard(
-        `${RACE_CODEMAP_RECALL}%`,
-        `Found in ${PRE_EDIT_MS_TEXT} ms`,
-        `${BLAST.dependents} callers + ${SUITE_COUNT} tests · ${HOOK_TOKENS} tok`,
-        RACE_CODEMAP_RECALL,
+        SHARE.format(DEPENDENTS_RECALL),
+        `Found in ${PRE_EDIT_MS_TEXT} ms · ${DEPENDENTS.false_positives} false`,
+        `${DEPENDENTS_FOUND} dependents · ${TESTS_FOUND} tests`,
+        DEPENDENTS_RECALL * 100,
         PALETTE.green,
         PALETTE.greenBorder,
         PALETTE.greenTint,
       ),
     ],
-    `Swipe: ${AGENT_COUNT}-agent benchmark ->`,
+    `vs TypeScript ${ORACLE.typescript_version} graph · Swipe ->`,
   );
 }
 
@@ -2080,8 +2112,14 @@ function raceProgress(run: RunMetrics, tSim: number, color: string): RaceProgres
 function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
   if (phase === "cta") {
     return buildLandscapeCta(
-      `${RACE_CODEMAP_RECALL}% recall. ${RACE_SPEEDUP}× faster. -${RACE_TOKEN_CUT}% tokens.`,
-      `${BLAST.dependents} / ${BLAST.dependents} callers · ${SUITE_COUNT} / ${SUITE_COUNT} tests · ${PRE_EDIT_MS_TEXT} ms hook`,
+      [
+        ...(RACE_CODEMAP_RECALL === undefined
+          ? []
+          : [`${PERCENT.format(RACE_CODEMAP_RECALL)} oracle recall.`]),
+        `${RACE_SPEEDUP}× faster.`,
+        `-${RACE_TOKEN_CUT}% tokens.`,
+      ].join(" "),
+      `${DEPENDENTS_FOUND} dependents · ${TESTS_FOUND} tests vs TS oracle · ${PRE_EDIT_MS_TEXT} ms hook`,
     );
   }
   const left = raceProgress(RACE_DEFAULT, tSim, PALETTE.amber);
@@ -2103,7 +2141,8 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
     accent,
   }: {
     title: string;
-    badge: Node;
+    /** Absent once a run is done and the oracle did not grade its answer. */
+    badge: Node | null;
     borderColor: string;
     timeSec: number;
     tok: number;
@@ -2137,7 +2176,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
           },
           children: [
             text(title, { color: accent, fontFamily: MONO, fontSize: 23, fontWeight: 700 }),
-            badge,
+            ...(badge === null ? [] : [badge]),
           ],
         }),
         container({
@@ -2220,12 +2259,16 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
               fontWeight: 700,
             },
           ),
-          text(`${RACE_DEFAULT_RECALL}% RECALL`, {
-            color: PALETTE.red,
-            fontFamily: MONO,
-            fontSize: 24,
-            fontWeight: 700,
-          }),
+          ...(RACE_DEFAULT_RECALL === undefined
+            ? []
+            : [
+                text(`${PERCENT.format(RACE_DEFAULT_RECALL)} RECALL`, {
+                  color: PALETTE.red,
+                  fontFamily: MONO,
+                  fontSize: 24,
+                  fontWeight: 700,
+                }),
+              ]),
         ],
       })
     : container({
@@ -2267,7 +2310,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
         },
         children: [
           text(
-            `${RACE_CODEMAP_SEC.toFixed(1)}s (${RACE_SPEEDUP}× faster) · ${BLAST.dependents} callers + ${SUITE_COUNT} tests`,
+            `${RACE_CODEMAP_SEC.toFixed(1)}s (${RACE_SPEEDUP}× faster) · ${RACE_CODEMAP.turns} turns · ${RACE_CODEMAP_CALLS} calls`,
             {
               color: PALETTE.ink,
               fontFamily: DISPLAY,
@@ -2275,12 +2318,16 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
               fontWeight: 700,
             },
           ),
-          text(`${RACE_CODEMAP_RECALL}% RECALL`, {
-            color: PALETTE.green,
-            fontFamily: MONO,
-            fontSize: 24,
-            fontWeight: 700,
-          }),
+          ...(RACE_CODEMAP_RECALL === undefined
+            ? []
+            : [
+                text(`${PERCENT.format(RACE_CODEMAP_RECALL)} RECALL`, {
+                  color: PALETTE.green,
+                  fontFamily: MONO,
+                  fontSize: 24,
+                  fontWeight: 700,
+                }),
+              ]),
         ],
       })
     : container({
@@ -2330,12 +2377,21 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
         children: [
           pane({
             title: "WITHOUT AST-CODEMAP",
-            badge: pill(leftDone ? `${RACE_DEFAULT_RECALL}% RECALL` : "GREPPING", {
-              color: leftDone ? PALETTE.red : PALETTE.amber,
-              bg: leftDone ? PALETTE.redTint : PALETTE.amberTint,
-              border: leftDone ? PALETTE.redBorder : PALETTE.amberBorder,
-              fontSize: 20,
-            }),
+            badge: leftDone
+              ? RACE_DEFAULT_RECALL === undefined
+                ? null
+                : pill(`${PERCENT.format(RACE_DEFAULT_RECALL)} RECALL`, {
+                    color: PALETTE.red,
+                    bg: PALETTE.redTint,
+                    border: PALETTE.redBorder,
+                    fontSize: 20,
+                  })
+              : pill("GREPPING", {
+                  color: PALETTE.amber,
+                  bg: PALETTE.amberTint,
+                  border: PALETTE.amberBorder,
+                  fontSize: 20,
+                }),
             borderColor: leftDone ? PALETTE.redBorder : PALETTE.border,
             timeSec: left.timeSec,
             tok: left.tokens,
@@ -2348,12 +2404,21 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
           }),
           pane({
             title: "WITH AST-CODEMAP",
-            badge: pill(rightDone ? `${RACE_CODEMAP_RECALL}% RECALL` : "INDEX READY", {
-              color: rightDone ? PALETTE.green : PALETTE.brandBright,
-              bg: rightDone ? PALETTE.greenTint : PALETTE.brandTint,
-              border: rightDone ? PALETTE.greenBorder : PALETTE.brandBorder,
-              fontSize: 20,
-            }),
+            badge: rightDone
+              ? RACE_CODEMAP_RECALL === undefined
+                ? null
+                : pill(`${PERCENT.format(RACE_CODEMAP_RECALL)} RECALL`, {
+                    color: PALETTE.green,
+                    bg: PALETTE.greenTint,
+                    border: PALETTE.greenBorder,
+                    fontSize: 20,
+                  })
+              : pill("INDEX READY", {
+                  color: PALETTE.brandBright,
+                  bg: PALETTE.brandTint,
+                  border: PALETTE.brandBorder,
+                  fontSize: 20,
+                }),
             borderColor: rightDone ? PALETTE.greenBorder : PALETTE.brandBorder,
             timeSec: right.timeSec,
             tok: right.tokens,
@@ -2393,10 +2458,14 @@ function renderGuardrailFluidFrame(t: number): ContainerNode {
   const s2Lines = [
     {
       at: 3.9,
-      text: `Blast radius: ${BLAST.dependents} callers (${BLAST.deeper_dependents} indirect)`,
+      text: `Blast radius: ${DEPENDENTS_FOUND} dependents (${SHARE.format(DEPENDENTS_RECALL)})`,
       color: PALETTE.brandBright,
     },
-    { at: 5.1, text: `Tests: ${SUITE_COUNT} suites`, color: PALETTE.green },
+    {
+      at: 5.1,
+      text: `Tests: ${TESTS_FOUND} files (${SHARE.format(TESTS_RECALL)})`,
+      color: PALETTE.green,
+    },
   ].filter((l) => t >= l.at);
 
   const isFixing = t >= 11.8;
@@ -2755,7 +2824,13 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
   if (t >= 15.5) {
     return buildLandscapeCta(
       `Every coding agent saves ${TOKEN_CUT_MIN}%–${TOKEN_CUT_MAX}% tokens.`,
-      `${TOKEN_CUT_MIN}%–${TOKEN_CUT_MAX}% fewer tokens · up to ${SPEEDUP_MAX}× faster · ${GRADED_RECALL_MIN}% recall`,
+      [
+        `${TOKEN_CUT_MIN}%–${TOKEN_CUT_MAX}% fewer tokens`,
+        `up to ${SPEEDUP_MAX}× faster`,
+        ...(GRADED_RECALL_MIN === undefined
+          ? []
+          : [`${PERCENT.format(GRADED_RECALL_MIN)} oracle recall`]),
+      ].join(" · "),
     );
   }
 
@@ -3148,7 +3223,7 @@ function renderCoChangeFrame(t: number): ContainerNode {
 function renderContextCrushFrame(t: number): ContainerNode {
   if (t >= 13.0) {
     return buildSquareCta(
-      `${MAP_TOKEN_RATIO}× smaller context. ${HUB_COUNT}/${HUB_COUNT} hubs.`,
+      `${MAP_TOKEN_RATIO}× smaller context. ${HUBS_FOUND} top hubs.`,
       `${MAP_DEFAULT_TOK} -> ${MAP_CODEMAP_TOK} tokens in ${MAP_MS_TEXT} ms`,
       "$ brew install jmclaughlin724/tap/ast-codemap",
       "$ codemap init --local && codemap map",
@@ -3204,15 +3279,12 @@ function renderContextCrushFrame(t: number): ContainerNode {
                     fontSize: 22,
                     fontWeight: 700,
                   }),
-                  pill(
-                    t >= 3.6 ? `${HUBS.glob_true_positives} / ${HUB_COUNT} HUBS` : "READING...",
-                    {
-                      color: PALETTE.red,
-                      bg: PALETTE.redTint,
-                      border: PALETTE.redBorder,
-                      fontSize: 21,
-                    },
-                  ),
+                  pill(t >= 3.6 ? `${HUB_SEARCH_FOUND} HUBS BY NAME` : "READING...", {
+                    color: PALETTE.red,
+                    bg: PALETTE.redTint,
+                    border: PALETTE.redBorder,
+                    fontSize: 21,
+                  }),
                 ],
               }),
               text(`${COUNT.format(rawTok)} tokens`, {
@@ -3223,7 +3295,7 @@ function renderContextCrushFrame(t: number): ContainerNode {
                 letterSpacing: "-0.03em",
               }),
               bar(rawP * 100, PALETTE.red, 24),
-              text(`${MAP_DEFAULT_MB} MB raw source · misses ${HUBS_MISSED_BY_GLOB} core hubs`, {
+              text(`${MAP_DEFAULT_MB} MB raw source · misses ${HUB_SEARCH_MISSED} top hubs`, {
                 color: PALETTE.muted,
                 fontFamily: MONO,
                 fontSize: 22,
@@ -3256,7 +3328,7 @@ function renderContextCrushFrame(t: number): ContainerNode {
                   }),
                   pill(
                     t >= 8.2
-                      ? `${MAP_TOKEN_RATIO}× SMALLER · ${HUB_COUNT}/${HUB_COUNT}`
+                      ? `${MAP_TOKEN_RATIO}× SMALLER · ${HUBS_FOUND}`
                       : `${PAGERANK_MS_TEXT} ms...`,
                     {
                       color: PALETTE.green,
@@ -3275,7 +3347,7 @@ function renderContextCrushFrame(t: number): ContainerNode {
                 letterSpacing: "-0.03em",
               }),
               bar(Math.max(3, (cmTok / MAP_PAYLOAD.default_tokens_o200k) * 100), PALETTE.green, 24),
-              text(`${MAP_CODEMAP_KB} KB stripped signatures · ${HUB_COUNT} / ${HUB_COUNT} hubs`, {
+              text(`${MAP_CODEMAP_KB} KB signatures · ${HUBS_FOUND} top hubs vs TS graph`, {
                 color: PALETTE.ink,
                 fontFamily: MONO,
                 fontSize: 22,
@@ -3322,13 +3394,19 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
             }),
           ],
         }),
-        text(`${RACE_CODEMAP_RECALL}% recall in ${PRE_EDIT_MS_TEXT} ms.`, {
+        text(`${SHARE.format(DEPENDENTS_RECALL)} recall in ${PRE_EDIT_MS_TEXT} ms.`, {
           color: PALETTE.ink,
           fontFamily: DISPLAY,
           fontSize: 52,
           fontWeight: 700,
           letterSpacing: "-0.03em",
           lineHeight: 1.05,
+        }),
+        text(`${DEPENDENTS_FOUND} dependents vs TypeScript ${ORACLE.typescript_version} graph`, {
+          color: PALETTE.brandBright,
+          fontFamily: MONO,
+          fontSize: 28,
+          fontWeight: 700,
         }),
         container({
           style: {
@@ -3369,9 +3447,9 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
 
   const grepP = easeOut((t - 2.2) / 3.0);
   const cmP = easeOut((t - 8.6) / 3.0);
-  const foundGrep = Math.round(BLAST.grep_true_positives * grepP);
-  const foundCm = Math.round(BLAST.dependents * cmP);
-  const testsCm = Math.round(SUITE_COUNT * cmP);
+  const foundGrep = Math.round(DEPENDENTS_GREP.true_positives * grepP);
+  const foundCm = Math.round(DEPENDENTS.true_positives * cmP);
+  const testsCm = Math.round(TESTS.true_positives * cmP);
 
   return container({
     style: {
@@ -3439,13 +3517,13 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
               container({
                 style: { display: "flex", justifyContent: "space-between", alignItems: "baseline" },
                 children: [
-                  text(`${foundGrep} / ${BLAST.dependents} callers`, {
+                  text(`${foundGrep} / ${DEPENDENTS_GREP.oracle_count} deps`, {
                     color: PALETTE.ink,
                     fontFamily: DISPLAY,
                     fontSize: 68,
                     fontWeight: 700,
                   }),
-                  text(`${GREP_RECALL}%`, {
+                  text(SHARE.format(DEPENDENTS_GREP_RECALL * grepP), {
                     color: PALETTE.red,
                     fontFamily: MONO,
                     fontSize: 44,
@@ -3453,8 +3531,8 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
                   }),
                 ],
               }),
-              bar((foundGrep / BLAST.dependents) * 100, PALETTE.red, 24),
-              text(`Glob tests: ${GLOB_SUITES} / ${SUITE_COUNT} real suites`, {
+              bar(DEPENDENTS_GREP_RECALL * grepP * 100, PALETTE.red, 24),
+              text(`Tests found: ${TESTS_SEARCH_FOUND} (Jest lists)`, {
                 color: PALETTE.amber,
                 fontFamily: MONO,
                 fontSize: 28,
@@ -3496,13 +3574,13 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
               container({
                 style: { display: "flex", justifyContent: "space-between", alignItems: "baseline" },
                 children: [
-                  text(`${foundCm} / ${BLAST.dependents} callers`, {
+                  text(`${foundCm} / ${DEPENDENTS.oracle_count} deps`, {
                     color: PALETTE.ink,
                     fontFamily: DISPLAY,
                     fontSize: 68,
                     fontWeight: 700,
                   }),
-                  text(`${Math.round((foundCm / BLAST.dependents) * 100)}%`, {
+                  text(SHARE.format(DEPENDENTS_RECALL * cmP), {
                     color: PALETTE.green,
                     fontFamily: MONO,
                     fontSize: 44,
@@ -3510,8 +3588,8 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
                   }),
                 ],
               }),
-              bar((foundCm / BLAST.dependents) * 100, PALETTE.brand, 24),
-              text(`Covering tests: ${testsCm} / ${SUITE_COUNT} suites`, {
+              bar(DEPENDENTS_RECALL * cmP * 100, PALETTE.brand, 24),
+              text(`Covering tests: ${testsCm} / ${TESTS.oracle_count} (Jest lists)`, {
                 color: PALETTE.green,
                 fontFamily: MONO,
                 fontSize: 28,
@@ -3530,7 +3608,13 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
                       },
                       children: [
                         text(
-                          `Opus: ${RACE_SPEEDUP}× faster · -${CLAUDE_COST_CUT}% cost · ${RACE_CODEMAP_RECALL}% recall`,
+                          [
+                            `Opus: ${RACE_SPEEDUP}× faster`,
+                            `-${CLAUDE_COST_CUT}% cost`,
+                            ...(RACE_CODEMAP_RECALL === undefined
+                              ? []
+                              : [`${PERCENT.format(RACE_CODEMAP_RECALL)} recall`]),
+                          ].join(" · "),
                           {
                             color: PALETTE.ink,
                             fontFamily: MONO,
@@ -3546,7 +3630,7 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
           }),
         ],
       }),
-      cardFooter(null, "ast-codemap", 26),
+      cardFooter(`vs TypeScript ${ORACLE.typescript_version} graph`, "ast-codemap", 26),
     ],
   });
 }
@@ -3716,7 +3800,7 @@ function renderVerticalShortContext(t: number): ContainerNode {
               }),
               bar(barPct, crushP > 0.9 ? PALETTE.green : PALETTE.brand, 26),
               text(
-                `${MAP_DEFAULT_MB} MB -> ${MAP_CODEMAP_KB} KB · ${HUB_COUNT} / ${HUB_COUNT} core hubs`,
+                `${MAP_DEFAULT_MB} MB -> ${MAP_CODEMAP_KB} KB · ${HUBS_FOUND} top hubs vs TS graph`,
                 {
                   color: PALETTE.ink,
                   fontFamily: MONO,

@@ -12,18 +12,26 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { render } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
-import { PALETTE, agentLogoRow } from "./image-theme.ts";
+import { SHARE } from "../components/scripts/format.ts";
+import { PALETTE, agentLogoRow, bar } from "./image-theme.ts";
 import {
   DISPLAY,
   FONT_FAMILIES,
   MONO,
   REPO_ROOT,
   readBenchReport,
+  readOracleReport,
   readPluginVersion,
   readVisualWidgets,
 } from "./generated-inputs.mts";
-import { measuredAgents, microMedianMs, symbolLookup } from "./measurement-lookups.ts";
-import type { OgManifest } from "./report-types.ts";
+import {
+  bestBaseline,
+  measured,
+  measuredAgents,
+  microMedianMs,
+  oracleSymbols,
+} from "./measurement-lookups.ts";
+import type { OgManifest, OracleComparison } from "./report-types.ts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`OG script must execute from a .mts module, got ${import.meta.filename}`);
@@ -36,6 +44,7 @@ const BENCH_INPUT = readBenchReport();
 const BENCH = BENCH_INPUT.report;
 const BENCH_SHA256 = BENCH_INPUT.sha256;
 const WIDGETS = readVisualWidgets();
+const ORACLE = readOracleReport();
 
 const AGENTS = measuredAgents(BENCH);
 
@@ -71,18 +80,15 @@ function getBlastRadiusRows(): BlastRadiusRow[] {
 }
 
 interface AgentBarOptions {
-  nameSize?: number;
-  badgeSize?: number;
-  iconSize?: number;
-  barHeight?: number;
-  isLast?: boolean;
+  nameSize: number;
+  badgeSize: number;
+  iconSize: number;
+  barHeight: number;
+  isLast: boolean;
 }
 
-function agentBarRow(row: BlastRadiusRow, opts: AgentBarOptions = {}) {
-  const nameSize = opts.nameSize ?? 21;
-  const badgeSize = opts.badgeSize ?? 17;
-  const iconSize = opts.iconSize ?? 22;
-  const barHeight = opts.barHeight ?? 10;
+function agentBarRow(row: BlastRadiusRow, opts: AgentBarOptions) {
+  const { nameSize, badgeSize, iconSize, barHeight } = opts;
   const maxTok = Math.max(row.defTok, row.cmTok);
   const defPct = Math.round((row.defTok / maxTok) * 100);
   const cmPct = Math.max(8, Math.round((row.cmTok / maxTok) * 100));
@@ -206,8 +212,8 @@ function buildMainSocialCard({
 
   const kpis = [
     {
-      value: `${String(WIDGETS.blast_radius.dependents)} / ${String(WIDGETS.blast_radius.dependents)}`,
-      label: `Blast radius + ${String(WIDGETS.covering_tests.suites.length)} tests`,
+      value: `${String(ORACLE.transitive_dependents.codemap.true_positives)} / ${String(ORACLE.transitive_dependents.codemap.oracle_count)}`,
+      label: `Dependents found, ${String(ORACLE.transitive_dependents.codemap.false_positives)} false (vs tsc)`,
     },
     { value: `${String(brRatio)}× smaller`, label: `Pre-edit context (${String(brTokCm)} tok)` },
     {
@@ -459,6 +465,28 @@ function buildMainSocialCard({
   });
 }
 
+interface AccuracyRow {
+  label: string;
+  baselineRecall: number;
+  codemapRecall: number;
+  badge: string;
+}
+
+/** One accuracy row: codemap and the strongest default search, both against the oracle. */
+function oracleRow(
+  label: string,
+  task: OracleComparison,
+  baselines: OracleComparison[],
+): AccuracyRow {
+  const baseline = bestBaseline(baselines, label);
+  return {
+    label,
+    baselineRecall: measured(baseline.recall, `${label} baseline recall`),
+    codemapRecall: measured(task.recall, `${label} codemap recall`),
+    badge: `${String(task.true_positives)} vs ${String(baseline.true_positives)} of ${String(task.oracle_count)}`,
+  };
+}
+
 function buildBenchmarksCard() {
   const rows = getBlastRadiusRows();
   const maxAggPct = Math.round(
@@ -469,36 +497,25 @@ function buildBenchmarksCard() {
       BENCH.payloads.package_map.codemap_tokens_o200k,
   );
 
-  const environment = symbolLookup(WIDGETS, "Environment");
+  const environment = oracleSymbols(ORACLE, "Environment").declarations;
   const accuracyTasks = [
-    {
-      label: "Blast Radius",
-      defPct: WIDGETS.blast_radius.grep_recall_pct,
-      badge: `${String(WIDGETS.blast_radius.grep_true_positives)} -> ${String(WIDGETS.blast_radius.dependents)}`,
-    },
-    {
-      label: "Covering Tests",
-      defPct: WIDGETS.covering_tests.grep_recall_pct,
-      badge: `${String(WIDGETS.covering_tests.grep_true_positives)} -> ${String(WIDGETS.covering_tests.suites.length)}`,
-    },
-    {
-      label: "Core Hubs",
-      defPct: WIDGETS.hubs.glob_recall_pct,
-      badge: `${String(WIDGETS.hubs.glob_true_positives)} -> ${String(WIDGETS.hubs.hubs.length)}`,
-    },
-    {
-      label: "Symbol Defs",
-      defPct: environment.grep_precision_pct,
-      badge: `${String(Math.round(environment.grep_precision_pct))}% -> 100%`,
-    },
+    oracleRow(
+      "Blast Radius",
+      ORACLE.transitive_dependents.codemap,
+      ORACLE.transitive_dependents.baselines,
+    ),
+    oracleRow("Covering Tests", ORACLE.covering_tests.codemap, ORACLE.covering_tests.baselines),
+    oracleRow("Core Hubs", ORACLE.hubs.codemap, ORACLE.hubs.baselines),
+    oracleRow("Symbol Defs", environment.codemap, environment.baselines),
     {
       label: "Git Co-Changes",
-      defPct: WIDGETS.coupling.grep_recall_pct,
-      badge: `${String(WIDGETS.coupling.grep_pairs)} -> ${String(WIDGETS.coupling.found_pairs)}`,
+      baselineRecall: WIDGETS.coupling.grep_recall_pct / 100,
+      codemapRecall: WIDGETS.coupling.recall_pct / 100,
+      badge: `${String(WIDGETS.coupling.found_pairs)} vs ${String(WIDGETS.coupling.grep_pairs)} of ${String(WIDGETS.coupling.pairs)}`,
     },
   ];
-  const defPcts = accuracyTasks.map((task) => Math.round(task.defPct));
-  const accuracyRange = `100% vs ${String(Math.min(...defPcts))}–${String(Math.max(...defPcts))}%`;
+  const recalls = accuracyTasks.map((task) => task.codemapRecall);
+  const accuracyRange = `${SHARE.format(Math.min(...recalls))}–${SHARE.format(Math.max(...recalls))} found`;
 
   return container({
     style: {
@@ -695,7 +712,7 @@ function buildBenchmarksCard() {
                   borderBottom: `1px solid ${PALETTE.border}`,
                 },
                 children: [
-                  text("FINDING ACCURACY", {
+                  text("RECALL VS TSC + JEST", {
                     color: PALETTE.ink,
                     fontFamily: MONO,
                     fontSize: 15,
@@ -747,35 +764,8 @@ function buildBenchmarksCard() {
                       container({
                         style: { display: "flex", flexDirection: "column", gap: 4 },
                         children: [
-                          container({
-                            style: {
-                              display: "flex",
-                              width: "100%",
-                              height: 10,
-                              borderRadius: 999,
-                              backgroundColor: PALETTE.barTrack,
-                              overflow: "hidden",
-                            },
-                            children: [
-                              container({
-                                style: {
-                                  width: `${String(Math.max(3, t.defPct))}%`,
-                                  height: 10,
-                                  borderRadius: 999,
-                                  backgroundColor: PALETTE.barDef,
-                                },
-                              }),
-                            ],
-                          }),
-                          container({
-                            style: {
-                              display: "flex",
-                              width: "100%",
-                              height: 10,
-                              borderRadius: 999,
-                              backgroundColor: PALETTE.brand,
-                            },
-                          }),
+                          bar(t.baselineRecall * 100, PALETTE.barDef, 10),
+                          bar(t.codemapRecall * 100, PALETTE.brand, 10),
                         ],
                       }),
                     ],

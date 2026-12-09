@@ -26,14 +26,14 @@ The tables on this page read every figure at build time from two generated files
 
 ### Itemized 5-task accuracy and noise breakdown
 
-Every baseline search and `codemap` query from `examples/agent_vs_codemap.rs`, measured in-process against the resolved AST import graph and git history. The `codemap` result is the ground truth that each baseline is scored against:
+Each default search and each `codemap` query, graded by `scripts/measure-oracle.mts` against a ground truth codemap does not compute: the TypeScript compiler's import graph and declarations for the React corpus, and each package's own `jest --listTests` for tests. The co-change rows use the pairs the generated fixture changes together. The timings come from `examples/agent_vs_codemap.rs`:
 
 <AccuracyTable />
 
 ### Key structural takeaways
 
 1. **Multi-hop indirection beats text matching**: Downstream callers and covering tests frequently import through re-export barrels (`index.ts`) or shared harnesses without ever containing the edited file's name.
-2. **Type-only and barrel awareness prevent false alarms**: Separating `import type` statements from load-time edges and pruning disjoint barrel consumers keeps blast radius and cycle checks exact — see [How it works](/how-it-works#import-graph-edge-weights-and-transitive-precision).
+2. **Type-only and barrel awareness prevent false alarms**: Separating `import type` statements from load-time edges and pruning disjoint barrel consumers keeps type-only and disjoint barrel consumers out of blast radius and cycle checks — see [How it works](/how-it-works#import-graph-edge-weights-and-transitive-precision).
 3. **Import authority beats filename heuristics**: Weighted PageRank ranks the modules code actually depends on rather than files that happen to contain `index` or `Entrypoint` in their path.
 4. **Git history catches non-code coupling**: SQL migrations, `.proto` schemas, and configs share commit history with source files even when they share zero code identifiers.
 
@@ -57,7 +57,7 @@ Isolated baseline (`Glob`/`Grep`/`Read`) vs. `ast-codemap` MCP + hooks runs on `
 
 <AgentTable />
 
-Inspect the full per-task token decomposition (uncached input, prompt-cache reads, output tokens, tool calls, duration, and verified ground-truth recall) for each harness:
+Inspect the full per-task token decomposition (uncached input, prompt-cache reads, output tokens, tool calls, duration, and answer recall where the run was graded against the TypeScript oracle) for each harness:
 
 <Tabs>
   <Tab title="Claude Code">

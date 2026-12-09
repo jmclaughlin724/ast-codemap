@@ -1,6 +1,7 @@
 /**
- * The number formats the site components share, one `Intl.NumberFormat` per format, the division
- * that refuses a zero denominator, and the sign of a stored reduction.
+ * The number formats the site components and the image generators share, one
+ * `Intl.NumberFormat` per format, the division that refuses a zero denominator, and the sign of a
+ * stored reduction.
  */
 
 /** A whole number with digit grouping: `4,584`. Also renders a ratio rounded to a whole number. */
@@ -42,6 +43,16 @@ export const SECONDS = new Intl.NumberFormat("en-US", {
 export const PERCENT = new Intl.NumberFormat("en-US", {
   style: "unit",
   unit: "percent",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+/**
+ * A fraction as a percent to one decimal: a recall of `0.93125` reads `93.1%`, `1` reads `100.0%`.
+ * Also a CSS width.
+ */
+export const SHARE = new Intl.NumberFormat("en-US", {
+  style: "percent",
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });

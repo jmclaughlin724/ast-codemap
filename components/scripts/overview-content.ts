@@ -1,12 +1,19 @@
 /**
  * The text `VisualOverview.astro` renders: the sample terminal queries and the four agent
- * lifecycle stages. The copy lives here; each figure in it comes from the two data files.
+ * lifecycle stages. The copy lives here; each figure in it comes from the data files, and every
+ * accuracy figure from `oracle-measurements.json`.
  */
 
 import { posix } from "node:path";
-import { hubName, measuredAgents, microMedianMs } from "../../scripts/measurement-lookups.ts";
-import { BYTES, COUNT, MILLISECONDS, PERCENT, quotient } from "./format.ts";
-import { missedHubNames, report, widgets } from "./measurements.ts";
+import {
+  bestBaseline,
+  hubName,
+  measured,
+  measuredAgents,
+  microMedianMs,
+} from "../../scripts/measurement-lookups.ts";
+import { BYTES, COUNT, MILLISECONDS, SHARE, quotient } from "./format.ts";
+import { oracle, report, widgets } from "./measurements.ts";
 
 export interface TerminalLine {
   tone: "muted" | "ok" | "brand" | "done";
@@ -50,15 +57,25 @@ export interface StageView {
   hotNode: string;
 }
 
-const blast = widgets.blast_radius;
-const hubs = widgets.hubs;
+const dependents = oracle.transitive_dependents;
+const dependentsBaseline = bestBaseline(dependents.baselines, "transitive dependents");
+const tests = oracle.covering_tests;
+const testsBaseline = bestBaseline(tests.baselines, "covering tests");
+const hubs = oracle.hubs;
+const hubsBaseline = bestBaseline(hubs.baselines, "hubs");
 const coupling = widgets.coupling;
 const blastPayload = report.payloads.blast_radius;
 const mapPayload = report.payloads.package_map;
+const tsc = `TypeScript ${oracle.typescript_version}`;
 
-const dependents = String(blast.dependents);
-const suiteCount = String(widgets.covering_tests.suites.length);
-const hubCount = String(hubs.hubs.length);
+const dependentCount = COUNT.format(dependents.codemap.oracle_count);
+const dependentsFound = `${COUNT.format(dependents.codemap.true_positives)} / ${dependentCount}`;
+const grepFound = `${COUNT.format(dependentsBaseline.true_positives)} / ${dependentCount}`;
+const testCount = COUNT.format(tests.codemap.oracle_count);
+const testsFound = `${COUNT.format(tests.codemap.true_positives)} / ${testCount}`;
+const hubLimit = COUNT.format(hubs.limit);
+const hubsFound = `${COUNT.format(hubs.codemap.true_positives)} / ${hubLimit}`;
+const globFound = `${COUNT.format(hubsBaseline.true_positives)} / ${hubLimit}`;
 const pairCount = String(coupling.pairs);
 const hookSize = BYTES.format(blastPayload.codemap_bytes);
 const outlineSize = BYTES.format(mapPayload.codemap_bytes);
@@ -86,13 +103,15 @@ function blastRadiusTurnRange(): string {
 }
 
 export function overviewQueries(): TerminalQuery[] {
-  const suites = widgets.covering_tests.suites.map((path) => posix.basename(path));
+  const suites = tests.oracle_items
+    .filter((path) => !tests.codemap.false_negative_items.includes(path))
+    .map((path) => posix.basename(path));
   const [firstSuite] = suites;
   if (firstSuite === undefined) {
-    throw new Error("visual-widgets.json: covering_tests.suites is empty");
+    throw new Error("oracle-measurements.json: codemap found no covering test");
   }
-  const rankedHubs = hubs.hubs.map(
-    (hub, index) => `${String(index + 1)}. ${hubName(widgets, hub.path)}`,
+  const rankedHubs = hubs.rows.map(
+    (hub, index) => `${String(index + 1)}. ${hubName(hubs, hub.path)}`,
   );
   const hookTokenRatio = COUNT.format(
     quotient(
@@ -109,20 +128,20 @@ export function overviewQueries(): TerminalQuery[] {
       lines: [
         {
           tone: "muted",
-          text: "# AST + workspace reverse walk · pure barrel symbol filter enabled",
+          text: `# AST + workspace reverse walk · graded against the ${tsc} import graph`,
         },
         {
           tone: "ok",
-          text: `${dependents} / ${dependents} transitive dependents found (0 false positives)`,
+          text: `${dependentsFound} transitive dependents found (${COUNT.format(dependents.codemap.false_positives)} false positives)`,
         },
-        { tone: "ok", text: `${suiteCount} / ${suiteCount} AST-detected covering test suites` },
+        { tone: "ok", text: `${testsFound} covering test files that Jest lists` },
         {
           tone: "brand",
           text: `PreToolUse payload: ${hookSize} / ${String(blastPayload.codemap_tokens_o200k)} tok (${hookTokenRatio}x fewer tok than Grep)`,
         },
         {
           tone: "done",
-          text: `All ${dependents} callers & ${suiteCount} test suites vs ${String(blast.grep_true_positives)}/${dependents} Grep · ${preEdit}`,
+          text: `${dependentsFound} dependents & ${testsFound} tests vs ${grepFound} Grep · ${preEdit}`,
         },
       ],
     },
@@ -136,11 +155,11 @@ export function overviewQueries(): TerminalQuery[] {
         { tone: "ok", text: suites.slice(1, 4).join(" · ") },
         {
           tone: "brand",
-          text: `Glob '*pipeline*test*' hit ${String(widgets.covering_tests.glob_true_positives)}/${suiteCount} · Grep hit ${String(widgets.covering_tests.grep_true_positives)}/${suiteCount}`,
+          text: `Best default search: ${COUNT.format(testsBaseline.true_positives)}/${testCount} (${testsBaseline.candidate})`,
         },
         {
           tone: "done",
-          text: `${suiteCount} / ${suiteCount} suites surfaced before first edit · exit 0`,
+          text: `${testsFound} test files surfaced before first edit · exit 0`,
         },
       ],
     },
@@ -151,17 +170,14 @@ export function overviewQueries(): TerminalQuery[] {
       lines: [
         { tone: "muted", text: `# Weighted PageRank over AST import edges (${pagerank})` },
         { tone: "ok", text: rankedHubs.slice(0, 3).join(" · ") },
-        {
-          tone: "ok",
-          text: `${rankedHubs.slice(3, 5).join(" · ")} (${hubCount}/${hubCount} hubs)`,
-        },
+        { tone: "ok", text: rankedHubs.slice(3, 5).join(" · ") },
         {
           tone: "brand",
           text: `${outlineSize} public outlines vs ${rawPackageSize} raw source (${outlineByteRatio}x smaller)`,
         },
         {
           tone: "done",
-          text: `${hubCount} / ${hubCount} core hubs vs ${String(hubs.glob_true_positives)} / ${hubCount} Glob heuristic · exit 0`,
+          text: `${hubsFound} in the ${tsc} top ${hubLimit} by direct importers vs ${globFound} by file name · exit 0`,
         },
       ],
     },
@@ -196,33 +212,33 @@ export function overviewQueries(): TerminalQuery[] {
 }
 
 export function overviewStages(): StageView[] {
-  const globHubs = String(hubs.glob_true_positives);
-  const grepFound = String(blast.grep_true_positives);
-  const missedSuites = String(
-    widgets.covering_tests.suites.length - widgets.covering_tests.grep_true_positives,
-  );
+  const hubsRecall = measured(hubsBaseline.recall, "hubs baseline recall");
+  const grepRecall = measured(dependentsBaseline.recall, "dependents baseline recall");
   return [
     {
       id: "orient",
       label: "01 Session",
       kicker: "01 · SESSIONSTART",
       latency: sessionStart,
-      defaultTitle: `BLIND GLOB · ${rawPackageSize} · ${globHubs} / ${hubCount} HUBS`,
-      codemapTitle: `FOCUSED MAP · ${outlineSize} · ${hubCount} / ${hubCount} HUBS`,
-      defaultSearch: `${String(hubs.glob_files)} filename guesses`,
-      defaultFalsePositives: `${String(hubs.glob_files - hubs.glob_true_positives)} non-hub files`,
-      defaultFalseNegatives: `${String(hubs.hubs.length - hubs.glob_true_positives)}/${hubCount} hubs missed`,
+      defaultTitle: `BLIND GLOB · ${rawPackageSize} · ${globFound} HUBS`,
+      codemapTitle: `FOCUSED MAP · ${outlineSize} · ${hubsFound} HUBS`,
+      defaultSearch: `${COUNT.format(hubsBaseline.candidate_count)} filename guesses`,
+      defaultFalsePositives: `${COUNT.format(hubsBaseline.false_positives)} non-hub files`,
+      defaultFalseNegatives: `${COUNT.format(hubsBaseline.false_negatives)}/${hubLimit} hubs missed`,
       defaultOutcome: "Wrong entrypoints",
-      defaultOutcomeDetail: `${globHubs}/${hubCount} hubs hit`,
+      defaultOutcomeDetail: `${globFound} hubs hit`,
       codemapOutcome: "Ranked Outlines",
       codemapOutcomeDetail: `${outlineSize} · ${pagerank}`,
-      headline: `${hubCount} / ${hubCount} Hubs`,
-      codemapNote: `Weighted PageRank surfaces all ${hubCount}/${hubCount} true architectural hubs in compact outlines (${outlineByteRatio}x smaller than raw package).`,
+      headline: `${hubsFound} Hubs`,
+      codemapNote: `Weighted PageRank puts ${COUNT.format(hubs.codemap.true_positives)} of the ${hubLimit} files with the most direct importers in the ${tsc} graph in its top ${hubLimit}, as outlines ${outlineByteRatio}x smaller than the raw package.`,
       defaultMeasure: {
-        value: `${globHubs} / ${hubCount} (${COUNT.format(hubs.glob_recall_pct)}%)`,
-        barWidth: PERCENT.format(hubs.glob_recall_pct),
+        value: `${globFound} (${SHARE.format(hubsRecall)})`,
+        barWidth: SHARE.format(hubsRecall),
       },
-      defaultNote: `Heuristic Glob (*index*, *Entrypoint*) misses ${missedHubNames().slice(0, 3).join(", ")}.`,
+      defaultNote: `The file-name match misses ${hubsBaseline.false_negative_items
+        .slice(0, 3)
+        .map((path) => posix.basename(path))
+        .join(", ")}.`,
       hotNode: "cm-vo-n-db",
     },
     {
@@ -230,22 +246,22 @@ export function overviewStages(): StageView[] {
       label: "02 Pre-Edit",
       kicker: "02 · PRETOOLUSE",
       latency: preEdit,
-      defaultTitle: `${blastRadiusTurnRange()} TURNS · ${BYTES.format(blastPayload.default_bytes)} · ${grepFound} / ${dependents} FOUND`,
-      codemapTitle: `1 HOOK · ${hookSize} · ${dependents} / ${dependents} FOUND`,
-      defaultSearch: `${String(blast.grep_files)} text matches`,
-      defaultFalsePositives: `${String(blast.grep_false_positives)} false alarms`,
-      defaultFalseNegatives: `${String(blast.grep_false_negatives)} missed callers`,
+      defaultTitle: `${blastRadiusTurnRange()} TURNS · ${BYTES.format(blastPayload.default_bytes)} · ${grepFound} FOUND`,
+      codemapTitle: `1 HOOK · ${hookSize} · ${dependentsFound} FOUND`,
+      defaultSearch: `${COUNT.format(dependentsBaseline.candidate_count)} text matches`,
+      defaultFalsePositives: `${COUNT.format(dependentsBaseline.false_positives)} false alarms`,
+      defaultFalseNegatives: `${COUNT.format(dependentsBaseline.false_negatives)} missed callers`,
       defaultOutcome: "Partial view",
-      defaultOutcomeDetail: `${missedSuites}/${suiteCount} tests missed`,
+      defaultOutcomeDetail: `${COUNT.format(testsBaseline.false_negatives)}/${testCount} tests missed`,
       codemapOutcome: "Pre-Edit Note",
       codemapOutcomeDetail: `${hookSize} · ${preEdit}`,
-      headline: `${dependents} / ${dependents}`,
-      codemapNote: `PreToolUse injects all ${dependents} cross-package callers, ${suiteCount}/${suiteCount} covering test suites, CODEOWNERS, and .sql co-changes in ${hookSize} (${String(blastPayload.codemap_tokens_o200k)} tokens).`,
+      headline: dependentsFound,
+      codemapNote: `PreToolUse injects ${COUNT.format(dependents.codemap.true_positives)} of the ${dependentCount} dependents the ${tsc} import graph holds (${COUNT.format(dependents.codemap.false_positives)} false), ${testsFound} covering test files, CODEOWNERS, and .sql co-changes in ${hookSize} (${String(blastPayload.codemap_tokens_o200k)} tokens).`,
       defaultMeasure: {
-        value: `${grepFound} / ${dependents} (${COUNT.format(blast.grep_recall_pct)}%)`,
-        barWidth: PERCENT.format(blast.grep_recall_pct),
+        value: `${grepFound} (${SHARE.format(grepRecall)})`,
+        barWidth: SHARE.format(grepRecall),
       },
-      defaultNote: `Grep returns ${String(blast.grep_false_positives)} false alarms while missing ${String(blast.grep_false_negatives)} indirect & cross-package callers behind index.ts.`,
+      defaultNote: `Grep returns ${COUNT.format(dependentsBaseline.false_positives)} files that do not depend on Pipeline.ts and misses ${COUNT.format(dependentsBaseline.false_negatives)} that do.`,
       hotNode: "cm-vo-n-out",
     },
     {

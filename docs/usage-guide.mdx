@@ -185,7 +185,7 @@ Before opening a pull request, inspect the full branch impact against your base 
 codemap impact --base main
 ```
 
-This returns every file affected directly or transitively (with hop depth), every test file covering those affected paths (including Rust inline `#[cfg(test)]` modules), and the deduplicated `CODEOWNERS` reviewers for the touched surface.
+This returns the files that depend on the change directly or transitively in the import graph (with hop depth), the test files among them (including Rust inline `#[cfg(test)]` modules), and the deduplicated `CODEOWNERS` reviewers for the touched surface.
 
 ### Running ast-codemap as a CI architectural gate
 

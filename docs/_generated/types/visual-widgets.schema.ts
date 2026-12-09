@@ -1,11 +1,10 @@
 /**
- * `docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` measured on the
- * React corpus, on its generated commit-history fixture, and read from Criterion's output.
+ * `docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` timed on the React
+ * corpus, measured on its generated commit-history fixture, and read from Criterion's output.
  */
 export interface VisualWidgets {
   corpus: Corpus;
   blast_radius: BlastRadius;
-  covering_tests: CoveringTests;
   hubs: Hubs;
   /**
    * One record per query, in the order the program ran them.
@@ -43,46 +42,13 @@ export interface Corpus {
   import_edges: number;
 }
 /**
- * Task 1: the files affected by an edit to `path`, from `render::impact`, against
- * `git grep -l Pipeline` over the whole repository.
+ * Task 1: the `render::impact` call for an edit to `path`.
  */
 export interface BlastRadius {
   /**
    * The edited file.
    */
   path: string;
-  /**
-   * Files that depend on `path` at any depth (`Impact::total_dependents`).
-   */
-  dependents: number;
-  /**
-   * Dependents that import `path` itself (`Impact::direct_dependents`).
-   */
-  direct_dependents: number;
-  /**
-   * Dependents more than one import step away.
-   */
-  deeper_dependents: number;
-  /**
-   * Files the grep listed.
-   */
-  grep_files: number;
-  /**
-   * Grep-listed files that are dependents.
-   */
-  grep_true_positives: number;
-  /**
-   * Grep-listed files that are neither dependents nor `path`.
-   */
-  grep_false_positives: number;
-  /**
-   * Dependents the grep did not list.
-   */
-  grep_false_negatives: number;
-  /**
-   * `grep_true_positives / dependents` in percent.
-   */
-  grep_recall_pct: number;
   /**
    * Wall time of the one in-process `render::impact` call.
    */
@@ -93,30 +59,7 @@ export interface BlastRadius {
   impact_json_bytes: number;
 }
 /**
- * Task 2: the test files that cover the blast-radius file (`Impact::tests`), against a
- * file-name search and a content search.
- */
-export interface CoveringTests {
-  /**
-   * Paths of the covering test files.
-   */
-  suites: string[];
-  /**
-   * Covering test files among tracked paths that contain `pipeline` and `test` or `spec`.
-   */
-  glob_true_positives: number;
-  /**
-   * Covering test files among the `compiler/` grep matches whose path contains `test` or `spec`.
-   */
-  grep_true_positives: number;
-  /**
-   * `grep_true_positives / suites` in percent.
-   */
-  grep_recall_pct: number;
-}
-/**
- * Task 3: the top-ranked files of `focus` from `render::repo_map`, against a file-name search
- * for `index` or `entrypoint`.
+ * Task 2: the `render::repo_map` call for the top-ranked files of `focus`.
  */
 export interface Hubs {
   /**
@@ -124,66 +67,26 @@ export interface Hubs {
    */
   focus: string;
   /**
-   * The ranked files, highest PageRank first.
+   * How many top-ranked files the map was asked for.
    */
-  hubs: Hub[];
-  /**
-   * Source files under `focus` the file-name search matched.
-   */
-  glob_files: number;
-  /**
-   * Hubs among those matches.
-   */
-  glob_true_positives: number;
-  /**
-   * `glob_true_positives / hubs` in percent.
-   */
-  glob_recall_pct: number;
+  limit: number;
   /**
    * Wall time of the one in-process `render::repo_map` call.
    */
   map_ms: number;
 }
-export interface Hub {
-  path: string;
-  /**
-   * Files that import this file directly (`MapFile::importers`).
-   */
-  importers: number;
-  /**
-   * Files that depend on this file at any depth (`MapFile::transitive_dependents`).
-   */
-  transitive_dependents: number;
-  /**
-   * True when the file-name search matched this file.
-   */
-  glob_hit: boolean;
-}
 /**
- * Task 4: declarations whose name contains `query` from `render::symbol_search`, against
- * `git grep -n` for the same text.
+ * Task 3: the `render::symbol_search` call for declarations whose name contains `query`.
  */
 export interface SymbolLookup {
   query: string;
-  /**
-   * Lines the grep printed.
-   */
-  grep_lines: number;
-  /**
-   * Declarations codemap returned (`SymbolHits::total_hits`).
-   */
-  declarations: number;
-  /**
-   * `declarations / grep_lines` in percent.
-   */
-  grep_precision_pct: number;
   /**
    * Wall time of the one in-process `render::symbol_search` call.
    */
   search_ms: number;
 }
 /**
- * Task 5: logically coupled file pairs from `render::ownership` on a generated repository of
+ * Task 4: logically coupled file pairs from `render::ownership` on a generated repository of
  * `commits` commits, each changing one `.ts` file and its `.sql` file together.
  */
 export interface CoChange {

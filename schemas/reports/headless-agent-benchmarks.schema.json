@@ -312,6 +312,9 @@
         "agent": {
           "$ref": "#/definitions/AgentId"
         },
+        "answer": {
+          "type": "string"
+        },
         "answer_preview": {
           "type": "string"
         },
@@ -335,6 +338,9 @@
         },
         "fresh_tokens": {
           "type": "number"
+        },
+        "graded_against": {
+          "type": "string"
         },
         "mode": {
           "$ref": "#/definitions/RunMode"

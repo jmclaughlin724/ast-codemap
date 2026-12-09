@@ -10,7 +10,7 @@ The videos and cards render their figures from the generated benchmark data. The
 
 | Asset (`marketing/assets/`)                                                           | Dimensions / Format            | Primary Platforms                                                    | Core Viral Hook                                                                                                             |
 | ------------------------------------------------------------------------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `videos/agent-race-react-1080p.mp4`                                                   | `1920×1080` MP4                | X, Bluesky, Reddit (`r/ClaudeCode`), LinkedIn, YouTube               | Split-screen race: Claude Code with `ast-codemap` finishes faster with full recall; default search stays partial            |
+| `videos/agent-race-react-1080p.mp4`                                                   | `1920×1080` MP4                | X, Bluesky, Reddit (`r/ClaudeCode`), LinkedIn, YouTube               | Split-screen race: Claude Code with `ast-codemap` finishes faster with fewer tokens; default search reads more              |
 | `gifs/agent-race-react.gif`                                                           | `1040px` looping GIF           | GitHub PRs, Discord `#showcase`, Slack, Dev.to, Hashnode             | Zero-click auto-looping race right inside Markdown & chat                                                                   |
 | `videos/lifecycle-guardrails-square.mp4` + `gifs/lifecycle-guardrails-square.gif`     | `1080×1080` MP4 + `760px` GIF  | X mobile feed, LinkedIn, Reddit, Claude Discord                      | Push > Pull: `SessionStart` → `PreToolUse` → `PostToolUse` catches & auto-fixes a boundary violation                        |
 | `videos/zero-touch-install-1080p.mp4` + `gifs/zero-touch-install.gif`                 | `1920×1080` MP4 + `1040px` GIF | X reply #2, Quickstart embeds, Cursor/Zed forums                     | Eliminates setup friction: 1-line install → parallel `facebook/react` index → PageRank hubs                                 |
@@ -45,7 +45,7 @@ _(Reply with: `brew install jmclaughlin724/tap/ast-codemap` or `curl -fsSL https
 We raced 4 AI coding agents simultaneously on facebook/react — default Glob/Grep vs. ast-codemap:
 
 • Hermes: far fewer tokens · faster
-• Claude Code (Opus): far fewer turns · full recall
+• Claude Code (Opus): far fewer turns
 • Codex: fewer tokens · faster
 • Antigravity: fewer tokens · faster
 
@@ -91,7 +91,7 @@ Adding a crisp human voiceover track that matches each vertical MP4's length (`f
 
 - **[Hook]** _"Your AI coding agent isn't dumb — `Grep` is lying to it."_
 - **[Problem]** _"We tested default `Grep` on `facebook/react`. When editing `Pipeline.ts`, `Grep` found only a small share of the real dependents and `Glob` found none of the covering test suites, because most callers hide behind `index.ts` barrels."_
-- **[Fix]** _"So I built `ast-codemap` — a local Rust and SQLite AST graph. In one compact hook note, it hands Claude Code every caller and covering test, with fewer turns, fewer tokens, and less time."_
+- **[Fix]** _"So I built `ast-codemap` — a local Rust and SQLite AST graph. In one compact hook note, it hands Claude Code the callers and covering tests from the import graph, with fewer turns, fewer tokens, and less time."_
 - **[Close]** _"Fully local, zero cloud bytes, MIT open source. Grab it on GitHub."_
 
 ### Voiceover B — For `vertical-short-context-9x16.mp4`

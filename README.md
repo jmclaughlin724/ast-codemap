@@ -15,7 +15,7 @@
 
 **AST import graphs, blast radius, covering tests, `CODEOWNERS`, and git co-changes for AI coding agents.**
 
-`ast-codemap` (`codemap` CLI) indexes **TypeScript, JavaScript, Rust, Python, Go, and SQL** plus `.git` history into `.codemap/index-v3.sqlite3`, and serves exact structural context via **lifecycle hooks, 7 read-only MCP tools, and a CLI**.
+`ast-codemap` (`codemap` CLI) indexes **TypeScript, JavaScript, Rust, Python, Go, and SQL** plus `.git` history into `.codemap/index-v3.sqlite3`, and serves structural context via **lifecycle hooks, 7 read-only MCP tools, and a CLI**.
 
 <img alt="Default Grep vs. ast-codemap on facebook/react" src="marketing/assets/gifs/agent-race-react.gif" width="1040" />
 
@@ -33,7 +33,7 @@ Measured on `facebook/react` and a generated commit-history fixture. The [benchm
 <summary><strong>1. Blast radius &amp; covering tests on <code>Pipeline.ts</code></strong></summary>
 
 - **Default search:** A file-name search for `pipeline` test files misses the real covering test suites. `Grep "Pipeline"` lists files that only mention the name and misses the indirect callers that import through `Entrypoint/index.ts` or workspace package exports.
-- **`ast-codemap`:** Walks resolved AST and workspace `package.json` edges with pure barrel symbol filtering to return every dependent and covering test suite in one compact `PreToolUse` hook context.
+- **`ast-codemap`:** Walks resolved AST and workspace `package.json` edges with pure barrel symbol filtering to return the dependents and covering tests in one compact `PreToolUse` hook context. The benchmarks page grades both, and each default search, against the TypeScript compiler's import graph and each package's own Jest test list.
 - **Figures:** The [accuracy table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#itemized-5-task-accuracy-and-noise-breakdown) lists the counts, recall, and timings, and the [payload table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#1-single-call-payload-footprint-bytes--bpe-tokens) lists the bytes and tokens.
 
 </details>
@@ -41,8 +41,8 @@ Measured on `facebook/react` and a generated commit-history fixture. The [benchm
 <details>
 <summary><strong>2. Architecture hubs via weighted PageRank</strong></summary>
 
-- **Default search:** `Glob "*index*" / "*Entrypoint*"` in `babel-plugin-react-compiler/src` misses core hubs such as `HIR/HIR.ts`, `CompilerError.ts`, `Utils/Result.ts`, and `HIR/Environment.ts`.
-- **`ast-codemap`:** Weighted PageRank returns every top hub with stripped declaration outlines, a small fraction of the tokens in the package's raw source. The [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks#1-single-call-payload-footprint-bytes--bpe-tokens) lists the measured sizes.
+- **Default search:** `Glob "*index*" / "*Entrypoint*"` in `babel-plugin-react-compiler/src` misses most of the files with the most direct importers.
+- **`ast-codemap`:** Weighted PageRank ranks the hubs and returns stripped declaration outlines, a small fraction of the tokens in the package's raw source. The [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks#1-single-call-payload-footprint-bytes--bpe-tokens) lists the measured sizes and compares the top-ranked files with the TypeScript import graph.
 
 </details>
 

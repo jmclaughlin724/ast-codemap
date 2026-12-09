@@ -71,7 +71,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
    - Connect GitHub repo `jmclaughlin724/ast-codemap`, mark as **Local stdio** server (`codemap mcp`), and list the 7 read-only tools:
      - `repo_map` — PageRank-ranked repository/folder architecture map with declaration skeletons
      - `file_context` — Direct/transitive dependents, imports, covering tests, `CODEOWNERS`, and git co-changes
-     - `impact` — Exact branch/uncommitted blast radius, depth-grouped dependents, tests, and reviewers
+     - `impact` — Branch/uncommitted blast radius, depth-grouped dependents, tests, and reviewers
      - `symbol_search` — Pure AST declaration search (excludes ESM `import` and CommonJS `require` bindings)
      - `ownership` — `CODEOWNERS`, top git authors, and rename-aware co-change coupling across all tracked files
      - `diagnostics` — Load-time import cycles (ignores `import type`), `.codemap.toml` boundary violations, unresolved imports
@@ -95,7 +95,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 - **Exact Bullet Line:**
 
 ```markdown
-- [jmclaughlin724/ast-codemap](https://github.com/jmclaughlin724/ast-codemap) 🦀 🏠 🍎 🐧 🪟 - Local Rust + SQLite AST import graph, PageRank architecture maps, exact blast radius, covering tests, `CODEOWNERS`, and rename-aware git co-change coupling for TS/JS, Rust, Python, Go, and SQL.
+- [jmclaughlin724/ast-codemap](https://github.com/jmclaughlin724/ast-codemap) 🦀 🏠 🍎 🐧 🪟 - Local Rust + SQLite AST import graph, PageRank architecture maps, blast radius, covering tests, `CODEOWNERS`, and rename-aware git co-change coupling for TS/JS, Rust, Python, Go, and SQL.
 ```
 
 ### B. `wong2/awesome-mcp-servers`

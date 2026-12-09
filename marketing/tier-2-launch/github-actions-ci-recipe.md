@@ -60,7 +60,7 @@ jobs:
 
 ## 3. Optional PR Impact Summary Step
 
-Want every pull request log to show exact transitive blast radius, required test suites, and `CODEOWNERS` reviewers for the branch diff? Add one step to the same job:
+Want every pull request log to show transitive blast radius, required test suites, and `CODEOWNERS` reviewers for the branch diff? Add one step to the same job:
 
 ```yaml
 - name: Print branch blast radius & covering tests

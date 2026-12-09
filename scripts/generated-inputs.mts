@@ -9,11 +9,12 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { GoogleFontFamily } from "takumi-js/helpers";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
-import type { BenchReport } from "./report-types.ts";
+import type { BenchReport, OracleReport } from "./report-types.ts";
 import {
   ajv2020,
   pluginIdentity,
   validateBenchReport,
+  validateOracleReport,
   validateVisualWidgets,
 } from "./validators.mts";
 
@@ -24,6 +25,7 @@ export const REACT_CORPUS = join(REPO_ROOT, "target", "bench", "react");
 export const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const BENCH_PATH = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
 const WIDGETS_PATH = join(REPO_ROOT, "docs", "_generated", "visual-widgets.json");
+const ORACLE_PATH = join(REPO_ROOT, "docs", "_generated", "oracle-measurements.json");
 
 /** The families `googleFonts` loads for every card, as `DISPLAY` and `MONO` name them. */
 export const FONT_FAMILIES: GoogleFontFamily[] = [
@@ -64,4 +66,18 @@ export function readVisualWidgets(): VisualWidgets {
     );
   }
   return widgets;
+}
+
+/**
+ * What `scripts/measure-oracle.mts` measured against the TypeScript-compiler and Jest oracle, the
+ * owner of every accuracy figure, validated against its schema.
+ */
+export function readOracleReport(): OracleReport {
+  const oracle: unknown = JSON.parse(readFileSync(ORACLE_PATH, "utf8"));
+  if (!validateOracleReport(oracle)) {
+    throw new Error(
+      `${ORACLE_PATH} fails its schema: ${ajv2020.errorsText(validateOracleReport.errors)}`,
+    );
+  }
+  return oracle;
 }

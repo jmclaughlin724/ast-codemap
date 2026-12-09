@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "VisualWidgets",
-  "description": "`docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` measured on the\nReact corpus, on its generated commit-history fixture, and read from Criterion's output.",
+  "description": "`docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` timed on the React\ncorpus, measured on its generated commit-history fixture, and read from Criterion's output.",
   "type": "object",
   "properties": {
     "corpus": {
@@ -9,9 +9,6 @@
     },
     "blast_radius": {
       "$ref": "#/$defs/BlastRadius"
-    },
-    "covering_tests": {
-      "$ref": "#/$defs/CoveringTests"
     },
     "hubs": {
       "$ref": "#/$defs/Hubs"
@@ -35,7 +32,7 @@
     }
   },
   "additionalProperties": false,
-  "required": ["corpus", "blast_radius", "covering_tests", "hubs", "symbols", "coupling", "micro"],
+  "required": ["corpus", "blast_radius", "hubs", "symbols", "coupling", "micro"],
   "$defs": {
     "Corpus": {
       "description": "The repository every measurement except `coupling` and `micro` ran against.",
@@ -72,59 +69,12 @@
       "required": ["repo", "commit", "indexed_files", "index_db_bytes", "import_edges"]
     },
     "BlastRadius": {
-      "description": "Task 1: the files affected by an edit to `path`, from `render::impact`, against\n`git grep -l Pipeline` over the whole repository.",
+      "description": "Task 1: the `render::impact` call for an edit to `path`.",
       "type": "object",
       "properties": {
         "path": {
           "description": "The edited file.",
           "type": "string"
-        },
-        "dependents": {
-          "description": "Files that depend on `path` at any depth (`Impact::total_dependents`).",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "direct_dependents": {
-          "description": "Dependents that import `path` itself (`Impact::direct_dependents`).",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "deeper_dependents": {
-          "description": "Dependents more than one import step away.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "grep_files": {
-          "description": "Files the grep listed.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "grep_true_positives": {
-          "description": "Grep-listed files that are dependents.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "grep_false_positives": {
-          "description": "Grep-listed files that are neither dependents nor `path`.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "grep_false_negatives": {
-          "description": "Dependents the grep did not list.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "grep_recall_pct": {
-          "description": "`grep_true_positives / dependents` in percent.",
-          "type": "number",
-          "format": "double"
         },
         "impact_ms": {
           "description": "Wall time of the one in-process `render::impact` call.",
@@ -139,83 +89,21 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "path",
-        "dependents",
-        "direct_dependents",
-        "deeper_dependents",
-        "grep_files",
-        "grep_true_positives",
-        "grep_false_positives",
-        "grep_false_negatives",
-        "grep_recall_pct",
-        "impact_ms",
-        "impact_json_bytes"
-      ]
-    },
-    "CoveringTests": {
-      "description": "Task 2: the test files that cover the blast-radius file (`Impact::tests`), against a\nfile-name search and a content search.",
-      "type": "object",
-      "properties": {
-        "suites": {
-          "description": "Paths of the covering test files.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "glob_true_positives": {
-          "description": "Covering test files among tracked paths that contain `pipeline` and `test` or `spec`.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "grep_true_positives": {
-          "description": "Covering test files among the `compiler/` grep matches whose path contains `test` or `spec`.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "grep_recall_pct": {
-          "description": "`grep_true_positives / suites` in percent.",
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "additionalProperties": false,
-      "required": ["suites", "glob_true_positives", "grep_true_positives", "grep_recall_pct"]
+      "required": ["path", "impact_ms", "impact_json_bytes"]
     },
     "Hubs": {
-      "description": "Task 3: the top-ranked files of `focus` from `render::repo_map`, against a file-name search\nfor `index` or `entrypoint`.",
+      "description": "Task 2: the `render::repo_map` call for the top-ranked files of `focus`.",
       "type": "object",
       "properties": {
         "focus": {
           "description": "The directory the map was focused on.",
           "type": "string"
         },
-        "hubs": {
-          "description": "The ranked files, highest PageRank first.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Hub"
-          }
-        },
-        "glob_files": {
-          "description": "Source files under `focus` the file-name search matched.",
+        "limit": {
+          "description": "How many top-ranked files the map was asked for.",
           "type": "integer",
           "format": "uint",
           "minimum": 0
-        },
-        "glob_true_positives": {
-          "description": "Hubs among those matches.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "glob_recall_pct": {
-          "description": "`glob_true_positives / hubs` in percent.",
-          "type": "number",
-          "format": "double"
         },
         "map_ms": {
           "description": "Wall time of the one in-process `render::repo_map` call.",
@@ -224,64 +112,14 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "focus",
-        "hubs",
-        "glob_files",
-        "glob_true_positives",
-        "glob_recall_pct",
-        "map_ms"
-      ]
-    },
-    "Hub": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string"
-        },
-        "importers": {
-          "description": "Files that import this file directly (`MapFile::importers`).",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "transitive_dependents": {
-          "description": "Files that depend on this file at any depth (`MapFile::transitive_dependents`).",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "glob_hit": {
-          "description": "True when the file-name search matched this file.",
-          "type": "boolean"
-        }
-      },
-      "additionalProperties": false,
-      "required": ["path", "importers", "transitive_dependents", "glob_hit"]
+      "required": ["focus", "limit", "map_ms"]
     },
     "SymbolLookup": {
-      "description": "Task 4: declarations whose name contains `query` from `render::symbol_search`, against\n`git grep -n` for the same text.",
+      "description": "Task 3: the `render::symbol_search` call for declarations whose name contains `query`.",
       "type": "object",
       "properties": {
         "query": {
           "type": "string"
-        },
-        "grep_lines": {
-          "description": "Lines the grep printed.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "declarations": {
-          "description": "Declarations codemap returned (`SymbolHits::total_hits`).",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "grep_precision_pct": {
-          "description": "`declarations / grep_lines` in percent.",
-          "type": "number",
-          "format": "double"
         },
         "search_ms": {
           "description": "Wall time of the one in-process `render::symbol_search` call.",
@@ -290,10 +128,10 @@
         }
       },
       "additionalProperties": false,
-      "required": ["query", "grep_lines", "declarations", "grep_precision_pct", "search_ms"]
+      "required": ["query", "search_ms"]
     },
     "CoChange": {
-      "description": "Task 5: logically coupled file pairs from `render::ownership` on a generated repository of\n`commits` commits, each changing one `.ts` file and its `.sql` file together.",
+      "description": "Task 4: logically coupled file pairs from `render::ownership` on a generated repository of\n`commits` commits, each changing one `.ts` file and its `.sql` file together.",
       "type": "object",
       "properties": {
         "commits": {

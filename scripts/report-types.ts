@@ -43,6 +43,10 @@ export interface RunMetrics {
   cost_usd?: number | null | undefined;
   recall_pct?: number | null | undefined;
   accuracy_detail?: string | undefined;
+  /** The oracle `recall_pct` was graded against: `typescript <version> oracle at <corpus commit>`. */
+  graded_against?: string | undefined;
+  /** The run's full final answer, so the run can be graded again without rerunning it. */
+  answer?: string | undefined;
   answer_preview?: string | undefined;
   steps?: RunStep[] | undefined;
 }
@@ -349,21 +353,32 @@ export interface HermesUsage {
   total_including_auxiliary?: HermesUsageTotal;
 }
 
-/** One codemap answer set against the TypeScript oracle's answer to the same question. */
+/** One candidate answer set against the TypeScript oracle's answer to the same question. */
 export interface OracleComparison {
+  /** What produced the candidate set: the codemap command or the exact baseline search. */
+  candidate: string;
+  candidate_count: number;
   oracle_count: number;
-  codemap_count: number;
   true_positives: number;
   false_positives: number;
   false_negatives: number;
-  /** `true_positives / codemap_count`; null when codemap returned nothing. */
+  /** `true_positives / candidate_count`; null when the candidate returned nothing. */
   precision: number | null;
   /** `true_positives / oracle_count`; null when the oracle found nothing. */
   recall: number | null;
-  /** Items codemap returned that the oracle did not, sorted. */
+  /** Items the candidate returned that the oracle did not, sorted. */
   false_positive_items: string[];
-  /** Items the oracle found that codemap did not return, sorted. */
+  /** Items the oracle found that the candidate did not return, sorted. */
   false_negative_items: string[];
+}
+
+/** One question the oracle answers, with codemap's answer and the default searches' answers. */
+export interface OracleTask {
+  /** The oracle's full answer, sorted; other scripts grade against it. */
+  oracle_items: string[];
+  codemap: OracleComparison;
+  /** The searches an agent runs without codemap (`git grep`, `git ls-files`), in a fixed order. */
+  baselines: OracleComparison[];
 }
 
 /** The import graph TypeScript resolves over the corpus's tracked source files. */
@@ -401,8 +416,15 @@ export interface OracleTestPackage {
 
 export interface OracleSymbolQuery {
   query: string;
-  comparison: OracleComparison;
-  /** codemap hits in files TypeScript does not parse as JS or TS (Rust, Python, ...), sorted. */
+  /**
+   * Declarations whose name contains `query`, case-insensitive, in the files TypeScript parses as
+   * JS or TS. Items are `path:line`, the key a `git grep -n` line shares with a declaration; the
+   * script fails when two matching declarations share one line.
+   */
+  declarations: OracleTask;
+  /** Lines `git grep -n -F <query>` prints over the whole corpus, every file type included. */
+  grep_lines: number;
+  /** codemap hits in files TypeScript does not parse as JS or TS (Rust, Python, ...) as `path:line:name`, sorted. */
   codemap_outside_oracle_scope: string[];
 }
 
@@ -412,6 +434,19 @@ export interface OracleHub {
   oracle_importers: number;
   codemap_transitive_dependents: number;
   oracle_transitive_dependents: number;
+}
+
+/** The most depended-upon files under `focus`. */
+export interface OracleHubs {
+  focus: string;
+  limit: number;
+  /** The `limit` oracle source files under `focus` with the most oracle direct importers, ties broken by path. */
+  oracle_ranking: OracleHub[];
+  /** codemap's top-`limit` files (`codemap map`, ranked by PageRank) against the `oracle_ranking` paths. */
+  codemap: OracleComparison;
+  baselines: OracleComparison[];
+  /** codemap's top-`limit` files in codemap's order. */
+  rows: OracleHub[];
 }
 
 /** `docs/_generated/oracle-measurements.json`, written by `scripts/measure-oracle.mts`. */
@@ -424,10 +459,10 @@ export interface OracleReport {
   graph: OracleGraph;
   config_diagnostics: OracleConfigDiagnostic[];
   target: string;
-  transitive_dependents: OracleComparison;
-  direct_importers: OracleComparison;
+  transitive_dependents: OracleTask;
+  direct_importers: OracleTask;
   test_packages: OracleTestPackage[];
-  covering_tests: OracleComparison;
+  covering_tests: OracleTask;
   symbols: OracleSymbolQuery[];
-  hubs: OracleHub[];
+  hubs: OracleHubs;
 }

@@ -1,13 +1,13 @@
 {
   "name": "ast-codemap",
-  "description": "Give Claude Code instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
+  "description": "Give Claude Code instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
   "owner": {
     "name": "jmclaughlin724"
   },
   "plugins": [
     {
       "name": "ast-codemap",
-      "description": "Give AI coding agents instant, 100%-accurate repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
+      "description": "Give AI coding agents instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
       "source": "./"
     }
   ]

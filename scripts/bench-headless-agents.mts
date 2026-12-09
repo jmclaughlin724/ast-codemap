@@ -36,9 +36,8 @@ import {
   validateAgyStreamEvent,
   validateBenchReport,
   validateHermesUsage,
-  validateImpact,
+  validateOracleReport,
   validateProjectInfo,
-  validateRepoMap,
   validateSymbolSearch,
   validateSyncHookOutput,
 } from "./validators.mts";
@@ -71,6 +70,8 @@ const BENCH_TMP = join(REPO_ROOT, "target", "bench", "worktrees");
 const BASELINE_DIR = join(BENCH_TMP, "react-baseline");
 const CODEMAP_DIR = REACT_CORPUS;
 const OUT_FILE = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
+const ORACLE_FILE = join(REPO_ROOT, "docs", "_generated", "oracle-measurements.json");
+const SYMBOL_QUERY = "Environment";
 
 interface BenchTask {
   id: TaskId;
@@ -99,7 +100,7 @@ const TASKS: BenchTask[] = [
     id: "symbol_lookup",
     label: "Symbol Lookup",
     short: "03 Symbol Lookup",
-    prompt: `Find all AST symbol declarations matching the substring \`Environment\` (e.g., \`Environment\`, \`EnvironmentConfig\`, \`*Environment*\` classes, interfaces, type aliases, functions, or variables — declarations only, excluding imports and call sites) across the repository. ${TOOL_GUIDANCE} Reply concisely with the total count, file paths, and declaration kinds.`,
+    prompt: `Find all TypeScript and JavaScript declarations whose name contains the substring \`${SYMBOL_QUERY}\`, case-insensitive (e.g., \`${SYMBOL_QUERY}\`, \`${SYMBOL_QUERY}Config\`, \`*${SYMBOL_QUERY}*\` top-level classes, interfaces, type aliases, enums, namespaces, functions, or variables, and the methods of top-level classes — declarations only, excluding imports, require bindings and call sites) in the repository's TypeScript and JavaScript files. ${TOOL_GUIDANCE} Reply concisely with the total count, file paths, and declaration kinds.`,
   },
 ];
 
@@ -167,6 +168,59 @@ interface GroundTruth {
   top5Hubs: string[];
   envDecls: number;
   envKeyFiles: string[];
+}
+
+// Answers are graded against the TypeScript oracle `scripts/measure-oracle.mts` measured on the
+// same corpus commit, never against codemap's own output.
+const oracle: unknown = JSON.parse(readFileSync(ORACLE_FILE, "utf8"));
+if (!validateOracleReport(oracle)) {
+  throw new Error(
+    `${ORACLE_FILE} fails its schema: ${ajv2020.errorsText(validateOracleReport.errors)}`,
+  );
+}
+if (
+  oracle.corpus_commit !== REACT_COMMIT ||
+  oracle.target !== PIPELINE_PATH ||
+  oracle.hubs.focus !== COMPILER_SRC
+) {
+  throw new Error(
+    `${ORACLE_FILE} measured ${oracle.target} and ${oracle.hubs.focus} at ${oracle.corpus_commit}, not ${PIPELINE_PATH} and ${COMPILER_SRC} at ${REACT_COMMIT}; run npm run bench:oracle`,
+  );
+}
+const symbolOracle = oracle.symbols.find((lookup) => lookup.query === SYMBOL_QUERY);
+if (symbolOracle === undefined) {
+  throw new Error(`${ORACLE_FILE} measured no "${SYMBOL_QUERY}" symbol query`);
+}
+const GRADED_AGAINST = `typescript ${oracle.typescript_version} oracle at ${oracle.corpus_commit}`;
+// Answers name files by their last path segments, so the paths are matched by those segments.
+// Symbol items are `path:line` (OracleSymbolQuery.declarations).
+const groundTruth: GroundTruth = {
+  totalDependents: oracle.transitive_dependents.oracle_items.length,
+  directImporters: oracle.direct_importers.oracle_items.map((p) =>
+    posix.join(posix.basename(posix.dirname(p)), posix.basename(p)),
+  ),
+  tests: oracle.covering_tests.oracle_items.map((p) => posix.basename(p)),
+  top5Hubs: oracle.hubs.oracle_ranking.slice(0, 5).map((hub) => hub.path),
+  envDecls: symbolOracle.declarations.oracle_items.length,
+  envKeyFiles: [
+    ...new Set(
+      symbolOracle.declarations.oracle_items.map((item) => {
+        const pathEnd = item.lastIndexOf(":");
+        if (pathEnd < 1) {
+          throw new Error(`${ORACLE_FILE}: symbol item "${item}" is not path:line`);
+        }
+        return posix.basename(item.slice(0, pathEnd));
+      }),
+    ),
+  ],
+};
+if (
+  groundTruth.directImporters.length === 0 ||
+  groundTruth.tests.length === 0 ||
+  groundTruth.top5Hubs.length === 0 ||
+  groundTruth.envKeyFiles.length === 0
+) {
+  throw new Error(`${ORACLE_FILE} leaves a graded list empty, and its grade would divide by zero`);
 }
 
 const WORD_SEGMENTER = new Intl.Segmenter("en", { granularity: "word" });
@@ -327,18 +381,18 @@ function measurePayloadBpe(): PayloadMetrics {
   );
   const pmCm = measure(mapOut);
 
-  const grepEnv = execFileSync("git", ["-C", REACT_CORPUS, "grep", "-n", "Environment"], {
+  const grepEnv = execFileSync("git", ["-C", REACT_CORPUS, "grep", "-n", SYMBOL_QUERY], {
     encoding: "utf8",
     maxBuffer: MAX_OUTPUT_BYTES,
   });
   const slGrep = measure(grepEnv);
 
-  const symText = execFileSync(CODEMAP_BIN, ["symbols", "Environment"], {
+  const symText = execFileSync(CODEMAP_BIN, ["symbols", SYMBOL_QUERY], {
     cwd: REACT_CORPUS,
     encoding: "utf8",
   });
   const symJson: unknown = JSON.parse(
-    execFileSync(CODEMAP_BIN, ["symbols", "Environment", "--json"], {
+    execFileSync(CODEMAP_BIN, ["symbols", SYMBOL_QUERY, "--json"], {
       cwd: REACT_CORPUS,
       encoding: "utf8",
     }),
@@ -400,19 +454,11 @@ function measurePayloadBpe(): PayloadMetrics {
 }
 
 let savedGitExclude: string | null = null;
-let groundTruth: GroundTruth = {
-  totalDependents: 0,
-  directImporters: [],
-  tests: [],
-  top5Hubs: [],
-  envDecls: 0,
-  envKeyFiles: [],
-};
 
 function gradeAnswer(
   taskId: TaskId,
   answerText: string,
-): { recall_pct: number | null; accuracy_detail: string } {
+): { recall_pct: number | null; accuracy_detail: string; graded_against: string } {
   const txt = answerText;
   const answerWords = new Set(
     [...WORD_SEGMENTER.segment(txt)]
@@ -423,13 +469,13 @@ function gradeAnswer(
     const hasExact = answerWords.has(String(groundTruth.totalDependents));
     const directHits = groundTruth.directImporters.filter((p) => txt.includes(p)).length;
     const testHits = groundTruth.tests.filter((p) => txt.includes(p)).length;
-    const directRatio =
-      groundTruth.directImporters.length > 0 ? directHits / groundTruth.directImporters.length : 0;
-    const testRatio = groundTruth.tests.length > 0 ? testHits / groundTruth.tests.length : 0;
+    const directRatio = directHits / groundTruth.directImporters.length;
+    const testRatio = testHits / groundTruth.tests.length;
     const score = (hasExact ? 40 : 0) + directRatio * 30 + testRatio * 30;
     return {
       recall_pct: Number(score.toFixed(1)),
       accuracy_detail: `${String(groundTruth.totalDependents)}=${hasExact ? "yes" : "no"}, direct=${String(directHits)}/${String(groundTruth.directImporters.length)}, tests=${String(testHits)}/${String(groundTruth.tests.length)}`,
+      graded_against: GRADED_AGAINST,
     };
   }
   if (taskId === "package_map") {
@@ -440,25 +486,26 @@ function gradeAnswer(
       const short = p.startsWith(prefix) ? p.slice(prefix.length) : p;
       return txt.includes(short) || txt.includes(base);
     }).length;
-    const score = hubs.length > 0 ? (matched / hubs.length) * 100 : 0;
+    const score = (matched / hubs.length) * 100;
     return {
       recall_pct: Number(score.toFixed(1)),
       accuracy_detail: `top5_hubs=${String(matched)}/${String(hubs.length)}`,
+      graded_against: GRADED_AGAINST,
     };
   }
   const hasCount = answerWords.has(String(groundTruth.envDecls));
   const fileHits = groundTruth.envKeyFiles.filter((p) => txt.includes(p)).length;
-  const keyRatio =
-    groundTruth.envKeyFiles.length > 0 ? fileHits / groundTruth.envKeyFiles.length : 0;
+  const keyRatio = fileHits / groundTruth.envKeyFiles.length;
   const score = (hasCount ? 40 : 0) + keyRatio * 60;
   return {
     recall_pct: Number(score.toFixed(1)),
     accuracy_detail: `exact${String(groundTruth.envDecls)}=${hasCount ? "yes" : "no"}, key_files=${String(fileHits)}/${String(groundTruth.envKeyFiles.length)}`,
+    graded_against: GRADED_AGAINST,
   };
 }
 
 function setupWorktrees(): void {
-  console.log("\n[2/4] Setting up isolated baseline worktree and deriving codemap ground truth...");
+  console.log("\n[2/4] Setting up isolated baseline worktree...");
   cleanupWorktrees();
   mkdirSync(BENCH_TMP, { recursive: true });
 
@@ -480,61 +527,8 @@ function setupWorktrees(): void {
     writeFileSync(excludePath, `${savedGitExclude.trimEnd()}\n${extraExcludes.join("\n")}\n`);
   }
 
-  const verifyImp: unknown = JSON.parse(
-    execFileSync(CODEMAP_BIN, ["impact", PIPELINE_PATH, "--json"], {
-      cwd: CODEMAP_DIR,
-      encoding: "utf8",
-    }),
-  );
-  if (!validateImpact(verifyImp)) {
-    throw new Error(
-      `codemap impact --json fails its output schema: ${ajv2020.errorsText(validateImpact.errors)}`,
-    );
-  }
-  const verifyMap: unknown = JSON.parse(
-    execFileSync(CODEMAP_BIN, ["map", "--focus", COMPILER_SRC, "--limit", "5", "--json"], {
-      cwd: CODEMAP_DIR,
-      encoding: "utf8",
-    }),
-  );
-  if (!validateRepoMap(verifyMap)) {
-    throw new Error(
-      `codemap map --json fails its output schema: ${ajv2020.errorsText(validateRepoMap.errors)}`,
-    );
-  }
-  const verifySym: unknown = JSON.parse(
-    execFileSync(CODEMAP_BIN, ["symbols", "Environment", "--json"], {
-      cwd: CODEMAP_DIR,
-      encoding: "utf8",
-    }),
-  );
-  if (!validateSymbolSearch(verifySym)) {
-    throw new Error(
-      `codemap symbols --json fails its output schema: ${ajv2020.errorsText(validateSymbolSearch.errors)}`,
-    );
-  }
-
-  const directImporters = verifyImp.dependents
-    .filter((d) => d.depth === 1)
-    .map((d) => posix.join(posix.basename(posix.dirname(d.path)), posix.basename(d.path)));
-  const tests = verifyImp.tests.map((p) => posix.basename(p));
-  const mapFiles = verifyMap.files.map((f) => f.path);
-  const envKeyFiles = Array.from(new Set(verifySym.hits.map((h) => posix.basename(h.path)))).slice(
-    0,
-    5,
-  );
-
-  groundTruth = {
-    totalDependents: verifyImp.total_dependents,
-    directImporters,
-    tests,
-    top5Hubs: mapFiles,
-    envDecls: verifySym.total_hits,
-    envKeyFiles,
-  };
-
   console.log(
-    `   ✓ Ground truth derived from ${CODEMAP_DIR}: ${String(groundTruth.totalDependents)} dependents, ${String(groundTruth.tests.length)} tests, top-5 hubs (${mapFiles.map((p) => posix.basename(p)).join(", ")}), ${String(groundTruth.envDecls)} Environment decls`,
+    `   ✓ Grading against the ${GRADED_AGAINST}: ${String(groundTruth.totalDependents)} dependents, ${String(groundTruth.tests.length)} tests, top-5 hubs (${groundTruth.top5Hubs.map((p) => posix.basename(p)).join(", ")}), ${String(groundTruth.envDecls)} ${SYMBOL_QUERY} decls`,
   );
 
   // Stage canonical Codex workspace skill and canonical Antigravity workspace plugin (zero .agents/, zero hooks.json)
@@ -681,6 +675,7 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     duration_ms: Math.round(performance.now() - startedAt),
     cost_usd: Number(result.total_cost_usd.toFixed(4)),
     ...grade,
+    answer: fullAnswer,
     answer_preview: fullAnswer.slice(0, 260),
   };
 }
@@ -766,6 +761,7 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
     codemap_tool_calls: codemapCalls,
     duration_ms: durationMs,
     ...grade,
+    answer: lastMessage,
     answer_preview: lastMessage.slice(0, 260),
   };
 }
@@ -860,6 +856,7 @@ async function runAntigravity(
     spillovers,
     duration_ms: durationMs,
     ...grade,
+    answer: fullAnswer,
     answer_preview: fullAnswer.slice(0, 260),
   };
 }
@@ -949,6 +946,7 @@ async function runHermes(
     duration_ms: durationMs,
     cost_usd: Number(report.estimated_cost_usd.toFixed(4)),
     ...grade,
+    answer: fullAnswer,
     answer_preview: fullAnswer.slice(0, 260),
   };
 }

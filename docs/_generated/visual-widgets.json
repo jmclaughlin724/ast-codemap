@@ -3,120 +3,27 @@
     "repo": "facebook/react",
     "commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
     "indexed_files": 4584,
-    "index_db_bytes": 11046912,
-    "import_edges": 4152
+    "index_db_bytes": 11087872,
+    "import_edges": 4934
   },
   "blast_radius": {
     "path": "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts",
-    "dependents": 148,
-    "direct_dependents": 4,
-    "deeper_dependents": 144,
-    "grep_files": 40,
-    "grep_true_positives": 12,
-    "grep_false_positives": 27,
-    "grep_false_negatives": 136,
-    "grep_recall_pct": 8.108108108108109,
-    "impact_ms": 9.189625,
-    "impact_json_bytes": 15554
-  },
-  "covering_tests": {
-    "suites": [
-      "compiler/packages/babel-plugin-react-compiler/src/__tests__/CodegenReactiveFunction-test.ts",
-      "compiler/packages/babel-plugin-react-compiler/src/__tests__/DisjointSet-test.ts",
-      "compiler/packages/babel-plugin-react-compiler/src/__tests__/Logger-test.ts",
-      "compiler/packages/babel-plugin-react-compiler/src/__tests__/parseConfigPragma-test.ts",
-      "compiler/packages/eslint-plugin-react-compiler/__tests__/RustBackendComparison-test.ts",
-      "compiler/packages/eslint-plugin-react-compiler/__tests__/shared-utils.ts",
-      "packages/eslint-plugin-react-hooks/__tests__/ESLintRuleExhaustiveDeps-test.js",
-      "packages/eslint-plugin-react-hooks/__tests__/ESLintRulesOfHooks-test.js"
-    ],
-    "glob_true_positives": 0,
-    "grep_true_positives": 0,
-    "grep_recall_pct": 0.0
+    "impact_ms": 9.175042,
+    "impact_json_bytes": 15641
   },
   "hubs": {
     "focus": "compiler/packages/babel-plugin-react-compiler/src",
-    "hubs": [
-      {
-        "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/HIR.ts",
-        "importers": 51,
-        "transitive_dependents": 157,
-        "glob_hit": false
-      },
-      {
-        "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/index.ts",
-        "importers": 66,
-        "transitive_dependents": 157,
-        "glob_hit": true
-      },
-      {
-        "path": "compiler/packages/babel-plugin-react-compiler/src/CompilerError.ts",
-        "importers": 69,
-        "transitive_dependents": 153,
-        "glob_hit": false
-      },
-      {
-        "path": "compiler/packages/babel-plugin-react-compiler/src/Utils/Result.ts",
-        "importers": 12,
-        "transitive_dependents": 154,
-        "glob_hit": false
-      },
-      {
-        "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/SourceLocation.ts",
-        "importers": 7,
-        "transitive_dependents": 154,
-        "glob_hit": false
-      },
-      {
-        "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/Environment.ts",
-        "importers": 24,
-        "transitive_dependents": 148,
-        "glob_hit": false
-      },
-      {
-        "path": "compiler/packages/babel-plugin-react-compiler/src/Utils/utils.ts",
-        "importers": 49,
-        "transitive_dependents": 155,
-        "glob_hit": false
-      },
-      {
-        "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/Types.ts",
-        "importers": 4,
-        "transitive_dependents": 143,
-        "glob_hit": false
-      },
-      {
-        "path": "compiler/packages/babel-plugin-react-compiler/src/index.ts",
-        "importers": 54,
-        "transitive_dependents": 153,
-        "glob_hit": true
-      },
-      {
-        "path": "compiler/packages/babel-plugin-react-compiler/src/HIR/visitors.ts",
-        "importers": 41,
-        "transitive_dependents": 145,
-        "glob_hit": false
-      }
-    ],
-    "glob_files": 17,
-    "glob_true_positives": 2,
-    "glob_recall_pct": 20.0,
-    "map_ms": 27.226459000000002
+    "limit": 10,
+    "map_ms": 33.295708
   },
   "symbols": [
     {
       "query": "Environment",
-      "grep_lines": 1071,
-      "declarations": 28,
-      "grep_precision_pct": 2.6143790849673203,
-      "search_ms": 3.943917
+      "search_ms": 1.490084
     },
     {
       "query": "lower",
-      "grep_lines": 1627,
-      "declarations": 67,
-      "grep_precision_pct": 4.1180086047941,
-      "search_ms": 1.0460420000000001
+      "search_ms": 0.468916
     }
   ],
   "coupling": {
@@ -127,7 +34,7 @@
     "recall_pct": 100.0,
     "grep_pairs": 0,
     "grep_recall_pct": 0.0,
-    "ownership_ms": 0.693291,
+    "ownership_ms": 0.322959,
     "strongest_pair": {
       "a": "src/mod_0.ts",
       "b": "src/schema_0.sql",
@@ -139,39 +46,39 @@
   "micro": [
     {
       "name": "codeowners/owners_of_every_tracked_file",
-      "median_ms": 2.978574666666667
+      "median_ms": 7.450848214285714
     },
     {
       "name": "codeowners/parse",
-      "median_ms": 3.1868698125
+      "median_ms": 1.3871893509615385
     },
     {
       "name": "graph/load_and_pagerank",
-      "median_ms": 7.196735142857142
+      "median_ms": 9.145007
     },
     {
       "name": "history/full_60_commits",
-      "median_ms": 11.250979165714286
+      "median_ms": 3.8743903182870367
     },
     {
       "name": "hooks/post_edit_unchanged",
-      "median_ms": 8.7813458
+      "median_ms": 25.81527075
     },
     {
       "name": "hooks/pre_edit_repeat",
-      "median_ms": 3.978177846153846
+      "median_ms": 4.233862875
     },
     {
       "name": "hooks/session_start",
-      "median_ms": 171.9808125
+      "median_ms": 112.4402915
     },
     {
       "name": "index/first_sync",
-      "median_ms": 778.2928140714286
+      "median_ms": 792.603125125
     },
     {
       "name": "index/resync_unchanged",
-      "median_ms": 36.28680851904762
+      "median_ms": 54.07686332575758
     }
   ]
 }

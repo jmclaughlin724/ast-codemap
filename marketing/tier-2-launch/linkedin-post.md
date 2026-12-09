@@ -41,8 +41,8 @@ We measured this directly on `facebook/react`:
 So I built `ast-codemap` (MIT open source) — a single local Rust + SQLite binary (`codemap`) that builds a deterministic AST import graph, `CODEOWNERS` map, and rename-aware git co-change history on your laptop (fast incremental sync, zero cloud bytes, zero telemetry).
 
 We headlessly A/B benchmarked 4 coding agents on `facebook/react`:
-→ Claude Code (Opus): far fewer turns · fewer tokens · full recall
-→ Google Antigravity: fewer total tokens (the largest cut on Blast Radius) · full recall
+→ Claude Code (Opus): far fewer turns · fewer tokens
+→ Google Antigravity: fewer total tokens (the largest cut on Blast Radius)
 → OpenAI Codex: fewer total tokens (the largest cut on Blast Radius) · faster
 → Nous Hermes: far fewer total tokens · faster
 
