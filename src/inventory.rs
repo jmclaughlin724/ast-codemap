@@ -432,14 +432,25 @@ fn gitattributes_stamp(repo: &Repo) -> String {
     s
 }
 
-fn build_js_workspaces_from_rels(root: &Path, mut rels: Vec<&str>) -> HashMap<String, PathBuf> {
+/// What the work tree's `package.json` files declare for JS and TS files.
+#[derive(Default)]
+struct NpmPackages {
+    /// Package name to its directory, for workspace specifiers.
+    workspaces: HashMap<String, PathBuf>,
+    /// Directories, relative to the work tree, whose `package.json` lists the `jest` runner in
+    /// `dependencies` or `devDependencies`. Jest takes that directory as its `rootDir` and
+    /// selects its test files with `testMatch`.
+    jest_roots: Vec<String>,
+}
+
+fn npm_packages_from_rels(root: &Path, mut rels: Vec<&str>) -> NpmPackages {
     rels.sort_by(|a, b| {
         a.matches('/')
             .count()
             .cmp(&b.matches('/').count())
             .then_with(|| a.cmp(b))
     });
-    let mut map = HashMap::new();
+    let mut out = NpmPackages::default();
     for rel in rels {
         let abs = root.join(rel);
         let Ok(raw) = std::fs::read_to_string(&abs) else {
@@ -448,23 +459,34 @@ fn build_js_workspaces_from_rels(root: &Path, mut rels: Vec<&str>) -> HashMap<St
         let Ok(pkg) = serde_json::from_str::<nodejs_package_json::PackageJson>(&raw) else {
             continue;
         };
-        let Some(name) = pkg.name.filter(|n| !n.is_empty()) else {
-            continue;
-        };
-        if let Some(dir) = abs.parent() {
-            map.entry(name).or_insert_with(|| dir.to_path_buf());
+        if [&pkg.dependencies, &pkg.dev_dependencies]
+            .into_iter()
+            .flatten()
+            .any(|deps| deps.contains_key("jest"))
+        {
+            out.jest_roots.push(
+                rel.rsplit_once('/')
+                    .map_or_else(String::new, |(dir, _)| dir.to_string()),
+            );
+        }
+        if let Some(name) = pkg.name.filter(|n| !n.is_empty())
+            && let Some(dir) = abs.parent()
+        {
+            out.workspaces
+                .entry(name)
+                .or_insert_with(|| dir.to_path_buf());
         }
     }
-    map
+    out
 }
 
-fn build_js_workspaces(root: &Path, manifests: &[Manifest]) -> HashMap<String, PathBuf> {
+fn npm_packages(root: &Path, manifests: &[Manifest]) -> NpmPackages {
     let rels: Vec<&str> = manifests
         .iter()
         .filter(|m| m.kind == ManifestKind::Npm)
         .map(|m| m.rel.as_str())
         .collect();
-    build_js_workspaces_from_rels(root, rels)
+    npm_packages_from_rels(root, rels)
 }
 
 fn build_js_workspaces_from_db(root: &Path, conn: &Connection) -> Result<HashMap<String, PathBuf>> {
@@ -473,33 +495,10 @@ fn build_js_workspaces_from_db(root: &Path, conn: &Connection) -> Result<HashMap
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let refs: Vec<&str> = rels.iter().map(String::as_str).collect();
-    Ok(build_js_workspaces_from_rels(root, refs))
+    Ok(npm_packages_from_rels(root, refs).workspaces)
 }
 
-/// Directories, relative to the work tree, whose `package.json` lists the `jest` runner in
-/// `dependencies` or `devDependencies`. Jest takes a package's directory as its `rootDir`
-/// and selects that directory's test files with `testMatch`.
-fn jest_roots(root: &Path, manifests: &[Manifest]) -> Vec<String> {
-    manifests
-        .iter()
-        .filter(|m| m.kind == ManifestKind::Npm)
-        .filter_map(|m| {
-            let raw = std::fs::read_to_string(root.join(&m.rel)).ok()?;
-            let pkg = serde_json::from_str::<nodejs_package_json::PackageJson>(&raw).ok()?;
-            [&pkg.dependencies, &pkg.dev_dependencies]
-                .into_iter()
-                .flatten()
-                .any(|deps| deps.contains_key("jest"))
-                .then(|| {
-                    m.rel
-                        .rsplit_once('/')
-                        .map_or_else(String::new, |(dir, _)| dir.to_string())
-                })
-        })
-        .collect()
-}
-
-/// The [`jest_roots`] the last sync recorded.
+/// The [`NpmPackages::jest_roots`] the last sync recorded.
 pub fn cached_jest_roots(conn: &Connection) -> Result<Vec<String>> {
     get_meta(conn, "jest_roots")?.map_or(Ok(Vec::new()), |json| Ok(serde_json::from_str(&json)?))
 }
@@ -595,15 +594,18 @@ pub fn sync_with_scan(
         ex.clear_cache();
     }
 
-    let js_workspaces = if changed
+    let npm_read = changed
         .iter()
         .any(|c| matches!(c.lang, Some(Lang::TypeScript | Lang::JavaScript)))
         || js_cfg_changed
-        || !removed.is_empty()
-    {
-        build_js_workspaces(&repo.root, &scan.manifests)
+        || !removed.is_empty();
+    let NpmPackages {
+        workspaces: js_workspaces,
+        jest_roots,
+    } = if npm_read {
+        npm_packages(&repo.root, &scan.manifests)
     } else {
-        HashMap::<String, PathBuf>::new()
+        NpmPackages::default()
     };
 
     let work: Vec<Work> = changed
@@ -716,7 +718,7 @@ pub fn sync_with_scan(
         };
         if js_cfg_changed || added_any || !all_removed.is_empty() {
             let ws = if js_workspaces.is_empty() {
-                build_js_workspaces(&repo.root, &scan.manifests)
+                npm_packages(&repo.root, &scan.manifests).workspaces
             } else {
                 js_workspaces
             };
@@ -772,8 +774,13 @@ pub fn sync_with_scan(
         })?;
     }
     if js_cfg_changed || store.meta("jest_roots")?.is_none() {
-        let roots = serde_json::to_string(&jest_roots(&repo.root, &scan.manifests))?;
-        store.write(|tx| set_meta(tx, "jest_roots", &roots))?;
+        let roots = if npm_read {
+            jest_roots
+        } else {
+            npm_packages(&repo.root, &scan.manifests).jest_roots
+        };
+        let json = serde_json::to_string(&roots)?;
+        store.write(|tx| set_meta(tx, "jest_roots", &json))?;
     }
     report.notes.extend(index_notes(store.conn())?);
     report.files = store

@@ -7,6 +7,7 @@ use std::{
 };
 
 use anyhow::Result;
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use oxc::{
     allocator::Allocator,
     ast::{
@@ -17,7 +18,7 @@ use oxc::{
             TSAccessibility,
         },
     },
-    codegen::{Codegen, CodegenOptions, CommentOptions},
+    codegen::{Codegen, CodegenOptions, CommentOptions, Context, Gen},
     isolated_declarations::{IsolatedDeclarations, IsolatedDeclarationsOptions},
     parser::Parser,
     semantic::{Semantic, SemanticBuilder},
@@ -319,42 +320,42 @@ pub fn extract(
     })
 }
 
-/// True when Jest's default `testMatch` selects the work-tree path `rel`:
-/// `**/__tests__/**/*.?([mc])[jt]s?(x)` or `**/?(*.)+(spec|test).?([mc])[jt]s?(x)`, outside
-/// `/node_modules/`, the default `testPathIgnorePatterns` (`jest-config` 30.4.2,
-/// `build/index.js` lines 115 and 116). A package's own Jest configuration is not read.
-pub fn jest_default_test_match(rel: &str) -> bool {
-    let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
-    let mut dirs = dir.split('/');
-    if dirs.clone().any(|d| d == "node_modules") {
-        return false;
-    }
-    // `.?([mc])[jt]s?(x)`
-    let stem = ["", "m", "c"].into_iter().find_map(|module| {
-        ["j", "t"].into_iter().find_map(|lang| {
-            ["x", ""]
-                .into_iter()
-                .find_map(|jsx| name.strip_suffix(&format!(".{module}{lang}s{jsx}")))
+/// Jest's default test-file selection (`jest-config` 30.4.2, `build/index.js` lines 115 and
+/// 116), matched by `globset`: `testMatch` is `**/__tests__/**/*.?([mc])[jt]s?(x)` and
+/// `**/?(*.)+(spec|test).?([mc])[jt]s?(x)`, and `testPathIgnorePatterns` is `/node_modules/`.
+/// `globset` has no repetition, so `+(spec|test)` matches one `spec` or `test`. A package's
+/// own Jest configuration is not read.
+pub struct JestDefaults {
+    test_match: GlobSet,
+    ignore: GlobSet,
+}
+
+impl JestDefaults {
+    pub fn new() -> Result<JestDefaults> {
+        let mut test_match = GlobSetBuilder::new();
+        for glob in [
+            "**/__tests__/**/*.{,m,c}{j,t}s{,x}",
+            "**/{*.,}{spec,test}.{,m,c}{j,t}s{,x}",
+        ] {
+            test_match.add(
+                GlobBuilder::new(glob)
+                    .literal_separator(true)
+                    .empty_alternates(true)
+                    .build()?,
+            );
+        }
+        let mut ignore = GlobSetBuilder::new();
+        ignore.add(GlobBuilder::new("**/node_modules/**").build()?);
+        Ok(JestDefaults {
+            test_match: test_match.build()?,
+            ignore: ignore.build()?,
         })
-    });
-    let Some(stem) = stem else {
-        return false;
-    };
-    if dirs.any(|d| d == "__tests__") {
-        return true;
     }
-    // `?(*.)+(spec|test)`: the text after the last dot is `spec` or `test`, one or more times.
-    let mut rest = stem.rsplit_once('.').map_or(stem, |(_, last)| last);
-    if rest.is_empty() {
-        return false;
+
+    /// True when the defaults select the work-tree path `rel`.
+    pub fn selects(&self, rel: &str) -> bool {
+        self.test_match.is_match(rel) && !self.ignore.is_match(rel)
     }
-    while let Some(next) = rest
-        .strip_prefix("spec")
-        .or_else(|| rest.strip_prefix("test"))
-    {
-        rest = next;
-    }
-    rest.is_empty()
 }
 
 fn is_test_call(callee: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
@@ -695,27 +696,10 @@ fn collect_class_members(
     Ok(())
 }
 
-fn normalize_header(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut in_space = false;
-    for ch in raw.trim().chars() {
-        if ch.is_whitespace() {
-            if !in_space {
-                out.push(' ');
-                in_space = true;
-            }
-        } else {
-            out.push(ch);
-            in_space = false;
-        }
-    }
-    out
-}
-
 const MAX_SYMBOL_SIGNATURE_CHARS: usize = 240;
 
 fn truncate_signature(raw: &str, max_chars: usize) -> String {
-    let normalized = normalize_header(raw);
+    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if normalized.chars().count() <= max_chars {
         return normalized;
     }
@@ -744,28 +728,29 @@ struct Declarations {
     signatures: HashMap<String, String>,
 }
 
+/// One statement as `oxc::codegen` prints it, without comments.
+fn printed(stmt: &Statement<'_>) -> String {
+    let mut codegen = Codegen::new().with_options(CodegenOptions {
+        comments: CommentOptions::disabled(),
+        ..CodegenOptions::default()
+    });
+    stmt.print(&mut codegen, Context::default());
+    codegen.into_source_text()
+}
+
 /// Emit TypeScript `.d.ts` skeletons and signatures strictly via upstream
 /// `oxc::isolated_declarations::IsolatedDeclarations` + `oxc::codegen::Codegen`.
 fn ts_declarations<'a>(alloc: &'a Allocator, program: &Program<'a>) -> Declarations {
-    let mut dts =
+    let dts =
         IsolatedDeclarations::new(alloc, IsolatedDeclarationsOptions::default()).build(program);
-    dts.program
-        .body
-        .retain(|stmt| !matches!(stmt, Statement::ImportDeclaration(_)));
-    let code = Codegen::new()
-        .with_options(CodegenOptions {
-            comments: CommentOptions::disabled(),
-            ..CodegenOptions::default()
-        })
-        .build(&dts.program)
-        .code;
-
-    let reparse_alloc = Allocator::default();
-    let reparsed = Parser::new(&reparse_alloc, &code, SourceType::d_ts()).parse();
     let mut signatures: HashMap<String, String> = HashMap::new();
     let mut skeleton_parts: Vec<String> = Vec::new();
-    for stmt in &reparsed.program.body {
-        let text = stmt.span().source_text(&code).trim();
+    for stmt in &dts.program.body {
+        if matches!(stmt, Statement::ImportDeclaration(_)) {
+            continue;
+        }
+        let code = printed(stmt);
+        let text = code.trim();
         if text.is_empty() {
             continue;
         }
@@ -794,20 +779,11 @@ fn ts_declarations<'a>(alloc: &'a Allocator, program: &Program<'a>) -> Declarati
 
 /// Emit plain JavaScript declaration skeletons via upstream `oxc::codegen::Codegen`.
 fn js_declarations(program: &Program<'_>, exported: &HashSet<String>) -> Declarations {
-    let code = Codegen::new()
-        .with_options(CodegenOptions {
-            comments: CommentOptions::disabled(),
-            ..CodegenOptions::default()
-        })
-        .build(program)
-        .code;
-    let alloc = Allocator::default();
-    let reparsed = Parser::new(&alloc, &code, SourceType::jsx()).parse();
     let mut parts = Vec::new();
     let mut signatures = HashMap::new();
-    for decl in top_level_declarations(&reparsed.program) {
-        let text = decl.stmt.span().source_text(&code).trim();
-        let first_line = text.lines().next().unwrap_or(text).trim();
+    for decl in top_level_declarations(program) {
+        let code = printed(decl.stmt);
+        let first_line = code.trim().lines().next().unwrap_or_default().trim();
         if first_line.is_empty() {
             continue;
         }
@@ -872,12 +848,7 @@ fn declared_names(d: &Declaration<'_>) -> Vec<String> {
             .flat_map(|decl| decl.id.get_binding_identifiers())
             .map(|id| id.name.to_string())
             .collect(),
-        Declaration::FunctionDeclaration(f) => f.id.iter().map(|i| i.name.to_string()).collect(),
-        Declaration::ClassDeclaration(c) => c.id.iter().map(|i| i.name.to_string()).collect(),
-        Declaration::TSTypeAliasDeclaration(t) => vec![t.id.name.to_string()],
-        Declaration::TSInterfaceDeclaration(i) => vec![i.id.name.to_string()],
-        Declaration::TSEnumDeclaration(e) => vec![e.id.name.to_string()],
-        _ => Vec::new(),
+        _ => d.id().iter().map(|id| id.name.to_string()).collect(),
     }
 }
 
@@ -993,13 +964,14 @@ mod tests {
             "node_modules/x/__tests__/a.js",
             "src/a.tests.ts",
         ];
+        let jest = JestDefaults::new()?;
         for path in selected {
-            if !jest_default_test_match(path) {
+            if !jest.selects(path) {
                 bail!("Jest's default testMatch selects {path}");
             }
         }
         for path in skipped {
-            if jest_default_test_match(path) {
+            if jest.selects(path) {
                 bail!("Jest's default testMatch does not select {path}");
             }
         }

@@ -16,7 +16,7 @@ use crate::{
     graph::Graph,
     history::{self, Coupled, Developer},
     inventory::{cached_jest_roots, index_notes, is_unresolved_import},
-    lang::js::jest_default_test_match,
+    lang::js::JestDefaults,
     owners::{CodeOwners, Owned, OwnersError},
     project::{self, GitState, ManifestInfo},
     repo::{Lang, Repo, rel_string},
@@ -478,13 +478,14 @@ fn test_files(ctx: &Ctx<'_>) -> Result<HashSet<String>> {
         .collect::<rusqlite::Result<_>>()?;
     let jest_roots = cached_jest_roots(ctx.conn())?;
     if !jest_roots.is_empty() {
+        let jest = JestDefaults::new()?;
         let candidates: Vec<String> = ctx
             .conn()
             .prepare("SELECT path FROM files WHERE lang IN (?1, ?2) AND has_tests = 0")?
             .query_map(params![Lang::TypeScript, Lang::JavaScript], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         out.extend(candidates.into_iter().filter(|path| {
-            jest_roots.iter().any(|root| under(path, Some(root))) && jest_default_test_match(path)
+            jest_roots.iter().any(|root| under(path, Some(root))) && jest.selects(path)
         }));
     }
     for w in crate::inventory::cached_workspaces(ctx.conn())? {
