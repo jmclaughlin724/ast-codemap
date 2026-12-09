@@ -154,7 +154,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - `npm run marketing:assets` exits zero and the manifest validates.
 - Check: `npm run marketing:assets`
 - Predecessors: T4, T5.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; `npm run marketing:assets` exit 0 (11 PNGs, 8 MP4s, 6 GIFs); the manifest hash equals the SHA-256 of the benchmark JSON; four rendered PNGs and a race frame were checked against values computed from the JSON. The ROI card (card 08) is deleted because its cells assumed 20 tasks per developer per day, which no file holds. Remaining digit literals are palette, layout, ordinals, URLs, asset names and ffmpeg arguments.
 
 ## T10. Components run typed scripts and show only measured values
 

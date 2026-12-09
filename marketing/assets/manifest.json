@@ -1,78 +1,72 @@
 {
   "version": "0.3.1",
-  "benchmarks_sha256": "f92f1deb9a577438fc96948f76c04a8cd0d4298121358e51234b25ef60b5316e",
+  "benchmarks_sha256": "2a86ae5ddaaac13b15f86dbbfa1c7b28376e43add8e26e7e2275a33f188b66c2",
   "images": [
     {
       "file": "images/01-anatomy-missed-blast-radius.png",
       "width": 1600,
       "height": 900,
-      "bytes": 59923
+      "bytes": 59784
     },
     {
       "file": "images/02-headless-4-agent-scorecard.png",
       "width": 1600,
       "height": 900,
-      "bytes": 63551
+      "bytes": 64096
     },
     {
       "file": "images/03-codemap-vs-lsp-grep-rag.png",
       "width": 1600,
       "height": 900,
-      "bytes": 69581
+      "bytes": 69674
     },
     {
       "file": "images/04-ecosystem-architecture.png",
       "width": 1600,
       "height": 900,
-      "bytes": 66717
+      "bytes": 66386
     },
     {
       "file": "images/05-terminal-shot-pretooluse-hook.png",
       "width": 1600,
       "height": 900,
-      "bytes": 58589
+      "bytes": 54104
     },
     {
       "file": "images/06-terminal-shot-sql-cross-lang.png",
       "width": 1600,
       "height": 900,
-      "bytes": 74074
+      "bytes": 70077
     },
     {
       "file": "images/07-terminal-shot-boundaries-toml.png",
       "width": 1600,
       "height": 900,
-      "bytes": 58946
-    },
-    {
-      "file": "images/08-team-token-roi-calculator.png",
-      "width": 1600,
-      "height": 900,
-      "bytes": 60442
+      "bytes": 57424
     },
     {
       "file": "images/linkedin-slide-01-hook.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 52416
+      "bytes": 52882
     },
     {
       "file": "images/linkedin-slide-02-react-proof.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 65123
+      "bytes": 65598
     },
     {
       "file": "images/linkedin-slide-03-guardrails.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 55098
+      "bytes": 54115
     },
     {
       "file": "images/linkedin-slide-04-local-rollout.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 58562
+      "bytes": 57736
     }
   ],
   "videos": [
@@ -82,7 +76,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 23.8,
-      "bytes": 417545
+      "bytes": 443724
     },
     {
       "file": "videos/lifecycle-guardrails-square.mp4",
@@ -90,7 +84,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 18,
-      "bytes": 242007
+      "bytes": 232185
     },
     {
       "file": "videos/zero-touch-install-1080p.mp4",
@@ -98,7 +92,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 15.5,
-      "bytes": 243113
+      "bytes": 242160
     },
     {
       "file": "videos/four-agent-battle-royale-1080p.mp4",
@@ -106,7 +100,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 18.5,
-      "bytes": 397073
+      "bytes": 401355
     },
     {
       "file": "videos/polyglot-sql-cochange-1080p.mp4",
@@ -114,7 +108,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 17,
-      "bytes": 307833
+      "bytes": 278265
     },
     {
       "file": "videos/pagerank-context-crush-square.mp4",
@@ -122,7 +116,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 16,
-      "bytes": 207767
+      "bytes": 207539
     },
     {
       "file": "videos/vertical-short-grep-lie-9x16.mp4",
@@ -130,7 +124,7 @@
       "height": 1920,
       "fps": 24,
       "duration_s": 19,
-      "bytes": 253641
+      "bytes": 251758
     },
     {
       "file": "videos/vertical-short-155x-context-9x16.mp4",
@@ -138,39 +132,39 @@
       "height": 1920,
       "fps": 24,
       "duration_s": 17,
-      "bytes": 230733
+      "bytes": 231065
     }
   ],
   "gifs": [
     {
       "file": "gifs/agent-race-react.gif",
       "width": 1040,
-      "bytes": 543101
+      "bytes": 559280
     },
     {
       "file": "gifs/lifecycle-guardrails-square.gif",
       "width": 760,
-      "bytes": 356282
+      "bytes": 325781
     },
     {
       "file": "gifs/zero-touch-install.gif",
       "width": 1040,
-      "bytes": 272795
+      "bytes": 273428
     },
     {
       "file": "gifs/four-agent-battle-royale.gif",
       "width": 1040,
-      "bytes": 526478
+      "bytes": 533768
     },
     {
       "file": "gifs/polyglot-sql-cochange.gif",
       "width": 1040,
-      "bytes": 372609
+      "bytes": 347528
     },
     {
       "file": "gifs/pagerank-context-crush-square.gif",
       "width": 760,
-      "bytes": 351549
+      "bytes": 354695
     }
   ]
 }

@@ -44,8 +44,7 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
   - `04-ecosystem-architecture.png` — One local Rust + SQLite v3 binary feeding every coding agent harness + CI (`0 cloud bytes`)
   - `05-terminal-shot-pretooluse-hook.png` — Exact `455`-token `PreToolUse` note injected in `4.1 ms` before editing `Pipeline.ts`
   - `06-terminal-shot-sql-cross-lang.png` — Split Rust `sqlx::query_file!` + Go `//go:embed` + `codemap impact` terminal shot
-  - `07-terminal-shot-boundaries-toml.png` — Split `.codemap.toml` `[[boundaries]]` + `9.9 ms` violation check (`0` false cycles on `1,321` `import type`)
-  - `08-team-token-roi-calculator.png` — Scaled solo / 10-dev / 50-dev monthly token, wait-time, and Opus cost savings table
+  - `07-terminal-shot-boundaries-toml.png` — Split `.codemap.toml` `[[boundaries]]` + post-edit violation check (type-only imports excluded from cycles)
 - **Generated 4:5 Portrait Carousel (`marketing/assets/images/`, `1080×1350`):**
   - `linkedin-slide-01-hook.png` through `linkedin-slide-04-rollout.png` — LinkedIn & Reddit swipe deck
 - **Rendered H.264 Launch Videos (`marketing/assets/videos/`, `24 fps yuv420p +faststart`) + 6 Looping GIFs (`marketing/assets/gifs/`):**
