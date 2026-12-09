@@ -27,7 +27,9 @@ import {
 import { measuredAgents, microMedianMs } from "./measurement-lookups.ts";
 import type {
   AgentBenchSummary,
+  MarketingGif,
   MarketingManifest,
+  MarketingVideo,
   RunMetrics,
   RunMode,
   TaskComparison,
@@ -4185,15 +4187,8 @@ async function main() {
     },
   ];
 
-  const videoManifest: {
-    file: string;
-    width: number;
-    height: number;
-    fps: number;
-    duration_s: number;
-    bytes: number;
-  }[] = [];
-  const gifManifest: { file: string; width: number; bytes: number }[] = [];
+  const videoManifest: MarketingVideo[] = [];
+  const gifManifest: MarketingGif[] = [];
 
   async function renderVideos(idx: number): Promise<void> {
     const spec = videoSpecs[idx];

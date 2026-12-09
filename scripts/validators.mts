@@ -90,3 +90,25 @@ export const validateAgyTranscriptStep =
 export const validateHermesUsage = ajvDraft07.compile<HermesUsage>(hermesUsageSchema);
 export const validateReleaseStamp = ajvDraft07.compile<ReleaseStamp>(releaseStampSchema);
 export const validateVisualWidgets = ajv2020.compile<VisualWidgets>(visualWidgetsSchema);
+
+export interface PluginIdentity {
+  version: string;
+  repository: string;
+}
+
+/**
+ * The version and repository of `plugin.json`, validated against the Agent Plugins schema. The
+ * schema makes both optional; the release, the generators and the site need both, so a missing
+ * one is an error. `tests/cli.rs` keeps the version equal to `Cargo.toml`.
+ */
+export function pluginIdentity(manifest: unknown): PluginIdentity {
+  if (!validateAgentPlugin(manifest)) {
+    throw new Error(
+      `plugin.json fails its upstream schema: ${ajv2020.errorsText(validateAgentPlugin.errors)}`,
+    );
+  }
+  if (manifest.version === undefined || manifest.repository === undefined) {
+    throw new Error("plugin.json needs both version and repository");
+  }
+  return { version: manifest.version, repository: manifest.repository };
+}

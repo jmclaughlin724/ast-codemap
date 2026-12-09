@@ -30,10 +30,9 @@ fn main() {
         })
         .collect();
     schemas.sort();
-    assert!(
-        !schemas.is_empty(),
-        "schemas/ holds no *{SCHEMA_SUFFIX} file"
-    );
+    if schemas.is_empty() {
+        panic!("schemas/ holds no *{SCHEMA_SUFFIX} file");
+    }
 
     for (schema, file) in &schemas {
         println!("cargo::rerun-if-changed={schema}");

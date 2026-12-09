@@ -10,7 +10,7 @@ import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.sche
 import type { AgentBenchSummary, AgentId, BenchReport } from "./report-types.ts";
 import {
   ajv2020,
-  validateAgentPlugin,
+  pluginIdentity,
   validateBenchReport,
   validateVisualWidgets,
 } from "./validators.mts";
@@ -19,18 +19,9 @@ const REPO_ROOT = resolve(import.meta.dirname, "..");
 const BENCH_PATH = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
 const WIDGETS_PATH = join(REPO_ROOT, "docs", "_generated", "visual-widgets.json");
 
-/** The version every manifest carries; `tests/cli.rs` keeps it equal to `Cargo.toml`. */
+/** The version every manifest carries. */
 export function readPluginVersion(): string {
-  const manifest: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8"));
-  if (!validateAgentPlugin(manifest)) {
-    throw new Error(
-      `plugin.json fails its upstream schema: ${ajv2020.errorsText(validateAgentPlugin.errors)}`,
-    );
-  }
-  if (manifest.version === undefined) {
-    throw new Error("plugin.json has no version");
-  }
-  return manifest.version;
+  return pluginIdentity(JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8"))).version;
 }
 
 export interface BenchInput {

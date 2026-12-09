@@ -12,12 +12,13 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { render } from "takumi-js";
 import type { FontLoader } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
+import { svgDataUri } from "./generated-inputs.mts";
 import {
   ajv2020,
   validateDiagnostics,
@@ -35,10 +36,7 @@ const OUT_DIR = join(REPO_ROOT, "marketing", "assets", "receipts");
 const CODEMAP_BIN = join(REPO_ROOT, "scripts", "codemap");
 const REACT_CORPUS = join(REPO_ROOT, "target", "bench", "react");
 
-const LOGO_URI = `data:image/svg+xml;base64,${Buffer.from(
-  readFileSync(join(REPO_ROOT, "public", "logo.svg"), "utf8"),
-  "utf8",
-).toString("base64")}`;
+const LOGO_URI = svgDataUri("public/logo.svg");
 
 const PALETTE = {
   bg: "#0E0E0D",
@@ -160,18 +158,20 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
   const topHub = map.files[0];
   let topImpact: ImpactOutput | null = null;
   if (topHub) {
-    try {
-      const impact: unknown = JSON.parse(runCodemapRaw(repoDir, ["impact", topHub.path, "--json"]));
-      topImpact = validateImpact(impact) ? impact : null;
-    } catch {
-      topImpact = null;
+    const impact: unknown = JSON.parse(runCodemapRaw(repoDir, ["impact", topHub.path, "--json"]));
+    if (!validateImpact(impact)) {
+      throw new Error(`codemap impact --json: ${ajv2020.errorsText(validateImpact.errors)}`);
     }
+    topImpact = impact;
   }
   const queryMs = Math.round(performance.now() - t0);
 
   const langs = Array.from(new Set(map.files.map((f) => f.lang).filter((l) => l.length > 0)))
     .slice(0, 3)
     .map((l) => l.toUpperCase());
+  if (langs.length === 0) {
+    throw new Error(`codemap map found no parsed source files in ${repoDir}`);
+  }
 
   const hubs: ReceiptHub[] = map.files.slice(0, 5).map((f, i) => ({
     rank: i + 1,
@@ -199,18 +199,19 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
     subtitle: "Live local SQLite X-Ray",
     stats: [
       { label: "AST FILES", value: String(map.indexed_files) },
-      { label: "TRACKED", value: String(owners.files.length || map.indexed_files) },
+      { label: "TRACKED", value: String(owners.files.length) },
       { label: "QUERY TIME", value: `${String(queryMs)} ms` },
-      { label: "LANGUAGES", value: langs.length > 0 ? langs.join(" · ") : "POLYGLOT" },
+      { label: "LANGUAGES", value: langs.join(" · ") },
     ],
     hubs,
-    hotspot: topHub
-      ? {
-          path: topHub.path,
-          dependents: topImpact ? topImpact.total_dependents : topHub.transitive_dependents,
-          tests: topImpact ? topImpact.tests.length : 0,
-        }
-      : null,
+    hotspot:
+      topHub && topImpact
+        ? {
+            path: topHub.path,
+            dependents: topImpact.total_dependents,
+            tests: topImpact.tests.length,
+          }
+        : null,
     coupling: topCoupling
       ? {
           a: topCoupling.a,
@@ -223,7 +224,7 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
       cycles: diag.import_cycles.length,
       boundaries: diag.boundary_violations.length,
       unresolved: diag.unresolved_imports.length,
-      codeowners: owners.codeowners_file ? "Detected" : "100% Local",
+      codeowners: owners.codeowners_file ? "Detected" : "None",
     },
   };
 }

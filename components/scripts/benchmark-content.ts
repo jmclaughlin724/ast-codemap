@@ -354,11 +354,19 @@ export function completeRuns(entry: TaskComparison | undefined): CompleteRuns | 
 }
 
 function addDetail(sum: TokenDetail, run: RunMetrics): TokenDetail {
+  if (
+    run.fresh_input_tokens === undefined ||
+    run.cached_input_tokens === undefined ||
+    run.output_tokens === undefined ||
+    run.tool_calls === undefined
+  ) {
+    throw new Error(`${run.agent} / ${run.task} / ${run.mode} records no token breakdown`);
+  }
   return {
-    freshInput: sum.freshInput + (run.fresh_input_tokens ?? 0),
-    cached: sum.cached + (run.cached_input_tokens ?? 0),
-    output: sum.output + (run.output_tokens ?? 0),
-    toolCalls: sum.toolCalls + (run.tool_calls ?? 0),
+    freshInput: sum.freshInput + run.fresh_input_tokens,
+    cached: sum.cached + run.cached_input_tokens,
+    output: sum.output + run.output_tokens,
+    toolCalls: sum.toolCalls + run.tool_calls,
   };
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env oxnode
 /**
- * Reproducible headless multi-agent token consumption benchmark on facebook/react
- * (4,584 source files, pinned at edae846a9a17442c00429f2b15375afbfa0376c9).
+ * Reproducible headless multi-agent token consumption benchmark on facebook/react, pinned at
+ * REACT_COMMIT; the report records the indexed file count it measures.
  *
  * Compares "Without codemap" (each harness's native file-search/read tools) vs.
  * "With codemap" (codemap MCP server) in isolated temporary git worktrees across

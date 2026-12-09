@@ -6,7 +6,7 @@
  *   npm run release:verify                  Run all local Rust, Oxc/tsrs, packaging, and Blume audit gates
  *   npm run release:cut [--retag-unpublished]
  *                                           Push master + tag separately, auto-heal dropped/orphaned CI/release
- *                                           runs, and verify GitHub Release (7 assets), crates.io, and Pages.
+ *                                           runs, and verify the GitHub Release assets against its SHA256SUMS, crates.io, and Pages.
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -14,6 +14,7 @@ import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import type { ValidateFunction } from "ajv";
 import { Octokit } from "@octokit/rest";
 import { readPluginVersion, splitLines } from "./generated-inputs.mts";
@@ -101,24 +102,6 @@ function capture(cmd: string, args: string[], opts: CaptureOptions = {}): string
     encoding: "utf8",
     stdio: ["ignore", "pipe", opts.quietStderr ? "ignore" : "pipe"],
   }).trim();
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolvePromise) => {
-    setTimeout(resolvePromise, ms);
-  });
-}
-
-function gitHeadSha(): string {
-  return capture("git", ["rev-parse", "HEAD"]);
-}
-
-function gitBranch(): string {
-  return capture("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
-}
-
-function gitStatusPorcelain(): string {
-  return capture("git", ["status", "--porcelain"]);
 }
 
 function verifyNoJavaScriptFiles(): void {
@@ -322,7 +305,7 @@ function cmdPrepare(version: string | undefined): void {
 function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   const allowDirty = opts.allowDirty ?? false;
   const version = readPluginVersion();
-  const dirty = gitStatusPorcelain().length > 0;
+  const dirty = capture("git", ["status", "--porcelain"]).length > 0;
   log(
     `Verifying ast-codemap v${version} (dirty=${String(dirty)}, allowDirty=${String(allowDirty)})`,
   );
@@ -399,41 +382,12 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   mkdirSync(join(REPO_ROOT, ".blume"), { recursive: true });
   const stamp: ReleaseStamp = {
     version,
-    head_sha: gitHeadSha(),
+    head_sha: capture("git", ["rev-parse", "HEAD"]),
     dirty,
     verified_at: new Date().toISOString(),
   };
   writeFileSync(STAMP_PATH, `${JSON.stringify(stamp, null, 2)}\n`, "utf8");
   log(`✓ All verification gates passed for v${version} (${stamp.head_sha.slice(0, 7)})`);
-}
-
-async function listRunsForSha(octokit: Octokit, sha: string) {
-  const res = await octokit.rest.actions.listWorkflowRunsForRepo({
-    owner: REPO_OWNER,
-    repo: REPO_NAME,
-    head_sha: sha,
-    per_page: 30,
-  });
-  return res.data.workflow_runs;
-}
-
-async function getRunJobs(octokit: Octokit, runId: number) {
-  const res = await octokit.rest.actions.listJobsForWorkflowRun({
-    owner: REPO_OWNER,
-    repo: REPO_NAME,
-    run_id: runId,
-    per_page: 50,
-  });
-  return res.data.jobs;
-}
-
-async function getRun(octokit: Octokit, runId: number) {
-  const res = await octokit.rest.actions.getWorkflowRun({
-    owner: REPO_OWNER,
-    repo: REPO_NAME,
-    run_id: runId,
-  });
-  return res.data;
 }
 
 interface WaitWorkflowArgs {
@@ -467,7 +421,13 @@ async function waitForWorkflowRun({
       );
     }
 
-    const runs = (await listRunsForSha(octokit, sha)).filter(
+    const listed = await octokit.rest.actions.listWorkflowRunsForRepo({
+      owner: REPO_OWNER,
+      repo: REPO_NAME,
+      head_sha: sha,
+      per_page: 30,
+    });
+    const runs = listed.data.workflow_runs.filter(
       (r) =>
         r.name === workflowName &&
         Date.parse(r.created_at) >= minCreatedAtMs - 10_000 &&
@@ -494,13 +454,26 @@ async function waitForWorkflowRun({
         dispatched = true;
         queuedSinceMs = Date.now();
       }
-      await sleep(10_000);
+      await setTimeout(10_000);
       return poll();
     }
 
     activeRunId = candidate.id;
-    const runObj = await getRun(octokit, activeRunId);
-    const jobs = await getRunJobs(octokit, activeRunId);
+    const runObj = (
+      await octokit.rest.actions.getWorkflowRun({
+        owner: REPO_OWNER,
+        repo: REPO_NAME,
+        run_id: activeRunId,
+      })
+    ).data;
+    const jobs = (
+      await octokit.rest.actions.listJobsForWorkflowRun({
+        owner: REPO_OWNER,
+        repo: REPO_NAME,
+        run_id: activeRunId,
+        per_page: 50,
+      })
+    ).data.jobs;
 
     if (runObj.status === "completed") {
       if (runObj.conclusion === "success") {
@@ -539,7 +512,7 @@ async function waitForWorkflowRun({
       log(`… ${workflowName} run ${String(activeRunId)} [${runObj.status}] ${summary}`);
     }
 
-    await sleep(15_000);
+    await setTimeout(15_000);
     return poll();
   }
 
@@ -551,17 +524,18 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   const version = readPluginVersion();
   const tag = `v${version}`;
 
-  if (gitBranch() !== "master") {
-    fail(`Releases must be cut from master (currently on ${gitBranch()}).`);
+  const branch = capture("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (branch !== "master") {
+    fail(`Releases must be cut from master (currently on ${branch}).`);
   }
-  const porcelain = gitStatusPorcelain();
+  const porcelain = capture("git", ["status", "--porcelain"]);
   if (porcelain.length > 0) {
     fail(
       `Working tree is not clean. Commit or stash all changes before cutting ${tag}:\n${porcelain}`,
     );
   }
 
-  const head = gitHeadSha();
+  const head = capture("git", ["rev-parse", "HEAD"]);
   let alreadyVerified = false;
   if (existsSync(STAMP_PATH)) {
     const stamp: unknown = JSON.parse(readFileSync(STAMP_PATH, "utf8"));
@@ -707,7 +681,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     log(
       `… Waiting for crates.io index for ast-codemap ${version} (HTTP ${String(check.status)}, attempt ${String(attempt)}/6)`,
     );
-    await sleep(5_000);
+    await setTimeout(5_000);
     return pollCratesIo(attempt + 1);
   }
   const crateLive = await pollCratesIo(1);
@@ -739,7 +713,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   });
 
   log(
-    `✓ RELEASE ${tag} COMPLETE — GitHub Release (7 assets), crates.io, CI, and GitHub Pages are all verified green.`,
+    `✓ RELEASE ${tag} COMPLETE — GitHub Release assets, crates.io, CI, and GitHub Pages are all verified green.`,
   );
 }
 

@@ -225,7 +225,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance: every bullet holds a quotation and a locator, and `npm run audit` exits zero.
 - Check: `npm run validate && npm run audit`
 - Predecessors: T1, T2, T3, T7, T13.
-- Status (2026-12-09): completed; `npm run validate && npm run audit` exit 0; every bullet under "Verified missing native upstream capabilities" holds a verbatim quotation and a locator (35 quotations rechecked with `grep -F` against the fetched sources). Follow-ups applied: SchemaStore's Claude Code plugin and marketplace schemas are downloaded and validated in `release.mts`; `AgyPrintResult` gained the documented optional `error`, `structured_output` and `json_schema`; the Codex matcher is the exact name `apply_patch`.
+- Status (2026-12-09): completed; `npm run validate && npm run audit` exit 0; every bullet under "Verified missing native upstream capabilities" holds a verbatim quotation and a locator (35 quotations rechecked with `grep -F` against the fetched sources). Follow-ups applied: SchemaStore's Claude Code plugin and marketplace schemas are downloaded and validated in `release.mts`; `AgyPrintResult` gained the documented optional `error`, `structured_output` and `json_schema`; the Codex matcher is the anchored literal `^apply_patch$` (restored on 2026-12-09 after the second verifier audit, per AGENTS.md "anchor Codex literals").
 
 ## T15. Full verification and verifier verdict
 

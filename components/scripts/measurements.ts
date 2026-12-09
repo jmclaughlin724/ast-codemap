@@ -5,17 +5,17 @@
  */
 
 import benchJson from "../../docs/_generated/headless-agent-benchmarks.json";
-import type { AgentPluginsManifest } from "../../docs/_generated/types/agent-plugin.schema.ts";
 import type { VisualWidgets } from "../../docs/_generated/types/visual-widgets.schema.ts";
 import widgetsJson from "../../docs/_generated/visual-widgets.json";
 import pluginJson from "../../plugin.json";
 import type { BenchReport } from "../../scripts/report-types.ts";
 import {
   ajv2020,
-  validateAgentPlugin,
+  pluginIdentity,
   validateBenchReport,
   validateVisualWidgets,
 } from "../../scripts/validators.mts";
+import type { PluginIdentity } from "../../scripts/validators.mts";
 import { fileName } from "./format.ts";
 
 function validatedReport(): BenchReport {
@@ -38,29 +38,14 @@ function validatedWidgets(): VisualWidgets {
   return candidate;
 }
 
-function validatedPlugin(): AgentPluginsManifest {
-  const candidate: unknown = pluginJson;
-  if (!validateAgentPlugin(candidate)) {
-    throw new Error(
-      `plugin.json fails its schema: ${ajv2020.errorsText(validateAgentPlugin.errors)}`,
-    );
-  }
-  return candidate;
-}
-
 export const report: BenchReport = validatedReport();
 export const widgets: VisualWidgets = validatedWidgets();
-const plugin: AgentPluginsManifest = validatedPlugin();
+const plugin: PluginIdentity = pluginIdentity(pluginJson);
 
 if (report.corpus.repo !== widgets.corpus.repo || report.corpus.commit !== widgets.corpus.commit) {
   throw new Error(
     `The two data files measured different corpora: ${report.corpus.repo}@${report.corpus.commit} and ${widgets.corpus.repo}@${widgets.corpus.commit}`,
   );
-}
-
-// The Agent Plugins schema makes both fields optional; the site shows both, so they are required here.
-if (plugin.version === undefined || plugin.repository === undefined) {
-  throw new Error("plugin.json: the site needs both version and repository");
 }
 
 export const pluginVersion: string = plugin.version;
