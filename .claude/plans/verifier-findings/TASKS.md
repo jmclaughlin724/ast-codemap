@@ -193,7 +193,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance: the stored payload figures equal what `npm run bench:agents -- --payloads-only` prints, and both manifests report a matching benchmark hash.
 - Check: `npm run release:verify -- --allow-dirty`
 - Predecessors: T6, T7, T8, T9, T11.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): in_progress; blocked on the Codex usage limit (resets 2027-01-05), the Antigravity Gemini quota (resets 2026-12-13, user decision to refresh then), and Hermes's install scanner (CONTEXT.md, "T12 refresh"). Done: all six Claude runs and the payloads refreshed (`fda7435`); OG and marketing assets regenerated from the refreshed data; every docs figure renders from data; `npm run release:verify -- --allow-dirty` runs in T15.
 
 ## T13. Release script, CI and build inputs use their owners
 
