@@ -11,15 +11,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, join, relative, resolve } from "node:path";
 import { render } from "takumi-js";
@@ -30,7 +22,9 @@ import {
   readBenchReport,
   readPluginVersion,
   readVisualWidgets,
+  svgDataUri,
 } from "./generated-inputs.mts";
+import { measuredAgents, microMedianMs } from "./measurement-lookups.ts";
 import type {
   AgentBenchSummary,
   MarketingManifest,
@@ -62,14 +56,6 @@ const WIDGETS = readVisualWidgets();
 /* Every figure the visuals show, read or computed once from the two files    */
 /* -------------------------------------------------------------------------- */
 
-function microMs(name: string): number {
-  const bench = WIDGETS.micro.find((entry) => entry.name === name);
-  if (bench === undefined) {
-    throw new Error(`visual-widgets.json has no micro benchmark "${name}"`);
-  }
-  return bench.median_ms;
-}
-
 function benchComparison(agent: AgentBenchSummary, task: TaskId): TaskComparison {
   const comparison = agent.tasks[task];
   if (comparison === undefined) {
@@ -95,6 +81,11 @@ function measured(value: number | null | undefined, field: string): number {
 }
 
 interface AgentFigures {
+  /** The report's display name. */
+  name: string;
+  icon: string;
+  defaultTokens: number;
+  codemapTokens: number;
   /** `aggregate.total_reduction_pct`, rounded. */
   cutPct: number;
   /** Default wall time over codemap wall time. */
@@ -102,30 +93,32 @@ interface AgentFigures {
   speedup: string;
   /** Codemap total tokens as a percent of default total tokens. */
   codemapPct: number;
+  /** Total tokens and turns, default against codemap. */
+  proof: string;
 }
 
 function agentFigures(agent: AgentBenchSummary): AgentFigures {
   const totals = agent.aggregate;
   const speedRatio = totals.default_duration_ms / totals.codemap_duration_ms;
   return {
+    name: agent.name,
+    icon: svgDataUri(`public${agent.logo}`),
+    defaultTokens: totals.default_total_tokens,
+    codemapTokens: totals.codemap_total_tokens,
     cutPct: Math.round(totals.total_reduction_pct),
     speedRatio,
     speedup: speedRatio.toFixed(1),
     codemapPct: (totals.codemap_total_tokens / totals.default_total_tokens) * 100,
+    proof: `${fmtTok(totals.default_total_tokens)} -> ${fmtTok(totals.codemap_total_tokens)} tok · ${totals.default_turns} -> ${totals.codemap_turns} turns`,
   };
 }
 
-const CLAUDE = benchAgent(BENCH, "claude");
-const CODEX = benchAgent(BENCH, "codex");
-const AGY = benchAgent(BENCH, "antigravity");
-const HERMES = benchAgent(BENCH, "hermes");
-const AGENTS = [HERMES, CLAUDE, CODEX, AGY];
+/* Every agent the report holds, the largest token cut first. */
+const AGENTS = measuredAgents(BENCH).toSorted(
+  (a, b) => b.aggregate.total_reduction_pct - a.aggregate.total_reduction_pct,
+);
 const AGENT_COUNT = AGENTS.length;
-const HERMES_FIG = agentFigures(HERMES);
-const CLAUDE_FIG = agentFigures(CLAUDE);
-const CODEX_FIG = agentFigures(CODEX);
-const AGY_FIG = agentFigures(AGY);
-const AGENT_FIGS = [HERMES_FIG, CLAUDE_FIG, CODEX_FIG, AGY_FIG];
+const AGENT_FIGS = AGENTS.map((agent) => agentFigures(agent));
 const TOKEN_CUT_MIN = Math.min(...AGENT_FIGS.map((fig) => fig.cutPct));
 const TOKEN_CUT_MAX = Math.max(...AGENT_FIGS.map((fig) => fig.cutPct));
 const SPEEDUP_MAX = Math.max(...AGENT_FIGS.map((fig) => fig.speedRatio)).toFixed(1);
@@ -139,10 +132,8 @@ if (GRADED_RECALLS.length === 0) {
 }
 const GRADED_RECALL_MIN = Math.min(...GRADED_RECALLS);
 
-const CLAUDE_RECALL = measured(
-  CLAUDE.aggregate.codemap_avg_recall_pct,
-  "claude aggregate codemap_avg_recall_pct",
-);
+/* Claude Code's runs, which the split-screen race replays. */
+const CLAUDE = benchAgent(BENCH, "claude");
 const CLAUDE_COST_DEFAULT = BENCH.tasks.reduce(
   (sum, task) =>
     sum + measured(benchRun(CLAUDE, task.id, "default").cost_usd, `claude ${task.id} default cost`),
@@ -155,7 +146,6 @@ const CLAUDE_COST_CODEMAP = BENCH.tasks.reduce(
 );
 const CLAUDE_COST_CUT = Math.round((1 - CLAUDE_COST_CODEMAP / CLAUDE_COST_DEFAULT) * 100);
 
-/* Claude Code's Blast Radius runs, which the split-screen race replays. */
 const RACE_DEFAULT = benchRun(CLAUDE, "blast_radius", "default");
 const RACE_CODEMAP = benchRun(CLAUDE, "blast_radius", "codemap");
 const RACE_DEFAULT_SEC = RACE_DEFAULT.duration_ms / 1000;
@@ -173,51 +163,6 @@ const RACE_TOKEN_CUT = Math.round(
     "claude blast_radius total_reduction_pct",
   ),
 );
-
-const CODEX_BLAST_DEFAULT = benchRun(CODEX, "blast_radius", "default");
-const CODEX_BLAST_CODEMAP = benchRun(CODEX, "blast_radius", "codemap");
-const CODEX_BLAST_CUT = Math.round(
-  measured(
-    benchComparison(CODEX, "blast_radius").total_reduction_pct,
-    "codex blast_radius total_reduction_pct",
-  ),
-);
-const CODEX_BLAST_SPEEDUP = (
-  CODEX_BLAST_DEFAULT.duration_ms / CODEX_BLAST_CODEMAP.duration_ms
-).toFixed(1);
-const CODEX_BLAST_DEFAULT_TOK = fmtTok(CODEX_BLAST_DEFAULT.total_tokens);
-const CODEX_BLAST_CODEMAP_TOK = fmtTok(CODEX_BLAST_CODEMAP.total_tokens);
-
-const AGY_RECALL = measured(
-  AGY.aggregate.codemap_avg_recall_pct,
-  "antigravity aggregate codemap_avg_recall_pct",
-);
-const AGY_SPILLS = BENCH.tasks.reduce(
-  (sum, task) =>
-    sum +
-    measured(
-      benchRun(AGY, task.id, "codemap").spillovers,
-      `antigravity ${task.id} codemap spillovers`,
-    ),
-  0,
-);
-const AGY_BLAST_CUT = Math.round(
-  measured(
-    benchComparison(AGY, "blast_radius").total_reduction_pct,
-    "antigravity blast_radius total_reduction_pct",
-  ),
-);
-const AGY_BLAST_SPEEDUP = (
-  benchRun(AGY, "blast_radius", "default").duration_ms /
-  benchRun(AGY, "blast_radius", "codemap").duration_ms
-).toFixed(1);
-
-const HERMES_DEFAULT_TOK = fmtTok(HERMES.aggregate.default_total_tokens);
-const HERMES_CODEMAP_TOK = fmtTok(HERMES.aggregate.codemap_total_tokens);
-const HERMES_SYMBOL_SPEEDUP = (
-  benchRun(HERMES, "symbol_lookup", "default").duration_ms /
-  benchRun(HERMES, "symbol_lookup", "codemap").duration_ms
-).toFixed(1);
 
 /* What the pre-edit hook injects for the blast-radius file, against the grep output. */
 const BLAST_PAYLOAD = BENCH.payloads.blast_radius;
@@ -272,30 +217,26 @@ const TOP_HUB_NAMES = TOP_HUBS.slice(0, 2)
 const COUPLING = WIDGETS.coupling;
 const OWNERSHIP_MS_TEXT = COUPLING.ownership_ms.toFixed(1);
 const COUPLING_GREP_PCT = Math.round(COUPLING.grep_recall_pct);
+const STRONGEST_PAIR_TEXT = `${COUPLING.strongest_pair.a} <-> ${COUPLING.strongest_pair.b}`;
+const STRONGEST_DEGREE_TEXT = `${COUPLING.strongest_pair.degree}% · ${COUPLING.strongest_pair.shared_revisions} of ${COUPLING.strongest_pair.average_revisions} revisions`;
 
-const PRE_EDIT_MS = microMs("hooks/pre_edit_repeat");
+const PRE_EDIT_MS = microMedianMs(WIDGETS, "hooks/pre_edit_repeat");
 const PRE_EDIT_MS_TEXT = PRE_EDIT_MS.toFixed(1);
-const POST_EDIT_MS = microMs("hooks/post_edit_unchanged");
+const POST_EDIT_MS = microMedianMs(WIDGETS, "hooks/post_edit_unchanged");
 const POST_EDIT_MS_TEXT = POST_EDIT_MS.toFixed(1);
-const SESSION_START_MS = microMs("hooks/session_start");
+const SESSION_START_MS = microMedianMs(WIDGETS, "hooks/session_start");
 const SESSION_START_MS_TEXT = String(Math.round(SESSION_START_MS));
-const FIRST_SYNC_MS = microMs("index/first_sync");
+const FIRST_SYNC_MS = microMedianMs(WIDGETS, "index/first_sync");
 const FIRST_SYNC_MS_TEXT = String(Math.round(FIRST_SYNC_MS));
-const RESYNC_MS_TEXT = String(Math.round(microMs("index/resync_unchanged")));
-const PAGERANK_MS_TEXT = microMs("graph/load_and_pagerank").toFixed(1);
-const CODEOWNERS_MS_TEXT = microMs("codeowners/owners_of_every_tracked_file").toFixed(1);
-
-function svgDataUri(relPath: string): string {
-  const raw = readFileSync(join(REPO_ROOT, relPath), "utf8");
-  return `data:image/svg+xml;base64,${Buffer.from(raw, "utf8").toString("base64")}`;
-}
+const RESYNC_MS_TEXT = String(Math.round(microMedianMs(WIDGETS, "index/resync_unchanged")));
+const PAGERANK_MS_TEXT = microMedianMs(WIDGETS, "graph/load_and_pagerank").toFixed(1);
+const CODEOWNERS_MS_TEXT = microMedianMs(
+  WIDGETS,
+  "codeowners/owners_of_every_tracked_file",
+).toFixed(1);
 
 const ICONS = {
   logo: svgDataUri("public/logo.svg"),
-  claude: svgDataUri("public/agents/claude.svg"),
-  codex: svgDataUri("public/agents/codex.svg"),
-  antigravity: svgDataUri("public/agents/antigravity.svg"),
-  hermes: svgDataUri("public/agents/hermes.svg"),
   mcp: svgDataUri("public/agents/mcp.svg"),
 };
 
@@ -535,7 +476,7 @@ function agentLogoRow(size = "md") {
       : size === "sm"
         ? { tile: 44, icon: 24, gap: 12, radius: 11 }
         : { tile: 58, icon: 32, gap: 16, radius: 14 };
-  const icons = [ICONS.claude, ICONS.codex, ICONS.antigravity, ICONS.hermes, ICONS.mcp];
+  const icons = [...AGENT_FIGS.map((fig) => fig.icon), ICONS.mcp];
   return container({
     style: {
       display: "flex",
@@ -749,57 +690,7 @@ function buildCard01Anatomy() {
 }
 
 function buildCard02Scorecard() {
-  interface AgentCardSpec {
-    name: string;
-    icon: string;
-    delta: string;
-    speed: string;
-    proof: string;
-    pctLeft: number;
-  }
-  const cards: [AgentCardSpec, AgentCardSpec, AgentCardSpec, AgentCardSpec] = [
-    {
-      name: "Nous Hermes",
-      icon: ICONS.hermes,
-      delta: `-${HERMES.aggregate.total_reduction_pct}%`,
-      speed: `${HERMES_FIG.speedup}× faster`,
-      proof: `${HERMES_DEFAULT_TOK} -> ${HERMES_CODEMAP_TOK} tok · Symbol ${HERMES_SYMBOL_SPEEDUP}× faster`,
-      pctLeft: HERMES_FIG.codemapPct,
-    },
-    {
-      name: "Claude Code",
-      icon: ICONS.claude,
-      delta: `-${CLAUDE.aggregate.total_reduction_pct}%`,
-      speed: `${CLAUDE_FIG.speedup}× faster`,
-      proof: `${CLAUDE.aggregate.default_turns} -> ${CLAUDE.aggregate.codemap_turns} turns · -${CLAUDE_COST_CUT}% cost · ${CLAUDE_RECALL}% recall`,
-      pctLeft: CLAUDE_FIG.codemapPct,
-    },
-    {
-      name: "OpenAI Codex",
-      icon: ICONS.codex,
-      delta: `-${CODEX.aggregate.total_reduction_pct}%`,
-      speed: `${CODEX_FIG.speedup}× faster`,
-      proof: `Blast Radius -${CODEX_BLAST_CUT}% · ${CODEX_BLAST_SPEEDUP}× faster`,
-      pctLeft: CODEX_FIG.codemapPct,
-    },
-    {
-      name: "Antigravity",
-      icon: ICONS.antigravity,
-      delta: `-${AGY.aggregate.total_reduction_pct}%`,
-      speed: `${AGY_FIG.speedup}× faster`,
-      proof: `Blast -${AGY_BLAST_CUT}% (${AGY_BLAST_SPEEDUP}×) · ${AGY_SPILLS} spills · ${AGY_RECALL}% recall`,
-      pctLeft: AGY_FIG.codemapPct,
-    },
-  ];
-
-  const agentTile = (c: {
-    name: string;
-    icon: string;
-    delta: string;
-    speed: string;
-    proof: string;
-    pctLeft: number;
-  }) =>
+  const agentTile = (c: AgentFigures) =>
     container({
       style: {
         flex: 1,
@@ -831,14 +722,14 @@ function buildCard02Scorecard() {
             container({
               style: { display: "flex", alignItems: "center", gap: 12 },
               children: [
-                text(c.delta, {
+                text(`-${c.cutPct}%`, {
                   color: PALETTE.brandBright,
                   fontFamily: DISPLAY,
                   fontSize: 44,
                   fontWeight: 700,
                   letterSpacing: "-0.03em",
                 }),
-                pill(c.speed, {
+                pill(`${c.speedup}× faster`, {
                   color: PALETTE.green,
                   bg: PALETTE.greenTint,
                   border: PALETTE.greenBorder,
@@ -852,7 +743,7 @@ function buildCard02Scorecard() {
         }),
         container({
           style: { display: "flex", flexDirection: "column", gap: 12 },
-          children: [bar(100, PALETTE.barDef, 20), bar(c.pctLeft, PALETTE.brand, 20)],
+          children: [bar(100, PALETTE.barDef, 20), bar(c.codemapPct, PALETTE.brand, 20)],
         }),
         text(c.proof, { color: PALETTE.muted, fontFamily: MONO, fontSize: 23, fontWeight: 600 }),
       ],
@@ -876,16 +767,12 @@ function buildCard02Scorecard() {
       cardHeader(`${TOKEN_CUT_MIN}%–${TOKEN_CUT_MAX}% fewer tokens across ${AGENT_COUNT} agents`),
       container({
         style: { display: "flex", flexDirection: "column", gap: 22, flex: 1 },
-        children: [
+        children: AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, row) =>
           container({
             style: { display: "flex", gap: 24, flex: 1 },
-            children: [agentTile(cards[0]), agentTile(cards[1])],
+            children: AGENT_FIGS.slice(row * 2, row * 2 + 2).map((fig) => agentTile(fig)),
           }),
-          container({
-            style: { display: "flex", gap: 24, flex: 1 },
-            children: [agentTile(cards[2]), agentTile(cards[3])],
-          }),
-        ],
+        ),
       }),
       cardFooter(
         "Default (gray) vs. ast-codemap (orange)",
@@ -1341,30 +1228,6 @@ function buildCard05PreToolUseShot() {
 }
 
 function buildCard06SqlCrossLangShot() {
-  const codeBlock = (title: string, lines: string[], color: string) =>
-    container({
-      style: {
-        flex: 1,
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        gap: 8,
-        backgroundColor: PALETTE.card,
-        border: `1px solid ${PALETTE.borderSoft}`,
-        borderRadius: 14,
-        paddingLeft: 22,
-        paddingRight: 22,
-        paddingTop: 14,
-        paddingBottom: 14,
-      },
-      children: [
-        text(title, { color, fontFamily: MONO, fontSize: 21, fontWeight: 700 }),
-        ...lines.map((l) =>
-          text(l, { color: PALETTE.ink, fontFamily: MONO, fontSize: 21, fontWeight: 500 }),
-        ),
-      ],
-    });
-
   const impactRow = (tag: string, file: string, color: string) =>
     container({
       style: {
@@ -1399,7 +1262,9 @@ function buildCard06SqlCrossLangShot() {
       gap: 20,
     },
     children: [
-      cardHeader("Edit .sql — catch every Rust, Go & TS caller"),
+      cardHeader(
+        `${COUPLING.found_pairs} / ${COUPLING.pairs} co-changed pairs from ${COUPLING.commits} commits`,
+      ),
       container({
         style: { display: "flex", gap: 24, flex: 1 },
         children: [
@@ -1414,24 +1279,24 @@ function buildCard06SqlCrossLangShot() {
               overflow: "hidden",
             },
             children: [
-              windowDots("Cross-language SQL sources", pill("Rust · Go · SQL", { fontSize: 19 })),
+              windowDots(
+                "Default: git grep",
+                pill(`${COUPLING_GREP_PCT}% recall`, {
+                  color: PALETTE.red,
+                  bg: PALETTE.redTint,
+                  border: PALETTE.redBorder,
+                  fontSize: 19,
+                }),
+              ),
               container({
-                style: { flex: 1, display: "flex", flexDirection: "column", gap: 16, padding: 22 },
+                style: { flex: 1, display: "flex", flexDirection: "column", gap: 14, padding: 22 },
                 children: [
-                  codeBlock(
-                    "db/002_active_users.sql",
-                    ["CREATE VIEW active_users AS", "  SELECT id, plan_tier FROM users;"],
-                    PALETTE.brandBright,
-                  ),
-                  codeBlock(
-                    "src/db/users.rs",
-                    ['sqlx::query_file!("db/002_active_users.sql")'],
-                    PALETTE.green,
-                  ),
-                  codeBlock(
-                    "internal/store/embed.go",
-                    ["//go:embed ../../db/*.sql", "var Migrations embed.FS"],
-                    PALETTE.blue,
+                  impactRow("[commits]", `${COUPLING.commits} in the history`, PALETTE.muted),
+                  impactRow("[pairs]", `${COUPLING.pairs} change together`, PALETTE.muted),
+                  impactRow(
+                    "[grep]",
+                    `${COUPLING.grep_pairs} / ${COUPLING.pairs} pairs found`,
+                    PALETTE.red,
                   ),
                 ],
               }),
@@ -1449,7 +1314,7 @@ function buildCard06SqlCrossLangShot() {
             },
             children: [
               windowDots(
-                "codemap impact 002_active_users.sql",
+                "codemap owners",
                 pill(`${OWNERSHIP_MS_TEXT} ms · ${COUPLING.found_pairs}/${COUPLING.pairs}`, {
                   color: PALETTE.green,
                   bg: PALETTE.greenTint,
@@ -1460,9 +1325,9 @@ function buildCard06SqlCrossLangShot() {
               container({
                 style: { flex: 1, display: "flex", flexDirection: "column", gap: 14, padding: 22 },
                 children: [
-                  impactRow("[sqlx]", "src/db/users.rs", PALETTE.green),
-                  impactRow("[go:embed]", "internal/store/embed.go", PALETTE.blue),
-                  impactRow("[tests]", "users_integration.rs · store_test.go", PALETTE.brandBright),
+                  impactRow("[pair]", STRONGEST_PAIR_TEXT, PALETTE.green),
+                  impactRow("[degree]", STRONGEST_DEGREE_TEXT, PALETTE.blue),
+                  impactRow("[false]", `${COUPLING.false_pairs} false pairs`, PALETTE.brandBright),
                   container({
                     style: {
                       display: "flex",
@@ -1474,7 +1339,7 @@ function buildCard06SqlCrossLangShot() {
                     },
                     children: [
                       text(
-                        `Grep finds ${COUPLING.grep_pairs} / ${COUPLING.pairs} SQL pairs · ast-codemap finds ${COUPLING.found_pairs} / ${COUPLING.pairs}`,
+                        `Grep finds ${COUPLING.grep_pairs} / ${COUPLING.pairs} pairs · ast-codemap finds ${COUPLING.found_pairs} / ${COUPLING.pairs}`,
                         {
                           color: PALETTE.ink,
                           fontFamily: DISPLAY,
@@ -1843,46 +1708,11 @@ function buildLinkedInSlide01() {
 }
 
 function buildLinkedInSlide02() {
-  const rows = [
-    {
-      icon: ICONS.hermes,
-      name: "Nous Hermes",
-      cut: `-${HERMES_FIG.cutPct}%`,
-      speed: `${HERMES_FIG.speedup}× faster`,
-      proof: `${HERMES_DEFAULT_TOK} -> ${HERMES_CODEMAP_TOK} total tokens`,
-      pct: HERMES_FIG.codemapPct,
-    },
-    {
-      icon: ICONS.claude,
-      name: "Claude Code",
-      cut: `-${CLAUDE_FIG.cutPct}%`,
-      speed: `-${CLAUDE_COST_CUT}% cost`,
-      proof: `${CLAUDE.aggregate.default_turns} -> ${CLAUDE.aggregate.codemap_turns} turns · ${CLAUDE_RECALL}% recall`,
-      pct: CLAUDE_FIG.codemapPct,
-    },
-    {
-      icon: ICONS.codex,
-      name: "OpenAI Codex",
-      cut: `-${CODEX_FIG.cutPct}%`,
-      speed: `${CODEX_FIG.speedup}× faster`,
-      proof: `-${CODEX_BLAST_CUT}% tokens on Blast Radius`,
-      pct: CODEX_FIG.codemapPct,
-    },
-    {
-      icon: ICONS.antigravity,
-      name: "Antigravity",
-      cut: `-${AGY_FIG.cutPct}%`,
-      speed: `${AGY_BLAST_SPEEDUP}× Blast`,
-      proof: `${AGY_SPILLS} disk spills · ${AGY_RECALL}% recall`,
-      pct: AGY_FIG.codemapPct,
-    },
-  ];
-
   return portraitShell(
     2,
     4,
     `${TOKEN_CUT_MIN}%–${TOKEN_CUT_MAX}% fewer tokens across ${AGENT_COUNT} agents.`,
-    rows.map((r) =>
+    AGENT_FIGS.map((r) =>
       container({
         style: {
           flex: 1,
@@ -1917,14 +1747,14 @@ function buildLinkedInSlide02() {
               container({
                 style: { display: "flex", alignItems: "center", gap: 12 },
                 children: [
-                  text(r.cut, {
+                  text(`-${r.cutPct}%`, {
                     color: PALETTE.brandBright,
                     fontFamily: DISPLAY,
                     fontSize: 42,
                     fontWeight: 700,
                     letterSpacing: "-0.03em",
                   }),
-                  pill(r.speed, {
+                  pill(`${r.speedup}× faster`, {
                     color: PALETTE.green,
                     bg: PALETTE.greenTint,
                     border: PALETTE.greenBorder,
@@ -1938,7 +1768,7 @@ function buildLinkedInSlide02() {
           }),
           container({
             style: { display: "flex", flexDirection: "column", gap: 10 },
-            children: [bar(100, PALETTE.barDef, 18), bar(r.pct, PALETTE.brand, 18)],
+            children: [bar(100, PALETTE.barDef, 18), bar(r.codemapPct, PALETTE.brand, 18)],
           }),
           text(r.proof, { color: PALETTE.muted, fontFamily: MONO, fontSize: 23, fontWeight: 600 }),
         ],
@@ -2604,10 +2434,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
             timeSec: leftTime,
             tok: leftTok,
             cost: leftCost,
-            calls: Math.min(
-              RACE_DEFAULT_CALLS,
-              Math.max(1, Math.ceil(leftProg * RACE_DEFAULT_CALLS)),
-            ),
+            calls: Math.min(RACE_DEFAULT_CALLS, Math.ceil(leftProg * RACE_DEFAULT_CALLS)),
             done: leftDone,
             doneBanner: leftBanner,
             steps: leftSteps,
@@ -2681,13 +2508,29 @@ function renderGuardrailFluidFrame(t: number): ContainerNode {
   const s2Ms = (PRE_EDIT_MS * easeOut((t - 3.6) / 1.8)).toFixed(1);
   const s3Ms = (POST_EDIT_MS * easeOut((t - 8.0) / 1.5)).toFixed(1);
 
-  type ToneKey = "brand" | "green" | "red" | "dim";
+  interface ToneStyle {
+    color: string;
+    bg: string;
+    border: string;
+  }
+  interface ToneMap {
+    brand: ToneStyle;
+    green: ToneStyle;
+    red: ToneStyle;
+    dim: ToneStyle;
+  }
+  const toneMap: ToneMap = {
+    brand: { color: PALETTE.brandBright, bg: PALETTE.brandTint, border: PALETTE.brandBorder },
+    green: { color: PALETTE.green, bg: PALETTE.greenTint, border: PALETTE.greenBorder },
+    red: { color: PALETTE.red, bg: PALETTE.redTint, border: PALETTE.redBorder },
+    dim: { color: PALETTE.dim, bg: PALETTE.cardInset, border: PALETTE.border },
+  };
   const stageCards: {
     visible: boolean;
     title: string;
     titleColor: string;
     badge: string;
-    badgeTone: ToneKey;
+    badgeTone: ToneStyle;
     lines: { text: string; color: string }[];
     border: string;
   }[] = [
@@ -2696,7 +2539,7 @@ function renderGuardrailFluidFrame(t: number): ContainerNode {
       title: "01 · SessionStart",
       titleColor: PALETTE.ink,
       badge: `${s1Ms} ms`,
-      badgeTone: "brand",
+      badgeTone: toneMap.brand,
       lines: s1Lines,
       border: t < 3.6 ? PALETTE.brandBorder : PALETTE.border,
     },
@@ -2705,7 +2548,7 @@ function renderGuardrailFluidFrame(t: number): ContainerNode {
       title: "02 · PreToolUse",
       titleColor: PALETTE.brandBright,
       badge: t >= 3.6 ? `${s2Ms} ms · ${HOOK_TOKENS} tok` : "WAITING",
-      badgeTone: t >= 3.6 ? "brand" : "dim",
+      badgeTone: t >= 3.6 ? toneMap.brand : toneMap.dim,
       lines: s2Lines,
       border: t >= 3.6 && t < 8.0 ? PALETTE.brandBorder : PALETTE.border,
     },
@@ -2714,18 +2557,11 @@ function renderGuardrailFluidFrame(t: number): ContainerNode {
       title: isFixing ? "03 · PostToolUse (Auto-Fixed)" : "03 · PostToolUse",
       titleColor: isFixing ? PALETTE.green : PALETTE.red,
       badge: t < 8.0 ? "WAITING" : isFixing ? "FIXED" : `${s3Ms} ms · CAUGHT`,
-      badgeTone: t < 8.0 ? "dim" : isFixing ? "green" : "red",
+      badgeTone: t < 8.0 ? toneMap.dim : isFixing ? toneMap.green : toneMap.red,
       lines: s3Lines,
       border: t < 8.0 ? PALETTE.borderSoft : isFixing ? PALETTE.greenBorder : PALETTE.redBorder,
     },
   ];
-
-  const toneMap: Record<ToneKey, { color: string; bg: string; border: string }> = {
-    brand: { color: PALETTE.brandBright, bg: PALETTE.brandTint, border: PALETTE.brandBorder },
-    green: { color: PALETTE.green, bg: PALETTE.greenTint, border: PALETTE.greenBorder },
-    red: { color: PALETTE.red, bg: PALETTE.redTint, border: PALETTE.redBorder },
-    dim: { color: PALETTE.dim, bg: PALETTE.cardInset, border: PALETTE.border },
-  };
 
   return container({
     style: {
@@ -2766,7 +2602,7 @@ function renderGuardrailFluidFrame(t: number): ContainerNode {
                     fontSize: 24,
                     fontWeight: 700,
                   }),
-                  pill(st.badge, { ...toneMap[st.badgeTone], fontSize: 21 }),
+                  pill(st.badge, { ...st.badgeTone, fontSize: 21 }),
                 ],
               }),
               container({
@@ -3017,81 +2853,16 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
     );
   }
 
-  interface BattleAgent {
-    name: string;
-    icon: string;
-    defTok: number;
-    cmTok: number;
-    redPct: number;
-    speed: string;
-    cmFinishAt: number;
-    defFinishAt: number;
-    extra: string;
-  }
-  const agents: [BattleAgent, BattleAgent, BattleAgent, BattleAgent] = [
-    {
-      name: "Nous Hermes",
-      icon: ICONS.hermes,
-      defTok: HERMES.aggregate.default_total_tokens,
-      cmTok: HERMES.aggregate.codemap_total_tokens,
-      redPct: HERMES_FIG.cutPct,
-      speed: `${HERMES_FIG.speedup}× faster`,
-      cmFinishAt: 11.2 / HERMES_FIG.speedRatio,
-      defFinishAt: 11.2,
-      extra: `${HERMES_DEFAULT_TOK} -> ${HERMES_CODEMAP_TOK} tok · Symbol ${HERMES_SYMBOL_SPEEDUP}× faster`,
-    },
-    {
-      name: "Claude Code",
-      icon: ICONS.claude,
-      defTok: CLAUDE.aggregate.default_total_tokens,
-      cmTok: CLAUDE.aggregate.codemap_total_tokens,
-      redPct: CLAUDE_FIG.cutPct,
-      speed: `${CLAUDE_FIG.speedup}× faster`,
-      cmFinishAt: 11.0 / CLAUDE_FIG.speedRatio,
-      defFinishAt: 11.0,
-      extra: `${CLAUDE.aggregate.default_turns} -> ${CLAUDE.aggregate.codemap_turns} turns · -${CLAUDE_COST_CUT}% cost · ${CLAUDE_RECALL}% recall`,
-    },
-    {
-      name: "OpenAI Codex",
-      icon: ICONS.codex,
-      defTok: CODEX.aggregate.default_total_tokens,
-      cmTok: CODEX.aggregate.codemap_total_tokens,
-      redPct: CODEX_FIG.cutPct,
-      speed: `${CODEX_FIG.speedup}× faster`,
-      cmFinishAt: 11.1 / CODEX_FIG.speedRatio,
-      defFinishAt: 11.1,
-      extra: `Blast Radius: ${CODEX_BLAST_DEFAULT_TOK} -> ${CODEX_BLAST_CODEMAP_TOK} (-${CODEX_BLAST_CUT}% · ${CODEX_BLAST_SPEEDUP}×)`,
-    },
-    {
-      name: "Antigravity",
-      icon: ICONS.antigravity,
-      defTok: AGY.aggregate.default_total_tokens,
-      cmTok: AGY.aggregate.codemap_total_tokens,
-      redPct: AGY_FIG.cutPct,
-      speed: `${AGY_FIG.speedup}× faster`,
-      cmFinishAt: 11.4 / AGY_FIG.speedRatio,
-      defFinishAt: 11.4,
-      extra: `Blast -${AGY_BLAST_CUT}% (${AGY_BLAST_SPEEDUP}×) · ${AGY_SPILLS} spills · ${AGY_RECALL}% recall`,
-    },
-  ];
-
-  const quad = (a: {
-    name: string;
-    icon: string;
-    defTok: number;
-    cmTok: number;
-    redPct: number;
-    speed: string;
-    cmFinishAt: number;
-    defFinishAt: number;
-    extra: string;
-  }) => {
-    const defP = easeOut(t / a.defFinishAt);
-    const cmP = easeOut(t / a.cmFinishAt);
-    const cmDone = t >= a.cmFinishAt;
-    const defDone = t >= a.defFinishAt;
-    const curDef = Math.round(a.defTok * defP);
-    const curCm = Math.round(a.cmTok * cmP);
+  /* Each default run ends a little later than the one before, so the tiles finish in turn. */
+  const quad = (a: AgentFigures, index: number) => {
+    const defFinishAt = 11.0 + index * 0.15;
+    const cmFinishAt = defFinishAt / a.speedRatio;
+    const defP = easeOut(t / defFinishAt);
+    const cmP = easeOut(t / cmFinishAt);
+    const cmDone = t >= cmFinishAt;
+    const defDone = t >= defFinishAt;
+    const curDef = Math.round(a.defaultTokens * defP);
+    const curCm = Math.round(a.codemapTokens * cmP);
 
     return container({
       style: {
@@ -3125,13 +2896,13 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
               ? container({
                   style: { display: "flex", alignItems: "center", gap: 12 },
                   children: [
-                    text(`-${a.redPct}%`, {
+                    text(`-${a.cutPct}%`, {
                       color: PALETTE.brandBright,
                       fontFamily: DISPLAY,
                       fontSize: 44,
                       fontWeight: 700,
                     }),
-                    pill(a.speed, {
+                    pill(`${a.speedup}× faster`, {
                       color: PALETTE.green,
                       bg: PALETTE.greenTint,
                       border: PALETTE.greenBorder,
@@ -3170,7 +2941,7 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
                     }),
                   ],
                 }),
-                bar((curDef / a.defTok) * 100, defDone ? PALETTE.barDef : PALETTE.amber, 18),
+                bar((curDef / a.defaultTokens) * 100, defDone ? PALETTE.barDef : PALETTE.amber, 18),
               ],
             }),
             container({
@@ -3193,12 +2964,12 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
                     }),
                   ],
                 }),
-                bar((curCm / a.defTok) * 100, cmDone ? PALETTE.green : PALETTE.brand, 18),
+                bar((curCm / a.defaultTokens) * 100, cmDone ? PALETTE.green : PALETTE.brand, 18),
               ],
             }),
           ],
         }),
-        text(a.extra, {
+        text(a.proof, {
           color: cmDone ? PALETTE.ink : PALETTE.dim,
           fontFamily: MONO,
           fontSize: 22,
@@ -3226,16 +2997,14 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
       cardHeader(`${AGENT_COUNT} coding agents: Default vs. ast-codemap`, { titleSize: 50 }),
       container({
         style: { display: "flex", flexDirection: "column", gap: 24, flex: 1 },
-        children: [
+        children: AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, row) =>
           container({
             style: { display: "flex", gap: 28, flex: 1 },
-            children: [quad(agents[0]), quad(agents[1])],
+            children: AGENT_FIGS.slice(row * 2, row * 2 + 2).map((fig, column) =>
+              quad(fig, row * 2 + column),
+            ),
           }),
-          container({
-            style: { display: "flex", gap: 28, flex: 1 },
-            children: [quad(agents[2]), quad(agents[3])],
-          }),
-        ],
+        ),
       }),
       cardFooter(null, "jmclaughlin724.github.io/ast-codemap/benchmarks", 22),
     ],
@@ -3243,26 +3012,31 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
 }
 
 /* -------------------------------------------------------------------------- */
-/* VIDEO 5: Polyglot .sql + sqlx + go:embed Co-Change (1920×1080, ~17s)       */
+/* VIDEO 5: Git Co-Change Pairs (1920×1080, ~17s)                            */
 /* -------------------------------------------------------------------------- */
 
-function renderPolyglotSqlFrame(t: number): ContainerNode {
+function renderCoChangeFrame(t: number): ContainerNode {
   if (t >= 14.0) {
     return buildLandscapeCta(
-      "Catch cross-language & .sql blast radius live.",
-      "SQL AST · sqlx · //go:embed · git co-changes",
+      "Catch the files that change together.",
+      `${COUPLING.found_pairs}/${COUPLING.pairs} co-changed pairs · ${OWNERSHIP_MS_TEXT} ms · grep ${COUPLING_GREP_PCT}%`,
     );
   }
 
   const edges = [
-    { at: 5.5, tag: "[sqlx]", color: PALETTE.green, file: "src/db/users.rs" },
-    { at: 6.8, tag: "[include]", color: PALETTE.green, file: "src/migrations.rs" },
-    { at: 8.1, tag: "[go:embed]", color: PALETTE.blue, file: "internal/store/embed.go" },
+    { at: 5.5, tag: "[pair]", color: PALETTE.green, file: STRONGEST_PAIR_TEXT },
+    { at: 6.8, tag: "[degree]", color: PALETTE.blue, file: STRONGEST_DEGREE_TEXT },
+    {
+      at: 8.1,
+      tag: "[found]",
+      color: PALETTE.green,
+      file: `${COUPLING.found_pairs} / ${COUPLING.pairs} pairs`,
+    },
     {
       at: 10.7,
-      tag: "[tests]",
+      tag: "[false]",
       color: PALETTE.brandBright,
-      file: "users_integration.rs · store_test.go",
+      file: `${COUPLING.false_pairs} false pairs`,
     },
   ].filter((e) => t >= e.at);
 
@@ -3281,7 +3055,9 @@ function renderPolyglotSqlFrame(t: number): ContainerNode {
       gap: 22,
     },
     children: [
-      cardHeader("Cross-language SQL & git co-changes", { titleSize: 50 }),
+      cardHeader(`${COUPLING.pairs} co-changed pairs in ${COUPLING.commits} commits`, {
+        titleSize: 50,
+      }),
       container({
         style: { display: "flex", gap: 28, flex: 1 },
         children: [
@@ -3299,7 +3075,11 @@ function renderPolyglotSqlFrame(t: number): ContainerNode {
                   overflow: "hidden",
                 },
                 children: [
-                  windowDots("db/002_active_users.sql", pill("PostgreSQL", { fontSize: 19 }), 22),
+                  windowDots(
+                    "git history",
+                    pill(`${COUPLING.commits} commits`, { fontSize: 19 }),
+                    22,
+                  ),
                   container({
                     style: {
                       flex: 1,
@@ -3310,21 +3090,21 @@ function renderPolyglotSqlFrame(t: number): ContainerNode {
                       padding: 30,
                     },
                     children: [
-                      text("CREATE OR REPLACE VIEW active_users AS", {
-                        color: PALETTE.ink,
+                      text(COUPLING.strongest_pair.a, {
+                        color: t >= 0.8 ? PALETTE.ink : PALETTE.muted,
                         fontFamily: MONO,
                         fontSize: 23,
-                        fontWeight: 600,
+                        fontWeight: 700,
                       }),
-                      text("- SELECT id, legacy_tier FROM users", {
-                        color: t >= 0.8 ? PALETTE.red : PALETTE.muted,
+                      text(COUPLING.strongest_pair.b, {
+                        color: t >= 0.8 ? PALETTE.ink : PALETTE.muted,
                         fontFamily: MONO,
                         fontSize: 23,
                         fontWeight: 700,
                       }),
                       ...(t >= 1.5
                         ? [
-                            text("+ SELECT id, plan_tier FROM users", {
+                            text(STRONGEST_DEGREE_TEXT, {
                               color: PALETTE.green,
                               fontFamily: MONO,
                               fontSize: 23,
@@ -3332,11 +3112,6 @@ function renderPolyglotSqlFrame(t: number): ContainerNode {
                             }),
                           ]
                         : []),
-                      text("  WHERE deleted_at IS NULL;", {
-                        color: PALETTE.muted,
-                        fontFamily: MONO,
-                        fontSize: 23,
-                      }),
                     ],
                   }),
                 ],
@@ -3359,7 +3134,7 @@ function renderPolyglotSqlFrame(t: number): ContainerNode {
                       alignItems: "center",
                     },
                     children: [
-                      text("DEFAULT GREP", {
+                      text("DEFAULT GIT GREP", {
                         color: PALETTE.red,
                         fontFamily: MONO,
                         fontSize: 23,
@@ -3378,7 +3153,7 @@ function renderPolyglotSqlFrame(t: number): ContainerNode {
                       ),
                     ],
                   }),
-                  text('> Grep "active_users" src/', {
+                  text(`${COUPLING_GREP_PCT}% recall`, {
                     color: PALETTE.ink,
                     fontFamily: MONO,
                     fontSize: 23,
@@ -3400,7 +3175,7 @@ function renderPolyglotSqlFrame(t: number): ContainerNode {
             },
             children: [
               windowDots(
-                "codemap impact 002_active_users.sql",
+                "codemap owners",
                 pill(
                   t >= 10.7
                     ? `${COUPLING.found_pairs}/${COUPLING.pairs} PAIRS · ${OWNERSHIP_MS_TEXT} ms`
@@ -3452,7 +3227,7 @@ function renderPolyglotSqlFrame(t: number): ContainerNode {
         ],
       }),
       cardFooter(
-        `${COUPLING.found_pairs}/${COUPLING.pairs} .ts <-> .sql pairs caught in ${OWNERSHIP_MS_TEXT} ms`,
+        `${COUPLING.found_pairs}/${COUPLING.pairs} co-changed pairs caught in ${OWNERSHIP_MS_TEXT} ms`,
         "github.com/jmclaughlin724/ast-codemap",
         22,
       ),
@@ -3461,7 +3236,7 @@ function renderPolyglotSqlFrame(t: number): ContainerNode {
 }
 
 /* -------------------------------------------------------------------------- */
-/* VIDEO 6: 155× PageRank Context Crush (1080×1080 Square, ~16s)              */
+/* VIDEO 6: PageRank Context Crush (1080×1080 Square, ~16s)                   */
 /* -------------------------------------------------------------------------- */
 
 function renderContextCrushFrame(t: number): ContainerNode {
@@ -3871,10 +3646,10 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
 }
 
 /* -------------------------------------------------------------------------- */
-/* VIDEO 8: Vertical 9:16 Short #2 — "155× Compression" (1080×1920, ~17s)     */
+/* VIDEO 8: Vertical 9:16 Short #2 — Context Compression (1080×1920, ~17s)    */
 /* -------------------------------------------------------------------------- */
 
-function renderVerticalShort155x(t: number): ContainerNode {
+function renderVerticalShortContext(t: number): ContainerNode {
   if (t >= 14.0) {
     return container({
       style: {
@@ -3952,36 +3727,8 @@ function renderVerticalShort155x(t: number): ContainerNode {
       (MAP_PAYLOAD.default_tokens_o200k - MAP_PAYLOAD.codemap_tokens_o200k) * crushP,
   );
   const barPct = Math.max(3, (curTok / MAP_PAYLOAD.default_tokens_o200k) * 100);
-  const agents = [
-    {
-      at: 8.5,
-      icon: ICONS.hermes,
-      name: "Nous Hermes",
-      delta: `-${HERMES_FIG.cutPct}% · ${HERMES_FIG.speedup}×`,
-      pct: HERMES_FIG.codemapPct,
-    },
-    {
-      at: 9.4,
-      icon: ICONS.claude,
-      name: "Claude Code",
-      delta: `-${CLAUDE_FIG.cutPct}% · -${CLAUDE_COST_CUT}% $`,
-      pct: CLAUDE_FIG.codemapPct,
-    },
-    {
-      at: 10.3,
-      icon: ICONS.codex,
-      name: "OpenAI Codex",
-      delta: `-${CODEX_FIG.cutPct}% · ${CODEX_FIG.speedup}×`,
-      pct: CODEX_FIG.codemapPct,
-    },
-    {
-      at: 11.2,
-      icon: ICONS.antigravity,
-      name: "Antigravity",
-      delta: `-${AGY_FIG.cutPct}% · ${AGY_SPILLS} spills`,
-      pct: AGY_FIG.codemapPct,
-    },
-  ].filter((a) => t >= a.at);
+  /* Each agent's row appears 0.9 s after the one before it. */
+  const agents = AGENT_FIGS.filter((_, index) => t >= 8.5 + index * 0.9);
 
   return container({
     style: {
@@ -4114,10 +3861,10 @@ function renderVerticalShort155x(t: number): ContainerNode {
                             }),
                           ],
                         }),
-                        pill(a.delta, { fontSize: 22, padX: 16, padY: 6 }),
+                        pill(`-${a.cutPct}% · ${a.speedup}×`, { fontSize: 22, padX: 16, padY: 6 }),
                       ],
                     }),
-                    bar(a.pct, PALETTE.brand, 14),
+                    bar(a.codemapPct, PALETTE.brand, 14),
                   ],
                 }),
               ),
@@ -4396,8 +4143,8 @@ async function main() {
       height: 1080,
       duration_s: 17.0,
       frames: [
-        ...sampleTimeline(12.0, 0.35, 1.8, renderPolyglotSqlFrame),
-        { node: renderPolyglotSqlFrame(14.5), duration: 3.2 },
+        ...sampleTimeline(12.0, 0.35, 1.8, renderCoChangeFrame),
+        { node: renderCoChangeFrame(14.5), duration: 3.2 },
       ],
     },
     {
@@ -4425,15 +4172,15 @@ async function main() {
       ],
     },
     {
-      file: "vertical-short-155x-context-9x16.mp4",
+      file: "vertical-short-context-9x16.mp4",
       gif: null,
       publicMedia: false,
       width: 1080,
       height: 1920,
       duration_s: 17.0,
       frames: [
-        ...sampleTimeline(12.4, 0.35, 1.4, renderVerticalShort155x),
-        { node: renderVerticalShort155x(14.5), duration: 3.2 },
+        ...sampleTimeline(12.4, 0.35, 1.4, renderVerticalShortContext),
+        { node: renderVerticalShortContext(14.5), duration: 3.2 },
       ],
     },
   ];

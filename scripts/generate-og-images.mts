@@ -8,17 +8,18 @@
  * Uses takumi-js + Hanken Grotesk & IBM Plex Mono fonts.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { render } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
 import {
-  benchAgent,
   readBenchReport,
   readPluginVersion,
   readVisualWidgets,
+  svgDataUri,
 } from "./generated-inputs.mts";
-import type { AgentId, OgManifest } from "./report-types.ts";
+import { measuredAgents, microMedianMs, symbolLookup } from "./measurement-lookups.ts";
+import type { OgManifest } from "./report-types.ts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`OG script must execute from a .mts module, got ${import.meta.filename}`);
@@ -33,33 +34,10 @@ const BENCH = BENCH_INPUT.report;
 const BENCH_SHA256 = BENCH_INPUT.sha256;
 const WIDGETS = readVisualWidgets();
 
-function microMs(name: string): number {
-  const bench = WIDGETS.micro.find((entry) => entry.name === name);
-  if (bench === undefined) {
-    throw new Error(`visual-widgets.json has no micro benchmark "${name}"`);
-  }
-  return bench.median_ms;
-}
-
-function symbolLookup(query: string) {
-  const lookup = WIDGETS.symbols.find((entry) => entry.query === query);
-  if (lookup === undefined) {
-    throw new Error(`visual-widgets.json has no symbol lookup for "${query}"`);
-  }
-  return lookup;
-}
-
-function svgDataUri(relPath: string): string {
-  const raw = readFileSync(join(REPO_ROOT, relPath), "utf8");
-  return `data:image/svg+xml;base64,${Buffer.from(raw, "utf8").toString("base64")}`;
-}
+const AGENTS = measuredAgents(BENCH);
 
 const ICONS = {
   logo: svgDataUri("public/logo.svg"),
-  claude: svgDataUri("public/agents/claude.svg"),
-  codex: svgDataUri("public/agents/codex.svg"),
-  antigravity: svgDataUri("public/agents/antigravity.svg"),
-  hermes: svgDataUri("public/agents/hermes.svg"),
   mcp: svgDataUri("public/agents/mcp.svg"),
 };
 
@@ -84,7 +62,6 @@ const DISPLAY = '"Hanken Grotesk"';
 const MONO = '"IBM Plex Mono"';
 
 interface BlastRadiusRow {
-  id: AgentId;
   name: string;
   icon: string;
   defTok: number;
@@ -94,24 +71,17 @@ interface BlastRadiusRow {
 }
 
 function getBlastRadiusRows(): BlastRadiusRow[] {
-  const entries: { id: AgentId; name: string; icon: string }[] = [
-    { id: "antigravity", name: "Antigravity", icon: ICONS.antigravity },
-    { id: "codex", name: "Codex", icon: ICONS.codex },
-    { id: "hermes", name: "Hermes", icon: ICONS.hermes },
-    { id: "claude", name: "Claude Code", icon: ICONS.claude },
-  ];
   const rows: BlastRadiusRow[] = [];
-  for (const entry of entries) {
-    const br = benchAgent(BENCH, entry.id).tasks.blast_radius;
+  for (const agent of AGENTS) {
+    const br = agent.tasks.blast_radius;
     if (!br?.default || !br.codemap || br.total_reduction_pct === undefined) continue;
     rows.push({
-      id: entry.id,
-      name: entry.name,
-      icon: entry.icon,
+      name: agent.name,
+      icon: svgDataUri(`public${agent.logo}`),
       defTok: br.default.total_tokens,
       cmTok: br.codemap.total_tokens,
       pct: br.total_reduction_pct,
-      speed: (br.default.duration_ms / Math.max(1, br.codemap.duration_ms)).toFixed(1),
+      speed: (br.default.duration_ms / br.codemap.duration_ms).toFixed(1),
     });
   }
   return rows.toSorted((a, b) => b.pct - a.pct);
@@ -130,7 +100,7 @@ function agentBarRow(row: BlastRadiusRow, opts: AgentBarOptions = {}) {
   const badgeSize = opts.badgeSize ?? 17;
   const iconSize = opts.iconSize ?? 22;
   const barHeight = opts.barHeight ?? 10;
-  const maxTok = Math.max(row.defTok, row.cmTok, 1);
+  const maxTok = Math.max(row.defTok, row.cmTok);
   const defPct = Math.round((row.defTok / maxTok) * 100);
   const cmPct = Math.max(8, Math.round((row.cmTok / maxTok) * 100));
 
@@ -239,7 +209,7 @@ function agentLogoRow(opts: { tileSize?: number; iconSize?: number; gap?: number
   const tileSize = opts.tileSize ?? 44;
   const iconSize = opts.iconSize ?? 24;
   const gap = opts.gap ?? 10;
-  const icons = [ICONS.claude, ICONS.codex, ICONS.antigravity, ICONS.hermes, ICONS.mcp];
+  const icons = [...AGENTS.map((agent) => svgDataUri(`public${agent.logo}`)), ICONS.mcp];
   return container({
     style: {
       display: "flex",
@@ -280,7 +250,7 @@ function buildMainSocialCard({
   const rows = getBlastRadiusRows();
   const brTokDef = BENCH.payloads.blast_radius.default_tokens_o200k;
   const brTokCm = BENCH.payloads.blast_radius.codemap_tokens_o200k;
-  const brRatio = Math.round(brTokDef / Math.max(1, brTokCm));
+  const brRatio = Math.round(brTokDef / brTokCm);
 
   const kpis = [
     {
@@ -289,7 +259,7 @@ function buildMainSocialCard({
     },
     { value: `${String(brRatio)}× smaller`, label: `Pre-edit context (${String(brTokCm)} tok)` },
     {
-      value: `${String(Math.round(microMs("index/resync_unchanged")))} ms`,
+      value: `${String(Math.round(microMedianMs(WIDGETS, "index/resync_unchanged")))} ms`,
       label: "Incremental graph sync",
     },
   ];
@@ -534,19 +504,14 @@ function buildMainSocialCard({
 function buildBenchmarksCard() {
   const rows = getBlastRadiusRows();
   const maxAggPct = Math.round(
-    Math.max(
-      benchAgent(BENCH, "hermes").aggregate.total_reduction_pct,
-      benchAgent(BENCH, "claude").aggregate.total_reduction_pct,
-      benchAgent(BENCH, "codex").aggregate.total_reduction_pct,
-      benchAgent(BENCH, "antigravity").aggregate.total_reduction_pct,
-    ),
+    Math.max(...AGENTS.map((agent) => agent.aggregate.total_reduction_pct)),
   );
   const mapPayloadRatio = Math.round(
     BENCH.payloads.package_map.default_tokens_o200k /
-      Math.max(1, BENCH.payloads.package_map.codemap_tokens_o200k),
+      BENCH.payloads.package_map.codemap_tokens_o200k,
   );
 
-  const environment = symbolLookup("Environment");
+  const environment = symbolLookup(WIDGETS, "Environment");
   const accuracyTasks = [
     {
       label: "Blast Radius",
