@@ -203,37 +203,4 @@ const platforms = [
   </div>
 </footer>
 
-<script is:inline>
-(() => {
-  function initFooterCopy() {
-    document.querySelectorAll("[data-blume-footer]").forEach((footer) => {
-      if (!(footer instanceof HTMLElement) || footer.dataset.coFooterReady === "1") return;
-      footer.dataset.coFooterReady = "1";
-      footer.addEventListener("click", async (e) => {
-        const target = e.target;
-        if (!(target instanceof Element)) return;
-        const btn = target.closest("[data-co-footer-copy]");
-        if (!(btn instanceof HTMLElement)) return;
-        const text = btn.getAttribute("data-co-footer-copy");
-        if (!text) return;
-        try {
-          await navigator.clipboard.writeText(text);
-          const prev = btn.textContent;
-          btn.textContent = "Copied";
-          btn.style.color = "var(--brand-ink)";
-          window.setTimeout(() => {
-            btn.textContent = prev || "Copy";
-            btn.style.color = "";
-          }, 1600);
-        } catch {}
-      });
-    });
-  }
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initFooterCopy, { once: true });
-  } else {
-    initFooterCopy();
-  }
-  document.addEventListener("astro:page-load", initFooterCopy);
-})();
-</script>
+<script src="./scripts/footer.client.ts"></script>

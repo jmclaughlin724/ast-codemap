@@ -97,7 +97,7 @@ const initial = AGENTS[0];
   data-cm-prompt-root
   data-cm-uid={uid}
 >
-  <script type="application/json" data-cm-prompt-json set:html={JSON.stringify(AGENTS)} />
+  {AGENTS.map((agent) => <template data-cm-prompt-text={agent.id}>{agent.prompt}</template>)}
 
   <div class="flex flex-wrap items-start justify-between gap-4">
     <div class="min-w-0 flex-1">
@@ -177,6 +177,9 @@ const initial = AGENTS[0];
         aria-controls={`${uid}-panel`}
         tabindex={idx === 0 ? 0 : -1}
         data-cm-agent-tab={agent.id}
+        data-cm-short-name={agent.shortName}
+        data-cm-icon={agent.icon}
+        data-cm-file={agent.file}
         class="cm-agent-tab flex min-w-0 flex-[1_1_195px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left transition-all"
       >
         <img
@@ -284,119 +287,4 @@ const initial = AGENTS[0];
   }
 </style>
 
-<script is:inline>
-(() => {
-  function initAgentSetupPrompts() {
-    document.querySelectorAll("[data-cm-prompt-root]").forEach((root) => {
-      if (root.dataset.cmPromptReady === "1") return;
-      root.dataset.cmPromptReady = "1";
-
-      const dataEl = root.querySelector("[data-cm-prompt-json]");
-      if (!dataEl) return;
-
-      let agents = [];
-      try {
-        agents = JSON.parse(dataEl.textContent || "[]");
-      } catch {
-        return;
-      }
-      if (!agents.length) return;
-
-      const uid = root.getAttribute("data-cm-uid") || "";
-      const tabs = Array.from(root.querySelectorAll("[data-cm-agent-tab]"));
-      const copyBtn = root.querySelector("[data-cm-prompt-copy]");
-      const copyLabel = root.querySelector("[data-cm-prompt-label]");
-      const copyIcon = root.querySelector("[data-cm-prompt-icon-copy]");
-      const checkIcon = root.querySelector("[data-cm-prompt-icon-check]");
-      const activeIcon = root.querySelector("[data-cm-prompt-active-icon]");
-      const summaryLabel = root.querySelector("[data-cm-prompt-summary-label]");
-      const panel = root.querySelector("[data-cm-prompt-panel]");
-      const termIcon = root.querySelector("[data-cm-prompt-term-icon]");
-      const termFile = root.querySelector("[data-cm-prompt-file]");
-      const termCopyBtn = root.querySelector("[data-cm-prompt-term-copy]");
-      const termCopyLabel = root.querySelector("[data-cm-prompt-term-copy-label]");
-      const bodyEl = root.querySelector("[data-cm-prompt-body]");
-
-      let activeAgent = agents[0];
-      let copyTimer = 0;
-
-      function resetCopyState() {
-        window.clearTimeout(copyTimer);
-        if (copyLabel) copyLabel.textContent = `Copy ${activeAgent.shortName} prompt`;
-        if (copyBtn) copyBtn.setAttribute("aria-label", `Copy ${activeAgent.shortName} setup prompt`);
-        copyIcon?.classList.remove("hidden");
-        checkIcon?.classList.add("hidden");
-        if (termCopyLabel) termCopyLabel.textContent = "Copy";
-        if (termCopyBtn) termCopyBtn.setAttribute("aria-label", `Copy ${activeAgent.shortName} setup prompt`);
-      }
-
-      function selectAgent(agentId, focusTab) {
-        const next = agents.find((a) => a.id === agentId);
-        if (!next) return;
-        activeAgent = next;
-
-        tabs.forEach((tab) => {
-          const isSelected = tab.getAttribute("data-cm-agent-tab") === next.id;
-          tab.setAttribute("aria-selected", isSelected ? "true" : "false");
-          tab.setAttribute("tabindex", isSelected ? "0" : "-1");
-          if (isSelected && focusTab) tab.focus();
-        });
-
-        if (activeIcon) activeIcon.setAttribute("src", next.icon);
-        if (termIcon) termIcon.setAttribute("src", next.icon);
-        if (termFile) termFile.textContent = next.file;
-        if (summaryLabel) summaryLabel.textContent = `View ${next.shortName} prompt text`;
-        if (panel && uid) panel.setAttribute("aria-labelledby", `${uid}-tab-${next.id}`);
-        if (bodyEl) bodyEl.textContent = next.prompt;
-
-        resetCopyState();
-      }
-
-      async function handleCopy() {
-        try {
-          await navigator.clipboard.writeText(activeAgent.prompt);
-        } catch {
-          return;
-        }
-        if (copyLabel) copyLabel.textContent = `Copied ${activeAgent.shortName} prompt`;
-        copyIcon?.classList.add("hidden");
-        checkIcon?.classList.remove("hidden");
-        if (termCopyLabel) termCopyLabel.textContent = "Copied";
-
-        window.clearTimeout(copyTimer);
-        copyTimer = window.setTimeout(resetCopyState, 1800);
-      }
-
-      tabs.forEach((tab, idx) => {
-        tab.addEventListener("click", () => {
-          const id = tab.getAttribute("data-cm-agent-tab");
-          if (id) selectAgent(id, false);
-        });
-
-        tab.addEventListener("keydown", (e) => {
-          let nextIdx = -1;
-          if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
-          else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
-          else if (e.key === "Home") nextIdx = 0;
-          else if (e.key === "End") nextIdx = tabs.length - 1;
-          if (nextIdx >= 0) {
-            e.preventDefault();
-            const id = tabs[nextIdx].getAttribute("data-cm-agent-tab");
-            if (id) selectAgent(id, true);
-          }
-        });
-      });
-
-      copyBtn?.addEventListener("click", handleCopy);
-      termCopyBtn?.addEventListener("click", handleCopy);
-    });
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initAgentSetupPrompts, { once: true });
-  } else {
-    initAgentSetupPrompts();
-  }
-  document.addEventListener("astro:page-load", initAgentSetupPrompts);
-})();
-</script>
+<script src="./scripts/agent-setup-prompt.client.ts"></script>
