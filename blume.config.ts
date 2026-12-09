@@ -10,9 +10,8 @@ import { pluginIdentity } from "./scripts/validators.mts";
 const server = process.env["DOCS_SERVER"] === "1";
 const site = "https://jmclaughlin724.github.io";
 const base = "/ast-codemap";
-const repository = "https://github.com/jmclaughlin724/ast-codemap";
 
-const version = pluginIdentity(pluginManifest).version;
+const { version, repository } = pluginIdentity(pluginManifest);
 
 export default defineConfig({
   title: "ast-codemap",

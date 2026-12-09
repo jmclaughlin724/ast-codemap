@@ -8,15 +8,18 @@
  * Uses takumi-js + Hanken Grotesk & IBM Plex Mono fonts.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { render } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
 import {
+  DISPLAY,
+  FONT_FAMILIES,
+  MONO,
+  REPO_ROOT,
   readBenchReport,
   readPluginVersion,
   readVisualWidgets,
-  svgDataUri,
 } from "./generated-inputs.mts";
 import { measuredAgents, microMedianMs, symbolLookup } from "./measurement-lookups.ts";
 import type { OgManifest } from "./report-types.ts";
@@ -25,7 +28,6 @@ if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`OG script must execute from a .mts module, got ${import.meta.filename}`);
 }
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
 const OUT_DIR = join(REPO_ROOT, "public", "og");
 
 const CRATE_VERSION = readPluginVersion();
@@ -37,8 +39,8 @@ const WIDGETS = readVisualWidgets();
 const AGENTS = measuredAgents(BENCH);
 
 const ICONS = {
-  logo: svgDataUri("public/logo.svg"),
-  mcp: svgDataUri("public/agents/mcp.svg"),
+  logo: readFileSync(join(REPO_ROOT, "public", "logo.svg")),
+  mcp: readFileSync(join(REPO_ROOT, "public", "agents", "mcp.svg")),
 };
 
 const PALETTE = {
@@ -58,12 +60,9 @@ const PALETTE = {
   brandBorder: "rgba(242, 106, 27, 0.42)",
 };
 
-const DISPLAY = '"Hanken Grotesk"';
-const MONO = '"IBM Plex Mono"';
-
 interface BlastRadiusRow {
   name: string;
-  icon: string;
+  icon: Buffer;
   defTok: number;
   cmTok: number;
   pct: number;
@@ -77,7 +76,7 @@ function getBlastRadiusRows(): BlastRadiusRow[] {
     if (!br?.default || !br.codemap || br.total_reduction_pct === undefined) continue;
     rows.push({
       name: agent.name,
-      icon: svgDataUri(`public${agent.logo}`),
+      icon: readFileSync(join(REPO_ROOT, "public", agent.logo)),
       defTok: br.default.total_tokens,
       cmTok: br.codemap.total_tokens,
       pct: br.total_reduction_pct,
@@ -209,7 +208,10 @@ function agentLogoRow(opts: { tileSize?: number; iconSize?: number; gap?: number
   const tileSize = opts.tileSize ?? 44;
   const iconSize = opts.iconSize ?? 24;
   const gap = opts.gap ?? 10;
-  const icons = [...AGENTS.map((agent) => svgDataUri(`public${agent.logo}`)), ICONS.mcp];
+  const icons = [
+    ...AGENTS.map((agent) => readFileSync(join(REPO_ROOT, "public", agent.logo))),
+    ICONS.mcp,
+  ];
   return container({
     style: {
       display: "flex",
@@ -884,10 +886,7 @@ function buildBenchmarksCard() {
 async function main(): Promise<void> {
   mkdirSync(OUT_DIR, { recursive: true });
   console.log("Loading Hanken Grotesk & IBM Plex Mono fonts via takumi-js...");
-  const fonts = await googleFonts([
-    { name: "Hanken Grotesk", weight: [400, 500, 600, 700] },
-    { name: "IBM Plex Mono", weight: [400, 500, 600] },
-  ]);
+  const fonts = await googleFonts(FONT_FAMILIES);
 
   const specs = [
     {
@@ -938,7 +937,4 @@ async function main(): Promise<void> {
   );
 }
 
-main().catch((err: unknown) => {
-  console.error("Failed to generate OG images:", err);
-  process.exit(1);
-});
+await main();

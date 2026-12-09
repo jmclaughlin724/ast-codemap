@@ -6,21 +6,24 @@ import {
   markSelected,
   onComponentPage,
   requiredAttribute,
+  requiredElement,
 } from "./tab-fields.ts";
+
+/** The tab attribute that lists the numbers of the running parts, and the parts' own attribute. */
+const PART_LISTS = [
+  { list: "data-stages", part: "data-vp-stage" },
+  { list: "data-connectors", part: "data-vp-connector" },
+];
 
 function setSyncMode(root: HTMLElement, tab: Element): void {
   markSelected(root, "[data-vp-sync]", "data-vp-sync", requiredAttribute(tab, "data-vp-sync"));
-  const stages = requiredAttribute(tab, "data-stages").split(" ");
-  for (const stage of root.querySelectorAll("[data-vp-stage]")) {
-    const on = stages.includes(requiredAttribute(stage, "data-vp-stage"));
-    stage.classList.toggle("is-on", on);
-    stage.classList.toggle("is-skip", !on);
-  }
-  const connectors = requiredAttribute(tab, "data-connectors").split(" ");
-  for (const connector of root.querySelectorAll("[data-vp-connector]")) {
-    const on = connectors.includes(requiredAttribute(connector, "data-vp-connector"));
-    connector.classList.toggle("is-on", on);
-    connector.classList.toggle("is-skip", !on);
+  for (const { list, part } of PART_LISTS) {
+    const running = requiredAttribute(tab, list).split(" ");
+    for (const element of root.querySelectorAll(`[${part}]`)) {
+      const on = running.includes(requiredAttribute(element, part));
+      element.classList.toggle("is-on", on);
+      element.classList.toggle("is-skip", !on);
+    }
   }
   fillText(root, "data-vp-sync-fill", tab);
   fillWidth(root, "data-vp-sync-width", tab);
@@ -39,15 +42,7 @@ function setGraphMode(root: HTMLElement, tab: Element): void {
   fillText(root, "data-vp-graph-fill", tab);
 }
 
-function selectedTab(root: HTMLElement, attribute: string): Element {
-  const tab = root.querySelector(`[${attribute}][aria-selected="true"]`);
-  if (tab === null) {
-    throw new Error(`No [${attribute}] tab is selected`);
-  }
-  return tab;
-}
-
-onComponentPage("cm-vp-root", (root) => {
+onComponentPage("#cm-vp-root", (root) => {
   root.addEventListener("click", (event) => {
     if (!(event.target instanceof Element)) {
       return;
@@ -61,6 +56,6 @@ onComponentPage("cm-vp-root", (root) => {
       setGraphMode(root, graphTab);
     }
   });
-  setSyncMode(root, selectedTab(root, "data-vp-sync"));
-  setGraphMode(root, selectedTab(root, "data-vp-graph"));
+  setSyncMode(root, requiredElement(root, '[data-vp-sync][aria-selected="true"]'));
+  setGraphMode(root, requiredElement(root, '[data-vp-graph][aria-selected="true"]'));
 });

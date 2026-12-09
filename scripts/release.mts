@@ -10,14 +10,17 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
-import type { SpawnSyncReturns } from "node:child_process";
-import { createHash } from "node:crypto";
+import type {
+  ExecFileSyncOptions,
+  ExecFileSyncOptionsWithStringEncoding,
+  SpawnSyncOptions,
+} from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import type { ValidateFunction } from "ajv";
 import { Octokit } from "@octokit/rest";
-import { readPluginVersion, splitLines } from "./generated-inputs.mts";
+import { REPO_ROOT, readBenchReport, readPluginVersion } from "./generated-inputs.mts";
 import type { MarketingManifest, OgManifest, ReleaseStamp } from "./report-types.ts";
 import {
   ajv2020,
@@ -37,30 +40,20 @@ if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`Release script must execute from a .mts module, got ${import.meta.filename}`);
 }
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
 const REPO_OWNER = "jmclaughlin724";
 const REPO_NAME = "ast-codemap";
 const STAMP_PATH = join(REPO_ROOT, ".blume", "release-verified.json");
 
-interface RunOptions {
-  capture?: boolean;
-  allowFailure?: boolean;
-  env?: NodeJS.ProcessEnv;
-}
-
-interface CaptureOptions {
-  quietStderr?: boolean;
-}
-
-function log(msg: string): void {
-  const ts = new Date().toISOString().slice(11, 19);
-  console.log(`[release ${ts}] ${msg}`);
-}
-
-function fail(msg: string): never {
-  console.error(`\n[release ERROR] ${msg}`);
-  process.exit(1);
-}
+/** A gate's output goes to this terminal; `execFileSync` throws on a non-zero exit. */
+const INHERIT: ExecFileSyncOptions = { cwd: REPO_ROOT, stdio: "inherit" };
+/** `execFileSync` returns stdout; on a non-zero exit it throws with the captured stderr. */
+const CAPTURE: ExecFileSyncOptionsWithStringEncoding = {
+  cwd: REPO_ROOT,
+  encoding: "utf8",
+  stdio: ["ignore", "pipe", "pipe"],
+};
+/** For a command whose failure is an answer, read through `spawnSync(...).status`. */
+const QUIET: SpawnSyncOptions = { cwd: REPO_ROOT, stdio: "ignore" };
 
 function isStrictSemver(value: string): boolean {
   const parts = value.split(".");
@@ -75,97 +68,59 @@ function isStrictSemver(value: string): boolean {
   return true;
 }
 
-function run(cmd: string, args: string[], opts: RunOptions = {}): SpawnSyncReturns<string> {
-  log(`$ ${cmd} ${args.join(" ")}`);
-  const res = spawnSync(cmd, args, {
-    cwd: REPO_ROOT,
-    stdio: opts.capture ? ["ignore", "pipe", "pipe"] : "inherit",
-    encoding: "utf8",
-    env: opts.env ? { ...process.env, ...opts.env } : process.env,
-  });
-  if (res.error) {
-    fail(`Failed to spawn ${cmd}: ${res.error.message}`);
-  }
-  if (res.status !== 0 && !opts.allowFailure) {
-    if (opts.capture) {
-      if (res.stdout) console.error(res.stdout);
-      if (res.stderr) console.error(res.stderr);
-    }
-    fail(`Command exited with code ${String(res.status)}: ${cmd} ${args.join(" ")}`);
-  }
-  return res;
-}
-
-function capture(cmd: string, args: string[], opts: CaptureOptions = {}): string {
-  return execFileSync(cmd, args, {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", opts.quietStderr ? "ignore" : "pipe"],
-  }).trim();
-}
-
 function verifyNoJavaScriptFiles(): void {
-  const found = capture("git", [
-    "ls-files",
-    "-co",
-    "--exclude-standard",
-    "--",
-    "*.mjs",
-    "*.cjs",
-    "*.js",
-    "*.jsx",
-  ]);
+  const found = execFileSync(
+    "git",
+    ["ls-files", "-co", "--exclude-standard", "--", "*.mjs", "*.cjs", "*.js", "*.jsx"],
+    CAPTURE,
+  ).trim();
   if (found.length > 0) {
-    fail(`Scripts are .mts; found JavaScript files: ${splitLines(found).join(", ")}`);
+    throw new Error(`Scripts are .mts; found JavaScript files: ${found.split("\n").join(", ")}`);
   }
-  log("✓ Verified zero JavaScript files in repository");
+  console.log("✓ Verified zero JavaScript files in repository");
 }
 
 function validateChangelog(version: string): void {
   const rel = `docs/changelog/v${version.replaceAll(".", "-")}.mdx`;
   const full = join(REPO_ROOT, rel);
   if (!existsSync(full)) {
-    fail(
+    throw new Error(
       `Missing changelog file ${rel}.\nCreate it first with frontmatter:\n` +
         `---\ntitle: ${version}\ndescription: <70..155 char summary>\ntype: changelog\n` +
         `date: "${new Date().toISOString()}"\nchangelog:\n  version: ${version}\n  category: Features\n---`,
     );
   }
-  log(`✓ Found ${rel}; \`cargo test\` and \`blume audit\` validate its frontmatter`);
+  console.log(`✓ Found ${rel}; \`cargo test\` and \`blume audit\` validate its frontmatter`);
 }
 
 function verifyBenchStampedManifest(
   relPath: string,
   npmScript: string,
   version: string,
+  benchSha256: string,
   validate: ValidateFunction<OgManifest | MarketingManifest>,
 ): void {
   const manifestPath = join(REPO_ROOT, relPath);
   if (!existsSync(manifestPath)) {
-    fail(`Missing ${relPath} — run \`npm run ${npmScript}\`.`);
+    throw new Error(`Missing ${relPath} — run \`npm run ${npmScript}\`.`);
   }
   const manifest: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
   if (!validate(manifest)) {
-    fail(
+    throw new Error(
       `${relPath} fails its schema: ${ajv2020.errorsText(validate.errors)} — run \`npm run ${npmScript}\`.`,
     );
   }
   if (manifest.version !== version) {
-    fail(
+    throw new Error(
       `${relPath} version is ${manifest.version}, expected ${version} — run \`npm run ${npmScript}\`.`,
     );
   }
-  const benchRaw = readFileSync(
-    join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json"),
-    "utf8",
-  );
-  const benchSha = createHash("sha256").update(benchRaw, "utf8").digest("hex");
-  if (manifest.benchmarks_sha256 !== benchSha) {
-    fail(
-      `${relPath} benchmarks_sha256 (${manifest.benchmarks_sha256}) does not match docs/_generated/headless-agent-benchmarks.json (${benchSha}) — run \`npm run ${npmScript}\`.`,
+  if (manifest.benchmarks_sha256 !== benchSha256) {
+    throw new Error(
+      `${relPath} benchmarks_sha256 (${manifest.benchmarks_sha256}) does not match docs/_generated/headless-agent-benchmarks.json (${benchSha256}) — run \`npm run ${npmScript}\`.`,
     );
   }
-  log(`✓ Verified ${relPath} (v${version}, benchmarks sha256 match)`);
+  console.log(`✓ Verified ${relPath} (v${version}, benchmarks sha256 match)`);
 }
 
 function verifyUpstreamManifests(): void {
@@ -180,11 +135,11 @@ function verifyUpstreamManifests(): void {
   for (const check of checks) {
     const manifest: unknown = JSON.parse(readFileSync(join(REPO_ROOT, check.relPath), "utf8"));
     if (!check.validate(manifest)) {
-      fail(
+      throw new Error(
         `${check.relPath} fails its upstream schema: ${ajv2020.errorsText(check.validate.errors)}`,
       );
     }
-    log(`✓ ${check.relPath} matches its upstream schema`);
+    console.log(`✓ ${check.relPath} matches its upstream schema`);
   }
 }
 
@@ -193,23 +148,40 @@ function replaceVersionInFile(relPath: string, replacer: (before: string) => str
   const before = readFileSync(full, "utf8");
   const after = replacer(before);
   if (after === before) {
-    log(`  (unchanged) ${relPath}`);
+    console.log(`  (unchanged) ${relPath}`);
     return;
   }
   writeFileSync(full, after, "utf8");
-  log(`✓ Updated ${relPath}`);
+  console.log(`✓ Updated ${relPath}`);
+}
+
+/** Sets a JSON manifest's `version` after checking the manifest against its upstream schema. */
+function replaceManifestVersion<T extends object>(
+  relPath: string,
+  validate: ValidateFunction<T>,
+  version: string,
+): void {
+  replaceVersionInFile(relPath, (raw) => {
+    const manifest: unknown = JSON.parse(raw);
+    if (!validate(manifest)) {
+      throw new Error(
+        `${relPath} fails its upstream schema: ${ajv2020.errorsText(validate.errors)}`,
+      );
+    }
+    return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
+  });
 }
 
 function cmdPrepare(version: string | undefined): void {
   if (!version || !isStrictSemver(version)) {
-    fail("Usage: npm run release:prepare -- <X.Y.Z> (strict semver, e.g. 0.4.0)");
+    throw new Error("Usage: npm run release:prepare -- <X.Y.Z> (strict semver, e.g. 0.4.0)");
   }
   validateChangelog(version);
 
   replaceVersionInFile("Cargo.toml", (raw) => {
     let inPackage = false;
     let replaced = false;
-    const lines = splitLines(raw).map((line) => {
+    const lines = raw.split("\n").map((line) => {
       const trimmed = line.trim();
       if (trimmed.startsWith("[")) {
         inPackage = trimmed === "[package]";
@@ -225,38 +197,14 @@ function cmdPrepare(version: string | undefined): void {
       return line;
     });
     if (!replaced) {
-      fail("Cargo.toml missing [package] version line");
+      throw new Error("Cargo.toml missing [package] version line");
     }
     return lines.join("\n");
   });
 
-  replaceVersionInFile("plugin.json", (raw) => {
-    const manifest: unknown = JSON.parse(raw);
-    if (!validateAgentPlugin(manifest)) {
-      fail(
-        `plugin.json fails its upstream schema: ${ajv2020.errorsText(validateAgentPlugin.errors)}`,
-      );
-    }
-    return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
-  });
-  replaceVersionInFile("server.json", (raw) => {
-    const manifest: unknown = JSON.parse(raw);
-    if (!validateServerRegistry(manifest)) {
-      fail(
-        `server.json fails its upstream schema: ${ajv2020.errorsText(validateServerRegistry.errors)}`,
-      );
-    }
-    return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
-  });
-  replaceVersionInFile("antigravity/ast-codemap/plugin.json", (raw) => {
-    const manifest: unknown = JSON.parse(raw);
-    if (!validateAntigravityPlugin(manifest)) {
-      fail(
-        `antigravity/ast-codemap/plugin.json fails its upstream schema: ${ajv2020.errorsText(validateAntigravityPlugin.errors)}`,
-      );
-    }
-    return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
-  });
+  replaceManifestVersion("plugin.json", validateAgentPlugin, version);
+  replaceManifestVersion("server.json", validateServerRegistry, version);
+  replaceManifestVersion("antigravity/ast-codemap/plugin.json", validateAntigravityPlugin, version);
 
   // Claude Code reads the manifest's version before the marketplace entry's
   // (code.claude.com/docs/en/plugins/loading.md, "How Claude Code computes the version"), so
@@ -264,7 +212,7 @@ function cmdPrepare(version: string | undefined): void {
   for (const relPath of [".claude-plugin/plugin.json"]) {
     replaceVersionInFile(relPath, (raw) => {
       let replaced = false;
-      const lines = splitLines(raw).map((line) => {
+      const lines = raw.split("\n").map((line) => {
         const trimmed = line.trim();
         if (!replaced && trimmed.startsWith('"version": "') && trimmed.endsWith('",')) {
           replaced = true;
@@ -273,7 +221,7 @@ function cmdPrepare(version: string | undefined): void {
         return line;
       });
       if (!replaced) {
-        fail(`${relPath} missing a \`"version": "…",\` line`);
+        throw new Error(`${relPath} missing a \`"version": "…",\` line`);
       }
       return lines.join("\n");
     });
@@ -289,18 +237,20 @@ function cmdPrepare(version: string | undefined): void {
     copyFileSync(join(REPO_ROOT, src), join(REPO_ROOT, dst));
   }
 
-  run("cargo", ["test", "--test", "cli", "docs_reference_is_current"], {
-    env: { CODEMAP_UPDATE_DOCS: "1" },
+  execFileSync("cargo", ["test", "--test", "cli", "docs_reference_is_current"], {
+    ...INHERIT,
+    env: { ...process.env, CODEMAP_UPDATE_DOCS: "1" },
   });
-  run("cargo", ["run", "--release", "--example", "agent_vs_codemap"], {
-    env: { CODEMAP_WRITE_VISUAL_WIDGETS: "1" },
+  execFileSync("cargo", ["run", "--release", "--example", "agent_vs_codemap"], {
+    ...INHERIT,
+    env: { ...process.env, CODEMAP_WRITE_VISUAL_WIDGETS: "1" },
   });
-  run("npm", ["run", "og"]);
-  run("npm", ["run", "marketing:assets"]);
-  run("npx", ["oxfmt"]);
+  execFileSync("npm", ["run", "og"], INHERIT);
+  execFileSync("npm", ["run", "marketing:assets"], INHERIT);
+  execFileSync("npx", ["oxfmt"], INHERIT);
 
   cmdVerify({ allowDirty: true });
-  log(
+  console.log(
     `✓ Release v${version} prepared and verified locally. Review \`git status\` and commit before running \`npm run release:cut\`.`,
   );
 }
@@ -308,37 +258,47 @@ function cmdPrepare(version: string | undefined): void {
 function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   const allowDirty = opts.allowDirty ?? false;
   const version = readPluginVersion();
-  const dirty = capture("git", ["status", "--porcelain"]).length > 0;
-  log(
+  const dirty = execFileSync("git", ["status", "--porcelain"], CAPTURE).trim().length > 0;
+  console.log(
     `Verifying ast-codemap v${version} (dirty=${String(dirty)}, allowDirty=${String(allowDirty)})`,
   );
 
   verifyNoJavaScriptFiles();
   validateChangelog(version);
-  verifyBenchStampedManifest("public/og/manifest.json", "og", version, validateOgManifest);
+  const benchSha256 = readBenchReport().sha256;
+  verifyBenchStampedManifest(
+    "public/og/manifest.json",
+    "og",
+    version,
+    benchSha256,
+    validateOgManifest,
+  );
   verifyBenchStampedManifest(
     "marketing/assets/manifest.json",
     "marketing:assets",
     version,
+    benchSha256,
     validateMarketingManifest,
   );
   verifyUpstreamManifests();
 
-  run("cargo", ["fmt", "--all", "--", "--check"]);
-  run("cargo", ["clippy", "--all-targets", "--", "-D", "warnings"]);
-  run("cargo", ["test"]);
-  run("cargo", ["build", "--release", "--locked"]);
+  execFileSync("cargo", ["fmt", "--all", "--", "--check"], INHERIT);
+  execFileSync("cargo", ["clippy", "--all-targets", "--", "-D", "warnings"], INHERIT);
+  execFileSync("cargo", ["test"], INHERIT);
+  execFileSync("cargo", ["build", "--release", "--locked"], INHERIT);
 
-  const verOut = capture("./scripts/codemap", ["--version"]);
+  const verOut = execFileSync("./scripts/codemap", ["--version"], CAPTURE).trim();
   if (verOut !== `codemap ${version}`) {
-    fail(`./scripts/codemap --version returned "${verOut}", expected "codemap ${version}"`);
+    throw new Error(
+      `./scripts/codemap --version returned "${verOut}", expected "codemap ${version}"`,
+    );
   }
-  log(`✓ ./scripts/codemap --version -> ${verOut}`);
+  console.log(`✓ ./scripts/codemap --version -> ${verOut}`);
 
-  const diagRaw = capture("./scripts/codemap", ["diagnostics", "--json"]);
+  const diagRaw = execFileSync("./scripts/codemap", ["diagnostics", "--json"], CAPTURE).trim();
   const diag: unknown = JSON.parse(diagRaw);
   if (!validateDiagnostics(diag)) {
-    fail(
+    throw new Error(
       `./scripts/codemap diagnostics --json fails its output schema: ${ajv2020.errorsText(validateDiagnostics.errors)}`,
     );
   }
@@ -349,48 +309,60 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
     diag.unparsed_files.length !== 0 ||
     diag.codeowners_errors.length !== 0
   ) {
-    fail(`Self-diagnostics failed (non-empty findings): ${diagRaw}`);
+    throw new Error(`Self-diagnostics failed (non-empty findings): ${diagRaw}`);
   }
-  log("✓ ./scripts/codemap diagnostics --json -> 0 findings");
+  console.log("✓ ./scripts/codemap diagnostics --json -> 0 findings");
 
-  run("cargo", ["run", "--release", "--example", "agent_vs_codemap"]);
+  execFileSync("cargo", ["run", "--release", "--example", "agent_vs_codemap"], INHERIT);
 
   const publishArgs = ["publish", "--dry-run", "--locked"];
   if (allowDirty) publishArgs.push("--allow-dirty");
-  run("cargo", publishArgs);
+  execFileSync("cargo", publishArgs, INHERIT);
 
-  run("npx", ["oxfmt", "--check"]);
-  run("npx", [
-    "oxlint",
-    "--type-aware",
-    "--type-check",
-    "--deny-warnings",
-    "--disable-nested-config",
-    "--no-ignore",
-    "--report-unused-disable-directives-severity",
-    "error",
-    "--format=agent",
-  ]);
-  run("claude", ["plugin", "validate", "--strict", "--profile", "directory", "."]);
-  run("claude", ["plugin", "validate", "--strict", ".claude-plugin/marketplace.json"]);
-  run("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"]);
+  execFileSync("npx", ["oxfmt", "--check"], INHERIT);
+  execFileSync(
+    "npx",
+    [
+      "oxlint",
+      "--type-aware",
+      "--type-check",
+      "--deny-warnings",
+      "--disable-nested-config",
+      "--no-ignore",
+      "--report-unused-disable-directives-severity",
+      "error",
+      "--format=agent",
+    ],
+    INHERIT,
+  );
+  execFileSync(
+    "claude",
+    ["plugin", "validate", "--strict", "--profile", "directory", "."],
+    INHERIT,
+  );
+  execFileSync(
+    "claude",
+    ["plugin", "validate", "--strict", ".claude-plugin/marketplace.json"],
+    INHERIT,
+  );
+  execFileSync("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"], INHERIT);
 
-  run("npm", ["run", "doctor"]);
-  run("npm", ["run", "check"]);
-  run("npm", ["run", "validate"]);
-  run("npm", ["run", "build"]);
-  run("npm", ["run", "audit"]);
-  run("npx", ["tsrs", "-p", ".", "--noEmit"]);
+  execFileSync("npm", ["run", "doctor"], INHERIT);
+  execFileSync("npm", ["run", "check"], INHERIT);
+  execFileSync("npm", ["run", "validate"], INHERIT);
+  execFileSync("npm", ["run", "build"], INHERIT);
+  execFileSync("npm", ["run", "audit"], INHERIT);
+  execFileSync("npx", ["tsrs", "-p", ".", "--noEmit"], INHERIT);
 
   mkdirSync(join(REPO_ROOT, ".blume"), { recursive: true });
   const stamp: ReleaseStamp = {
     version,
-    head_sha: capture("git", ["rev-parse", "HEAD"]),
+    head_sha: execFileSync("git", ["rev-parse", "HEAD"], CAPTURE).trim(),
     dirty,
     verified_at: new Date().toISOString(),
   };
   writeFileSync(STAMP_PATH, `${JSON.stringify(stamp, null, 2)}\n`, "utf8");
-  log(`✓ All verification gates passed for v${version} (${stamp.head_sha.slice(0, 7)})`);
+  console.log(`✓ All verification gates passed for v${version} (${stamp.head_sha.slice(0, 7)})`);
 }
 
 interface WaitWorkflowArgs {
@@ -419,7 +391,7 @@ async function waitForWorkflowRun({
 
   async function poll() {
     if (Date.now() - start >= timeoutMs) {
-      fail(
+      throw new Error(
         `Timed out waiting for ${workflowName} (last run: ${activeRunId === null ? "none" : String(activeRunId)})`,
       );
     }
@@ -444,7 +416,7 @@ async function waitForWorkflowRun({
       runs[0];
 
     if (candidate && candidate.conclusion === "startup_failure") {
-      log(
+      console.log(
         `⚠ ${workflowName} run ${String(candidate.id)} hit startup_failure; dispatching cleanly…`,
       );
       candidate = undefined;
@@ -452,8 +424,8 @@ async function waitForWorkflowRun({
 
     if (!candidate) {
       if (!dispatched && Date.now() - start > 30_000) {
-        log(`Dispatching ${workflowFile} (${dispatchArgs.join(" ")})…`);
-        run("gh", ["workflow", "run", workflowFile, ...dispatchArgs]);
+        console.log(`Dispatching ${workflowFile} (${dispatchArgs.join(" ")})…`);
+        execFileSync("gh", ["workflow", "run", workflowFile, ...dispatchArgs], INHERIT);
         dispatched = true;
         queuedSinceMs = Date.now();
       }
@@ -480,7 +452,7 @@ async function waitForWorkflowRun({
 
     if (runObj.status === "completed") {
       if (runObj.conclusion === "success") {
-        log(
+        console.log(
           `✓ ${workflowName} run ${String(activeRunId)} completed with success (${runObj.html_url})`,
         );
         return runObj;
@@ -489,7 +461,7 @@ async function waitForWorkflowRun({
         .filter((j) => j.conclusion && j.conclusion !== "success" && j.conclusion !== "skipped")
         .map((j) => `${j.name}=${j.conclusion ?? "unknown"}`)
         .join(", ");
-      fail(
+      throw new Error(
         `${workflowName} run ${String(activeRunId)} finished with conclusion=${runObj.conclusion ?? "unknown"} (${failedJobs || "see URL"}): ${runObj.html_url}`,
       );
     }
@@ -497,22 +469,22 @@ async function waitForWorkflowRun({
     if (runObj.status === "queued" && jobs.length === 0) {
       queuedSinceMs ??= Date.now();
       const stuckSec = Math.round((Date.now() - queuedSinceMs) / 1000);
-      log(
+      console.log(
         `… ${workflowName} run ${String(activeRunId)} queued (0 jobs initialized, ${String(stuckSec)}s)`,
       );
       if (stuckSec >= 120 && !dispatched) {
-        log(
+        console.log(
           `⚠ ${workflowName} run ${String(activeRunId)} appears orphaned (0 jobs after ${String(stuckSec)}s); cancelling and re-dispatching…`,
         );
-        run("gh", ["run", "cancel", String(activeRunId)], { allowFailure: true, capture: true });
-        run("gh", ["workflow", "run", workflowFile, ...dispatchArgs]);
+        spawnSync("gh", ["run", "cancel", String(activeRunId)], QUIET);
+        execFileSync("gh", ["workflow", "run", workflowFile, ...dispatchArgs], INHERIT);
         dispatched = true;
         queuedSinceMs = Date.now();
       }
     } else {
       queuedSinceMs = null;
       const summary = jobs.map((j) => `${j.name}:${j.conclusion || j.status}`).join(" | ");
-      log(`… ${workflowName} run ${String(activeRunId)} [${runObj.status}] ${summary}`);
+      console.log(`… ${workflowName} run ${String(activeRunId)} [${runObj.status}] ${summary}`);
     }
 
     await setTimeout(15_000);
@@ -527,29 +499,29 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   const version = readPluginVersion();
   const tag = `v${version}`;
 
-  const branch = capture("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], CAPTURE).trim();
   if (branch !== "master") {
-    fail(`Releases must be cut from master (currently on ${branch}).`);
+    throw new Error(`Releases must be cut from master (currently on ${branch}).`);
   }
-  const porcelain = capture("git", ["status", "--porcelain"]);
+  const porcelain = execFileSync("git", ["status", "--porcelain"], CAPTURE).trim();
   if (porcelain.length > 0) {
-    fail(
+    throw new Error(
       `Working tree is not clean. Commit or stash all changes before cutting ${tag}:\n${porcelain}`,
     );
   }
 
-  const head = capture("git", ["rev-parse", "HEAD"]);
+  const head = execFileSync("git", ["rev-parse", "HEAD"], CAPTURE).trim();
   let alreadyVerified = false;
   if (existsSync(STAMP_PATH)) {
     const stamp: unknown = JSON.parse(readFileSync(STAMP_PATH, "utf8"));
     if (!validateReleaseStamp(stamp)) {
-      fail(
+      throw new Error(
         `${STAMP_PATH} fails its schema: ${ajv2020.errorsText(validateReleaseStamp.errors)} — delete it and run \`npm run release:verify\`.`,
       );
     }
     if (stamp.head_sha === head && stamp.version === version && !stamp.dirty) {
       alreadyVerified = true;
-      log(
+      console.log(
         `✓ Reusing fresh verification stamp for ${tag} @ ${head.slice(0, 7)} (${stamp.verified_at})`,
       );
     }
@@ -558,10 +530,11 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     cmdVerify({ allowDirty: false });
   }
 
-  const crateCheck = await fetch(`https://crates.io/api/v1/crates/ast-codemap/${version}`, {
+  const crateRelease = new Request(`https://crates.io/api/v1/crates/ast-codemap/${version}`, {
     headers: { "User-Agent": "ast-codemap-release-script" },
   });
-  const octokit = new Octokit({ auth: capture("gh", ["auth", "token"]) });
+  const crateCheck = await fetch(crateRelease);
+  const octokit = new Octokit({ auth: execFileSync("gh", ["auth", "token"], CAPTURE).trim() });
   const releases = await octokit.rest.repos.listReleases({
     owner: REPO_OWNER,
     repo: REPO_NAME,
@@ -570,17 +543,20 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   const ghReleaseExists = releases.data.some((release) => release.tag_name === tag);
 
   if (crateCheck.status === 200 && ghReleaseExists) {
-    log(`✓ ${tag} is already live on both GitHub Releases and crates.io.`);
+    console.log(`✓ ${tag} is already live on both GitHub Releases and crates.io.`);
     return;
   }
 
+  const localTagExists =
+    spawnSync("git", ["rev-parse", "-q", "--verify", `refs/tags/${tag}`], QUIET).status === 0;
+
   if (retagUnpublished) {
     if (crateCheck.status === 200 || ghReleaseExists) {
-      fail(
+      throw new Error(
         `Refusing --retag-unpublished because ${tag} is already partially published (crates.io=${String(crateCheck.status)}, ghRelease=${String(ghReleaseExists)}).`,
       );
     }
-    log(
+    console.log(
       `Cleaning up unpublished tag ${tag} and any stuck runs before re-tagging ${head.slice(0, 7)}…`,
     );
     const existing = await octokit.rest.actions.listWorkflowRuns({
@@ -592,44 +568,35 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     const existingRuns = existing.data.workflow_runs;
     for (const r of existingRuns) {
       if (r.head_branch === tag && r.status !== "completed") {
-        log(`  Cancelling stale Release binaries run ${String(r.id)} (${r.status})…`);
-        run("gh", ["run", "cancel", String(r.id)], { allowFailure: true, capture: true });
+        console.log(`  Cancelling stale Release binaries run ${String(r.id)} (${r.status})…`);
+        spawnSync("gh", ["run", "cancel", String(r.id)], QUIET);
       }
     }
     const remoteHasTag =
-      capture("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`]).length > 0;
+      execFileSync("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`], CAPTURE).trim()
+        .length > 0;
     if (remoteHasTag) {
-      run("git", ["push", "origin", `:refs/tags/${tag}`]);
+      execFileSync("git", ["push", "origin", `:refs/tags/${tag}`], INHERIT);
     }
-    const localHasTag =
-      run("git", ["rev-parse", "-q", "--verify", `refs/tags/${tag}`], {
-        capture: true,
-        allowFailure: true,
-      }).status === 0;
-    if (localHasTag) {
-      run("git", ["tag", "-d", tag]);
+    if (localTagExists) {
+      execFileSync("git", ["tag", "-d", tag], INHERIT);
     }
   }
 
   const cutStartMs = Date.now();
 
-  run("git", ["push", "origin", "master"]);
+  execFileSync("git", ["push", "origin", "master"], INHERIT);
 
-  const localTagExists =
-    run("git", ["rev-parse", "-q", "--verify", `refs/tags/${tag}`], {
-      capture: true,
-      allowFailure: true,
-    }).status === 0;
-  if (!localTagExists) {
-    run("git", ["tag", "-a", tag, "-m", `Release ast-codemap ${tag}`]);
+  if (retagUnpublished || !localTagExists) {
+    execFileSync("git", ["tag", "-a", tag, "-m", `Release ast-codemap ${tag}`], INHERIT);
   }
-  const tagTarget = capture("git", ["rev-list", "-n", "1", tag]);
+  const tagTarget = execFileSync("git", ["rev-list", "-n", "1", tag], CAPTURE).trim();
   if (tagTarget !== head) {
-    fail(
+    throw new Error(
       `Local tag ${tag} points to ${tagTarget}, not HEAD ${head}. Pass --retag-unpublished if unpublished.`,
     );
   }
-  run("git", ["push", "origin", tag]);
+  execFileSync("git", ["push", "origin", tag], INHERIT);
 
   const releaseRun = await waitForWorkflowRun({
     octokit,
@@ -651,37 +618,42 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   // release.yml writes SHA256SUMS from every archive it uploads, so it names the expected assets.
   const sumsAsset = ghRel.assets.find((asset) => asset.name === "SHA256SUMS");
   if (sumsAsset === undefined) {
-    fail(`GitHub Release ${tag} has no SHA256SUMS asset: ${assetNames.join(", ")}`);
+    throw new Error(`GitHub Release ${tag} has no SHA256SUMS asset: ${assetNames.join(", ")}`);
   }
   const sumsResponse = await fetch(sumsAsset.browser_download_url);
   if (!sumsResponse.ok) {
-    fail(`Could not download SHA256SUMS of ${tag} (HTTP ${String(sumsResponse.status)})`);
+    throw new Error(
+      `Could not download SHA256SUMS of ${tag} (HTTP ${String(sumsResponse.status)})`,
+    );
   }
-  const archiveNames = splitLines(await sumsResponse.text())
+  const archiveNames = (await sumsResponse.text())
+    .split("\n")
     .filter((line) => line.length > 0)
     .map((line) => line.slice(line.indexOf(" ") + 1).trimStart())
     .map((name) => (name.startsWith("*") ? name.slice(1) : name));
   const expectedNames = [...archiveNames, "SHA256SUMS"].toSorted();
   if (expectedNames.join("\n") !== assetNames.join("\n")) {
-    fail(
+    throw new Error(
       `GitHub Release ${tag} assets differ from its SHA256SUMS: expected ${expectedNames.join(", ")}, found ${assetNames.join(", ")}`,
     );
   }
-  log(`✓ GitHub Release ${tag} verified (${String(assetNames.length)} assets): ${ghRel.html_url}`);
+  console.log(
+    `✓ GitHub Release ${tag} verified (${String(assetNames.length)} assets): ${ghRel.html_url}`,
+  );
   const publishedAt = ghRel.published_at;
   if (publishedAt === null) {
-    fail(`GitHub Release ${tag} has no published_at; it is still a draft: ${ghRel.html_url}`);
+    throw new Error(
+      `GitHub Release ${tag} has no published_at; it is still a draft: ${ghRel.html_url}`,
+    );
   }
 
   async function pollCratesIo(attempt: number): Promise<boolean> {
     if (attempt > 6) return false;
-    const check = await fetch(`https://crates.io/api/v1/crates/ast-codemap/${version}`, {
-      headers: { "User-Agent": "ast-codemap-release-script" },
-    });
+    const check = await fetch(crateRelease);
     if (check.status === 200) {
       return true;
     }
-    log(
+    console.log(
       `… Waiting for crates.io index for ast-codemap ${version} (HTTP ${String(check.status)}, attempt ${String(attempt)}/6)`,
     );
     await setTimeout(5_000);
@@ -689,11 +661,11 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   }
   const crateLive = await pollCratesIo(1);
   if (!crateLive) {
-    fail(
+    throw new Error(
       `ast-codemap ${version} did not appear on crates.io after Release binaries run ${String(releaseRun.id)}`,
     );
   }
-  log(`✓ crates.io verified: https://crates.io/crates/ast-codemap/${version}`);
+  console.log(`✓ crates.io verified: https://crates.io/crates/ast-codemap/${version}`);
 
   await waitForWorkflowRun({
     octokit,
@@ -715,26 +687,20 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     timeoutMs: 15 * 60_000,
   });
 
-  log(
+  console.log(
     `✓ RELEASE ${tag} COMPLETE — GitHub Release assets, crates.io, CI, and GitHub Pages are all verified green.`,
   );
 }
 
-async function main(): Promise<void> {
-  const [sub, ...rest] = process.argv.slice(2);
-  if (sub === "prepare") {
-    cmdPrepare(rest[0]);
-  } else if (sub === "verify") {
-    cmdVerify({ allowDirty: rest.includes("--allow-dirty") });
-  } else if (sub === "cut") {
-    await cmdCut({ retagUnpublished: rest.includes("--retag-unpublished") });
-  } else {
-    fail(
-      "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | cut [--retag-unpublished]>",
-    );
-  }
+const [sub, ...rest] = process.argv.slice(2);
+if (sub === "prepare") {
+  cmdPrepare(rest[0]);
+} else if (sub === "verify") {
+  cmdVerify({ allowDirty: rest.includes("--allow-dirty") });
+} else if (sub === "cut") {
+  await cmdCut({ retagUnpublished: rest.includes("--retag-unpublished") });
+} else {
+  throw new Error(
+    "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | cut [--retag-unpublished]>",
+  );
 }
-
-main().catch((err: unknown) => {
-  fail(err instanceof Error ? (err.stack ?? err.message) : String(err));
-});

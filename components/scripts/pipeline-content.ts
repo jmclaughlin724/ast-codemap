@@ -4,7 +4,7 @@
  */
 
 import { microMedianMs } from "../../scripts/measurement-lookups.ts";
-import { formatMs, quotient, roundToTenth } from "./format.ts";
+import { MILLISECONDS, PERCENT, quotient } from "./format.ts";
 import { widgets } from "./measurements.ts";
 
 export interface SyncMode {
@@ -30,38 +30,43 @@ export function syncModes(): SyncMode[] {
   const resync = microMedianMs(widgets, "index/resync_unchanged");
   const postEdit = microMedianMs(widgets, "hooks/post_edit_unchanged");
   const share = (ms: number): string =>
-    `${String(roundToTenth(quotient(ms, firstSync, "index/first_sync median") * 100))}%`;
+    PERCENT.format(quotient(ms, firstSync, "index/first_sync median") * 100);
+  const wholeMs = new Intl.NumberFormat("en-US", {
+    style: "unit",
+    unit: "millisecond",
+    maximumFractionDigits: 0,
+  });
   return [
     {
       id: "cold",
-      tab: `Cold · ${formatMs(firstSync, 1)}`,
+      tab: `Cold · ${MILLISECONDS.format(firstSync)}`,
       stages: ALL_STAGES,
       connectors: ALL_CONNECTORS,
       statSkip: "0 skipped",
-      query: `Ready in ${formatMs(firstSync, 0)}`,
-      latency: formatMs(firstSync, 1),
+      query: `Ready in ${wholeMs.format(firstSync)}`,
+      latency: MILLISECONDS.format(firstSync),
       barWidth: share(firstSync),
       description: "Cold full AST + SQLite WAL index.",
     },
     {
       id: "warm",
-      tab: `Unchanged · ${formatMs(resync, 1)}`,
+      tab: `Unchanged · ${MILLISECONDS.format(resync)}`,
       stages: "1 2 6",
       connectors: "1",
       statSkip: "unchanged skipped",
-      query: `Ready in ${formatMs(resync, 1)}`,
-      latency: formatMs(resync, 1),
+      query: `Ready in ${MILLISECONDS.format(resync)}`,
+      latency: MILLISECONDS.format(resync),
       barWidth: share(resync),
       description: "Unchanged files short-circuit at Stage 2 with zero parsing.",
     },
     {
       id: "edit",
-      tab: `1-File Edit · ${formatMs(postEdit, 1)}`,
+      tab: `1-File Edit · ${MILLISECONDS.format(postEdit)}`,
       stages: ALL_STAGES,
       connectors: ALL_CONNECTORS,
       statSkip: "1 file parsed",
-      query: `1 file updated · ${formatMs(postEdit, 1)}`,
-      latency: formatMs(postEdit, 1),
+      query: `1 file updated · ${MILLISECONDS.format(postEdit)}`,
+      latency: MILLISECONDS.format(postEdit),
       barWidth: share(postEdit),
       description:
         "Only the 1 modified file hashes, parses, re-links edges, and commits atomically.",

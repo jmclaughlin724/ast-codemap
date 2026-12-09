@@ -4,6 +4,7 @@
  * browser imports this module.
  */
 
+import { posix } from "node:path";
 import benchJson from "../../docs/_generated/headless-agent-benchmarks.json";
 import type { VisualWidgets } from "../../docs/_generated/types/visual-widgets.schema.ts";
 import widgetsJson from "../../docs/_generated/visual-widgets.json";
@@ -16,7 +17,6 @@ import {
   validateVisualWidgets,
 } from "../../scripts/validators.mts";
 import type { PluginIdentity } from "../../scripts/validators.mts";
-import { fileName } from "./format.ts";
 
 function validatedReport(): BenchReport {
   const candidate: unknown = benchJson;
@@ -51,16 +51,7 @@ if (report.corpus.repo !== widgets.corpus.repo || report.corpus.commit !== widge
 export const pluginVersion: string = plugin.version;
 export const pluginRepository: string = plugin.repository;
 
-/** Path of a ranked hub relative to the directory the map was focused on. */
-export function hubName(path: string): string {
-  const prefix = `${widgets.hubs.focus}/`;
-  if (!path.startsWith(prefix)) {
-    throw new Error(`visual-widgets.json: hub ${path} is outside ${widgets.hubs.focus}`);
-  }
-  return path.slice(prefix.length);
-}
-
 /** File names of the ranked hubs the file-name search did not match. */
 export function missedHubNames(): string[] {
-  return widgets.hubs.hubs.filter((hub) => !hub.glob_hit).map((hub) => fileName(hub.path));
+  return widgets.hubs.hubs.filter((hub) => !hub.glob_hit).map((hub) => posix.basename(hub.path));
 }

@@ -1,5 +1,5 @@
 ---
-import { formatBytes, quotient } from "./scripts/format.ts";
+import { BYTES, COUNT, quotient } from "./scripts/format.ts";
 import { report, widgets } from "./scripts/measurements.ts";
 import { syncModes } from "./scripts/pipeline-content.ts";
 
@@ -35,12 +35,12 @@ if (selectedGraph === undefined) {
 const packageMap = report.payloads.package_map;
 const blastRadius = report.payloads.blast_radius;
 
-const compressionRatio = Math.round(
+const compressionRatio = COUNT.format(
   quotient(packageMap.default_bytes, packageMap.codemap_bytes, "package_map byte ratio"),
 );
-const rawSize = formatBytes(packageMap.default_bytes);
-const outlineSize = formatBytes(packageMap.codemap_bytes);
-const hookSize = formatBytes(blastRadius.codemap_bytes);
+const rawSize = BYTES.format(packageMap.default_bytes);
+const outlineSize = BYTES.format(packageMap.codemap_bytes);
+const hookSize = BYTES.format(blastRadius.codemap_bytes);
 const outlineWidth = (
   quotient(packageMap.codemap_bytes, packageMap.default_bytes, "package_map raw bytes") * 100
 ).toFixed(2);
@@ -154,7 +154,7 @@ const hookWidth = (
           </div>
           <div class="mt-3 space-y-2.5">
             <div class="grid grid-cols-[120px_1fr_54px] items-center gap-2 text-[11.5px]">
-              <span class="text-muted-foreground">Raw {packageMap.file_count.toLocaleString("en-US")} files</span>
+              <span class="text-muted-foreground">Raw {COUNT.format(packageMap.file_count)} files</span>
               <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
                 <span class="block h-full bg-foreground/55" style="width:100%"></span>
               </div>

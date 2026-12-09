@@ -1,6 +1,5 @@
 ---
 import { microMedianMs } from "../scripts/measurement-lookups.ts";
-import { formatMs } from "./scripts/format.ts";
 import { widgets } from "./scripts/measurements.ts";
 
 interface Props {
@@ -10,6 +9,12 @@ interface Props {
 }
 
 const { name, digits } = Astro.props;
+const median = new Intl.NumberFormat("en-US", {
+  style: "unit",
+  unit: "millisecond",
+  minimumFractionDigits: digits,
+  maximumFractionDigits: digits,
+});
 ---
 
-{formatMs(microMedianMs(widgets, name), digits)}
+{median.format(microMedianMs(widgets, name))}

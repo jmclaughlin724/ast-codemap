@@ -1,6 +1,5 @@
 ---
-import { count } from "./scripts/benchmark-tables.ts";
-import { formatBytes } from "./scripts/format.ts";
+import { BYTES, COUNT } from "./scripts/format.ts";
 import { widgets } from "./scripts/measurements.ts";
 
 const corpus = widgets.corpus;
@@ -21,15 +20,15 @@ const corpus = widgets.corpus;
       </tr>
       <tr>
         <td><strong>AST-indexed source files</strong></td>
-        <td>{count(corpus.indexed_files)}</td>
+        <td>{COUNT.format(corpus.indexed_files)}</td>
       </tr>
       <tr>
         <td><strong>Resolved file-to-file import edges</strong></td>
-        <td>{count(corpus.import_edges)}</td>
+        <td>{COUNT.format(corpus.import_edges)}</td>
       </tr>
       <tr>
         <td><strong>SQLite index size on disk</strong></td>
-        <td>{formatBytes(corpus.index_db_bytes)} ({count(corpus.index_db_bytes)} B)</td>
+        <td>{BYTES.format(corpus.index_db_bytes)} ({COUNT.format(corpus.index_db_bytes)} B)</td>
       </tr>
     </tbody>
   </table>

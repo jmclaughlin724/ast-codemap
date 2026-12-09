@@ -4,7 +4,7 @@
  * rendered at build time.
  */
 
-import { requiredAttribute, requiredElement } from "./tab-fields.ts";
+import { onComponentPage, requiredAttribute, requiredElement } from "./tab-fields.ts";
 
 const COPIED_MS = 1800;
 
@@ -16,12 +16,7 @@ function promptText(root: HTMLElement, agentId: string): string {
   return template.content.textContent;
 }
 
-function bindPrompt(root: HTMLElement): void {
-  if (root.dataset["cmPromptReady"] === "1") {
-    return;
-  }
-  root.dataset["cmPromptReady"] = "1";
-
+onComponentPage("[data-cm-prompt-root]", (root) => {
   const uid = requiredAttribute(root, "data-cm-uid");
   const tabs = [...root.querySelectorAll("[data-cm-agent-tab]")];
   const firstTab = tabs[0];
@@ -122,15 +117,4 @@ function bindPrompt(root: HTMLElement): void {
   termCopyButton.addEventListener("click", () => {
     void copyPrompt();
   });
-}
-
-function bindPrompts(): void {
-  for (const root of document.querySelectorAll("[data-cm-prompt-root]")) {
-    if (root instanceof HTMLElement) {
-      bindPrompt(root);
-    }
-  }
-}
-
-document.addEventListener("astro:page-load", bindPrompts);
-bindPrompts();
+});

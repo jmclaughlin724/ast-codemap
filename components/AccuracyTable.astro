@@ -1,6 +1,7 @@
 ---
-import { NOT_RECORDED, count, percent, share } from "./scripts/benchmark-tables.ts";
-import { fileName, formatMs } from "./scripts/format.ts";
+import { posix } from "node:path";
+import { NOT_RECORDED } from "./scripts/benchmark-tables.ts";
+import { COUNT, MILLISECONDS, PERCENT, quotient } from "./scripts/format.ts";
 import { missedHubNames, report, widgets } from "./scripts/measurements.ts";
 
 const blast = widgets.blast_radius;
@@ -8,15 +9,15 @@ const tests = widgets.covering_tests;
 const hubs = widgets.hubs;
 const coupling = widgets.coupling;
 
-const target = fileName(blast.path);
-const dependents = count(blast.dependents);
-const impactTime = formatMs(blast.impact_ms, 1);
+const target = posix.basename(blast.path);
+const dependents = COUNT.format(blast.dependents);
+const impactTime = MILLISECONDS.format(blast.impact_ms);
 const suites = tests.suites.length;
-const suiteCount = count(suites);
-const hubCount = count(hubs.hubs.length);
+const suiteCount = COUNT.format(suites);
+const hubCount = COUNT.format(hubs.hubs.length);
 const missedHubs = missedHubNames();
 const missedHubList = missedHubs.length > 2 ? `${missedHubs.slice(0, 2).join(", ")}, …` : missedHubs.join(", ");
-const pairCount = count(coupling.pairs);
+const pairCount = COUNT.format(coupling.pairs);
 ---
 
 <div class="blume-table-scroll" tabindex="0">
@@ -35,59 +36,59 @@ const pairCount = count(coupling.pairs);
     <tbody>
       <tr>
         <td><strong>01 Blast Radius</strong> (<code>{target}</code>, {dependents} dependents)</td>
-        <td>Repo-wide <code>git grep -l Pipeline</code> ({count(blast.grep_files)} files)</td>
-        <td><code>{count(blast.grep_true_positives)} / {dependents}</code> ({percent(blast.grep_recall_pct)})</td>
-        <td>{count(blast.grep_false_positives)} non-dependent files</td>
-        <td>{count(blast.grep_false_negatives)} dependents</td>
-        <td><strong><code>{dependents} / {dependents}</code></strong> ({count(blast.direct_dependents)} direct, {count(blast.deeper_dependents)} deeper)</td>
+        <td>Repo-wide <code>git grep -l Pipeline</code> ({COUNT.format(blast.grep_files)} files)</td>
+        <td><code>{COUNT.format(blast.grep_true_positives)} / {dependents}</code> ({PERCENT.format(blast.grep_recall_pct)})</td>
+        <td>{COUNT.format(blast.grep_false_positives)} non-dependent files</td>
+        <td>{COUNT.format(blast.grep_false_negatives)} dependents</td>
+        <td><strong><code>{dependents} / {dependents}</code></strong> ({COUNT.format(blast.direct_dependents)} direct, {COUNT.format(blast.deeper_dependents)} deeper)</td>
         <td><strong>{impactTime}</strong> (<code>render::impact</code>)</td>
       </tr>
       <tr>
         <td><strong>02 Covering Tests</strong> (<code>{target}</code>, {suiteCount} test files)</td>
         <td>Tracked paths with <code>pipeline</code> and <code>test</code> or <code>spec</code></td>
-        <td><code>{count(tests.glob_true_positives)} / {suiteCount}</code> ({share(tests.glob_true_positives, suites, "covering_tests glob recall")})</td>
+        <td><code>{COUNT.format(tests.glob_true_positives)} / {suiteCount}</code> ({PERCENT.format(quotient(tests.glob_true_positives, suites, "covering_tests glob recall") * 100)})</td>
         <td>{NOT_RECORDED}</td>
-        <td>{count(suites - tests.glob_true_positives)} test files</td>
+        <td>{COUNT.format(suites - tests.glob_true_positives)} test files</td>
         <td><strong><code>{suiteCount} / {suiteCount}</code></strong> (<code>Impact::tests</code>)</td>
         <td><strong>{impactTime}</strong> (same <code>render::impact</code> call)</td>
       </tr>
       <tr>
         <td><strong>02 Covering Tests</strong> <em>(grep)</em></td>
         <td><code>git grep -l Pipeline</code> in <code>compiler/</code>, paths with <code>test</code> or <code>spec</code></td>
-        <td><code>{count(tests.grep_true_positives)} / {suiteCount}</code> ({percent(tests.grep_recall_pct)})</td>
+        <td><code>{COUNT.format(tests.grep_true_positives)} / {suiteCount}</code> ({PERCENT.format(tests.grep_recall_pct)})</td>
         <td>{NOT_RECORDED}</td>
-        <td>{count(suites - tests.grep_true_positives)} test files</td>
+        <td>{COUNT.format(suites - tests.grep_true_positives)} test files</td>
         <td><strong><code>{suiteCount} / {suiteCount}</code></strong> (<code>Impact::tests</code>)</td>
         <td><strong>{impactTime}</strong> (same <code>render::impact</code> call)</td>
       </tr>
       <tr>
-        <td><strong>03 Core Hubs</strong> (<code>{hubs.focus}</code>, top {hubCount} of {count(report.payloads.package_map.file_count)} source files)</td>
-        <td>Source paths with <code>index</code> or <code>entrypoint</code> ({count(hubs.glob_files)} files)</td>
-        <td><code>{count(hubs.glob_true_positives)} / {hubCount}</code> ({percent(hubs.glob_recall_pct)})</td>
-        <td>{count(hubs.glob_files - hubs.glob_true_positives)} non-hub files</td>
-        <td>{count(missedHubs.length)} hubs{missedHubs.length > 0 && <Fragment> ({missedHubList})</Fragment>}</td>
+        <td><strong>03 Core Hubs</strong> (<code>{hubs.focus}</code>, top {hubCount} of {COUNT.format(report.payloads.package_map.file_count)} source files)</td>
+        <td>Source paths with <code>index</code> or <code>entrypoint</code> ({COUNT.format(hubs.glob_files)} files)</td>
+        <td><code>{COUNT.format(hubs.glob_true_positives)} / {hubCount}</code> ({PERCENT.format(hubs.glob_recall_pct)})</td>
+        <td>{COUNT.format(hubs.glob_files - hubs.glob_true_positives)} non-hub files</td>
+        <td>{COUNT.format(missedHubs.length)} hubs{missedHubs.length > 0 && <Fragment> ({missedHubList})</Fragment>}</td>
         <td><strong><code>{hubCount} / {hubCount}</code></strong> (weighted PageRank)</td>
-        <td><strong>{formatMs(hubs.map_ms, 1)}</strong> (<code>render::repo_map</code>)</td>
+        <td><strong>{MILLISECONDS.format(hubs.map_ms)}</strong> (<code>render::repo_map</code>)</td>
       </tr>
       {widgets.symbols.map((lookup) => (
         <tr>
-          <td><strong>04 Symbol Lookup</strong> (<code>{lookup.query}</code>, {count(lookup.declarations)} AST declarations)</td>
-          <td><code>git grep -n {lookup.query}</code> ({count(lookup.grep_lines)} lines)</td>
-          <td><code>{count(lookup.declarations)}</code> in {count(lookup.grep_lines)} lines ({percent(lookup.grep_precision_pct)})</td>
-          <td>{count(lookup.grep_lines - lookup.declarations)} other lines</td>
+          <td><strong>04 Symbol Lookup</strong> (<code>{lookup.query}</code>, {COUNT.format(lookup.declarations)} AST declarations)</td>
+          <td><code>git grep -n {lookup.query}</code> ({COUNT.format(lookup.grep_lines)} lines)</td>
+          <td><code>{COUNT.format(lookup.declarations)}</code> in {COUNT.format(lookup.grep_lines)} lines ({PERCENT.format(lookup.grep_precision_pct)})</td>
+          <td>{COUNT.format(lookup.grep_lines - lookup.declarations)} other lines</td>
           <td>{NOT_RECORDED}</td>
-          <td><strong><code>{count(lookup.declarations)} / {count(lookup.declarations)}</code></strong> exact declarations</td>
-          <td><strong>{formatMs(lookup.search_ms, 1)}</strong> (<code>render::symbol_search</code>)</td>
+          <td><strong><code>{COUNT.format(lookup.declarations)} / {COUNT.format(lookup.declarations)}</code></strong> exact declarations</td>
+          <td><strong>{MILLISECONDS.format(lookup.search_ms)}</strong> (<code>render::symbol_search</code>)</td>
         </tr>
       ))}
       <tr>
-        <td><strong>05 Non-Code Co-Changes</strong> ({count(coupling.commits)}-commit <code>.ts</code> ↔ <code>.sql</code> fixture)</td>
+        <td><strong>05 Non-Code Co-Changes</strong> ({COUNT.format(coupling.commits)}-commit <code>.ts</code> ↔ <code>.sql</code> fixture)</td>
         <td><code>git grep -l schema_ -- src/*.ts</code></td>
-        <td><code>{count(coupling.grep_pairs)} / {pairCount}</code> ({percent(coupling.grep_recall_pct)})</td>
+        <td><code>{COUNT.format(coupling.grep_pairs)} / {pairCount}</code> ({PERCENT.format(coupling.grep_recall_pct)})</td>
         <td>{NOT_RECORDED}</td>
-        <td>{count(coupling.pairs - coupling.grep_pairs)} coupled pairs</td>
-        <td><strong><code>{count(coupling.found_pairs)} / {pairCount}</code></strong> ({count(coupling.false_pairs)} false pairs)</td>
-        <td><strong>{formatMs(coupling.ownership_ms, 1)}</strong> (<code>render::ownership</code>)</td>
+        <td>{COUNT.format(coupling.pairs - coupling.grep_pairs)} coupled pairs</td>
+        <td><strong><code>{COUNT.format(coupling.found_pairs)} / {pairCount}</code></strong> ({COUNT.format(coupling.false_pairs)} false pairs)</td>
+        <td><strong>{MILLISECONDS.format(coupling.ownership_ms)}</strong> (<code>render::ownership</code>)</td>
       </tr>
     </tbody>
   </table>

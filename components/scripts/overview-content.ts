@@ -3,9 +3,10 @@
  * lifecycle stages. The copy lives here; each figure in it comes from the two data files.
  */
 
-import { measuredAgents, microMedianMs } from "../../scripts/measurement-lookups.ts";
-import { fileName, formatBytes, formatMs, quotient, roundToTenth } from "./format.ts";
-import { hubName, missedHubNames, report, widgets } from "./measurements.ts";
+import { posix } from "node:path";
+import { hubName, measuredAgents, microMedianMs } from "../../scripts/measurement-lookups.ts";
+import { BYTES, COUNT, MILLISECONDS, PERCENT, quotient } from "./format.ts";
+import { missedHubNames, report, widgets } from "./measurements.ts";
 
 export interface TerminalLine {
   tone: "muted" | "ok" | "brand" | "done";
@@ -59,20 +60,18 @@ const dependents = String(blast.dependents);
 const suiteCount = String(widgets.covering_tests.suites.length);
 const hubCount = String(hubs.hubs.length);
 const pairCount = String(coupling.pairs);
-const hookSize = formatBytes(blastPayload.codemap_bytes);
-const outlineSize = formatBytes(mapPayload.codemap_bytes);
-const rawPackageSize = formatBytes(mapPayload.default_bytes);
-const outlineByteRatio = String(
-  Math.round(
-    quotient(mapPayload.default_bytes, mapPayload.codemap_bytes, "package_map byte ratio"),
-  ),
+const hookSize = BYTES.format(blastPayload.codemap_bytes);
+const outlineSize = BYTES.format(mapPayload.codemap_bytes);
+const rawPackageSize = BYTES.format(mapPayload.default_bytes);
+const outlineByteRatio = COUNT.format(
+  quotient(mapPayload.default_bytes, mapPayload.codemap_bytes, "package_map byte ratio"),
 );
 
-const sessionStart = formatMs(microMedianMs(widgets, "hooks/session_start"), 1);
-const preEdit = formatMs(microMedianMs(widgets, "hooks/pre_edit_repeat"), 1);
-const postEdit = formatMs(microMedianMs(widgets, "hooks/post_edit_unchanged"), 1);
-const resync = formatMs(microMedianMs(widgets, "index/resync_unchanged"), 1);
-const pagerank = formatMs(microMedianMs(widgets, "graph/load_and_pagerank"), 1);
+const sessionStart = MILLISECONDS.format(microMedianMs(widgets, "hooks/session_start"));
+const preEdit = MILLISECONDS.format(microMedianMs(widgets, "hooks/pre_edit_repeat"));
+const postEdit = MILLISECONDS.format(microMedianMs(widgets, "hooks/post_edit_unchanged"));
+const resync = MILLISECONDS.format(microMedianMs(widgets, "index/resync_unchanged"));
+const pagerank = MILLISECONDS.format(microMedianMs(widgets, "graph/load_and_pagerank"));
 
 /** Fewest and most default-mode turns any agent took on the blast-radius task. */
 function blastRadiusTurnRange(): string {
@@ -87,19 +86,19 @@ function blastRadiusTurnRange(): string {
 }
 
 export function overviewQueries(): TerminalQuery[] {
-  const suites = widgets.covering_tests.suites.map((path) => fileName(path));
+  const suites = widgets.covering_tests.suites.map((path) => posix.basename(path));
   const [firstSuite] = suites;
   if (firstSuite === undefined) {
     throw new Error("visual-widgets.json: covering_tests.suites is empty");
   }
-  const rankedHubs = hubs.hubs.map((hub, index) => `${String(index + 1)}. ${hubName(hub.path)}`);
-  const hookTokenRatio = String(
-    Math.round(
-      quotient(
-        blastPayload.default_tokens_o200k,
-        blastPayload.codemap_tokens_o200k,
-        "blast_radius token ratio",
-      ),
+  const rankedHubs = hubs.hubs.map(
+    (hub, index) => `${String(index + 1)}. ${hubName(widgets, hub.path)}`,
+  );
+  const hookTokenRatio = COUNT.format(
+    quotient(
+      blastPayload.default_tokens_o200k,
+      blastPayload.codemap_tokens_o200k,
+      "blast_radius token ratio",
     ),
   );
   return [
@@ -189,7 +188,7 @@ export function overviewQueries(): TerminalQuery[] {
         },
         {
           tone: "done",
-          text: `${String(coupling.found_pairs)} / ${pairCount} pairs surfaced in ${formatMs(coupling.ownership_ms, 1)} from SQLite · exit 0`,
+          text: `${String(coupling.found_pairs)} / ${pairCount} pairs surfaced in ${MILLISECONDS.format(coupling.ownership_ms)} from SQLite · exit 0`,
         },
       ],
     },
@@ -220,8 +219,8 @@ export function overviewStages(): StageView[] {
       headline: `${hubCount} / ${hubCount} Hubs`,
       codemapNote: `Weighted PageRank surfaces all ${hubCount}/${hubCount} true architectural hubs in compact outlines (${outlineByteRatio}x smaller than raw package).`,
       defaultMeasure: {
-        value: `${globHubs} / ${hubCount} (${hubs.glob_recall_pct.toFixed(0)}%)`,
-        barWidth: `${String(roundToTenth(hubs.glob_recall_pct))}%`,
+        value: `${globHubs} / ${hubCount} (${COUNT.format(hubs.glob_recall_pct)}%)`,
+        barWidth: PERCENT.format(hubs.glob_recall_pct),
       },
       defaultNote: `Heuristic Glob (*index*, *Entrypoint*) misses ${missedHubNames().slice(0, 3).join(", ")}.`,
       hotNode: "cm-vo-n-db",
@@ -231,7 +230,7 @@ export function overviewStages(): StageView[] {
       label: "02 Pre-Edit",
       kicker: "02 · PRETOOLUSE",
       latency: preEdit,
-      defaultTitle: `${blastRadiusTurnRange()} TURNS · ${formatBytes(blastPayload.default_bytes)} · ${grepFound} / ${dependents} FOUND`,
+      defaultTitle: `${blastRadiusTurnRange()} TURNS · ${BYTES.format(blastPayload.default_bytes)} · ${grepFound} / ${dependents} FOUND`,
       codemapTitle: `1 HOOK · ${hookSize} · ${dependents} / ${dependents} FOUND`,
       defaultSearch: `${String(blast.grep_files)} text matches`,
       defaultFalsePositives: `${String(blast.grep_false_positives)} false alarms`,
@@ -243,8 +242,8 @@ export function overviewStages(): StageView[] {
       headline: `${dependents} / ${dependents}`,
       codemapNote: `PreToolUse injects all ${dependents} cross-package callers, ${suiteCount}/${suiteCount} covering test suites, CODEOWNERS, and .sql co-changes in ${hookSize} (${String(blastPayload.codemap_tokens_o200k)} tokens).`,
       defaultMeasure: {
-        value: `${grepFound} / ${dependents} (${blast.grep_recall_pct.toFixed(0)}%)`,
-        barWidth: `${String(roundToTenth(blast.grep_recall_pct))}%`,
+        value: `${grepFound} / ${dependents} (${COUNT.format(blast.grep_recall_pct)}%)`,
+        barWidth: PERCENT.format(blast.grep_recall_pct),
       },
       defaultNote: `Grep returns ${String(blast.grep_false_positives)} false alarms while missing ${String(blast.grep_false_negatives)} indirect & cross-package callers behind index.ts.`,
       hotNode: "cm-vo-n-out",
@@ -262,9 +261,9 @@ export function overviewStages(): StageView[] {
       defaultOutcome: "Repeated burn",
       defaultOutcomeDetail: "Zero persistence",
       codemapOutcome: "Delta Parse",
-      codemapOutcomeDetail: `${formatBytes(widgets.corpus.index_db_bytes)} · ${resync}`,
+      codemapOutcomeDetail: `${BYTES.format(widgets.corpus.index_db_bytes)} · ${resync}`,
       headline: resync,
-      codemapNote: `Criterion median of the mtime/size stat check of the unchanged ${widgets.corpus.repo} work tree against its ${formatBytes(widgets.corpus.index_db_bytes)} SQLite index.`,
+      codemapNote: `Criterion median of the mtime/size stat check of the unchanged ${widgets.corpus.repo} work tree against its ${BYTES.format(widgets.corpus.index_db_bytes)} SQLite index.`,
       defaultNote: "Text search rescans source files on every turn with zero persistent AST graph.",
       hotNode: "cm-vo-n-parse",
     },

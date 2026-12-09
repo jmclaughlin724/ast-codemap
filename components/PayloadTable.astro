@@ -1,6 +1,6 @@
 ---
-import { count, multiple } from "./scripts/benchmark-tables.ts";
-import { fileName } from "./scripts/format.ts";
+import { posix } from "node:path";
+import { COUNT, MULTIPLE, quotient } from "./scripts/format.ts";
 import { report, widgets } from "./scripts/measurements.ts";
 
 const payloads = report.payloads;
@@ -15,7 +15,7 @@ function reduction(
   codemapBytes: number,
   what: string,
 ): string {
-  return `${multiple(defaultTokens, codemapTokens, `${what} tokens`)} tokens · ${multiple(defaultBytes, codemapBytes, `${what} bytes`)} bytes`;
+  return `${MULTIPLE.format(quotient(defaultTokens, codemapTokens, `${what} tokens`))}× tokens · ${MULTIPLE.format(quotient(defaultBytes, codemapBytes, `${what} bytes`))}× bytes`;
 }
 ---
 
@@ -35,33 +35,33 @@ function reduction(
     </thead>
     <tbody>
       <tr>
-        <td><strong>Blast Radius</strong> (<code>{fileName(widgets.blast_radius.path)}</code>)</td>
+        <td><strong>Blast Radius</strong> (<code>{posix.basename(widgets.blast_radius.path)}</code>)</td>
         <td>Repo-wide <code>git grep -n Pipeline</code></td>
-        <td>{count(blast.default_bytes)} B</td>
-        <td>{count(blast.default_tokens_o200k)} / {count(blast.default_tokens_cl100k)}</td>
-        <td><code>PreToolUse</code> hook context <em>(full <code>codemap impact</code> text: {count(blast.codemap_impact_bytes)} B · {count(blast.codemap_impact_tokens_o200k)} / {count(blast.codemap_impact_tokens_cl100k)} tok)</em></td>
-        <td><strong>{count(blast.codemap_bytes)} B</strong></td>
-        <td><strong>{count(blast.codemap_tokens_o200k)} / {count(blast.codemap_tokens_cl100k)}</strong></td>
+        <td>{COUNT.format(blast.default_bytes)} B</td>
+        <td>{COUNT.format(blast.default_tokens_o200k)} / {COUNT.format(blast.default_tokens_cl100k)}</td>
+        <td><code>PreToolUse</code> hook context <em>(full <code>codemap impact</code> text: {COUNT.format(blast.codemap_impact_bytes)} B · {COUNT.format(blast.codemap_impact_tokens_o200k)} / {COUNT.format(blast.codemap_impact_tokens_cl100k)} tok)</em></td>
+        <td><strong>{COUNT.format(blast.codemap_bytes)} B</strong></td>
+        <td><strong>{COUNT.format(blast.codemap_tokens_o200k)} / {COUNT.format(blast.codemap_tokens_cl100k)}</strong></td>
         <td><strong>{reduction(blast.default_tokens_o200k, blast.codemap_tokens_o200k, blast.default_bytes, blast.codemap_bytes, "blast_radius")}</strong></td>
       </tr>
       <tr>
-        <td><strong>Package Map</strong> (<code>{widgets.hubs.focus}</code>, {count(packageMap.file_count)} files)</td>
-        <td>All {count(packageMap.file_count)} non-test <code>.ts</code> and <code>.js</code> source files</td>
-        <td>{count(packageMap.default_bytes)} B</td>
-        <td>{count(packageMap.default_tokens_o200k)} / {count(packageMap.default_tokens_cl100k)}</td>
+        <td><strong>Package Map</strong> (<code>{widgets.hubs.focus}</code>, {COUNT.format(packageMap.file_count)} files)</td>
+        <td>All {COUNT.format(packageMap.file_count)} non-test <code>.ts</code> and <code>.js</code> source files</td>
+        <td>{COUNT.format(packageMap.default_bytes)} B</td>
+        <td>{COUNT.format(packageMap.default_tokens_o200k)} / {COUNT.format(packageMap.default_tokens_cl100k)}</td>
         <td><code>codemap map --focus … --limit 15 --max-chars 10000</code> PageRank outlines</td>
-        <td><strong>{count(packageMap.codemap_bytes)} B</strong></td>
-        <td><strong>{count(packageMap.codemap_tokens_o200k)} / {count(packageMap.codemap_tokens_cl100k)}</strong></td>
+        <td><strong>{COUNT.format(packageMap.codemap_bytes)} B</strong></td>
+        <td><strong>{COUNT.format(packageMap.codemap_tokens_o200k)} / {COUNT.format(packageMap.codemap_tokens_cl100k)}</strong></td>
         <td><strong>{reduction(packageMap.default_tokens_o200k, packageMap.codemap_tokens_o200k, packageMap.default_bytes, packageMap.codemap_bytes, "package_map")}</strong></td>
       </tr>
       <tr>
         <td><strong>Symbol Lookup</strong> (<code>Environment</code>)</td>
-        <td><code>git grep -n Environment</code> ({count(symbols.default_lines)} lines)</td>
-        <td>{count(symbols.default_bytes)} B</td>
-        <td>{count(symbols.default_tokens_o200k)} / {count(symbols.default_tokens_cl100k)}</td>
-        <td><code>codemap symbols Environment</code> ({count(symbols.codemap_decls)} AST declarations)</td>
-        <td><strong>{count(symbols.codemap_bytes)} B</strong></td>
-        <td><strong>{count(symbols.codemap_tokens_o200k)} / {count(symbols.codemap_tokens_cl100k)}</strong></td>
+        <td><code>git grep -n Environment</code> ({COUNT.format(symbols.default_lines)} lines)</td>
+        <td>{COUNT.format(symbols.default_bytes)} B</td>
+        <td>{COUNT.format(symbols.default_tokens_o200k)} / {COUNT.format(symbols.default_tokens_cl100k)}</td>
+        <td><code>codemap symbols Environment</code> ({COUNT.format(symbols.codemap_decls)} AST declarations)</td>
+        <td><strong>{COUNT.format(symbols.codemap_bytes)} B</strong></td>
+        <td><strong>{COUNT.format(symbols.codemap_tokens_o200k)} / {COUNT.format(symbols.codemap_tokens_cl100k)}</strong></td>
         <td><strong>{reduction(symbols.default_tokens_o200k, symbols.codemap_tokens_o200k, symbols.default_bytes, symbols.codemap_bytes, "symbol_lookup")}</strong></td>
       </tr>
     </tbody>

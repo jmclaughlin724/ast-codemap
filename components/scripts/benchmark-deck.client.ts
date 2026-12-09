@@ -50,7 +50,7 @@ function filterMicro(root: HTMLElement, query: string): void {
   }
 }
 
-onComponentPage("cm-bd-root", (root) => {
+onComponentPage("#cm-bd-root", (root) => {
   root.addEventListener("click", (event) => {
     if (!(event.target instanceof Element)) {
       return;

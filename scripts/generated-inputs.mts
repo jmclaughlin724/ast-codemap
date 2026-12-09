@@ -1,11 +1,13 @@
 /**
- * Reads the generated data files the image generators and the release script share, validated
- * against their schemas, so each script holds no copy of a file shape.
+ * The inputs the image generators and the release script share: the repository root, the
+ * generated data files validated against their schemas, and the Google Fonts families the cards
+ * render with. Each script holds no copy of a file shape or a font list.
  */
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { GoogleFontFamily } from "takumi-js/helpers";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import type { AgentBenchSummary, AgentId, BenchReport } from "./report-types.ts";
 import {
@@ -15,9 +17,19 @@ import {
   validateVisualWidgets,
 } from "./validators.mts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
+export const REPO_ROOT = resolve(import.meta.dirname, "..");
+/** The pinned facebook/react checkout `examples/agent_vs_codemap.rs` clones. */
+export const REACT_CORPUS = join(REPO_ROOT, "target", "bench", "react");
 const BENCH_PATH = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
 const WIDGETS_PATH = join(REPO_ROOT, "docs", "_generated", "visual-widgets.json");
+
+/** The families `googleFonts` loads for every card, as `DISPLAY` and `MONO` name them. */
+export const FONT_FAMILIES: GoogleFontFamily[] = [
+  { name: "Hanken Grotesk", weight: [400, 500, 600, 700] },
+  { name: "IBM Plex Mono", weight: [400, 500, 600, 700] },
+];
+export const DISPLAY = '"Hanken Grotesk"';
+export const MONO = '"IBM Plex Mono"';
 
 /** The version every manifest carries. */
 export function readPluginVersion(): string {
@@ -41,6 +53,10 @@ export function readBenchReport(): BenchInput {
   return { report, sha256: createHash("sha256").update(raw, "utf8").digest("hex") };
 }
 
+/**
+ * Kept only for `generate-marketing-assets.mts`; `measurement-lookups.ts` owns this lookup.
+ * Delete it once that script imports `benchAgent` from there.
+ */
 export function benchAgent(report: BenchReport, id: AgentId): AgentBenchSummary {
   const agent = report.agents[id];
   if (agent === undefined) {
@@ -60,13 +76,21 @@ export function readVisualWidgets(): VisualWidgets {
   return widgets;
 }
 
-/** A repository SVG as a `data:` URI, the form the image renderers embed. */
+/**
+ * Kept only for `generate-marketing-assets.mts`: takumi's `image()` takes the file's bytes as its
+ * `src` (`ImageNode.src: string | Uint8Array | ArrayBuffer | RgbaImage`), so no data URI is
+ * needed. Delete it once that script passes `readFileSync` bytes.
+ */
 export function svgDataUri(relPath: string): string {
   const raw = readFileSync(join(REPO_ROOT, relPath), "utf8");
   return `data:image/svg+xml;base64,${Buffer.from(raw, "utf8").toString("base64")}`;
 }
 
-/** The lines of a file or of command output, with a trailing `\r` of CRLF input removed. */
+/**
+ * Kept only for `bench-headless-agents.mts`: the repository stores LF (`.gitattributes`
+ * `eol=lf`) and the CLIs it reads print LF, so `text.split("\n")` gives the same lines. Delete it
+ * once that script calls `split` directly.
+ */
 export function splitLines(text: string): string[] {
   return text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
 }

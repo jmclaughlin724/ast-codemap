@@ -1,38 +1,56 @@
-/** Number and path formatting the three visual components share. */
+/**
+ * The number formats the site components share, one `Intl.NumberFormat` per format, the division
+ * that refuses a zero denominator, and the sign of a stored reduction.
+ */
 
-export function formatBytes(bytes: number): string {
-  if (bytes < 1000) return `${String(Math.round(bytes))} B`;
-  if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} KB`;
-  return `${(bytes / 1_000_000).toFixed(2)} MB`;
-}
+/** A whole number with digit grouping: `4,584`. Also renders a ratio rounded to a whole number. */
+export const COUNT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
-/** A token count without its unit: `455`, `19.9k`, `1.20M`. */
-export function formatTokenCount(tokens: number): string {
-  if (tokens < 1000) return String(Math.round(tokens));
-  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(1)}k`;
-  return `${(tokens / 1_000_000).toFixed(2)}M`;
-}
+/** A byte size in B, KB or MB: `512B`, `9.4KB`, `1.7MB`. */
+export const BYTES = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  style: "unit",
+  unit: "byte",
+  unitDisplay: "narrow",
+  maximumFractionDigits: 1,
+});
 
-export function formatTokens(tokens: number): string {
-  return `${formatTokenCount(tokens)} tok`;
-}
+/** A token count without its unit: `455`, `19.9K`, `1.2M`. */
+export const TOKEN_COUNT = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
 
-export function formatMultiple(ratio: number): string {
-  return ratio >= 20 ? `${String(Math.round(ratio))}×` : `${ratio.toFixed(1)}×`;
-}
+/** A latency to one decimal: `36.3 ms`. */
+export const MILLISECONDS = new Intl.NumberFormat("en-US", {
+  style: "unit",
+  unit: "millisecond",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
-export function formatSeconds(ms: number): string {
-  const seconds = ms / 1000;
-  return seconds >= 100 ? `${String(Math.round(seconds))}s` : `${seconds.toFixed(1)}s`;
-}
+/** A wall time to one decimal: `860.3s`. The caller converts milliseconds to seconds. */
+export const SECONDS = new Intl.NumberFormat("en-US", {
+  style: "unit",
+  unit: "second",
+  unitDisplay: "narrow",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
-export function formatMs(ms: number, digits: number): string {
-  return `${ms.toFixed(digits)} ms`;
-}
+/** A value already in percent, to one decimal: `46.6%`. Also a CSS width. */
+export const PERCENT = new Intl.NumberFormat("en-US", {
+  style: "unit",
+  unit: "percent",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
-export function roundToTenth(value: number): number {
-  return Math.round(value * 10) / 10;
-}
+/** A ratio to one decimal; the caller appends `×`: `11.8`. */
+export const MULTIPLE = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
 /** `numerator / denominator`; a zero denominator is a data error, not a value to render. */
 export function quotient(numerator: number, denominator: number, what: string): number {
@@ -42,7 +60,12 @@ export function quotient(numerator: number, denominator: number, what: string): 
   return numerator / denominator;
 }
 
-/** The last segment of a `/`-separated repository path. */
-export function fileName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
+/**
+ * A stored reduction in percent as the change it describes: `53.3` reads `−53.3%`, `-12.5` reads
+ * `+12.5%`. The minus is U+2212, which no `Intl.NumberFormat` option writes for `en-US`.
+ */
+export function change(reductionPct: number): string {
+  return reductionPct < 0
+    ? `+${PERCENT.format(-reductionPct)}`
+    : `−${PERCENT.format(reductionPct)}`;
 }

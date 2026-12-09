@@ -53,18 +53,18 @@ export function fillWidth(root: ParentNode, attribute: string, source: Element):
 }
 
 /**
- * Runs `init` once for the component rooted at `rootId` on every page that holds it. Astro's
- * client router keeps this module loaded across navigations and fires `astro:page-load` after
- * each one, so a page without the component is a normal case and not an error.
+ * Runs `init` once for each component root matching `selector` on every page that holds one.
+ * Astro's client router keeps this module loaded across navigations and fires `astro:page-load`
+ * after each one, so a page without the component is a normal case and not an error.
  */
-export function onComponentPage(rootId: string, init: (root: HTMLElement) => void): void {
+export function onComponentPage(selector: string, init: (root: HTMLElement) => void): void {
   const run = (): void => {
-    const root = document.getElementById(rootId);
-    if (root === null || root.dataset["ready"] === "1") {
-      return;
+    for (const root of document.querySelectorAll(selector)) {
+      if (root instanceof HTMLElement && root.dataset["ready"] !== "1") {
+        root.dataset["ready"] = "1";
+        init(root);
+      }
     }
-    root.dataset["ready"] = "1";
-    init(root);
   };
   document.addEventListener("astro:page-load", run);
   run();

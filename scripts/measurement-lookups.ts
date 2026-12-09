@@ -8,7 +8,15 @@ import type {
   SymbolLookup,
   VisualWidgets,
 } from "../docs/_generated/types/visual-widgets.schema.ts";
-import type { AgentBenchSummary, BenchReport } from "./report-types.ts";
+import type {
+  AgentBenchSummary,
+  AgentId,
+  BenchReport,
+  RunMetrics,
+  RunMode,
+  TaskComparison,
+  TaskId,
+} from "./report-types.ts";
 
 /** The Criterion median of one benchmark, by its `<group>/<benchmark>` id. */
 export function microMedianMs(widgets: VisualWidgets, name: string): number {
@@ -25,6 +33,41 @@ export function symbolLookup(widgets: VisualWidgets, query: string): SymbolLooku
     throw new Error(`visual-widgets.json: symbols has no "${query}" record`);
   }
   return lookup;
+}
+
+/** Path of a ranked hub relative to the directory the map was focused on. */
+export function hubName(widgets: VisualWidgets, path: string): string {
+  const prefix = `${widgets.hubs.focus}/`;
+  if (!path.startsWith(prefix)) {
+    throw new Error(`visual-widgets.json: hub ${path} is outside ${widgets.hubs.focus}`);
+  }
+  return path.slice(prefix.length);
+}
+
+export function benchAgent(report: BenchReport, id: AgentId): AgentBenchSummary {
+  const agent = report.agents[id];
+  if (agent === undefined) {
+    throw new Error(`headless-agent-benchmarks.json has no "${id}" agent`);
+  }
+  return agent;
+}
+
+export function benchComparison(agent: AgentBenchSummary, task: TaskId): TaskComparison {
+  const comparison = agent.tasks[task];
+  if (comparison === undefined) {
+    throw new Error(`headless-agent-benchmarks.json: agent "${agent.id}" has no "${task}" record`);
+  }
+  return comparison;
+}
+
+export function benchRun(agent: AgentBenchSummary, task: TaskId, mode: RunMode): RunMetrics {
+  const run = benchComparison(agent, task)[mode];
+  if (run === null) {
+    throw new Error(
+      `headless-agent-benchmarks.json: agent "${agent.id}" has no ${mode} "${task}" run`,
+    );
+  }
+  return run;
 }
 
 /**

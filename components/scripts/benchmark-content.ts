@@ -11,17 +11,24 @@ import type {
   RunMetrics,
   SymbolLookupPayload,
   TaskComparison,
+  TaskId,
 } from "../../scripts/report-types.ts";
-import { measuredAgents, symbolLookup } from "../../scripts/measurement-lookups.ts";
 import {
-  formatBytes,
-  formatMs,
-  formatMultiple,
-  formatSeconds,
-  formatTokenCount,
-  formatTokens,
+  benchComparison,
+  benchRun,
+  measuredAgents,
+  symbolLookup,
+} from "../../scripts/measurement-lookups.ts";
+import {
+  BYTES,
+  COUNT,
+  MILLISECONDS,
+  MULTIPLE,
+  PERCENT,
+  SECONDS,
+  TOKEN_COUNT,
+  change,
   quotient,
-  roundToTenth,
 } from "./format.ts";
 import { missedHubNames, report, widgets } from "./measurements.ts";
 
@@ -32,7 +39,7 @@ export interface Stat {
 
 export interface AccuracySide {
   score: string;
-  /** Share found, in percent, rounded to one decimal. */
+  /** Share found, in percent. */
   pct: number;
   description: string;
   stats: Stat[];
@@ -44,14 +51,6 @@ export interface AccuracyTask {
   short: string;
   withoutCodemap: AccuracySide;
   withCodemap: AccuracySide;
-}
-
-function tokenRatio(defaultTokens: number, codemapTokens: number, what: string): string {
-  return String(Math.round(quotient(defaultTokens, codemapTokens, what)));
-}
-
-function sharePct(found: number, total: number, what: string): number {
-  return roundToTenth(quotient(found, total, what) * 100);
 }
 
 export function accuracyTasks(): AccuracyTask[] {
@@ -78,26 +77,29 @@ export function accuracyTasks(): AccuracyTask[] {
       short: "Blast Radius",
       withoutCodemap: {
         score: `${String(blast.grep_true_positives)} / ${dependents} found`,
-        pct: roundToTenth(blast.grep_recall_pct),
+        pct: blast.grep_recall_pct,
         description: `Grep "Pipeline" returns ${String(blast.grep_files)} matches: ${String(blast.grep_true_positives)} real dependents, ${String(blast.grep_false_positives)} false alarms in docs/comments, and ${String(blast.grep_false_negatives)} missed indirect callers.`,
         stats: [
           { label: "False alarms", value: `${String(blast.grep_false_positives)} files` },
           { label: "Missed", value: `${String(blast.grep_false_negatives)} files` },
-          { label: "Payload", value: formatTokens(payloads.blast_radius.default_tokens_o200k) },
+          {
+            label: "Payload",
+            value: `${TOKEN_COUNT.format(payloads.blast_radius.default_tokens_o200k)} tok`,
+          },
         ],
       },
       withCodemap: {
         score: `${dependents} / ${dependents} found`,
-        pct: sharePct(blast.dependents, blast.dependents, "blast_radius.dependents"),
+        pct: quotient(blast.dependents, blast.dependents, "blast_radius.dependents") * 100,
         description:
           "codemap impact walks resolved AST & workspace imports (pruning unrelated index.ts barrel exports) with zero false alarms.",
         stats: [
           { label: "Direct importers", value: String(blast.direct_dependents) },
           {
             label: "Pre-edit hook",
-            value: `${String(payloads.blast_radius.codemap_tokens_o200k)} tok (${tokenRatio(payloads.blast_radius.default_tokens_o200k, payloads.blast_radius.codemap_tokens_o200k, "blast_radius token ratio")}×)`,
+            value: `${String(payloads.blast_radius.codemap_tokens_o200k)} tok (${COUNT.format(quotient(payloads.blast_radius.default_tokens_o200k, payloads.blast_radius.codemap_tokens_o200k, "blast_radius token ratio"))}×)`,
           },
-          { label: "In-process", value: formatMs(blast.impact_ms, 1) },
+          { label: "In-process", value: MILLISECONDS.format(blast.impact_ms) },
         ],
       },
     },
@@ -107,7 +109,7 @@ export function accuracyTasks(): AccuracyTask[] {
       short: "Covering Tests",
       withoutCodemap: {
         score: `${String(tests.grep_true_positives)} / ${suiteCount} suites`,
-        pct: roundToTenth(tests.grep_recall_pct),
+        pct: tests.grep_recall_pct,
         description: `Glob "*pipeline*test*" hits ${String(tests.glob_true_positives)}/${suiteCount} suites; Grep "Pipeline" finds ${String(tests.grep_true_positives)} suites and misses ${missedSuites} indirect/cross-package suites.`,
         stats: [
           { label: "Glob hits", value: `${String(tests.glob_true_positives)} / ${suiteCount}` },
@@ -117,15 +119,15 @@ export function accuracyTasks(): AccuracyTask[] {
       },
       withCodemap: {
         score: `${suiteCount} / ${suiteCount} suites`,
-        pct: sharePct(suites, suites, "covering_tests.suites"),
+        pct: quotient(suites, suites, "covering_tests.suites") * 100,
         description: `ast-codemap surfaces all ${suiteCount} AST-detected covering test suites automatically.`,
         stats: [
           { label: "Suites found", value: suiteCount },
           {
             label: "Hook payload",
-            value: formatTokens(payloads.blast_radius.codemap_tokens_o200k),
+            value: `${TOKEN_COUNT.format(payloads.blast_radius.codemap_tokens_o200k)} tok`,
           },
-          { label: "Impact query", value: formatMs(blast.impact_ms, 1) },
+          { label: "Impact query", value: MILLISECONDS.format(blast.impact_ms) },
         ],
       },
     },
@@ -135,7 +137,7 @@ export function accuracyTasks(): AccuracyTask[] {
       short: "Core Hubs",
       withoutCodemap: {
         score: `${String(hubs.glob_true_positives)} / ${hubCount} hubs`,
-        pct: roundToTenth(hubs.glob_recall_pct),
+        pct: hubs.glob_recall_pct,
         description: `Filename Glob (*index*, *Entrypoint*) returns ${String(hubs.glob_files)} files, missing core modules like ${missedHubs}.`,
         stats: [
           {
@@ -143,20 +145,26 @@ export function accuracyTasks(): AccuracyTask[] {
             value: `${String(hubs.glob_files - hubs.glob_true_positives)} files`,
           },
           { label: "Missed hubs", value: String(hubs.hubs.length - hubs.glob_true_positives) },
-          { label: "Raw package", value: formatTokens(payloads.package_map.default_tokens_o200k) },
+          {
+            label: "Raw package",
+            value: `${TOKEN_COUNT.format(payloads.package_map.default_tokens_o200k)} tok`,
+          },
         ],
       },
       withCodemap: {
         score: `${hubCount} / ${hubCount} hubs`,
-        pct: sharePct(hubs.hubs.length, hubs.hubs.length, "hubs.hubs"),
+        pct: quotient(hubs.hubs.length, hubs.hubs.length, "hubs.hubs") * 100,
         description: `codemap map --focus ranks the ${hubCount} most-imported modules by weighted PageRank and renders compact public outlines.`,
         stats: [
-          { label: "Outlines", value: formatTokens(payloads.package_map.codemap_tokens_o200k) },
+          {
+            label: "Outlines",
+            value: `${TOKEN_COUNT.format(payloads.package_map.codemap_tokens_o200k)} tok`,
+          },
           {
             label: "Compression",
-            value: `${tokenRatio(payloads.package_map.default_tokens_o200k, payloads.package_map.codemap_tokens_o200k, "package_map token ratio")}× fewer tok`,
+            value: `${COUNT.format(quotient(payloads.package_map.default_tokens_o200k, payloads.package_map.codemap_tokens_o200k, "package_map token ratio"))}× fewer tok`,
           },
-          { label: "Latency", value: formatMs(hubs.map_ms, 1) },
+          { label: "Latency", value: MILLISECONDS.format(hubs.map_ms) },
         ],
       },
     },
@@ -166,32 +174,39 @@ export function accuracyTasks(): AccuracyTask[] {
       short: "Symbol Defs",
       withoutCodemap: {
         score: `${String(environment.declarations)} in ${String(environment.grep_lines)} lines`,
-        pct: roundToTenth(environment.grep_precision_pct),
+        pct: environment.grep_precision_pct,
         description: `Grep "Environment" dumps ${String(environment.grep_lines)} lines (comments, imports, and callsites); "lower" dumps ${String(lower.grep_lines)} lines.`,
         stats: [
           {
             label: "Noise lines",
             value: String(environment.grep_lines - environment.declarations),
           },
-          { label: "Payload", value: formatTokens(payloads.symbol_lookup.default_tokens_o200k) },
+          {
+            label: "Payload",
+            value: `${TOKEN_COUNT.format(payloads.symbol_lookup.default_tokens_o200k)} tok`,
+          },
           { label: "AST defs", value: String(environment.declarations) },
         ],
       },
       withCodemap: {
         score: `${String(environment.declarations)} / ${String(environment.declarations)} exact`,
-        pct: sharePct(
-          environment.declarations,
-          environment.declarations,
-          "symbols Environment declarations",
-        ),
+        pct:
+          quotient(
+            environment.declarations,
+            environment.declarations,
+            "symbols Environment declarations",
+          ) * 100,
         description: `codemap symbols queries indexed AST declarations directly (${String(environment.declarations)} exact defs for Environment; ${String(lower.declarations)} for lower) with zero noise.`,
         stats: [
-          { label: "Payload", value: formatTokens(payloads.symbol_lookup.codemap_tokens_o200k) },
+          {
+            label: "Payload",
+            value: `${TOKEN_COUNT.format(payloads.symbol_lookup.codemap_tokens_o200k)} tok`,
+          },
           {
             label: "Compression",
-            value: `${tokenRatio(payloads.symbol_lookup.default_tokens_o200k, payloads.symbol_lookup.codemap_tokens_o200k, "symbol_lookup token ratio")}× fewer tok`,
+            value: `${COUNT.format(quotient(payloads.symbol_lookup.default_tokens_o200k, payloads.symbol_lookup.codemap_tokens_o200k, "symbol_lookup token ratio"))}× fewer tok`,
           },
-          { label: "Latency", value: formatMs(environment.search_ms, 1) },
+          { label: "Latency", value: MILLISECONDS.format(environment.search_ms) },
         ],
       },
     },
@@ -201,7 +216,7 @@ export function accuracyTasks(): AccuracyTask[] {
       short: "Git Co-Changes",
       withoutCodemap: {
         score: `${String(coupling.grep_pairs)} / ${pairCount} pairs`,
-        pct: roundToTenth(coupling.grep_recall_pct),
+        pct: coupling.grep_recall_pct,
         description: `Grep across .ts source files finds ${String(coupling.grep_pairs)} of ${pairCount} coupled .sql migrations because non-code schemas share no TypeScript identifiers.`,
         stats: [
           { label: "Coupled found", value: String(coupling.grep_pairs) },
@@ -211,12 +226,12 @@ export function accuracyTasks(): AccuracyTask[] {
       },
       withCodemap: {
         score: `${String(coupling.found_pairs)} / ${pairCount} pairs`,
-        pct: roundToTenth(coupling.recall_pct),
+        pct: coupling.recall_pct,
         description: `gix walks the commit history and flags ${String(coupling.found_pairs)} of ${pairCount} coupled .ts <-> .sql migration pairs.`,
         stats: [
           { label: "Commits walked", value: String(coupling.commits) },
           { label: "False pairs", value: String(coupling.false_pairs) },
-          { label: "Query time", value: formatMs(coupling.ownership_ms, 1) },
+          { label: "Query time", value: MILLISECONDS.format(coupling.ownership_ms) },
         ],
       },
     },
@@ -240,16 +255,22 @@ const FAST_MS = 15;
 /** One row per measured Criterion benchmark, fastest first. */
 export function microRows(): MicroRow[] {
   const slowestLog = Math.log10(Math.max(...widgets.micro.map((bench) => bench.median_ms)) + 1);
+  const median = new Intl.NumberFormat("en-US", {
+    style: "unit",
+    unit: "millisecond",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
   return widgets.micro
     .toSorted((a, b) => a.median_ms - b.median_ms)
     .map((bench) => {
-      const latency = formatMs(bench.median_ms, 2);
+      const latency = median.format(bench.median_ms);
       const logShare =
         quotient(Math.log10(bench.median_ms + 1), slowestLog, "slowest Criterion median") * 100;
       return {
         name: bench.name,
         latency,
-        barWidth: `${Math.max(5, logShare).toFixed(1)}%`,
+        barWidth: PERCENT.format(Math.max(5, logShare)),
         fast: bench.median_ms < FAST_MS,
         search: `${bench.name} ${latency}`.toLowerCase(),
       };
@@ -341,7 +362,7 @@ interface Comparison {
   codemapRecallPct: number | undefined;
 }
 
-export function completeRuns(entry: TaskComparison | undefined): CompleteRuns | undefined {
+function completeRuns(entry: TaskComparison | undefined): CompleteRuns | undefined {
   if (
     entry === undefined ||
     entry.quota_limited === true ||
@@ -351,6 +372,32 @@ export function completeRuns(entry: TaskComparison | undefined): CompleteRuns | 
     return undefined;
   }
   return { default: entry.default, codemap: entry.codemap };
+}
+
+/** The tasks an agent ran in both modes, in the report's task order. */
+export function agentRuns(agent: AgentBenchSummary): CompleteRuns[] {
+  return report.tasks.flatMap((task) => {
+    const pair = completeRuns(agent.tasks[task.id]);
+    return pair === undefined ? [] : [pair];
+  });
+}
+
+/**
+ * Both runs of one task, or `undefined` when the agent's codemap run hit its account quota. A task
+ * that is not quota-limited must hold both runs.
+ */
+export function taskRuns(agent: AgentBenchSummary, task: TaskId): CompleteRuns | undefined {
+  const entry = benchComparison(agent, task);
+  if (entry.quota_limited === true) {
+    return undefined;
+  }
+  const runs = completeRuns(entry);
+  if (runs === undefined) {
+    throw new Error(
+      `headless-agent-benchmarks.json: agent "${agent.id}" lacks a "${task}" run and is not marked quota_limited`,
+    );
+  }
+  return runs;
 }
 
 function addDetail(sum: TokenDetail, run: RunMetrics): TokenDetail {
@@ -392,10 +439,7 @@ function runTotals(run: RunMetrics): ModeTotals {
 
 function aggregateComparison(agent: AgentBenchSummary): Comparison {
   const aggregate = agent.aggregate;
-  const runs = report.tasks.flatMap((task) => {
-    const pair = completeRuns(agent.tasks[task.id]);
-    return pair === undefined ? [] : [pair];
-  });
+  const runs = agentRuns(agent);
   return {
     default: {
       totalTokens: aggregate.default_total_tokens,
@@ -437,30 +481,30 @@ function breakdown(comparison: Comparison, speedRatio: number): Stat[] {
     return [
       {
         label: "Uncached In",
-        value: `${formatTokenCount(defaultDetail.freshInput)} → ${formatTokenCount(codemapDetail.freshInput)}`,
+        value: `${TOKEN_COUNT.format(defaultDetail.freshInput)} → ${TOKEN_COUNT.format(codemapDetail.freshInput)}`,
       },
       {
         label: "Cached Read",
-        value: `${formatTokenCount(defaultDetail.cached)} → ${formatTokenCount(codemapDetail.cached)}`,
+        value: `${TOKEN_COUNT.format(defaultDetail.cached)} → ${TOKEN_COUNT.format(codemapDetail.cached)}`,
       },
       {
         label: "Output · Calls",
-        value: `${formatTokenCount(defaultDetail.output)}→${formatTokenCount(codemapDetail.output)} · ${String(defaultDetail.toolCalls)}→${String(codemapDetail.toolCalls)}`,
+        value: `${TOKEN_COUNT.format(defaultDetail.output)}→${TOKEN_COUNT.format(codemapDetail.output)} · ${String(defaultDetail.toolCalls)}→${String(codemapDetail.toolCalls)}`,
       },
     ];
   }
   return [
     {
       label: "Fresh + Out",
-      value: `${formatTokenCount(comparison.default.freshTokens)} → ${formatTokenCount(comparison.codemap.freshTokens)}`,
+      value: `${TOKEN_COUNT.format(comparison.default.freshTokens)} → ${TOKEN_COUNT.format(comparison.codemap.freshTokens)}`,
     },
     {
       label: "Cached Read",
-      value: `${formatTokenCount(comparison.default.totalTokens - comparison.default.freshTokens)} → ${formatTokenCount(comparison.codemap.totalTokens - comparison.codemap.freshTokens)}`,
+      value: `${TOKEN_COUNT.format(comparison.default.totalTokens - comparison.default.freshTokens)} → ${TOKEN_COUNT.format(comparison.codemap.totalTokens - comparison.codemap.freshTokens)}`,
     },
     {
       label: "Wall Time",
-      value: `${formatSeconds(comparison.default.durationMs)} → ${formatSeconds(comparison.codemap.durationMs)} (${speedRatio.toFixed(1)}×)`,
+      value: `${SECONDS.format(comparison.default.durationMs / 1000)} → ${SECONDS.format(comparison.codemap.durationMs / 1000)} (${MULTIPLE.format(speedRatio)}×)`,
     },
   ];
 }
@@ -487,9 +531,7 @@ function comparisonCard(
     `${agent.id} codemap duration`,
   );
   const largest = Math.max(defaultValue, codemapValue);
-  const saved = diffPct >= 0;
-  const change = saved ? `−${diffPct.toFixed(1)}% tok` : `+${Math.abs(diffPct).toFixed(1)}% tok`;
-  const speed = speedRatio >= 1.05 ? ` · ${speedRatio.toFixed(1)}× faster` : "";
+  const speed = speedRatio >= 1.05 ? ` · ${MULTIPLE.format(speedRatio)}× faster` : "";
   const recall =
     comparison.defaultRecallPct !== undefined && comparison.codemapRecallPct !== undefined
       ? ` · ${String(comparison.defaultRecallPct)}% → ${String(comparison.codemapRecallPct)}% ground-truth recall`
@@ -500,14 +542,14 @@ function comparisonCard(
     name: agent.name,
     logo,
     subtitle: [subtitle(agent, agent.model), ...(partial ? [taskShare] : [])].join(" · "),
-    badge: `${change}${speed}`,
-    saved,
-    defaultBarWidth: `${Math.max(4, quotient(defaultValue, largest, what) * 100).toFixed(1)}%`,
-    codemapBarWidth: `${Math.max(4, quotient(codemapValue, largest, what) * 100).toFixed(1)}%`,
-    defaultTokens: formatTokens(defaultValue),
-    defaultSeconds: formatSeconds(comparison.default.durationMs),
-    codemapTokens: formatTokens(codemapValue),
-    codemapSeconds: formatSeconds(comparison.codemap.durationMs),
+    badge: `${change(diffPct)} tok${speed}`,
+    saved: diffPct >= 0,
+    defaultBarWidth: PERCENT.format(Math.max(4, quotient(defaultValue, largest, what) * 100)),
+    codemapBarWidth: PERCENT.format(Math.max(4, quotient(codemapValue, largest, what) * 100)),
+    defaultTokens: `${TOKEN_COUNT.format(defaultValue)} tok`,
+    defaultSeconds: SECONDS.format(comparison.default.durationMs / 1000),
+    codemapTokens: `${TOKEN_COUNT.format(codemapValue)} tok`,
+    codemapSeconds: SECONDS.format(comparison.codemap.durationMs / 1000),
     breakdown: breakdown(comparison, speedRatio),
     footnote: partial ? agent.note : undefined,
     turns: `${String(comparison.default.turns)} → ${String(comparison.codemap.turns)} LLM turns${recall}`,
@@ -517,28 +559,18 @@ function comparisonCard(
 function taskCard(
   agent: AgentBenchSummary,
   logo: string,
-  task: HeadlessTab,
-  entry: TaskComparison | undefined,
+  task: TaskId,
   metric: string,
 ): QuotaCard | ComparisonCard {
-  if (entry === undefined) {
-    throw new Error(
-      `headless-agent-benchmarks.json: agent "${agent.id}" has no "${task.id}" record`,
-    );
-  }
-  if (entry.quota_limited === true) {
-    if (entry.default === null) {
-      throw new Error(
-        `headless-agent-benchmarks.json: agent "${agent.id}" has no default "${task.id}" run`,
-      );
-    }
+  const runs = taskRuns(agent, task);
+  if (runs === undefined) {
     return {
       kind: "quota",
       name: agent.name,
       logo,
       subtitle: subtitle(agent, agent.cli_version),
       badge: `Quota cap (${String(agent.completed_task_count)}/${String(report.tasks.length)})`,
-      defaultTokens: formatTokens(metricTokens(runTotals(entry.default), metric)),
+      defaultTokens: `${TOKEN_COUNT.format(metricTokens(runTotals(benchRun(agent, task, "default")), metric))} tok`,
       note: agent.note,
       completeTabs: [
         ALL_TASKS.label,
@@ -547,12 +579,6 @@ function taskCard(
           .map((candidate) => candidate.label),
       ],
     };
-  }
-  const runs = completeRuns(entry);
-  if (runs === undefined) {
-    throw new Error(
-      `headless-agent-benchmarks.json: agent "${agent.id}" lacks a "${task.id}" run and is not marked quota_limited`,
-    );
   }
   return comparisonCard(agent, logo, taskComparison(runs), metric, false);
 }
@@ -582,9 +608,7 @@ export function headlessPanels(logoUrl: (logo: string) => string): HeadlessPanel
     HEADLESS_METRIC_TABS.map((metric) => ({
       task: task.id,
       metric: metric.id,
-      cards: agents.map((agent) =>
-        taskCard(agent, logoUrl(agent.logo), task, agent.tasks[task.id], metric.id),
-      ),
+      cards: agents.map((agent) => taskCard(agent, logoUrl(agent.logo), task.id, metric.id)),
     })),
   );
   return [...allTasks, ...perTask];
@@ -626,14 +650,14 @@ export function payloadFootprint(): PayloadFootprint {
     },
     {
       title: "Package Map",
-      defaultLabel: `Raw ${payloads.package_map.file_count.toLocaleString("en-US")} files`,
+      defaultLabel: `Raw ${COUNT.format(payloads.package_map.file_count)} files`,
       codemapLabel: "codemap map",
       payload: payloads.package_map,
     },
     {
       title: "Symbol Lookup",
-      defaultLabel: `${payloads.symbol_lookup.default_lines.toLocaleString("en-US")} Grep lines`,
-      codemapLabel: `${payloads.symbol_lookup.codemap_decls.toLocaleString("en-US")} AST decls`,
+      defaultLabel: `${COUNT.format(payloads.symbol_lookup.default_lines)} Grep lines`,
+      codemapLabel: `${COUNT.format(payloads.symbol_lookup.codemap_decls)} AST decls`,
       payload: payloads.symbol_lookup,
     },
   ];
@@ -652,15 +676,15 @@ export function payloadFootprint(): PayloadFootprint {
   }));
   const multiples = measured.map((entry) => entry.tokenMultiple);
   return {
-    range: `${formatMultiple(Math.min(...multiples))} to ${formatMultiple(Math.max(...multiples))}`,
+    range: `${MULTIPLE.format(Math.min(...multiples))}× to ${MULTIPLE.format(Math.max(...multiples))}×`,
     rows: measured.map(({ row, tokenMultiple, byteMultiple }) => ({
       title: row.title,
-      ratio: `${formatMultiple(tokenMultiple)} fewer tok · ${formatMultiple(byteMultiple)} bytes`,
+      ratio: `${MULTIPLE.format(tokenMultiple)}× fewer tok · ${MULTIPLE.format(byteMultiple)}× bytes`,
       defaultLabel: row.defaultLabel,
-      defaultValue: `${formatTokens(row.payload.default_tokens_o200k)} · ${formatBytes(row.payload.default_bytes)}`,
+      defaultValue: `${TOKEN_COUNT.format(row.payload.default_tokens_o200k)} tok · ${BYTES.format(row.payload.default_bytes)}`,
       codemapLabel: row.codemapLabel,
-      codemapValue: `${formatTokens(row.payload.codemap_tokens_o200k)} · ${formatBytes(row.payload.codemap_bytes)}`,
-      codemapBarWidth: `${(100 / tokenMultiple).toFixed(1)}%`,
+      codemapValue: `${TOKEN_COUNT.format(row.payload.codemap_tokens_o200k)} tok · ${BYTES.format(row.payload.codemap_bytes)}`,
+      codemapBarWidth: PERCENT.format(100 / tokenMultiple),
     })),
   };
 }

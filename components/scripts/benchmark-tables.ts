@@ -10,51 +10,28 @@ import type {
   BenchTaskSummary,
   RunMetrics,
 } from "../../scripts/report-types.ts";
-import { measuredAgents } from "../../scripts/measurement-lookups.ts";
-import { completeRuns, type CompleteRuns } from "./benchmark-content.ts";
-import { quotient } from "./format.ts";
+import {
+  benchAgent,
+  benchComparison,
+  benchRun,
+  measuredAgents,
+} from "../../scripts/measurement-lookups.ts";
+import { agentRuns, taskRuns, type CompleteRuns } from "./benchmark-content.ts";
+import { COUNT, MULTIPLE, PERCENT, SECONDS, change, quotient } from "./format.ts";
 import { report } from "./measurements.ts";
 
 export const NOT_RECORDED = "not recorded";
 const NOT_RUN = "not run";
 
-export function count(value: number): string {
-  return value.toLocaleString("en-US");
-}
-
-export function percent(value: number): string {
-  return `${value.toFixed(1)}%`;
-}
-
-/** A wall time in seconds to one decimal: `860.3 s`. */
-function seconds(ms: number): string {
-  return `${(ms / 1000).toFixed(1)} s`;
-}
-
-/** `found / total` in percent. */
-export function share(found: number, total: number, what: string): string {
-  return percent(quotient(found, total, what) * 100);
-}
-
-/** A stored reduction in percent as the change it describes: `53.3` reads `−53.3%`. */
-function change(reductionPct: number): string {
-  return reductionPct < 0 ? `+${percent(-reductionPct)}` : `−${percent(reductionPct)}`;
-}
-
-/** `numerator / denominator` to one decimal: `11.8×`. */
-export function multiple(numerator: number, denominator: number, what: string): string {
-  return `${quotient(numerator, denominator, what).toFixed(1)}×`;
-}
-
 /** How many times faster the codemap run finished than the default run. */
 function speed(defaultMs: number, codemapMs: number, what: string): string {
   return defaultMs >= codemapMs
-    ? `${multiple(defaultMs, codemapMs, what)} faster`
-    : `${multiple(codemapMs, defaultMs, what)} slower`;
+    ? `${MULTIPLE.format(quotient(defaultMs, codemapMs, what))}× faster`
+    : `${MULTIPLE.format(quotient(codemapMs, defaultMs, what))}× slower`;
 }
 
 function optionalCount(value: number | undefined): string {
-  return value === undefined ? NOT_RECORDED : count(value);
+  return value === undefined ? NOT_RECORDED : COUNT.format(value);
 }
 
 interface PairTotal {
@@ -89,26 +66,18 @@ function pairText(total: PairTotal | undefined, format: (value: number) => strin
 function recallText(without: number | undefined, withCodemap: number | undefined): string {
   return without === undefined || withCodemap === undefined
     ? NOT_RECORDED
-    : `${percent(without)} → ${percent(withCodemap)}`;
-}
-
-/** The tasks an agent ran in both modes, in the report's task order. */
-function agentRuns(agent: AgentBenchSummary): CompleteRuns[] {
-  return report.tasks.flatMap((task) => {
-    const pair = completeRuns(agent.tasks[task.id]);
-    return pair === undefined ? [] : [pair];
-  });
+    : `${PERCENT.format(without)} → ${PERCENT.format(withCodemap)}`;
 }
 
 /** `a → b turns (c → d calls)`, adding the calls and spills only when every run records them. */
 function aggregateTurns(agent: AgentBenchSummary, runs: CompleteRuns[]): string {
   const aggregate = agent.aggregate;
-  const turns = `${count(aggregate.default_turns)} → ${count(aggregate.codemap_turns)} turns`;
+  const turns = `${COUNT.format(aggregate.default_turns)} → ${COUNT.format(aggregate.codemap_turns)} turns`;
   const calls = pairTotal(runs, (run) => run.tool_calls);
   const spills = pairTotal(runs, (run) => run.spillovers);
   const details = [
-    ...(calls === undefined ? [] : [`${pairText(calls, count)} calls`]),
-    ...(spills === undefined ? [] : [`${pairText(spills, count)} spills`]),
+    ...(calls === undefined ? [] : [`${pairText(calls, (value) => COUNT.format(value))} calls`]),
+    ...(spills === undefined ? [] : [`${pairText(spills, (value) => COUNT.format(value))} spills`]),
   ];
   return details.length === 0 ? turns : `${turns} (${details.join(", ")})`;
 }
@@ -139,14 +108,14 @@ export function agentSummaryRows(): AgentSummaryRow[] {
         name: agent.name,
         version: agent.cli_version,
         model: agent.model,
-        completed: `${count(agent.completed_task_count)} / ${count(report.tasks.length)}`,
+        completed: `${COUNT.format(agent.completed_task_count)} / ${COUNT.format(report.tasks.length)}`,
         note: agent.note,
-        totalTokens: `${count(aggregate.default_total_tokens)} → ${count(aggregate.codemap_total_tokens)}`,
+        totalTokens: `${COUNT.format(aggregate.default_total_tokens)} → ${COUNT.format(aggregate.codemap_total_tokens)}`,
         totalChange: change(aggregate.total_reduction_pct),
-        freshTokens: `${count(aggregate.default_fresh_tokens)} → ${count(aggregate.codemap_fresh_tokens)}`,
+        freshTokens: `${COUNT.format(aggregate.default_fresh_tokens)} → ${COUNT.format(aggregate.codemap_fresh_tokens)}`,
         freshChange: change(aggregate.fresh_reduction_pct),
         turns: aggregateTurns(agent, agentRuns(agent)),
-        wallTime: `${seconds(aggregate.default_duration_ms)} → ${seconds(aggregate.codemap_duration_ms)}`,
+        wallTime: `${SECONDS.format(aggregate.default_duration_ms / 1000)} → ${SECONDS.format(aggregate.codemap_duration_ms / 1000)}`,
         speed: speed(
           aggregate.default_duration_ms,
           aggregate.codemap_duration_ms,
@@ -180,12 +149,12 @@ export interface AgentRunTable {
 }
 
 function runTurns(run: RunMetrics): string {
-  const turns = `${count(run.turns)} / ${optionalCount(run.tool_calls)}`;
+  const turns = `${COUNT.format(run.turns)} / ${optionalCount(run.tool_calls)}`;
   const details = [
     ...(run.mode === "codemap" && run.codemap_tool_calls !== undefined
-      ? [`${count(run.codemap_tool_calls)} codemap`]
+      ? [`${COUNT.format(run.codemap_tool_calls)} codemap`]
       : []),
-    ...(run.spillovers === undefined ? [] : [`${count(run.spillovers)} spills`]),
+    ...(run.spillovers === undefined ? [] : [`${COUNT.format(run.spillovers)} spills`]),
   ];
   return details.length === 0 ? turns : `${turns} (${details.join(", ")})`;
 }
@@ -196,8 +165,8 @@ function runRecall(run: RunMetrics): string {
     return NOT_RECORDED;
   }
   return run.accuracy_detail === undefined
-    ? percent(recall)
-    : `${percent(recall)} (${run.accuracy_detail})`;
+    ? PERCENT.format(recall)
+    : `${PERCENT.format(recall)} (${run.accuracy_detail})`;
 }
 
 function runRow(task: string, run: RunMetrics, totalChange: string, wallTime: string): RunRow {
@@ -209,8 +178,8 @@ function runRow(task: string, run: RunMetrics, totalChange: string, wallTime: st
     uncached: optionalCount(run.fresh_input_tokens),
     cached: optionalCount(run.cached_input_tokens),
     output: optionalCount(run.output_tokens),
-    fresh: count(run.fresh_tokens),
-    total: count(run.total_tokens),
+    fresh: COUNT.format(run.fresh_tokens),
+    total: COUNT.format(run.total_tokens),
     totalChange,
     turnsCalls: runTurns(run),
     wallTime,
@@ -238,35 +207,20 @@ function notRunRow(task: string): RunRow {
 }
 
 function taskRows(agent: AgentBenchSummary, task: BenchTaskSummary): RunRow[] {
-  const entry = agent.tasks[task.id];
-  if (entry === undefined) {
-    throw new Error(
-      `headless-agent-benchmarks.json: agent "${agent.id}" has no "${task.id}" record`,
-    );
-  }
-  if (entry.default === null) {
-    throw new Error(
-      `headless-agent-benchmarks.json: agent "${agent.id}" has no default "${task.id}" run`,
-    );
-  }
+  const defaultRun = benchRun(agent, task.id, "default");
   const defaultRow = runRow(
     task.label,
-    entry.default,
+    defaultRun,
     "baseline",
-    seconds(entry.default.duration_ms),
+    SECONDS.format(defaultRun.duration_ms / 1000),
   );
-  const pair = completeRuns(entry);
+  const pair = taskRuns(agent, task.id);
   if (pair === undefined) {
-    if (entry.quota_limited !== true) {
-      throw new Error(
-        `headless-agent-benchmarks.json: agent "${agent.id}" lacks a "${task.id}" run and is not marked quota_limited`,
-      );
-    }
     return [defaultRow, notRunRow(task.label)];
   }
-  const totalChange =
-    entry.total_reduction_pct === undefined ? NOT_RECORDED : change(entry.total_reduction_pct);
-  const wallTime = `${seconds(pair.codemap.duration_ms)} (${speed(pair.default.duration_ms, pair.codemap.duration_ms, `${agent.id} ${task.id} duration`)})`;
+  const reductionPct = benchComparison(agent, task.id).total_reduction_pct;
+  const totalChange = reductionPct === undefined ? NOT_RECORDED : change(reductionPct);
+  const wallTime = `${SECONDS.format(pair.codemap.duration_ms / 1000)} (${speed(pair.default.duration_ms, pair.codemap.duration_ms, `${agent.id} ${task.id} duration`)})`;
   return [defaultRow, runRow(task.label, pair.codemap, totalChange, wallTime)];
 }
 
@@ -274,26 +228,26 @@ function aggregateRow(agent: AgentBenchSummary): RunRow {
   const aggregate = agent.aggregate;
   const runs = agentRuns(agent);
   return {
-    task: `Aggregate (${count(agent.completed_task_count)}/${count(report.tasks.length)})`,
+    task: `Aggregate (${COUNT.format(agent.completed_task_count)}/${COUNT.format(report.tasks.length)})`,
     mode: "Without → With",
     strong: true,
     uncached: pairText(
       pairTotal(runs, (run) => run.fresh_input_tokens),
-      count,
+      (value) => COUNT.format(value),
     ),
     cached: pairText(
       pairTotal(runs, (run) => run.cached_input_tokens),
-      count,
+      (value) => COUNT.format(value),
     ),
     output: pairText(
       pairTotal(runs, (run) => run.output_tokens),
-      count,
+      (value) => COUNT.format(value),
     ),
-    fresh: `${count(aggregate.default_fresh_tokens)} → ${count(aggregate.codemap_fresh_tokens)}`,
-    total: `${count(aggregate.default_total_tokens)} → ${count(aggregate.codemap_total_tokens)}`,
+    fresh: `${COUNT.format(aggregate.default_fresh_tokens)} → ${COUNT.format(aggregate.codemap_fresh_tokens)}`,
+    total: `${COUNT.format(aggregate.default_total_tokens)} → ${COUNT.format(aggregate.codemap_total_tokens)}`,
     totalChange: change(aggregate.total_reduction_pct),
     turnsCalls: aggregateTurns(agent, runs),
-    wallTime: `${seconds(aggregate.default_duration_ms)} → ${seconds(aggregate.codemap_duration_ms)} (${speed(aggregate.default_duration_ms, aggregate.codemap_duration_ms, `${agent.id} aggregate duration`)})`,
+    wallTime: `${SECONDS.format(aggregate.default_duration_ms / 1000)} → ${SECONDS.format(aggregate.codemap_duration_ms / 1000)} (${speed(aggregate.default_duration_ms, aggregate.codemap_duration_ms, `${agent.id} aggregate duration`)})`,
     cost: pairText(
       pairTotal(runs, (run) => run.cost_usd ?? undefined),
       (usd) => `$${usd.toFixed(2)}`,
@@ -304,10 +258,7 @@ function aggregateRow(agent: AgentBenchSummary): RunRow {
 
 /** Both runs of every task the report lists, then the agent's aggregate. */
 export function agentRunTable(agentId: AgentId): AgentRunTable {
-  const agent = report.agents[agentId];
-  if (agent === undefined) {
-    throw new Error(`headless-agent-benchmarks.json has no "${agentId}" agent`);
-  }
+  const agent = benchAgent(report, agentId);
   return {
     rows: [...report.tasks.flatMap((task) => taskRows(agent, task)), aggregateRow(agent)],
     note: agent.note,

@@ -1,7 +1,7 @@
 ---
 import { withBase } from "blume/components/islands/base-path.ts";
 import { measuredAgents, microMedianMs } from "../scripts/measurement-lookups.ts";
-import { formatBytes, formatMs, quotient } from "./scripts/format.ts";
+import { BYTES, COUNT, MILLISECONDS, MULTIPLE, quotient } from "./scripts/format.ts";
 import { report, widgets } from "./scripts/measurements.ts";
 import { overviewQueries, overviewStages } from "./scripts/overview-content.ts";
 
@@ -43,17 +43,15 @@ const nodeStrokeWidth = (nodeId: string): string =>
 const blast = widgets.blast_radius;
 const suiteCount = widgets.covering_tests.suites.length;
 const payloads = report.payloads;
-const hookTokens = payloads.blast_radius.codemap_tokens_o200k.toLocaleString("en-US");
-const hookSize = formatBytes(payloads.blast_radius.codemap_bytes);
+const hookTokens = COUNT.format(payloads.blast_radius.codemap_tokens_o200k);
+const hookSize = BYTES.format(payloads.blast_radius.codemap_bytes);
 const tokenRatios = [payloads.blast_radius, payloads.package_map, payloads.symbol_lookup].map(
   (payload) =>
-    Math.round(
-      quotient(payload.default_tokens_o200k, payload.codemap_tokens_o200k, "payload token ratio"),
-    ),
+    quotient(payload.default_tokens_o200k, payload.codemap_tokens_o200k, "payload token ratio"),
 );
-const minTokenRatio = Math.min(...tokenRatios);
-const maxTokenRatio = Math.max(...tokenRatios);
-const resyncLatency = formatMs(microMedianMs(widgets, "index/resync_unchanged"), 1);
+const minTokenRatio = COUNT.format(Math.min(...tokenRatios));
+const maxTokenRatio = COUNT.format(Math.max(...tokenRatios));
+const resyncLatency = MILLISECONDS.format(microMedianMs(widgets, "index/resync_unchanged"));
 
 const aggregates = measuredAgents(report).map((agent) => agent.aggregate);
 const agentCount = aggregates.length;
@@ -63,8 +61,8 @@ const maxReduction = Math.max(...reductions);
 const speedups = aggregates.map((aggregate) =>
   quotient(aggregate.default_duration_ms, aggregate.codemap_duration_ms, "agent codemap duration"),
 );
-const minSpeedup = Math.min(...speedups).toFixed(1);
-const maxSpeedup = Math.max(...speedups).toFixed(1);
+const minSpeedup = MULTIPLE.format(Math.min(...speedups));
+const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
 ---
 
 <div class="cm-rl-vo not-prose my-6 grid gap-5" id="cm-vo-root" data-co-paused="false">

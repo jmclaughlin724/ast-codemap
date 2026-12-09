@@ -189,7 +189,7 @@ function showStage(root: HTMLElement, tab: Element): void {
   }
 }
 
-onComponentPage("cm-vo-root", (root) => {
+onComponentPage("#cm-vo-root", (root) => {
   const canvas = requiredElement(root, "#cm-vo-pixels");
   if (!(canvas instanceof HTMLCanvasElement)) {
     throw new TypeError("#cm-vo-pixels must be a <canvas>");

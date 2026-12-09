@@ -8,6 +8,7 @@ import {
   microRows,
   payloadFootprint,
 } from "./scripts/benchmark-content.ts";
+import { PERCENT } from "./scripts/format.ts";
 import { widgets } from "./scripts/measurements.ts";
 
 const tasks = accuracyTasks();
@@ -28,7 +29,6 @@ const bars = tasks.map((task, index) => ({
   defaultHeight: Math.max(4, (task.withoutCodemap.pct / 100) * chartHeight),
   codemapHeight: (task.withCodemap.pct / 100) * chartHeight,
 }));
-const defaultBarWidth = (pct: number): string => `${String(Math.max(2, pct))}%`;
 
 const footprint = payloadFootprint();
 
@@ -71,10 +71,10 @@ const micro = microRows();
             aria-selected={task.id === selectedTask.id ? "true" : "false"}
             data-default-score={task.withoutCodemap.score}
             data-default-description={task.withoutCodemap.description}
-            data-default-bar-width={defaultBarWidth(task.withoutCodemap.pct)}
+            data-default-bar-width={PERCENT.format(Math.max(2, task.withoutCodemap.pct))}
             data-codemap-score={task.withCodemap.score}
             data-codemap-description={task.withCodemap.description}
-            data-codemap-bar-width={`${String(task.withCodemap.pct)}%`}
+            data-codemap-bar-width={PERCENT.format(task.withCodemap.pct)}
           >{task.label}</button>
         ))}
       </div>
@@ -105,9 +105,9 @@ const micro = microRows();
           >
             <rect x={bar.x} y="10" width="150" height="208" rx="10" class="bar-bg" />
             <rect x={bar.x + 22} y={chartBaseY - bar.defaultHeight} width="42" height={bar.defaultHeight} rx="4" fill="var(--muted-foreground)" fill-opacity="0.55" />
-            <text x={bar.x + 43} y={chartBaseY - bar.defaultHeight - 6} text-anchor="middle" class="val-def">{bar.task.withoutCodemap.pct.toFixed(1)}%</text>
+            <text x={bar.x + 43} y={chartBaseY - bar.defaultHeight - 6} text-anchor="middle" class="val-def">{PERCENT.format(bar.task.withoutCodemap.pct)}</text>
             <rect x={bar.x + 82} y={chartBaseY - bar.codemapHeight} width="42" height={bar.codemapHeight} rx="4" fill="var(--brand)" />
-            <text x={bar.x + 103} y={chartBaseY - bar.codemapHeight - 6} text-anchor="middle" class="val-cm">{bar.task.withCodemap.pct}%</text>
+            <text x={bar.x + 103} y={chartBaseY - bar.codemapHeight - 6} text-anchor="middle" class="val-cm">{PERCENT.format(bar.task.withCodemap.pct)}</text>
             <text x={bar.x + 75} y="204" text-anchor="middle" class="cat-t">{bar.task.short}</text>
           </g>
         ))}
@@ -123,7 +123,7 @@ const micro = microRows();
         </div>
         <p class="co-body m-0 text-[13.5px]" id="cm-bd-def-desc" data-bd-task-fill="default-description">{selectedTask.withoutCodemap.description}</p>
         <div class="h-1.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
-          <div id="cm-bd-def-bar" class="h-full bg-foreground/50 transition-[width] duration-500" data-bd-task-width="default-bar-width" style={`width:${defaultBarWidth(selectedTask.withoutCodemap.pct)}`}></div>
+          <div id="cm-bd-def-bar" class="h-full bg-foreground/50 transition-[width] duration-500" data-bd-task-width="default-bar-width" style={`width:${PERCENT.format(Math.max(2, selectedTask.withoutCodemap.pct))}`}></div>
         </div>
         {tasks.map((task) => (
           <div data-bd-task-stats={task.id} class:list={[{ hidden: task.id !== selectedTask.id }]}>
@@ -143,7 +143,7 @@ const micro = microRows();
         </div>
         <p class="m-0 text-[13.5px] leading-relaxed text-panel-foreground/80" id="cm-bd-cm-desc" data-bd-task-fill="codemap-description">{selectedTask.withCodemap.description}</p>
         <div class="h-1.5 overflow-hidden rounded-full bg-white/15">
-          <div id="cm-bd-cm-bar" class="h-full bg-brand transition-[width] duration-500" data-bd-task-width="codemap-bar-width" style={`width:${String(selectedTask.withCodemap.pct)}%`}></div>
+          <div id="cm-bd-cm-bar" class="h-full bg-brand transition-[width] duration-500" data-bd-task-width="codemap-bar-width" style={`width:${PERCENT.format(selectedTask.withCodemap.pct)}`}></div>
         </div>
         {tasks.map((task) => (
           <div data-bd-task-stats={task.id} class:list={[{ hidden: task.id !== selectedTask.id }]}>

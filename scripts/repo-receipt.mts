@@ -12,13 +12,14 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join, posix, resolve } from "node:path";
 import { render } from "takumi-js";
 import type { FontLoader } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
-import { svgDataUri } from "./generated-inputs.mts";
+import { DISPLAY, FONT_FAMILIES, MONO, REACT_CORPUS, REPO_ROOT } from "./generated-inputs.mts";
 import {
   ajv2020,
   validateDiagnostics,
@@ -31,12 +32,10 @@ if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`Receipt script must execute from a .mts module, got ${import.meta.filename}`);
 }
 
-const REPO_ROOT = resolve(import.meta.dirname, "..");
 const OUT_DIR = join(REPO_ROOT, "marketing", "assets", "receipts");
 const CODEMAP_BIN = join(REPO_ROOT, "scripts", "codemap");
-const REACT_CORPUS = join(REPO_ROOT, "target", "bench", "react");
 
-const LOGO_URI = svgDataUri("public/logo.svg");
+const LOGO = readFileSync(join(REPO_ROOT, "public", "logo.svg"));
 
 const PALETTE = {
   bg: "#0E0E0D",
@@ -57,9 +56,6 @@ const PALETTE = {
   greenBorder: "rgba(52, 179, 116, 0.45)",
   amber: "#E2A632",
 };
-
-const DISPLAY = '"Hanken Grotesk"';
-const MONO = '"IBM Plex Mono"';
 
 interface ReceiptStat {
   label: string;
@@ -98,67 +94,45 @@ interface ReceiptData {
   };
 }
 
-function slugify(name: string): string {
-  const lower = name.toLowerCase();
-  let out = "";
-  let prevDash = true;
-  for (let i = 0; i < lower.length; i += 1) {
-    const code = lower.charCodeAt(i);
-    const isAlphaNum = (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
-    if (isAlphaNum) {
-      out += lower.charAt(i);
-      prevDash = false;
-    } else if (!prevDash) {
-      out += "-";
-      prevDash = true;
-    }
-  }
-  return out.endsWith("-") ? out.slice(0, -1) : out;
-}
-
-function compactPath(p: string | undefined, maxLen = 24): string {
+/** A repository path that fits `maxLen`: the path, its last two segments, or its file name. */
+function compactPath(p: string | undefined, maxLen: number): string {
   if (!p) return "N/A";
-  const prefix = "compiler/.../";
-  const cleaned = p.startsWith(prefix) ? p.slice(prefix.length) : p;
-  if (cleaned.length <= maxLen) return cleaned;
-  const parts = cleaned.split("/");
-  if (parts.length >= 2) {
-    const tail = parts.slice(-2).join("/");
-    if (tail.length <= maxLen) return tail;
-    const base = parts[parts.length - 1] ?? cleaned;
-    return base.length <= maxLen ? base : `${base.slice(0, maxLen - 1)}…`;
-  }
-  return `${cleaned.slice(0, maxLen - 1)}…`;
-}
-
-function runCodemapRaw(repoDir: string, args: string[]): string {
-  return execFileSync(CODEMAP_BIN, args, {
-    cwd: repoDir,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  if (p.length <= maxLen) return p;
+  const tail = p.split("/").slice(-2).join("/");
+  if (tail.length <= maxLen) return tail;
+  const base = posix.basename(p);
+  return base.length <= maxLen ? base : `${base.slice(0, maxLen - 1)}…`;
 }
 
 function collectLiveReceipt(repoDir: string): ReceiptData {
+  const codemap: ExecFileSyncOptionsWithStringEncoding = {
+    cwd: repoDir,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  };
   const t0 = performance.now();
-  const map: unknown = JSON.parse(runCodemapRaw(repoDir, ["map", "--limit", "5", "--json"]));
+  const map: unknown = JSON.parse(
+    execFileSync(CODEMAP_BIN, ["map", "--limit", "5", "--json"], codemap),
+  );
   if (!validateRepoMap(map)) {
     throw new Error(`codemap map --json: ${ajv2020.errorsText(validateRepoMap.errors)}`);
   }
-  const diag: unknown = JSON.parse(runCodemapRaw(repoDir, ["diagnostics", "--json"]));
+  const diag: unknown = JSON.parse(execFileSync(CODEMAP_BIN, ["diagnostics", "--json"], codemap));
   if (!validateDiagnostics(diag)) {
     throw new Error(
       `codemap diagnostics --json: ${ajv2020.errorsText(validateDiagnostics.errors)}`,
     );
   }
-  const owners: unknown = JSON.parse(runCodemapRaw(repoDir, ["owners", "--json"]));
+  const owners: unknown = JSON.parse(execFileSync(CODEMAP_BIN, ["owners", "--json"], codemap));
   if (!validateOwnership(owners)) {
     throw new Error(`codemap owners --json: ${ajv2020.errorsText(validateOwnership.errors)}`);
   }
   const topHub = map.files[0];
   let topImpact: ImpactOutput | null = null;
   if (topHub) {
-    const impact: unknown = JSON.parse(runCodemapRaw(repoDir, ["impact", topHub.path, "--json"]));
+    const impact: unknown = JSON.parse(
+      execFileSync(CODEMAP_BIN, ["impact", topHub.path, "--json"], codemap),
+    );
     if (!validateImpact(impact)) {
       throw new Error(`codemap impact --json: ${ajv2020.errorsText(validateImpact.errors)}`);
     }
@@ -183,7 +157,7 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
   const topCoupling = owners.couplings[0] ?? null;
   const resolvedDir = resolve(repoDir);
   const repoName = basename(resolvedDir);
-  let slug = slugify(repoName);
+  let slug = repoName;
   let repoLabel = repoName;
   if (resolvedDir === REPO_ROOT || repoName === "ast-codemap") {
     slug = "ast-codemap";
@@ -308,7 +282,7 @@ function buildReceiptCard(r: ReceiptData) {
           container({
             style: { display: "flex", alignItems: "center", gap: 16 },
             children: [
-              image({ src: LOGO_URI, width: 44, height: 44 }),
+              image({ src: LOGO, width: 44, height: 44 }),
               text(r.repoLabel, {
                 color: PALETTE.ink,
                 fontFamily: DISPLAY,
@@ -593,10 +567,7 @@ async function emitReceipt(fonts: FontLoader[], receipt: ReceiptData): Promise<v
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const fonts = await googleFonts([
-    { name: "Hanken Grotesk", weight: [400, 500, 600, 700] },
-    { name: "IBM Plex Mono", weight: [400, 500, 600] },
-  ]);
+  const fonts = await googleFonts(FONT_FAMILIES);
 
   const allPresets = args.includes("--all-presets");
   const presetIdx = args.indexOf("--preset");
@@ -620,7 +591,4 @@ async function main(): Promise<void> {
   await emitReceipt(fonts, collectLiveReceipt(targetDir));
 }
 
-main().catch((err: unknown) => {
-  console.error(err);
-  process.exit(1);
-});
+await main();

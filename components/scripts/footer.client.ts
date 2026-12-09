@@ -1,6 +1,6 @@
 /** Browser script of `Footer.astro`: copies a footer command to the clipboard. */
 
-import { requiredAttribute } from "./tab-fields.ts";
+import { onComponentPage, requiredAttribute } from "./tab-fields.ts";
 
 const COPIED_MS = 1600;
 
@@ -21,11 +21,7 @@ async function copyCommand(button: HTMLElement): Promise<void> {
   }, COPIED_MS);
 }
 
-function bindFooter(footer: HTMLElement): void {
-  if (footer.dataset["coFooterReady"] === "1") {
-    return;
-  }
-  footer.dataset["coFooterReady"] = "1";
+onComponentPage("[data-blume-footer]", (footer) => {
   footer.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) {
@@ -37,15 +33,4 @@ function bindFooter(footer: HTMLElement): void {
     }
     void copyCommand(button);
   });
-}
-
-function bindFooters(): void {
-  for (const footer of document.querySelectorAll("[data-blume-footer]")) {
-    if (footer instanceof HTMLElement) {
-      bindFooter(footer);
-    }
-  }
-}
-
-document.addEventListener("astro:page-load", bindFooters);
-bindFooters();
+});

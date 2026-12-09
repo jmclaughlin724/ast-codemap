@@ -1,6 +1,6 @@
 ---
 import { measuredAgents } from "../scripts/measurement-lookups.ts";
-import { count } from "./scripts/benchmark-tables.ts";
+import { COUNT } from "./scripts/format.ts";
 import { report, widgets } from "./scripts/measurements.ts";
 
 const agents = measuredAgents(report);
@@ -54,7 +54,7 @@ const agents = measuredAgents(report);
       </tr>
       <tr>
         <td><strong>Secondary corpus</strong></td>
-        <td>A generated {count(widgets.coupling.commits)}-commit <code>history-fixture</code></td>
+        <td>A generated {COUNT.format(widgets.coupling.commits)}-commit <code>history-fixture</code></td>
       </tr>
     </tbody>
   </table>
