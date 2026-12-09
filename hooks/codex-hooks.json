@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c '\"${PLUGIN_ROOT:-.}/scripts/codemap\" hook --agent codex session-start'",
+            "command": "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex session-start",
             "commandWindows": "pwsh -NoProfile -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex session-start",
             "timeout": 30
           }
@@ -14,10 +14,11 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "^apply_patch$",
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c '\"${PLUGIN_ROOT:-.}/scripts/codemap\" hook --agent codex post-edit'",
+            "command": "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex post-edit",
             "commandWindows": "pwsh -NoProfile -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex post-edit",
             "timeout": 15
           }
@@ -29,7 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c '\"${PLUGIN_ROOT:-.}/scripts/codemap\" hook --agent codex session-end'",
+            "command": "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex session-end",
             "commandWindows": "pwsh -NoProfile -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex session-end",
             "timeout": 15
           }

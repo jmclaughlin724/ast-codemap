@@ -35,7 +35,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - A `claude -p` session with `--plugin-dir .` and `--debug-file` shows no `pre-edit` hook start for a `Read` call and one for an `Edit` call.
 - Check: `claude plugin validate --strict --profile directory . && cargo test --test cli`
 - Predecessors: none.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; `claude plugin validate --strict --profile directory .` exit 0 and `cargo test --test cli` passed; a `claude -p --plugin-dir` debug log shows `PreToolUse:Edit` and `PostToolUse:Edit` hook runs and none for `Read`. The Codex `sh -c` wrapper was removed: `codex-rs/hooks/src/engine/command_runner.rs` at `rust-v0.175.0` runs `command` through a shell.
 
 ## T3. Ajv runs in strict mode from one module
 
