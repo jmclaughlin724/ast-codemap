@@ -1,0 +1,106 @@
+# Context
+
+Facts this plan depends on. Each cites what the planning session read or ran on 2026-12-09 unless a row says otherwise. Line numbers refer to commit `42f83c0`; they move as tasks land, so tasks cite symbols.
+
+## Rules that changed during the previous session
+
+`~/.gemini/config/AGENTS.md` was rewritten on 2026-12-09 at 00:26 (file timestamp). Three changes decide tasks here:
+
+- **`skipLibCheck`.** Missing capability 6 now reads: "set `skipLibCheck: true`, the `tsc --init` default (TypeScript 6.0.3) … Keep project-owned types in `.ts` files, because it skips project `.d.ts` files too." Constraint 4 no longer lists `skipLibCheck: true` as an escape hatch. The earlier handoff forbade it; the rules file is newer.
+- **Hook matchers.** Constraint 7 now ends: "Never omit a hook `matcher` to avoid regex: an omitted matcher runs the hook on every tool call." Missing capability 1 adds: "Claude Code reads `Edit|Write` as an exact-string list", and for Antigravity and Codex "use one exact literal tool name per group … never alternation, and never omit it."
+- **Verifier runs commands.** `agents/constraint-verifier.md` now lists `run_command` and says: "never repeat an exit code from the parent's message, because a relayed result is a claim."
+
+## State at commit `42f83c0`
+
+| Check                                                                          | Result                                                                                | Source                                                    |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `cargo fmt`, `clippy`, `test`, `build --release --locked`, `publish --dry-run` | exit 0                                                                                | `npm run release:verify -- --allow-dirty` log, 2026-12-09 |
+| `npx oxfmt --check`, full `npx oxlint …` command                               | exit 0                                                                                | same log                                                  |
+| Both `claude plugin validate` commands, `agy plugin validate`                  | exit 0                                                                                | same log                                                  |
+| `npm run doctor`, `check`, `validate`, `build`, `audit`                        | exit 0                                                                                | same log                                                  |
+| `./scripts/codemap diagnostics --json`                                         | no findings                                                                           | same log                                                  |
+| `npx tsrs -p . --noEmit`                                                       | exit 2; every error is under `node_modules/{@vercel/functions,astro,blume,unstorage}` | same log, counted with `grep`                             |
+
+The CI `docs` job runs `npx tsrs -p . --noEmit` (`.github/workflows/ci.yml`, step "Verify zero .mjs scripts, Oxfmt, Oxlint, and tsrs"). The commit before the checkpoint had no such step (`git show d01e8f6:.github/workflows/ci.yml`), and CI passed there (`gh run list`). The job fails on the next push until T1 lands.
+
+## Findings confirmed against the code
+
+An explorer subagent opened each cited location and quoted it; the planning session spot-checked the rows marked "read".
+
+### Hooks
+
+- `hooks/hooks.json`: no group has a `matcher` (read).
+- `hooks/codex-hooks.json`: no matcher; each command is `sh -c '"${PLUGIN_ROOT:-.}/scripts/codemap" hook --agent codex …'`. No `PreToolUse` group exists, although `src/hooks.rs` has a Codex pre-edit handler.
+- `src/hooks.rs`, `edited_file`: returns a path only for tool names `Edit` and `Write`; the Claude and Codex handlers return without output for any other tool. With no matcher, Claude Code starts the launcher on every tool call.
+
+### Ajv
+
+- The three scripts construct `new Ajv2020({ strict: false, allErrors: true })` (and `new Ajv(…)` for draft-07).
+- Formats in the schemas they compile: `uint`, `uint32`, `int64`, `double`, `uri` (`grep` over `docs/_generated/tools/*.schema.json`, `docs/_generated/config.schema.json`, `schemas/manifests/*.json`).
+- `ajv-formats` 3.0.1 (installed through `@modelcontextprotocol/sdk`) defines `int64`, `double` and `uri`, not `uint` or `uint32` (`Object.keys(require("ajv-formats/dist/formats.js").fullFormats)`).
+- `schemars` emits `uint32` for `u32` (`schemars-1.2.3/src/json_schema_impls/primitives.rs`, `unsigned_impl!(u32 => "integer", "uint32")`).
+- Ajv's `formats` option accepts `true` for a format name (`node_modules/ajv/dist/core.d.ts`, `formats?: { [Name in string]?: Format }`; `types/index.d.ts`, `AddedFormat = true | …`). A format set to `true` is known and not validated (`lib/vocabularies/format/format.ts`, `invalidFmt`).
+
+### Schema owners and copies
+
+| Data                                             | Written by                                               | Hand-written copies of its shape                                                                                                                                                                 |
+| ------------------------------------------------ | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `docs/_generated/headless-agent-benchmarks.json` | `scripts/bench-headless-agents.mts`, `persistCheckpoint` | Zod schemas and four duplicate interfaces in the same file; partial Zod copies in `generate-og-images.mts` and `generate-marketing-assets.mts`; serde structs in `examples/agent_vs_codemap.rs`. |
+| `docs/_generated/visual-widgets.json`            | `examples/agent_vs_codemap.rs`, `write_visual_widgets`   | None in TypeScript; the components infer types from the JSON import. The Rust structs have no `JsonSchema` derive.                                                                               |
+| `public/og/manifest.json`                        | `scripts/generate-og-images.mts`                         | `OgManifestSchema` there; `BenchStampedManifestSchema` in `release.mts`.                                                                                                                         |
+| `marketing/assets/manifest.json`                 | `scripts/generate-marketing-assets.mts`                  | `MarketingManifestSchema` there; `BenchStampedManifestSchema` in `release.mts`.                                                                                                                  |
+| Crate version                                    | `Cargo.toml`                                             | `CargoMetadataSchema` in `release.mts`, `generate-og-images.mts`, `generate-marketing-assets.mts`, `blume.config.ts`.                                                                            |
+
+`tests/cli.rs` already fails when a manifest version differs from `Cargo.toml` (message ".claude-plugin/marketplace.json plugin version must match Cargo.toml"). `components/Footer.astro` and `components/Logo.astro` already read the version from `plugin.json`.
+
+### Benchmark script
+
+- `measurePayloadBpe`: `default_bytes: 81600` and tokens computed as `81600 ×` measured density; the measured `brGrep.bytes` is never written. The other two payloads use measured bytes.
+- Report `corpus`: `repo: "facebook/react"` and `indexed_files: 4584` are literals.
+- `AGENT_META.cli` says `claude -p` and `codex exec`; both now run through SDKs. `model: "codex"` is a literal. Claude `tool_calls` is `num_turns - 1`.
+- Agent ids and task ids are written out in types, arrays, enums, guards and record keys.
+- `note` (on the Codex agent) and `quota_limited` exist in the stored JSON, but no code writes them; a `--merge` run strips `note`. `components/BenchmarkDeck.astro` now prints `ag.note`.
+- Antigravity runner: tries `conversation_id ?? conversationId`, `response ?? text ?? result`, `name ?? tool_name ?? function.name`; falls back to the newest directory under `~/.gemini/antigravity-cli/brain` by transcript mtime.
+- Hermes runner: every usage field optional with `?? 0`, and a `< 10` reconciliation heuristic. Plugin install tries a local path, then `file://`, then the GitHub slug.
+- Fourteen `catch` blocks discard their error (worktree cleanup, Hermes gateway and plugin commands, version detection, transcript line parsing).
+
+### Image generators
+
+- `generate-og-images.mts` reads only the headless JSON. Literals at the stat row and the accuracy rows repeat values that `visual-widgets.json` holds, and three disagree with it: "21 tests" (measured suites: 8), `14.3` / "3 -> 21" (measured `0.0`, "0 / 8 suites"), `3.2` (measured `2.6`). The card says "4-task aggregate"; the report has three tasks.
+- `generate-marketing-assets.mts` (4366 lines) reads only agent aggregates from the headless JSON, in one card. Every other figure is a literal across eight card builders, four slides and eight video renderers. Sampled literals fall into three groups: present in the JSON files (for example `455`, `19899`, `378667`, `2436`, the Claude blast-radius run values), present but stale (hook `4.1 ms` against measured `3.98`; cold index `868 ms` against `778.29`), and absent (AST edge count, skipped type imports, per-hub caller counts, coupling percentages, the ROI table, "7 read-only MCP tools").
+- The list of five videos copied to `public/media` is a literal.
+
+### Rust example
+
+- `if true_deps.len() != 148` guards the dependent count.
+- Serde structs `HeadlessDoc` … `PayloadCount` read the headless JSON.
+- Nine Criterion ids are typed twice (lookup and `MicroBench.name`).
+- Silent defaults: `unwrap_or(u32::MAX)`, `map_or(0, …)`, `unwrap_or(0)`, `unwrap_or_default()`.
+- The second `OverviewRepo` says "measured on ast-codemap"; nothing measures that repository.
+- `hot:` holds DOM ids that `components/VisualOverview.astro` also lists.
+
+### Components
+
+All three keep their logic in `<script is:inline>` blocks that parse a serialized JSON block; that code is not type-checked. `BenchmarkDeck.astro` holds the simulator constants, the "Apple M4 Max" label, a literal agent order and literal task tabs.
+
+### Other
+
+- `.github/workflows/ci.yml` checks only `scripts/*.mjs`; `release.mts` `findForbiddenMjsFiles` walks the repository.
+- `schemas/package.json` `generate:codex` fetches seven URLs from the `main` branch of `openai/codex`. The tag `rust-v0.175.0` exists (`gh api repos/openai/codex/git/matching-refs/tags/rust-v0.175`).
+- `build.rs` lists nine schema files by hand.
+- `docs/integrations.mdx`, "Verified missing native upstream capabilities": no bullet quotes upstream text; several cite a path without a line.
+- `release.mts`: changelog frontmatter is read by line scanning, while `blume` exports `./schema` (`node_modules/blume/package.json`); GitHub responses are parsed with hand-written Zod schemas; `cargo --list` shows no `set-version` subcommand, so nothing in Cargo rewrites the version line.
+
+## Session findings that are not verifier findings
+
+- **Claude codemap-mode tokens.** The smoke run of 2026-12-09 through `query()` reported `751869` fresh input tokens, `0` cached, three turns, `$6.0571` (saved in the session scratchpad, not in the repository). The stored record for the same task has `10890` fresh and `35297` cached. Default mode in the same run: `79966` fresh, `252580` cached, eleven turns, `$0.7745`. The session's `system/init` event listed 25 built-in tools and 7 codemap tools and one connected MCP server; the session-start hook prints about 18 KB. Cause unknown.
+- **Stale payloads.** `npm run bench:agents -- --payloads-only` measures the blast-radius hook at `253` tokens and `1122` bytes and symbol lookup at `865` tokens; the stored JSON says `455`, `2070` and `1161`. `--payloads-only` writes nothing.
+- **Antigravity quota.** `agy usage`: Gemini models weekly limit `0%`, reset `2026-12-13T04:37:44Z`; Claude and GPT models `31%` weekly. The 2026-12-09 audit therefore ran with `--model claude-opus-5-5-high`.
+- **Formatter coverage.** `npx oxfmt` reports "Expected at least one target file" for `.astro` paths; the components are not format-checked.
+- **Live React receipt.** `npm run marketing:receipt -- --preset react` prints one cycle and 158 unresolved imports for the React corpus and truncates long hub paths in the text receipt.
+
+## Rejected approaches
+
+- **Generate a JSON Schema for the Claude result or the Codex events.** `ts-json-schema-generator` 2.10.0 renders `NonNullable<BetaUsage[K]>` string unions as `{ "type": "object" }` and fails on the Zod-inferred `ContentBlock` (`Unknown node of kind "ThisType"`). Both runners use the SDK runtime instead (user decision of 2026-12-08 for Codex).
+- **`strictMcpConfig` together with a plugin.** The CLI probe of 2026-12-09 showed `mcp_servers: []` with `--strict-mcp-config --plugin-dir`; without it, only the plugin's server connects.
+- **Pre-release schema generator.** Running an unpinned pre-release through `npx` was denied by the session's permission classifier.

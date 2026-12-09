@@ -1,0 +1,235 @@
+# Tasks
+
+Each task is committed locally on `master` when its check passes. The full verification suite runs once, in T15. Facts and evidence are in [CONTEXT.md](CONTEXT.md); authority is in [START-HERE.md](START-HERE.md).
+
+## T1. Type check passes with library checking skipped
+
+- Owner paths: `tsconfig.json`, `package.json` (`types` script), a new `scripts/generate-types.mts`, `docs/_generated/types/`, the three scripts that import generated types, `docs/configuration.mdx`, `docs/mcp-tools.mdx`, `docs/integrations.mdx`.
+- Owners: TypeScript `skipLibCheck` (AGENTS.md missing capability six); `compileFromFile` exported by `json-schema-to-typescript` (`node_modules/json-schema-to-typescript/dist/src/index.d.ts`); Oxfmt for formatting.
+- Required change:
+  - Set `skipLibCheck` to `true`.
+  - Generate types as `.ts` files, because `skipLibCheck` also skips project `.d.ts` files. The `json2ts` CLI names directory output `.d.ts`, so `scripts/generate-types.mts` calls `compileFromFile` for each schema under `docs/_generated/**/*.schema.json`, `schemas/manifests/` and the schemas T4 and T5 add, writes `<name>.ts`, and the `types` script runs it and then `oxfmt docs/_generated/types`.
+  - Update every import and every `AutoTypeTable path` to the `.ts` files; delete the `.d.ts` files.
+  - Rewrite the `tsrs` bullet in `docs/integrations.mdx` to state the setting and its reason.
+- Preserved behavior: the same exported type names; `npm run types` stays the one command CI and the build call.
+- Acceptance:
+  - `npx tsrs -p . --noEmit` exits zero.
+  - A type error inside a generated `.ts` file fails `npx tsrs -p . --noEmit` (prove once by a temporary edit, then revert).
+  - `./scripts/codemap diagnostics --json` reports no unresolved imports.
+- Check: `npm run types && npx tsrs -p . --noEmit`
+- Predecessors: none.
+- Status (2026-12-09): pending; not started.
+
+## T2. Hooks declare the tools they act on
+
+- Owner paths: `hooks/hooks.json`, `hooks/codex-hooks.json`, `docs/integrations.mdx`, `src/hooks.rs` (doc comments only), `tests/cli.rs` if it reads the hook files.
+- Owners: Claude Code hook `matcher` (`code.claude.com/docs/en/hooks.md`); Codex hooks (`learn.chatgpt.com/docs/hooks`); AGENTS.md constraint seven and missing capability one.
+- Required change:
+  - `hooks/hooks.json`: `"matcher": "Edit|Write"` on the `PreToolUse` and `PostToolUse` groups.
+  - `hooks/codex-hooks.json`: an anchored literal matcher for `apply_patch` on `PostToolUse`. Read the Codex hooks page first and quote the sentence that defines matcher syntax in the commit message.
+  - Remove the `sh -c` wrapper and the `${PLUGIN_ROOT:-.}` fallback if the Codex page documents direct expansion of `PLUGIN_ROOT` in `command`; if it documents none, keep the command, and add the quoted limitation to `docs/integrations.mdx` in T14.
+  - Correct the three places in `docs/integrations.mdx` that describe an omitted matcher as intended.
+- Preserved behavior: `edited_file` in `src/hooks.rs` still selects the typed input per tool name; the hooks still return nothing for a tool they do not own.
+- Acceptance:
+  - Both plugin validators exit zero.
+  - A `claude -p` session with `--plugin-dir .` and `--debug-file` shows no `pre-edit` hook start for a `Read` call and one for an `Edit` call.
+- Check: `claude plugin validate --strict --profile directory . && cargo test --test cli`
+- Predecessors: none.
+- Status (2026-12-09): pending; not started.
+
+## T3. Ajv runs in strict mode from one module
+
+- Owner paths: a new `scripts/validators.mts`, `scripts/repo-receipt.mts`, `scripts/release.mts`, `scripts/bench-headless-agents.mts`, `package.json`, `docs/integrations.mdx`.
+- Owners: `Ajv` and `Ajv2020` (`ajv`); `ajv-formats` for `int64`, `double` and `uri`; Ajv's `formats` option for names no package defines.
+- Required change:
+  - `scripts/validators.mts` constructs the two Ajv instances once, without `strict: false`, registers `ajv-formats`, declares `uint` and `uint32` as known formats through the `formats` option, and exports each compiled validator with its generated type. The three scripts import validators from it and construct no Ajv instance.
+  - Add `ajv-formats` to `devDependencies`.
+  - Record in `docs/integrations.mdx` that no upstream package defines the schemars integer formats, with the `schemars` source line and the `ajv-formats` format list as evidence.
+- Preserved behavior: every current validation still runs; a schema mismatch still throws with Ajv's error text.
+- Acceptance:
+  - No `strict: false` remains under `scripts/`.
+  - Running the scripts prints no "unknown format" line.
+- Check: `npm run marketing:receipt -- --all-presets && npm run bench:agents -- --payloads-only`
+- Predecessors: T1.
+- Status (2026-12-09): pending; not started.
+
+## T4. One declaration per repo-owned TypeScript output
+
+- Owner paths: `scripts/bench-headless-agents.mts`, `scripts/generate-og-images.mts`, `scripts/generate-marketing-assets.mts`, `scripts/release.mts`, `blume.config.ts`, a new `scripts/report-types.ts`, `schemas/package.json`, `schemas/`.
+- Owners: `scripts/report-types.ts` declares the benchmark report, the OG manifest and the marketing manifest; `ts-json-schema-generator` (already used in `schemas/package.json`) generates their JSON Schemas; `scripts/validators.mts` compiles them; `plugin.json`, validated by the Agent Plugins schema, supplies the version.
+- Required change:
+  - Declare the three shapes once as interfaces, with the agent-id and task-id lists declared once and used everywhere. Include `note` and `quota_limited`, which the stored JSON already holds.
+  - Add a `generate:reports` script in `schemas/package.json` that writes `schemas/headless-agent-benchmarks.schema.json`, `schemas/og-manifest.schema.json` and `schemas/marketing-manifest.schema.json`.
+  - Delete the Zod report schemas, the duplicate interfaces, the partial copies in both generators, `BenchStampedManifestSchema`, and all four `CargoMetadataSchema` copies. Readers validate with the generated schema; the version comes from `plugin.json`.
+  - GitHub responses in `release.mts`: replace the hand-written Zod shapes with `@octokit/rest` typed calls, authenticated with the token `gh auth token` prints, held in memory only.
+- Preserved behavior: the stored benchmark JSON validates unchanged; `--merge` keeps `note` and `quota_limited`; the release checks compare the same values.
+- Acceptance:
+  - `docs/_generated/headless-agent-benchmarks.json`, `public/og/manifest.json` and `marketing/assets/manifest.json` validate against their generated schemas.
+  - `zod` has no import under `scripts/` or in `blume.config.ts` except for Antigravity and Hermes output, which T7 owns.
+  - A `--merge` run that executes no agent leaves the stored JSON byte-identical apart from `generated_at`.
+- Check: `npm --prefix schemas run generate && npm run types && npm run release:verify -- --allow-dirty`
+- Predecessors: T1, T3.
+- Status (2026-12-09): pending; not started.
+
+## T5. The Rust example measures, declares its schema, and guesses nothing
+
+- Owner paths: `examples/agent_vs_codemap.rs`, `Cargo.toml` (dev-dependencies if needed), `schemas/visual-widgets.schema.json`, `docs/_generated/visual-widgets.json`, `components/VisualOverview.astro` (the `hot` mapping only).
+- Owners: `schemars::JsonSchema` derive (already a dependency) for the widgets schema; the codemap library calls the example already makes (`render::impact`, `render::repo_map`, `inventory::sync`, the store) for every measured value; Criterion's `target/criterion` tree for timings.
+- Required change:
+  - Derive `JsonSchema` on the widget structs and write the schema beside the JSON when `CODEMAP_WRITE_VISUAL_WIDGETS` is set.
+  - Stop reading the headless JSON: delete the `Headless*` structs and move every string that combines both files into the components (T10).
+  - Emit the measured values the image generators need and nothing holds today: import-edge count, dependents per top hub, type-only imports excluded from cycle checks, coupling degree and shared revisions for the top pair, direct against barrel-routed dependents, and timings for the calls the cards quote.
+  - Build the micro-benchmark list by reading `target/criterion`, not from a typed list of ids.
+  - Remove the fixed dependent-count guard, the second repository entry, and the `hot` DOM ids. Replace each silent default with an error.
+- Preserved behavior: the report printed to stdout keeps its five sections; `tests/cli.rs` still passes.
+- Acceptance:
+  - `docs/_generated/visual-widgets.json` validates against `schemas/visual-widgets.schema.json`.
+  - The example file contains no struct that reads `headless-agent-benchmarks.json`.
+  - Deleting one `estimates.json` makes the example exit non-zero with the `cargo bench --bench codemap` hint.
+- Check: `CODEMAP_WRITE_VISUAL_WIDGETS=1 cargo run --release --example agent_vs_codemap && cargo clippy --all-targets -- -D warnings`
+- Predecessors: T1.
+- Status (2026-12-09): pending; not started.
+
+## T6. The benchmark script writes only what it measured
+
+- Owner paths: `scripts/bench-headless-agents.mts`, `docs/benchmarks.mdx`.
+- Owners: `git grep` output measured in `measurePayloadBpe`; `codemap map --json` (`RepoMapOutputSchema.indexed_files`); `SDKAssistantMessage` content blocks from `query()` for tool calls; `ThreadItem` events from `runStreamed()`; `ThreadOptions.model`.
+- Required change:
+  - Blast-radius default payload: write the measured bytes and tokens.
+  - `corpus.indexed_files` from `codemap map --json`; `corpus.repo` from the corpus URL constant through `URL`.
+  - `AGENT_META.cli` names the runner that actually runs. Claude `tool_calls` counts `tool_use` blocks. The Codex record holds no model unless one is passed to `startThread`; the report type makes `model` optional and the deck prints it only when present.
+  - Each `catch` that discards an error either reports it and fails the run, or logs it with the command, for cleanup steps that must not mask the first failure.
+  - Hermes plugin install uses the one form `hermes plugins install --help` documents for a local directory.
+- Preserved behavior: the A/B structure, prompts, grading and isolation flags stay as they are.
+- Acceptance:
+  - No numeric literal in `measurePayloadBpe` or the report builder stands for a measured quantity.
+  - `--payloads-only` prints the measured blast-radius bytes, and they equal the byte length of `git -C target/bench/react grep -n Pipeline`.
+- Check: `npm run bench:agents -- --payloads-only`
+- Predecessors: T3, T4.
+- Status (2026-12-09): pending; not started.
+
+## T7. Antigravity and Hermes output is read by its real field names
+
+- Owner paths: `scripts/bench-headless-agents.mts`, `docs/integrations.mdx`.
+- Owners: the Antigravity Python SDK (`google-antigravity`, `response.usage_metadata`) if it exposes usage for a headless run; otherwise the real `agy -p --output-format json` object and the real Hermes `--usage-file`, captured once each.
+- Required change:
+  - Read the Antigravity SDK and CLI documentation for a usage field on the print-mode result. The 2026-12-09 error object already shows `conversation_id`, `response`, `num_turns` and `usage` with token counts in the CLI JSON; if a successful run carries the same fields, read them and delete the transcript scan and the mtime search.
+  - Capture one successful output from each CLI, declare its fields in `scripts/report-types.ts`, validate with the generated schema, and delete every alternate-name chain, `?? 0` default and the reconciliation heuristic.
+  - Record in `docs/integrations.mdx` that neither tool publishes a schema, with the captured field list and the CLI version as evidence.
+- Preserved behavior: the metrics each runner reports keep their meaning.
+- Acceptance:
+  - No `??` chain over alternate field names remains in either runner.
+  - A captured output file from each CLI validates against its generated schema.
+- Check: `npm run bench:agents -- --only antigravity,hermes --tasks blast_radius --merge`
+- Predecessors: T4, T6. The Antigravity capture needs Gemini quota, which `agy usage` shows returning on `2026-12-13`; Hermes does not wait for it.
+- Status (2026-12-09): pending; not started.
+
+## T8. OG cards render from the generated data
+
+- Owner paths: `scripts/generate-og-images.mts`, `public/og/`.
+- Owners: `docs/_generated/visual-widgets.json` (`measured`, `benchmarks.tasks`, `benchmarks.micro`, `overview.stages`) and `docs/_generated/headless-agent-benchmarks.json`, read through the T3 validators and the generated types.
+- Required change: replace the stat-row literals, the five accuracy rows and their badges, the task count and the accuracy range with values looked up by `id` (throw when a record is missing). Delete a figure that neither file holds.
+- Preserved behavior: card layout, sizes and file names.
+- Acceptance:
+  - The script holds no literal that restates a value in either JSON file.
+  - The manifest hash equals the SHA-256 of the benchmark JSON (`npm run release:verify -- --allow-dirty` prints "benchmarks sha256 match").
+- Check: `npm run og`
+- Predecessors: T4, T5.
+- Status (2026-12-09): pending; not started.
+
+## T9. Marketing assets render from the generated data
+
+- Owner paths: `scripts/generate-marketing-assets.mts`, `marketing/assets/`, `public/media/`.
+- Owners: the same two JSON files as T8; the values T5 adds for the figures that had no source.
+- Required change:
+  - One lookup block at the top of the file reads both JSON files and computes each derived value (ratios, percentages, speed-ups) once; every card, slide and frame renderer takes its figures from it.
+  - Work through the builders in file order: the eight cards, the four slides, the eight frame renderers. After each, run the script and open the PNG or one frame.
+  - Delete `buildCard08TeamRoi` and its outputs unless every cell can be computed from the benchmark JSON alone. Delete each remaining claim with no source.
+  - Build the `public/media` copy list from `videoSpecs`.
+- Preserved behavior: asset names, sizes, palette and layout.
+- Acceptance:
+  - A search of the file for digits inside string literals finds only layout values, labels and ordinals; each survivor is listed in the commit message with its reason.
+  - `npm run marketing:assets` exits zero and the manifest validates.
+- Check: `npm run marketing:assets`
+- Predecessors: T4, T5.
+- Status (2026-12-09): pending; not started.
+
+## T10. Components run typed scripts and show only measured values
+
+- Owner paths: `components/VisualPipelineChart.astro`, `components/VisualOverview.astro`, `components/BenchmarkDeck.astro`, new modules under `components/scripts/`.
+- Owners: Astro processed `<script>` modules (type-checked by `astro check` inside `npm run check`); the generated types for both JSON files.
+- Required change:
+  - Move each `is:inline` block into a TypeScript module the component loads with a processed `<script>`, typed by the generated types, with no fallback object for missing data.
+  - `BenchmarkDeck.astro`: delete the simulator, its slider and its scaled readouts; delete the hardware label unless T5 emits it; derive the agent order and task tabs from the data.
+  - `VisualOverview.astro`: own the stage-to-node mapping here; build the strings that combine both files (turn range, payload sizes).
+- Preserved behavior: the interactions that remain (mode buttons, stage selection, task tabs, agent tabs) work as before; `tests/cli.rs` still finds every language name.
+- Acceptance:
+  - No `is:inline` script remains in the three files.
+  - `npm run check` exits zero, and a deliberate wrong field name in one module makes it fail (prove once, then revert).
+  - In the built pages, each interaction updates its panel, checked in the browser pane.
+- Check: `npm run check && npm run build`
+- Predecessors: T1, T4, T5.
+- Status (2026-12-09): pending; not started.
+
+## T11. Explain the Claude codemap-mode token count
+
+- Owner paths: `scripts/bench-headless-agents.mts` (only if the cause is in the runner), [CONTEXT.md](CONTEXT.md).
+- Owners: the `SDKMessage` stream of `query()`: per-message `usage` on assistant messages and the final `SDKResultMessage`.
+- Required change: run the Claude blast-radius task once in codemap mode with every message's type, usage and tool name logged to the scratchpad. One run cost `$6.06` on 2026-12-09 (CONTEXT.md, "Claude codemap-mode tokens"); this task may spend up to two such runs. State the cause with the log line that shows it, or record "cause unknown" with the log.
+- Preserved behavior: the stored benchmark JSON is restored byte for byte after the run.
+- Acceptance: CONTEXT.md states the cause with its evidence, and the runner is fixed when the cause is in it.
+- Check: `git diff --exit-code -- docs/_generated/headless-agent-benchmarks.json`
+- Predecessors: T2, T6.
+- Status (2026-12-09): pending; not started.
+
+## T12. Refresh the stored benchmark numbers
+
+- Owner paths: `docs/_generated/headless-agent-benchmarks.json`, `public/og/`, `marketing/assets/`, `docs/benchmarks.mdx`.
+- Owners: `scripts/bench-headless-agents.mts`.
+- Required change: after T11 explains the Claude count, ask the user for a go-ahead with the measured per-run cost of each agent, because a full run across four agents and three tasks spends an amount this plan cannot state in advance. On a yes, run the benchmark, then `npm run og` and `npm run marketing:assets`, and update the dated statements in `docs/benchmarks.mdx`.
+- Preserved behavior: none of the stored numbers change before the go-ahead.
+- Acceptance: the stored payload figures equal what `npm run bench:agents -- --payloads-only` prints, and both manifests report a matching benchmark hash.
+- Check: `npm run release:verify -- --allow-dirty`
+- Predecessors: T6, T7, T8, T9, T11.
+- Status (2026-12-09): pending; not started.
+
+## T13. Release script, CI and build inputs use their owners
+
+- Owner paths: `scripts/release.mts`, `.github/workflows/ci.yml`, `schemas/package.json`, `build.rs`, `scripts/codemap.ps1`, `scripts/install.ps1`, `antigravity/ast-codemap/scripts/codemap.ps1`.
+- Owners: the changelog schema exported by `blume` (`blume/schema`); `git ls-files` for the tracked-file list; the `rust-v0.175.0` tag of `openai/codex`; `std::fs::read_dir` over `schemas/` for `build.rs`.
+- Required change:
+  - `release.mts`: read changelog frontmatter through the `blume` schema; find JavaScript files with `git ls-files` for every JavaScript extension; derive the Antigravity copy list from the files present in `antigravity/ast-codemap`; fail on a corrupted stamp; read `published_at` only.
+  - `ci.yml`: the JavaScript-file check covers the repository, like the release check.
+  - `schemas/package.json`: fetch the Codex schemas from the tag; regenerate; `cargo test` shows whether the Rust types changed.
+  - `build.rs`: discover the schema files it compiles.
+  - PowerShell: replace the `[Uri]` and `[char[]]` casts and the empty `catch` with forms that need none, in all three files, keeping behaviour.
+  - The `Cargo.toml` and `.claude-plugin` version edits stay line-based; T14 records that Cargo has no built-in command for it.
+- Preserved behavior: `release:prepare`, `release:verify` and `release:cut` keep their steps; the launchers resolve a binary as before.
+- Acceptance:
+  - `npm run release:prepare -- <current version>` reports every manifest unchanged.
+  - The Windows job's PowerShell diagnostics step in `ci.yml` passes on the next authorized push.
+- Check: `npm run release:verify -- --allow-dirty`
+- Predecessors: T4.
+- Status (2026-12-09): pending; not started.
+
+## T14. Each missing-capability entry quotes its evidence
+
+- Owner paths: `docs/integrations.mdx`.
+- Owners: the upstream page or pinned source file each bullet names.
+- Required change: for every bullet under "Verified missing native upstream capabilities", open the source, add a verbatim quotation and a URL or `file:line`, and delete a claim whose source does not say it. Add the entries T2, T3, T7 and T13 produce. Remove the entries T1 makes untrue.
+- Preserved behavior: the section keeps one bullet per upstream owner.
+- Acceptance: every bullet holds a quotation and a locator, and `npm run audit` exits zero.
+- Check: `npm run validate && npm run audit`
+- Predecessors: T1, T2, T3, T7, T13.
+- Status (2026-12-09): pending; not started.
+
+## T15. Full verification and verifier verdict
+
+- Owner paths: none; this task changes files only to fix what it finds.
+- Owners: the canonical commands in AGENTS.md; the `constraint-verifier` agent.
+- Required change: run the whole suite unfiltered, run the fixed-string scans of AGENTS.md Gate three over `git ls-files -co --exclude-standard`, then run `agy --agent constraint-verifier --mode plan -p "<full re-audit request>"`. Use the agent's own model when `agy usage` shows Gemini quota; otherwise pass a Claude model and say so in the report. Fix each violation it reports and run it again.
+- Preserved behavior: no check is narrowed, skipped or filtered.
+- Acceptance: the verifier's report lists the commands it ran with their exit codes and ends with `Verdict: PASS`.
+- Check: `npm run release:verify`
+- Predecessors: T1 to T14.
+- Status (2026-12-09): pending; not started.
