@@ -20,6 +20,10 @@
     "validate": "npm run types && blume validate",
     "audit": "blume audit",
     "eval": "blume eval --agent claude",
+    "lint": "oxlint --type-aware --type-check --deny-warnings --disable-nested-config --no-ignore --report-unused-disable-directives-severity error --format=agent",
+    "format:check": "oxfmt --check",
+    "typecheck": "tsrs -p . --noEmit",
+    "check:javascript": "oxnode ./scripts/release.mts check-javascript",
     "release:prepare": "oxnode ./scripts/release.mts prepare",
     "release:verify": "oxnode ./scripts/release.mts verify",
     "release:cut": "oxnode ./scripts/release.mts cut"

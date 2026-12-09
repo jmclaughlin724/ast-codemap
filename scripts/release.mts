@@ -319,22 +319,8 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   if (allowDirty) publishArgs.push("--allow-dirty");
   execFileSync("cargo", publishArgs, INHERIT);
 
-  execFileSync("npx", ["oxfmt", "--check"], INHERIT);
-  execFileSync(
-    "npx",
-    [
-      "oxlint",
-      "--type-aware",
-      "--type-check",
-      "--deny-warnings",
-      "--disable-nested-config",
-      "--no-ignore",
-      "--report-unused-disable-directives-severity",
-      "error",
-      "--format=agent",
-    ],
-    INHERIT,
-  );
+  execFileSync("npm", ["run", "format:check"], INHERIT);
+  execFileSync("npm", ["run", "lint"], INHERIT);
   execFileSync(
     "claude",
     ["plugin", "validate", "--strict", "--profile", "directory", "."],
@@ -352,7 +338,7 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   execFileSync("npm", ["run", "validate"], INHERIT);
   execFileSync("npm", ["run", "build"], INHERIT);
   execFileSync("npm", ["run", "audit"], INHERIT);
-  execFileSync("npx", ["tsrs", "-p", ".", "--noEmit"], INHERIT);
+  execFileSync("npm", ["run", "typecheck"], INHERIT);
 
   mkdirSync(join(REPO_ROOT, ".blume"), { recursive: true });
   const stamp: ReleaseStamp = {
@@ -697,10 +683,12 @@ if (sub === "prepare") {
   cmdPrepare(rest[0]);
 } else if (sub === "verify") {
   cmdVerify({ allowDirty: rest.includes("--allow-dirty") });
+} else if (sub === "check-javascript") {
+  verifyNoJavaScriptFiles();
 } else if (sub === "cut") {
   await cmdCut({ retagUnpublished: rest.includes("--retag-unpublished") });
 } else {
   throw new Error(
-    "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | cut [--retag-unpublished]>",
+    "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | cut [--retag-unpublished]>",
   );
 }

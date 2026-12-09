@@ -88,14 +88,10 @@ jobs:
         run: npm ci
       - name: Verify zero JavaScript files, Oxfmt, Oxlint, and tsrs
         run: |
-          javascript_files="$(git ls-files -co --exclude-standard -- '*.mjs' '*.cjs' '*.js' '*.jsx')"
-          if [ -n "$javascript_files" ]; then
-            echo "::error::Scripts are .mts; found JavaScript files: $javascript_files"
-            exit 1
-          fi
+          npm run check:javascript
           npm run types
-          npx oxfmt --check
-          npx oxlint --type-aware --type-check --deny-warnings --disable-nested-config --no-ignore --report-unused-disable-directives-severity error --format=agent
-          npx tsrs -p . --noEmit
+          npm run format:check
+          npm run lint
+          npm run typecheck
       - name: Doctor, check, validate, build, and audit docs
         run: npm run doctor && npm run check && npm run validate && npm run build && npm run audit
