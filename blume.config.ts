@@ -2,6 +2,7 @@ import { defineConfig } from "blume";
 import { anthropic } from "blume/ai";
 import { node } from "blume/deploy";
 import pluginManifest from "./plugin.json" with { type: "json" };
+import { errorsText, validateAgentPlugin } from "./scripts/validators.mts";
 
 // GitHub Pages serves files only, so the published site is a static build. `DOCS_SERVER=1`
 // builds the Node server instead, which adds the in-page assistant and the docs MCP server
@@ -12,7 +13,14 @@ const base = "/ast-codemap";
 const repository = "https://github.com/jmclaughlin724/ast-codemap";
 
 // The version comes from `plugin.json`, which `tests/cli.rs` keeps equal to `Cargo.toml`.
-const version = pluginManifest.version;
+const manifest: unknown = pluginManifest;
+if (!validateAgentPlugin(manifest)) {
+  throw new Error(`plugin.json fails its schema: ${errorsText(validateAgentPlugin)}`);
+}
+if (manifest.version === undefined) {
+  throw new Error("plugin.json has no version");
+}
+const version = manifest.version;
 
 export default defineConfig({
   title: "ast-codemap",

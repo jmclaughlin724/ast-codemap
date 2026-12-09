@@ -10,9 +10,10 @@ import type {
   BenchTaskSummary,
   RunMetrics,
 } from "../../scripts/report-types.ts";
+import { measuredAgents } from "../../scripts/measurement-lookups.ts";
 import { completeRuns, type CompleteRuns } from "./benchmark-content.ts";
 import { quotient } from "./format.ts";
-import { measuredAgents, report } from "./measurements.ts";
+import { report } from "./measurements.ts";
 
 export const NOT_RECORDED = "not recorded";
 const NOT_RUN = "not run";
@@ -130,7 +131,7 @@ export interface AgentSummaryRow {
 
 /** One row per agent, the largest total-token reduction first. */
 export function agentSummaryRows(): AgentSummaryRow[] {
-  return measuredAgents()
+  return measuredAgents(report)
     .toSorted((a, b) => b.aggregate.total_reduction_pct - a.aggregate.total_reduction_pct)
     .map((agent) => {
       const aggregate = agent.aggregate;

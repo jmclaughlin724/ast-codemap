@@ -2,46 +2,33 @@
 import pipelineLight from "../docs/images/architecture-pipeline.svg";
 import pipelineDark from "../docs/images/architecture-pipeline-dark.svg";
 
-type FigureName = "architecture-pipeline";
-
-interface FigureEntry {
-  light: ImageMetadata;
-  dark: ImageMetadata;
-  width: number;
-  height: number;
-}
-
-const FIGURES: Record<FigureName, FigureEntry> = {
-  "architecture-pipeline": { light: pipelineLight, dark: pipelineDark, width: 1120, height: 316 },
-};
-
 interface Props {
-  name: FigureName;
+  /** The one figure this component renders; `docs/how-it-works.mdx` passes it. */
+  name: "architecture-pipeline";
   alt: string;
   caption?: string;
 }
 
-const { name, alt, caption } = Astro.props;
-const fig = FIGURES[name];
+const { alt, caption } = Astro.props;
 ---
 
 <figure class="not-prose my-6">
   <div class="co-card overflow-hidden p-3 sm:p-4">
     <img
-      src={fig.light.src}
+      src={pipelineLight.src}
       alt={alt}
-      width={fig.width}
-      height={fig.height}
+      width={pipelineLight.width}
+      height={pipelineLight.height}
       loading="lazy"
       decoding="async"
       class="block h-auto w-full rounded-[12px] dark:hidden"
     />
     <img
-      src={fig.dark.src}
+      src={pipelineDark.src}
       alt=""
       aria-hidden="true"
-      width={fig.width}
-      height={fig.height}
+      width={pipelineDark.width}
+      height={pipelineDark.height}
       loading="lazy"
       decoding="async"
       class="hidden h-auto w-full rounded-[12px] dark:block"

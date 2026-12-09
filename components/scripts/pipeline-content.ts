@@ -3,8 +3,9 @@
  * lists live here; each latency is a Criterion median from `visual-widgets.json`.
  */
 
+import { microMedianMs } from "../../scripts/measurement-lookups.ts";
 import { formatMs, quotient, roundToTenth } from "./format.ts";
-import { microMedianMs } from "./measurements.ts";
+import { widgets } from "./measurements.ts";
 
 export interface SyncMode {
   id: string;
@@ -25,9 +26,9 @@ const ALL_STAGES = "1 2 3 4 5 6";
 const ALL_CONNECTORS = "1 2 3 4 5";
 
 export function syncModes(): SyncMode[] {
-  const firstSync = microMedianMs("index/first_sync");
-  const resync = microMedianMs("index/resync_unchanged");
-  const postEdit = microMedianMs("hooks/post_edit_unchanged");
+  const firstSync = microMedianMs(widgets, "index/first_sync");
+  const resync = microMedianMs(widgets, "index/resync_unchanged");
+  const postEdit = microMedianMs(widgets, "hooks/post_edit_unchanged");
   const share = (ms: number): string =>
     `${String(roundToTenth(quotient(ms, firstSync, "index/first_sync median") * 100))}%`;
   return [

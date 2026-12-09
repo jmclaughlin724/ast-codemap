@@ -1,6 +1,6 @@
 ---
 import { withBase } from "blume/components/islands/base-path.ts";
-import pkg from "../plugin.json";
+import { pluginRepository, pluginVersion } from "./scripts/measurements.ts";
 
 interface Props {
   footer?: unknown;
@@ -9,10 +9,6 @@ interface Props {
   navigation?: { repoUrl?: string };
   ui?: unknown;
 }
-
-const { navigation } = Astro.props;
-const repoUrl = navigation?.repoUrl ?? pkg.repository;
-const version = pkg.version;
 
 const columns = [
   {
@@ -39,7 +35,7 @@ const columns = [
       { label: "How It Works", href: withBase("/how-it-works") },
       { label: "Benchmarks", href: withBase("/benchmarks") },
       { label: "Changelog", href: withBase("/changelog") },
-      { label: "GitHub Releases", href: `${repoUrl}/releases`, external: true },
+      { label: "GitHub Releases", href: `${pluginRepository}/releases`, external: true },
     ],
   },
   {
@@ -55,9 +51,9 @@ const columns = [
 
 const platforms = [
   { label: "crates.io · cargo install", href: "https://crates.io/crates/ast-codemap" },
-  { label: "macOS (Apple Silicon & Intel)", href: `${repoUrl}/releases` },
-  { label: "Linux (x86_64 & aarch64)", href: `${repoUrl}/releases` },
-  { label: "Windows (x86_64 & aarch64)", href: `${repoUrl}/releases` },
+  { label: "macOS (Apple Silicon & Intel)", href: `${pluginRepository}/releases` },
+  { label: "Linux (x86_64 & aarch64)", href: `${pluginRepository}/releases` },
+  { label: "Windows (x86_64 & aarch64)", href: `${pluginRepository}/releases` },
 ];
 ---
 
@@ -86,7 +82,7 @@ const platforms = [
       </div>
       <div class="flex flex-wrap gap-2">
         <a
-          href={repoUrl}
+          href={pluginRepository}
           target="_blank"
           rel="noopener noreferrer"
           class="co-btn co-btn-line h-9 px-3 text-[13px]"
@@ -144,7 +140,7 @@ const platforms = [
     <div class="flex flex-col justify-between gap-5 rounded-[18px] bg-panel p-6 text-panel-foreground md:col-span-6 lg:col-span-3">
       <p class="co-label flex items-center justify-between text-panel-foreground/60">
         <span>Releases</span>
-        <span class="tracking-normal normal-case">v{version}</span>
+        <span class="tracking-normal normal-case">v{pluginVersion}</span>
       </p>
       <ul class="m-0 list-none space-y-1 p-0">
         {platforms.map((p) => (

@@ -10,7 +10,6 @@ const rows = microRows();
       <tr>
         <th>Benchmark (<code>benches/codemap.rs</code>)</th>
         <th>Median</th>
-        <th>Operation measured</th>
       </tr>
     </thead>
     <tbody>
@@ -18,7 +17,6 @@ const rows = microRows();
         <tr>
           <td><code>{row.name}</code></td>
           <td><strong>{row.latency}</strong></td>
-          <td>{row.description}</td>
         </tr>
       ))}
     </tbody>

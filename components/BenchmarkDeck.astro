@@ -331,7 +331,7 @@ const micro = microRows();
       {micro.map((row) => (
         <div data-bd-micro={row.search}>
           <div class="grid items-center gap-2 sm:grid-cols-[230px_1fr_72px] sm:gap-3">
-            <div><code class="co-mono text-[12px] font-medium text-foreground">{row.name}</code><small class="block text-[11.5px] text-muted-foreground">{row.description}</small></div>
+            <div><code class="co-mono text-[12px] font-medium text-foreground">{row.name}</code></div>
             <div class="h-2.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><div class="h-full rounded-full transition-[width] duration-300" style={`width:${row.barWidth};background:${row.fast ? "var(--brand)" : "var(--foreground)"}`}></div></div>
             <output class="co-mono text-right text-[12px] font-medium text-brand-ink">{row.latency}</output>
           </div>

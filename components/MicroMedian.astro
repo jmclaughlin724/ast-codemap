@@ -1,6 +1,7 @@
 ---
+import { microMedianMs } from "../scripts/measurement-lookups.ts";
 import { formatMs } from "./scripts/format.ts";
-import { microMedianMs } from "./scripts/measurements.ts";
+import { widgets } from "./scripts/measurements.ts";
 
 interface Props {
   /** Criterion id, `<group>/<benchmark>`, of a record in `visual-widgets.json` `micro`. */
@@ -11,4 +12,4 @@ interface Props {
 const { name, digits } = Astro.props;
 ---
 
-{formatMs(microMedianMs(name), digits)}
+{formatMs(microMedianMs(widgets, name), digits)}

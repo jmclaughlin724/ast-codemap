@@ -3,15 +3,9 @@
  * lifecycle stages. The copy lives here; each figure in it comes from the two data files.
  */
 
+import { measuredAgents, microMedianMs } from "../../scripts/measurement-lookups.ts";
 import { fileName, formatBytes, formatMs, quotient, roundToTenth } from "./format.ts";
-import {
-  hubName,
-  measuredAgents,
-  microMedianMs,
-  missedHubNames,
-  report,
-  widgets,
-} from "./measurements.ts";
+import { hubName, missedHubNames, report, widgets } from "./measurements.ts";
 
 export interface TerminalLine {
   tone: "muted" | "ok" | "brand" | "done";
@@ -23,6 +17,13 @@ export interface TerminalQuery {
   chip: string;
   command: string;
   lines: TerminalLine[];
+}
+
+/** A measured default-search figure and its bar. */
+export interface DefaultMeasure {
+  value: string;
+  /** CSS width of the default-search bar. */
+  barWidth: string;
 }
 
 export interface StageView {
@@ -41,9 +42,8 @@ export interface StageView {
   codemapOutcomeDetail: string;
   headline: string;
   codemapNote: string;
-  defaultValue: string;
-  /** CSS width of the default-search bar. */
-  defaultBarWidth: string;
+  /** Absent for a stage whose default-search side no benchmark measures. */
+  defaultMeasure?: DefaultMeasure;
   defaultNote: string;
   /** The `id` of the SVG node this stage highlights in the codemap lane. */
   hotNode: string;
@@ -68,15 +68,15 @@ const outlineByteRatio = String(
   ),
 );
 
-const sessionStart = formatMs(microMedianMs("hooks/session_start"), 1);
-const preEdit = formatMs(microMedianMs("hooks/pre_edit_repeat"), 1);
-const postEdit = formatMs(microMedianMs("hooks/post_edit_unchanged"), 1);
-const resync = formatMs(microMedianMs("index/resync_unchanged"), 1);
-const pagerank = formatMs(microMedianMs("graph/load_and_pagerank"), 1);
+const sessionStart = formatMs(microMedianMs(widgets, "hooks/session_start"), 1);
+const preEdit = formatMs(microMedianMs(widgets, "hooks/pre_edit_repeat"), 1);
+const postEdit = formatMs(microMedianMs(widgets, "hooks/post_edit_unchanged"), 1);
+const resync = formatMs(microMedianMs(widgets, "index/resync_unchanged"), 1);
+const pagerank = formatMs(microMedianMs(widgets, "graph/load_and_pagerank"), 1);
 
 /** Fewest and most default-mode turns any agent took on the blast-radius task. */
 function blastRadiusTurnRange(): string {
-  const turns = measuredAgents().flatMap((agent) => {
+  const turns = measuredAgents(report).flatMap((agent) => {
     const run = agent.tasks.blast_radius?.default;
     return run === undefined || run === null ? [] : [run.turns];
   });
@@ -169,14 +169,20 @@ export function overviewQueries(): TerminalQuery[] {
     {
       id: "coupling",
       chip: ".sql co-changes",
-      command: "codemap owners --path-prefix db/",
+      command: "codemap owners",
       lines: [
-        { tone: "muted", text: "# gix chronological commit walk · rename tracking active" },
+        {
+          tone: "muted",
+          text: `# gix commit walk over the generated ${String(coupling.commits)}-commit .ts + .sql history fixture`,
+        },
         {
           tone: "ok",
-          text: `${String(coupling.found_pairs)} / ${pairCount} coupled .ts <-> .sql migration pairs detected`,
+          text: `${String(coupling.found_pairs)} / ${pairCount} coupled .ts <-> .sql pairs detected · ${String(coupling.false_pairs)} false pairs`,
         },
-        { tone: "ok", text: "Renames tracked across git mv (history preserved)" },
+        {
+          tone: "ok",
+          text: `Strongest: ${coupling.strongest_pair.a} <-> ${coupling.strongest_pair.b} · ${String(coupling.strongest_pair.degree)}% (${String(coupling.strongest_pair.shared_revisions)} / ${String(coupling.strongest_pair.average_revisions)} revisions)`,
+        },
         {
           tone: "brand",
           text: `Text Grep finds ${String(coupling.grep_pairs)} / ${pairCount} non-code co-changes`,
@@ -213,8 +219,10 @@ export function overviewStages(): StageView[] {
       codemapOutcomeDetail: `${outlineSize} · ${pagerank}`,
       headline: `${hubCount} / ${hubCount} Hubs`,
       codemapNote: `Weighted PageRank surfaces all ${hubCount}/${hubCount} true architectural hubs in compact outlines (${outlineByteRatio}x smaller than raw package).`,
-      defaultValue: `${globHubs} / ${hubCount} (${hubs.glob_recall_pct.toFixed(0)}%)`,
-      defaultBarWidth: `${String(roundToTenth(hubs.glob_recall_pct))}%`,
+      defaultMeasure: {
+        value: `${globHubs} / ${hubCount} (${hubs.glob_recall_pct.toFixed(0)}%)`,
+        barWidth: `${String(roundToTenth(hubs.glob_recall_pct))}%`,
+      },
       defaultNote: `Heuristic Glob (*index*, *Entrypoint*) misses ${missedHubNames().slice(0, 3).join(", ")}.`,
       hotNode: "cm-vo-n-db",
     },
@@ -234,8 +242,10 @@ export function overviewStages(): StageView[] {
       codemapOutcomeDetail: `${hookSize} · ${preEdit}`,
       headline: `${dependents} / ${dependents}`,
       codemapNote: `PreToolUse injects all ${dependents} cross-package callers, ${suiteCount}/${suiteCount} covering test suites, CODEOWNERS, and .sql co-changes in ${hookSize} (${String(blastPayload.codemap_tokens_o200k)} tokens).`,
-      defaultValue: `${grepFound} / ${dependents} (${blast.grep_recall_pct.toFixed(0)}%)`,
-      defaultBarWidth: `${String(roundToTenth(blast.grep_recall_pct))}%`,
+      defaultMeasure: {
+        value: `${grepFound} / ${dependents} (${blast.grep_recall_pct.toFixed(0)}%)`,
+        barWidth: `${String(roundToTenth(blast.grep_recall_pct))}%`,
+      },
       defaultNote: `Grep returns ${String(blast.grep_false_positives)} false alarms while missing ${String(blast.grep_false_negatives)} indirect & cross-package callers behind index.ts.`,
       hotNode: "cm-vo-n-out",
     },
@@ -252,11 +262,9 @@ export function overviewStages(): StageView[] {
       defaultOutcome: "Repeated burn",
       defaultOutcomeDetail: "Zero persistence",
       codemapOutcome: "Delta Parse",
-      codemapOutcomeDetail: `${String(widgets.corpus.indexed_files - 1)} skipped`,
+      codemapOutcomeDetail: `${formatBytes(widgets.corpus.index_db_bytes)} · ${resync}`,
       headline: resync,
-      codemapNote: `mtime/size stat skips unchanged files; edited files re-index atomically in ${postEdit}.`,
-      defaultValue: "0% Cache",
-      defaultBarWidth: "0%",
+      codemapNote: `Criterion median of the mtime/size stat check of the unchanged ${widgets.corpus.repo} work tree against its ${formatBytes(widgets.corpus.index_db_bytes)} SQLite index.`,
       defaultNote: "Text search rescans source files on every turn with zero persistent AST graph.",
       hotNode: "cm-vo-n-parse",
     },
@@ -277,8 +285,6 @@ export function overviewStages(): StageView[] {
       headline: postEdit,
       codemapNote:
         "Tarjan SCC checks load-time cycles (ignoring import type edges) and .codemap.toml boundaries right after edit.",
-      defaultValue: "0 Checks",
-      defaultBarWidth: "0%",
       defaultNote:
         "Default agents cannot verify architectural layer rules or load-time cycles after edits.",
       hotNode: "cm-vo-n-work",

@@ -5,7 +5,6 @@
 
 import {
   fillText,
-  fillWidth,
   markSelected,
   onComponentPage,
   requiredAttribute,
@@ -169,7 +168,19 @@ function showQuery(root: HTMLElement, chip: Element): void {
 function showStage(root: HTMLElement, tab: Element): void {
   markSelected(root, "[data-vo-stage]", "data-vo-stage", requiredAttribute(tab, "data-vo-stage"));
   fillText(root, "data-vo-stage-fill", tab);
-  fillWidth(root, "data-vo-stage-width", tab);
+  // Only stages with a measured default-search figure carry these two attributes.
+  const defaultValue = tab.getAttribute("data-default-value");
+  const defaultBarWidth = tab.getAttribute("data-default-bar-width");
+  const measure = requiredElement(root, "#cm-vo-stage-def-measure");
+  const bar = requiredElement(root, "#cm-vo-stage-def-bar");
+  if (!(measure instanceof HTMLElement) || !(bar instanceof HTMLElement)) {
+    throw new TypeError("#cm-vo-stage-def-measure and #cm-vo-stage-def-bar must be HTML elements");
+  }
+  measure.hidden = defaultValue === null || defaultBarWidth === null;
+  if (defaultValue !== null && defaultBarWidth !== null) {
+    requiredElement(root, "#cm-vo-stage-def-val").textContent = defaultValue;
+    bar.style.width = defaultBarWidth;
+  }
   const hotNode = requiredAttribute(tab, "data-hot-node");
   for (const node of root.querySelectorAll("[data-vo-node]")) {
     const hot = node.id === hotNode;

@@ -1,8 +1,9 @@
 ---
+import { measuredAgents } from "../scripts/measurement-lookups.ts";
 import { count } from "./scripts/benchmark-tables.ts";
-import { measuredAgents, report, widgets } from "./scripts/measurements.ts";
+import { report, widgets } from "./scripts/measurements.ts";
 
-const agents = measuredAgents();
+const agents = measuredAgents(report);
 ---
 
 <div class="blume-table-scroll" tabindex="0">

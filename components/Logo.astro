@@ -1,6 +1,6 @@
 ---
 import { withBase } from "blume/components/islands/base-path.ts";
-import pkg from "../plugin.json";
+import { pluginVersion } from "./scripts/measurements.ts";
 
 interface Props {
   site: { title: string };
@@ -18,7 +18,6 @@ interface Props {
 const { site, logo } = Astro.props;
 const href = withBase(logo?.href ?? "/");
 const brandText = logo?.text ?? site.title ?? "ast-codemap";
-const version = pkg.version;
 ---
 
 <a
@@ -73,7 +72,7 @@ const version = pkg.version;
     {brandText}
   </span>
   <span class="co-mono hidden rounded-[5px] bg-[rgb(from_var(--co-ink)_r_g_b/0.06)] px-1.5 py-0.5 text-[10.5px] text-dim sm:inline-block">
-    v{version}
+    v{pluginVersion}
   </span>
 </a>
 

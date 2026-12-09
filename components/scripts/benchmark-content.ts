@@ -12,6 +12,7 @@ import type {
   SymbolLookupPayload,
   TaskComparison,
 } from "../../scripts/report-types.ts";
+import { measuredAgents, symbolLookup } from "../../scripts/measurement-lookups.ts";
 import {
   formatBytes,
   formatMs,
@@ -22,7 +23,7 @@ import {
   quotient,
   roundToTenth,
 } from "./format.ts";
-import { measuredAgents, missedHubNames, report, symbolLookup, widgets } from "./measurements.ts";
+import { missedHubNames, report, widgets } from "./measurements.ts";
 
 export interface Stat {
   label: string;
@@ -58,8 +59,8 @@ export function accuracyTasks(): AccuracyTask[] {
   const tests = widgets.covering_tests;
   const hubs = widgets.hubs;
   const coupling = widgets.coupling;
-  const environment = symbolLookup("Environment");
-  const lower = symbolLookup("lower");
+  const environment = symbolLookup(widgets, "Environment");
+  const lower = symbolLookup(widgets, "lower");
   const payloads = report.payloads;
 
   const dependents = String(blast.dependents);
@@ -223,8 +224,8 @@ export function accuracyTasks(): AccuracyTask[] {
 }
 
 export interface MicroRow {
+  /** Criterion id, `<group>/<benchmark>`. */
   name: string;
-  description: string;
   latency: string;
   /** CSS width of the bar on a log scale against the slowest benchmark. */
   barWidth: string;
@@ -234,17 +235,6 @@ export interface MicroRow {
   search: string;
 }
 
-const MICRO_DESCRIPTIONS = new Map<string, string>([
-  ["codeowners/owners_of_every_tracked_file", "Owners for all tracked files"],
-  ["codeowners/parse", "Compile CODEOWNERS rules"],
-  ["hooks/pre_edit_repeat", "PreToolUse hook subprocess on seen file"],
-  ["graph/load_and_pagerank", "AST edges + weighted PageRank"],
-  ["hooks/post_edit_unchanged", "PostToolUse cycle & boundary check"],
-  ["history/full_60_commits", "gix walk + rename tracking + SQLite write"],
-  ["index/resync_unchanged", "Work-tree stat check"],
-  ["hooks/session_start", "Full SessionStart repo briefing on React"],
-  ["index/first_sync", "Cold full AST + SQLite index"],
-]);
 const FAST_MS = 15;
 
 /** One row per measured Criterion benchmark, fastest first. */
@@ -253,22 +243,15 @@ export function microRows(): MicroRow[] {
   return widgets.micro
     .toSorted((a, b) => a.median_ms - b.median_ms)
     .map((bench) => {
-      const description = MICRO_DESCRIPTIONS.get(bench.name);
-      if (description === undefined) {
-        throw new Error(
-          `BenchmarkDeck has no description for the Criterion benchmark "${bench.name}"; add one to MICRO_DESCRIPTIONS`,
-        );
-      }
       const latency = formatMs(bench.median_ms, 2);
       const logShare =
         quotient(Math.log10(bench.median_ms + 1), slowestLog, "slowest Criterion median") * 100;
       return {
         name: bench.name,
-        description,
         latency,
         barWidth: `${Math.max(5, logShare).toFixed(1)}%`,
         fast: bench.median_ms < FAST_MS,
-        search: `${bench.name} ${description} ${latency}`.toLowerCase(),
+        search: `${bench.name} ${latency}`.toLowerCase(),
       };
     });
 }
@@ -571,7 +554,7 @@ function taskCard(
  * within that, they keep the report's order. `logoUrl` resolves an agent's logo path for the page.
  */
 export function headlessPanels(logoUrl: (logo: string) => string): HeadlessPanel[] {
-  const agents = measuredAgents().toSorted(
+  const agents = measuredAgents(report).toSorted(
     (a, b) => b.completed_task_count - a.completed_task_count,
   );
   const allTasks = HEADLESS_METRIC_TABS.map((metric) => ({

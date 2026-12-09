@@ -1,7 +1,8 @@
 ---
 import { withBase } from "blume/components/islands/base-path.ts";
+import { measuredAgents, microMedianMs } from "../scripts/measurement-lookups.ts";
 import { formatBytes, formatMs, quotient } from "./scripts/format.ts";
-import { measuredAgents, microMedianMs, report, widgets } from "./scripts/measurements.ts";
+import { report, widgets } from "./scripts/measurements.ts";
 import { overviewQueries, overviewStages } from "./scripts/overview-content.ts";
 
 const quickstartHref = withBase("/quickstart");
@@ -20,6 +21,10 @@ const stages = overviewStages();
 const selectedStage = stages.find((stage) => stage.id === "pre");
 if (selectedStage === undefined) {
   throw new Error('VisualOverview: overviewStages() has no "pre" stage');
+}
+const selectedMeasure = selectedStage.defaultMeasure;
+if (selectedMeasure === undefined) {
+  throw new Error('VisualOverview: the "pre" stage has no measured default-search figure');
 }
 const lineClass = {
   muted: "text-terminal-muted",
@@ -48,10 +53,9 @@ const tokenRatios = [payloads.blast_radius, payloads.package_map, payloads.symbo
 );
 const minTokenRatio = Math.min(...tokenRatios);
 const maxTokenRatio = Math.max(...tokenRatios);
-const resyncLatency = formatMs(microMedianMs("index/resync_unchanged"), 1);
-const postEditLatency = formatMs(microMedianMs("hooks/post_edit_unchanged"), 1);
+const resyncLatency = formatMs(microMedianMs(widgets, "index/resync_unchanged"), 1);
 
-const aggregates = measuredAgents().map((agent) => agent.aggregate);
+const aggregates = measuredAgents(report).map((agent) => agent.aggregate);
 const agentCount = aggregates.length;
 const reductions = aggregates.map((aggregate) => Math.round(aggregate.total_reduction_pct));
 const minReduction = Math.min(...reductions);
@@ -189,7 +193,7 @@ const maxSpeedup = Math.max(...speedups).toFixed(1);
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
         {resyncLatency}
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Skips unchanged files; edited files re-index in {postEditLatency}</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Stat check of the unchanged {corpus.repo} work tree (Criterion median)</p>
     </div>
 
     <div class="flex flex-col justify-between gap-2 p-5">
@@ -240,8 +244,8 @@ const maxSpeedup = Math.max(...speedups).toFixed(1);
               data-codemap-outcome-detail={stage.codemapOutcomeDetail}
               data-headline={stage.headline}
               data-codemap-note={stage.codemapNote}
-              data-default-value={stage.defaultValue}
-              data-default-bar-width={stage.defaultBarWidth}
+              data-default-value={stage.defaultMeasure?.value}
+              data-default-bar-width={stage.defaultMeasure?.barWidth}
               data-default-note={stage.defaultNote}
             >{stage.label}</button>
           ))}
@@ -322,12 +326,14 @@ const maxSpeedup = Math.max(...speedups).toFixed(1);
       </div>
 
       <div class="space-y-2 border-t border-white/15 pt-4">
-        <div class="flex items-center justify-between text-[12px]">
-          <span class="co-mono text-panel-foreground/60">Default Glob/Grep</span>
-          <span class="co-mono text-warning" id="cm-vo-stage-def-val" data-vo-stage-fill="default-value">{selectedStage.defaultValue}</span>
-        </div>
-        <div class="h-1.5 overflow-hidden rounded-full bg-white/12">
-          <div id="cm-vo-stage-def-bar" class="h-full bg-warning transition-[width] duration-500" data-vo-stage-width="default-bar-width" style={`width:${selectedStage.defaultBarWidth}`}></div>
+        <div id="cm-vo-stage-def-measure" class="space-y-2">
+          <div class="flex items-center justify-between text-[12px]">
+            <span class="co-mono text-panel-foreground/60">Default Glob/Grep</span>
+            <span class="co-mono text-warning" id="cm-vo-stage-def-val">{selectedMeasure.value}</span>
+          </div>
+          <div class="h-1.5 overflow-hidden rounded-full bg-white/12">
+            <div id="cm-vo-stage-def-bar" class="h-full bg-warning transition-[width] duration-500" style={`width:${selectedMeasure.barWidth}`}></div>
+          </div>
         </div>
         <p class="m-0 text-[12px] leading-snug text-panel-foreground/60" id="cm-vo-stage-def-note" data-vo-stage-fill="default-note">{selectedStage.defaultNote}</p>
       </div>
