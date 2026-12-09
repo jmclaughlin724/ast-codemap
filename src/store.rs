@@ -145,8 +145,6 @@ pub enum ImportKind {
     Go,
     /// Static file embed/include from code (`include_str!`, `include_bytes!`, `sqlx::query_file*!`, `//go:embed`).
     Include,
-    /// Explicit SQL script file include (`psql` `\i`/`\ir`, SQLite `.read`, MySQL `SOURCE`).
-    SqlInclude,
     /// Declarative SQL catalog object reference (table, view, function, type, sequence).
     Sql,
 }
@@ -163,7 +161,6 @@ impl ImportKind {
                 | ImportKind::Python
                 | ImportKind::Go
                 | ImportKind::Include
-                | ImportKind::SqlInclude
         )
     }
 }

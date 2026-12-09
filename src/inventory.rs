@@ -127,11 +127,9 @@ pub struct GoItem {
 pub enum SqlItemKind {
     Def,
     Ref,
-    IncludeRel,
-    IncludeRoot,
 }
 
-/// A raw SQL catalog definition, catalog object reference, or script file include.
+/// A raw SQL catalog definition or catalog object reference.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SqlItem {
     pub kind: SqlItemKind,
@@ -1019,6 +1017,34 @@ fn relink_js(
     })
 }
 
+/// Replace every import edge of the `lang` files with `edges` (source file id and import).
+fn replace_edges<'a>(
+    tx: &Transaction<'_>,
+    lang: Lang,
+    edges: impl Iterator<Item = (i64, &'a Import)>,
+) -> Result<()> {
+    tx.execute(
+        "DELETE FROM imports WHERE src IN (SELECT id FROM files WHERE lang = ?1)",
+        [lang],
+    )?;
+    let mut ins = tx.prepare_cached(
+        "INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?;
+    for (src, i) in edges {
+        ins.execute(params![
+            src,
+            i.specifier,
+            i.target,
+            i.kind,
+            i.line,
+            i.external,
+            i.weight,
+            i.symbols
+        ])?;
+    }
+    Ok(())
+}
+
 /// The Cargo manifests to read again with `cargo metadata`, and their fingerprint.
 struct CargoRefresh<'a> {
     manifests: &'a [Manifest],
@@ -1094,15 +1120,7 @@ fn link_rust(
     }
     let edges = rust::link(&files, &all_files, &items, &crates, &cargo_manifest_dirs);
     store.write(|tx| {
-        tx.execute(
-            "DELETE FROM imports WHERE src IN (SELECT id FROM files WHERE lang = ?1)",
-            [Lang::Rust],
-        )?;
-        let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
-        for e in &edges {
-            let i = &e.import;
-            ins.execute(params![e.src, i.specifier, i.target, i.kind, i.line, i.external, i.weight, i.symbols])?;
-        }
+        replace_edges(tx, Lang::Rust, edges.iter().map(|e| (e.src, &e.import)))?;
         if let Some(r) = &refresh {
             set_meta(tx, "cargo_fingerprint", r.fingerprint)?;
             set_meta(tx, "cargo_workspaces", &serde_json::to_string(&workspaces)?)?;
@@ -1155,15 +1173,7 @@ fn link_python(store: &mut Store, manifests: &[Manifest], py_fp: &str) -> Result
         .collect();
     let edges = python::link(&files, &items, &py_manifests);
     store.write(|tx| {
-        tx.execute(
-            "DELETE FROM imports WHERE src IN (SELECT id FROM files WHERE lang = ?1)",
-            [Lang::Python],
-        )?;
-        let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
-        for e in &edges {
-            let i = &e.import;
-            ins.execute(params![e.src, i.specifier, i.target, i.kind, i.line, i.external, i.weight, i.symbols])?;
-        }
+        replace_edges(tx, Lang::Python, edges.iter().map(|e| (e.src, &e.import)))?;
         set_meta(tx, "python_fingerprint", py_fp)?;
         delete_meta(tx, "python_note")?;
         Ok(())
@@ -1205,15 +1215,7 @@ fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) 
     let modules = go::discover_modules(&repo.root, &go_mods);
     let edges = go::link(&files, &all_files, &items, &modules);
     store.write(|tx| {
-        tx.execute(
-            "DELETE FROM imports WHERE src IN (SELECT id FROM files WHERE lang = ?1)",
-            [Lang::Go],
-        )?;
-        let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
-        for e in &edges {
-            let i = &e.import;
-            ins.execute(params![e.src, i.specifier, i.target, i.kind, i.line, i.external, i.weight, i.symbols])?;
-        }
+        replace_edges(tx, Lang::Go, edges.iter().map(|e| (e.src, &e.import)))?;
         set_meta(tx, "go_fingerprint", go_fp)?;
         Ok(())
     })
@@ -1222,10 +1224,6 @@ fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) 
 /// Cross-file SQL resolution from `sql_items`.
 fn link_sql(store: &mut Store) -> Result<()> {
     let conn = store.conn();
-    let all_files: HashSet<String> = conn
-        .prepare("SELECT path FROM files")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
     let mut items = Vec::new();
     {
         let mut stmt = conn.prepare(
@@ -1246,17 +1244,9 @@ fn link_sql(store: &mut Store) -> Result<()> {
             });
         }
     }
-    let edges = crate::resolve::sql::link(&all_files, &items);
+    let edges = crate::resolve::sql::link(&items);
     store.write(|tx| {
-        tx.execute(
-            "DELETE FROM imports WHERE src IN (SELECT id FROM files WHERE lang = ?1)",
-            [Lang::Sql],
-        )?;
-        let mut ins = tx.prepare_cached("INSERT INTO imports(src, specifier, target, kind, line, external, weight, symbols) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
-        for e in &edges {
-            let i = &e.import;
-            ins.execute(params![e.src, i.specifier, i.target, i.kind, i.line, i.external, i.weight, i.symbols])?;
-        }
+        replace_edges(tx, Lang::Sql, edges.iter().map(|e| (e.src, &e.import)))?;
         Ok(())
     })
 }

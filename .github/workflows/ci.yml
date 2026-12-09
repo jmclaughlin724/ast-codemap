@@ -45,7 +45,7 @@ jobs:
           ' > /dev/null
       - name: Verify crates.io package (dry-run)
         if: runner.os == 'Linux'
-        run: cargo publish --dry-run --locked
+        run: cargo publish --dry-run --locked --target-dir target/publish-verify
       - name: Verify launcher & self-diagnostics (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

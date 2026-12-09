@@ -58,9 +58,7 @@ if (Test-FreshBinary $CacheBin) {
 $PkgVer = ""
 $CargoToml = Join-Path $Root "Cargo.toml"
 $PluginJson = Join-Path $Root "plugin.json"
-if (Test-Path -LiteralPath $PluginJson -PathType Leaf) {
-  $PkgVer = (Get-Content -Raw -LiteralPath $PluginJson | ConvertFrom-Json).version
-} elseif (Test-Path -LiteralPath $CargoToml -PathType Leaf) {
+if (Test-Path -LiteralPath $CargoToml -PathType Leaf) {
   foreach ($line in (Get-Content -LiteralPath $CargoToml)) {
     $trimmed = $line.Trim()
     if ($trimmed.StartsWith('version = "') -and $trimmed.EndsWith('"')) {
@@ -68,6 +66,8 @@ if (Test-Path -LiteralPath $PluginJson -PathType Leaf) {
       break
     }
   }
+} elseif (Test-Path -LiteralPath $PluginJson -PathType Leaf) {
+  $PkgVer = (Get-Content -Raw -LiteralPath $PluginJson | ConvertFrom-Json).version
 }
 
 function Get-WindowsTarget {

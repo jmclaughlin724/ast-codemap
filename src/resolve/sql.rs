@@ -1,7 +1,5 @@
 //! Cross-file SQL resolution from `sql_items`:
 //!
-//! * `include_rel` (`psql` `\ir`) and `include_root` (`psql` `\i`, SQLite `.read`, MySQL `SOURCE`)
-//!   resolve to work-tree files as `ImportKind::SqlInclude` (load-time, unresolved when missing);
 //! * catalog object references (`Ref`) resolve to the `.sql` file defining (`Def`) that table,
 //!   view, materialized view, function, procedure, type, or sequence as `ImportKind::Sql`
 //!   (non-load-time, propagating blast radius and weighted PageRank).
@@ -29,24 +27,6 @@ pub struct Linked {
 
 fn parent_dir(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(d, _)| d)
-}
-
-fn normalize_rel_path(base_dir: &str, rel: &str) -> Option<String> {
-    let mut parts: Vec<&str> = if rel.starts_with('/') {
-        Vec::new()
-    } else {
-        base_dir.split('/').filter(|s| !s.is_empty()).collect()
-    };
-    for seg in rel.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            s => parts.push(s),
-        }
-    }
-    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// Pick a unique target file from `candidates` (excluding `src_path`). When multiple files define
@@ -78,7 +58,7 @@ fn pick_unique_target(candidates: &[String], src_path: &str) -> Option<String> {
 }
 
 /// Resolve `sql_items` into file-to-file `Import` edges.
-pub fn link(all_files: &HashSet<String>, items: &[Item]) -> Vec<Linked> {
+pub fn link(items: &[Item]) -> Vec<Linked> {
     let mut by_qualified: HashMap<(String, String), Vec<String>> = HashMap::new();
     let mut by_unqualified: HashMap<String, Vec<String>> = HashMap::new();
     let mut local_defs: HashSet<(i64, String, String)> = HashSet::new();
@@ -107,44 +87,6 @@ pub fn link(all_files: &HashSet<String>, items: &[Item]) -> Vec<Linked> {
     for it in items {
         match it.item.kind {
             SqlItemKind::Def => {}
-            SqlItemKind::IncludeRel => {
-                let src_dir = parent_dir(&it.path);
-                let target = normalize_rel_path(src_dir, &it.item.name)
-                    .filter(|p| *p != it.path && all_files.contains(p));
-                edges.push(Linked {
-                    src: it.file_id,
-                    import: Import {
-                        specifier: it.item.name.clone(),
-                        target,
-                        kind: ImportKind::SqlInclude,
-                        line: it.item.line,
-                        external: false,
-                        weight: 1,
-                        symbols: String::new(),
-                    },
-                });
-            }
-            SqlItemKind::IncludeRoot => {
-                let src_dir = parent_dir(&it.path);
-                let target = normalize_rel_path("", &it.item.name)
-                    .filter(|p| *p != it.path && all_files.contains(p))
-                    .or_else(|| {
-                        normalize_rel_path(src_dir, &it.item.name)
-                            .filter(|p| *p != it.path && all_files.contains(p))
-                    });
-                edges.push(Linked {
-                    src: it.file_id,
-                    import: Import {
-                        specifier: it.item.name.clone(),
-                        target,
-                        kind: ImportKind::SqlInclude,
-                        line: it.item.line,
-                        external: false,
-                        weight: 1,
-                        symbols: String::new(),
-                    },
-                });
-            }
             SqlItemKind::Ref => {
                 // Skip if the same file already defines this object.
                 if local_defs.contains(&(it.file_id, it.item.schema.clone(), it.item.name.clone()))
@@ -224,45 +166,13 @@ mod tests {
     }
 
     #[test]
-    fn resolves_catalog_refs_and_script_includes() -> Result<()> {
-        let all: HashSet<String> = [
-            "db/001_users.sql",
-            "db/002_views.sql",
-            "db/main.sql",
-            "db/common.sql",
-        ]
-        .map(String::from)
-        .into();
+    fn resolves_catalog_refs() -> Result<()> {
         let items = vec![
             mk(1, "db/001_users.sql", SqlItemKind::Def, "", "users", 1),
             mk(2, "db/002_views.sql", SqlItemKind::Ref, "", "users", 4),
             mk(2, "db/002_views.sql", SqlItemKind::Ref, "", "unknown_fn", 5),
-            mk(
-                3,
-                "db/main.sql",
-                SqlItemKind::IncludeRel,
-                "",
-                "./001_users.sql",
-                1,
-            ),
-            mk(
-                3,
-                "db/main.sql",
-                SqlItemKind::IncludeRel,
-                "",
-                "./missing.sql",
-                2,
-            ),
-            mk(
-                3,
-                "db/main.sql",
-                SqlItemKind::IncludeRoot,
-                "",
-                "db/common.sql",
-                3,
-            ),
         ];
-        let edges = link(&all, &items);
+        let edges = link(&items);
         let Some(ref_e) = edges
             .iter()
             .find(|e| e.src == 2 && e.import.kind == ImportKind::Sql)
@@ -276,28 +186,6 @@ mod tests {
         }
         if edges.iter().any(|e| e.import.specifier == "unknown_fn") {
             bail!("unknown SQL catalog/builtin refs must not become unresolved imports");
-        }
-        if !edges.iter().any(|e| {
-            e.src == 3
-                && e.import.kind == ImportKind::SqlInclude
-                && e.import.target.as_deref() == Some("db/001_users.sql")
-        }) {
-            bail!("missing resolved IncludeRel edge");
-        }
-        if !edges.iter().any(|e| {
-            e.src == 3
-                && e.import.kind == ImportKind::SqlInclude
-                && e.import.specifier == "./missing.sql"
-                && e.import.target.is_none()
-        }) {
-            bail!("missing unresolved IncludeRel edge");
-        }
-        if !edges.iter().any(|e| {
-            e.src == 3
-                && e.import.kind == ImportKind::SqlInclude
-                && e.import.target.as_deref() == Some("db/common.sql")
-        }) {
-            bail!("missing resolved IncludeRoot edge");
         }
         Ok(())
     }

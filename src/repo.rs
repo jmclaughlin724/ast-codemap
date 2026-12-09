@@ -179,6 +179,22 @@ fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// `rel` resolved against the work-tree relative directory `base_dir` (`.` and `..` applied);
+/// `None` when it climbs above the work tree. The work-tree root is `""`.
+pub fn join_rel(base_dir: &str, rel: &str) -> Option<String> {
+    let mut parts: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
+    for seg in rel.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s => parts.push(s),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 /// `/`-joined UTF-8 form of a relative path; `None` when a component is not valid UTF-8.
 pub fn rel_string(rel: &Path) -> Option<String> {
     let mut parts = Vec::new();

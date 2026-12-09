@@ -10,7 +10,7 @@ use cargo_metadata::Metadata;
 
 use crate::{
     inventory::{Import, RustItem, RustItemKind},
-    repo::rel_string,
+    repo::{join_rel, rel_string},
     store::ImportKind,
 };
 
@@ -195,20 +195,6 @@ pub fn mod_candidates(file: &str, inline: &[String], name: &str, mod_rs: bool) -
     [join(format!("{name}.rs")), join(format!("{name}/mod.rs"))]
 }
 
-fn normalize_rel_path(base_dir: &str, rel: &str) -> Option<String> {
-    let mut parts: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
-    for seg in rel.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            s => parts.push(s),
-        }
-    }
-    (!parts.is_empty()).then(|| parts.join("/"))
-}
-
 fn nearest_manifest_dir<'a>(path: &str, manifest_dirs: &'a [String]) -> &'a str {
     let mut dir = path.rsplit_once('/').map_or("", |(d, _)| d);
     loop {
@@ -351,7 +337,8 @@ pub fn link(
             }
             RustItemKind::Include => {
                 let src_dir = i.path.rsplit_once('/').map_or("", |(d, _)| d);
-                let target = normalize_rel_path(src_dir, &i.item.text)
+                let target = join_rel(src_dir, &i.item.text)
+                    .filter(|t| !t.is_empty())
                     .filter(|t| *t != i.path && all_files.contains(t));
                 let key = (i.file_id, target.clone(), i.item.line, i.item.text.clone());
                 if seen_edges.insert(key) {
@@ -376,7 +363,8 @@ pub fn link(
                     .and_then(|m| crates.get(m.krate))
                     .map(|c| c.manifest_dir.as_str())
                     .unwrap_or_else(|| nearest_manifest_dir(&i.path, cargo_manifest_dirs));
-                let target = normalize_rel_path(manifest_dir, &i.item.text)
+                let target = join_rel(manifest_dir, &i.item.text)
+                    .filter(|t| !t.is_empty())
                     .filter(|t| *t != i.path && all_files.contains(t));
                 let key = (i.file_id, target.clone(), i.item.line, i.item.text.clone());
                 if seen_edges.insert(key) {

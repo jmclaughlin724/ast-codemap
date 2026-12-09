@@ -61,6 +61,9 @@ const SESSION_START_LIMIT: usize = 2_400;
 /// Maximum manifests printed inline in `SessionStart` (rest are available via `project_info`).
 const SESSION_START_MAX_MANIFESTS: usize = 6;
 
+/// Rows `hook_seen` keeps (one per file noted in a session).
+const HOOK_SEEN_ROWS: i64 = 10_000;
+
 /// Agent harness whose hook JSON wire format `codemap hook` reads and writes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum HookAgent {
@@ -681,6 +684,11 @@ fn pre_edit_text(
             "INSERT INTO hook_seen(session_id, path, with_history) VALUES (?1, ?2, ?3)
              ON CONFLICT(session_id, path) DO UPDATE SET with_history = excluded.with_history",
             params![session_id, &rel, history_ready],
+        )?;
+        // A session that ends without `SessionEnd` leaves its rows; keep the newest ones only.
+        tx.execute(
+            "DELETE FROM hook_seen WHERE rowid <= (SELECT max(rowid) FROM hook_seen) - ?1",
+            [HOOK_SEEN_ROWS],
         )?;
         Ok(())
     })?;

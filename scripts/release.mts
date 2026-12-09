@@ -315,7 +315,9 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
 
   execFileSync("cargo", ["run", "--release", "--example", "agent_vs_codemap"], INHERIT);
 
-  const publishArgs = ["publish", "--dry-run", "--locked"];
+  // The dry-run builds the packaged copy. In the shared target directory that build takes the
+  // work tree's own units, and cargo then calls them fresh after a source edit.
+  const publishArgs = ["publish", "--dry-run", "--locked", "--target-dir", "target/publish-verify"];
   if (allowDirty) publishArgs.push("--allow-dirty");
   execFileSync("cargo", publishArgs, INHERIT);
 

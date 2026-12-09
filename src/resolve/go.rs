@@ -16,7 +16,11 @@ use globset::GlobBuilder;
 use gomod_parser::{GoMod, Replacement};
 use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator};
 
-use crate::{inventory::Import, repo::rel_string, store::ImportKind};
+use crate::{
+    inventory::Import,
+    repo::{join_rel, rel_string},
+    store::ImportKind,
+};
 
 /// Parsed metadata from a `go.mod` file via `gomod_parser::GoMod`.
 #[derive(Debug, Default, Clone)]
@@ -42,20 +46,6 @@ pub struct Linked {
     pub import: Import,
 }
 
-fn normalize_rel_dir(base_dir: &str, rel: &str) -> Option<String> {
-    let mut parts: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
-    for seg in rel.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            s => parts.push(s),
-        }
-    }
-    Some(parts.join("/"))
-}
-
 pub fn parse_go_mod(mod_dir: &str, text: &str) -> Result<ParsedGoMod> {
     let parsed = GoMod::from_str(text).map_err(|e| anyhow!("parsing go.mod: {e}"))?;
     let module = (!parsed.module.is_empty()).then_some(parsed.module);
@@ -64,7 +54,7 @@ pub fn parse_go_mod(mod_dir: &str, text: &str) -> Result<ParsedGoMod> {
         .into_iter()
         .filter_map(|rep| match rep.replacement {
             Replacement::FilePath(path) => {
-                let dir = normalize_rel_dir(mod_dir, &path)?;
+                let dir = join_rel(mod_dir, &path)?;
                 Some((rep.module_path, dir))
             }
             Replacement::Module(_) => None,
@@ -303,7 +293,7 @@ pub fn link(
         let spec = item.import_path.as_str();
         let internal_dir = if spec.starts_with("./") || spec.starts_with("../") {
             let src_dir = item.path.rsplit_once('/').map_or("", |(d, _)| d);
-            Some(normalize_rel_dir(src_dir, spec).unwrap_or_default())
+            Some(join_rel(src_dir, spec).unwrap_or_default())
         } else {
             modules.iter().find_map(|(prefix, mod_dir)| {
                 if spec == prefix {

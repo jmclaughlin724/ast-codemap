@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     repo::{Coupling, Repo},
-    store::{Store, delete_meta, set_meta},
+    store::{Store, delete_meta, get_meta, set_meta},
 };
 
 #[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
@@ -178,8 +178,9 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
         repo.config.history.exclude_authors,
         repo.config.history.max_commits
     );
-    let last: Option<gix::ObjectId> = store
-        .meta("history_head")?
+    let stored_head = store.meta("history_head")?;
+    let last: Option<gix::ObjectId> = stored_head
+        .as_deref()
         .and_then(|s| gix::ObjectId::from_hex(s.as_bytes()).ok());
     let same_params = store.meta("history_params")?.as_deref() == Some(params_key.as_str());
     if same_params && last == Some(head) {
@@ -338,7 +339,12 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
     }
     let history_note = (!note_parts.is_empty()).then(|| note_parts.join("; "));
 
-    store.write(|tx| {
+    let written = store.write(|tx| {
+        // Another process that started from the same head may have written first; adding these
+        // counts again would count its commits twice.
+        if get_meta(tx, "history_head")? != stored_head {
+            return Ok(false);
+        }
         if !incremental {
             tx.execute_batch(
                 "DELETE FROM file_revs; DELETE FROM author_revs; DELETE FROM pair_revs;",
@@ -374,8 +380,11 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
             Some(n) => set_meta(tx, "history_note", n)?,
             None => delete_meta(tx, "history_note")?,
         }
-        Ok(())
+        Ok(true)
     })?;
+    if !written {
+        return Ok(HistoryReport::default());
+    }
     Ok(HistoryReport {
         commits,
         rebuilt: !incremental,
@@ -495,7 +504,7 @@ pub fn main_developer(conn: &Connection, path: &str) -> Result<Option<Developer>
         .query_row("SELECT revs FROM file_revs WHERE path = ?1", [path], |r| {
             r.get(0)
         })
-        .ok();
+        .optional()?;
     let Some(total) = total.filter(|t| *t > 0) else {
         return Ok(None);
     };
@@ -510,8 +519,9 @@ pub fn main_developer(conn: &Connection, path: &str) -> Result<Option<Developer>
 pub fn revisions(conn: &Connection, path: &str) -> Result<i64> {
     Ok(conn
         .query_row("SELECT revs FROM file_revs WHERE path = ?1", [path], |r| {
-            r.get(0)
+            r.get::<_, i64>(0)
         })
+        .optional()?
         .unwrap_or(0))
 }
 

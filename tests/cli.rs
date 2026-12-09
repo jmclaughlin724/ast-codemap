@@ -674,6 +674,46 @@ fn concurrent_session_start_hooks_share_a_new_index() -> Result<()> {
 }
 
 #[test]
+fn concurrent_history_updates_count_each_commit_once() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write("a.ts", "export const a = 0;\n")?;
+    f.commit_all("Ada", "c0")?;
+    f.json::<serde_json::Value>(&["index"])?;
+    for i in 1..=120 {
+        f.write("a.ts", &format!("export const a = {i};\n"))?;
+        f.commit_all("Ada", &format!("c{i}"))?;
+    }
+    let mut children = Vec::new();
+    for _ in 0..6 {
+        children.push(
+            f.isolate(&mut Command::new(env!("CARGO_BIN_EXE_codemap")))
+                .args(["--json", "owners"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?,
+        );
+    }
+    for child in children {
+        let out = child.wait_with_output()?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+    let owners: Ownership = f.json(&["owners"])?;
+    let revisions = owners
+        .files
+        .iter()
+        .find(|file| file.path == "a.ts")
+        .map(|file| file.revisions);
+    if revisions != Some(121) {
+        bail!("a.ts has 121 commits, history counted {revisions:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn rust_inline_modules_place_their_file_modules_and_scope_super() -> Result<()> {
     let f = Fixture::new()?;
     f.write(

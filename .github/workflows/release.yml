@@ -31,8 +31,10 @@ jobs:
     steps:
       - name: Resolve release ref
         id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          tag="${{ inputs.tag }}"
+          tag="$INPUT_TAG"
           if [ -z "$tag" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             tag="${{ github.ref_name }}"
           fi
@@ -222,12 +224,8 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
-            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-              echo "::error::Neither crates.io Trusted Publishing nor secrets.CARGO_REGISTRY_TOKEN is configured."
-              exit 1
-            fi
-            echo "::notice::Skipping crates.io publish (configure Trusted Publishing on crates.io or set CARGO_REGISTRY_TOKEN in GitHub Actions Secrets for initial publish)."
-            exit 0
+            echo "::error::Neither crates.io Trusted Publishing nor secrets.CARGO_REGISTRY_TOKEN is configured."
+            exit 1
           fi
           cargo publish --locked
 

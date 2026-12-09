@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS files (
     size            INTEGER NOT NULL,
     hash            BLOB NOT NULL,          -- blake3 of the content (empty for non-AST files)
     parsed          INTEGER NOT NULL,       -- 0 when the file is not UTF-8 or the parser gave up
-    unparsed_reason TEXT,                   -- why parsed = 0 (non-utf8, flow, templated sql, syntax error)
+    unparsed_reason TEXT,                   -- why parsed = 0 (non-utf8, flow, syntax error)
     generated       INTEGER NOT NULL DEFAULT 0, -- linguist-generated / linguist-vendored
     has_tests       INTEGER NOT NULL DEFAULT 0, -- inline unit tests (e.g. Rust #[cfg(test)])
     package         TEXT                    -- manifest (package.json, Cargo.toml, ...) that owns the file
@@ -98,7 +98,7 @@ CREATE INDEX IF NOT EXISTS go_items_file ON go_items(file_id);
 -- resolved into `imports` by resolve::sql.
 CREATE TABLE IF NOT EXISTS sql_items (
     file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-    kind    TEXT NOT NULL,            -- SqlItemKind: 'def', 'ref', 'include_rel', or 'include_root'
+    kind    TEXT NOT NULL,            -- SqlItemKind: 'def' or 'ref'
     schema  TEXT NOT NULL,            -- normalized lowercase schema qualifier ('' when unqualified)
     name    TEXT NOT NULL,            -- normalized object name, or raw include path for include_*
     line    INTEGER NOT NULL

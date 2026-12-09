@@ -67,7 +67,7 @@ The first `SessionStart` hook indexes the source tree automatically and kicks of
 
   <Tab title="SQL">
     - **Multi-dialect DDL & skeletons**: Parses `.sql`, `.ddl`, and `.pgsql` files with pure-Rust `sqlparser` (`[sql] dialect = "auto"` default, or `postgres`, `sqlite`, `mysql`, `bigquery`, `snowflake`, `duckdb`, `mssql`, `clickhouse`, `ansi`), extracting tables, views, functions, triggers, indexes, types, and policies.
-    - **Catalog links & script includes**: Links CTE-scope-aware catalog references (`FROM`/`JOIN`, foreign keys, `ALTER TABLE`, triggers, policies) as propagating `sql` edges without creating false load-time cycles, while `psql` `\i`/`\ir`, SQLite `.read`, and MySQL `SOURCE` directives resolve as load-time `sql_include` edges.
+    - **Catalog links**: Links CTE-scope-aware catalog references (`FROM`/`JOIN`, foreign keys, `ALTER TABLE`, triggers, policies) as propagating `sql` edges without creating false load-time cycles. A file that holds a client directive (`psql` `\i`/`\ir`, SQLite `.read`, MySQL `SOURCE`) does not parse and appears in `diagnostics.unparsed_files`.
     - **Cross-language & templates**: Rust (`sqlx::query_file*!`, `include_str!`) and Go (`//go:embed`) link directly to `.sql` files so schema edits surface code callers and tests. Non-standard Jinja/dbt-templated `.sql` files fail closed as syntax errors in `diagnostics.unparsed_files`.
   </Tab>
 </Tabs>

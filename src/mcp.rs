@@ -47,18 +47,18 @@ kind, path_prefix, exported_only, limit), ownership, diagnostics, and project_in
 and type errors, use the LSP tool instead. Pass `repo` explicitly when running as a global plugin across workspaces; omit `max_chars` \
 on first call so responses stay compact and inline without file spillover.";
 
-/// Per-repository sync locks: index sync and history sync are decoupled so read-only structural
-/// tools never wait behind a cold-start git history walk.
-struct RepoLocks {
-    index: Mutex<()>,
-    history: Mutex<()>,
-}
+/// One history lock per repository, so a cold-start git history walk in one repository does not
+/// hold up another.
+type HistoryLocks = HashMap<PathBuf, Arc<Mutex<()>>>;
 
 #[derive(Clone)]
 pub struct CodeMap {
     default_root: Option<PathBuf>,
     extractors: Arc<Extractors>,
-    locks: Arc<Mutex<HashMap<PathBuf, Arc<RepoLocks>>>>,
+    /// Held for every index sync: the extractors share one `oxc_resolver` cache, and a sync
+    /// clears it, which must not happen while another sync resolves (`Resolver::clear_cache`).
+    sync: Arc<Mutex<()>>,
+    history: Arc<Mutex<HistoryLocks>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -139,23 +139,17 @@ impl CodeMap {
         Ok(CodeMap {
             default_root,
             extractors: Arc::new(Extractors::new()?),
-            locks: Arc::new(Mutex::new(HashMap::new())),
+            sync: Arc::new(Mutex::new(())),
+            history: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
-    fn repo_locks(&self, root: &Path) -> Result<Arc<RepoLocks>> {
+    fn history_lock(&self, root: &Path) -> Result<Arc<Mutex<()>>> {
         let mut map = self
-            .locks
+            .history
             .lock()
-            .map_err(|_| anyhow!("repository lock table poisoned"))?;
-        Ok(Arc::clone(map.entry(root.to_path_buf()).or_insert_with(
-            || {
-                Arc::new(RepoLocks {
-                    index: Mutex::new(()),
-                    history: Mutex::new(()),
-                })
-            },
-        )))
+            .map_err(|_| anyhow!("history lock table poisoned"))?;
+        Ok(Arc::clone(map.entry(root.to_path_buf()).or_default()))
     }
 
     async fn run<T: Send + 'static>(
@@ -193,18 +187,17 @@ impl CodeMap {
         let task = tokio::task::spawn_blocking(move || -> Result<T> {
             let repo = Repo::discover(&start)?
                 .ok_or_else(|| anyhow!("{} is not inside a git work tree", start.display()))?;
-            let repo_locks = server.repo_locks(&repo.root)?;
             let mut store = Store::open(&repo.db_path)?;
             {
-                let _guard = repo_locks
-                    .index
+                let _guard = server
+                    .sync
                     .lock()
                     .map_err(|_| anyhow!("a previous sync panicked"))?;
                 inventory::sync(&repo, &mut store, &extractors)?;
             }
             if matches!(needs, Needs::IndexAndHistory) {
-                let _guard = repo_locks
-                    .history
+                let history = server.history_lock(&repo.root)?;
+                let _guard = history
                     .lock()
                     .map_err(|_| anyhow!("a previous history update panicked"))?;
                 history::update(&repo, &mut store)?;
