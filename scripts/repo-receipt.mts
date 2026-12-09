@@ -22,10 +22,10 @@ import diagnosticsOutputSchema from "../docs/_generated/tools/diagnostics.output
 import impactOutputSchema from "../docs/_generated/tools/impact.output.schema.json" with { type: "json" };
 import ownershipOutputSchema from "../docs/_generated/tools/ownership.output.schema.json" with { type: "json" };
 import repoMapOutputSchema from "../docs/_generated/tools/repo_map.output.schema.json" with { type: "json" };
-import type { DiagnosticsOutputSchema } from "../docs/_generated/types/diagnostics.output.schema.d.ts";
-import type { ImpactOutputSchema } from "../docs/_generated/types/impact.output.schema.d.ts";
-import type { OwnershipOutputSchema } from "../docs/_generated/types/ownership.output.schema.d.ts";
-import type { RepoMapOutputSchema } from "../docs/_generated/types/repo_map.output.schema.d.ts";
+import type { DiagnosticsOutput } from "../docs/_generated/types/diagnostics.output.schema.ts";
+import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
+import type { OwnershipOutput } from "../docs/_generated/types/ownership.output.schema.ts";
+import type { RepoMapOutput } from "../docs/_generated/types/repo_map.output.schema.ts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`Receipt script must execute from a .mts module, got ${import.meta.filename}`);
@@ -65,10 +65,10 @@ const DISPLAY = '"Hanken Grotesk"';
 const MONO = '"IBM Plex Mono"';
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });
-const validateRepoMap = ajv.compile<RepoMapOutputSchema>(repoMapOutputSchema);
-const validateDiagnostics = ajv.compile<DiagnosticsOutputSchema>(diagnosticsOutputSchema);
-const validateOwnership = ajv.compile<OwnershipOutputSchema>(ownershipOutputSchema);
-const validateImpact = ajv.compile<ImpactOutputSchema>(impactOutputSchema);
+const validateRepoMap = ajv.compile<RepoMapOutput>(repoMapOutputSchema);
+const validateDiagnostics = ajv.compile<DiagnosticsOutput>(diagnosticsOutputSchema);
+const validateOwnership = ajv.compile<OwnershipOutput>(ownershipOutputSchema);
+const validateImpact = ajv.compile<ImpactOutput>(impactOutputSchema);
 
 interface ReceiptStat {
   label: string;
@@ -163,7 +163,7 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
     throw new Error(`codemap owners --json: ${ajv.errorsText(validateOwnership.errors)}`);
   }
   const topHub = map.files[0];
-  let topImpact: ImpactOutputSchema | null = null;
+  let topImpact: ImpactOutput | null = null;
   if (topHub) {
     try {
       const impact: unknown = JSON.parse(runCodemapRaw(repoDir, ["impact", topHub.path, "--json"]));

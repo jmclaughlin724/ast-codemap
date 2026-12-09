@@ -1,4 +1,4 @@
-export interface SymbolSearchOutputSchema {
+export interface SymbolSearchOutput {
   query: string;
   /**
    * Total matching declarations before `limit` or `max_chars` truncation.

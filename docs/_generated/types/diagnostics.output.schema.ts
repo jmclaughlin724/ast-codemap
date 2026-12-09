@@ -1,4 +1,4 @@
-export interface DiagnosticsOutputSchema {
+export interface DiagnosticsOutput {
   path_prefix: string | null;
   /**
    * Load-time import cycles (type-only imports, `import()`, and Rust `mod` edges excluded).

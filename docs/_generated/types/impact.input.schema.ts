@@ -1,4 +1,4 @@
-export interface ImpactInputSchema {
+export interface ImpactInput {
   /**
    * Changed files; empty means the work tree's uncommitted changes (plus `base` changes).
    */

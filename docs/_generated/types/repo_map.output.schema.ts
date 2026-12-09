@@ -1,4 +1,4 @@
-export interface RepoMapOutputSchema {
+export interface RepoMapOutput {
   root: string;
   focus: string[];
   /**

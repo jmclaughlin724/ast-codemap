@@ -48,7 +48,7 @@ export type PermissionMode =
   | "dontAsk"
   | "auto";
 
-export interface ClaudeSyncHookOutputSchema {
+export interface ClaudeSyncHookOutput {
   continue?: boolean;
   decision?: "approve" | "block";
   hookSpecificOutput?:

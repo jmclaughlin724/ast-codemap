@@ -1,4 +1,4 @@
-export interface FileContextInputSchema {
+export interface FileContextInput {
   /**
    * File path, relative to the repository root or absolute.
    */

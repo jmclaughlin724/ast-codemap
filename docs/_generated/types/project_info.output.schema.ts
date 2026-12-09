@@ -1,4 +1,4 @@
-export interface ProjectInfoOutputSchema {
+export interface ProjectInfoOutput {
   root: string;
   git: GitState;
   languages: {

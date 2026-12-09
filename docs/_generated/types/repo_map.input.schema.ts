@@ -1,4 +1,4 @@
-export interface RepoMapInputSchema {
+export interface RepoMapInput {
   /**
    * Paths (files or directories) to center ranking on and filter results to; empty ranks the whole repository.
    */

@@ -1,4 +1,4 @@
-export interface OwnershipOutputSchema {
+export interface OwnershipOutput {
   path_prefix: string | null;
   codeowners_file: string | null;
   /**

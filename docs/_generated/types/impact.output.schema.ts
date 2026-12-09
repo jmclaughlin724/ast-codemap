@@ -1,4 +1,4 @@
-export interface ImpactOutputSchema {
+export interface ImpactOutput {
   /**
    * Revision the change set was compared with, if any.
    */

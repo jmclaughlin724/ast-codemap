@@ -39,10 +39,10 @@ import repoMapOutputJsonSchema from "../docs/_generated/tools/repo_map.output.sc
 import symbolSearchOutputJsonSchema from "../docs/_generated/tools/symbol_search.output.schema.json" with { type: "json" };
 import claudeAgentSdkPackage from "../node_modules/@anthropic-ai/claude-agent-sdk/package.json" with { type: "json" };
 import codexSdkPackage from "../node_modules/@openai/codex-sdk/package.json" with { type: "json" };
-import type { ClaudeSyncHookOutputSchema } from "../docs/_generated/types/claude-sync-hook-output.schema.d.ts";
-import type { ImpactOutputSchema } from "../docs/_generated/types/impact.output.schema.d.ts";
-import type { RepoMapOutputSchema } from "../docs/_generated/types/repo_map.output.schema.d.ts";
-import type { SymbolSearchOutputSchema } from "../docs/_generated/types/symbol_search.output.schema.d.ts";
+import type { ClaudeSyncHookOutput } from "../docs/_generated/types/claude-sync-hook-output.schema.ts";
+import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
+import type { RepoMapOutput } from "../docs/_generated/types/repo_map.output.schema.ts";
+import type { SymbolSearchOutput } from "../docs/_generated/types/symbol_search.output.schema.ts";
 import claudeSyncHookOutputJsonSchema from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
 
 if (!import.meta.filename.endsWith(".mts")) {
@@ -132,12 +132,10 @@ const ALL_AGENTS: AgentId[] = ["claude", "codex", "antigravity", "hermes"];
 
 const ajv2020 = new Ajv2020({ strict: false, allErrors: true });
 const ajvDraft07 = new Ajv({ strict: false, allErrors: true });
-const validateImpact = ajv2020.compile<ImpactOutputSchema>(impactOutputJsonSchema);
-const validateRepoMap = ajv2020.compile<RepoMapOutputSchema>(repoMapOutputJsonSchema);
-const validateSymbolSearch = ajv2020.compile<SymbolSearchOutputSchema>(
-  symbolSearchOutputJsonSchema,
-);
-const validateSyncHookOutput = ajvDraft07.compile<ClaudeSyncHookOutputSchema>(
+const validateImpact = ajv2020.compile<ImpactOutput>(impactOutputJsonSchema);
+const validateRepoMap = ajv2020.compile<RepoMapOutput>(repoMapOutputJsonSchema);
+const validateSymbolSearch = ajv2020.compile<SymbolSearchOutput>(symbolSearchOutputJsonSchema);
+const validateSyncHookOutput = ajvDraft07.compile<ClaudeSyncHookOutput>(
   claudeSyncHookOutputJsonSchema,
 );
 const AgyJsonOutputSchema = z.object({

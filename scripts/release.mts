@@ -26,11 +26,11 @@ import type { ValidateFunction } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
 import diagnosticsOutputSchema from "../docs/_generated/tools/diagnostics.output.schema.json" with { type: "json" };
-import type { AgentPluginsManifest } from "../docs/_generated/types/agent-plugin.schema.d.ts";
-import type { AgentPluginsMCPConfiguration } from "../docs/_generated/types/agent-plugins-mcp.schema.d.ts";
-import type { AntigravityPluginManifest } from "../docs/_generated/types/antigravity-plugin.schema.d.ts";
-import type { DiagnosticsOutputSchema } from "../docs/_generated/types/diagnostics.output.schema.d.ts";
-import type { ServerJsonDefiningAModelContextProtocolMCPServer } from "../docs/_generated/types/mcp-registry-server.schema.d.ts";
+import type { AgentPluginsManifest } from "../docs/_generated/types/agent-plugin.schema.ts";
+import type { AgentPluginsMCPConfiguration } from "../docs/_generated/types/agent-plugins-mcp.schema.ts";
+import type { AntigravityPluginManifest } from "../docs/_generated/types/antigravity-plugin.schema.ts";
+import type { DiagnosticsOutput } from "../docs/_generated/types/diagnostics.output.schema.ts";
+import type { ServerJsonDefiningAModelContextProtocolMCPServer } from "../docs/_generated/types/mcp-registry-server.schema.ts";
 import agentPluginSchema from "../schemas/manifests/agent-plugin.schema.json" with { type: "json" };
 import agentPluginsMcpSchema from "../schemas/manifests/agent-plugins-mcp.schema.json" with { type: "json" };
 import antigravityPluginSchema from "../schemas/manifests/antigravity-plugin.schema.json" with { type: "json" };
@@ -110,7 +110,7 @@ const validateAntigravityPlugin =
   ajv2020.compile<AntigravityPluginManifest>(antigravityPluginSchema);
 const validateServerRegistry =
   ajvDraft07.compile<ServerJsonDefiningAModelContextProtocolMCPServer>(mcpRegistryServerSchema);
-const validateDiagnostics = ajv2020.compile<DiagnosticsOutputSchema>(diagnosticsOutputSchema);
+const validateDiagnostics = ajv2020.compile<DiagnosticsOutput>(diagnosticsOutputSchema);
 
 interface RunOptions {
   capture?: boolean;

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "types": "json2ts -i 'docs/_generated/**/*.schema.json' -o docs/_generated/types --no-additionalProperties --bannerComment '' && json2ts -i 'schemas/manifests/*.schema.json' -o docs/_generated/types --no-additionalProperties --bannerComment '' && oxfmt docs/_generated/types",
+    "types": "oxnode ./scripts/generate-types.mts && oxfmt docs/_generated/types",
     "og": "oxnode ./scripts/generate-og-images.mts",
     "marketing:assets": "oxnode ./scripts/generate-marketing-assets.mts",
     "marketing:receipt": "oxnode ./scripts/repo-receipt.mts",

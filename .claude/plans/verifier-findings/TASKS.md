@@ -11,14 +11,14 @@ Each task is committed locally on `master` when its check passes. The full verif
   - Generate types as `.ts` files, because `skipLibCheck` also skips project `.d.ts` files. The `json2ts` CLI names directory output `.d.ts`, so `scripts/generate-types.mts` calls `compileFromFile` for each schema under `docs/_generated/**/*.schema.json`, `schemas/manifests/` and the schemas T4 and T5 add, writes `<name>.ts`, and the `types` script runs it and then `oxfmt docs/_generated/types`.
   - Update every import and every `AutoTypeTable path` to the `.ts` files; delete the `.d.ts` files.
   - Rewrite the `tsrs` bullet in `docs/integrations.mdx` to state the setting and its reason.
-- Preserved behavior: the same exported type names; `npm run types` stays the one command CI and the build call.
+- Preserved behavior: `npm run types` stays the one command CI and the build call. Edited 2026-12-09: root type names follow `compileFromFile`, which drops the `Schema` suffix the CLI added (`ImpactOutput`, not `ImpactOutputSchema`); every import and `AutoTypeTable name` was updated.
 - Acceptance:
   - `npx tsrs -p . --noEmit` exits zero.
   - A type error inside a generated `.ts` file fails `npx tsrs -p . --noEmit` (prove once by a temporary edit, then revert).
   - `./scripts/codemap diagnostics --json` reports no unresolved imports.
 - Check: `npm run types && npx tsrs -p . --noEmit`
 - Predecessors: none.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; `npm run types && npx tsrs -p . --noEmit` exit 0; a temporary type error in a generated file made `tsrs` exit 2; `codemap diagnostics` reports no unresolved imports.
 
 ## T2. Hooks declare the tools they act on
 

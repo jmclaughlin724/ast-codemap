@@ -1,4 +1,4 @@
-export interface DiagnosticsInputSchema {
+export interface OwnershipInput {
   /**
    * Only files under this directory (relative to the repository root).
    */

@@ -52,7 +52,7 @@ The `[coupling]` defaults match `code-maat`'s documented `coupling` thresholds, 
 
 The tables below are generated directly from the JSON Schema of ast-codemap's Rust `Config` type.
 
-<AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="Config" />
+<AutoTypeTable path="./docs/_generated/types/config.schema.ts" name="Config" />
 
 ### `exclude`
 
@@ -69,37 +69,37 @@ from = ["src/ui/**"]
 deny = ["src/db/**"]
 ```
 
-<AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="BoundaryRule" />
+<AutoTypeTable path="./docs/_generated/types/config.schema.ts" name="BoundaryRule" />
 
 ### `coupling`
 
 Controls which co-changing file pairs qualify as logically coupled in `file_context`, `ownership`, and `PreToolUse` notes. Commits touching more than `max_changeset_size` files are excluded from co-change counts so sweeping mechanical refactors do not create false coupling.
 
-<AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="Coupling" />
+<AutoTypeTable path="./docs/_generated/types/config.schema.ts" name="Coupling" />
 
 ### `history`
 
 Controls commit-history traversal via `gix`. `exclude_authors` filters automated bots by author name or email (case-insensitive exact match). `max_commits` caps the initial history walk (`10_000` by default; `0` means unlimited) so multi-decade monorepos index quickly while incremental syncs stay exact.
 
-<AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="HistoryConfig" />
+<AutoTypeTable path="./docs/_generated/types/config.schema.ts" name="HistoryConfig" />
 
 ### `session_start`
 
 Controls how many top depended-on non-generated files (`hubs`, default `10`) the `SessionStart` hook lists in its injected context.
 
-<AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="SessionStartConfig" />
+<AutoTypeTable path="./docs/_generated/types/config.schema.ts" name="SessionStartConfig" />
 
 ### `pagerank`
 
 Parameters for weighted personalized PageRank over the import graph (`alpha`, `max_iter`, and convergence `tol`).
 
-<AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="PageRankConfig" />
+<AutoTypeTable path="./docs/_generated/types/config.schema.ts" name="PageRankConfig" />
 
 ### `sql`
 
 Controls the SQL dialect used when parsing `.sql`, `.ddl`, and `.pgsql` files (`auto` default, or `postgres`, `sqlite`, `mysql`, `bigquery`, `snowflake`, `duckdb`, `mssql`, `clickhouse`, `ansi`). Changing `dialect` automatically re-extracts all SQL files on the next sync.
 
-<AutoTypeTable path="./docs/_generated/types/config.schema.d.ts" name="SqlConfig" />
+<AutoTypeTable path="./docs/_generated/types/config.schema.ts" name="SqlConfig" />
 
 ## The `.codemap/` directory [#the-codemap-directory]
 

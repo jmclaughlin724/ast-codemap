@@ -1,4 +1,4 @@
-export interface SymbolSearchInputSchema {
+export interface SymbolSearchInput {
   /**
    * Substring of the definition name (case-insensitive).
    */

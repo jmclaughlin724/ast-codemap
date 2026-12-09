@@ -1,4 +1,4 @@
-export interface FileContextOutputSchema {
+export interface FileContextOutput {
   path: string;
   /**
    * Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`, `sql`), or `None` for
