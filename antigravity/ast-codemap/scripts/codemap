@@ -42,6 +42,9 @@ if is_fresh "$CACHE_BIN"; then
 fi
 
 PKG_VER=""
+# The Claude Code plugin folder keeps its manifest in .claude-plugin/; the other plugins keep it at the root.
+MANIFEST="$ROOT/plugin.json"
+if [ ! -f "$MANIFEST" ]; then MANIFEST="$ROOT/.claude-plugin/plugin.json"; fi
 if [ -f "$ROOT/Cargo.toml" ]; then
   while IFS= read -r line; do
     case "$line" in
@@ -52,7 +55,7 @@ if [ -f "$ROOT/Cargo.toml" ]; then
         ;;
     esac
   done < "$ROOT/Cargo.toml"
-elif [ -f "$ROOT/plugin.json" ]; then
+elif [ -f "$MANIFEST" ]; then
   while IFS= read -r line; do
     case "$line" in
       *'"version": "'*'"'*)
@@ -61,7 +64,7 @@ elif [ -f "$ROOT/plugin.json" ]; then
         break
         ;;
     esac
-  done < "$ROOT/plugin.json"
+  done < "$MANIFEST"
 fi
 
 detect_target() {

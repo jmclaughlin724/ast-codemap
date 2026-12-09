@@ -6,15 +6,16 @@
 
 - Rust: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. One integration test: `cargo test --test cli <test_name>`.
 - TypeScript and docs: `npm run lint`, `npm run typecheck`, `npm run format:check`.
-- Plugin manifests: `claude plugin validate .`, `agy plugin validate antigravity/ast-codemap --strict`, and `npm run release:verify`, which checks each manifest against its schema in `schemas/manifests/` and `schemas/claude-code/`.
+- Plugin manifests: `claude plugin validate claude/ast-codemap`, `claude plugin validate .claude-plugin/marketplace.json`, `agy plugin validate antigravity/ast-codemap --strict`, and `npm run release:verify`, which checks each manifest against its schema in `schemas/manifests/` and `schemas/claude-code/`.
 - Release: `npm run release:prepare -- <X.Y.Z>`, `npm run release:verify`, `npm run release:cut`. A release is cut only with `release:cut`, because a hand-pushed tag skips its checks.
 
 ## What the code does not show
 
 - Make the same change in several files with one `npx ast-grep` rewrite (`ast-grep run -p <pattern> -r <rewrite> -l rust|ts`): preview it without `-U`, apply it once with `-U`, then run the checks. Use the Edit tool where each site needs its own decision.
 - `docs/_generated/` is written by `CODEMAP_UPDATE_DOCS=1 cargo test --test cli docs_reference_is_current`. Edit the Rust owner, not the generated file.
-- `antigravity/ast-codemap/` holds copies of `scripts/codemap`, `scripts/codemap.ps1`, the skill and the logo. `release:prepare` writes them; edit the originals.
-- The Claude Code plugin declares its MCP server in `mcpServers` of `.claude-plugin/plugin.json`. Add no root `.mcp.json`, because Claude Code also reads that file as this repository's project configuration, where `${CLAUDE_PLUGIN_ROOT}` is unset and the server fails to start. Check: `claude mcp list` in this repository lists no failed `ast-codemap` server.
+- Each agent installs its own plugin folder: Claude Code `claude/ast-codemap/` (from `.claude-plugin/marketplace.json`), Codex `codex/ast-codemap/` (from `.agents/plugins/marketplace.json`, which Codex reads before the Claude Code file), Antigravity `antigravity/ast-codemap/`, and Hermes the repository root (`plugin.json`, `mcp.json`), because Hermes installs only from a Git URL. Claude Code and Codex copy the plugin folder into their cache, and Claude Code runs `npm install` in a plugin whose root holds `package.json` and a lockfile, so no plugin folder holds the docs site. Check: `cargo test --test cli plugin_manifests_and_versions_are_consistent`.
+- The plugin folders hold copies of the launchers, the skill, `mcp.json` and the icons, because an agent rejects a path or symlink that leaves the plugin folder. `release:prepare` writes them; edit the originals at the root.
+- The Claude Code plugin declares its MCP server in `mcpServers` of `claude/ast-codemap/.claude-plugin/plugin.json`. Add no root `.mcp.json`, because Claude Code also reads that file as this repository's project configuration, where `${CLAUDE_PLUGIN_ROOT}` is unset and the server fails to start. Check: `claude mcp list` in this repository lists no failed `ast-codemap` server.
 - The index file name holds `SCHEMA_VERSION` (`src/store.rs`). Raise it when a table or column changes, because an older index is not migrated.
 
 ## Rust source
@@ -26,7 +27,7 @@
 
 ## Hooks
 
-- `codemap hook --agent <claude|codex|antigravity> <action>` reads each agent's own wire format. The manifests are `hooks/hooks.json` (Claude Code), `hooks/codex-hooks.json` (Codex) and `antigravity/ast-codemap/hooks.json` (Antigravity).
+- `codemap hook --agent <claude|codex|antigravity> <action>` reads each agent's own wire format. The manifests are `claude/ast-codemap/hooks/hooks.json` (Claude Code), `codex/ast-codemap/hooks/hooks.json` (Codex) and `antigravity/ast-codemap/hooks.json` (Antigravity).
 - Name the tools in every edit-hook matcher, because each agent runs a group without a matcher on every tool call. Claude Code reads `Edit|Write|NotebookEdit` as a list of exact names; those are its three tools whose input names the file, and the pre-edit hook runs for them. The post-edit hook also runs for the tools that can write a file without naming it (`Bash|PowerShell|Monitor`, every MCP tool but codemap's own, Codex `Bash`, Antigravity `run_command`) and re-syncs the whole index after them. A new agent or tool that can write files gets a post-edit matcher. Codex reads a matcher as a regular expression, so `^apply_patch$` is anchored, and Codex reports every file edit as `apply_patch`. Antigravity reads a regular expression too; give each tool (`edit_file`, `write_file`) its own group with the literal name.
 - Antigravity ignores a hook that exits nonzero, so the Antigravity handler always exits `0` with JSON and reports its own failure: in the `SessionStart` `injectSteps` system message, and on stderr for `PostToolUse`, whose only documented output is `{}`.
 - Antigravity runs a plugin hook with the plugin root as its working directory, so its commands use `./scripts/codemap`. Codex and Claude Code use `$PLUGIN_ROOT` and `${CLAUDE_PLUGIN_ROOT}`.
@@ -37,7 +38,7 @@
 - Run `cargo publish --dry-run` with `--target-dir target/publish-verify`. In the shared `target` directory the dry-run takes the work tree's debug units, and cargo then calls them fresh after a source edit, so `cargo test` runs an old binary. Other sessions build in the same `target`, so remove only this package's units (`cargo clean -p ast-codemap`) and only when `cargo build -v` prints `Fresh ast-codemap` after a source edit.
 - Pin every workflow action by commit SHA. A step that cannot do its job exits nonzero. Pass a workflow input to a shell step through `env:`.
 - Scripts are TypeScript modules (`.mts`) that `oxnode` runs. `npm run types` writes `docs/_generated/types` from the schemas that `scripts/generate-types.mts` lists; import those types instead of declaring a manifest type again.
-- `scripts/codemap` and `scripts/codemap.ps1` resolve the binary in the same order and read the version from `Cargo.toml` first, then `plugin.json`. Change both together.
+- `scripts/codemap` and `scripts/codemap.ps1` resolve the binary in the same order and read the version from `Cargo.toml` first, then `plugin.json`, then `.claude-plugin/plugin.json` (the Claude Code folder's manifest). Change both together.
 - A push is the only test of a workflow. Say so in the report when a workflow changed and nothing was pushed.
 
 ## Docs

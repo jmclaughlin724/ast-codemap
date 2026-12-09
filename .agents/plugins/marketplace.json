@@ -1,0 +1,20 @@
+{
+  "name": "ast-codemap",
+  "interface": {
+    "displayName": "ast-codemap"
+  },
+  "plugins": [
+    {
+      "name": "ast-codemap",
+      "source": {
+        "source": "local",
+        "path": "./codex/ast-codemap"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

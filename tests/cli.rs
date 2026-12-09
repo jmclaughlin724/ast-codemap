@@ -2922,7 +2922,7 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         "README.md",
         "assets/logo.svg",
         "assets/icon.png",
-        ".claude-plugin/icon.png",
+        "claude/ast-codemap/.claude-plugin/icon.png",
         "scripts/codemap",
         "scripts/codemap.ps1",
         "skills/ast-codemap/SKILL.md",
@@ -2934,7 +2934,25 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         }
     }
 
+    // Each agent's plugin folder is all that agent caches, so it carries copies of the shared
+    // files; `npm run release:prepare` writes them.
     for (src, dst) in [
+        ("scripts/codemap", "claude/ast-codemap/scripts/codemap"),
+        (
+            "skills/ast-codemap/SKILL.md",
+            "claude/ast-codemap/skills/ast-codemap/SKILL.md",
+        ),
+        ("scripts/codemap", "codex/ast-codemap/scripts/codemap"),
+        (
+            "scripts/codemap.ps1",
+            "codex/ast-codemap/scripts/codemap.ps1",
+        ),
+        (
+            "skills/ast-codemap/SKILL.md",
+            "codex/ast-codemap/skills/ast-codemap/SKILL.md",
+        ),
+        ("mcp.json", "codex/ast-codemap/mcp.json"),
+        ("assets/icon.png", "codex/ast-codemap/assets/icon.png"),
         ("scripts/codemap", "antigravity/ast-codemap/scripts/codemap"),
         (
             "scripts/codemap.ps1",
@@ -2951,7 +2969,28 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         }
     }
 
-    for icon in [".claude-plugin/icon.png", "assets/icon.png"] {
+    // Claude Code runs an npm or Bun install in a plugin whose root holds `package.json` and one of
+    // these lockfiles, and the install cannot be turned off (code.claude.com/docs/en/plugins/
+    // loading.md, "Node.js package dependencies"). The docs site's manifests stay out of it.
+    for npm_file in [
+        "package.json",
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "bun.lock",
+    ] {
+        let path = root.join("claude/ast-codemap").join(npm_file);
+        if path.exists() {
+            bail!(
+                "{} would make Claude Code install npm packages into the plugin",
+                path.display()
+            );
+        }
+    }
+
+    for icon in [
+        "claude/ast-codemap/.claude-plugin/icon.png",
+        "assets/icon.png",
+    ] {
         let bytes = std::fs::read(root.join(icon))?;
         if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
             bail!("{icon} must be a valid PNG");
@@ -2969,7 +3008,8 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
     for versioned in [
         "plugin.json",
         "server.json",
-        ".claude-plugin/plugin.json",
+        "claude/ast-codemap/.claude-plugin/plugin.json",
+        "codex/ast-codemap/plugin.json",
         "antigravity/ast-codemap/plugin.json",
     ] {
         let raw = std::fs::read_to_string(root.join(versioned))?;
@@ -2986,8 +3026,10 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
     for json_file in [
         "mcp.json",
         "glama.json",
-        "hooks/hooks.json",
-        "hooks/codex-hooks.json",
+        ".claude-plugin/marketplace.json",
+        ".agents/plugins/marketplace.json",
+        "claude/ast-codemap/hooks/hooks.json",
+        "codex/ast-codemap/hooks/hooks.json",
         "antigravity/ast-codemap/mcp_config.json",
     ] {
         let raw = std::fs::read_to_string(root.join(json_file))?;

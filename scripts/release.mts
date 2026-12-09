@@ -16,7 +16,7 @@ import type {
   SpawnSyncOptions,
 } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import type { ValidateFunction } from "ajv";
 import { Octokit } from "@octokit/rest";
@@ -127,9 +127,13 @@ function verifyUpstreamManifests(): void {
   const checks: { relPath: string; validate: ValidateFunction }[] = [
     { relPath: "plugin.json", validate: validateAgentPlugin },
     { relPath: "mcp.json", validate: validateAgentPluginsMcp },
+    { relPath: "codex/ast-codemap/plugin.json", validate: validateAgentPlugin },
     { relPath: "antigravity/ast-codemap/plugin.json", validate: validateAntigravityPlugin },
     { relPath: "server.json", validate: validateServerRegistry },
-    { relPath: ".claude-plugin/plugin.json", validate: validateClaudeCodePlugin },
+    {
+      relPath: "claude/ast-codemap/.claude-plugin/plugin.json",
+      validate: validateClaudeCodePlugin,
+    },
     { relPath: ".claude-plugin/marketplace.json", validate: validateClaudeCodeMarketplace },
   ];
   for (const check of checks) {
@@ -203,13 +207,14 @@ function cmdPrepare(version: string | undefined): void {
   });
 
   replaceManifestVersion("plugin.json", validateAgentPlugin, version);
+  replaceManifestVersion("codex/ast-codemap/plugin.json", validateAgentPlugin, version);
   replaceManifestVersion("server.json", validateServerRegistry, version);
   replaceManifestVersion("antigravity/ast-codemap/plugin.json", validateAntigravityPlugin, version);
 
   // Claude Code reads the manifest's version before the marketplace entry's
   // (code.claude.com/docs/en/plugins/loading.md, "How Claude Code computes the version"), so
-  // .claude-plugin/plugin.json holds the plugin's only version.
-  for (const relPath of [".claude-plugin/plugin.json"]) {
+  // the Claude Code manifest holds the plugin's only version.
+  for (const relPath of ["claude/ast-codemap/.claude-plugin/plugin.json"]) {
     replaceVersionInFile(relPath, (raw) => {
       let replaced = false;
       const lines = raw.split("\n").map((line) => {
@@ -227,13 +232,24 @@ function cmdPrepare(version: string | undefined): void {
     });
   }
 
-  const antigravitySyncedFiles: [string, string][] = [
+  // Each agent's plugin folder holds copies, because Claude Code rejects a component path or
+  // symlink that leads outside the plugin (code.claude.com/docs/en/plugins/loading.md, "Paths
+  // that escape the plugin directory") and each agent caches only its plugin folder.
+  const pluginSyncedFiles: [string, string][] = [
+    ["scripts/codemap", "claude/ast-codemap/scripts/codemap"],
+    ["skills/ast-codemap/SKILL.md", "claude/ast-codemap/skills/ast-codemap/SKILL.md"],
+    ["scripts/codemap", "codex/ast-codemap/scripts/codemap"],
+    ["scripts/codemap.ps1", "codex/ast-codemap/scripts/codemap.ps1"],
+    ["skills/ast-codemap/SKILL.md", "codex/ast-codemap/skills/ast-codemap/SKILL.md"],
+    ["mcp.json", "codex/ast-codemap/mcp.json"],
+    ["assets/icon.png", "codex/ast-codemap/assets/icon.png"],
     ["scripts/codemap", "antigravity/ast-codemap/scripts/codemap"],
     ["scripts/codemap.ps1", "antigravity/ast-codemap/scripts/codemap.ps1"],
     ["skills/ast-codemap/SKILL.md", "antigravity/ast-codemap/skills/ast-codemap/SKILL.md"],
     ["assets/logo.svg", "antigravity/ast-codemap/assets/logo.svg"],
   ];
-  for (const [src, dst] of antigravitySyncedFiles) {
+  for (const [src, dst] of pluginSyncedFiles) {
+    mkdirSync(dirname(join(REPO_ROOT, dst)), { recursive: true });
     copyFileSync(join(REPO_ROOT, src), join(REPO_ROOT, dst));
   }
 
@@ -325,7 +341,7 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   execFileSync("npm", ["run", "lint"], INHERIT);
   execFileSync(
     "claude",
-    ["plugin", "validate", "--strict", "--profile", "directory", "."],
+    ["plugin", "validate", "--strict", "--profile", "directory", "claude/ast-codemap"],
     INHERIT,
   );
   execFileSync(

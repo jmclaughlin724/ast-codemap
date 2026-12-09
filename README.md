@@ -224,7 +224,7 @@ claude plugin marketplace add jmclaughlin724/ast-codemap
 claude plugin install --scope user ast-codemap@ast-codemap
 
 # Or --scope project (shared in git) / --scope local (this repo only)
-# Or load a local checkout directly: claude --plugin-dir /path/to/ast-codemap
+# Or load a local checkout directly: claude --plugin-dir /path/to/ast-codemap/claude/ast-codemap
 ```
 
 #### OpenAI Codex

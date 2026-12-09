@@ -18,21 +18,5 @@
     "codeowners",
     "impact-analysis",
     "refactoring"
-  ],
-  "extensions": {
-    "com.openai": {
-      "hooks": "./hooks/codex-hooks.json",
-      "interface": {
-        "developerName": "jmclaughlin724",
-        "websiteUrl": "https://jmclaughlin724.github.io/ast-codemap",
-        "logo": "./assets/icon.png",
-        "composerIcon": "./assets/icon.png",
-        "defaultPrompt": [
-          "Map the most important files in this repository with ast-codemap",
-          "Check the transitive impact and covering tests for my uncommitted changes",
-          "Run ast-codemap diagnostics to check for import cycles or boundary violations"
-        ]
-      }
-    }
-  }
+  ]
 }

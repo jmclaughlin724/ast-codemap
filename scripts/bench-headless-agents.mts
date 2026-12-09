@@ -568,6 +568,9 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
   if (mode === "codemap") {
     env["ENABLE_TOOL_SEARCH"] = "false";
     env["CODEMAP_PROJECT_DIR"] = CODEMAP_DIR;
+    // The plugin folder holds no Cargo.toml, so its launcher runs the version-matched `codemap`
+    // on PATH: the binary this run measures.
+    env["PATH"] = `${dirname(CODEMAP_BIN)}:${process.env["PATH"] ?? ""}`;
   }
 
   const abortController = new AbortController();
@@ -601,7 +604,7 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
         ],
         extraArgs: { "disable-slash-commands": null },
         ...(mode === "codemap"
-          ? { plugins: [{ type: "local", path: REPO_ROOT }] }
+          ? { plugins: [{ type: "local", path: join(REPO_ROOT, "claude", "ast-codemap") }] }
           : { strictMcpConfig: true }),
       },
     })) {

@@ -57,7 +57,11 @@ if (Test-FreshBinary $CacheBin) {
 
 $PkgVer = ""
 $CargoToml = Join-Path $Root "Cargo.toml"
+# The Claude Code plugin folder keeps its manifest in .claude-plugin/; the other plugins keep it at the root.
 $PluginJson = Join-Path $Root "plugin.json"
+if (-not (Test-Path -LiteralPath $PluginJson -PathType Leaf)) {
+  $PluginJson = Join-Path $Root ".claude-plugin/plugin.json"
+}
 if (Test-Path -LiteralPath $CargoToml -PathType Leaf) {
   foreach ($line in (Get-Content -LiteralPath $CargoToml)) {
     $trimmed = $line.Trim()
