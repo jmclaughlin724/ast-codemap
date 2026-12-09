@@ -34,6 +34,7 @@
     "@oxc-node/core": "^1.0.4",
     "@types/node": "^26.6.11",
     "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "js-tiktoken": "^1.0.21",
     "json-schema-to-typescript": "^16.0.0",
     "oxfmt": "^0.82.0",

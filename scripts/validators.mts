@@ -1,0 +1,61 @@
+/**
+ * The one place that binds each JSON Schema to its generated type. Scripts import the
+ * compiled validators from here and construct no Ajv instance of their own.
+ *
+ * Both instances run in Ajv's default strict mode. Two names are declared because no
+ * upstream package defines them:
+ * - `uint` and `uint32` are schemars' integer formats (`schemars` `json_schema_impls/primitives.rs`);
+ *   `ajv-formats` defines `int64`, `double` and `uri` but not these two.
+ * - `example` is an annotation keyword the MCP registry `server.schema.json` uses.
+ */
+
+import { Ajv } from "ajv";
+import type { ValidateFunction } from "ajv";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import diagnosticsOutputSchema from "../docs/_generated/tools/diagnostics.output.schema.json" with { type: "json" };
+import impactOutputSchema from "../docs/_generated/tools/impact.output.schema.json" with { type: "json" };
+import ownershipOutputSchema from "../docs/_generated/tools/ownership.output.schema.json" with { type: "json" };
+import repoMapOutputSchema from "../docs/_generated/tools/repo_map.output.schema.json" with { type: "json" };
+import symbolSearchOutputSchema from "../docs/_generated/tools/symbol_search.output.schema.json" with { type: "json" };
+import type { AgentPluginsManifest } from "../docs/_generated/types/agent-plugin.schema.ts";
+import type { AgentPluginsMCPConfiguration } from "../docs/_generated/types/agent-plugins-mcp.schema.ts";
+import type { AntigravityPluginManifest } from "../docs/_generated/types/antigravity-plugin.schema.ts";
+import type { ClaudeSyncHookOutput } from "../docs/_generated/types/claude-sync-hook-output.schema.ts";
+import type { DiagnosticsOutput } from "../docs/_generated/types/diagnostics.output.schema.ts";
+import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
+import type { ServerJsonDefiningAModelContextProtocolMCPServer } from "../docs/_generated/types/mcp-registry-server.schema.ts";
+import type { OwnershipOutput } from "../docs/_generated/types/ownership.output.schema.ts";
+import type { RepoMapOutput } from "../docs/_generated/types/repo_map.output.schema.ts";
+import type { SymbolSearchOutput } from "../docs/_generated/types/symbol_search.output.schema.ts";
+import agentPluginSchema from "../schemas/manifests/agent-plugin.schema.json" with { type: "json" };
+import agentPluginsMcpSchema from "../schemas/manifests/agent-plugins-mcp.schema.json" with { type: "json" };
+import antigravityPluginSchema from "../schemas/manifests/antigravity-plugin.schema.json" with { type: "json" };
+import claudeSyncHookOutputSchema from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
+import mcpRegistryServerSchema from "../schemas/manifests/mcp-registry-server.schema.json" with { type: "json" };
+
+const ajv2020 = new Ajv2020({ allErrors: true, formats: { uint: true, uint32: true } });
+addFormats(ajv2020);
+const ajvDraft07 = new Ajv({ allErrors: true, keywords: ["example"] });
+addFormats(ajvDraft07);
+
+export const validateRepoMap = ajv2020.compile<RepoMapOutput>(repoMapOutputSchema);
+export const validateDiagnostics = ajv2020.compile<DiagnosticsOutput>(diagnosticsOutputSchema);
+export const validateOwnership = ajv2020.compile<OwnershipOutput>(ownershipOutputSchema);
+export const validateImpact = ajv2020.compile<ImpactOutput>(impactOutputSchema);
+export const validateSymbolSearch = ajv2020.compile<SymbolSearchOutput>(symbolSearchOutputSchema);
+export const validateAgentPlugin = ajv2020.compile<AgentPluginsManifest>(agentPluginSchema);
+export const validateAgentPluginsMcp =
+  ajv2020.compile<AgentPluginsMCPConfiguration>(agentPluginsMcpSchema);
+export const validateAntigravityPlugin =
+  ajv2020.compile<AntigravityPluginManifest>(antigravityPluginSchema);
+export const validateServerRegistry =
+  ajvDraft07.compile<ServerJsonDefiningAModelContextProtocolMCPServer>(mcpRegistryServerSchema);
+export const validateSyncHookOutput = ajvDraft07.compile<ClaudeSyncHookOutput>(
+  claudeSyncHookOutputSchema,
+);
+
+/** The errors of the validator's most recent call, as one line. */
+export function errorsText(validate: ValidateFunction): string {
+  return ajv2020.errorsText(validate.errors);
+}

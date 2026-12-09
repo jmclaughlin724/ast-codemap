@@ -30,20 +30,17 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { PreToolUseHookInput, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { FileEditInput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { Codex } from "@openai/codex-sdk";
-import { Ajv } from "ajv";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { getEncoding } from "js-tiktoken";
 import { z } from "zod";
-import impactOutputJsonSchema from "../docs/_generated/tools/impact.output.schema.json" with { type: "json" };
-import repoMapOutputJsonSchema from "../docs/_generated/tools/repo_map.output.schema.json" with { type: "json" };
-import symbolSearchOutputJsonSchema from "../docs/_generated/tools/symbol_search.output.schema.json" with { type: "json" };
 import claudeAgentSdkPackage from "../node_modules/@anthropic-ai/claude-agent-sdk/package.json" with { type: "json" };
 import codexSdkPackage from "../node_modules/@openai/codex-sdk/package.json" with { type: "json" };
-import type { ClaudeSyncHookOutput } from "../docs/_generated/types/claude-sync-hook-output.schema.ts";
-import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
-import type { RepoMapOutput } from "../docs/_generated/types/repo_map.output.schema.ts";
-import type { SymbolSearchOutput } from "../docs/_generated/types/symbol_search.output.schema.ts";
-import claudeSyncHookOutputJsonSchema from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
+import {
+  errorsText,
+  validateImpact,
+  validateRepoMap,
+  validateSymbolSearch,
+  validateSyncHookOutput,
+} from "./validators.mts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`Benchmark script must execute from a .mts module, got ${import.meta.filename}`);
@@ -130,14 +127,6 @@ const AGENT_META: Record<AgentId, AgentMeta> = {
 
 const ALL_AGENTS: AgentId[] = ["claude", "codex", "antigravity", "hermes"];
 
-const ajv2020 = new Ajv2020({ strict: false, allErrors: true });
-const ajvDraft07 = new Ajv({ strict: false, allErrors: true });
-const validateImpact = ajv2020.compile<ImpactOutput>(impactOutputJsonSchema);
-const validateRepoMap = ajv2020.compile<RepoMapOutput>(repoMapOutputJsonSchema);
-const validateSymbolSearch = ajv2020.compile<SymbolSearchOutput>(symbolSearchOutputJsonSchema);
-const validateSyncHookOutput = ajvDraft07.compile<ClaudeSyncHookOutput>(
-  claudeSyncHookOutputJsonSchema,
-);
 const AgyJsonOutputSchema = z.object({
   conversation_id: z.string().optional(),
   conversationId: z.string().optional(),
@@ -593,7 +582,7 @@ function measurePayloadBpe(): PayloadMetrics {
     const hookParsed: unknown = JSON.parse(hookOut);
     if (!validateSyncHookOutput(hookParsed)) {
       throw new Error(
-        `codemap hook pre-edit output fails SyncHookJSONOutput: ${ajvDraft07.errorsText(validateSyncHookOutput.errors)}`,
+        `codemap hook pre-edit output fails SyncHookJSONOutput: ${errorsText(validateSyncHookOutput)}`,
       );
     }
     const specific = hookParsed.hookSpecificOutput;
@@ -669,7 +658,7 @@ function measurePayloadBpe(): PayloadMetrics {
   );
   if (!validateSymbolSearch(symJson)) {
     throw new Error(
-      `codemap symbols --json fails its output schema: ${ajv2020.errorsText(validateSymbolSearch.errors)}`,
+      `codemap symbols --json fails its output schema: ${errorsText(validateSymbolSearch)}`,
     );
   }
   const slCm = measure(symText);
@@ -816,9 +805,7 @@ function setupWorktrees(): void {
     ),
   );
   if (!validateImpact(verifyImp)) {
-    throw new Error(
-      `codemap impact --json fails its output schema: ${ajv2020.errorsText(validateImpact.errors)}`,
-    );
+    throw new Error(`codemap impact --json fails its output schema: ${errorsText(validateImpact)}`);
   }
   const verifyMap: unknown = JSON.parse(
     execFileSync(
@@ -835,9 +822,7 @@ function setupWorktrees(): void {
     ),
   );
   if (!validateRepoMap(verifyMap)) {
-    throw new Error(
-      `codemap map --json fails its output schema: ${ajv2020.errorsText(validateRepoMap.errors)}`,
-    );
+    throw new Error(`codemap map --json fails its output schema: ${errorsText(validateRepoMap)}`);
   }
   const verifySym: unknown = JSON.parse(
     execFileSync(CODEMAP_BIN, ["symbols", "Environment", "--json"], {
@@ -847,7 +832,7 @@ function setupWorktrees(): void {
   );
   if (!validateSymbolSearch(verifySym)) {
     throw new Error(
-      `codemap symbols --json fails its output schema: ${ajv2020.errorsText(validateSymbolSearch.errors)}`,
+      `codemap symbols --json fails its output schema: ${errorsText(validateSymbolSearch)}`,
     );
   }
 

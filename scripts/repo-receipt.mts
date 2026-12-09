@@ -14,18 +14,17 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { render } from "takumi-js";
 import type { FontLoader } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
-import diagnosticsOutputSchema from "../docs/_generated/tools/diagnostics.output.schema.json" with { type: "json" };
-import impactOutputSchema from "../docs/_generated/tools/impact.output.schema.json" with { type: "json" };
-import ownershipOutputSchema from "../docs/_generated/tools/ownership.output.schema.json" with { type: "json" };
-import repoMapOutputSchema from "../docs/_generated/tools/repo_map.output.schema.json" with { type: "json" };
-import type { DiagnosticsOutput } from "../docs/_generated/types/diagnostics.output.schema.ts";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
-import type { OwnershipOutput } from "../docs/_generated/types/ownership.output.schema.ts";
-import type { RepoMapOutput } from "../docs/_generated/types/repo_map.output.schema.ts";
+import {
+  errorsText,
+  validateDiagnostics,
+  validateImpact,
+  validateOwnership,
+  validateRepoMap,
+} from "./validators.mts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`Receipt script must execute from a .mts module, got ${import.meta.filename}`);
@@ -63,12 +62,6 @@ const PALETTE = {
 
 const DISPLAY = '"Hanken Grotesk"';
 const MONO = '"IBM Plex Mono"';
-
-const ajv = new Ajv2020({ strict: false, allErrors: true });
-const validateRepoMap = ajv.compile<RepoMapOutput>(repoMapOutputSchema);
-const validateDiagnostics = ajv.compile<DiagnosticsOutput>(diagnosticsOutputSchema);
-const validateOwnership = ajv.compile<OwnershipOutput>(ownershipOutputSchema);
-const validateImpact = ajv.compile<ImpactOutput>(impactOutputSchema);
 
 interface ReceiptStat {
   label: string;
@@ -152,15 +145,15 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
   const t0 = performance.now();
   const map: unknown = JSON.parse(runCodemapRaw(repoDir, ["map", "--limit", "5", "--json"]));
   if (!validateRepoMap(map)) {
-    throw new Error(`codemap map --json: ${ajv.errorsText(validateRepoMap.errors)}`);
+    throw new Error(`codemap map --json: ${errorsText(validateRepoMap)}`);
   }
   const diag: unknown = JSON.parse(runCodemapRaw(repoDir, ["diagnostics", "--json"]));
   if (!validateDiagnostics(diag)) {
-    throw new Error(`codemap diagnostics --json: ${ajv.errorsText(validateDiagnostics.errors)}`);
+    throw new Error(`codemap diagnostics --json: ${errorsText(validateDiagnostics)}`);
   }
   const owners: unknown = JSON.parse(runCodemapRaw(repoDir, ["owners", "--json"]));
   if (!validateOwnership(owners)) {
-    throw new Error(`codemap owners --json: ${ajv.errorsText(validateOwnership.errors)}`);
+    throw new Error(`codemap owners --json: ${errorsText(validateOwnership)}`);
   }
   const topHub = map.files[0];
   let topImpact: ImpactOutput | null = null;

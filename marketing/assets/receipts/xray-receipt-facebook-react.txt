@@ -2,7 +2,7 @@
 │ AST-CODEMAP REPO X-RAY RECEIPT · facebook/react                          │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ AST FILES: 3674   |   TRACKED: 236                                       │
-│ QUERY TIME: 566 ms   |   LANGUAGES: TYPESCRIPT · JAVASCRIPT · RUST       │
+│ QUERY TIME: 543 ms   |   LANGUAGES: TYPESCRIPT · JAVASCRIPT · RUST       │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ TOP 5 PAGERANK ARCHITECTURAL HUBS                                        │
 │   #1 compiler/packages/snap/src/sprout/shared-runtime.ts (546 direct · 5 │
@@ -13,6 +13,6 @@
 ├──────────────────────────────────────────────────────────────────────────┤
 │ HOTSPOT: compiler/packages/snap/src/sprout/shared-runtime.ts -> 549 deps │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ HEALTH: 1 cycles · 0 boundary errs · 158 unresolved                      │
+│ HEALTH: 1 cycles · 0 boundary errs · 157 unresolved                      │
 │ Generate yours: codemap init --local && codemap map                      │
 └──────────────────────────────────────────────────────────────────────────┘

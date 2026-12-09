@@ -51,7 +51,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - Running the scripts prints no "unknown format" line.
 - Check: `npm run marketing:receipt -- --all-presets && npm run bench:agents -- --payloads-only`
 - Predecessors: T1.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; `npm run marketing:receipt -- --all-presets && npm run bench:agents -- --payloads-only` exit 0 with no "unknown format" line; `grep` finds no `strict: false` under `scripts/`. The draft-07 instance also declares the `example` keyword, which the MCP registry schema uses and strict mode rejects.
 
 ## T4. One declaration per repo-owned TypeScript output
 

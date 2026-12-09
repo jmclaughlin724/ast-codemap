@@ -21,20 +21,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { Ajv } from "ajv";
 import type { ValidateFunction } from "ajv";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
-import diagnosticsOutputSchema from "../docs/_generated/tools/diagnostics.output.schema.json" with { type: "json" };
-import type { AgentPluginsManifest } from "../docs/_generated/types/agent-plugin.schema.ts";
-import type { AgentPluginsMCPConfiguration } from "../docs/_generated/types/agent-plugins-mcp.schema.ts";
-import type { AntigravityPluginManifest } from "../docs/_generated/types/antigravity-plugin.schema.ts";
-import type { DiagnosticsOutput } from "../docs/_generated/types/diagnostics.output.schema.ts";
-import type { ServerJsonDefiningAModelContextProtocolMCPServer } from "../docs/_generated/types/mcp-registry-server.schema.ts";
-import agentPluginSchema from "../schemas/manifests/agent-plugin.schema.json" with { type: "json" };
-import agentPluginsMcpSchema from "../schemas/manifests/agent-plugins-mcp.schema.json" with { type: "json" };
-import antigravityPluginSchema from "../schemas/manifests/antigravity-plugin.schema.json" with { type: "json" };
-import mcpRegistryServerSchema from "../schemas/manifests/mcp-registry-server.schema.json" with { type: "json" };
+import {
+  errorsText,
+  validateAgentPlugin,
+  validateAgentPluginsMcp,
+  validateAntigravityPlugin,
+  validateDiagnostics,
+  validateServerRegistry,
+} from "./validators.mts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`Release script must execute from a .mts module, got ${import.meta.filename}`);
@@ -100,17 +96,6 @@ const GhReleaseSchema = z.object({
     )
     .default([]),
 });
-
-const ajv2020 = new Ajv2020({ strict: false, allErrors: true });
-const ajvDraft07 = new Ajv({ strict: false, allErrors: true });
-const validateAgentPlugin = ajv2020.compile<AgentPluginsManifest>(agentPluginSchema);
-const validateAgentPluginsMcp =
-  ajv2020.compile<AgentPluginsMCPConfiguration>(agentPluginsMcpSchema);
-const validateAntigravityPlugin =
-  ajv2020.compile<AntigravityPluginManifest>(antigravityPluginSchema);
-const validateServerRegistry =
-  ajvDraft07.compile<ServerJsonDefiningAModelContextProtocolMCPServer>(mcpRegistryServerSchema);
-const validateDiagnostics = ajv2020.compile<DiagnosticsOutput>(diagnosticsOutputSchema);
 
 interface RunOptions {
   capture?: boolean;
@@ -290,32 +275,16 @@ function verifyBenchStampedManifest(relPath: string, npmScript: string, version:
 }
 
 function verifyUpstreamManifests(): void {
-  const checks: { relPath: string; validate: ValidateFunction; errorsText: () => string }[] = [
-    {
-      relPath: "plugin.json",
-      validate: validateAgentPlugin,
-      errorsText: () => ajv2020.errorsText(validateAgentPlugin.errors),
-    },
-    {
-      relPath: "mcp.json",
-      validate: validateAgentPluginsMcp,
-      errorsText: () => ajv2020.errorsText(validateAgentPluginsMcp.errors),
-    },
-    {
-      relPath: "antigravity/ast-codemap/plugin.json",
-      validate: validateAntigravityPlugin,
-      errorsText: () => ajv2020.errorsText(validateAntigravityPlugin.errors),
-    },
-    {
-      relPath: "server.json",
-      validate: validateServerRegistry,
-      errorsText: () => ajvDraft07.errorsText(validateServerRegistry.errors),
-    },
+  const checks: { relPath: string; validate: ValidateFunction }[] = [
+    { relPath: "plugin.json", validate: validateAgentPlugin },
+    { relPath: "mcp.json", validate: validateAgentPluginsMcp },
+    { relPath: "antigravity/ast-codemap/plugin.json", validate: validateAntigravityPlugin },
+    { relPath: "server.json", validate: validateServerRegistry },
   ];
   for (const check of checks) {
     const manifest: unknown = JSON.parse(readFileSync(join(REPO_ROOT, check.relPath), "utf8"));
     if (!check.validate(manifest)) {
-      fail(`${check.relPath} fails its upstream schema: ${check.errorsText()}`);
+      fail(`${check.relPath} fails its upstream schema: ${errorsText(check.validate)}`);
     }
     log(`✓ ${check.relPath} matches its upstream schema`);
   }
@@ -366,18 +335,14 @@ function cmdPrepare(version: string | undefined): void {
   replaceVersionInFile("plugin.json", (raw) => {
     const manifest: unknown = JSON.parse(raw);
     if (!validateAgentPlugin(manifest)) {
-      fail(
-        `plugin.json fails its upstream schema: ${ajv2020.errorsText(validateAgentPlugin.errors)}`,
-      );
+      fail(`plugin.json fails its upstream schema: ${errorsText(validateAgentPlugin)}`);
     }
     return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
   });
   replaceVersionInFile("server.json", (raw) => {
     const manifest: unknown = JSON.parse(raw);
     if (!validateServerRegistry(manifest)) {
-      fail(
-        `server.json fails its upstream schema: ${ajvDraft07.errorsText(validateServerRegistry.errors)}`,
-      );
+      fail(`server.json fails its upstream schema: ${errorsText(validateServerRegistry)}`);
     }
     return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
   });
@@ -385,7 +350,7 @@ function cmdPrepare(version: string | undefined): void {
     const manifest: unknown = JSON.parse(raw);
     if (!validateAntigravityPlugin(manifest)) {
       fail(
-        `antigravity/ast-codemap/plugin.json fails its upstream schema: ${ajv2020.errorsText(validateAntigravityPlugin.errors)}`,
+        `antigravity/ast-codemap/plugin.json fails its upstream schema: ${errorsText(validateAntigravityPlugin)}`,
       );
     }
     return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
@@ -464,7 +429,7 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   const diag: unknown = JSON.parse(diagRaw);
   if (!validateDiagnostics(diag)) {
     fail(
-      `./scripts/codemap diagnostics --json fails its output schema: ${ajv2020.errorsText(validateDiagnostics.errors)}`,
+      `./scripts/codemap diagnostics --json fails its output schema: ${errorsText(validateDiagnostics)}`,
     );
   }
   if (
