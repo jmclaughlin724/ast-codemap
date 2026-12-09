@@ -9,6 +9,18 @@ export type TaskId = "blast_radius" | "package_map" | "symbol_lookup";
 export type RunMode = "default" | "codemap";
 
 /** One agent run of one task in one mode. */
+/**
+ * One model call of a Claude run, in the order the SDK streamed them: the tools the call asked
+ * for and the input tokens it sent. Output tokens are left out because the SDK's assistant
+ * messages carry the usage at message start; the result message holds the run's output total.
+ */
+export interface RunStep {
+  tools: string[];
+  input_tokens: number;
+  cache_creation_input_tokens: number;
+  cache_read_input_tokens: number;
+}
+
 export interface RunMetrics {
   agent: AgentId;
   mode: RunMode;
@@ -30,6 +42,7 @@ export interface RunMetrics {
   recall_pct?: number | null | undefined;
   accuracy_detail?: string | undefined;
   answer_preview?: string | undefined;
+  steps?: RunStep[] | undefined;
 }
 
 export interface TaskComparison {

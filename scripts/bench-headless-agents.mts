@@ -45,6 +45,7 @@ import type {
   PayloadMetrics,
   RunMetrics,
   RunMode,
+  RunStep,
   TaskId,
 } from "./report-types.ts";
 
@@ -680,6 +681,7 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
   let result: SDKResultMessage | null = null;
   let toolCalls = 0;
   let codemapCalls = 0;
+  const steps = new Map<string, RunStep>();
   try {
     for await (const message of query({
       prompt: task.prompt,
@@ -709,8 +711,25 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
       if (message.type === "result") {
         result = message;
       } else if (message.type === "assistant") {
+        const usage = message.message.usage;
+        if (usage.cache_creation_input_tokens === null || usage.cache_read_input_tokens === null) {
+          throw new Error(
+            `claude [${mode}/${task.id}] message ${message.message.id} reports no cache usage`,
+          );
+        }
+        let step = steps.get(message.message.id);
+        if (step === undefined) {
+          step = {
+            tools: [],
+            input_tokens: usage.input_tokens,
+            cache_creation_input_tokens: usage.cache_creation_input_tokens,
+            cache_read_input_tokens: usage.cache_read_input_tokens,
+          };
+          steps.set(message.message.id, step);
+        }
         for (const block of message.message.content) {
           if (block.type === "tool_use") {
+            step.tools.push(block.name);
             toolCalls += 1;
             if (block.name.includes("codemap")) {
               codemapCalls += 1;
@@ -752,6 +771,7 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     turns: result.num_turns,
     tool_calls: toolCalls,
     codemap_tool_calls: codemapCalls,
+    steps: [...steps.values()],
     duration_ms: result.duration_ms,
     cost_usd: Number(result.total_cost_usd.toFixed(4)),
     ...grade,

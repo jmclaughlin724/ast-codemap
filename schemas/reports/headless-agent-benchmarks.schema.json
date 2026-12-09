@@ -354,6 +354,12 @@
         "spillovers": {
           "type": "number"
         },
+        "steps": {
+          "items": {
+            "$ref": "#/definitions/RunStep"
+          },
+          "type": "array"
+        },
         "task": {
           "$ref": "#/definitions/TaskId"
         },
@@ -373,6 +379,33 @@
     "RunMode": {
       "enum": ["default", "codemap"],
       "type": "string"
+    },
+    "RunStep": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_creation_input_tokens": {
+          "type": "number"
+        },
+        "cache_read_input_tokens": {
+          "type": "number"
+        },
+        "input_tokens": {
+          "type": "number"
+        },
+        "tools": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tools",
+        "input_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens"
+      ],
+      "type": "object"
     },
     "SymbolLookupPayload": {
       "additionalProperties": false,
