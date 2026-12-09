@@ -2944,7 +2944,6 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
 
     for json_file in [
         "mcp.json",
-        ".mcp.json",
         "glama.json",
         "hooks/hooks.json",
         "hooks/codex-hooks.json",

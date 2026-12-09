@@ -229,7 +229,7 @@ When Antigravity, Hermes, or Codex launches a plugin's stdio MCP server (`script
 | Feature                            | Claude Code                                            | OpenAI Codex                                                            | Google Antigravity                                                  | Hermes Agent                                                       |
 | ---------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | **1-command plugin install**       | `claude plugin install` or `--plugin-dir`              | `codex plugin marketplace add` + `add`                                  | `agy plugin install ./antigravity/ast-codemap`                      | `hermes plugins install` + `enable`                                |
-| **7 read-only MCP tools**          | Yes (`.mcp.json`)                                      | Yes (`mcp.json` or `codex mcp add`)                                     | Yes (`antigravity/ast-codemap/mcp_config.json`)                     | Yes (`mcp.json` or `config.yaml`)                                  |
+| **7 read-only MCP tools**          | Yes (`mcpServers` in `.claude-plugin/plugin.json`)     | Yes (`mcp.json` or `codex mcp add`)                                     | Yes (`antigravity/ast-codemap/mcp_config.json`)                     | Yes (`mcp.json` or `config.yaml`)                                  |
 | **Progressive skill (`SKILL.md`)** | Auto-loaded (`skills/ast-codemap/`)                    | Auto-loaded (`skills/ast-codemap/`)                                     | Auto-loaded (`/ast-codemap`)                                        | Auto-loaded (`skills_list`)                                        |
 | **SessionStart context injection** | `additionalContext` + `watchPaths`                     | `additionalContext` (generated Codex wire schema)                       | `injectSteps` system message (`antigravity/ast-codemap/hooks.json`) | Not wired in shell hooks (use MCP + skill)                         |
 | **Edit-loop hooks**                | `PreToolUse` + `PostToolUse` (`matcher` `Edit\|Write`) | `PreToolUse` + `PostToolUse` (`matcher` `^apply_patch$`) + `SessionEnd` | `PostToolUse` (`matcher` `edit_file`, `write_file`)                 | Not wired in shell hooks (see missing upstream capabilities below) |
@@ -241,7 +241,7 @@ All manifests, wire schemas, and validation gates were tested against the latest
 
 | Platform               | Verified CLI / Runtime                         | Applicable SDK / Spec                                                           | Manifests shipped in `ast-codemap`                                                                                                                                                                                       |
 | ---------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Claude Code**        | `claude 2.1.337`                               | `@anthropic-ai/claude-agent-sdk@0.3.337`                                        | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.mcp.json`, `hooks/hooks.json`, `skills/ast-codemap/SKILL.md`                                                                                          |
+| **Claude Code**        | `claude 2.1.337`                               | `@anthropic-ai/claude-agent-sdk@0.3.337`                                        | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/hooks.json`, `skills/ast-codemap/SKILL.md`                                                                                                       |
 | **OpenAI Codex**       | `codex-cli 0.172.0+` (`@openai/codex@0.174.0`) | **Agent Plugins v1.0.0** (`extensions["com.openai"]`) + Codex hook JSON Schemas | `plugin.json`, `.claude-plugin/marketplace.json`, `mcp.json`, `hooks/codex-hooks.json`, `skills/ast-codemap/SKILL.md`                                                                                                    |
 | **Google Antigravity** | Antigravity `v2.38.0` / `agy 1.5.27`           | `https://antigravity.google/schemas/v1/plugin.json`                             | `antigravity/ast-codemap/plugin.json`, `antigravity/ast-codemap/mcp_config.json`, `antigravity/ast-codemap/hooks.json`, `antigravity/ast-codemap/assets/logo.svg`, `antigravity/ast-codemap/skills/ast-codemap/SKILL.md` |
 | **Nous Hermes Agent**  | Hermes Agent `v0.22.4+` (`v0.23.6`)            | Portable **Agent Plugins v1.0.0** (`agent-plugins.org`)                         | `plugin.json`, `mcp.json`, `skills/ast-codemap/SKILL.md`                                                                                                                                                                 |
@@ -283,7 +283,6 @@ Every agent harness reads its own manifest paths in `ast-codemap` without collid
 - ast-codemap/
   - plugin.json (Portable Agent Plugins v1.0.0 — Hermes & Codex `extensions["com.openai"]`)
   - mcp.json (Portable Agent Plugins v1.0.0 stdio MCP — Hermes & Codex)
-  - .mcp.json (Claude Code stdio MCP)
   - README.md (Shared plugin overview & docs)
   - assets/
     - logo.svg (1:1 square vector icon)
@@ -298,7 +297,7 @@ Every agent harness reads its own manifest paths in `ast-codemap` without collid
     - hooks.json (Claude Code lifecycle hooks; edit hooks match `Edit|Write`)
     - codex-hooks.json (OpenAI Codex lifecycle hooks with Unix `command` + Windows `commandWindows`)
   - .claude-plugin/
-    - plugin.json (Claude Code plugin manifest with `icon`)
+    - plugin.json (Claude Code plugin manifest with `icon` and the stdio MCP server in `mcpServers`)
     - icon.png (1024×1024 RGBA PNG icon for Claude Code Plugin Directory)
     - marketplace.json (Shared marketplace discovered by Claude Code and Codex)
   - antigravity/

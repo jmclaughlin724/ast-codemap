@@ -14,7 +14,7 @@
 - Work on `master`. Push and release only when the user asks (decision, 2026-12-09).
 - `docs/_generated/` is written by `CODEMAP_UPDATE_DOCS=1 cargo test --test cli docs_reference_is_current`. Edit the Rust owner, not the generated file.
 - `antigravity/ast-codemap/` holds copies of `scripts/codemap`, `scripts/codemap.ps1`, the skill and the logo. `release:prepare` writes them; edit the originals.
-- `.mcp.json` is the plugin's server entry. Claude Code also reads it as project configuration in this repository, where `${CLAUDE_PLUGIN_ROOT}` is unset, so the project-scope `ast-codemap` server does not start here. The installed plugin's server does.
+- The Claude Code plugin declares its MCP server in `mcpServers` of `.claude-plugin/plugin.json`. Add no root `.mcp.json`, because Claude Code also reads that file as this repository's project configuration, where `${CLAUDE_PLUGIN_ROOT}` is unset and the server fails to start. Check: `claude mcp list` in this repository lists no failed `ast-codemap` server.
 - The index file name holds `SCHEMA_VERSION` (`src/store.rs`). Raise it when a table or column changes, because an older index is not migrated.
 
 ## Rust source

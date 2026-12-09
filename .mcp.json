@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "ast-codemap": {
-      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
-      "args": ["mcp"]
-    }
-  }
-}
