@@ -88,7 +88,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - Deleting one `estimates.json` makes the example exit non-zero with the `cargo bench --bench codemap` hint.
 - Check: `CODEMAP_WRITE_VISUAL_WIDGETS=1 cargo run --release --example agent_vs_codemap && cargo clippy --all-targets -- -D warnings`
 - Predecessors: T1.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; `CODEMAP_WRITE_VISUAL_WIDGETS=1 cargo run --release --example agent_vs_codemap` and `cargo clippy --all-targets -- -D warnings` exit 0; with one `estimates.json` moved away the example exits 1 with the `cargo bench --bench codemap` hint. The widgets JSON holds numbers only and validates against `schemas/reports/visual-widgets.schema.json`. Not measurable through a public API: type-only edges excluded from cycles (`Graph.out` is private), a co-change partner in the depth-1 React fetch, barrel-routed dependents (depth only).
 
 ## T6. The benchmark script writes only what it measured
 
@@ -124,7 +124,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - A captured output file from each CLI validates against its generated schema.
 - Check: `npm run bench:agents -- --only antigravity,hermes --tasks blast_radius --merge`
 - Predecessors: T4, T6. The Antigravity capture needs Gemini quota, which `agy usage` shows returning on `2026-12-13`; Hermes does not wait for it.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; One captured `agy -p --output-format json` result, its four transcript steps, and one Hermes usage file each validate against the schemas generated from `scripts/report-types.ts`; no alternate-name chain, mtime search or `?? 0` default remains. `hermes --safe-mode` needs an explicit model, so the default run reuses the codemap run's provider and model (tested: exit 0). The Antigravity capture used `claude-sonnet-5-5-low` because the Gemini quota is 0% until 2026-12-13.
 
 ## T8. OG cards render from the generated data
 
@@ -171,7 +171,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - In the built pages, each interaction updates its panel, checked in the browser pane.
 - Check: `npm run check && npm run build`
 - Predecessors: T1, T4, T5.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; `npm run check && npm run build` exit 0 on the T10 files; a wrong field name in `components/scripts/overview-content.ts` failed `npm run check` with ts(2551) and was reverted; no `is:inline` in the three components; no `NaN`, `undefined` or `Infinity` in the built pages; each interaction was checked in the browser pane.
 
 ## T11. Explain the Claude codemap-mode token count
 

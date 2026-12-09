@@ -1,83 +1,60 @@
 ---
 import { withBase } from "blume/components/islands/base-path.ts";
-import headlessBench from "../docs/_generated/headless-agent-benchmarks.json";
-import visualWidgets from "../docs/_generated/visual-widgets.json";
+import {
+  HEADLESS_METRIC_TABS,
+  accuracyTasks,
+  headlessPanels,
+  headlessTaskTabs,
+  microRows,
+  payloadFootprint,
+} from "./scripts/benchmark-content.ts";
+import { widgets } from "./scripts/measurements.ts";
 
-const agentsWithBase = Object.fromEntries(
-  Object.entries(headlessBench.agents).map(([id, ag]) => [
-    id,
-    { ...ag, logoUrl: withBase(ag.logo) },
-  ])
-);
-
-const accuracyTasks = visualWidgets.benchmarks.tasks;
-const impactTask = accuracyTasks.find((task) => task.id === "impact");
-if (impactTask === undefined) {
-  throw new Error('visual-widgets.json: benchmarks.tasks has no "impact" record');
-}
-const resyncBench = visualWidgets.benchmarks.micro.find((bench) => bench.name === "index/resync_unchanged");
-if (resyncBench === undefined) {
-  throw new Error('visual-widgets.json: benchmarks.micro has no "index/resync_unchanged" record');
-}
-const pagerankBench = visualWidgets.benchmarks.micro.find((bench) => bench.name === "graph/load_and_pagerank");
-if (pagerankBench === undefined) {
-  throw new Error('visual-widgets.json: benchmarks.micro has no "graph/load_and_pagerank" record');
+const tasks = accuracyTasks();
+const selectedTask = tasks.find((task) => task.id === "impact");
+if (selectedTask === undefined) {
+  throw new Error('BenchmarkDeck: accuracyTasks() has no "impact" task');
 }
 
-const indexedFiles = headlessBench.corpus.indexed_files;
-const indexDbBytes = visualWidgets.measured.index_db_bytes;
-const bytesPerMib = 1024 * 1024;
+const chartBaseY = 180;
+const chartHeight = chartBaseY - 28;
+const gridLines = [0, 25, 50, 75, 100].map((pct) => ({
+  pct,
+  y: chartBaseY - (pct / 100) * chartHeight,
+}));
+const bars = tasks.map((task, index) => ({
+  task,
+  x: 58 + index * 164,
+  defaultHeight: Math.max(4, (task.withoutCodemap.pct / 100) * chartHeight),
+  codemapHeight: (task.withCodemap.pct / 100) * chartHeight,
+}));
+const defaultBarWidth = (pct: number): string => `${String(Math.max(2, pct))}%`;
 
-const clientBench = {
-  corpus: { indexed_files: indexedFiles, index_db_bytes: indexDbBytes },
-  scale: { resync_ms: resyncBench.val, pagerank_ms: pagerankBench.val },
-  headlessTasks: headlessBench.tasks,
-  payloads: headlessBench.payloads,
-  agents: agentsWithBase,
-  tasks: accuracyTasks,
-  micro: visualWidgets.benchmarks.micro,
-};
+const footprint = payloadFootprint();
 
-const formatBytes = (bytes: number): string => {
-  if (bytes < 1000) return `${Math.round(bytes)} B`;
-  if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} KB`;
-  return `${(bytes / 1_000_000).toFixed(2)} MB`;
-};
-const formatTokens = (tokens: number): string => {
-  if (tokens < 1000) return `${Math.round(tokens)} tok`;
-  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(1)}k tok`;
-  return `${(tokens / 1_000_000).toFixed(2)}M tok`;
-};
-const formatMultiple = (ratio: number): string => (ratio >= 20 ? `${Math.round(ratio)}×` : `${ratio.toFixed(1)}×`);
+const taskTabs = headlessTaskTabs();
+const [selectedTaskTab] = taskTabs;
+const [selectedMetricTab] = HEADLESS_METRIC_TABS;
+if (selectedTaskTab === undefined || selectedMetricTab === undefined) {
+  throw new Error("BenchmarkDeck: the headless panel has no task tab or no metric tab");
+}
+const panels = headlessPanels((logo) => withBase(logo));
+const tabChoice = new Intl.ListFormat("en", { style: "long", type: "disjunction" });
 
-const blastRadius = headlessBench.payloads.blast_radius;
-const packageMap = headlessBench.payloads.package_map;
-const symbolLookup = headlessBench.payloads.symbol_lookup;
-const blastRadiusTokenRatio = blastRadius.default_tokens_o200k / blastRadius.codemap_tokens_o200k;
-const packageMapTokenRatio = packageMap.default_tokens_o200k / packageMap.codemap_tokens_o200k;
-const symbolLookupTokenRatio = symbolLookup.default_tokens_o200k / symbolLookup.codemap_tokens_o200k;
-const minTokenRatio = Math.min(blastRadiusTokenRatio, packageMapTokenRatio, symbolLookupTokenRatio);
-const maxTokenRatio = Math.max(blastRadiusTokenRatio, packageMapTokenRatio, symbolLookupTokenRatio);
-
-const sliderMin = 200;
-const sliderMax = 10_000;
-const sliderStep = 20;
-const sliderFillPct = (((indexedFiles - sliderMin) / (sliderMax - sliderMin)) * 100).toFixed(1);
+const micro = microRows();
 ---
 
 <div class="cm-rl-bd not-prose my-6 grid gap-5" id="cm-bd-root">
-  <script type="application/json" id="cm-bd-headless-data" set:html={JSON.stringify(clientBench)} />
-
   <!-- Section 1: Interactive Head-to-Head Accuracy Deck -->
   <section class="co-card grid gap-5 p-5 sm:p-6" aria-label="Interactive head-to-head accuracy benchmark">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <p class="co-label m-0 flex items-center gap-2">
           <span class="co-dot-brand" aria-hidden="true"></span>
-          <span>facebook/react</span>
+          <span>{widgets.corpus.repo}</span>
         </p>
         <h2 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
-          Finding accuracy <span class="co-quiet">across {accuracyTasks.length} real tasks</span>
+          Finding accuracy <span class="co-quiet">across {tasks.length} real tasks</span>
         </h2>
       </div>
       <div
@@ -85,7 +62,22 @@ const sliderFillPct = (((indexedFiles - sliderMin) / (sliderMax - sliderMin)) * 
         id="cm-bd-tabs"
         role="tablist"
         aria-label="Measured benchmark tasks"
-      ></div>
+      >
+        {tasks.map((task) => (
+          <button
+            type="button"
+            role="tab"
+            data-bd-task={task.id}
+            aria-selected={task.id === selectedTask.id ? "true" : "false"}
+            data-default-score={task.withoutCodemap.score}
+            data-default-description={task.withoutCodemap.description}
+            data-default-bar-width={defaultBarWidth(task.withoutCodemap.pct)}
+            data-codemap-score={task.withCodemap.score}
+            data-codemap-description={task.withCodemap.description}
+            data-codemap-bar-width={`${String(task.withCodemap.pct)}%`}
+          >{task.label}</button>
+        ))}
+      </div>
     </div>
 
     <!-- Interactive Runlit SVG Bar Chart -->
@@ -95,8 +87,31 @@ const sliderFillPct = (((indexedFiles - sliderMin) / (sliderMax - sliderMin)) * 
         id="cm-bd-acc-svg"
         viewBox="0 0 900 228"
         role="img"
-        aria-label={`Grouped bar chart comparing finding accuracy of Default Glob/Grep search versus ast-codemap across ${accuracyTasks.length} engineering tasks`}
-      ></svg>
+        aria-label={`Grouped bar chart comparing finding accuracy of Default Glob/Grep search versus ast-codemap across ${tasks.length} engineering tasks`}
+      >
+        {gridLines.map((line) => (
+          <Fragment>
+            <line x1="48" y1={line.y} x2="884" y2={line.y} class="axis-line" stroke-dasharray={line.pct === 0 ? "0" : "3 4"} />
+            <text x="40" y={line.y + 4} text-anchor="end" class="axis-t">{line.pct}%</text>
+          </Fragment>
+        ))}
+        {bars.map((bar) => (
+          <g
+            class:list={["bar-group", { "is-sel": bar.task.id === selectedTask.id }]}
+            data-bd-task={bar.task.id}
+            role="button"
+            tabindex="0"
+            aria-label={`Select ${bar.task.short}`}
+          >
+            <rect x={bar.x} y="10" width="150" height="208" rx="10" class="bar-bg" />
+            <rect x={bar.x + 22} y={chartBaseY - bar.defaultHeight} width="42" height={bar.defaultHeight} rx="4" fill="var(--muted-foreground)" fill-opacity="0.55" />
+            <text x={bar.x + 43} y={chartBaseY - bar.defaultHeight - 6} text-anchor="middle" class="val-def">{bar.task.withoutCodemap.pct.toFixed(1)}%</text>
+            <rect x={bar.x + 82} y={chartBaseY - bar.codemapHeight} width="42" height={bar.codemapHeight} rx="4" fill="var(--brand)" />
+            <text x={bar.x + 103} y={chartBaseY - bar.codemapHeight - 6} text-anchor="middle" class="val-cm">{bar.task.withCodemap.pct}%</text>
+            <text x={bar.x + 75} y="204" text-anchor="middle" class="cat-t">{bar.task.short}</text>
+          </g>
+        ))}
+      </svg>
     </div>
 
     <!-- Side-by-Side Hairline Comparison -->
@@ -104,25 +119,41 @@ const sliderFillPct = (((indexedFiles - sliderMin) / (sliderMax - sliderMin)) * 
       <article class="flex flex-col justify-between gap-4 p-5">
         <div class="flex items-baseline justify-between gap-3">
           <span class="co-label">Default Agent &middot; Glob / Grep / Read</span>
-          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-muted-foreground" id="cm-bd-def-f1">{impactTask.def.f1}</strong>
+          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-muted-foreground" id="cm-bd-def-f1" data-bd-task-fill="default-score">{selectedTask.withoutCodemap.score}</strong>
         </div>
-        <p class="co-body m-0 text-[13.5px]" id="cm-bd-def-desc"></p>
+        <p class="co-body m-0 text-[13.5px]" id="cm-bd-def-desc" data-bd-task-fill="default-description">{selectedTask.withoutCodemap.description}</p>
         <div class="h-1.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
-          <div id="cm-bd-def-bar" class="h-full bg-foreground/50 transition-[width] duration-500" style={`width:${impactTask.def.pct}%`}></div>
+          <div id="cm-bd-def-bar" class="h-full bg-foreground/50 transition-[width] duration-500" data-bd-task-width="default-bar-width" style={`width:${defaultBarWidth(selectedTask.withoutCodemap.pct)}`}></div>
         </div>
-        <dl class="m-0 grid grid-cols-3 gap-3 border-t border-border pt-3" id="cm-bd-def-stats"></dl>
+        {tasks.map((task) => (
+          <div data-bd-task-stats={task.id} class:list={[{ hidden: task.id !== selectedTask.id }]}>
+            <dl class="m-0 grid grid-cols-3 gap-3 border-t border-border pt-3">
+              {task.withoutCodemap.stats.map((stat) => (
+                <div><dt>{stat.label}</dt><dd>{stat.value}</dd></div>
+              ))}
+            </dl>
+          </div>
+        ))}
       </article>
 
       <article class="flex flex-col justify-between gap-4 bg-panel! p-5 text-panel-foreground">
         <div class="flex items-baseline justify-between gap-3">
           <span class="co-label text-panel-foreground/65">With ast-codemap &middot; AST + SQLite</span>
-          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-panel-foreground" id="cm-bd-cm-f1">{impactTask.cm.f1}</strong>
+          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-panel-foreground" id="cm-bd-cm-f1" data-bd-task-fill="codemap-score">{selectedTask.withCodemap.score}</strong>
         </div>
-        <p class="m-0 text-[13.5px] leading-relaxed text-panel-foreground/80" id="cm-bd-cm-desc"></p>
+        <p class="m-0 text-[13.5px] leading-relaxed text-panel-foreground/80" id="cm-bd-cm-desc" data-bd-task-fill="codemap-description">{selectedTask.withCodemap.description}</p>
         <div class="h-1.5 overflow-hidden rounded-full bg-white/15">
-          <div id="cm-bd-cm-bar" class="h-full bg-brand transition-[width] duration-500" style={`width:${impactTask.cm.pct}%`}></div>
+          <div id="cm-bd-cm-bar" class="h-full bg-brand transition-[width] duration-500" data-bd-task-width="codemap-bar-width" style={`width:${String(selectedTask.withCodemap.pct)}%`}></div>
         </div>
-        <dl class="m-0 grid grid-cols-3 gap-3 border-t border-white/15 pt-3" id="cm-bd-cm-stats"></dl>
+        {tasks.map((task) => (
+          <div data-bd-task-stats={task.id} class:list={[{ hidden: task.id !== selectedTask.id }]}>
+            <dl class="m-0 grid grid-cols-3 gap-3 border-t border-white/15 pt-3">
+              {task.withCodemap.stats.map((stat) => (
+                <div><dt>{stat.label}</dt><dd>{stat.value}</dd></div>
+              ))}
+            </dl>
+          </div>
+        ))}
       </article>
     </div>
   </section>
@@ -136,93 +167,34 @@ const sliderFillPct = (((indexedFiles - sliderMin) / (sliderMax - sliderMin)) * 
           <span>Context Footprint &middot; Tokens &amp; Bytes Delivered</span>
         </p>
         <h2 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
-          <span id="cm-bd-scale-range">{formatMultiple(minTokenRatio)} to {formatMultiple(maxTokenRatio)}</span> <span class="co-quiet">fewer payload tokens</span>
+          <span>{footprint.range}</span> <span class="co-quiet">fewer payload tokens</span>
         </h2>
-      </div>
-      <div class="grid w-full max-w-[300px] gap-1">
-        <div class="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
-          <label for="cm-bd-repo-size">Simulate repository scale</label>
-          <div class="flex items-center gap-2">
-            <button
-              type="button"
-              id="cm-bd-repo-reset"
-              class="co-mono hidden cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-brand-ink shadow-[inset_0_0_0_1px_var(--border)] transition-colors hover:bg-[rgb(from_var(--co-ink)_r_g_b/0.06)]"
-            >Reset</button>
-            <output id="cm-bd-repo-out" class="co-mono font-medium text-foreground">{indexedFiles.toLocaleString("en-US")} files</output>
-          </div>
-        </div>
-        <input
-          class="co-range"
-          id="cm-bd-repo-size"
-          type="range"
-          min={sliderMin}
-          max={sliderMax}
-          step={sliderStep}
-          value={indexedFiles}
-          style={`--co-fill-pct:${sliderFillPct}%`}
-        />
       </div>
     </div>
 
     <!-- Single-column payload comparison (exact tiktoken o200k_base + byte footprint) -->
     <div class="grid grid-cols-1 gap-4">
       <div class="co-hairgrid grid-cols-1">
-        <div class="grid gap-2.5 p-4 sm:grid-cols-[196px_1fr] sm:items-center sm:gap-4">
-          <div>
-            <strong class="block font-display text-[14.5px] font-[600] text-foreground">Blast Radius</strong>
-            <span id="cm-bd-br-ratio" class="co-mono text-[11px] text-brand-ink">{formatMultiple(blastRadiusTokenRatio)} fewer tok &middot; {formatMultiple(blastRadius.default_bytes / blastRadius.codemap_bytes)} bytes</span>
-          </div>
-          <div class="space-y-2">
-            <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
-              <span class="text-muted-foreground">Grep direct</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
-              <output id="cm-bd-br-def" class="co-mono whitespace-nowrap text-right text-foreground">{formatTokens(blastRadius.default_tokens_o200k)} &middot; {formatBytes(blastRadius.default_bytes)}</output>
+        {footprint.rows.map((row) => (
+          <div class="grid gap-2.5 p-4 sm:grid-cols-[196px_1fr] sm:items-center sm:gap-4">
+            <div>
+              <strong class="block font-display text-[14.5px] font-[600] text-foreground">{row.title}</strong>
+              <span class="co-mono text-[11px] text-brand-ink">{row.ratio}</span>
             </div>
-            <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
-              <span class="text-muted-foreground">PreToolUse hook</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-br-bar" class="block h-full bg-brand transition-[width] duration-200" style={`width:${(100 / blastRadiusTokenRatio).toFixed(1)}%`}></span></div>
-              <output id="cm-bd-br-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">{formatTokens(blastRadius.codemap_tokens_o200k)} &middot; {formatBytes(blastRadius.codemap_bytes)}</output>
-            </div>
-          </div>
-        </div>
-
-        <div class="grid gap-2.5 p-4 sm:grid-cols-[196px_1fr] sm:items-center sm:gap-4">
-          <div>
-            <strong class="block font-display text-[14.5px] font-[600] text-foreground">Package Map</strong>
-            <span id="cm-bd-pm-ratio" class="co-mono text-[11px] text-brand-ink">{formatMultiple(packageMapTokenRatio)} fewer tok &middot; {formatMultiple(packageMap.default_bytes / packageMap.codemap_bytes)} bytes</span>
-          </div>
-          <div class="space-y-2">
-            <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
-              <span id="cm-bd-pm-def-lbl" class="text-muted-foreground">Raw {packageMap.file_count.toLocaleString("en-US")} files</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
-              <output id="cm-bd-pm-def" class="co-mono whitespace-nowrap text-right text-foreground">{formatTokens(packageMap.default_tokens_o200k)} &middot; {formatBytes(packageMap.default_bytes)}</output>
-            </div>
-            <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
-              <span class="text-muted-foreground">codemap map</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-pm-bar" class="block h-full bg-brand transition-[width] duration-200" style={`width:${(100 / packageMapTokenRatio).toFixed(1)}%`}></span></div>
-              <output id="cm-bd-pm-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">{formatTokens(packageMap.codemap_tokens_o200k)} &middot; {formatBytes(packageMap.codemap_bytes)}</output>
+            <div class="space-y-2">
+              <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
+                <span class="text-muted-foreground">{row.defaultLabel}</span>
+                <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
+                <output class="co-mono whitespace-nowrap text-right text-foreground">{row.defaultValue}</output>
+              </div>
+              <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
+                <span class="text-muted-foreground">{row.codemapLabel}</span>
+                <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand" style={`width:${row.codemapBarWidth}`}></span></div>
+                <output class="co-mono whitespace-nowrap text-right text-brand-ink">{row.codemapValue}</output>
+              </div>
             </div>
           </div>
-        </div>
-
-        <div class="grid gap-2.5 p-4 sm:grid-cols-[196px_1fr] sm:items-center sm:gap-4">
-          <div>
-            <strong class="block font-display text-[14.5px] font-[600] text-foreground">Symbol Lookup</strong>
-            <span id="cm-bd-sl-ratio" class="co-mono text-[11px] text-brand-ink">{formatMultiple(symbolLookupTokenRatio)} fewer tok &middot; {formatMultiple(symbolLookup.default_bytes / symbolLookup.codemap_bytes)} bytes</span>
-          </div>
-          <div class="space-y-2">
-            <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
-              <span id="cm-bd-sl-def-lbl" class="text-muted-foreground">{symbolLookup.default_lines.toLocaleString("en-US")} Grep lines</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
-              <output id="cm-bd-sl-def" class="co-mono whitespace-nowrap text-right text-foreground">{formatTokens(symbolLookup.default_tokens_o200k)} &middot; {formatBytes(symbolLookup.default_bytes)}</output>
-            </div>
-            <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
-              <span id="cm-bd-sl-cm-lbl" class="text-muted-foreground">{symbolLookup.codemap_decls.toLocaleString("en-US")} AST decls</span>
-              <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span id="cm-bd-sl-bar" class="block h-full bg-brand transition-[width] duration-200" style={`width:${(100 / symbolLookupTokenRatio).toFixed(1)}%`}></span></div>
-              <output id="cm-bd-sl-cm" class="co-mono whitespace-nowrap text-right text-brand-ink">{formatTokens(symbolLookup.codemap_tokens_o200k)} &middot; {formatBytes(symbolLookup.codemap_bytes)}</output>
-            </div>
-          </div>
-        </div>
+        ))}
       </div>
 
       <!-- Live Headless Multi-Agent Token Consumption Sub-Panel -->
@@ -244,10 +216,9 @@ const sliderFillPct = (((indexedFiles - sliderMin) / (sliderMax - sliderMin)) * 
               role="tablist"
               aria-label="Headless benchmark task filter"
             >
-              <button type="button" role="tab" data-bd-htask="all" aria-selected="true">All Measured</button>
-              <button type="button" role="tab" data-bd-htask="blast_radius" aria-selected="false">Blast Radius</button>
-              <button type="button" role="tab" data-bd-htask="package_map" aria-selected="false">Package Map</button>
-              <button type="button" role="tab" data-bd-htask="symbol_lookup" aria-selected="false">Symbol Lookup</button>
+              {taskTabs.map((tab) => (
+                <button type="button" role="tab" data-bd-htask={tab.id} aria-selected={tab.id === selectedTaskTab.id ? "true" : "false"}>{tab.label}</button>
+              ))}
             </div>
             <div
               class="inline-flex gap-1 rounded-lg bg-background p-1 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]"
@@ -255,30 +226,82 @@ const sliderFillPct = (((indexedFiles - sliderMin) / (sliderMax - sliderMin)) * 
               role="tablist"
               aria-label="Token accounting mode"
             >
-              <button type="button" role="tab" data-bd-hmetric="total" aria-selected="true">Total Session</button>
-              <button type="button" role="tab" data-bd-hmetric="fresh" aria-selected="false">Fresh + Output</button>
+              {HEADLESS_METRIC_TABS.map((tab) => (
+                <button type="button" role="tab" data-bd-hmetric={tab.id} aria-selected={tab.id === selectedMetricTab.id ? "true" : "false"}>{tab.label}</button>
+              ))}
             </div>
           </div>
         </div>
 
-        <div class="co-hairgrid mt-4 grid-cols-1 lg:grid-cols-2" id="cm-bd-headless-grid"></div>
+        {panels.map((panel) => (
+          <div
+            data-bd-hpanel-task={panel.task}
+            data-bd-hpanel-metric={panel.metric}
+            class:list={[{ hidden: panel.task !== selectedTaskTab.id || panel.metric !== selectedMetricTab.id }]}
+          >
+            <div class="co-hairgrid mt-4 grid-cols-1 lg:grid-cols-2">
+              {panel.cards.map((card) => (
+                <article class="flex flex-col justify-between gap-3 p-4">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="flex items-center gap-2.5">
+                      <img src={card.logo} alt="" width="20" height="20" data-no-zoom class="size-5 shrink-0" />
+                      <div>
+                        <strong class="block font-display text-[14px] leading-tight font-[600] text-foreground">{card.name}</strong>
+                        <span class="co-mono text-[10.5px] text-muted-foreground">{card.subtitle}</span>
+                      </div>
+                    </div>
+                    {card.kind === "quota" ? (
+                      <span class="co-mono rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]">{card.badge}</span>
+                    ) : (
+                      <span class:list={["co-mono whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium", card.saved ? "text-brand-ink bg-[rgb(from_var(--brand)_r_g_b/0.12)]" : "text-muted-foreground bg-[rgb(from_var(--co-ink)_r_g_b/0.06)]"]}>{card.badge}</span>
+                    )}
+                  </div>
+                  {card.kind === "quota" ? (
+                    <div class="space-y-2">
+                      <div class="grid grid-cols-[106px_1fr_110px] items-center gap-2 text-[11.5px]">
+                        <span class="text-muted-foreground">Without ast-codemap</span>
+                        <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
+                        <output class="co-mono whitespace-nowrap text-right text-foreground">{card.defaultTokens}</output>
+                      </div>
+                      <p class="m-0 text-[11.5px] text-muted-foreground">
+                        {card.note}
+                        {" Select "}
+                        {tabChoice.formatToParts(card.completeTabs).map((part) =>
+                          part.type === "element" ? <strong>{part.value}</strong> : part.value,
+                        )}
+                        {` for full ${card.name} A/B numbers.`}
+                      </p>
+                    </div>
+                  ) : (
+                    <div class="space-y-2">
+                      <div class="grid grid-cols-[106px_1fr_118px] items-center gap-2 text-[11.5px]">
+                        <span class="text-muted-foreground">Without ast-codemap</span>
+                        <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55 transition-[width] duration-300" style={`width:${card.defaultBarWidth}`}></span></div>
+                        <output class="co-mono whitespace-nowrap text-right text-foreground">{card.defaultTokens} <span class="text-muted-foreground">· {card.defaultSeconds}</span></output>
+                      </div>
+                      <div class="grid grid-cols-[106px_1fr_118px] items-center gap-2 text-[11.5px]">
+                        <span class="text-muted-foreground">With ast-codemap</span>
+                        <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand transition-[width] duration-300" style={`width:${card.codemapBarWidth}`}></span></div>
+                        <output class="co-mono whitespace-nowrap text-right text-brand-ink">{card.codemapTokens} <span class="text-muted-foreground">· {card.codemapSeconds}</span></output>
+                      </div>
+                      <dl class="m-0 grid grid-cols-3 gap-2 border-t border-border pt-2.5 text-[11px]">
+                        {card.breakdown.map((stat) => (
+                          <div><dt>{stat.label}</dt><dd class="!text-[11.5px] text-foreground">{stat.value}</dd></div>
+                        ))}
+                      </dl>
+                      {card.footnote === undefined ? (
+                        <p class="m-0 pt-0.5 co-mono text-[10.5px] text-muted-foreground">{card.turns}</p>
+                      ) : (
+                        <p class="m-0 pt-0.5 text-[11px] leading-snug text-muted-foreground">{card.footnote}</p>
+                      )}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          </div>
+        ))}
       </div>
-
-      <!-- Linear scale readout strip -->
-      <dl class="co-hairgrid m-0 grid-cols-1 sm:grid-cols-3">
-        <div class="p-4">
-          <dt class="co-label">Estimated Stat Sync</dt>
-          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-sync">{Math.round(resyncBench.val)} ms</dd>
-        </div>
-        <div class="p-4">
-          <dt class="co-label">Graph + PageRank</dt>
-          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-pr">{pagerankBench.val.toFixed(1)} ms</dd>
-        </div>
-        <div class="p-4">
-          <dt class="co-label">SQLite Index Size</dt>
-          <dd class="m-0 mt-1.5 font-display text-[24px] font-[560] tracking-[-0.03em] text-foreground" id="cm-bd-sim-db">{(indexDbBytes / bytesPerMib).toFixed(1)} MiB</dd>
-        </div>
-      </dl>
     </div>
   </section>
 
@@ -288,7 +311,7 @@ const sliderFillPct = (((indexedFiles - sliderMin) / (sliderMax - sliderMin)) * 
       <div>
         <p class="co-label m-0 flex items-center gap-2">
           <span class="co-dot-brand" aria-hidden="true"></span>
-          <span>Apple M4 Max &middot; Log Scale</span>
+          <span>Log Scale</span>
         </p>
         <h3 class="co-h2 m-0! mt-2! border-0! p-0! text-[20px]! sm:text-[23px]!">
           Microbenchmark latencies
@@ -304,7 +327,17 @@ const sliderFillPct = (((indexedFiles - sliderMin) / (sliderMax - sliderMin)) * 
         />
       </div>
     </div>
-    <div class="grid gap-3" id="cm-bd-lat-bars"></div>
+    <div class="grid gap-3" id="cm-bd-lat-bars">
+      {micro.map((row) => (
+        <div data-bd-micro={row.search}>
+          <div class="grid items-center gap-2 sm:grid-cols-[230px_1fr_72px] sm:gap-3">
+            <div><code class="co-mono text-[12px] font-medium text-foreground">{row.name}</code><small class="block text-[11.5px] text-muted-foreground">{row.description}</small></div>
+            <div class="h-2.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><div class="h-full rounded-full transition-[width] duration-300" style={`width:${row.barWidth};background:${row.fast ? "var(--brand)" : "var(--foreground)"}`}></div></div>
+            <output class="co-mono text-right text-[12px] font-medium text-brand-ink">{row.latency}</output>
+          </div>
+        </div>
+      ))}
+    </div>
   </section>
 </div>
 
@@ -348,467 +381,4 @@ const sliderFillPct = (((indexedFiles - sliderMin) / (sliderMax - sliderMin)) * 
   .cm-rl-bd dl dd { margin: 4px 0 0; font: 600 13.5px/1.2 var(--blume-font-mono); }
 </style>
 
-<script is:inline>
-(() => {
-  function fmtBytes(bytes) {
-    if (bytes < 1000) return `${Math.round(bytes)} B`;
-    if (bytes < 1000000) return `${(bytes / 1000).toFixed(1)} KB`;
-    return `${(bytes / 1000000).toFixed(2)} MB`;
-  }
-
-  function fmtTokens(tok) {
-    if (tok < 1000) return `${Math.round(tok)} tok`;
-    if (tok < 1000000) return `${(tok / 1000).toFixed(1)}k tok`;
-    return `${(tok / 1000000).toFixed(2)}M tok`;
-  }
-
-  function fmtTokShort(tok) {
-    if (tok < 1000) return `${Math.round(tok)}`;
-    if (tok < 1000000) return `${(tok / 1000).toFixed(1)}k`;
-    return `${(tok / 1000000).toFixed(2)}M`;
-  }
-
-  function fmtMult(ratio) {
-    return ratio >= 20 ? `${Math.round(ratio)}×` : `${ratio.toFixed(1)}×`;
-  }
-
-  function fmtSecs(ms) {
-    const s = ms / 1000;
-    return s >= 100 ? `${Math.round(s)}s` : `${s.toFixed(1)}s`;
-  }
-
-  function initBenchmarkDeck() {
-    const root = document.getElementById("cm-bd-root");
-    if (!root || root.dataset.ready === "1") return;
-    root.dataset.ready = "1";
-
-    const dataNode = document.getElementById("cm-bd-headless-data");
-    if (!dataNode?.textContent) throw new Error("cm-bd-headless-data: serialized benchmark data is missing");
-    const BENCH = JSON.parse(dataNode.textContent);
-    const TASKS = BENCH.tasks;
-    const MICRO = BENCH.micro;
-    const HEADLESS_TASKS = BENCH.headlessTasks;
-    const INDEXED_FILES = BENCH.corpus.indexed_files;
-
-    function renderAccSvg(selectedId) {
-      const svg = document.getElementById("cm-bd-acc-svg");
-      if (!svg) return;
-      const baseY = 180, topY = 28, chartH = baseY - topY;
-      let html = [0, 25, 50, 75, 100]
-        .map((pct) => {
-          const y = baseY - (pct / 100) * chartH;
-          return `<line x1="48" y1="${y}" x2="884" y2="${y}" class="axis-line" stroke-dasharray="${pct ? "3 4" : "0"}" /><text x="40" y="${y + 4}" text-anchor="end" class="axis-t">${pct}%</text>`;
-        })
-        .join("");
-
-      const colW = 164;
-      TASKS.forEach((t, i) => {
-        const x0 = 58 + i * colW;
-        const defH = Math.max(4, (t.def.pct / 100) * chartH);
-        const cmH = (t.cm.pct / 100) * chartH;
-        const sel = t.id === selectedId;
-        html +=
-          `<g class="bar-group ${sel ? "is-sel" : ""}" data-bd-task="${t.id}" role="button" tabindex="0" aria-label="Select ${t.short}">` +
-            `<rect x="${x0}" y="10" width="150" height="208" rx="10" class="bar-bg" />` +
-            `<rect x="${x0 + 22}" y="${baseY - defH}" width="42" height="${defH}" rx="4" fill="var(--muted-foreground)" fill-opacity="0.55" />` +
-            `<text x="${x0 + 43}" y="${baseY - defH - 6}" text-anchor="middle" class="val-def">${t.def.pct.toFixed(1)}%</text>` +
-            `<rect x="${x0 + 82}" y="${baseY - cmH}" width="42" height="${cmH}" rx="4" fill="var(--brand)" />` +
-            `<text x="${x0 + 103}" y="${baseY - cmH - 6}" text-anchor="middle" class="val-cm">${t.cm.pct}%</text>` +
-            `<text x="${x0 + 75}" y="204" text-anchor="middle" class="cat-t">${t.short}</text>` +
-          `</g>`;
-      });
-      svg.innerHTML = html;
-    }
-
-    const tabsEl = document.getElementById("cm-bd-tabs");
-    if (tabsEl) {
-      tabsEl.innerHTML = TASKS.map(
-        (t, i) => `<button type="button" role="tab" data-bd-task="${t.id}" aria-selected="${i === 0}">${t.label}</button>`
-      ).join("");
-    }
-
-    function selectTask(id) {
-      const t = TASKS.find((x) => x.id === id) || TASKS[0];
-      if (!t) return;
-      root.querySelectorAll("button[data-bd-task]").forEach((btn) => {
-        btn.setAttribute("aria-selected", String(btn.dataset.bdTask === t.id));
-      });
-      renderAccSvg(t.id);
-      const defF1 = document.getElementById("cm-bd-def-f1");
-      const cmF1 = document.getElementById("cm-bd-cm-f1");
-      const defDesc = document.getElementById("cm-bd-def-desc");
-      const cmDesc = document.getElementById("cm-bd-cm-desc");
-      const defBar = document.getElementById("cm-bd-def-bar");
-      const cmBar = document.getElementById("cm-bd-cm-bar");
-      const defStats = document.getElementById("cm-bd-def-stats");
-      const cmStats = document.getElementById("cm-bd-cm-stats");
-      if (defF1) defF1.textContent = t.def.f1;
-      if (cmF1) cmF1.textContent = t.cm.f1;
-      if (defDesc) defDesc.textContent = t.def.desc;
-      if (cmDesc) cmDesc.textContent = t.cm.desc;
-      if (defBar) defBar.style.width = Math.max(2, t.def.pct) + "%";
-      if (cmBar) cmBar.style.width = t.cm.pct + "%";
-      if (defStats) defStats.innerHTML = t.def.stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
-      if (cmStats) cmStats.innerHTML = t.cm.stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
-    }
-
-    function renderMicro(q = "") {
-      const term = q.trim().toLowerCase();
-      const filtered = MICRO.filter(
-        (m) => !term || m.name.toLowerCase().includes(term) || m.desc.toLowerCase().includes(term) || m.ms.toLowerCase().includes(term)
-      );
-      const maxLog = Math.log10(Math.max(...MICRO.map((m) => m.val)) + 1);
-      const latBars = document.getElementById("cm-bd-lat-bars");
-      if (!latBars) return;
-      latBars.innerHTML = filtered
-        .map((m) => {
-          const pct = Math.max(5, (Math.log10(m.val + 1) / maxLog) * 100);
-          const color = m.val < 15 ? "var(--brand)" : "var(--foreground)";
-          return (
-            `<div class="grid items-center gap-2 sm:grid-cols-[230px_1fr_72px] sm:gap-3">` +
-              `<div><code class="co-mono text-[12px] font-medium text-foreground">${m.name}</code><small class="block text-[11.5px] text-muted-foreground">${m.desc}</small></div>` +
-              `<div class="h-2.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><div class="h-full rounded-full transition-[width] duration-300" style="width:${pct.toFixed(1)}%;background:${color}"></div></div>` +
-              `<output class="co-mono text-right text-[12px] font-medium text-brand-ink">${m.ms}</output>` +
-            `</div>`
-          );
-        })
-        .join("");
-    }
-
-    // Exact tiktoken o200k_base anchors at the indexed file count of the benchmark corpus
-    const P = BENCH.payloads;
-    const BR_DEF_B = P.blast_radius.default_bytes;
-    const BR_DEF_T = P.blast_radius.default_tokens_o200k;
-    const BR_CM_B = P.blast_radius.codemap_bytes;
-    const BR_CM_T = P.blast_radius.codemap_tokens_o200k;
-
-    const PM_FILES = P.package_map.file_count;
-    const PM_DEF_B = P.package_map.default_bytes;
-    const PM_DEF_T = P.package_map.default_tokens_o200k;
-    const PM_CM_B = P.package_map.codemap_bytes;
-    const PM_CM_T = P.package_map.codemap_tokens_o200k;
-
-    const SL_LINES = P.symbol_lookup.default_lines;
-    const SL_DEF_B = P.symbol_lookup.default_bytes;
-    const SL_DEF_T = P.symbol_lookup.default_tokens_o200k;
-    const SL_DECLS = P.symbol_lookup.codemap_decls;
-    const SL_CM_B = P.symbol_lookup.codemap_bytes;
-    const SL_CM_T = P.symbol_lookup.codemap_tokens_o200k;
-
-    function updateScale(rawFiles) {
-      const files = rawFiles !== INDEXED_FILES && Math.abs(rawFiles - INDEXED_FILES) <= 35 ? INDEXED_FILES : rawFiles;
-      const scale = files / INDEXED_FILES;
-
-      const slider = document.getElementById("cm-bd-repo-size");
-      if (!(slider instanceof HTMLInputElement)) return;
-      if (Number(slider.value) !== files) slider.value = String(files);
-      const repoOut = document.getElementById("cm-bd-repo-out");
-      if (repoOut) repoOut.textContent = files.toLocaleString("en-US") + " files";
-      const sliderMin = Number(slider.min);
-      const pct = ((files - sliderMin) / (Number(slider.max) - sliderMin)) * 100;
-      slider.style.setProperty("--co-fill-pct", pct.toFixed(1) + "%");
-      document.getElementById("cm-bd-repo-reset")?.classList.toggle("hidden", files === INDEXED_FILES);
-
-      // Blast Radius: repo-wide Grep scales linearly vs. the measured PreToolUse hook payload size
-      const brDefB = Math.round(BR_DEF_B * scale);
-      const brDefT = Math.round(BR_DEF_T * scale);
-      const brCmB = Math.min(BR_CM_B, Math.round(380 + (BR_CM_B - 380) * Math.pow(scale, 0.55)));
-      const brCmT = Math.max(85, Math.round(BR_CM_T * (brCmB / BR_CM_B)));
-      const brTokRatio = brDefT / Math.max(1, brCmT);
-      const brByteRatio = brDefB / Math.max(1, brCmB);
-      const brRatioEl = document.getElementById("cm-bd-br-ratio");
-      const brDefEl = document.getElementById("cm-bd-br-def");
-      const brCmEl = document.getElementById("cm-bd-br-cm");
-      const brBarEl = document.getElementById("cm-bd-br-bar");
-      if (brRatioEl) brRatioEl.textContent = `${fmtMult(brTokRatio)} fewer tok · ${fmtMult(brByteRatio)} bytes`;
-      if (brDefEl) brDefEl.textContent = `${fmtTokens(brDefT)} · ${fmtBytes(brDefB)}`;
-      if (brCmEl) brCmEl.textContent = `${fmtTokens(brCmT)} · ${fmtBytes(brCmB)}`;
-      if (brBarEl) brBarEl.style.width = `${Math.max(1.2, Math.min(100, (brCmT / brDefT) * 100)).toFixed(1)}%`;
-
-      // Package Map: raw subsystem files vs. PageRank outlines capped by 10 KB MCP default
-      const pkgFiles = Math.max(12, Math.round(PM_FILES * scale));
-      const pmScale = pkgFiles / PM_FILES;
-      const pmDefB = Math.round(PM_DEF_B * pmScale);
-      const pmDefT = Math.round(PM_DEF_T * pmScale);
-      const pmCmB = Math.min(10000, Math.round(PM_CM_B * Math.pow(pmScale, 0.72)));
-      const pmCmT = Math.round(PM_CM_T * (pmCmB / PM_CM_B));
-      const pmTokRatio = pmDefT / Math.max(1, pmCmT);
-      const pmByteRatio = pmDefB / Math.max(1, pmCmB);
-      const pmRatioEl = document.getElementById("cm-bd-pm-ratio");
-      const pmDefLblEl = document.getElementById("cm-bd-pm-def-lbl");
-      const pmDefEl = document.getElementById("cm-bd-pm-def");
-      const pmCmEl = document.getElementById("cm-bd-pm-cm");
-      const pmBarEl = document.getElementById("cm-bd-pm-bar");
-      if (pmRatioEl) pmRatioEl.textContent = `${fmtMult(pmTokRatio)} fewer tok · ${fmtMult(pmByteRatio)} bytes`;
-      if (pmDefLblEl) pmDefLblEl.textContent = `Raw ${pkgFiles.toLocaleString("en-US")} files`;
-      if (pmDefEl) pmDefEl.textContent = `${fmtTokens(pmDefT)} · ${fmtBytes(pmDefB)}`;
-      if (pmCmEl) pmCmEl.textContent = `${fmtTokens(pmCmT)} · ${fmtBytes(pmCmB)}`;
-      if (pmBarEl) pmBarEl.style.width = `${Math.max(1.4, Math.min(100, (pmCmT / pmDefT) * 100)).toFixed(1)}%`;
-
-      // Symbol Lookup: noisy text matches scale linearly vs. sublinear AST declarations
-      const grepLines = Math.max(45, Math.round(SL_LINES * scale));
-      const slDefScale = grepLines / SL_LINES;
-      const slDefB = Math.round(SL_DEF_B * slDefScale);
-      const slDefT = Math.round(SL_DEF_T * slDefScale);
-      const astDecls = Math.max(4, Math.round(SL_DECLS * Math.pow(scale, 0.55)));
-      const slCmScale = astDecls / SL_DECLS;
-      const slCmB = Math.round(SL_CM_B * slCmScale);
-      const slCmT = Math.round(SL_CM_T * slCmScale);
-      const slTokRatio = slDefT / Math.max(1, slCmT);
-      const slByteRatio = slDefB / Math.max(1, slCmB);
-      const slRatioEl = document.getElementById("cm-bd-sl-ratio");
-      const slDefLblEl = document.getElementById("cm-bd-sl-def-lbl");
-      const slDefEl = document.getElementById("cm-bd-sl-def");
-      const slCmLblEl = document.getElementById("cm-bd-sl-cm-lbl");
-      const slCmEl = document.getElementById("cm-bd-sl-cm");
-      const slBarEl = document.getElementById("cm-bd-sl-bar");
-      if (slRatioEl) slRatioEl.textContent = `${fmtMult(slTokRatio)} fewer tok · ${fmtMult(slByteRatio)} bytes`;
-      if (slDefLblEl) slDefLblEl.textContent = `${grepLines.toLocaleString("en-US")} Grep lines`;
-      if (slDefEl) slDefEl.textContent = `${fmtTokens(slDefT)} · ${fmtBytes(slDefB)}`;
-      if (slCmLblEl) slCmLblEl.textContent = `${astDecls.toLocaleString("en-US")} AST decls`;
-      if (slCmEl) slCmEl.textContent = `${fmtTokens(slCmT)} · ${fmtBytes(slCmB)}`;
-      if (slBarEl) slBarEl.style.width = `${Math.max(1.8, Math.min(100, (slCmT / slDefT) * 100)).toFixed(1)}%`;
-
-      const minRatio = Math.min(brTokRatio, pmTokRatio, slTokRatio);
-      const maxRatio = Math.max(brTokRatio, pmTokRatio, slTokRatio);
-      const scaleRangeEl = document.getElementById("cm-bd-scale-range");
-      const simSyncEl = document.getElementById("cm-bd-sim-sync");
-      const simPrEl = document.getElementById("cm-bd-sim-pr");
-      const simDbEl = document.getElementById("cm-bd-sim-db");
-      if (scaleRangeEl) scaleRangeEl.textContent = `${fmtMult(minRatio)} to ${fmtMult(maxRatio)}`;
-      if (simSyncEl) simSyncEl.textContent = `${Math.max(2, Math.round(BENCH.scale.resync_ms * scale))} ms`;
-      if (simPrEl) simPrEl.textContent = `${Math.max(0.4, BENCH.scale.pagerank_ms * scale).toFixed(1)} ms`;
-      if (simDbEl) simDbEl.textContent = `${Math.max(0.4, (BENCH.corpus.index_db_bytes * scale) / (1024 * 1024)).toFixed(1)} MiB`;
-    }
-
-    // Headless Multi-Agent Token Consumption panel
-    let headlessTask = "all";
-    let headlessMetric = "total";
-
-    function renderHeadless() {
-      const grid = document.getElementById("cm-bd-headless-grid");
-      if (!grid) return;
-
-      root.querySelectorAll("button[data-bd-htask]").forEach((btn) => {
-        btn.setAttribute("aria-selected", String(btn.dataset.bdHtask === headlessTask));
-      });
-      root.querySelectorAll("button[data-bd-hmetric]").forEach((btn) => {
-        btn.setAttribute("aria-selected", String(btn.dataset.bdHmetric === headlessMetric));
-      });
-
-      const order = ["claude", "antigravity", "hermes", "codex"];
-      const cards = order
-        .map((id) => BENCH.agents?.[id])
-        .filter(Boolean)
-        .map((ag) => {
-          const isAll = headlessTask === "all";
-          const taskEntry = isAll ? null : ag.tasks?.[headlessTask];
-
-          // Handle Codex quota-capped Symbol Lookup cleanly without fabricating numbers
-          if (!isAll && taskEntry?.quota_limited) {
-            const defVal = headlessMetric === "fresh" ? taskEntry.default.fresh_tokens : taskEntry.default.total_tokens;
-            return (
-              `<article class="flex flex-col justify-between gap-3 p-4">` +
-                `<div class="flex items-start justify-between gap-2">` +
-                  `<div class="flex items-center gap-2.5">` +
-                    `<img src="${ag.logoUrl}" alt="" width="20" height="20" data-no-zoom class="size-5 shrink-0" />` +
-                    `<div>` +
-                      `<strong class="block font-display text-[14px] leading-tight font-[600] text-foreground">${ag.name}</strong>` +
-                      `<span class="co-mono text-[10.5px] text-muted-foreground">${ag.cli} &middot; ${ag.cli_version}</span>` +
-                    `</div>` +
-                  `</div>` +
-                  `<span class="co-mono rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]">Quota cap (${ag.completed_task_count}/${HEADLESS_TASKS.length})</span>` +
-                `</div>` +
-                `<div class="space-y-2">` +
-                  `<div class="grid grid-cols-[106px_1fr_110px] items-center gap-2 text-[11.5px]">` +
-                    `<span class="text-muted-foreground">Without ast-codemap</span>` +
-                    `<div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>` +
-                    `<output class="co-mono whitespace-nowrap text-right text-foreground">${fmtTokens(defVal)}</output>` +
-                  `</div>` +
-                  `<p class="m-0 text-[11.5px] text-muted-foreground">${ag.note ?? ""} Select <strong>All Measured</strong>, <strong>Blast Radius</strong>, or <strong>Package Map</strong> for full Codex A/B numbers.</p>` +
-                `</div>` +
-              `</article>`
-            );
-          }
-
-          let defVal, cmVal, defMs, cmMs, defTurns, cmTurns, taskSuffix = "";
-          let defTotal, cmTotal, defFresh, cmFresh;
-          let defRecall = null, cmRecall = null;
-          let defFreshIn = 0, cmFreshIn = 0, defCached = 0, cmCached = 0, defOut = 0, cmOut = 0;
-          let defCalls = 0, cmCalls = 0, hasGranular = false;
-          if (isAll) {
-            const agg = ag.aggregate;
-            defTotal = agg.default_total_tokens;
-            cmTotal = agg.codemap_total_tokens;
-            defFresh = agg.default_fresh_tokens;
-            cmFresh = agg.codemap_fresh_tokens;
-            defVal = headlessMetric === "fresh" ? defFresh : defTotal;
-            cmVal = headlessMetric === "fresh" ? cmFresh : cmTotal;
-            defMs = agg.default_duration_ms;
-            cmMs = agg.codemap_duration_ms;
-            defTurns = agg.default_turns;
-            cmTurns = agg.codemap_turns;
-            if (typeof agg.default_avg_recall_pct === "number" && typeof agg.codemap_avg_recall_pct === "number") {
-              defRecall = agg.default_avg_recall_pct;
-              cmRecall = agg.codemap_avg_recall_pct;
-            }
-            for (const entry of Object.values(ag.tasks || {})) {
-              if (!entry || entry.quota_limited || !entry.default || !entry.codemap) continue;
-              if (typeof entry.default.fresh_input_tokens === "number") {
-                hasGranular = true;
-                defFreshIn += entry.default.fresh_input_tokens;
-                cmFreshIn += entry.codemap.fresh_input_tokens ?? 0;
-                defCached += entry.default.cached_input_tokens ?? 0;
-                cmCached += entry.codemap.cached_input_tokens ?? 0;
-                defOut += entry.default.output_tokens ?? 0;
-                cmOut += entry.codemap.output_tokens ?? 0;
-                defCalls += entry.default.tool_calls ?? 0;
-                cmCalls += entry.codemap.tool_calls ?? 0;
-              }
-            }
-            if (ag.completed_task_count < HEADLESS_TASKS.length) {
-              taskSuffix = ` · ${ag.completed_task_count}/${HEADLESS_TASKS.length} tasks`;
-            }
-          } else {
-            defTotal = taskEntry.default.total_tokens;
-            cmTotal = taskEntry.codemap.total_tokens;
-            defFresh = taskEntry.default.fresh_tokens;
-            cmFresh = taskEntry.codemap.fresh_tokens;
-            defVal = headlessMetric === "fresh" ? defFresh : defTotal;
-            cmVal = headlessMetric === "fresh" ? cmFresh : cmTotal;
-            defMs = taskEntry.default.duration_ms;
-            cmMs = taskEntry.codemap.duration_ms;
-            defTurns = taskEntry.default.turns;
-            cmTurns = taskEntry.codemap.turns;
-            if (typeof taskEntry.default.recall_pct === "number" && typeof taskEntry.codemap.recall_pct === "number") {
-              defRecall = taskEntry.default.recall_pct;
-              cmRecall = taskEntry.codemap.recall_pct;
-            }
-            if (typeof taskEntry.default.fresh_input_tokens === "number") {
-              hasGranular = true;
-              defFreshIn = taskEntry.default.fresh_input_tokens;
-              cmFreshIn = taskEntry.codemap.fresh_input_tokens ?? 0;
-              defCached = taskEntry.default.cached_input_tokens ?? 0;
-              cmCached = taskEntry.codemap.cached_input_tokens ?? 0;
-              defOut = taskEntry.default.output_tokens ?? 0;
-              cmOut = taskEntry.codemap.output_tokens ?? 0;
-              defCalls = taskEntry.default.tool_calls ?? 0;
-              cmCalls = taskEntry.codemap.tool_calls ?? 0;
-            }
-          }
-
-          const diffPct = ((defVal - cmVal) / Math.max(1, defVal)) * 100;
-          const speedRatio = defMs / Math.max(1, cmMs);
-          const maxVal = Math.max(defVal, cmVal, 1);
-          const defBarW = Math.max(4, (defVal / maxVal) * 100).toFixed(1);
-          const cmBarW = Math.max(4, (cmVal / maxVal) * 100).toFixed(1);
-
-          const saved = diffPct >= 0;
-          const badgeText = saved
-            ? `−${diffPct.toFixed(1)}% tok`
-            : `+${Math.abs(diffPct).toFixed(1)}% tok`;
-          const badgeCls = saved
-            ? "text-brand-ink bg-[rgb(from_var(--brand)_r_g_b/0.12)]"
-            : "text-muted-foreground bg-[rgb(from_var(--co-ink)_r_g_b/0.06)]";
-          const speedText = speedRatio >= 1.05 ? ` · ${speedRatio.toFixed(1)}× faster` : "";
-          const recallSuffix = defRecall !== null && cmRecall !== null
-            ? ` · ${defRecall}% → ${cmRecall}% ground-truth recall`
-            : " · exact AST graph & symbol index";
-          const footnote = ag.completed_task_count < HEADLESS_TASKS.length && isAll
-            ? `${ag.completed_task_count} completed A/B tasks (Blast Radius + Package Map) before account quota cap.`
-            : "";
-
-          const breakdownDl = hasGranular
-            ? `<dl class="m-0 grid grid-cols-3 gap-2 border-t border-border pt-2.5 text-[11px]">` +
-                `<div><dt>Uncached In</dt><dd class="!text-[11.5px] text-foreground">${fmtTokShort(defFreshIn)} → ${fmtTokShort(cmFreshIn)}</dd></div>` +
-                `<div><dt>Cached Read</dt><dd class="!text-[11.5px] text-foreground">${fmtTokShort(defCached)} → ${fmtTokShort(cmCached)}</dd></div>` +
-                `<div><dt>Output · Calls</dt><dd class="!text-[11.5px] text-foreground">${fmtTokShort(defOut)}→${fmtTokShort(cmOut)} · ${defCalls}→${cmCalls}</dd></div>` +
-              `</dl>`
-            : `<dl class="m-0 grid grid-cols-3 gap-2 border-t border-border pt-2.5 text-[11px]">` +
-                `<div><dt>Fresh + Out</dt><dd class="!text-[11.5px] text-foreground">${fmtTokShort(defFresh)} → ${fmtTokShort(cmFresh)}</dd></div>` +
-                `<div><dt>Cached Read</dt><dd class="!text-[11.5px] text-foreground">${fmtTokShort(Math.max(0, defTotal - defFresh))} → ${fmtTokShort(Math.max(0, cmTotal - cmFresh))}</dd></div>` +
-                `<div><dt>Wall Time</dt><dd class="!text-[11.5px] text-foreground">${fmtSecs(defMs)} → ${fmtSecs(cmMs)} (${speedRatio.toFixed(1)}×)</dd></div>` +
-              `</dl>`;
-
-          return (
-            `<article class="flex flex-col justify-between gap-3 p-4">` +
-              `<div class="flex items-start justify-between gap-2">` +
-                `<div class="flex items-center gap-2.5">` +
-                  `<img src="${ag.logoUrl}" alt="" width="20" height="20" data-no-zoom class="size-5 shrink-0" />` +
-                  `<div>` +
-                    `<strong class="block font-display text-[14px] leading-tight font-[600] text-foreground">${ag.name}</strong>` +
-                    `<span class="co-mono text-[10.5px] text-muted-foreground">${ag.cli} &middot; ${ag.model}${taskSuffix}</span>` +
-                  `</div>` +
-                `</div>` +
-                `<span class="co-mono whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium ${badgeCls}">${badgeText}${speedText}</span>` +
-              `</div>` +
-              `<div class="space-y-2">` +
-                `<div class="grid grid-cols-[106px_1fr_118px] items-center gap-2 text-[11.5px]">` +
-                  `<span class="text-muted-foreground">Without ast-codemap</span>` +
-                  `<div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55 transition-[width] duration-300" style="width:${defBarW}%"></span></div>` +
-                  `<output class="co-mono whitespace-nowrap text-right text-foreground">${fmtTokens(defVal)} <span class="text-muted-foreground">· ${fmtSecs(defMs)}</span></output>` +
-                `</div>` +
-                `<div class="grid grid-cols-[106px_1fr_118px] items-center gap-2 text-[11.5px]">` +
-                  `<span class="text-muted-foreground">With ast-codemap</span>` +
-                  `<div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand transition-[width] duration-300" style="width:${cmBarW}%"></span></div>` +
-                  `<output class="co-mono whitespace-nowrap text-right text-brand-ink">${fmtTokens(cmVal)} <span class="text-muted-foreground">· ${fmtSecs(cmMs)}</span></output>` +
-                `</div>` +
-                breakdownDl +
-                (footnote
-                  ? `<p class="m-0 pt-0.5 text-[11px] leading-snug text-muted-foreground">${footnote}</p>`
-                  : `<p class="m-0 pt-0.5 co-mono text-[10.5px] text-muted-foreground">${defTurns} → ${cmTurns} LLM turns${recallSuffix}</p>`) +
-              `</div>` +
-            `</article>`
-          );
-        });
-
-      grid.innerHTML = cards.join("");
-    }
-
-    root.addEventListener("click", (e) => {
-      const target = e.target;
-      if (!(target instanceof Element)) return;
-      const taskBtn = target.closest("[data-bd-task]");
-      if (taskBtn instanceof HTMLElement && taskBtn.dataset.bdTask) selectTask(taskBtn.dataset.bdTask);
-      const hTaskBtn = target.closest("[data-bd-htask]");
-      if (hTaskBtn instanceof HTMLElement && hTaskBtn.dataset.bdHtask) {
-        headlessTask = hTaskBtn.dataset.bdHtask;
-        renderHeadless();
-      }
-      const hMetricBtn = target.closest("[data-bd-hmetric]");
-      if (hMetricBtn instanceof HTMLElement && hMetricBtn.dataset.bdHmetric) {
-        headlessMetric = hMetricBtn.dataset.bdHmetric;
-        renderHeadless();
-      }
-    });
-    root.addEventListener("keydown", (e) => {
-      const target = e.target;
-      if (!(target instanceof Element)) return;
-      const g = target.closest(".bar-group[data-bd-task]");
-      if (g instanceof HTMLElement && g.dataset.bdTask && (e.key === "Enter" || e.key === " ")) {
-        e.preventDefault();
-        selectTask(g.dataset.bdTask);
-      }
-    });
-    document.getElementById("cm-bd-filter")?.addEventListener("input", (e) => {
-      if (e.target instanceof HTMLInputElement) renderMicro(e.target.value);
-    });
-    document.getElementById("cm-bd-repo-size")?.addEventListener("input", (e) => {
-      if (e.target instanceof HTMLInputElement) updateScale(Number(e.target.value));
-    });
-    document.getElementById("cm-bd-repo-reset")?.addEventListener("click", () => updateScale(INDEXED_FILES));
-
-    selectTask("impact");
-    renderMicro("");
-    updateScale(INDEXED_FILES);
-    renderHeadless();
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initBenchmarkDeck, { once: true });
-  } else {
-    initBenchmarkDeck();
-  }
-  document.addEventListener("astro:page-load", initBenchmarkDeck);
-})();
-</script>
+<script src="./scripts/benchmark-deck.client.ts"></script>

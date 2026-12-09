@@ -30,16 +30,29 @@ import type { OwnershipOutput } from "../docs/_generated/types/ownership.output.
 import type { ProjectInfoOutput } from "../docs/_generated/types/project_info.output.schema.ts";
 import type { RepoMapOutput } from "../docs/_generated/types/repo_map.output.schema.ts";
 import type { SymbolSearchOutput } from "../docs/_generated/types/symbol_search.output.schema.ts";
+import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import agentPluginSchema from "../schemas/manifests/agent-plugin.schema.json" with { type: "json" };
 import agentPluginsMcpSchema from "../schemas/manifests/agent-plugins-mcp.schema.json" with { type: "json" };
 import antigravityPluginSchema from "../schemas/manifests/antigravity-plugin.schema.json" with { type: "json" };
 import claudeSyncHookOutputSchema from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
 import mcpRegistryServerSchema from "../schemas/manifests/mcp-registry-server.schema.json" with { type: "json" };
+import agyPrintResultSchema from "../schemas/reports/agy-print-result.schema.json" with { type: "json" };
+import agyTranscriptStepSchema from "../schemas/reports/agy-transcript-step.schema.json" with { type: "json" };
+import hermesUsageSchema from "../schemas/reports/hermes-usage.schema.json" with { type: "json" };
 import benchReportSchema from "../schemas/reports/headless-agent-benchmarks.schema.json" with { type: "json" };
 import marketingManifestSchema from "../schemas/reports/marketing-manifest.schema.json" with { type: "json" };
 import ogManifestSchema from "../schemas/reports/og-manifest.schema.json" with { type: "json" };
 import releaseStampSchema from "../schemas/reports/release-stamp.schema.json" with { type: "json" };
-import type { BenchReport, MarketingManifest, OgManifest, ReleaseStamp } from "./report-types.ts";
+import visualWidgetsSchema from "../schemas/reports/visual-widgets.schema.json" with { type: "json" };
+import type {
+  AgyPrintResult,
+  AgyTranscriptStep,
+  BenchReport,
+  HermesUsage,
+  MarketingManifest,
+  OgManifest,
+  ReleaseStamp,
+} from "./report-types.ts";
 
 const ajv2020 = new Ajv2020({ allErrors: true, formats: { uint: true, uint32: true } });
 addFormats(ajv2020);
@@ -67,7 +80,12 @@ export const validateBenchReport = ajvDraft07.compile<BenchReport>(benchReportSc
 export const validateOgManifest = ajvDraft07.compile<OgManifest>(ogManifestSchema);
 export const validateMarketingManifest =
   ajvDraft07.compile<MarketingManifest>(marketingManifestSchema);
+export const validateAgyPrintResult = ajvDraft07.compile<AgyPrintResult>(agyPrintResultSchema);
+export const validateAgyTranscriptStep =
+  ajvDraft07.compile<AgyTranscriptStep>(agyTranscriptStepSchema);
+export const validateHermesUsage = ajvDraft07.compile<HermesUsage>(hermesUsageSchema);
 export const validateReleaseStamp = ajvDraft07.compile<ReleaseStamp>(releaseStampSchema);
+export const validateVisualWidgets = ajv2020.compile<VisualWidgets>(visualWidgetsSchema);
 
 /** The errors of the validator's most recent call, as one line. */
 export function errorsText(validate: ValidateFunction): string {

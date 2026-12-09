@@ -1,28 +1,62 @@
 ---
-import headlessBench from "../docs/_generated/headless-agent-benchmarks.json";
-import visualWidgets from "../docs/_generated/visual-widgets.json";
+import { formatBytes, quotient } from "./scripts/format.ts";
+import { report, widgets } from "./scripts/measurements.ts";
+import { syncModes } from "./scripts/pipeline-content.ts";
 
-const modes = visualWidgets.pipeline.modes;
-const packageMap = headlessBench.payloads.package_map;
-const blastRadius = headlessBench.payloads.blast_radius;
+const modes = syncModes();
+const selectedMode = modes.find((mode) => mode.id === "warm");
+if (selectedMode === undefined) {
+  throw new Error('VisualPipelineChart: syncModes() has no "warm" mode');
+}
 
-const compressionRatio = Math.round(packageMap.default_bytes / packageMap.codemap_bytes);
-const rawSize = `${(packageMap.default_bytes / 1_000_000).toFixed(2)} MB`;
-const outlineSize = `${(packageMap.codemap_bytes / 1000).toFixed(1)} KB`;
-const hookSize = `${(blastRadius.codemap_bytes / 1000).toFixed(1)} KB`;
-const outlineWidth = ((packageMap.codemap_bytes / packageMap.default_bytes) * 100).toFixed(2);
-const hookWidth = ((blastRadius.codemap_bytes / packageMap.default_bytes) * 100).toFixed(2);
+const graphModes = [
+  {
+    id: "naive",
+    label: "Naive Import Walk",
+    falsePositives: true,
+    disjointBadge: "FALSE ALARM",
+    typeBadge: "FALSE CYCLE",
+    note: "Without symbol-level barrel filtering and type-only edge separation, editing auth.ts falsely flags unrelated consumers (calc_view.ts) and triggers false cycle warnings on import type.",
+  },
+  {
+    id: "codemap",
+    label: "ast-codemap Symbol Filter",
+    falsePositives: false,
+    disjointBadge: "PRUNED · 0 NOISE",
+    typeBadge: "NO CYCLE · SAFE",
+    note: "Symbol-aware barrel filtering intersects downstream imported symbols against auth.ts — flagging only app.tsx + auth.spec.ts while pruning calc_view.ts and excluding compile-time import type edges.",
+  },
+];
+const selectedGraph = graphModes.find((mode) => mode.id === "codemap");
+if (selectedGraph === undefined) {
+  throw new Error('VisualPipelineChart: graphModes has no "codemap" mode');
+}
+
+const packageMap = report.payloads.package_map;
+const blastRadius = report.payloads.blast_radius;
+
+const compressionRatio = Math.round(
+  quotient(packageMap.default_bytes, packageMap.codemap_bytes, "package_map byte ratio"),
+);
+const rawSize = formatBytes(packageMap.default_bytes);
+const outlineSize = formatBytes(packageMap.codemap_bytes);
+const hookSize = formatBytes(blastRadius.codemap_bytes);
+const outlineWidth = (
+  quotient(packageMap.codemap_bytes, packageMap.default_bytes, "package_map raw bytes") * 100
+).toFixed(2);
+const hookWidth = (
+  quotient(blastRadius.codemap_bytes, packageMap.default_bytes, "package_map raw bytes") * 100
+).toFixed(2);
 ---
 
 <div class="cm-rl-vp not-prose my-6 grid gap-5" id="cm-vp-root">
-  <script type="application/json" id="cm-vp-data" set:html={JSON.stringify(visualWidgets.pipeline)} />
   <!-- Panel 1: Incremental Sync Pipeline & Skeleton Compression -->
   <section class="co-card grid gap-5 p-5 sm:p-6" aria-label="Interactive incremental sync pipeline">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <p class="co-label m-0 flex items-center gap-2">
           <span class="co-dot-brand" aria-hidden="true"></span>
-          <span>Incremental Sync &middot; facebook/react</span>
+          <span>Incremental Sync &middot; {widgets.corpus.repo}</span>
         </p>
         <h2 class="co-h2 m-0! mt-2! border-0! p-0! text-[22px]! sm:text-[26px]!">
           Why every turn finishes <span class="co-quiet">in milliseconds</span>
@@ -34,9 +68,21 @@ const hookWidth = ((blastRadius.codemap_bytes / packageMap.default_bytes) * 100)
         role="tablist"
         aria-label="Sync execution modes"
       >
-        <button type="button" role="tab" data-vp-sync="cold" aria-selected="false">Cold · {modes.cold.lat}</button>
-        <button type="button" role="tab" data-vp-sync="warm" aria-selected="true">Unchanged · {modes.warm.lat}</button>
-        <button type="button" role="tab" data-vp-sync="edit" aria-selected="false">1-File Edit · {modes.edit.lat}</button>
+        {modes.map((mode) => (
+          <button
+            type="button"
+            role="tab"
+            data-vp-sync={mode.id}
+            aria-selected={mode.id === selectedMode.id ? "true" : "false"}
+            data-stages={mode.stages}
+            data-connectors={mode.connectors}
+            data-stat-skip={mode.statSkip}
+            data-query={mode.query}
+            data-latency={mode.latency}
+            data-bar-width={mode.barWidth}
+            data-description={mode.description}
+          >{mode.tab}</button>
+        ))}
       </div>
     </div>
 
@@ -44,46 +90,46 @@ const hookWidth = ((blastRadius.codemap_bytes / packageMap.default_bytes) * 100)
       <!-- Orthogonal 6-stage Runlit trace diagram on .co-dots -->
       <div class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
         <svg viewBox="0 0 640 216" class="block h-auto w-full min-w-[500px]" role="img" aria-label="Six-stage incremental sync trace showing which stages execute or short-circuit">
-          <g id="cm-vp-s1" class="vp-stage">
+          <g id="cm-vp-s1" class="vp-stage" data-vp-stage="1">
             <rect x="14" y="20" width="132" height="68" rx="10" />
             <text x="80" y="49" text-anchor="middle" class="t">1. Walk Tree</text>
             <text x="80" y="68" text-anchor="middle" class="s">mtime + size</text>
           </g>
-          <path d="M146 54 H186" class="vp-conn" id="cm-vp-c1" />
+          <path d="M146 54 H186" class="vp-conn" id="cm-vp-c1" data-vp-connector="1" />
 
-          <g id="cm-vp-s2" class="vp-stage">
+          <g id="cm-vp-s2" class="vp-stage" data-vp-stage="2">
             <rect x="186" y="20" width="132" height="68" rx="10" />
             <text x="252" y="49" text-anchor="middle" class="t">2. Stat Skip</text>
-            <text x="252" y="68" text-anchor="middle" class="s" id="cm-vp-s2-sub">unchanged skipped</text>
+            <text x="252" y="68" text-anchor="middle" class="s" id="cm-vp-s2-sub" data-vp-sync-fill="stat-skip">{selectedMode.statSkip}</text>
           </g>
-          <path d="M318 54 H358" class="vp-conn" id="cm-vp-c2" />
+          <path d="M318 54 H358" class="vp-conn" id="cm-vp-c2" data-vp-connector="2" />
 
-          <g id="cm-vp-s3" class="vp-stage">
+          <g id="cm-vp-s3" class="vp-stage" data-vp-stage="3">
             <rect x="358" y="20" width="124" height="68" rx="10" />
             <text x="420" y="49" text-anchor="middle" class="t">3. blake3</text>
             <text x="420" y="68" text-anchor="middle" class="s">hash changed</text>
           </g>
-          <path d="M482 54 H512" class="vp-conn" id="cm-vp-c3" />
+          <path d="M482 54 H512" class="vp-conn" id="cm-vp-c3" data-vp-connector="3" />
 
-          <g id="cm-vp-s4" class="vp-stage">
+          <g id="cm-vp-s4" class="vp-stage" data-vp-stage="4">
             <rect x="512" y="20" width="114" height="68" rx="10" />
             <text x="569" y="49" text-anchor="middle" class="t">4. Rayon AST</text>
             <text x="569" y="68" text-anchor="middle" class="s">parse delta</text>
           </g>
 
-          <path d="M569 88 V116 H360 V132" class="vp-conn" id="cm-vp-c4" />
+          <path d="M569 88 V116 H360 V132" class="vp-conn" id="cm-vp-c4" data-vp-connector="4" />
 
-          <g id="cm-vp-s5" class="vp-stage">
+          <g id="cm-vp-s5" class="vp-stage" data-vp-stage="5">
             <rect x="274" y="132" width="172" height="64" rx="10" />
             <text x="360" y="159" text-anchor="middle" class="t">5. Resolve Edges</text>
             <text x="360" y="178" text-anchor="middle" class="s">oxc · cargo · py · go · sql</text>
           </g>
-          <path d="M274 164 H210" class="vp-conn" id="cm-vp-c5" />
+          <path d="M274 164 H210" class="vp-conn" id="cm-vp-c5" data-vp-connector="5" />
 
-          <g id="cm-vp-s6" class="vp-stage">
+          <g id="cm-vp-s6" class="vp-stage" data-vp-stage="6">
             <rect x="14" y="132" width="196" height="64" rx="10" />
             <text x="112" y="159" text-anchor="middle" class="t">6. SQLite WAL Query</text>
-            <text x="112" y="178" text-anchor="middle" class="s" id="cm-vp-s6-sub">{modes.warm.s6}</text>
+            <text x="112" y="178" text-anchor="middle" class="s" id="cm-vp-s6-sub" data-vp-sync-fill="query">{selectedMode.query}</text>
           </g>
         </svg>
       </div>
@@ -93,14 +139,12 @@ const hookWidth = ((blastRadius.codemap_bytes / packageMap.default_bytes) * 100)
         <div class="rounded-[14px] bg-panel p-5 text-panel-foreground">
           <div class="flex items-baseline justify-between gap-2">
             <span class="co-label text-panel-foreground/60">Turn latency</span>
-            <strong class="co-mono text-[22px] font-[600] text-panel-foreground" id="cm-vp-lat">{modes.warm.lat}</strong>
+            <strong class="co-mono text-[22px] font-[600] text-panel-foreground" id="cm-vp-lat" data-vp-sync-fill="latency">{selectedMode.latency}</strong>
           </div>
           <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-white/15">
-            <div id="cm-vp-lat-bar" class="h-full bg-brand transition-[width] duration-500" style={`width:${modes.warm.pct}%`}></div>
+            <div id="cm-vp-lat-bar" class="h-full bg-brand transition-[width] duration-500" data-vp-sync-width="bar-width" style={`width:${selectedMode.barWidth}`}></div>
           </div>
-          <p class="m-0 mt-2.5 text-[12.5px] leading-snug text-panel-foreground/75" id="cm-vp-lat-desc">
-            {modes.warm.desc}
-          </p>
+          <p class="m-0 mt-2.5 text-[12.5px] leading-snug text-panel-foreground/75" id="cm-vp-lat-desc" data-vp-sync-fill="description">{selectedMode.description}</p>
         </div>
 
         <div class="rounded-[14px] bg-background p-4 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
@@ -154,8 +198,18 @@ const hookWidth = ((blastRadius.codemap_bytes / packageMap.default_bytes) * 100)
         role="tablist"
         aria-label="Graph walk strategies"
       >
-        <button type="button" role="tab" data-vp-graph="naive" aria-selected="false">Naive Import Walk</button>
-        <button type="button" role="tab" data-vp-graph="codemap" aria-selected="true">ast-codemap Symbol Filter</button>
+        {graphModes.map((mode) => (
+          <button
+            type="button"
+            role="tab"
+            data-vp-graph={mode.id}
+            aria-selected={mode.id === selectedGraph.id ? "true" : "false"}
+            data-false-positives={mode.falsePositives ? "true" : "false"}
+            data-disjoint-badge={mode.disjointBadge}
+            data-type-badge={mode.typeBadge}
+            data-note={mode.note}
+          >{mode.label}</button>
+        ))}
       </div>
     </div>
 
@@ -181,26 +235,24 @@ const hookWidth = ((blastRadius.codemap_bytes / packageMap.default_bytes) * 100)
         <text x="578" y="54" class="gs">Imports matching symbol AuthBadge</text>
 
         <!-- Disjoint consumer -->
-        <path d="M430 110 H560" class="vp-gedge" id="cm-vp-e-disjoint" />
+        <path d="M430 110 H560" class="vp-gedge" id="cm-vp-e-disjoint" data-vp-graph-part />
         <text x="496" y="101" text-anchor="middle" class="gl">{"{ CalcBtn }"}</text>
-        <rect x="560" y="84" width="324" height="54" rx="10" class="vp-gnode" id="cm-vp-n-disjoint" />
+        <rect x="560" y="84" width="324" height="54" rx="10" class="vp-gnode" id="cm-vp-n-disjoint" data-vp-graph-part />
         <text x="578" y="108" class="gt">calc_view.ts</text>
-        <text x="868" y="114" text-anchor="end" class="gbadge" id="cm-vp-b-disjoint">PRUNED · 0 NOISE</text>
+        <text x="868" y="114" text-anchor="end" class="gbadge" id="cm-vp-b-disjoint" data-vp-graph-badge data-vp-graph-fill="disjoint-badge">{selectedGraph.disjointBadge}</text>
         <text x="578" y="126" class="gs">Imports disjoint symbol CalcBtn</text>
 
         <!-- Type-only import -->
-        <path d="M430 126 H496 V184 H560" class="vp-gedge" id="cm-vp-e-type" />
+        <path d="M430 126 H496 V184 H560" class="vp-gedge" id="cm-vp-e-type" data-vp-graph-part />
         <text x="496" y="176" text-anchor="middle" class="gl">import type</text>
-        <rect x="560" y="156" width="324" height="54" rx="10" class="vp-gnode" id="cm-vp-n-type" />
+        <rect x="560" y="156" width="324" height="54" rx="10" class="vp-gnode" id="cm-vp-n-type" data-vp-graph-part />
         <text x="578" y="180" class="gt">types.ts</text>
-        <text x="868" y="186" text-anchor="end" class="gbadge" id="cm-vp-b-type">NO CYCLE · SAFE</text>
+        <text x="868" y="186" text-anchor="end" class="gbadge" id="cm-vp-b-type" data-vp-graph-badge data-vp-graph-fill="type-badge">{selectedGraph.typeBadge}</text>
         <text x="578" y="198" class="gs">Compile-time edge excluded from SCC</text>
       </svg>
     </div>
 
-    <p class="co-body m-0 text-[13.5px]" id="cm-vp-graph-note">
-      Symbol-aware barrel filtering intersects downstream imported symbols against auth.ts — flagging only app.tsx + auth.spec.ts while pruning calc_view.ts and excluding compile-time import type edges.
-    </p>
+    <p class="co-body m-0 text-[13.5px]" id="cm-vp-graph-note" data-vp-graph-fill="note">{selectedGraph.note}</p>
   </section>
 </div>
 
@@ -254,90 +306,4 @@ const hookWidth = ((blastRadius.codemap_bytes / packageMap.default_bytes) * 100)
   .cm-rl-vp .gbadge.is-fp { fill: var(--warning); }
 </style>
 
-<script is:inline>
-(() => {
-  function initPipeline() {
-    const root = document.getElementById("cm-vp-root");
-    if (!root || root.dataset.ready === "1") return;
-    root.dataset.ready = "1";
-
-    const dataEl = document.getElementById("cm-vp-data");
-    const PIPELINE = dataEl ? JSON.parse(dataEl.textContent || "{}") : { modes: {} };
-    const MODES = PIPELINE.modes || {};
-
-    function setSyncMode(key) {
-      const m = MODES[key] || MODES.warm;
-      if (!m) return;
-      root.querySelectorAll("[data-vp-sync]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.vpSync === key)));
-      for (let i = 1; i <= 6; i++) {
-        const el = document.getElementById("cm-vp-s" + i);
-        const on = m.on.includes(i);
-        el?.classList.toggle("is-on", on);
-        el?.classList.toggle("is-skip", !on);
-      }
-      for (let i = 1; i <= 5; i++) {
-        const c = document.getElementById("cm-vp-c" + i);
-        const on = key !== "warm" || i === 1;
-        c?.classList.toggle("is-on", on);
-        c?.classList.toggle("is-skip", !on);
-      }
-      const s2Sub = document.getElementById("cm-vp-s2-sub");
-      const s6Sub = document.getElementById("cm-vp-s6-sub");
-      const latEl = document.getElementById("cm-vp-lat");
-      const latBar = document.getElementById("cm-vp-lat-bar");
-      const latDesc = document.getElementById("cm-vp-lat-desc");
-      if (s2Sub) s2Sub.textContent = m.s2;
-      if (s6Sub) s6Sub.textContent = m.s6;
-      if (latEl) latEl.textContent = m.lat;
-      if (latBar) latBar.style.width = m.pct + "%";
-      if (latDesc) latDesc.textContent = m.desc;
-    }
-
-    function setGraphMode(mode) {
-      const naive = mode === "naive";
-      root.querySelectorAll("[data-vp-graph]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.vpGraph === mode)));
-      document.getElementById("cm-vp-n-disjoint")?.setAttribute("class", "vp-gnode " + (naive ? "is-fp" : "is-pruned"));
-      document.getElementById("cm-vp-e-disjoint")?.setAttribute("class", "vp-gedge " + (naive ? "is-fp" : "is-pruned"));
-      const bDisjoint = document.getElementById("cm-vp-b-disjoint");
-      if (bDisjoint) {
-        bDisjoint.setAttribute("class", "gbadge " + (naive ? "is-fp" : ""));
-        bDisjoint.textContent = naive ? "FALSE ALARM" : "PRUNED · 0 NOISE";
-      }
-
-      document.getElementById("cm-vp-n-type")?.setAttribute("class", "vp-gnode " + (naive ? "is-fp" : "is-pruned"));
-      document.getElementById("cm-vp-e-type")?.setAttribute("class", "vp-gedge " + (naive ? "is-fp" : "is-pruned"));
-      const bType = document.getElementById("cm-vp-b-type");
-      if (bType) {
-        bType.setAttribute("class", "gbadge " + (naive ? "is-fp" : ""));
-        bType.textContent = naive ? "FALSE CYCLE" : "NO CYCLE · SAFE";
-      }
-
-      const graphNote = document.getElementById("cm-vp-graph-note");
-      if (graphNote) {
-        graphNote.textContent = naive
-          ? "Without symbol-level barrel filtering and type-only edge separation, editing auth.ts falsely flags unrelated consumers (calc_view.ts) and triggers false cycle warnings on import type."
-          : "Symbol-aware barrel filtering intersects downstream imported symbols against auth.ts — flagging only app.tsx + auth.spec.ts while pruning calc_view.ts and excluding compile-time import type edges.";
-      }
-    }
-
-    root.addEventListener("click", (e) => {
-      const target = e.target;
-      if (!(target instanceof Element)) return;
-      const sBtn = target.closest("[data-vp-sync]");
-      if (sBtn instanceof HTMLElement && sBtn.dataset.vpSync) setSyncMode(sBtn.dataset.vpSync);
-      const gBtn = target.closest("[data-vp-graph]");
-      if (gBtn instanceof HTMLElement && gBtn.dataset.vpGraph) setGraphMode(gBtn.dataset.vpGraph);
-    });
-
-    setSyncMode("warm");
-    setGraphMode("codemap");
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initPipeline, { once: true });
-  } else {
-    initPipeline();
-  }
-  document.addEventListener("astro:page-load", initPipeline);
-})();
-</script>
+<script src="./scripts/pipeline.client.ts"></script>

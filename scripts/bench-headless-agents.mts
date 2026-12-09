@@ -14,16 +14,7 @@
  */
 
 import { execFileSync, spawn } from "node:child_process";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -31,12 +22,14 @@ import type { PreToolUseHookInput, SDKResultMessage } from "@anthropic-ai/claude
 import type { FileEditInput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { Codex } from "@openai/codex-sdk";
 import { getEncoding } from "js-tiktoken";
-import { z } from "zod";
 import claudeAgentSdkPackage from "../node_modules/@anthropic-ai/claude-agent-sdk/package.json" with { type: "json" };
 import codexSdkPackage from "../node_modules/@openai/codex-sdk/package.json" with { type: "json" };
 import {
   errorsText,
+  validateAgyPrintResult,
+  validateAgyTranscriptStep,
   validateBenchReport,
+  validateHermesUsage,
   validateImpact,
   validateProjectInfo,
   validateRepoMap,
@@ -136,45 +129,6 @@ const AGENT_META: Record<AgentId, AgentMeta> = {
 };
 
 const ALL_AGENTS: AgentId[] = ["claude", "codex", "antigravity", "hermes"];
-
-const AgyJsonOutputSchema = z.object({
-  conversation_id: z.string().optional(),
-  conversationId: z.string().optional(),
-  response: z.string().optional(),
-  text: z.string().optional(),
-  result: z.string().optional(),
-});
-
-const AgyToolCallSchema = z.object({
-  name: z.string().optional(),
-  tool_name: z.string().optional(),
-  function: z
-    .object({
-      name: z.string().optional(),
-    })
-    .optional(),
-});
-
-const AgyTranscriptStepSchema = z.object({
-  content: z.string().optional(),
-  model: z.string().optional(),
-  input_tokens: z.number().optional(),
-  cache_read_tokens: z.number().optional(),
-  output_tokens: z.number().optional(),
-  tool_calls: z.array(AgyToolCallSchema).optional(),
-});
-
-const HermesUsageSchema = z.object({
-  model: z.string().optional(),
-  provider: z.string().optional(),
-  input_tokens: z.number().optional(),
-  cache_read_tokens: z.number().optional(),
-  cache_write_tokens: z.number().optional(),
-  output_tokens: z.number().optional(),
-  total_tokens: z.number().optional(),
-  api_calls: z.number().optional(),
-  estimated_cost_usd: z.number().optional(),
-});
 
 interface CliOptions {
   only: AgentId[] | null;
@@ -878,27 +832,12 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
   };
 }
 
-function listAgyCliBrainDirs(): Set<string> {
-  if (!existsSync(AGY_CLI_BRAIN_DIR)) return new Set();
-  return new Set(
-    readdirSync(AGY_CLI_BRAIN_DIR).filter((name) => {
-      try {
-        return statSync(join(AGY_CLI_BRAIN_DIR, name)).isDirectory();
-      } catch {
-        return false;
-      }
-    }),
-  );
-}
-
 async function runAntigravity(
   task: BenchTask,
   mode: RunMode,
   timeoutMs: number,
 ): Promise<RunMetrics> {
   const cwd = mode === "codemap" ? CODEMAP_DIR : BASELINE_DIR;
-  const beforeDirs = listAgyCliBrainDirs();
-  const startedAt = Date.now();
 
   const env: NodeJS.ProcessEnv = { ...process.env };
   if (mode === "codemap") {
@@ -915,45 +854,17 @@ async function runAntigravity(
     );
   }
 
-  let convId: string | undefined;
-  let fullAnswer = res.stdout.trim();
-  if (fullAnswer.startsWith("{")) {
-    const parsed = AgyJsonOutputSchema.safeParse(JSON.parse(fullAnswer));
-    if (parsed.success) {
-      convId = parsed.data.conversation_id ?? parsed.data.conversationId;
-      fullAnswer = parsed.data.response ?? parsed.data.text ?? parsed.data.result ?? fullAnswer;
-    }
-  }
-
-  if (!convId) {
-    const afterDirs = listAgyCliBrainDirs();
-    const newDirs = [...afterDirs].filter((d) => !beforeDirs.has(d));
-    if (newDirs.length >= 1) {
-      const sorted = newDirs.toSorted((a, b) => {
-        const pa = join(AGY_CLI_BRAIN_DIR, a, ".system_generated", "logs", "transcript.jsonl");
-        const pb = join(AGY_CLI_BRAIN_DIR, b, ".system_generated", "logs", "transcript.jsonl");
-        return (
-          (existsSync(pb) ? statSync(pb).mtimeMs : 0) - (existsSync(pa) ? statSync(pa).mtimeMs : 0)
-        );
-      });
-      convId = sorted[0];
-    } else {
-      const candidates = [...afterDirs]
-        .map((d) => {
-          const p = join(AGY_CLI_BRAIN_DIR, d, ".system_generated", "logs", "transcript.jsonl");
-          return { d, mtime: existsSync(p) ? statSync(p).mtimeMs : 0 };
-        })
-        .filter((x) => x.mtime >= startedAt - 2000)
-        .toSorted((a, b) => b.mtime - a.mtime);
-      convId = candidates[0]?.d;
-    }
-  }
-
-  if (!convId) {
+  const printed: unknown = JSON.parse(res.stdout);
+  if (!validateAgyPrintResult(printed)) {
     throw new Error(
-      `agy [${mode}/${task.id}] could not locate conversation ID in JSON output or ${AGY_CLI_BRAIN_DIR}`,
+      `agy [${mode}/${task.id}] output differs from the captured shape: ${errorsText(validateAgyPrintResult)}`,
     );
   }
+  const convId = printed.conversation_id;
+  const fullAnswer = printed.response;
+  const freshInput = printed.usage.input_tokens;
+  const cachedInput = printed.usage.cache_read_tokens;
+  const outputTokens = printed.usage.output_tokens;
 
   const transcriptPath = join(
     AGY_CLI_BRAIN_DIR,
@@ -962,45 +873,33 @@ async function runAntigravity(
     "logs",
     "transcript.jsonl",
   );
-  if (!existsSync(transcriptPath)) {
-    throw new Error(`agy [${mode}/${task.id}] missing transcript.jsonl at ${transcriptPath}`);
-  }
-
-  let freshInput = 0;
-  let cachedInput = 0;
-  let outputTokens = 0;
   let turns = 0;
   let toolCalls = 0;
   let codemapCalls = 0;
   let spillovers = 0;
-  let model = "antigravity";
+  let model: string | undefined;
 
-  for (const rawLine of splitLines(readFileSync(transcriptPath, "utf8"))) {
-    const line = rawLine.trim();
-    if (!line.startsWith("{")) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    const step = AgyTranscriptStepSchema.parse(parsed);
-    if (step.content?.includes("The output was large and was saved to:")) {
-      spillovers += 1;
-    }
-    if (typeof step.input_tokens === "number") {
-      turns += 1;
-      if (step.model && model === "antigravity") model = step.model;
-      freshInput += step.input_tokens;
-      cachedInput += step.cache_read_tokens ?? 0;
-      outputTokens += step.output_tokens ?? 0;
-    }
-    if (step.tool_calls) {
-      toolCalls += step.tool_calls.length;
-      for (const tc of step.tool_calls) {
-        const toolName = tc.name ?? tc.tool_name ?? tc.function?.name ?? "";
-        if (toolName.toLowerCase().includes("codemap")) {
-          codemapCalls += 1;
+  for (const line of splitLines(readFileSync(transcriptPath, "utf8"))) {
+    if (line.trim().length > 0) {
+      const step: unknown = JSON.parse(line);
+      if (!validateAgyTranscriptStep(step)) {
+        throw new Error(
+          `agy [${mode}/${task.id}] transcript step differs from the captured shape: ${errorsText(validateAgyTranscriptStep)}`,
+        );
+      }
+      if (step.content?.includes("The output was large and was saved to:") === true) {
+        spillovers += 1;
+      }
+      if (step.model !== undefined) {
+        turns += 1;
+        model ??= step.model;
+      }
+      if (step.tool_calls !== undefined) {
+        toolCalls += step.tool_calls.length;
+        for (const call of step.tool_calls) {
+          if (call.name.toLowerCase().includes("codemap")) {
+            codemapCalls += 1;
+          }
         }
       }
     }
@@ -1031,7 +930,21 @@ async function runAntigravity(
   };
 }
 
-async function runHermes(task: BenchTask, mode: RunMode, timeoutMs: number): Promise<RunMetrics> {
+interface HermesModel {
+  provider: string;
+  model: string;
+}
+
+/**
+ * `--safe-mode` reads no profile default and requires `--provider` and `--model`, so the default
+ * run is given the pair the codemap run of the same task reported.
+ */
+async function runHermes(
+  task: BenchTask,
+  mode: RunMode,
+  timeoutMs: number,
+  pinned: HermesModel | null,
+): Promise<RunMetrics> {
   const cwd = mode === "codemap" ? CODEMAP_DIR : BASELINE_DIR;
   const usageFile = join(BENCH_TMP, `hermes-${mode}-${task.id}-${String(Date.now())}.json`);
   const env: NodeJS.ProcessEnv = {
@@ -1049,11 +962,16 @@ async function runHermes(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
       ? `${task.prompt} (Target repository path for codemap MCP \`repo\` argument: \`${CODEMAP_DIR}\`.)`
       : task.prompt;
 
-  // Hermes CLI provides `--safe-mode` (disables all plugins/MCP) and `-t/--toolsets` (allowlist only, no `--disabled-toolsets`).
-  const args =
-    mode === "default"
-      ? ["--safe-mode", "-z", prompt, "--usage-file", usageFile, "--in", cwd]
-      : ["-z", prompt, "--usage-file", usageFile, "--in", cwd];
+  const args = ["-z", prompt, "--usage-file", usageFile, "--in", cwd];
+  if (mode === "default") {
+    if (pinned === null) {
+      throw new Error(
+        `hermes [default/${task.id}] needs the provider and model of the codemap run`,
+      );
+    }
+    // `--safe-mode` disables every plugin and MCP server; Hermes has no flag that subtracts toolsets.
+    args.unshift("--safe-mode", "--provider", pinned.provider, "--model", pinned.model);
+  }
 
   const res = await spawnCapture("hermes", args, { cwd, env, timeoutMs });
   if (res.code !== 0 || res.timedOut || !existsSync(usageFile)) {
@@ -1062,20 +980,16 @@ async function runHermes(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     );
   }
 
-  const report = HermesUsageSchema.parse(JSON.parse(readFileSync(usageFile, "utf8")));
-  const rawInput = report.input_tokens ?? 0;
-  const cachedInput = report.cache_read_tokens ?? 0;
-  const cacheWrite = report.cache_write_tokens ?? 0;
-  const outputTokens = report.output_tokens ?? 0;
-  const reportedTotal = report.total_tokens ?? 0;
-
-  let totalTokens = reportedTotal;
-  let freshInput = Math.max(0, rawInput - cachedInput) + cacheWrite;
-  if (reportedTotal === 0) {
-    totalTokens = rawInput + outputTokens;
-  } else if (Math.abs(reportedTotal - (rawInput + cachedInput + cacheWrite + outputTokens)) < 10) {
-    freshInput = rawInput + cacheWrite;
+  const report: unknown = JSON.parse(readFileSync(usageFile, "utf8"));
+  if (!validateHermesUsage(report)) {
+    throw new Error(
+      `hermes [${mode}/${task.id}] usage file differs from its declared keys: ${errorsText(validateHermesUsage)}`,
+    );
   }
+  const cachedInput = report.cache_read_tokens;
+  const outputTokens = report.output_tokens;
+  const freshInput = report.input_tokens + report.cache_write_tokens;
+  const totalTokens = freshInput + cachedInput + outputTokens;
   const freshTokens = freshInput + outputTokens;
   const fullAnswer = res.stdout.trim();
   const grade = gradeAnswer(task.id, fullAnswer);
@@ -1084,20 +998,16 @@ async function runHermes(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     agent: "hermes",
     mode,
     task: task.id,
-    model: report.model ?? "hermes",
-    provider: report.provider ?? "",
+    model: report.model,
+    provider: report.provider,
     total_tokens: totalTokens,
     fresh_tokens: freshTokens,
     fresh_input_tokens: freshInput,
     cached_input_tokens: cachedInput,
     output_tokens: outputTokens,
-    turns: report.api_calls ?? 1,
-    tool_calls: Math.max(0, (report.api_calls ?? 1) - 1),
+    turns: report.api_calls,
     duration_ms: res.durationMs,
-    cost_usd:
-      typeof report.estimated_cost_usd === "number"
-        ? Number(report.estimated_cost_usd.toFixed(4))
-        : null,
+    cost_usd: Number(report.estimated_cost_usd.toFixed(4)),
     ...grade,
     answer_preview: fullAnswer.slice(0, 260),
   };
@@ -1456,19 +1366,25 @@ async function main(): Promise<void> {
       pipelines.push(async () => {
         try {
           hermesEnsureGateway();
-          await runSequential(selectedTasks, async (task) => {
-            results.hermes.default[task.id] = await runWithRetry(
-              () => runHermes(task, "default", opts.timeoutMs),
-              `hermes / default / ${task.id}`,
-            );
-            checkpoint();
-          });
           hermesInstalled = hermesInstallCodemap();
           hermesRestartGateway();
           await runSequential(selectedTasks, async (task) => {
-            results.hermes.codemap[task.id] = await runWithRetry(
-              () => runHermes(task, "codemap", opts.timeoutMs),
+            const withCodemap = await runWithRetry(
+              () => runHermes(task, "codemap", opts.timeoutMs, null),
               `hermes / codemap / ${task.id}`,
+            );
+            results.hermes.codemap[task.id] = withCodemap;
+            checkpoint();
+            if (withCodemap.provider === undefined || withCodemap.model === undefined) {
+              throw new Error(`hermes / codemap / ${task.id} reported no provider or model`);
+            }
+            const pinned: HermesModel = {
+              provider: withCodemap.provider,
+              model: withCodemap.model,
+            };
+            results.hermes.default[task.id] = await runWithRetry(
+              () => runHermes(task, "default", opts.timeoutMs, pinned),
+              `hermes / default / ${task.id}`,
             );
             checkpoint();
           });

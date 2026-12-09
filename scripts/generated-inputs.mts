@@ -6,11 +6,18 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import type { AgentBenchSummary, AgentId, BenchReport } from "./report-types.ts";
-import { errorsText, validateAgentPlugin, validateBenchReport } from "./validators.mts";
+import {
+  errorsText,
+  validateAgentPlugin,
+  validateBenchReport,
+  validateVisualWidgets,
+} from "./validators.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const BENCH_PATH = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
+const WIDGETS_PATH = join(REPO_ROOT, "docs", "_generated", "visual-widgets.json");
 
 /** The version every manifest carries; `tests/cli.rs` keeps it equal to `Cargo.toml`. */
 export function readPluginVersion(): string {
@@ -45,4 +52,13 @@ export function benchAgent(report: BenchReport, id: AgentId): AgentBenchSummary 
     throw new Error(`${BENCH_PATH} has no "${id}" agent`);
   }
   return agent;
+}
+
+/** What `examples/agent_vs_codemap.rs` measured, validated against the schema it derives. */
+export function readVisualWidgets(): VisualWidgets {
+  const widgets: unknown = JSON.parse(readFileSync(WIDGETS_PATH, "utf8"));
+  if (!validateVisualWidgets(widgets)) {
+    throw new Error(`${WIDGETS_PATH} fails its schema: ${errorsText(validateVisualWidgets)}`);
+  }
+  return widgets;
 }

@@ -197,3 +197,102 @@ export interface ReleaseStamp {
   dirty: boolean;
   verified_at: string;
 }
+
+export interface AgyPrintUsage {
+  input_tokens: number;
+  output_tokens: number;
+  thinking_tokens: number;
+  cache_read_tokens: number;
+  total_tokens: number;
+}
+
+/**
+ * What `agy -p --output-format json` prints for a successful run. Antigravity publishes no schema
+ * for it; these are the fields of a run captured from agy 1.5.25 on 2026-12-09.
+ */
+export interface AgyPrintResult {
+  conversation_id: string;
+  status: string;
+  response: string;
+  duration_seconds: number;
+  num_turns: number;
+  usage: AgyPrintUsage;
+}
+
+export interface AgyToolArguments {
+  [name: string]: unknown;
+}
+
+export interface AgyToolCall {
+  name: string;
+  args: AgyToolArguments;
+}
+
+/**
+ * One line of `~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`,
+ * from the same captured run. Model steps carry `model` and the token counts.
+ */
+export interface AgyTranscriptStep {
+  step_index: number;
+  source: string;
+  type: string;
+  status: string;
+  created_at: string;
+  content?: string;
+  model?: string;
+  input_tokens?: number;
+  cache_read_tokens?: number;
+  output_tokens?: number;
+  tool_calls?: AgyToolCall[];
+}
+
+export interface HermesAuxiliaryByTask {
+  [task: string]: unknown;
+}
+
+export interface HermesAuxiliaryUsage {
+  api_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  reasoning_tokens: number;
+  estimated_cost_usd: number;
+  total_tokens: number;
+  by_task: HermesAuxiliaryByTask;
+}
+
+export interface HermesUsageTotal {
+  estimated_cost_usd: number;
+  total_tokens: number;
+  api_calls: number;
+}
+
+/**
+ * The `hermes -z --usage-file` report. Hermes publishes no schema; the keys are `_USAGE_KEYS` and
+ * `_write_usage_file` in `hermes_cli/oneshot.py` (Hermes Agent v0.22.4). `input_tokens` is the
+ * uncached input (`agent/turn_usage.py`, `session_input_tokens += canonical_usage.input_tokens`).
+ */
+export interface HermesUsage {
+  estimated_cost_usd: number;
+  cost_status: string;
+  cost_source: string;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  api_calls: number;
+  model: string;
+  provider: string;
+  session_id: string;
+  completed: boolean;
+  partial: boolean;
+  interrupted: boolean;
+  turn_exit_reason: string;
+  failed: boolean;
+  service_tier: string | null;
+  auxiliary?: HermesAuxiliaryUsage;
+  total_including_auxiliary?: HermesUsageTotal;
+}

@@ -1,44 +1,69 @@
 ---
 import { withBase } from "blume/components/islands/base-path.ts";
-import headlessBench from "../docs/_generated/headless-agent-benchmarks.json";
-import visualWidgets from "../docs/_generated/visual-widgets.json";
+import { formatBytes, formatMs, quotient } from "./scripts/format.ts";
+import { measuredAgents, microMedianMs, report, widgets } from "./scripts/measurements.ts";
+import { overviewQueries, overviewStages } from "./scripts/overview-content.ts";
 
 const quickstartHref = withBase("/quickstart");
 const benchmarksHref = withBase("/benchmarks");
 const integrationsHref = withBase("/integrations");
 
-const reactRepo = visualWidgets.overview.repos.find((repo) => repo.label === headlessBench.corpus.repo);
-if (reactRepo === undefined) {
-  throw new Error(`visual-widgets.json: overview.repos has no "${headlessBench.corpus.repo}" record`);
-}
-const preStage = visualWidgets.overview.stages.find((stage) => stage.id === "pre");
-if (preStage === undefined) {
-  throw new Error('visual-widgets.json: overview.stages has no "pre" record');
-}
+const corpus = widgets.corpus;
+const corpusFoot = `measured on ${corpus.repo} @ ${corpus.commit.slice(0, 10)} · local SQLite WAL`;
 
-const measured = visualWidgets.measured;
-const modes = visualWidgets.pipeline.modes;
-const payloads = headlessBench.payloads;
+const queries = overviewQueries();
+const selectedQuery = queries.find((query) => query.id === "impact");
+if (selectedQuery === undefined) {
+  throw new Error('VisualOverview: overviewQueries() has no "impact" query');
+}
+const stages = overviewStages();
+const selectedStage = stages.find((stage) => stage.id === "pre");
+if (selectedStage === undefined) {
+  throw new Error('VisualOverview: overviewStages() has no "pre" stage');
+}
+const lineClass = {
+  muted: "text-terminal-muted",
+  ok: "text-terminal-foreground",
+  brand: "text-brand-soft",
+  done: "text-[#5fd393] pt-1",
+};
+const linePrefix = { muted: "", ok: "  ", brand: "", done: "✓ " };
+const idleStroke = (nodeId: string): string =>
+  nodeId === "cm-vo-n-work" ? "var(--foreground)" : "var(--border)";
+const nodeStroke = (nodeId: string): string =>
+  nodeId === selectedStage.hotNode ? "var(--brand)" : idleStroke(nodeId);
+const nodeStrokeWidth = (nodeId: string): string =>
+  nodeId === selectedStage.hotNode ? "2" : "1";
+
+const blast = widgets.blast_radius;
+const suiteCount = widgets.covering_tests.suites.length;
+const payloads = report.payloads;
 const hookTokens = payloads.blast_radius.codemap_tokens_o200k.toLocaleString("en-US");
-const hookSize = `${(payloads.blast_radius.codemap_bytes / 1000).toFixed(1)} KB`;
-const tokenRatios = [payloads.blast_radius, payloads.package_map, payloads.symbol_lookup].map((payload) =>
-  Math.round(payload.default_tokens_o200k / payload.codemap_tokens_o200k),
+const hookSize = formatBytes(payloads.blast_radius.codemap_bytes);
+const tokenRatios = [payloads.blast_radius, payloads.package_map, payloads.symbol_lookup].map(
+  (payload) =>
+    Math.round(
+      quotient(payload.default_tokens_o200k, payload.codemap_tokens_o200k, "payload token ratio"),
+    ),
 );
 const minTokenRatio = Math.min(...tokenRatios);
 const maxTokenRatio = Math.max(...tokenRatios);
+const resyncLatency = formatMs(microMedianMs("index/resync_unchanged"), 1);
+const postEditLatency = formatMs(microMedianMs("hooks/post_edit_unchanged"), 1);
 
-const aggregates = Object.values(headlessBench.agents).map((agent) => agent.aggregate);
+const aggregates = measuredAgents().map((agent) => agent.aggregate);
 const agentCount = aggregates.length;
 const reductions = aggregates.map((aggregate) => Math.round(aggregate.total_reduction_pct));
 const minReduction = Math.min(...reductions);
 const maxReduction = Math.max(...reductions);
-const speedups = aggregates.map((aggregate) => aggregate.default_duration_ms / aggregate.codemap_duration_ms);
+const speedups = aggregates.map((aggregate) =>
+  quotient(aggregate.default_duration_ms, aggregate.codemap_duration_ms, "agent codemap duration"),
+);
 const minSpeedup = Math.min(...speedups).toFixed(1);
 const maxSpeedup = Math.max(...speedups).toFixed(1);
 ---
 
 <div class="cm-rl-vo not-prose my-6 grid gap-5" id="cm-vo-root" data-co-paused="false">
-  <script type="application/json" id="cm-vo-data" set:html={JSON.stringify(visualWidgets.overview)} />
   <!-- Hero Band: Squared Engineering Paper + Interactive PixelField + Working codemap Terminal -->
   <section
     class="co-card relative isolate overflow-hidden p-5 sm:p-8"
@@ -84,38 +109,48 @@ const maxSpeedup = Math.max(...speedups).toFixed(1);
       >
         <div class="flex h-11 items-center justify-between gap-3 border-b border-terminal-line px-4">
           <span class="co-label text-terminal-muted">codemap terminal</span>
-          <button
-            type="button"
-            id="cm-vo-repo-btn"
-            class="co-mono inline-flex items-center gap-2 rounded px-2 py-1 text-[11.5px] text-terminal-foreground transition-colors hover:bg-white/[0.06]"
-            aria-label="Switch demo repository"
-          >
+          <span class="co-mono inline-flex items-center gap-2 rounded px-2 py-1 text-[11.5px] text-terminal-foreground">
             <span class="relative flex size-1.5">
               <span class="co-ping absolute inset-0 bg-brand"></span>
               <span class="relative size-1.5 bg-brand"></span>
             </span>
-            <span id="cm-vo-repo-lbl">{reactRepo.label}</span>
-          </button>
+            <span id="cm-vo-repo-lbl">{corpus.repo}</span>
+          </span>
         </div>
 
         <div class="flex items-center gap-2.5 border-b border-terminal-line px-4 py-3">
           <span aria-hidden="true" class="co-mono text-[14px] text-brand">&gt;</span>
-          <span class="co-mono min-w-0 flex-1 truncate text-[13px] text-terminal-foreground" id="cm-vo-cmd">
-            codemap impact packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts
-          </span>
+          <span class="co-mono min-w-0 flex-1 truncate text-[13px] text-terminal-foreground" id="cm-vo-cmd" data-vo-query-fill="command">{selectedQuery.command}</span>
           <span aria-hidden="true" class="co-caret h-3.5 w-[6px] shrink-0 bg-brand"></span>
         </div>
 
         <div class="co-mono flex-1 space-y-1.5 px-4 py-4 text-[12.5px] leading-relaxed" id="cm-vo-out" aria-live="polite">
-          <!-- Populated by script -->
+          {selectedQuery.lines.map((line) => (
+            <p class:list={["m-0", lineClass[line.tone]]}>{linePrefix[line.tone]}{line.text}</p>
+          ))}
         </div>
+        {queries.map((query) => (
+          <template data-vo-query-lines={query.id}>
+            {query.lines.map((line) => (
+              <p class:list={["m-0", lineClass[line.tone]]}>{linePrefix[line.tone]}{line.text}</p>
+            ))}
+          </template>
+        ))}
 
         <div class="border-t border-terminal-line px-4 py-3">
           <div class="flex flex-wrap gap-1.5" id="cm-vo-chips" role="tablist" aria-label="Sample codemap queries">
-            <!-- Populated by script -->
+            {queries.map((query) => (
+              <button
+                type="button"
+                role="tab"
+                data-vo-query={query.id}
+                data-command={query.command}
+                aria-selected={query.id === selectedQuery.id ? "true" : "false"}
+              >{query.chip}</button>
+            ))}
           </div>
           <p class="co-mono m-0 mt-2.5 text-[10.5px] text-terminal-muted" id="cm-vo-term-foot">
-            {reactRepo.foot}
+            {corpusFoot}
           </p>
         </div>
       </div>
@@ -127,12 +162,12 @@ const maxSpeedup = Math.max(...speedups).toFixed(1);
     <div class="flex flex-col justify-between gap-2 p-5">
       <dt class="co-label flex items-center justify-between">
         <span>Blast Radius</span>
-        <span class="text-brand-ink">vs {measured.grep_true_dependents} / {measured.true_dependents} Grep</span>
+        <span class="text-brand-ink">vs {blast.grep_true_positives} / {blast.dependents} Grep</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        {measured.true_dependents} / {measured.true_dependents}
+        {blast.dependents} / {blast.dependents}
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Every dependent &amp; {measured.true_test_suites} / {measured.true_test_suites} test suites found (0 false alarms)</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Every dependent &amp; {suiteCount} / {suiteCount} test suites found (0 false alarms)</p>
     </div>
 
     <div class="flex flex-col justify-between gap-2 p-5">
@@ -152,9 +187,9 @@ const maxSpeedup = Math.max(...speedups).toFixed(1);
         <span>mtime stat</span>
       </dt>
       <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        {modes.warm.lat}
+        {resyncLatency}
       </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Skips unchanged files; edited files re-index in {modes.edit.lat}</p>
+      <p class="m-0 text-[12.5px] text-muted-foreground">Skips unchanged files; edited files re-index in {postEditLatency}</p>
     </div>
 
     <div class="flex flex-col justify-between gap-2 p-5">
@@ -185,7 +220,31 @@ const maxSpeedup = Math.max(...speedups).toFixed(1);
           role="tablist"
           aria-label="Agent lifecycle stages"
         >
-          <!-- Populated by script -->
+          {stages.map((stage) => (
+            <button
+              type="button"
+              role="tab"
+              data-vo-stage={stage.id}
+              aria-selected={stage.id === selectedStage.id ? "true" : "false"}
+              data-hot-node={stage.hotNode}
+              data-kicker={stage.kicker}
+              data-latency={stage.latency}
+              data-default-title={stage.defaultTitle}
+              data-codemap-title={stage.codemapTitle}
+              data-default-search={stage.defaultSearch}
+              data-default-false-positives={stage.defaultFalsePositives}
+              data-default-false-negatives={stage.defaultFalseNegatives}
+              data-default-outcome={stage.defaultOutcome}
+              data-default-outcome-detail={stage.defaultOutcomeDetail}
+              data-codemap-outcome={stage.codemapOutcome}
+              data-codemap-outcome-detail={stage.codemapOutcomeDetail}
+              data-headline={stage.headline}
+              data-codemap-note={stage.codemapNote}
+              data-default-value={stage.defaultValue}
+              data-default-bar-width={stage.defaultBarWidth}
+              data-default-note={stage.defaultNote}
+            >{stage.label}</button>
+          ))}
         </div>
       </div>
 
@@ -193,7 +252,7 @@ const maxSpeedup = Math.max(...speedups).toFixed(1);
         <svg viewBox="0 0 760 228" class="block h-auto w-full min-w-[580px]" role="img" aria-label="Agent turn trace comparing Glob/Grep detours against ast-codemap direct graph query">
           <!-- Top lane: Without codemap -->
           <text x="12" y="20" class="cm-svg-mono" fill="var(--dim)">WITHOUT CODEMAP · GLOB / GREP / READ</text>
-          <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def">{preStage.tDef}</text>
+          <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def" data-vo-stage-fill="default-title">{selectedStage.defaultTitle}</text>
 
           <path d="M148 64 H206" fill="none" stroke="var(--foreground)" stroke-opacity="0.28" stroke-width="1.4" stroke-dasharray="4 4" />
           <path d="M356 54 H390 V46 H420" fill="none" stroke="var(--warning)" stroke-width="1.5" stroke-dasharray="4 4" />
@@ -206,46 +265,46 @@ const maxSpeedup = Math.max(...speedups).toFixed(1);
 
           <rect x="206" y="36" width="150" height="56" rx="10" fill="var(--popover)" stroke="var(--border)" />
           <text x="281" y="60" text-anchor="middle" class="cm-svg-t">Glob &amp; Grep</text>
-          <text x="281" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-n2">{preStage.defN2}</text>
+          <text x="281" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-n2" data-vo-stage-fill="default-search">{selectedStage.defaultSearch}</text>
 
           <rect x="420" y="29" width="148" height="32" rx="7" fill="var(--card)" stroke="var(--warning)" stroke-dasharray="3 3" />
-          <text x="494" y="49" text-anchor="middle" class="cm-svg-mono" fill="var(--foreground)" id="cm-vo-def-fp">{preStage.defFp}</text>
+          <text x="494" y="49" text-anchor="middle" class="cm-svg-mono" fill="var(--foreground)" id="cm-vo-def-fp" data-vo-stage-fill="default-false-positives">{selectedStage.defaultFalsePositives}</text>
 
           <rect x="420" y="68" width="148" height="32" rx="7" fill="var(--card)" stroke="var(--border)" stroke-dasharray="3 3" />
-          <text x="494" y="88" text-anchor="middle" class="cm-svg-mono" fill="var(--muted-foreground)" id="cm-vo-def-fn">{preStage.defFn}</text>
+          <text x="494" y="88" text-anchor="middle" class="cm-svg-mono" fill="var(--muted-foreground)" id="cm-vo-def-fn" data-vo-stage-fill="default-false-negatives">{selectedStage.defaultFalseNegatives}</text>
 
           <rect x="618" y="36" width="130" height="56" rx="10" fill="var(--popover)" stroke="var(--warning)" />
-          <text x="683" y="60" text-anchor="middle" class="cm-svg-t" id="cm-vo-def-out">{preStage.defOut}</text>
-          <text x="683" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-sub">{preStage.defSub}</text>
+          <text x="683" y="60" text-anchor="middle" class="cm-svg-t" id="cm-vo-def-out" data-vo-stage-fill="default-outcome">{selectedStage.defaultOutcome}</text>
+          <text x="683" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-sub" data-vo-stage-fill="default-outcome-detail">{selectedStage.defaultOutcomeDetail}</text>
 
           <!-- Divider -->
           <line x1="12" y1="114" x2="748" y2="114" stroke="var(--border)" />
 
           <!-- Bottom lane: With codemap -->
           <text x="12" y="136" class="cm-svg-mono" fill="var(--brand-ink)">WITH CODEMAP · AST + SQLITE GRAPH</text>
-          <text x="748" y="136" text-anchor="end" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-t-cm">{preStage.tCm}</text>
+          <text x="748" y="136" text-anchor="end" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-t-cm" data-vo-stage-fill="codemap-title">{selectedStage.codemapTitle}</text>
 
           <path d="M148 182 H206" fill="none" stroke="var(--foreground)" stroke-opacity="0.4" stroke-width="1.6" />
           <path d="M356 182 H414" fill="none" stroke="var(--brand)" stroke-width="1.8" />
           <path d="M564 182 H618" fill="none" stroke="var(--brand)" stroke-width="1.8" />
           <path d="M148 182 H618" fill="none" stroke="var(--brand)" stroke-width="2" stroke-dasharray="6 26" class="co-travel" />
 
-          <rect x="12" y="152" width="136" height="60" rx="10" fill="var(--popover)" stroke="var(--foreground)" id="cm-vo-n-work" />
+          <rect x="12" y="152" width="136" height="60" rx="10" fill="var(--popover)" stroke={nodeStroke("cm-vo-n-work")} stroke-width={nodeStrokeWidth("cm-vo-n-work")} id="cm-vo-n-work" data-vo-node data-idle-stroke={idleStroke("cm-vo-n-work")} />
           <text x="80" y="176" text-anchor="middle" class="cm-svg-t">Work Tree</text>
-          <text x="80" y="194" text-anchor="middle" class="cm-svg-s">mtime {modes.warm.lat}</text>
+          <text x="80" y="194" text-anchor="middle" class="cm-svg-s">mtime {resyncLatency}</text>
 
-          <rect x="206" y="152" width="150" height="60" rx="10" fill="var(--popover)" stroke="var(--border)" id="cm-vo-n-parse" />
+          <rect x="206" y="152" width="150" height="60" rx="10" fill="var(--popover)" stroke={nodeStroke("cm-vo-n-parse")} stroke-width={nodeStrokeWidth("cm-vo-n-parse")} id="cm-vo-n-parse" data-vo-node data-idle-stroke={idleStroke("cm-vo-n-parse")} />
           <text x="281" y="176" text-anchor="middle" class="cm-svg-t">AST + gix</text>
           <text x="281" y="194" text-anchor="middle" class="cm-svg-s">oxc · tree-sitter</text>
 
-          <rect x="414" y="152" width="150" height="60" rx="10" fill="var(--popover)" stroke="var(--border)" id="cm-vo-n-db" />
+          <rect x="414" y="152" width="150" height="60" rx="10" fill="var(--popover)" stroke={nodeStroke("cm-vo-n-db")} stroke-width={nodeStrokeWidth("cm-vo-n-db")} id="cm-vo-n-db" data-vo-node data-idle-stroke={idleStroke("cm-vo-n-db")} />
           <text x="489" y="176" text-anchor="middle" class="cm-svg-t">SQLite WAL</text>
           <text x="489" y="194" text-anchor="middle" class="cm-svg-s">PageRank · barrels</text>
 
-          <rect x="618" y="152" width="130" height="60" rx="10" fill="var(--popover)" stroke="var(--brand)" stroke-width="2" id="cm-vo-n-out" />
+          <rect x="618" y="152" width="130" height="60" rx="10" fill="var(--popover)" stroke={nodeStroke("cm-vo-n-out")} stroke-width={nodeStrokeWidth("cm-vo-n-out")} id="cm-vo-n-out" data-vo-node data-idle-stroke={idleStroke("cm-vo-n-out")} />
           <rect x="626" y="160" width="6" height="6" fill="var(--success)" />
-          <text x="685" y="177" text-anchor="middle" class="cm-svg-t" id="cm-vo-cm-out">{preStage.cmOut}</text>
-          <text x="685" y="195" text-anchor="middle" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-cm-sub">{preStage.cmSub}</text>
+          <text x="685" y="177" text-anchor="middle" class="cm-svg-t" id="cm-vo-cm-out" data-vo-stage-fill="codemap-outcome">{selectedStage.codemapOutcome}</text>
+          <text x="685" y="195" text-anchor="middle" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-cm-sub" data-vo-stage-fill="codemap-outcome-detail">{selectedStage.codemapOutcomeDetail}</text>
         </svg>
       </div>
     </div>
@@ -253,30 +312,24 @@ const maxSpeedup = Math.max(...speedups).toFixed(1);
     <!-- Right solid ink/panel telemetry card (Runlit InfraSection right column) -->
     <div class="flex flex-col justify-between gap-5 rounded-[18px] bg-panel p-6 text-panel-foreground lg:col-span-4">
       <p class="co-label m-0 flex items-center justify-between text-panel-foreground/60">
-        <span id="cm-vo-stage-kicker">{preStage.kicker}</span>
-        <span class="tracking-normal normal-case" id="cm-vo-stage-lat">{preStage.lat}</span>
+        <span id="cm-vo-stage-kicker" data-vo-stage-fill="kicker">{selectedStage.kicker}</span>
+        <span class="tracking-normal normal-case" id="cm-vo-stage-lat" data-vo-stage-fill="latency">{selectedStage.latency}</span>
       </p>
 
       <div>
-        <p class="m-0 font-display text-[44px] leading-none font-[560] tracking-[-0.045em] text-panel-foreground" id="cm-vo-stage-big">
-          {preStage.big}
-        </p>
-        <p class="m-0 mt-2 text-[14px] leading-relaxed text-panel-foreground/75" id="cm-vo-stage-cm-note">
-          {preStage.cmNote}
-        </p>
+        <p class="m-0 font-display text-[44px] leading-none font-[560] tracking-[-0.045em] text-panel-foreground" id="cm-vo-stage-big" data-vo-stage-fill="headline">{selectedStage.headline}</p>
+        <p class="m-0 mt-2 text-[14px] leading-relaxed text-panel-foreground/75" id="cm-vo-stage-cm-note" data-vo-stage-fill="codemap-note">{selectedStage.codemapNote}</p>
       </div>
 
       <div class="space-y-2 border-t border-white/15 pt-4">
         <div class="flex items-center justify-between text-[12px]">
           <span class="co-mono text-panel-foreground/60">Default Glob/Grep</span>
-          <span class="co-mono text-warning" id="cm-vo-stage-def-val">{preStage.defVal}</span>
+          <span class="co-mono text-warning" id="cm-vo-stage-def-val" data-vo-stage-fill="default-value">{selectedStage.defaultValue}</span>
         </div>
         <div class="h-1.5 overflow-hidden rounded-full bg-white/12">
-          <div id="cm-vo-stage-def-bar" class="h-full bg-warning transition-[width] duration-500" style={`width:${preStage.defPct}%`}></div>
+          <div id="cm-vo-stage-def-bar" class="h-full bg-warning transition-[width] duration-500" data-vo-stage-width="default-bar-width" style={`width:${selectedStage.defaultBarWidth}`}></div>
         </div>
-        <p class="m-0 text-[12px] leading-snug text-panel-foreground/60" id="cm-vo-stage-def-note">
-          {preStage.defNote}
-        </p>
+        <p class="m-0 text-[12px] leading-snug text-panel-foreground/60" id="cm-vo-stage-def-note" data-vo-stage-fill="default-note">{selectedStage.defaultNote}</p>
       </div>
     </div>
   </section>
@@ -336,240 +389,4 @@ const maxSpeedup = Math.max(...speedups).toFixed(1);
   }
 </style>
 
-<script is:inline>
-(() => {
-  function initRunlitOverview() {
-    const root = document.getElementById("cm-vo-root");
-    if (!root || root.dataset.ready === "1") return;
-    root.dataset.ready = "1";
-
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const dataEl = document.getElementById("cm-vo-data");
-    const OVERVIEW = dataEl ? JSON.parse(dataEl.textContent || "{}") : { repos: [], queries: [], stages: [] };
-
-    /* --- Lightweight Runlit PixelField on the squared paper --- */
-    const canvas = document.getElementById("cm-vo-pixels");
-    const ctx = canvas?.getContext("2d");
-    const C = 32;
-    let cols = 0, rows = 0, dpr = 1, lit = new Float32Array(0), running = false;
-    const bursts = [];
-
-    function resizeCanvas() {
-      if (!canvas || !ctx) return;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = canvas.clientWidth, h = canvas.clientHeight;
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      cols = Math.ceil(w / C);
-      rows = Math.ceil(h / C);
-      lit = new Float32Array(cols * rows);
-    }
-
-    function kick() {
-      if (running || reduced || root.getAttribute("data-co-paused") === "true" || !canvas || !ctx) return;
-      running = true;
-      requestAnimationFrame(draw);
-    }
-
-    function light(cx, cy, v) {
-      if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) return;
-      const idx = cy * cols + cx;
-      if (lit[idx] < v) lit[idx] = v;
-    }
-
-    function burstAt(clientX, clientY) {
-      if (!canvas || reduced || root.getAttribute("data-co-paused") === "true") return;
-      const r = canvas.getBoundingClientRect();
-      bursts.push({
-        x: Math.floor((clientX - r.left) / C),
-        y: Math.floor((clientY - r.top) / C),
-        t: performance.now(),
-      });
-      kick();
-    }
-
-    function draw() {
-      if (!canvas || !ctx || root.getAttribute("data-co-paused") === "true") {
-        running = false;
-        return;
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      let any = false;
-      const now = performance.now();
-
-      for (let i = 0; i < lit.length; i++) {
-        const v = lit[i];
-        if (v < 0.01) { lit[i] = 0; continue; }
-        any = true;
-        const cx = i % cols;
-        ctx.fillStyle = `rgba(242, 106, 27, ${(v * 0.22).toFixed(3)})`;
-        ctx.fillRect(cx * C + 1, ((i - cx) / cols) * C + 1, C - 1, C - 1);
-        lit[i] = v * 0.92;
-      }
-
-      for (let b = bursts.length - 1; b >= 0; b--) {
-        const age = (now - bursts[b].t) / 680;
-        if (age > 1) { bursts.splice(b, 1); continue; }
-        const rad = Math.round(age * 9);
-        const v = 0.85 * (1 - age);
-        const { x, y } = bursts[b];
-        for (let k = -rad; k <= rad; k++) {
-          for (const [cx, cy] of [[x + k, y - rad], [x + k, y + rad], [x - rad, y + k], [x + rad, y + k]]) {
-            if (cx >= 0 && cy >= 0 && cx < cols && cy < rows) {
-              ctx.fillStyle = `rgba(242, 106, 27, ${(v * 0.28).toFixed(3)})`;
-              ctx.fillRect(cx * C + 1, cy * C + 1, C - 1, C - 1);
-              light(cx, cy, v * 0.25);
-            }
-          }
-        }
-        any = true;
-      }
-
-      if (any) requestAnimationFrame(draw);
-      else running = false;
-    }
-
-    if (canvas) {
-      resizeCanvas();
-      new ResizeObserver(resizeCanvas).observe(canvas);
-      root.addEventListener("pointermove", (e) => {
-        if (e.pointerType !== "mouse" || reduced || root.getAttribute("data-co-paused") === "true") return;
-        const r = canvas.getBoundingClientRect();
-        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
-        light(Math.floor((e.clientX - r.left) / C), Math.floor((e.clientY - r.top) / C), 0.72);
-        kick();
-      }, { passive: true });
-    }
-
-    /* --- Interactive Terminal Presets (Runlit CommandCard pattern) --- */
-    const REPOS = OVERVIEW.repos;
-    let repoIdx = 0;
-    const QUERIES = OVERVIEW.queries;
-
-    function renderQuery(id, triggerBurst) {
-      const q = QUERIES.find((x) => x.id === id) || QUERIES[0];
-      if (!q) return;
-      const cmdEl = document.getElementById("cm-vo-cmd");
-      if (cmdEl) cmdEl.textContent = q.cmd;
-      const outEl = document.getElementById("cm-vo-out");
-      if (outEl) {
-        outEl.innerHTML = q.lines
-          .map((l) => {
-            const cls =
-              l.t === "done"
-                ? "text-[#5fd393] pt-1"
-                : l.t === "brand"
-                  ? "text-brand-soft"
-                  : l.t === "ok"
-                    ? "text-terminal-foreground"
-                    : "text-terminal-muted";
-            return `<p class="m-0 ${cls}">${l.t === "done" ? "✓ " : l.t === "ok" ? "  " : ""}${l.s}</p>`;
-          })
-          .join("");
-      }
-      root.querySelectorAll("#cm-vo-chips [role='tab']").forEach((btn) => {
-        btn.setAttribute("aria-selected", String(btn.dataset.voQuery === q.id));
-      });
-      if (triggerBurst) {
-        const term = document.getElementById("cm-vo-term");
-        if (term) {
-          const r = term.getBoundingClientRect();
-          burstAt(r.left - 16, r.top + r.height * 0.45);
-        }
-      }
-    }
-
-    const chipsEl = document.getElementById("cm-vo-chips");
-    if (chipsEl) {
-      chipsEl.innerHTML = QUERIES.map(
-        (q, i) => `<button type="button" role="tab" data-vo-query="${q.id}" aria-selected="${i === 0}">${q.chip}</button>`
-      ).join("");
-    }
-
-    /* --- Interactive Agent-Turn Stages --- */
-    const STAGES = OVERVIEW.stages;
-
-    const stageTabsEl = document.getElementById("cm-vo-stage-tabs");
-    if (stageTabsEl) {
-      stageTabsEl.innerHTML = STAGES.map(
-        (s, i) => `<button type="button" role="tab" data-vo-stage="${i}" aria-selected="${i === 1}">${s.label}</button>`
-      ).join("");
-    }
-
-    function selectStage(idx) {
-      const s = STAGES[idx] || STAGES[1];
-      if (!s) return;
-      root.querySelectorAll("[data-vo-stage]").forEach((b, i) => {
-        b.setAttribute("aria-selected", String(i === idx));
-      });
-      const textUpdates = [
-        ["cm-vo-t-def", s.tDef],
-        ["cm-vo-t-cm", s.tCm],
-        ["cm-vo-def-n2", s.defN2],
-        ["cm-vo-def-fp", s.defFp],
-        ["cm-vo-def-fn", s.defFn],
-        ["cm-vo-def-out", s.defOut],
-        ["cm-vo-def-sub", s.defSub],
-        ["cm-vo-cm-out", s.cmOut],
-        ["cm-vo-cm-sub", s.cmSub],
-        ["cm-vo-stage-kicker", s.kicker],
-        ["cm-vo-stage-lat", s.lat],
-        ["cm-vo-stage-big", s.big],
-        ["cm-vo-stage-cm-note", s.cmNote],
-        ["cm-vo-stage-def-val", s.defVal],
-        ["cm-vo-stage-def-note", s.defNote],
-      ];
-      for (const [elId, val] of textUpdates) {
-        const node = document.getElementById(elId);
-        if (node) node.textContent = val;
-      }
-      const defBar = document.getElementById("cm-vo-stage-def-bar");
-      if (defBar) defBar.style.width = s.defPct + "%";
-
-      ["cm-vo-n-work", "cm-vo-n-parse", "cm-vo-n-db", "cm-vo-n-out"].forEach((id) => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        const isHot = id === s.hot;
-        el.setAttribute("stroke", isHot ? "var(--brand)" : id === "cm-vo-n-work" ? "var(--foreground)" : "var(--border)");
-        el.setAttribute("stroke-width", isHot ? "2" : "1");
-      });
-    }
-
-    root.addEventListener("click", (e) => {
-      const target = e.target;
-      if (!(target instanceof Element)) return;
-      const qBtn = target.closest("[data-vo-query]");
-      if (qBtn instanceof HTMLElement && qBtn.dataset.voQuery) renderQuery(qBtn.dataset.voQuery, true);
-      const sBtn = target.closest("[data-vo-stage]");
-      if (sBtn instanceof HTMLElement && sBtn.dataset.voStage) selectStage(Number(sBtn.dataset.voStage));
-    });
-
-    document.getElementById("cm-vo-repo-btn")?.addEventListener("click", () => {
-      if (!REPOS.length) return;
-      repoIdx = (repoIdx + 1) % REPOS.length;
-      const repoLbl = document.getElementById("cm-vo-repo-lbl");
-      const termFoot = document.getElementById("cm-vo-term-foot");
-      if (repoLbl) repoLbl.textContent = REPOS[repoIdx].label;
-      if (termFoot) termFoot.textContent = REPOS[repoIdx].foot;
-    });
-
-    const pauseBtn = document.getElementById("cm-vo-pause");
-    pauseBtn?.addEventListener("click", () => {
-      const paused = root.getAttribute("data-co-paused") === "true";
-      root.setAttribute("data-co-paused", paused ? "false" : "true");
-      pauseBtn.textContent = paused ? "Pause motion" : "Play motion";
-    });
-
-    renderQuery("impact", false);
-    selectStage(1);
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initRunlitOverview, { once: true });
-  } else {
-    initRunlitOverview();
-  }
-  document.addEventListener("astro:page-load", initRunlitOverview);
-})();
-</script>
+<script src="./scripts/overview.client.ts"></script>

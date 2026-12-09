@@ -22,6 +22,9 @@ const SCHEMA_SUFFIX = ".schema.json";
 const schemaFiles = [
   ...globSync("docs/_generated/**/*.schema.json", { cwd: REPO_ROOT }),
   ...globSync("schemas/manifests/*.schema.json", { cwd: REPO_ROOT }),
+  // The one schema under schemas/reports that no TypeScript declaration owns:
+  // examples/agent_vs_codemap.rs derives it. The others are generated from scripts/report-types.ts.
+  ...globSync("schemas/reports/visual-widgets.schema.json", { cwd: REPO_ROOT }),
 ].toSorted();
 if (schemaFiles.length === 0) {
   throw new Error("No *.schema.json files found under docs/_generated or schemas/manifests");
