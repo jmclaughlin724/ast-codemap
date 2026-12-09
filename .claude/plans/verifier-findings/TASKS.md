@@ -67,7 +67,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - `docs/_generated/headless-agent-benchmarks.json`, `public/og/manifest.json` and `marketing/assets/manifest.json` validate against their generated schemas.
   - `zod` has no import under `scripts/` or in `blume.config.ts` except for Antigravity and Hermes output, which T7 owns.
   - Edited 2026-12-09: the byte-identical `--merge` criterion moved to T6, because every run re-measures the payloads and no path merges without running an agent until T6 adds one.
-- Check: `npm --prefix schemas run generate && npm run types && npm run release:verify -- --allow-dirty`
+- Check: `npm --prefix schemas run generate && npm run types && npm run typecheck`
 - Predecessors: T1, T3.
 - Status (2026-12-09): completed; `npm --prefix schemas run generate && npm run types` exit 0 and every gate of `npm run release:verify -- --allow-dirty` passed (the docs gates were rerun after a corrupted `docs/integrations.mdx` from T2 was repaired). Report schemas live in `schemas/reports/`; the release stamp fails closed and `published_at` is read alone (T13 items done here); a read-only Octokit probe returned runs, jobs and the latest release.
 
@@ -191,7 +191,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Required change: after T11 explains the Claude count, ask the user for a go-ahead with the measured per-run cost of each agent, because a full run across four agents and three tasks spends an amount this plan cannot state in advance. On a yes, run the benchmark, then `npm run og` and `npm run marketing:assets`, and update the dated statements in `docs/benchmarks.mdx`.
 - Preserved behavior: none of the stored numbers change before the go-ahead.
 - Acceptance: the stored payload figures equal what `npm run bench:agents -- --payloads-only` prints, and both manifests report a matching benchmark hash.
-- Check: `npm run release:verify -- --allow-dirty`
+- Check: `npm run bench:agents -- --payloads-only && npm run og && npm run marketing:assets`
 - Predecessors: T6, T7, T8, T9, T11.
 - Status (2026-12-09): in_progress; blocked on the Codex usage limit (resets 2027-01-05), the Antigravity Gemini quota (resets 2026-12-13, user decision to refresh then), and Hermes's install scanner (CONTEXT.md, "T12 refresh"). Done: all six Claude runs and the payloads refreshed (`fda7435`); OG and marketing assets regenerated from the refreshed data; every docs figure renders from data; `npm run release:verify -- --allow-dirty` runs in T15.
 
@@ -212,7 +212,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance:
   - `npm run release:prepare -- <current version>` reports every manifest unchanged.
   - The Windows job's PowerShell diagnostics step in `ci.yml` passes on the next authorized push.
-- Check: `npm run release:verify -- --allow-dirty`
+- Check: `npm run release:prepare -- 0.4.0 && npm run typecheck && cargo build`
 - Predecessors: T4.
 - Status (2026-12-09): completed; `npm run release:verify -- --allow-dirty` passed every gate ("All verification gates passed"). Codex schemas regenerated from `rust-v0.175.0` with no content change; `build.rs` discovers `schemas/*.schema.json`; the PowerShell snippets were run in `pwsh`. The launcher itself cannot run on macOS (`cmd.exe`), so the Windows CI job proves it on the next authorized push.
 
@@ -232,7 +232,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Owner paths: none; this task changes files only to fix what it finds.
 - Owners: the canonical commands in AGENTS.md; the `constraint-verifier` agent.
 - Required change: run the whole suite unfiltered, run the fixed-string scans of AGENTS.md Gate three over `git ls-files -co --exclude-standard`, then run `agy --agent constraint-verifier --mode plan -p "<full re-audit request>"`. Use the agent's own model when `agy usage` shows Gemini quota; otherwise pass a Claude model and say so in the report. Fix each violation it reports and run it again.
-- Preserved behavior: no check is narrowed, skipped or filtered.
+- Preserved behavior: no check is narrowed, skipped or filtered. Edited 2026-12-09: this is the plan's one full-gate `Check:` line; the other tasks name targeted checks (`~/.claude/rules/verification.md`, the no-repository-wide-suite bullet).
 - Acceptance: the verifier's report lists the commands it ran with their exit codes and ends with `Verdict: PASS`.
 - Check: `npm run release:verify`
 - Predecessors: T1 to T14.
@@ -278,6 +278,6 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Required change: a pure barrel is checked against every origin that reaches it; in a package that depends on `jest`, a file that Jest's default `testMatch` selects is a test; a Flow file that oxc rejects reports the reason `flow`.
 - Preserved behavior: precision 1.0 for dependents, direct importers and symbols.
 - Acceptance: `npm run bench:oracle` reports the codemap recall for dependents and covering tests as 1 in `docs/_generated/oracle-measurements.json`.
-- Check: `cargo test && npm run bench:oracle && npm run release:verify`
+- Check: `cargo test && npm run bench:oracle`
 - Predecessors: T16.
 - Status (2026-12-09): in_progress; dependents 160 of 160 (`d9b54e6`), covering tests 19 of 19 with 1 false hit (`__tests__/test-utils/validateNoUseBeforeDefine.ts`, which that package's `scripts/jest/main.config.js` excludes and codemap does not read). Open: 12 declarations in Flow files, which oxc 0.160 does not parse (`oxc_parser` `src/diagnostics.rs` line 102); `swc_ecma_parser` 48.1.1 with its `flow` feature parsed 904 of the 910 rejected files in a probe, and adopting it is the user's decision.
