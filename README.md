@@ -27,23 +27,7 @@ Measured on `facebook/react` and a generated commit-history fixture. The [benchm
 
 <img alt="4-agent headless A/B benchmark race on facebook/react" src="marketing/assets/gifs/four-agent-battle-royale.gif" width="1040" />
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-accuracy-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/chart-accuracy.svg" />
-  <img alt="Finding accuracy chart comparing default agent Glob/Grep search vs. ast-codemap" src="docs/images/chart-accuracy.svg" width="1040" />
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-context-reduction-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/chart-context-reduction.svg" />
-  <img alt="Context payload reduction chart comparing default agent search bytes vs. ast-codemap" src="docs/images/chart-context-reduction.svg" width="1040" />
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-latencies-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/chart-latencies.svg" />
-  <img alt="Query and hook latencies for ast-codemap on facebook/react" src="docs/images/chart-latencies.svg" width="1040" />
-</picture>
+<img alt="Benchmark summary card: agent token reduction and finding accuracy, rendered from the benchmark data" src="public/og/benchmarks-card.png" width="1040" />
 
 <details>
 <summary><strong>1. Blast radius &amp; covering tests on <code>Pipeline.ts</code></strong></summary>
@@ -85,11 +69,7 @@ cargo bench --bench codemap
 
 ## How it works
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-explainer-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/how-it-works-explainer.svg" />
-  <img alt="How ast-codemap builds a local SQLite map and runs across every agent turn" src="docs/images/how-it-works-explainer.svg" width="1040" />
-</picture>
+<img alt="How ast-codemap parses, builds its graph, and delivers context to each agent turn" src="marketing/assets/images/04-ecosystem-architecture.png" width="1040" />
 
 - **Index:** Parses declarations, import/SQL edges, tests, `CODEOWNERS`, and git co-changes into `.codemap/index-v3.sqlite3`.
 - **Sync:** `mtime`/size short-circuit skips unchanged files; a single-file edit re-indexes only that file. The [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks) lists the cold-index and warm-sync medians.

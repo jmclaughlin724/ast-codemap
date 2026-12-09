@@ -36,7 +36,7 @@
   <text x="60" y="213" class="t" fill="#141414">.git Commit History</text>
   <rect x="46" y="234" width="196" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
   <text x="60" y="255" class="t" fill="#141414">CODEOWNERS + Config</text>
-  <text x="46" y="294" class="s" fill="#67665F">mtime stat: 36.4 ms</text>
+  <text x="46" y="294" class="s" fill="#67665F">mtime + size stat</text>
 
   <path d="M260 198 H304" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
 
@@ -50,7 +50,7 @@
   <text x="336" y="213" class="t" fill="#141414">tree-sitter + sqlparser</text>
   <rect x="322" y="234" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
   <text x="336" y="255" class="t" fill="#141414">gix Rename Tracking</text>
-  <text x="322" y="294" class="s" fill="#67665F">cold: 868 ms · edit: 10 ms</text>
+  <text x="322" y="294" class="s" fill="#67665F">cold full index · per-file edits</text>
 
   <path d="M540 198 H584" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
 
@@ -64,7 +64,7 @@
   <text x="616" y="213" class="t" fill="#141414">Barrel Symbol Filter</text>
   <rect x="602" y="234" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
   <text x="616" y="255" class="t" fill="#141414">Tarjan Load-Time SCC</text>
-  <text x="602" y="294" class="s" fill="#B44708">12.0 MiB · 7.6 ms PR</text>
+  <text x="602" y="294" class="s" fill="#B44708">SQLite WAL · PageRank</text>
 
   <path d="M820 198 H864" fill="none" stroke="#F26A1B" stroke-width="2" class="flow-cm"/>
 

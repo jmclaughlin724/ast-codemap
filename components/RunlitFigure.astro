@@ -1,24 +1,8 @@
 ---
-import raceLight from "../docs/images/agent-vs-codemap-race.svg";
-import raceDark from "../docs/images/agent-vs-codemap-race-dark.svg";
-import explainerLight from "../docs/images/how-it-works-explainer.svg";
-import explainerDark from "../docs/images/how-it-works-explainer-dark.svg";
 import pipelineLight from "../docs/images/architecture-pipeline.svg";
 import pipelineDark from "../docs/images/architecture-pipeline-dark.svg";
-import accuracyLight from "../docs/images/chart-accuracy.svg";
-import accuracyDark from "../docs/images/chart-accuracy-dark.svg";
-import contextLight from "../docs/images/chart-context-reduction.svg";
-import contextDark from "../docs/images/chart-context-reduction-dark.svg";
-import latenciesLight from "../docs/images/chart-latencies.svg";
-import latenciesDark from "../docs/images/chart-latencies-dark.svg";
 
-type FigureName =
-  | "agent-vs-codemap-race"
-  | "how-it-works-explainer"
-  | "architecture-pipeline"
-  | "chart-accuracy"
-  | "chart-context-reduction"
-  | "chart-latencies";
+type FigureName = "architecture-pipeline";
 
 interface FigureEntry {
   light: ImageMetadata;
@@ -28,12 +12,7 @@ interface FigureEntry {
 }
 
 const FIGURES: Record<FigureName, FigureEntry> = {
-  "agent-vs-codemap-race": { light: raceLight, dark: raceDark, width: 1120, height: 436 },
-  "how-it-works-explainer": { light: explainerLight, dark: explainerDark, width: 1120, height: 346 },
   "architecture-pipeline": { light: pipelineLight, dark: pipelineDark, width: 1120, height: 316 },
-  "chart-accuracy": { light: accuracyLight, dark: accuracyDark, width: 1040, height: 368 },
-  "chart-context-reduction": { light: contextLight, dark: contextDark, width: 1040, height: 255 },
-  "chart-latencies": { light: latenciesLight, dark: latenciesDark, width: 1040, height: 328 },
 };
 
 interface Props {

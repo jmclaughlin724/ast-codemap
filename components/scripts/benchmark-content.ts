@@ -22,14 +22,7 @@ import {
   quotient,
   roundToTenth,
 } from "./format.ts";
-import {
-  measuredAgents,
-  microMedianMs,
-  missedHubNames,
-  report,
-  symbolLookup,
-  widgets,
-} from "./measurements.ts";
+import { measuredAgents, missedHubNames, report, symbolLookup, widgets } from "./measurements.ts";
 
 export interface Stat {
   label: string;
@@ -76,7 +69,6 @@ export function accuracyTasks(): AccuracyTask[] {
   const hubCount = String(hubs.hubs.length);
   const missedHubs = missedHubNames().slice(0, 3).join(", ");
   const pairCount = String(coupling.pairs);
-  const preEdit = formatMs(microMedianMs("hooks/pre_edit_repeat"), 1);
 
   return [
     {
@@ -99,7 +91,7 @@ export function accuracyTasks(): AccuracyTask[] {
         description:
           "codemap impact walks resolved AST & workspace imports (pruning unrelated index.ts barrel exports) with zero false alarms.",
         stats: [
-          { label: "False alarms", value: "0" },
+          { label: "Direct importers", value: String(blast.direct_dependents) },
           {
             label: "Pre-edit hook",
             value: `${String(payloads.blast_radius.codemap_tokens_o200k)} tok (${tokenRatio(payloads.blast_radius.default_tokens_o200k, payloads.blast_radius.codemap_tokens_o200k, "blast_radius token ratio")}×)`,
@@ -127,9 +119,12 @@ export function accuracyTasks(): AccuracyTask[] {
         pct: sharePct(suites, suites, "covering_tests.suites"),
         description: `ast-codemap surfaces all ${suiteCount} AST-detected covering test suites automatically.`,
         stats: [
-          { label: "False hits", value: "0" },
-          { label: "Manual searches", value: "0" },
-          { label: "Hook time", value: preEdit },
+          { label: "Suites found", value: suiteCount },
+          {
+            label: "Hook payload",
+            value: formatTokens(payloads.blast_radius.codemap_tokens_o200k),
+          },
+          { label: "Impact query", value: formatMs(blast.impact_ms, 1) },
         ],
       },
     },
@@ -209,16 +204,16 @@ export function accuracyTasks(): AccuracyTask[] {
         description: `Grep across .ts source files finds ${String(coupling.grep_pairs)} of ${pairCount} coupled .sql migrations because non-code schemas share no TypeScript identifiers.`,
         stats: [
           { label: "Coupled found", value: String(coupling.grep_pairs) },
-          { label: "Across git mv", value: "None" },
-          { label: "Source search", value: "Blind" },
+          { label: "Missed pairs", value: String(coupling.pairs - coupling.grep_pairs) },
+          { label: "Commits", value: String(coupling.commits) },
         ],
       },
       withCodemap: {
         score: `${String(coupling.found_pairs)} / ${pairCount} pairs`,
         pct: roundToTenth(coupling.recall_pct),
-        description: `gix commit walk tracks git mv renames chronologically and flags ${String(coupling.found_pairs)} of ${pairCount} coupled .ts <-> .sql migration pairs.`,
+        description: `gix walks the commit history and flags ${String(coupling.found_pairs)} of ${pairCount} coupled .ts <-> .sql migration pairs.`,
         stats: [
-          { label: "Rename-safe", value: "Yes" },
+          { label: "Commits walked", value: String(coupling.commits) },
           { label: "False pairs", value: String(coupling.false_pairs) },
           { label: "Query time", value: formatMs(coupling.ownership_ms, 1) },
         ],
