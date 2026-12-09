@@ -12,8 +12,8 @@ use oxc::{
     ast::{
         AstKind,
         ast::{
-            AssignmentTarget, BindingPattern, Declaration, ExportDefaultDeclarationKind,
-            Expression, MethodDefinitionKind, ObjectPropertyKind, Program, PropertyKey, Statement,
+            AssignmentTarget, Declaration, ExportDefaultDeclarationKind, Expression,
+            MethodDefinitionKind, ObjectPropertyKind, Program, PropertyKey, Statement,
             TSAccessibility,
         },
     },
@@ -85,7 +85,11 @@ pub fn extract(
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, source_type).parse();
     if ret.fatal_error {
-        return Ok(Extracted::unparsed("syntax error"));
+        return Ok(Extracted::unparsed(if ret.is_flow_language {
+            "flow"
+        } else {
+            "syntax error"
+        }));
     }
     let is_typescript = source_type.is_typescript();
     let lines = Lines::new(src);
@@ -342,22 +346,22 @@ fn is_test_call(callee: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
 }
 
 fn kind_of(flags: SymbolFlags) -> Option<&'static str> {
-    if flags.intersects(SymbolFlags::Import | SymbolFlags::TypeImport) {
+    if flags.is_import() {
         return None;
     }
-    Some(if flags.intersects(SymbolFlags::Class) {
+    Some(if flags.is_class() {
         "class"
-    } else if flags.intersects(SymbolFlags::Function) {
+    } else if flags.is_function() {
         "function"
-    } else if flags.intersects(SymbolFlags::Interface) {
+    } else if flags.is_interface() {
         "interface"
-    } else if flags.intersects(SymbolFlags::TypeAlias) {
+    } else if flags.is_type_alias() {
         "type"
-    } else if flags.intersects(SymbolFlags::Enum) {
+    } else if flags.is_enum() {
         "enum"
-    } else if flags.intersects(SymbolFlags::Namespace) {
+    } else if flags.is_namespace_module() || flags.is_value_module() {
         "namespace"
-    } else if flags.intersects(SymbolFlags::Variable) {
+    } else if flags.is_variable() {
         "variable"
     } else {
         return None;
@@ -450,24 +454,12 @@ pub fn resolve_specifier(
 }
 
 fn is_require_expr(expr: &Expression<'_>) -> bool {
-    match expr {
-        Expression::CallExpression(call) => {
-            call.arguments.len() == 1
-                && matches!(&call.callee, Expression::Identifier(id) if id.name == "require")
-                && call
-                    .arguments
-                    .first()
-                    .and_then(|a| a.as_expression())
-                    .and_then(literal)
-                    .is_some()
-        }
-        Expression::StaticMemberExpression(m) => is_require_expr(&m.object),
-        Expression::ComputedMemberExpression(m) => is_require_expr(&m.object),
-        Expression::ParenthesizedExpression(p) => is_require_expr(&p.expression),
-        Expression::TSAsExpression(t) => is_require_expr(&t.expression),
-        Expression::TSSatisfiesExpression(t) => is_require_expr(&t.expression),
-        Expression::TSNonNullExpression(t) => is_require_expr(&t.expression),
-        _ => false,
+    let inner = expr.get_inner_expression();
+    match inner {
+        Expression::CallExpression(call) => call.is_require_call(),
+        _ => inner
+            .as_member_expression()
+            .is_some_and(|member| is_require_expr(member.object())),
     }
 }
 
@@ -482,9 +474,11 @@ fn collect_require_bindings(program: &Program<'_>, root_require_allowed: bool) -
         };
         for d in &decl.declarations {
             if d.init.as_ref().is_some_and(is_require_expr) {
-                let mut names = Vec::new();
-                collect_binding_names(&d.id, &mut names);
-                out.extend(names);
+                out.extend(
+                    d.id.get_binding_identifiers()
+                        .into_iter()
+                        .map(|id| id.name.to_string()),
+                );
             }
         }
     }
@@ -503,12 +497,7 @@ fn has_create_require_binding(program: &Program<'_>) -> bool {
             let Some(Expression::CallExpression(call)) = &d.init else {
                 continue;
             };
-            let is_create_require = match &call.callee {
-                Expression::Identifier(id) => id.name == "createRequire",
-                Expression::StaticMemberExpression(m) => m.property.name == "createRequire",
-                _ => false,
-            };
-            if is_create_require {
+            if call.callee_name() == Some("createRequire") {
                 return true;
             }
         }
@@ -533,9 +522,7 @@ fn collect_commonjs_exports(semantic: &Semantic<'_>, exported: &mut HashSet<Stri
         let AssignmentTarget::StaticMemberExpression(m) = &assign.left else {
             continue;
         };
-        if matches!(&m.object, Expression::Identifier(id) if id.name == "module")
-            && m.property.name == "exports"
-        {
+        if m.object.is_specific_id("module") && m.property.name == "exports" {
             match &assign.right {
                 Expression::Identifier(id) => {
                     exported.insert(id.name.to_string());
@@ -543,8 +530,8 @@ fn collect_commonjs_exports(semantic: &Semantic<'_>, exported: &mut HashSet<Stri
                 Expression::ObjectExpression(obj) => {
                     for prop in &obj.properties {
                         if let ObjectPropertyKind::ObjectProperty(p) = prop {
-                            if let Some(name) = property_key_name(&p.key) {
-                                exported.insert(name);
+                            if let Some(name) = p.key.static_name().and_then(|n| n.into_cow_str()) {
+                                exported.insert(name.into_owned());
                             }
                             if let Expression::Identifier(id) = &p.value {
                                 exported.insert(id.name.to_string());
@@ -564,28 +551,14 @@ fn collect_commonjs_exports(semantic: &Semantic<'_>, exported: &mut HashSet<Stri
                 }
                 _ => {}
             }
-        } else if matches!(&m.object, Expression::Identifier(id) if id.name == "exports") {
-            exported.insert(m.property.name.to_string());
-            if let Expression::Identifier(id) = &assign.right {
-                exported.insert(id.name.to_string());
-            }
-        } else if let Expression::StaticMemberExpression(inner) = &m.object
-            && matches!(&inner.object, Expression::Identifier(id) if id.name == "module")
-            && inner.property.name == "exports"
+        } else if m.object.is_specific_id("exports")
+            || m.object.is_specific_member_access("module", "exports")
         {
             exported.insert(m.property.name.to_string());
             if let Expression::Identifier(id) = &assign.right {
                 exported.insert(id.name.to_string());
             }
         }
-    }
-}
-
-fn property_key_name(key: &PropertyKey<'_>) -> Option<String> {
-    match key {
-        PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-        PropertyKey::StringLiteral(s) => s.value.as_str().map(str::to_string),
-        _ => None,
     }
 }
 
@@ -630,7 +603,7 @@ fn collect_class_members(
                 {
                     continue;
                 }
-                let Some(name) = property_key_name(&m.key) else {
+                let Some(name) = m.key.static_name().and_then(|n| n.into_cow_str()) else {
                     continue;
                 };
                 let start = usize::try_from(m.span.start)?;
@@ -639,7 +612,7 @@ fn collect_class_members(
                     is_exported && !matches!(m.accessibility, Some(TSAccessibility::Protected));
                 let sig = lines.text(src, start).trim().to_string();
                 symbols.push(Symbol {
-                    name,
+                    name: name.into_owned(),
                     kind: "method".to_string(),
                     line: lines.line_of(start),
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
@@ -661,7 +634,7 @@ fn collect_class_members(
                 ) {
                     continue;
                 }
-                let Some(name) = property_key_name(&p.key) else {
+                let Some(name) = p.key.static_name().and_then(|n| n.into_cow_str()) else {
                     continue;
                 };
                 let start = usize::try_from(p.span.start)?;
@@ -670,7 +643,7 @@ fn collect_class_members(
                     is_exported && !matches!(p.accessibility, Some(TSAccessibility::Protected));
                 let sig = lines.text(src, start).trim().to_string();
                 symbols.push(Symbol {
-                    name,
+                    name: name.into_owned(),
                     kind: "method".to_string(),
                     line: lines.line_of(start),
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
@@ -719,10 +692,8 @@ fn truncate_signature(raw: &str, max_chars: usize) -> String {
 fn literal(e: &Expression<'_>) -> Option<String> {
     match e {
         Expression::StringLiteral(s) => s.value.as_str().map(str::to_string),
-        Expression::TemplateLiteral(t) if t.expressions.is_empty() => t
-            .quasis
-            .first()
-            .and_then(|q| q.value.cooked)
+        Expression::TemplateLiteral(t) => t
+            .single_quasi()
             .and_then(|c| c.as_str())
             .map(str::to_string),
         _ => None,
@@ -855,38 +826,14 @@ fn top_level_declarations<'a>(program: &'a Program<'a>) -> Vec<TopLevel<'a>> {
     out
 }
 
-fn collect_binding_names(pat: &BindingPattern<'_>, out: &mut Vec<String>) {
-    match pat {
-        BindingPattern::BindingIdentifier(id) => out.push(id.name.to_string()),
-        BindingPattern::ObjectPattern(o) => {
-            for prop in &o.properties {
-                collect_binding_names(&prop.value, out);
-            }
-            if let Some(rest) = &o.rest {
-                collect_binding_names(&rest.argument, out);
-            }
-        }
-        BindingPattern::ArrayPattern(a) => {
-            for elem in a.elements.iter().flatten() {
-                collect_binding_names(elem, out);
-            }
-            if let Some(rest) = &a.rest {
-                collect_binding_names(&rest.argument, out);
-            }
-        }
-        BindingPattern::AssignmentPattern(a) => collect_binding_names(&a.left, out),
-    }
-}
-
 fn declared_names(d: &Declaration<'_>) -> Vec<String> {
     match d {
-        Declaration::VariableDeclaration(v) => {
-            let mut out = Vec::new();
-            for decl in &v.declarations {
-                collect_binding_names(&decl.id, &mut out);
-            }
-            out
-        }
+        Declaration::VariableDeclaration(v) => v
+            .declarations
+            .iter()
+            .flat_map(|decl| decl.id.get_binding_identifiers())
+            .map(|id| id.name.to_string())
+            .collect(),
         Declaration::FunctionDeclaration(f) => f.id.iter().map(|i| i.name.to_string()).collect(),
         Declaration::ClassDeclaration(c) => c.id.iter().map(|i| i.name.to_string()).collect(),
         Declaration::TSTypeAliasDeclaration(t) => vec![t.id.name.to_string()],

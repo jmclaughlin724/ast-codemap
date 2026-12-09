@@ -50,7 +50,6 @@ gomod-parser = "0.6"
 ignore = "0.4"
 nodejs_package_json = "0.5"
 oxc = { version = "0.160", features = [
-  "ast_visit",
   "codegen",
   "isolated_declarations",
   "semantic",
