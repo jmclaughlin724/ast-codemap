@@ -137,7 +137,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - The manifest hash equals the SHA-256 of the benchmark JSON (`npm run release:verify -- --allow-dirty` prints "benchmarks sha256 match").
 - Check: `npm run og`
 - Predecessors: T4, T5.
-- Status (2026-12-09): pending; not started.
+- Status (2026-12-09): completed; `npm run og` exit 0; the benchmarks card shows widget values (12 -> 148, 0 -> 8, 2 -> 10, 3% -> 100%, 0 -> 6, "3-task aggregate"); only layout literals remain.
 
 ## T9. Marketing assets render from the generated data
 

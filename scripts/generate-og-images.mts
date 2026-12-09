@@ -12,7 +12,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { render } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
-import { benchAgent, readBenchReport, readPluginVersion } from "./generated-inputs.mts";
+import {
+  benchAgent,
+  readBenchReport,
+  readPluginVersion,
+  readVisualWidgets,
+} from "./generated-inputs.mts";
 import type { AgentId, OgManifest } from "./report-types.ts";
 
 if (!import.meta.filename.endsWith(".mts")) {
@@ -26,6 +31,23 @@ const CRATE_VERSION = readPluginVersion();
 const BENCH_INPUT = readBenchReport();
 const BENCH = BENCH_INPUT.report;
 const BENCH_SHA256 = BENCH_INPUT.sha256;
+const WIDGETS = readVisualWidgets();
+
+function microMs(name: string): number {
+  const bench = WIDGETS.micro.find((entry) => entry.name === name);
+  if (bench === undefined) {
+    throw new Error(`visual-widgets.json has no micro benchmark "${name}"`);
+  }
+  return bench.median_ms;
+}
+
+function symbolLookup(query: string) {
+  const lookup = WIDGETS.symbols.find((entry) => entry.query === query);
+  if (lookup === undefined) {
+    throw new Error(`visual-widgets.json has no symbol lookup for "${query}"`);
+  }
+  return lookup;
+}
 
 function svgDataUri(relPath: string): string {
   const raw = readFileSync(join(REPO_ROOT, relPath), "utf8");
@@ -261,9 +283,15 @@ function buildMainSocialCard({
   const brRatio = Math.round(brTokDef / Math.max(1, brTokCm));
 
   const kpis = [
-    { value: "148 / 148", label: "Blast radius + 21 tests" },
+    {
+      value: `${String(WIDGETS.blast_radius.dependents)} / ${String(WIDGETS.blast_radius.dependents)}`,
+      label: `Blast radius + ${String(WIDGETS.covering_tests.suites.length)} tests`,
+    },
     { value: `${String(brRatio)}× smaller`, label: `Pre-edit context (${String(brTokCm)} tok)` },
-    { value: "36 ms", label: "Incremental graph sync" },
+    {
+      value: `${String(Math.round(microMs("index/resync_unchanged")))} ms`,
+      label: "Incremental graph sync",
+    },
   ];
 
   return container({
@@ -518,13 +546,36 @@ function buildBenchmarksCard() {
       Math.max(1, BENCH.payloads.package_map.codemap_tokens_o200k),
   );
 
+  const environment = symbolLookup("Environment");
   const accuracyTasks = [
-    { label: "Blast Radius", defPct: 8.1, badge: "12 -> 148" },
-    { label: "Covering Tests", defPct: 14.3, badge: "3 -> 21" },
-    { label: "Core Hubs", defPct: 20.0, badge: "2 -> 10" },
-    { label: "Symbol Defs", defPct: 3.2, badge: "3% -> 100%" },
-    { label: "Git Co-Changes", defPct: 0.0, badge: "0 -> 6" },
+    {
+      label: "Blast Radius",
+      defPct: WIDGETS.blast_radius.grep_recall_pct,
+      badge: `${String(WIDGETS.blast_radius.grep_true_positives)} -> ${String(WIDGETS.blast_radius.dependents)}`,
+    },
+    {
+      label: "Covering Tests",
+      defPct: WIDGETS.covering_tests.grep_recall_pct,
+      badge: `${String(WIDGETS.covering_tests.grep_true_positives)} -> ${String(WIDGETS.covering_tests.suites.length)}`,
+    },
+    {
+      label: "Core Hubs",
+      defPct: WIDGETS.hubs.glob_recall_pct,
+      badge: `${String(WIDGETS.hubs.glob_true_positives)} -> ${String(WIDGETS.hubs.hubs.length)}`,
+    },
+    {
+      label: "Symbol Defs",
+      defPct: environment.grep_precision_pct,
+      badge: `${String(Math.round(environment.grep_precision_pct))}% -> 100%`,
+    },
+    {
+      label: "Git Co-Changes",
+      defPct: WIDGETS.coupling.grep_recall_pct,
+      badge: `${String(WIDGETS.coupling.grep_pairs)} -> ${String(WIDGETS.coupling.found_pairs)}`,
+    },
   ];
+  const defPcts = accuracyTasks.map((task) => Math.round(task.defPct));
+  const accuracyRange = `100% vs ${String(Math.min(...defPcts))}–${String(Math.max(...defPcts))}%`;
 
   return container({
     style: {
@@ -683,12 +734,15 @@ function buildBenchmarksCard() {
                   marginTop: 8,
                 },
                 children: [
-                  text(`4-task aggregate: up to −${String(maxAggPct)}% tokens`, {
-                    color: PALETTE.brandBright,
-                    fontFamily: MONO,
-                    fontSize: 16,
-                    fontWeight: 600,
-                  }),
+                  text(
+                    `${String(BENCH.tasks.length)}-task aggregate: up to −${String(maxAggPct)}% tokens`,
+                    {
+                      color: PALETTE.brandBright,
+                      fontFamily: MONO,
+                      fontSize: 16,
+                      fontWeight: 600,
+                    },
+                  ),
                 ],
               }),
             ],
@@ -725,7 +779,7 @@ function buildBenchmarksCard() {
                     fontWeight: 600,
                     letterSpacing: "0.05em",
                   }),
-                  text("100% vs 0–20%", {
+                  text(accuracyRange, {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
                     fontSize: 15,
