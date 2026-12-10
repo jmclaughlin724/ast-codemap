@@ -585,11 +585,14 @@ pub fn sync_with_scan(
     let sql_dialect_str = sql_dialect.to_string();
     let sql_dialect_changed =
         store.meta("sql_dialect")?.as_deref() != Some(sql_dialect_str.as_str());
+    let extractor = extractor_identity()?;
+    let extractor_changed = store.meta("extractor")?.as_deref() != Some(extractor.as_str());
     let changed: Vec<&Candidate> = scan
         .candidates
         .iter()
         .filter(|c| {
-            (sql_dialect_changed && c.lang == Some(Lang::Sql))
+            (extractor_changed && c.lang.is_some())
+                || (sql_dialect_changed && c.lang == Some(Lang::Sql))
                 || existing
                     .get(&c.rel)
                     .is_none_or(|stored| stored.stamp != c.stamp)
@@ -666,8 +669,8 @@ pub fn sync_with_scan(
                 Err(e) => return Err(e).with_context(|| format!("reading {}", c.rel)),
             };
             let hash = blake3::hash(&bytes).as_bytes().to_vec();
-            let force_sql = sql_dialect_changed && lang == Lang::Sql;
-            if !force_sql && stored.is_some_and(|s| s.hash == hash) {
+            let force = extractor_changed || (sql_dialect_changed && lang == Lang::Sql);
+            if !force && stored.is_some_and(|s| s.hash == hash) {
                 return Ok(Work::Touch {
                     rel: c.rel.clone(),
                     stamp: c.stamp,
@@ -809,6 +812,7 @@ pub fn sync_with_scan(
             set_meta(tx, "aux_fingerprint", &aux_fp)?;
             set_meta(tx, "js_config_fingerprint", &js_cfg_fp)?;
             set_meta(tx, "sql_dialect", &sql_dialect_str)?;
+            set_meta(tx, "extractor", &extractor)?;
             Ok(())
         })?;
     }
@@ -843,6 +847,22 @@ pub fn sync_with_scan(
         )?
         .try_into()?;
     Ok((report, scan))
+}
+
+/// The size and modification time of the running `codemap` binary. A stored extraction is valid
+/// only for the binary that made it, so a sync by another binary, a rebuild of the same version
+/// included, extracts every file again. ccache keys its results the same way by default
+/// (`compiler_check = mtime`: "the modification time and size of the compiler").
+fn extractor_identity() -> Result<String> {
+    let exe = std::env::current_exe().context("locating the running codemap binary")?;
+    let meta = std::fs::metadata(&exe)
+        .with_context(|| format!("reading the metadata of {}", exe.display()))?;
+    let mtime = meta
+        .modified()
+        .with_context(|| format!("reading the modification time of {}", exe.display()))?
+        .duration_since(std::time::UNIX_EPOCH)
+        .with_context(|| format!("{} has a modification time before 1970", exe.display()))?;
+    Ok(format!("{}:{}", meta.len(), mtime.as_nanos()))
 }
 
 /// Notes recorded by the cross-file and history passes (failed metadata, shallow history, etc.).

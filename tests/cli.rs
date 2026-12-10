@@ -570,6 +570,55 @@ struct IndexOutput {
 }
 
 #[test]
+fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
+    let f = typescript()?;
+    // `(extracted, files)` of one `codemap --json index` run with `binary`.
+    let index = |binary: &Path| -> Result<(u64, u64)> {
+        let out = f
+            .isolate(&mut Command::new(binary))
+            .args(["--json", "index"])
+            .output()?;
+        if !out.status.success() {
+            bail!("codemap index: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        let count = |field: &str| {
+            report["index"][field]
+                .as_u64()
+                .ok_or_else(|| anyhow!("no index.{field} in {report}"))
+        };
+        Ok((count("extracted")?, count("files")?))
+    };
+    let built = Path::new(env!("CARGO_BIN_EXE_codemap"));
+    let (_, files) = index(built)?;
+    if index(built)? != (0, files) {
+        bail!("an unchanged work tree must extract nothing");
+    }
+    // A rebuilt binary of the same version: same name, new modification time.
+    let rebuilt = f.home.path().join("rebuilt").join(
+        built
+            .file_name()
+            .ok_or_else(|| anyhow!("{} has no file name", built.display()))?,
+    );
+    std::fs::create_dir_all(rebuilt.parent().ok_or_else(|| anyhow!("no parent"))?)?;
+    std::fs::copy(built, &rebuilt)?;
+    // `fs::copy` keeps the modification time on macOS, so give the copy a new one, as a build does.
+    let mtime = std::fs::metadata(built)?.modified()? + Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&rebuilt)?
+        .set_modified(mtime)?;
+    let again = index(&rebuilt)?;
+    if again != (files, files) {
+        bail!("a rebuilt binary must extract all {files} files again, got {again:?}");
+    }
+    if index(&rebuilt)? != (0, files) {
+        bail!("the rebuilt binary's second run must extract nothing");
+    }
+    Ok(())
+}
+
+#[test]
 fn init_writes_the_config_once_and_keeps_the_index_out_of_git() -> Result<()> {
     let f = Fixture::new()?;
     f.init()?;
