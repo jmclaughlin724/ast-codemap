@@ -378,6 +378,7 @@ fn parse_each(dialect: &dyn Dialect, client: Client, src: &str) -> Option<Parsed
         commands: 0,
     };
     let mut delimiter: Option<String> = None;
+    let mut previous_start = None;
     loop {
         while let Some(end) = terminator_end(
             &tokens,
@@ -392,6 +393,13 @@ fn parse_each(dialect: &dyn Dialect, client: Client, src: &str) -> Option<Parsed
             return Some(parsed);
         }
         let start = parser.index() - 1;
+        // A loop that returns to the same statement parses it forever and fills memory with its
+        // errors, so stop at once instead.
+        assert!(
+            previous_start < Some(start),
+            "parse_each did not advance past the statement at token {start}"
+        );
+        previous_start = Some(start);
         parser.prev_token();
         if let Some(command) = client_command(client, &tokens, start, src) {
             parsed.commands += 1;
