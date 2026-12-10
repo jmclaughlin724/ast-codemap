@@ -1542,6 +1542,109 @@ fn unparsed_files_are_reported_in_diagnostics() -> Result<()> {
     Ok(())
 }
 
+/// oxc accepts only lower-case extensions, rejects Flow, and recovers from some errors; each case is
+/// reported and none stops the sync.
+#[test]
+fn javascript_files_oxc_cannot_fully_read_are_reported_without_failing_the_sync() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/ok.ts", "export const ok = 1;\n")?;
+    f.write("src/Legacy.JS", "export const legacy = 1;\n")?;
+    // A fatal Flow error, and a Flow file with only an error oxc recovers from.
+    f.write(
+        "src/fatal.js",
+        "// @flow\nexport type T = {| a: number |};\n",
+    )?;
+    f.write("src/recovered.js", "// @flow\nexport const n = 1_000_;\n")?;
+    f.write(
+        "src/separator.js",
+        "export const n = 1_000_;\nexport const ok = 1;\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let d: Diagnostics = f.json(&["diagnostics"])?;
+    let unparsed: Vec<(&str, &str)> = d
+        .unparsed_files
+        .iter()
+        .map(|u| (u.path.as_str(), u.reason.as_str()))
+        .collect();
+    if unparsed.len() != 3
+        || !unparsed.contains(&("src/fatal.js", "flow"))
+        || !unparsed.contains(&("src/recovered.js", "flow"))
+        || !unparsed.iter().any(|(path, reason)| {
+            *path == "src/Legacy.JS" && reason.starts_with("Unknown file extension")
+        })
+    {
+        bail!("unexpected unparsed_files: {unparsed:?}");
+    }
+    let rejected: Vec<(&str, u32)> = d
+        .rejected_statements
+        .iter()
+        .map(|r| (r.path.as_str(), r.line))
+        .collect();
+    if rejected != [("src/separator.js", 1)] {
+        bail!("expected the recovered error in src/separator.js: {rejected:?}");
+    }
+    let ctx: FileContext = f.json(&["context", "src/separator.js"])?;
+    if !ctx.parsed {
+        bail!("src/separator.js must stay indexed: {ctx:?}");
+    }
+    Ok(())
+}
+
+/// Node opens every subpath of a package only when it has no `exports` (nodejs.org/api/packages.html).
+#[test]
+fn workspace_exports_limit_the_subpaths_an_import_reaches() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "packages/ui/package.json",
+        r#"{"name":"@acme/ui","exports":{".":"./src/index.ts"}}"#,
+    )?;
+    f.write("packages/ui/src/index.ts", "export const token = 1;\n")?;
+    f.write(
+        "packages/ui/internal/secret.ts",
+        "export const secret = 2;\n",
+    )?;
+    f.write("packages/open/package.json", r#"{"name":"@acme/open"}"#)?;
+    f.write("packages/open/lib/util.ts", "export const util = 3;\n")?;
+    f.write("packages/app/package.json", r#"{"name":"@acme/app"}"#)?;
+    f.write(
+        "packages/app/src/main.ts",
+        "import { token } from '@acme/ui';\nimport { secret } from '@acme/ui/internal/secret';\nimport { util } from '@acme/open/lib/util';\nexport const all = [token, secret, util];\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let ctx: FileContext = f.json(&["context", "packages/app/src/main.ts"])?;
+    let imports: Vec<&str> = ctx.imports.iter().map(|d| d.path.as_str()).collect();
+    if !imports.contains(&"packages/ui/src/index.ts")
+        || !imports.contains(&"packages/open/lib/util.ts")
+        || imports.contains(&"packages/ui/internal/secret.ts")
+    {
+        bail!("unexpected workspace imports: {imports:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_tsconfig_the_resolver_cannot_load_is_an_index_note() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("tsconfig.json", r#"{"extends":"./missing.json"}"#)?;
+    f.write("src/a.ts", "export const a = 1;\n")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let d: Diagnostics = f.json(&["diagnostics"])?;
+    if !d
+        .index_notes
+        .iter()
+        .any(|n| n.starts_with("tsconfig files the resolver could not load: tsconfig.json"))
+    {
+        bail!("expected a note for tsconfig.json: {:?}", d.index_notes);
+    }
+    Ok(())
+}
+
 #[test]
 fn session_start_hook_describes_the_repo_and_watches_its_configuration() -> Result<()> {
     let f = typescript()?;

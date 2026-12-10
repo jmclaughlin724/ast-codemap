@@ -31,7 +31,7 @@ use oxc::{
 use oxc_resolver::{ResolveError, ResolveOptions, Resolver, TsconfigDiscovery};
 
 use crate::{
-    inventory::{Extracted, Import, Lines, Symbol},
+    inventory::{Extracted, Import, Lines, ParseError, Symbol},
     repo::rel_string,
     store::ImportKind,
 };
@@ -115,21 +115,38 @@ pub fn extract(
     resolvers: &Resolvers,
     workspaces: &HashMap<String, PathBuf>,
 ) -> Result<Extracted> {
-    let mut source_type = SourceType::from_path(abs)?;
+    // An extension oxc does not accept (its extensions are lower-case, such as `.js` and not `.JS`)
+    // makes one unparsed file, not a failed sync.
+    let mut source_type = match SourceType::from_path(abs) {
+        Ok(source_type) => source_type,
+        Err(e) => return Ok(Extracted::unparsed(&e.to_string())),
+    };
     if source_type.is_javascript() {
         source_type = source_type.with_jsx(true);
     }
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, source_type).parse();
+    // oxc sets `is_flow_language` when a JavaScript file whose first comment holds `@flow` has any
+    // lexer or parser error, fatal or not (`oxc_parser` 0.162.0, `ParserReturn::is_flow_language`).
+    if ret.is_flow_language {
+        return Ok(Extracted::unparsed("flow"));
+    }
     if ret.fatal_error {
-        return Ok(Extracted::unparsed(if ret.is_flow_language {
-            "flow"
-        } else {
-            "syntax error"
-        }));
+        return Ok(Extracted::unparsed("syntax error"));
     }
     let is_typescript = source_type.is_typescript();
     let lines = Lines::new(src);
+    // Errors the parser recovered from: the file is indexed, and each error is reported with its line.
+    let parse_errors: Vec<ParseError> = ret
+        .diagnostics
+        .errors()
+        .map(|d| ParseError {
+            line: d.labels.first().map_or(1, |label| {
+                lines.line_of(usize::try_from(label.offset()).unwrap_or(usize::MAX))
+            }),
+            reason: d.message.to_string(),
+        })
+        .collect();
     let semantic = SemanticBuilder::new()
         .with_build_nodes(true)
         .build(&ret.program)
@@ -350,7 +367,7 @@ pub fn extract(
     Ok(Extracted {
         parsed: true,
         unparsed_reason: None,
-        parse_errors: Vec::new(),
+        parse_errors,
         has_tests,
         symbols,
         imports,
@@ -478,9 +495,16 @@ fn resolve_workspace_specifier(
     if workspaces.is_empty() {
         return None;
     }
+    // `resolver.resolve(pkg_dir, spec)` reaches the package through its self-reference, which
+    // applies `exports`. The direct paths below are Node's rule only for a package without
+    // `exports`: "When the "exports" field is defined, all subpaths of the package are encapsulated
+    // and no longer available to importers" (nodejs.org/api/packages.html).
     if let Some(pkg_dir) = workspaces.get(spec) {
         if let Ok(r) = resolver.resolve(pkg_dir, spec) {
             return Some(r);
+        }
+        if declares_exports(pkg_dir) {
+            return None;
         }
         return resolver.resolve(pkg_dir, ".").ok();
     }
@@ -498,7 +522,18 @@ fn resolve_workspace_specifier(
     if let Ok(r) = resolver.resolve(pkg_dir, spec) {
         return Some(r);
     }
+    if declares_exports(pkg_dir) {
+        return None;
+    }
     resolver.resolve(pkg_dir, &format!("./{subpath}")).ok()
+}
+
+/// Whether the workspace package in `pkg_dir` declares `exports` in its `package.json`.
+fn declares_exports(pkg_dir: &Path) -> bool {
+    std::fs::read_to_string(pkg_dir.join("package.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<nodejs_package_json::PackageJson>(&raw).ok())
+        .is_some_and(|pkg| pkg.exports.is_some())
 }
 
 pub fn resolve_specifier(

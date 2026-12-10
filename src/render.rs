@@ -420,7 +420,8 @@ pub struct UnparsedFile {
     pub reason: String,
 }
 
-/// A statement the parser rejected in a file whose other statements parsed.
+/// A statement the parser rejected (SQL), or an error it recovered from (JavaScript and
+/// TypeScript), in a file that was otherwise indexed.
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct RejectedStatement {
     pub path: String,
@@ -1072,7 +1073,8 @@ pub struct Diagnostics {
     pub unresolved_imports: Vec<UnresolvedImport>,
     /// Source files that failed to parse (`parsed = 0`), with the reason.
     pub unparsed_files: Vec<UnparsedFile>,
-    /// SQL statements the parser rejected in files whose other statements were indexed.
+    /// SQL statements the parser rejected, and JavaScript or TypeScript errors the parser recovered
+    /// from, in files that were otherwise indexed.
     pub rejected_statements: Vec<RejectedStatement>,
     pub codeowners_errors: Vec<OwnersError>,
     /// Conditions that limit the index (failed cargo metadata, shallow git history, skipped paths).

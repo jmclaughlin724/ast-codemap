@@ -79,7 +79,7 @@ Controls which co-changing file pairs qualify as logically coupled in `file_cont
 
 ### `history`
 
-Controls commit-history traversal via `gix`. `exclude_authors` filters automated bots by author name or email (case-insensitive exact match). `max_commits` caps the initial history walk (`10_000` by default; `0` means unlimited) so multi-decade monorepos index quickly while incremental syncs stay exact.
+Controls commit-history traversal via `gix`. `exclude_authors` leaves out the commits whose author matches one of its glob patterns: each pattern is matched, case-sensitively, against the whole `Name <email>` string after `.mailmap`, so `dependabot*` matches `dependabot[bot] <…>`, while `dependabot[bot]` does not (`[bot]` is a glob character class). `max_commits` caps the initial history walk (`10_000` by default; `0` means unlimited) so multi-decade monorepos index quickly while incremental syncs stay exact.
 
 <AutoTypeTable path="./docs/_generated/types/config.schema.ts" name="HistoryConfig" />
 

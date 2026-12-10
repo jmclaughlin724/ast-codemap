@@ -774,6 +774,47 @@ pub fn sync_with_scan(
                 js_cfg_changed,
             )?;
         }
+        if js_cfg_changed {
+            // `js::resolve_specifier` resolves without a tsconfig the resolver cannot load, and the
+            // resolver skips an `extends` or `references` target it cannot load and records it in
+            // `TsConfig::diagnostics` (oxc_resolver 11.25.0). Either leaves path aliases
+            // unresolved, so each one is reported here.
+            let failures: BTreeSet<String> = scan
+                .ts_configs
+                .iter()
+                .flat_map(|c| {
+                    match ex
+                        .resolvers
+                        .of(ImportKind::Static)
+                        .resolve_tsconfig(repo.root.join(&c.rel))
+                    {
+                        Ok(tsconfig) => tsconfig
+                            .diagnostics()
+                            .iter()
+                            .map(|d| {
+                                let at = d.path.strip_prefix(&repo.root).unwrap_or(&d.path);
+                                format!("{}: {}", at.display(), d.error)
+                            })
+                            .collect(),
+                        Err(e) => vec![format!("{}: {e}", c.rel)],
+                    }
+                })
+                .collect();
+            store.write(|tx| {
+                if failures.is_empty() {
+                    delete_meta(tx, "js_note")
+                } else {
+                    set_meta(
+                        tx,
+                        "js_note",
+                        &format!(
+                            "tsconfig files the resolver could not load: {}",
+                            failures.into_iter().collect::<Vec<_>>().join("; ")
+                        ),
+                    )
+                }
+            })?;
+        }
         let cargo_changed = store.meta("cargo_fingerprint")?.as_deref() != Some(cargo_fp.as_str());
         if touched_langs.contains(&Lang::Rust)
             || cargo_changed
@@ -867,7 +908,7 @@ fn extractor_identity() -> Result<String> {
 
 /// Notes recorded by the cross-file and history passes (failed metadata, shallow history, etc.).
 pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
-    ["rust_note", "python_note", "history_note"]
+    ["rust_note", "python_note", "js_note", "history_note"]
         .iter()
         .filter_map(|k| get_meta(conn, k).transpose())
         .collect()

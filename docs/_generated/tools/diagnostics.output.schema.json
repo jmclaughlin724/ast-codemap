@@ -19,7 +19,12 @@
           "minimum": 0
         }
       },
-      "required": ["rule", "from", "to", "line"]
+      "required": [
+        "rule",
+        "from",
+        "to",
+        "line"
+      ]
     },
     "UnresolvedImport": {
       "type": "object",
@@ -36,7 +41,11 @@
           "minimum": 0
         }
       },
-      "required": ["path", "specifier", "line"]
+      "required": [
+        "path",
+        "specifier",
+        "line"
+      ]
     },
     "UnparsedFile": {
       "type": "object",
@@ -48,10 +57,13 @@
           "type": "string"
         }
       },
-      "required": ["path", "reason"]
+      "required": [
+        "path",
+        "reason"
+      ]
     },
     "RejectedStatement": {
-      "description": "A statement the parser rejected in a file whose other statements parsed.",
+      "description": "A statement the parser rejected (SQL), or an error it recovered from (JavaScript and\nTypeScript), in a file that was otherwise indexed.",
       "type": "object",
       "properties": {
         "path": {
@@ -68,7 +80,11 @@
           "type": "string"
         }
       },
-      "required": ["path", "line", "reason"]
+      "required": [
+        "path",
+        "line",
+        "reason"
+      ]
     },
     "OwnersError": {
       "type": "object",
@@ -85,13 +101,20 @@
           "type": "string"
         }
       },
-      "required": ["file", "line", "message"]
+      "required": [
+        "file",
+        "line",
+        "message"
+      ]
     }
   },
   "type": "object",
   "properties": {
     "path_prefix": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "import_cycles": {
       "description": "Load-time import cycles (type-only imports, `import()`, and Rust `mod` edges excluded).",
@@ -124,7 +147,7 @@
       }
     },
     "rejected_statements": {
-      "description": "SQL statements the parser rejected in files whose other statements were indexed.",
+      "description": "SQL statements the parser rejected, and JavaScript or TypeScript errors the parser recovered\nfrom, in files that were otherwise indexed.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/RejectedStatement"

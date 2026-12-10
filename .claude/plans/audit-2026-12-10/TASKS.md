@@ -104,7 +104,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
   - An import of a subpath that the target's `exports` omits stays unresolved (`cargo test --test cli`).
 - Check: `cargo test && cargo clippy --all-targets -- -D warnings`
 - Predecessors: none.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; the `Check:` exits 0 (`57` library and `52` CLI tests). Three new CLI tests each failed with their fix reverted: `src/Legacy.JS` stopped the sync ("extracting src/Legacy.JS: Unknown file extension"), the recovered Flow file was indexed as parsed, `@acme/ui/internal/secret` resolved past `exports`, and the missing `extends` gave no note. oxc_resolver 11.25.0 skips an unloadable `extends` and records it in `TsConfig::diagnostics`, so the `js_note` index note reads those diagnostics as well as load errors. `src/repo.rs` needed no change: `Lang::from_path` already classes `.JS` as JavaScript.
 
 ## R3. The index stays consistent with several writers and covers dotfiles
 
