@@ -19,8 +19,9 @@ use sqlparser::{
         AnsiDialect, BigQueryDialect, ClickHouseDialect, Dialect, DuckDbDialect, GenericDialect,
         MsSqlDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect, SnowflakeDialect,
     },
+    keywords::Keyword,
     parser::Parser,
-    tokenizer::{Span, Token},
+    tokenizer::{Span, Token, TokenWithSpan, Tokenizer},
 };
 
 use crate::{
@@ -66,53 +67,348 @@ fn end_line_from_span(span: Span, start: u32) -> u32 {
     }
 }
 
-fn dialect_impl(d: SqlDialect) -> Box<dyn Dialect> {
+/// The client that runs a dialect's scripts. It, not the parser, decides where a statement ends,
+/// so a statement the parser rejects loses only itself.
+#[derive(Clone, Copy)]
+enum Client {
+    /// `psql`: a statement ends at `;` outside parentheses and outside the `BEGIN … END` of
+    /// `CREATE [OR REPLACE] FUNCTION|PROCEDURE` (`src/fe_utils/psqlscan.l`, the `";"` rule and
+    /// `psqlscan_is_create_routine`). A backslash command runs to the end of its line (psql
+    /// manual, "Meta-Commands": "the arguments of a meta-command cannot continue beyond the end of
+    /// the line"). Dialects with no client of their own use these rules.
+    Psql,
+    /// `sqlite3`: a statement ends at `;`, and `CREATE [TEMP] TRIGGER` at `; END ;`
+    /// (`sqlite3_complete`, `src/complete.c`). A dot-command starts at the left margin and is
+    /// "entirely contained on a single input line" (`cli.html`).
+    Sqlite3,
+    /// `mysql`: a statement ends at the delimiter, `;` until a `DELIMITER` command changes it,
+    /// "anywhere it occurs, except within quoted strings". A client command is first on its line
+    /// and takes an optional `;` (`mysql-commands.html`).
+    Mysql,
+}
+
+/// The `mysql` client's commands, from its `help` listing (`mysql-commands.html`); `?` is left
+/// out because it is not a word.
+const MYSQL_COMMANDS: [&str; 26] = [
+    "clear",
+    "connect",
+    "delimiter",
+    "edit",
+    "ego",
+    "exit",
+    "go",
+    "help",
+    "nopager",
+    "notee",
+    "pager",
+    "print",
+    "prompt",
+    "quit",
+    "rehash",
+    "source",
+    "status",
+    "system",
+    "tee",
+    "use",
+    "charset",
+    "warnings",
+    "nowarning",
+    "resetconnection",
+    "query_attributes",
+    "ssl_session_data_print",
+];
+
+fn dialect_impl(d: SqlDialect) -> (Box<dyn Dialect>, Client) {
     match d {
-        SqlDialect::Postgres | SqlDialect::Auto => Box::new(PostgreSqlDialect {}),
-        SqlDialect::Sqlite => Box::new(SQLiteDialect {}),
-        SqlDialect::Mysql => Box::new(MySqlDialect {}),
-        SqlDialect::Bigquery => Box::new(BigQueryDialect {}),
-        SqlDialect::Snowflake => Box::new(SnowflakeDialect {}),
-        SqlDialect::Duckdb => Box::new(DuckDbDialect {}),
-        SqlDialect::Mssql => Box::new(MsSqlDialect {}),
-        SqlDialect::Clickhouse => Box::new(ClickHouseDialect {}),
-        SqlDialect::Ansi => Box::new(AnsiDialect {}),
+        SqlDialect::Postgres | SqlDialect::Auto => (Box::new(PostgreSqlDialect {}), Client::Psql),
+        SqlDialect::Sqlite => (Box::new(SQLiteDialect {}), Client::Sqlite3),
+        SqlDialect::Mysql => (Box::new(MySqlDialect {}), Client::Mysql),
+        SqlDialect::Bigquery => (Box::new(BigQueryDialect {}), Client::Psql),
+        SqlDialect::Snowflake => (Box::new(SnowflakeDialect {}), Client::Psql),
+        SqlDialect::Duckdb => (Box::new(DuckDbDialect {}), Client::Psql),
+        SqlDialect::Mssql => (Box::new(MsSqlDialect {}), Client::Psql),
+        SqlDialect::Clickhouse => (Box::new(ClickHouseDialect {}), Client::Psql),
+        SqlDialect::Ansi => (Box::new(AnsiDialect {}), Client::Psql),
     }
 }
 
-/// The statements one dialect parsed, and the ones it rejected.
+/// The statements one dialect parsed, the ones it rejected, and how many client commands its
+/// client recognized.
 struct Parsed {
     statements: Vec<Statement>,
     errors: Vec<ParseError>,
+    commands: usize,
 }
 
-/// Parse `src` one statement at a time, as `Parser::parse_statements` does, but go on after a
-/// statement the parser rejects: record its line and the parser's message, and continue after the
-/// statement's first `;`. `None` when the dialect's tokenizer rejects the file.
-fn parse_each(dialect: &dyn Dialect, src: &str) -> Option<Parsed> {
-    let mut parser = Parser::new(dialect).try_with_sql(src).ok()?;
+fn is_whitespace(t: &TokenWithSpan) -> bool {
+    matches!(t.token, Token::Whitespace(_))
+}
+
+/// The index of the first token at or after `i` that is not whitespace.
+fn skip_whitespace(tokens: &[TokenWithSpan], i: usize) -> usize {
+    tokens
+        .iter()
+        .skip(i)
+        .position(|t| !is_whitespace(t))
+        .map_or(tokens.len(), |p| i + p)
+}
+
+/// The index after `delimiter` when the tokens from `at` spell it. Tokens are contiguous and
+/// whitespace is a token, so consecutive tokens are adjacent in the source.
+fn delimiter_end(tokens: &[TokenWithSpan], at: usize, delimiter: &str) -> Option<usize> {
+    let mut text = String::new();
+    let mut i = at;
+    while text.len() < delimiter.len() {
+        let t = tokens.get(i).filter(|t| !is_whitespace(t))?;
+        text.push_str(&t.token.to_string());
+        i += 1;
+    }
+    (text == delimiter).then_some(i)
+}
+
+/// The index after the statement terminator at `at`, if one is there.
+fn terminator_end(tokens: &[TokenWithSpan], at: usize, delimiter: Option<&str>) -> Option<usize> {
+    match delimiter {
+        Some(d) => delimiter_end(tokens, at, d),
+        None => (tokens.get(at)?.token == Token::SemiColon).then_some(at + 1),
+    }
+}
+
+/// `true` for an unquoted word that is `keyword`.
+fn is_keyword(t: &TokenWithSpan, keyword: Keyword) -> bool {
+    matches!(&t.token, Token::Word(w) if w.quote_style.is_none() && w.keyword == keyword)
+}
+
+/// The index after the end of the statement that starts at `start`, as the client finds it.
+fn statement_end(
+    client: Client,
+    tokens: &[TokenWithSpan],
+    start: usize,
+    delimiter: Option<&str>,
+) -> usize {
+    let significant = (start..tokens.len()).filter(|&i| !is_whitespace(&tokens[i]));
+    match (client, delimiter) {
+        (_, Some(d)) => {
+            for i in significant {
+                if let Some(end) = delimiter_end(tokens, i, d) {
+                    return end;
+                }
+            }
+        }
+        (Client::Mysql, None) => {
+            for i in significant {
+                if tokens[i].token == Token::SemiColon {
+                    return i + 1;
+                }
+            }
+        }
+        (Client::Sqlite3, None) => {
+            // `sqlite3_incomplete`'s transition table (`src/complete.c`), from the START state.
+            // Token classes: SEMI, OTHER, EXPLAIN, CREATE, TEMP, TRIGGER, END (whitespace is
+            // skipped).
+            const TRANS: [[usize; 7]; 8] = [
+                [1, 2, 3, 4, 2, 2, 2],
+                [1, 2, 3, 4, 2, 2, 2],
+                [1, 2, 2, 2, 2, 2, 2],
+                [1, 3, 2, 4, 2, 2, 2],
+                [1, 2, 2, 2, 4, 5, 2],
+                [6, 5, 5, 5, 5, 5, 5],
+                [6, 5, 5, 5, 5, 5, 7],
+                [1, 5, 5, 5, 5, 5, 5],
+            ];
+            let mut state = 1;
+            for i in significant {
+                let t = &tokens[i];
+                let class = if t.token == Token::SemiColon {
+                    0
+                } else if is_keyword(t, Keyword::EXPLAIN) {
+                    2
+                } else if is_keyword(t, Keyword::CREATE) {
+                    3
+                } else if is_keyword(t, Keyword::TEMP) || is_keyword(t, Keyword::TEMPORARY) {
+                    4
+                } else if is_keyword(t, Keyword::TRIGGER) {
+                    5
+                } else if is_keyword(t, Keyword::END) {
+                    6
+                } else {
+                    1
+                };
+                state = TRANS[state][class];
+                if class == 0 && state == 1 {
+                    return i + 1;
+                }
+            }
+        }
+        (Client::Psql, None) => {
+            let mut paren_depth = 0usize;
+            let mut begin_depth = 0usize;
+            // `psqlscan_record_initial_keyword`: the first words outside parentheses.
+            let mut initial: Vec<String> = Vec::new();
+            for i in significant {
+                let t = &tokens[i];
+                match &t.token {
+                    Token::LParen => paren_depth += 1,
+                    Token::RParen => paren_depth = paren_depth.saturating_sub(1),
+                    Token::SemiColon if paren_depth == 0 && begin_depth == 0 => return i + 1,
+                    Token::Word(w) if w.quote_style.is_none() && paren_depth == 0 => {
+                        if initial.len() < 4 {
+                            initial.push(w.value.to_ascii_lowercase());
+                        }
+                        let routine = |w: Option<&String>| {
+                            w.is_some_and(|w| w == "function" || w == "procedure")
+                        };
+                        // `psqlscan_is_create_routine`: CREATE [OR REPLACE] FUNCTION|PROCEDURE.
+                        let in_routine = initial.first().is_some_and(|w| w == "create")
+                            && (routine(initial.get(1))
+                                || (initial.get(1).is_some_and(|w| w == "or")
+                                    && initial.get(2).is_some_and(|w| w == "replace")
+                                    && routine(initial.get(3))));
+                        if in_routine {
+                            match w.keyword {
+                                Keyword::BEGIN => begin_depth += 1,
+                                Keyword::CASE if begin_depth >= 1 => begin_depth += 1,
+                                Keyword::END => begin_depth = begin_depth.saturating_sub(1),
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    tokens.len()
+}
+
+/// A client command at the start of a statement: the index after its line, and for `DELIMITER`
+/// the delimiter it sets (`None` for `;`).
+struct Command {
+    end: usize,
+    delimiter: Option<Option<String>>,
+}
+
+/// The `DELIMITER` argument in `line` after `command`: "For an unquoted argument, the delimiter is
+/// read up to the first space or end of line. For a quoted argument, the delimiter is read up to
+/// the matching quote on the line" (`mysql-commands.html`).
+fn delimiter_argument(line: &str, command: &str) -> Option<Option<String>> {
+    let text = line.trim_start();
+    let rest = text.get(command.len()..)?.trim_start();
+    let argument = match rest.chars().next() {
+        Some(q @ ('\'' | '"' | '`')) => rest[1..].split(q).next().unwrap_or_default(),
+        _ => rest.split(char::is_whitespace).next().unwrap_or_default(),
+    };
+    match argument {
+        "" => None,
+        ";" => Some(None),
+        d => Some(Some(d.to_string())),
+    }
+}
+
+/// The client command that starts at `start`, if the client has one there.
+fn client_command(
+    client: Client,
+    tokens: &[TokenWithSpan],
+    start: usize,
+    src: &str,
+) -> Option<Command> {
+    let first = &tokens[start];
+    let line = first.span.start.line;
+    let end = (start..tokens.len())
+        .filter(|&i| !is_whitespace(&tokens[i]))
+        .take_while(|&i| tokens[i].span.start.line == line)
+        .last()
+        .map_or(start + 1, |i| i + 1);
+    let first_on_line = tokens[..start]
+        .iter()
+        .rev()
+        .find(|t| !is_whitespace(t))
+        .is_none_or(|t| t.span.end.line < line);
+    let source_line = || {
+        let index = usize::try_from(line.checked_sub(1)?).ok()?;
+        src.split('\n').nth(index)
+    };
+    let next_word = tokens.get(start + 1).and_then(|t| match &t.token {
+        Token::Word(w) => Some(w.value.as_str()),
+        _ => None,
+    });
+    let delimiter = match (client, &first.token) {
+        (Client::Psql, Token::Backslash) => None,
+        (Client::Sqlite3, Token::Period) if first.span.start.column == 1 => None,
+        (Client::Mysql, Token::Backslash) if first_on_line => {
+            if next_word == Some("d") {
+                delimiter_argument(source_line()?, "\\d")
+            } else {
+                None
+            }
+        }
+        (Client::Mysql, Token::Word(w))
+            if first_on_line
+                && w.quote_style.is_none()
+                && MYSQL_COMMANDS.contains(&w.value.to_ascii_lowercase().as_str()) =>
+        {
+            if w.value.eq_ignore_ascii_case("delimiter") {
+                delimiter_argument(source_line()?, "delimiter")
+            } else {
+                None
+            }
+        }
+        _ => return None,
+    };
+    Some(Command { end, delimiter })
+}
+
+/// Move `parser` to `index`, the index after a token.
+fn advance_to(parser: &mut Parser<'_>, index: usize) {
+    while parser.index() < index {
+        parser.next_token();
+    }
+}
+
+/// Parse `src` one statement at a time, as `Parser::parse_statements` does, with each statement
+/// ending where `client` ends it. A client command is skipped, and a statement the parser rejects
+/// is recorded with its line and the parser's message. `None` when the dialect's tokenizer
+/// rejects the file.
+fn parse_each(dialect: &dyn Dialect, client: Client, src: &str) -> Option<Parsed> {
+    let tokens = Tokenizer::new(dialect, src).tokenize_with_location().ok()?;
+    let mut parser = Parser::new(dialect).with_tokens_with_locations(tokens.clone());
     let mut parsed = Parsed {
         statements: Vec::new(),
         errors: Vec::new(),
+        commands: 0,
     };
+    let mut delimiter: Option<String> = None;
     loop {
-        while parser.consume_token(&Token::SemiColon) {}
-        // The index of the statement's first token, not of the whitespace before it, so the
-        // rewind after a rejection stops at this statement and not at the previous `;`.
+        while let Some(end) = terminator_end(
+            &tokens,
+            skip_whitespace(&tokens, parser.index()),
+            delimiter.as_deref(),
+        ) {
+            advance_to(&mut parser, end);
+        }
+        // The index of the statement's first token, not of the whitespace before it.
         let first = parser.next_token();
         if first.token == Token::EOF {
             return Some(parsed);
         }
         let start = parser.index() - 1;
         parser.prev_token();
-        // A statement ends at `;` or at the end of the input, as in `parse_statements`.
-        let statement =
-            parser
-                .parse_statement()
-                .and_then(|statement| match parser.peek_token().token {
-                    Token::SemiColon | Token::EOF => Ok(statement),
-                    _ => parser.expected("end of statement", parser.peek_token()),
-                });
+        if let Some(command) = client_command(client, &tokens, start, src) {
+            parsed.commands += 1;
+            if let Some(d) = command.delimiter {
+                delimiter = d;
+            }
+            advance_to(&mut parser, command.end);
+            continue;
+        }
+        let statement = parser.parse_statement().and_then(|statement| {
+            let at = skip_whitespace(&tokens, parser.index());
+            if at == tokens.len() || terminator_end(&tokens, at, delimiter.as_deref()).is_some() {
+                Ok(statement)
+            } else {
+                parser.expected("end of statement", parser.peek_token())
+            }
+        });
         match statement {
             Ok(statement) => parsed.statements.push(statement),
             Err(e) => {
@@ -123,36 +419,41 @@ fn parse_each(dialect: &dyn Dialect, src: &str) -> Option<Parsed> {
                 while parser.index() > start {
                     parser.prev_token();
                 }
-                while !matches!(parser.next_token().token, Token::SemiColon | Token::EOF) {}
+                advance_to(
+                    &mut parser,
+                    statement_end(client, &tokens, start, delimiter.as_deref()),
+                );
             }
         }
     }
 }
 
 /// Parse with the configured dialect, or for `auto` with the first dialect that accepts every
-/// statement, else the one that rejects the fewest.
+/// statement, else the one that rejects the fewest. On a tie the dialect whose client recognized
+/// more client commands wins, because a client command shows which client runs the script.
 fn parse_statements(src: &str, dialect_cfg: SqlDialect) -> Option<Parsed> {
     if dialect_cfg != SqlDialect::Auto {
-        return parse_each(dialect_impl(dialect_cfg).as_ref(), src);
+        let (dialect, client) = dialect_impl(dialect_cfg);
+        return parse_each(dialect.as_ref(), client, src);
     }
-    let dialects: [Box<dyn Dialect>; 4] = [
-        Box::new(PostgreSqlDialect {}),
-        Box::new(SQLiteDialect {}),
-        Box::new(MySqlDialect {}),
-        Box::new(GenericDialect {}),
+    let dialects: [(Box<dyn Dialect>, Client); 4] = [
+        (Box::new(PostgreSqlDialect {}), Client::Psql),
+        (Box::new(SQLiteDialect {}), Client::Sqlite3),
+        (Box::new(MySqlDialect {}), Client::Mysql),
+        (Box::new(GenericDialect {}), Client::Psql),
     ];
     let mut best: Option<Parsed> = None;
-    for dialect in &dialects {
-        let Some(parsed) = parse_each(dialect.as_ref(), src) else {
+    for (dialect, client) in &dialects {
+        let Some(parsed) = parse_each(dialect.as_ref(), *client, src) else {
             continue;
         };
         if parsed.errors.is_empty() {
             return Some(parsed);
         }
-        if best
-            .as_ref()
-            .is_none_or(|b| parsed.errors.len() < b.errors.len())
-        {
+        if best.as_ref().is_none_or(|b| {
+            (parsed.errors.len(), std::cmp::Reverse(parsed.commands))
+                < (b.errors.len(), std::cmp::Reverse(b.commands))
+        }) {
             best = Some(parsed);
         }
     }
@@ -302,7 +603,10 @@ impl Visitor for RefCollector<'_> {
 }
 
 pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
-    let Some(Parsed { statements, errors }) = parse_statements(src, dialect_cfg) else {
+    let Some(Parsed {
+        statements, errors, ..
+    }) = parse_statements(src, dialect_cfg)
+    else {
         return Extracted::unparsed("syntax error");
     };
     if statements.is_empty() && !errors.is_empty() {
@@ -712,6 +1016,110 @@ CREATE TABLE b (id INTEGER REFERENCES a(id));
                 "the statement after the rejected one lost its reference: {:?}",
                 x.sql_items
             );
+        }
+        Ok(())
+    }
+
+    /// `(name, line)` of each symbol, and the lines of the rejected statements.
+    fn outline(x: &Extracted) -> (Vec<(&str, u32)>, Vec<u32>) {
+        (
+            x.symbols
+                .iter()
+                .map(|s| (s.name.as_str(), s.line))
+                .collect(),
+            x.parse_errors.iter().map(|e| e.line).collect(),
+        )
+    }
+
+    fn refs(x: &Extracted) -> Vec<&str> {
+        x.sql_items
+            .iter()
+            .filter(|i| i.kind == SqlItemKind::Ref)
+            .map(|i| i.name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_psql_backslash_command_ends_at_its_line() -> Result<()> {
+        let src = "\
+CREATE TABLE a (id INTEGER);
+\\ir b.sql
+CREATE TABLE c (id INTEGER);
+";
+        for dialect in [SqlDialect::Postgres, SqlDialect::Auto] {
+            let x = extract(src, dialect);
+            if outline(&x) != (vec![("a", 1), ("c", 3)], vec![]) {
+                bail!("{dialect}: unexpected outline {:?}", outline(&x));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_psql_routine_ends_after_its_body() -> Result<()> {
+        let src = "\
+CREATE FUNCTION f() RETURNS int LANGUAGE sql NOT_AN_OPTION BEGIN ATOMIC
+  SELECT id FROM t1;
+  SELECT id FROM t2;
+END;
+CREATE TABLE after_fn (id INTEGER);
+";
+        let x = extract(src, SqlDialect::Postgres);
+        if outline(&x) != (vec![("after_fn", 5)], vec![1]) {
+            bail!("unexpected outline {:?}", outline(&x));
+        }
+        if refs(&x).contains(&"t2") {
+            bail!(
+                "the routine body was indexed as its own statement: {:?}",
+                refs(&x)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_dot_commands_and_a_rejected_trigger_end_where_sqlite3_ends_them() -> Result<()> {
+        let src = "\
+CREATE TABLE a (id INTEGER);
+.read other.sql
+CREATE TRIGGER IF NOT EXISTS t AFTER INSERT ON a BEGIN
+  INSERT INTO log(id) VALUES (new.id);
+  DELETE FROM queue WHERE id = new.id;
+END;
+CREATE TABLE after_trigger (id INTEGER);
+";
+        for dialect in [SqlDialect::Sqlite, SqlDialect::Auto] {
+            let x = extract(src, dialect);
+            if outline(&x) != (vec![("a", 1), ("after_trigger", 7)], vec![3]) {
+                bail!("{dialect}: unexpected outline {:?}", outline(&x));
+            }
+            if refs(&x).contains(&"queue") {
+                bail!("{dialect}: the trigger body was indexed as its own statement");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mysql_client_commands_and_delimiter_end_statements_where_mysql_does() -> Result<()> {
+        let src = "\
+source other.sql
+CREATE TABLE s (id INTEGER);
+DELIMITER //
+CREATE PROCEDURE p() BEGIN SELECT id FROM t1; SELECT id FROM t2; END //
+DELIMITER ;
+CREATE TABLE after_delimiter (id INTEGER);
+";
+        for dialect in [SqlDialect::Mysql, SqlDialect::Auto] {
+            let x = extract(src, dialect);
+            let (symbols, errors) = outline(&x);
+            if !symbols.contains(&("s", 2)) || !symbols.contains(&("after_delimiter", 6)) {
+                bail!("{dialect}: unexpected symbols {symbols:?}");
+            }
+            // The procedure is one statement: parsed, or rejected as a whole at line 4.
+            if !(symbols.contains(&("p", 4)) && errors.is_empty()) && errors != [4] {
+                bail!("{dialect}: the procedure was split: {symbols:?}, errors {errors:?}");
+            }
         }
         Ok(())
     }
