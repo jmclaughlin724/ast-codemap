@@ -21,7 +21,7 @@ use sqlparser::{
     },
     keywords::Keyword,
     parser::Parser,
-    tokenizer::{Span, Token, TokenWithSpan, Tokenizer},
+    tokenizer::{Location, Span, Token, TokenWithSpan, Tokenizer},
 };
 
 use crate::{
@@ -118,6 +118,28 @@ const MYSQL_COMMANDS: [&str; 26] = [
     "ssl_session_data_print",
 ];
 
+/// The psql meta-commands that end the current query buffer, so the text before them on their
+/// line is a statement: each command whose handler in `src/bin/psql/command.c` (postgres `master`
+/// at `abb53b6`) returns `PSQL_CMD_SEND`, and `\watch`, which runs the buffer and then resets it.
+const PSQL_BUFFER_COMMANDS: [&str; 16] = [
+    "close_prepared",
+    "crosstabview",
+    "endpipeline",
+    "flush",
+    "flushrequest",
+    "g",
+    "gdesc",
+    "getresults",
+    "gexec",
+    "gset",
+    "gx",
+    "parse",
+    "sendpipeline",
+    "startpipeline",
+    "syncpipeline",
+    "watch",
+];
+
 fn dialect_impl(d: SqlDialect) -> (Box<dyn Dialect>, Client) {
     match d {
         SqlDialect::Postgres | SqlDialect::Auto => (Box::new(PostgreSqlDialect {}), Client::Psql),
@@ -166,11 +188,103 @@ fn delimiter_end(tokens: &[TokenWithSpan], at: usize, delimiter: &str) -> Option
     (text == delimiter).then_some(i)
 }
 
+/// The index after a psql meta-command at `at` that ends the current query buffer. Its arguments
+/// stop "at the end of the line, or when another unquoted backslash is found" (psql manual,
+/// "Meta-Commands").
+fn psql_buffer_command_end(tokens: &[TokenWithSpan], at: usize) -> Option<usize> {
+    let backslash = tokens.get(at).filter(|t| t.token == Token::Backslash)?;
+    match &tokens.get(at + 1)?.token {
+        Token::Word(w)
+            if w.quote_style.is_none() && PSQL_BUFFER_COMMANDS.contains(&w.value.as_str()) => {}
+        _ => return None,
+    }
+    let line = backslash.span.start.line;
+    let mut end = at + 2;
+    for (i, t) in tokens.iter().enumerate().skip(at + 2) {
+        if t.span.start.line != line || t.token == Token::Backslash {
+            break;
+        }
+        if !is_whitespace(t) {
+            end = i + 1;
+        }
+    }
+    Some(end)
+}
+
 /// The index after the statement terminator at `at`, if one is there.
-fn terminator_end(tokens: &[TokenWithSpan], at: usize, delimiter: Option<&str>) -> Option<usize> {
-    match delimiter {
-        Some(d) => delimiter_end(tokens, at, d),
-        None => (tokens.get(at)?.token == Token::SemiColon).then_some(at + 1),
+fn terminator_end(
+    client: Client,
+    tokens: &[TokenWithSpan],
+    at: usize,
+    delimiter: Option<&str>,
+) -> Option<usize> {
+    match (client, delimiter) {
+        (_, Some(d)) => delimiter_end(tokens, at, d),
+        (Client::Psql, None) => match tokens.get(at)?.token {
+            Token::SemiColon => Some(at + 1),
+            Token::Backslash => psql_buffer_command_end(tokens, at),
+            _ => None,
+        },
+        (_, None) => (tokens.get(at)?.token == Token::SemiColon).then_some(at + 1),
+    }
+}
+
+/// Splits each unquoted word after `from` that holds `delimiter`, up to the next `DELIMITER`
+/// command, so that the delimiter is a token of its own. The mysql client "interprets instances of
+/// the delimiter string as a statement delimiter anywhere it occurs, except within quoted strings"
+/// (`mysql-commands.html`), while `MySqlDialect` reads `$` as part of a word, so `END$$` is one
+/// token.
+fn split_delimiter_words(tokens: &mut Vec<TokenWithSpan>, from: usize, delimiter: &str, src: &str) {
+    let mut i = from;
+    while i < tokens.len() {
+        if client_command(Client::Mysql, tokens, i, src).is_some_and(|c| c.delimiter.is_some()) {
+            return;
+        }
+        let pieces: Vec<String> = match &tokens[i].token {
+            Token::Word(w)
+                if w.quote_style.is_none()
+                    && w.value != delimiter
+                    && w.value.contains(delimiter) =>
+            {
+                let mut pieces = Vec::new();
+                let mut rest = w.value.as_str();
+                while let Some(at) = rest.find(delimiter) {
+                    if at > 0 {
+                        pieces.push(rest[..at].to_string());
+                    }
+                    pieces.push(delimiter.to_string());
+                    rest = &rest[at + delimiter.len()..];
+                }
+                if !rest.is_empty() {
+                    pieces.push(rest.to_string());
+                }
+                pieces
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let start = tokens[i].span.start;
+        let mut column = start.column;
+        let replacement: Vec<TokenWithSpan> = pieces
+            .iter()
+            .map(|piece| {
+                let width = u64::try_from(piece.chars().count()).unwrap_or(u64::MAX);
+                let span = Span::new(
+                    Location::new(start.line, column),
+                    Location::new(start.line, column.saturating_add(width)),
+                );
+                column = column.saturating_add(width);
+                TokenWithSpan {
+                    token: Token::make_word(piece, None),
+                    span,
+                }
+            })
+            .collect();
+        let added = replacement.len();
+        tokens.splice(i..=i, replacement);
+        i += added;
     }
 }
 
@@ -251,6 +365,13 @@ fn statement_end(
                     Token::LParen => paren_depth += 1,
                     Token::RParen => paren_depth = paren_depth.saturating_sub(1),
                     Token::SemiColon if paren_depth == 0 && begin_depth == 0 => return i + 1,
+                    Token::Backslash
+                        if paren_depth == 0
+                            && begin_depth == 0
+                            && psql_buffer_command_end(tokens, i).is_some() =>
+                    {
+                        return i;
+                    }
                     Token::Word(w) if w.quote_style.is_none() && paren_depth == 0 => {
                         if initial.len() < 4 {
                             initial.push(w.value.to_ascii_lowercase());
@@ -367,10 +488,12 @@ fn advance_to(parser: &mut Parser<'_>, index: usize) {
 
 /// Parse `src` one statement at a time, as `Parser::parse_statements` does, with each statement
 /// ending where `client` ends it. A client command is skipped, and a statement the parser rejects
-/// is recorded with its line and the parser's message. `None` when the dialect's tokenizer
-/// rejects the file.
-fn parse_each(dialect: &dyn Dialect, client: Client, src: &str) -> Option<Parsed> {
-    let tokens = Tokenizer::new(dialect, src).tokenize_with_location().ok()?;
+/// is recorded with its line and the parser's message. `Err` names why the file could not be read:
+/// the dialect's tokenizer rejected it, or the statement loop stopped advancing.
+fn parse_each(dialect: &dyn Dialect, client: Client, src: &str) -> Result<Parsed, String> {
+    let mut tokens = Tokenizer::new(dialect, src)
+        .tokenize_with_location()
+        .map_err(|e| format!("sql tokenizer error: {e}"))?;
     let mut parser = Parser::new(dialect).with_tokens_with_locations(tokens.clone());
     let mut parsed = Parsed {
         statements: Vec::new(),
@@ -381,6 +504,7 @@ fn parse_each(dialect: &dyn Dialect, client: Client, src: &str) -> Option<Parsed
     let mut previous_start = None;
     loop {
         while let Some(end) = terminator_end(
+            client,
             &tokens,
             skip_whitespace(&tokens, parser.index()),
             delimiter.as_deref(),
@@ -390,20 +514,26 @@ fn parse_each(dialect: &dyn Dialect, client: Client, src: &str) -> Option<Parsed
         // The index of the statement's first token, not of the whitespace before it.
         let first = parser.next_token();
         if first.token == Token::EOF {
-            return Some(parsed);
+            return Ok(parsed);
         }
         let start = parser.index() - 1;
         // A loop that returns to the same statement parses it forever and fills memory with its
-        // errors, so stop at once instead.
-        assert!(
-            previous_start < Some(start),
-            "parse_each did not advance past the statement at token {start}"
-        );
+        // errors, so the file is reported instead.
+        if previous_start >= Some(start) {
+            return Err(format!(
+                "the statement loop did not advance past line {}",
+                first.span.start.line
+            ));
+        }
         previous_start = Some(start);
         parser.prev_token();
         if let Some(command) = client_command(client, &tokens, start, src) {
             parsed.commands += 1;
             if let Some(d) = command.delimiter {
+                if let Some(word_delimiter) = &d {
+                    split_delimiter_words(&mut tokens, command.end, word_delimiter, src);
+                    parser = Parser::new(dialect).with_tokens_with_locations(tokens.clone());
+                }
                 delimiter = d;
             }
             advance_to(&mut parser, command.end);
@@ -411,7 +541,9 @@ fn parse_each(dialect: &dyn Dialect, client: Client, src: &str) -> Option<Parsed
         }
         let statement = parser.parse_statement().and_then(|statement| {
             let at = skip_whitespace(&tokens, parser.index());
-            if at == tokens.len() || terminator_end(&tokens, at, delimiter.as_deref()).is_some() {
+            if at == tokens.len()
+                || terminator_end(client, &tokens, at, delimiter.as_deref()).is_some()
+            {
                 Ok(statement)
             } else {
                 parser.expected("end of statement", parser.peek_token())
@@ -438,8 +570,9 @@ fn parse_each(dialect: &dyn Dialect, client: Client, src: &str) -> Option<Parsed
 
 /// Parse with the configured dialect, or for `auto` with the first dialect that accepts every
 /// statement, else the one that rejects the fewest. On a tie the dialect whose client recognized
-/// more client commands wins, because a client command shows which client runs the script.
-fn parse_statements(src: &str, dialect_cfg: SqlDialect) -> Option<Parsed> {
+/// more client commands wins, because a client command shows which client runs the script. `Err`
+/// is the first dialect's reason when no dialect could read the file.
+fn parse_statements(src: &str, dialect_cfg: SqlDialect) -> Result<Parsed, String> {
     if dialect_cfg != SqlDialect::Auto {
         let (dialect, client) = dialect_impl(dialect_cfg);
         return parse_each(dialect.as_ref(), client, src);
@@ -451,12 +584,17 @@ fn parse_statements(src: &str, dialect_cfg: SqlDialect) -> Option<Parsed> {
         (Box::new(GenericDialect {}), Client::Psql),
     ];
     let mut best: Option<Parsed> = None;
+    let mut first_failure: Option<String> = None;
     for (dialect, client) in &dialects {
-        let Some(parsed) = parse_each(dialect.as_ref(), *client, src) else {
-            continue;
+        let parsed = match parse_each(dialect.as_ref(), *client, src) {
+            Ok(parsed) => parsed,
+            Err(reason) => {
+                first_failure.get_or_insert(reason);
+                continue;
+            }
         };
         if parsed.errors.is_empty() {
-            return Some(parsed);
+            return Ok(parsed);
         }
         if best.as_ref().is_none_or(|b| {
             (parsed.errors.len(), std::cmp::Reverse(parsed.commands))
@@ -465,7 +603,7 @@ fn parse_statements(src: &str, dialect_cfg: SqlDialect) -> Option<Parsed> {
             best = Some(parsed);
         }
     }
-    best
+    best.ok_or_else(|| first_failure.unwrap_or_else(|| "no SQL dialect read the file".to_string()))
 }
 
 struct RefCollector<'a> {
@@ -611,14 +749,17 @@ impl Visitor for RefCollector<'_> {
 }
 
 pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
-    let Some(Parsed {
+    let Parsed {
         statements, errors, ..
-    }) = parse_statements(src, dialect_cfg)
-    else {
-        return Extracted::unparsed("syntax error");
+    } = match parse_statements(src, dialect_cfg) {
+        Ok(parsed) => parsed,
+        Err(reason) => return Extracted::unparsed(&reason),
     };
-    if statements.is_empty() && !errors.is_empty() {
-        return Extracted::unparsed("syntax error");
+    // A file the parser rejected entirely is unparsed; the parser's message gives the line.
+    if statements.is_empty()
+        && let Some(first) = errors.first()
+    {
+        return Extracted::unparsed(&first.reason);
     }
 
     let mut symbols: Vec<Symbol> = Vec::new();
@@ -1133,6 +1274,69 @@ CREATE TABLE after_delimiter (id INTEGER);
     }
 
     #[test]
+    fn a_mysql_delimiter_ends_a_statement_inside_a_word() -> Result<()> {
+        let src = "\
+DELIMITER $$
+CREATE PROCEDURE p() BEGIN SELECT id FROM t1; END$$
+DELIMITER ;
+CREATE TABLE after_dollar (id INTEGER);
+";
+        for dialect in [SqlDialect::Mysql, SqlDialect::Auto] {
+            let x = extract(src, dialect);
+            let (symbols, errors) = outline(&x);
+            if !symbols.contains(&("after_dollar", 4)) {
+                bail!(
+                    "{dialect}: the table after `END$$` was lost: {symbols:?}, errors {errors:?}, unparsed {:?}",
+                    x.unparsed_reason
+                );
+            }
+            // The procedure is one statement: parsed, or rejected as a whole at line 2.
+            if !(symbols.contains(&("p", 2)) && errors.is_empty()) && errors != [2] {
+                bail!("{dialect}: the procedure was split: {symbols:?}, errors {errors:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_psql_buffer_command_ends_the_statement_before_it() -> Result<()> {
+        let src = "\
+SELECT count(*) AS n FROM t1 \\gset
+CREATE TABLE after_gset (id INTEGER);
+SELECT id FROM t2
+\\g
+CREATE TABLE after_g (id INTEGER);
+";
+        for dialect in [SqlDialect::Postgres, SqlDialect::Auto] {
+            let x = extract(src, dialect);
+            if outline(&x) != (vec![("after_gset", 2), ("after_g", 5)], vec![]) {
+                bail!(
+                    "{dialect}: unexpected outline {:?}, unparsed {:?}",
+                    outline(&x),
+                    x.unparsed_reason
+                );
+            }
+            if !refs(&x).contains(&"t1") || !refs(&x).contains(&"t2") {
+                bail!(
+                    "{dialect}: a statement before a buffer command lost its refs: {:?}",
+                    refs(&x)
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_the_tokenizer_rejects_names_the_tokenizer_error() -> Result<()> {
+        let x = extract("SELECT 'unterminated\n", SqlDialect::Postgres);
+        let reason = x.unparsed_reason.unwrap_or_default();
+        if x.parsed || !reason.starts_with("sql tokenizer error:") || !reason.contains("Line: 1") {
+            bail!("expected a tokenizer error with its line, got {reason:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn parses_codemap_own_index_schema() -> Result<()> {
         let src = include_str!("../schema.sql");
         let x = extract(src, SqlDialect::Auto);
@@ -1201,11 +1405,10 @@ END;
             bail!("expected empty parsed result for comment-only SQL");
         }
         let broken = extract("CREATE TABLE ((( ;", SqlDialect::Auto);
-        if broken.parsed || broken.unparsed_reason.as_deref() != Some("syntax error") {
-            bail!(
-                "expected syntax error for invalid SQL: {:?}",
-                broken.unparsed_reason
-            );
+        let reason = broken.unparsed_reason.as_deref().unwrap_or_default();
+        if broken.parsed || !reason.starts_with("sql parser error:") || !reason.contains("Line: 1")
+        {
+            bail!("expected the parser's error with its line for invalid SQL: {reason:?}");
         }
         Ok(())
     }
