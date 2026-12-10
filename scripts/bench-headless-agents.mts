@@ -1308,10 +1308,16 @@ async function main(): Promise<void> {
       pipelines.push(async () => {
         try {
           execFileSync("hermes", ["gateway", "ensure"], { stdio: "pipe", timeout: 30_000 });
-          execFileSync("hermes", ["plugins", "install", "--enable", `file://${REPO_ROOT}`], {
-            stdio: "pipe",
-            timeout: 60_000,
-          });
+          // `#<path>` installs, and scans, only that subdirectory (Hermes
+          // `hermes_cli/plugins_cmd.py`, `_resolve_git_url`).
+          execFileSync(
+            "hermes",
+            ["plugins", "install", "--enable", `file://${REPO_ROOT}#hermes/ast-codemap`],
+            {
+              stdio: "pipe",
+              timeout: 60_000,
+            },
+          );
           hermesInstalled = true;
           execFileSync("hermes", ["gateway", "restart"], { stdio: "pipe", timeout: 30_000 });
           await runSequential(selectedTasks, async (task) => {

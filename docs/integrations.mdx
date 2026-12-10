@@ -178,10 +178,10 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
   <Tab title="Hermes Agent">
     ### Option A — Portable Agent Plugins v1 install (recommended)
 
-    `ast-codemap` ships a strict **Agent Plugins v1.0.0** root manifest (`plugin.json` + `mcp.json` + `skills/ast-codemap/SKILL.md`) validated by `hermes plugins validate`. Portable packages install disabled by default until you enable them:
+    `ast-codemap` ships a strict **Agent Plugins v1.0.0** plugin folder, `hermes/ast-codemap/` (`plugin.json` + `mcp.json` + `skills/ast-codemap/SKILL.md`), validated by `hermes plugins validate`. Hermes installs and scans only the folder that the `owner/repo/path` form names. Portable packages install disabled by default until you enable them:
 
     ```bash
-    hermes plugins install jmclaughlin724/ast-codemap
+    hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap
     hermes plugins enable ast-codemap
     hermes plugins list
     ```
@@ -245,7 +245,7 @@ All manifests, wire schemas, and validation gates were tested against the latest
 | **Claude Code**        | `claude 2.1.337`                               | `@anthropic-ai/claude-agent-sdk@0.3.337`                                        | `.claude-plugin/marketplace.json`, `claude/ast-codemap/.claude-plugin/plugin.json`, `claude/ast-codemap/hooks/hooks.json`, `claude/ast-codemap/skills/ast-codemap/SKILL.md`                                              |
 | **OpenAI Codex**       | `codex-cli 0.172.0+` (`@openai/codex@0.174.0`) | **Agent Plugins v1.0.0** (`extensions["com.openai"]`) + Codex hook JSON Schemas | `.agents/plugins/marketplace.json`, `codex/ast-codemap/plugin.json`, `codex/ast-codemap/mcp.json`, `codex/ast-codemap/hooks/hooks.json`, `codex/ast-codemap/skills/ast-codemap/SKILL.md`                                 |
 | **Google Antigravity** | Antigravity `v2.38.0` / `agy 1.5.27`           | `https://antigravity.google/schemas/v1/plugin.json`                             | `antigravity/ast-codemap/plugin.json`, `antigravity/ast-codemap/mcp_config.json`, `antigravity/ast-codemap/hooks.json`, `antigravity/ast-codemap/assets/logo.svg`, `antigravity/ast-codemap/skills/ast-codemap/SKILL.md` |
-| **Nous Hermes Agent**  | Hermes Agent `v0.22.4+` (`v0.23.6`)            | Portable **Agent Plugins v1.0.0** (`agent-plugins.org`)                         | `plugin.json`, `mcp.json`, `skills/ast-codemap/SKILL.md`                                                                                                                                                                 |
+| **Nous Hermes Agent**  | Hermes Agent `v0.22.4+` (`v0.23.6`)            | Portable **Agent Plugins v1.0.0** (`agent-plugins.org`)                         | `hermes/ast-codemap/plugin.json`, `hermes/ast-codemap/mcp.json`, `hermes/ast-codemap/skills/ast-codemap/SKILL.md`                                                                                                        |
 
 ## Verified missing native upstream capabilities
 
@@ -267,7 +267,6 @@ All manifests, wire schemas, and validation gates were tested against the latest
 - **Cargo package version (`cargo --list`, `cargo 1.100.1`)**: Cargo has no built-in command that rewrites a package version. `cargo --list` prints no `set-version` line, and the only commands whose description says they change `Cargo.toml` change dependencies: `add` ("Add dependencies to a Cargo.toml manifest file") and `remove` ("Remove dependencies from a Cargo.toml manifest file"). `scripts/release.mts` therefore replaces the `version` line of the `[package]` table in `Cargo.toml` as text.
 - **Criterion machine-readable output (`https://github.com/bheisler/criterion.rs/blob/master/book/src/user_guide/csv_output.md`, `criterion` `0.8.2` `Cargo.toml:61`)**: The Criterion book says "The JSON files are all considered private implementation details of Criterion.rs, and their structure may change at any time without warning", and that the format of `raw.csv` "is expected to remain stable between different versions of Criterion.rs, so this file is suitable for external tools to depend on". Criterion writes `raw.csv` only with its `csv_output` feature (`csv_output = ["dep:csv"]`), which is not a default feature, so `Cargo.toml` enables it. `examples/agent_vs_codemap.rs` reads the documented columns `sample_measured_value`, `unit` and `iteration_count` and takes the median of `sample_measured_value/iteration_count`, the time per iteration the book defines. No crate exports a type for these rows.
 - **SchemaStore Claude Code manifest types (`https://www.schemastore.org/claude-code-plugin-manifest.json`, `json-schema-to-typescript` `compileFromFile`)**: The plugin schema declares a skill trigger `when` as `"anyOf": [{ "type": "string", "const": "always" }, …]` with a second string branch (`schemas/claude-code/plugin.schema.json:1634-1642`). `compileFromFile` turns it into `when?: "always" | string;`, and the repository's lint gate rejects that line: "typescript(no-redundant-type-constituents): always is overridden by string in this union type" (generated `claude-code-plugin.schema.ts:780` and `claude-code-marketplace.schema.ts:810`, run on 2026-12-09). The two schemas therefore validate `claude/ast-codemap/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` in `scripts/release.mts` without a generated type. Claude Code reads "The `version` field in the plugin's manifest" first and the marketplace entry's second (`https://code.claude.com/docs/en/plugins/loading.md`, "How Claude Code computes the version"), so only `claude/ast-codemap/.claude-plugin/plugin.json` carries a version, and the release bump replaces that one `"version"` line as text.
-- **Hermes plugin install scanner (Hermes Agent v0.22.4, `hermes plugins install`)**: Installing this repository as a Hermes plugin from its working tree ends with "Decision: BLOCKED — Blocked (community source + dangerous verdict, 40 findings)." and "--force does not override a dangerous verdict." (run on 2026-12-09). Its two CRITICAL findings are the upstream MCP registry schema's own warning text at `schemas/manifests/mcp-registry-server.schema.json:16` (an example argument `';rm -rf ~/Development'`) and the same text in the generated `docs/_generated/types/mcp-registry-server.schema.ts`. The scanner is a user security control (`plugins.scan_on_install` in Hermes `config.yaml`), so the benchmark does not bypass it, and the stored Hermes runs predate the block.
 - **JSON Schema formats and keywords with no upstream Ajv definition (`schemars@1.2.3` `src/json_schema_impls/primitives.rs`, `ajv-formats@3.0.1` `dist/formats.d.ts:3`, `ajv@8.20.0`, `schemas/manifests/mcp-registry-server.schema.json`)**: `schemars` emits the integer formats `uint32` and `uint` (`primitives.rs:114`: `unsigned_impl!(u32 => "integer", "uint32");`, line 117: `unsigned_impl!(usize => "integer", "uint");`). `ajv-formats` does not define them: the integer and number names in its `FormatName` union are `"int32" | "int64" | "float" | "double"`. The MCP registry schema declares `"$schema": "http://json-schema.org/draft-07/schema#",` (line 5) and uses the keyword `example` (line 24: `"example": "image/png",`), while the draft-07 meta-schema (`https://json-schema.org/draft-07/schema`) defines `examples` and no `example`. Ajv's strict mode rejects a keyword it does not know (`node_modules/ajv/dist/compile/util.js:32`: ``checkStrictMode(it, `unknown keyword: "${key}"`);``). `scripts/validators.mts` runs Ajv in its default strict mode and declares exactly those three names: `formats: { uint: true, uint32: true }` and `keywords: ["example"]`.
 - **Codex hook output schemas and `typify` (`openai/codex` tag `rust-v0.175.0` `codex-rs/hooks/schema/generated/*.command.output.schema.json`, `typify` in `build.rs`)**: The published output schemas are draft-07 root objects with a `title` and `definitions`, and `typify` cannot turn them into Rust as published: with the raw `post-tool-use.command.output.schema.json` in `schemas/`, `cargo build` stops with "typify failed streaming schemas/codex-post-tool-use-output.schema.json: the value `null` does not fit the type `4`: expected a string" (run on 2026-12-09). `npm --prefix schemas run generate:codex` therefore converts each output schema to a TypeScript type with `json2ts` and back to a JSON Schema with `ts-json-schema-generator` before `build.rs` reads it.
 - **Oxlint rule and flag boundaries (`npx oxlint --help` and `npx oxlint --rules`, oxlint `1.97.0`; `https://oxc.rs/docs/guide/usage/linter/config-file-reference.html`, `https://oxc.rs/docs/guide/usage/linter/rules/oxc/no-barrel-file.html`)**: Oxlint has no switch that turns its native `oxlint-disable` comments off. The "Inline Configuration Comments" section of `npx oxlint --help` holds only `--report-unused-disable-directives` and `--report-unused-disable-directives-severity=SEVERITY`, and the help prints no `--no-inline-config`. The `options` section of the config reference holds `denyWarnings`, `maxWarnings`, `reportUnusedDisableDirectives`, `respectEslintDisableDirectives`, `typeAware` and `typeCheck`. The one directive switch covers the ESLint spelling only: "Whether oxlint should respect `eslint-disable*` and `eslint-enable*` directives in addition to its native `oxlint-*` directives." `npx oxlint --rules` ("Rules (889 total, 192 enabled)") lists no `no-restricted-syntax` rule. `oxc/no-barrel-file` bans only star re-exports: its page says "Disallow the use of barrel files where the file contains `export *` statements, and the total number of modules exceeds a threshold."
@@ -282,8 +281,8 @@ Every agent harness reads its own manifest paths in `ast-codemap` without collid
 <FileTree>
 
 - ast-codemap/
-  - plugin.json (Portable Agent Plugins v1.0.0 manifest for Hermes, which installs from the repository's Git URL)
-  - mcp.json (Portable Agent Plugins v1.0.0 stdio MCP for Hermes; copied into `codex/ast-codemap/`)
+  - plugin.json (Portable Agent Plugins v1.0.0 manifest; copied into `hermes/ast-codemap/`)
+  - mcp.json (Portable Agent Plugins v1.0.0 stdio MCP; copied into `codex/ast-codemap/` and `hermes/ast-codemap/`)
   - README.md (Shared plugin overview & docs)
   - assets/
     - logo.svg (1:1 square vector icon)
@@ -339,6 +338,15 @@ Every agent harness reads its own manifest paths in `ast-codemap` without collid
       - scripts/
         - codemap (Antigravity POSIX launcher)
         - codemap.ps1 (Antigravity PowerShell launcher)
+  - hermes/
+    - ast-codemap/
+      - plugin.json (copy of the root Agent Plugins manifest)
+      - mcp.json (copy of the root stdio MCP config)
+      - skills/
+        - ast-codemap/
+          - SKILL.md (copy of the shared skill)
+      - scripts/
+        - codemap (copy of the POSIX launcher)
 
 </FileTree>
 

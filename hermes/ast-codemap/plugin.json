@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ast-codemap",
+  "version": "0.4.0",
+  "description": "Give AI coding agents instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
+  "author": {
+    "name": "jmclaughlin724"
+  },
+  "homepage": "https://jmclaughlin724.github.io/ast-codemap",
+  "repository": "https://github.com/jmclaughlin724/ast-codemap",
+  "license": "MIT",
+  "keywords": [
+    "ast-codemap",
+    "codemap",
+    "mcp",
+    "ast",
+    "pagerank",
+    "codeowners",
+    "impact-analysis",
+    "refactoring"
+  ]
+}

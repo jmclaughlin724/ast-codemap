@@ -247,6 +247,12 @@ function cmdPrepare(version: string | undefined): void {
     ["scripts/codemap.ps1", "antigravity/ast-codemap/scripts/codemap.ps1"],
     ["skills/ast-codemap/SKILL.md", "antigravity/ast-codemap/skills/ast-codemap/SKILL.md"],
     ["assets/logo.svg", "antigravity/ast-codemap/assets/logo.svg"],
+    // Hermes installs a repository subdirectory and scans only that folder (`hermes plugins
+    // install owner/repo/path`; Hermes `hermes_cli/plugins_cmd.py`, `_resolve_git_url`).
+    ["plugin.json", "hermes/ast-codemap/plugin.json"],
+    ["mcp.json", "hermes/ast-codemap/mcp.json"],
+    ["scripts/codemap", "hermes/ast-codemap/scripts/codemap"],
+    ["skills/ast-codemap/SKILL.md", "hermes/ast-codemap/skills/ast-codemap/SKILL.md"],
   ];
   for (const [src, dst] of pluginSyncedFiles) {
     mkdirSync(dirname(join(REPO_ROOT, dst)), { recursive: true });

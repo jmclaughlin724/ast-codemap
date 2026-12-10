@@ -160,7 +160,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
    - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
 
 2. Install and enable the portable Agent Plugins v1 `ast-codemap` package at the **user level** (`~/.hermes/` — install once):
-   - Run `hermes plugins install jmclaughlin724/ast-codemap && hermes plugins enable ast-codemap`.
+   - Run `hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap && hermes plugins enable ast-codemap`.
    - (Pass this workspace's path in the `repo` argument when calling `ast-codemap` MCP tools.)
 
 3. Activate and verify `ast-codemap` in this git project:
@@ -249,8 +249,8 @@ agy plugin install /path/to/ast-codemap/antigravity/ast-codemap
 #### Nous Hermes Agent
 
 ```bash
-# Install as a portable Agent Plugins v1 package
-hermes plugins install jmclaughlin724/ast-codemap
+# Install the hermes/ast-codemap folder as a portable Agent Plugins v1 package
+hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap
 hermes plugins enable ast-codemap
 ```
 

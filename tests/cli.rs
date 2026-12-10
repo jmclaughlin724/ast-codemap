@@ -3054,6 +3054,13 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
             "antigravity/ast-codemap/skills/ast-codemap/SKILL.md",
         ),
         ("assets/logo.svg", "antigravity/ast-codemap/assets/logo.svg"),
+        ("plugin.json", "hermes/ast-codemap/plugin.json"),
+        ("mcp.json", "hermes/ast-codemap/mcp.json"),
+        ("scripts/codemap", "hermes/ast-codemap/scripts/codemap"),
+        (
+            "skills/ast-codemap/SKILL.md",
+            "hermes/ast-codemap/skills/ast-codemap/SKILL.md",
+        ),
     ] {
         if std::fs::read(root.join(src))? != std::fs::read(root.join(dst))? {
             bail!("{dst} is out of sync with canonical {src}");

@@ -1,0 +1,213 @@
+#!/bin/sh
+set -eu
+
+# Auto-bootstrapping launcher for ast-codemap across Claude Code, Codex, Antigravity, and Hermes.
+# Resolution order:
+#   1. Bundled prebuilt binary at scripts/codemap-bin
+#   2. Up-to-date local release binary at target/release/codemap
+#   3. Up-to-date cached cargo build in writable PLUGIN_DATA / CLAUDE_PLUGIN_DATA / XDG_CACHE_HOME
+#   4. (When not an active local Cargo build tree) Cached checksum-verified release binary,
+#      version-matched `codemap` on PATH, or on-demand download from GitHub Releases
+#   5. On-demand `cargo build --release` (using writable CARGO_TARGET_DIR when plugin dir is read-only)
+# All download/build output goes to stderr so MCP stdio and hook stdout stay pure JSON.
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+
+if [ -x "$SCRIPT_DIR/codemap-bin" ]; then
+  exec "$SCRIPT_DIR/codemap-bin" "$@"
+fi
+
+is_fresh() {
+  bin="$1"
+  [ -x "$bin" ] || return 1
+  if [ -f "$ROOT/Cargo.toml" ] && [ "$ROOT/Cargo.toml" -nt "$bin" ]; then return 1; fi
+  if [ -f "$ROOT/Cargo.lock" ] && [ "$ROOT/Cargo.lock" -nt "$bin" ]; then return 1; fi
+  if [ -f "$ROOT/build.rs" ] && [ "$ROOT/build.rs" -nt "$bin" ]; then return 1; fi
+  if [ -d "$ROOT/src" ] && [ -n "$(find "$ROOT/src" -type f -newer "$bin" 2>/dev/null | head -n 1)" ]; then
+    return 1
+  fi
+  return 0
+}
+
+LOCAL_BIN="$ROOT/target/release/codemap"
+if is_fresh "$LOCAL_BIN"; then
+  exec "$LOCAL_BIN" "$@"
+fi
+
+DATA_DIR="${PLUGIN_DATA:-${CLAUDE_PLUGIN_DATA:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/codemap}}"
+CACHE_BIN="$DATA_DIR/target/release/codemap"
+if is_fresh "$CACHE_BIN"; then
+  exec "$CACHE_BIN" "$@"
+fi
+
+PKG_VER=""
+# The Claude Code plugin folder keeps its manifest in .claude-plugin/; the other plugins keep it at the root.
+MANIFEST="$ROOT/plugin.json"
+if [ ! -f "$MANIFEST" ]; then MANIFEST="$ROOT/.claude-plugin/plugin.json"; fi
+if [ -f "$ROOT/Cargo.toml" ]; then
+  while IFS= read -r line; do
+    case "$line" in
+      'version = "'*'"')
+        v=${line#'version = "'}
+        PKG_VER=${v%'"'}
+        break
+        ;;
+    esac
+  done < "$ROOT/Cargo.toml"
+elif [ -f "$MANIFEST" ]; then
+  while IFS= read -r line; do
+    case "$line" in
+      *'"version": "'*'"'*)
+        v=${line#*'"version": "'}
+        PKG_VER=${v%%'"'*}
+        break
+        ;;
+    esac
+  done < "$MANIFEST"
+fi
+
+detect_target() {
+  os=$(uname -s 2>/dev/null || true)
+  arch=$(uname -m 2>/dev/null || true)
+  case "$os:$arch" in
+    Darwin:arm64|Darwin:aarch64) echo "aarch64-apple-darwin" ;;
+    Darwin:x86_64) echo "x86_64-apple-darwin" ;;
+    Linux:x86_64|Linux:amd64) echo "x86_64-unknown-linux-gnu" ;;
+    Linux:aarch64|Linux:arm64) echo "aarch64-unknown-linux-gnu" ;;
+    *) return 1 ;;
+  esac
+}
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print tolower($1)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print tolower($1)}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$1" | awk '{print tolower($NF)}'
+  else
+    return 1
+  fi
+}
+
+download_url() {
+  url="$1"
+  dest="$2"
+  token="${CODEMAP_GITHUB_TOKEN:-${GITHUB_TOKEN:-${GH_TOKEN:-}}}"
+  if command -v curl >/dev/null 2>&1; then
+    case "$url" in
+      https://github.com/*)
+        if [ -n "$token" ]; then
+          curl -fsSL --connect-timeout 5 --max-time 30 -H "Authorization: Bearer $token" -o "$dest" "$url"
+          return $?
+        fi
+        ;;
+    esac
+    curl -fsSL --connect-timeout 5 --max-time 30 -o "$dest" "$url"
+    return $?
+  elif command -v wget >/dev/null 2>&1; then
+    case "$url" in
+      https://github.com/*)
+        if [ -n "$token" ]; then
+          wget -q --timeout=30 --header="Authorization: Bearer $token" -O "$dest" "$url"
+          return $?
+        fi
+        ;;
+    esac
+    wget -q --timeout=30 -O "$dest" "$url"
+    return $?
+  fi
+  return 1
+}
+
+try_download_release() {
+  [ -n "$PKG_VER" ] || return 1
+  TARGET=$(detect_target) || return 1
+  ARCHIVE="codemap-${TARGET}.tar.gz"
+  BASE_URL="${CODEMAP_RELEASE_BASE_URL:-https://github.com/jmclaughlin724/ast-codemap/releases/download/v${PKG_VER}}"
+  RELEASE_DIR="$DATA_DIR/bin/v${PKG_VER}"
+  RELEASE_BIN="$RELEASE_DIR/codemap"
+  TMP_DIR="$DATA_DIR/tmp.$$"
+
+  mkdir -p "$TMP_DIR" "$RELEASE_DIR"
+  if ! download_url "${BASE_URL}/${ARCHIVE}" "$TMP_DIR/$ARCHIVE" 2>/dev/null; then
+    rm -rf "$TMP_DIR"
+    return 1
+  fi
+  if ! download_url "${BASE_URL}/SHA256SUMS" "$TMP_DIR/SHA256SUMS" 2>/dev/null; then
+    rm -rf "$TMP_DIR"
+    return 1
+  fi
+
+  EXPECTED=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' "$TMP_DIR/SHA256SUMS")
+  ACTUAL=$(sha256_file "$TMP_DIR/$ARCHIVE" || true)
+  if [ -z "$EXPECTED" ] || [ -z "$ACTUAL" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+    echo "codemap: SHA-256 verification failed for $ARCHIVE (expected ${EXPECTED:-missing}, got ${ACTUAL:-missing})" >&2
+    rm -rf "$TMP_DIR"
+    if [ -n "${CODEMAP_RELEASE_BASE_URL:-}" ]; then
+      exit 1
+    fi
+    return 1
+  fi
+
+  if ! tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR" >&2; then
+    rm -rf "$TMP_DIR"
+    return 1
+  fi
+  EXTRACTED="$TMP_DIR/codemap-${TARGET}/codemap"
+  if [ ! -f "$EXTRACTED" ]; then
+    rm -rf "$TMP_DIR"
+    return 1
+  fi
+  chmod +x "$EXTRACTED"
+  mv "$EXTRACTED" "$RELEASE_BIN.tmp.$$"
+  mv -f "$RELEASE_BIN.tmp.$$" "$RELEASE_BIN"
+  rm -rf "$TMP_DIR"
+  return 0
+}
+
+ACTIVE_LOCAL_BUILD=0
+if [ -n "${CODEMAP_BUILD_FROM_SOURCE:-}" ]; then
+  ACTIVE_LOCAL_BUILD=1
+elif [ -d "$ROOT/target" ] && [ -w "$ROOT/target" ] && command -v cargo >/dev/null 2>&1; then
+  ACTIVE_LOCAL_BUILD=1
+fi
+
+if [ "$ACTIVE_LOCAL_BUILD" -eq 0 ]; then
+  RELEASE_BIN="$DATA_DIR/bin/v${PKG_VER}/codemap"
+  if [ -n "$PKG_VER" ] && [ -x "$RELEASE_BIN" ]; then
+    exec "$RELEASE_BIN" "$@"
+  fi
+
+  FOUND=$(command -v codemap 2>/dev/null || true)
+  if [ -n "$FOUND" ] && [ "$FOUND" != "$SCRIPT_DIR/codemap" ] && [ -x "$FOUND" ]; then
+    if [ -z "$PKG_VER" ] || [ "$("$FOUND" --version 2>/dev/null || true)" = "codemap $PKG_VER" ]; then
+      exec "$FOUND" "$@"
+    fi
+  fi
+
+  if [ -z "${CODEMAP_NO_DOWNLOAD:-}" ]; then
+    if try_download_release; then
+      exec "$RELEASE_BIN" "$@"
+    fi
+  fi
+fi
+
+if ! command -v cargo >/dev/null 2>&1; then
+  if [ -n "$PKG_VER" ]; then
+    echo "codemap: prebuilt v${PKG_VER} binary unavailable (if v${PKG_VER} was just tagged, GitHub Release assets may still be publishing at https://github.com/jmclaughlin724/ast-codemap/releases/tag/v${PKG_VER}) and cargo is not on PATH; install Rust (https://rustup.rs) or run \`cargo install ast-codemap\`" >&2
+  else
+    echo "codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/ast-codemap/releases" >&2
+  fi
+  exit 1
+fi
+
+if [ -w "$ROOT" ] && { [ ! -e "$ROOT/target" ] || [ -w "$ROOT/target" ]; }; then
+  cargo build --release --quiet --manifest-path "$ROOT/Cargo.toml" >&2
+  exec "$LOCAL_BIN" "$@"
+else
+  mkdir -p "$DATA_DIR/target"
+  CARGO_TARGET_DIR="$DATA_DIR/target" cargo build --release --quiet --manifest-path "$ROOT/Cargo.toml" >&2
+  exec "$CACHE_BIN" "$@"
+fi
