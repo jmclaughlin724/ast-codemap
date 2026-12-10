@@ -55,6 +55,9 @@
           },
           "type": "array"
         },
+        "oracle_sha256": {
+          "type": "string"
+        },
         "version": {
           "type": "string"
         },
@@ -63,9 +66,20 @@
             "$ref": "#/definitions/MarketingVideo"
           },
           "type": "array"
+        },
+        "visual_widgets_sha256": {
+          "type": "string"
         }
       },
-      "required": ["version", "benchmarks_sha256", "images", "videos", "gifs"],
+      "required": [
+        "benchmarks_sha256",
+        "gifs",
+        "images",
+        "oracle_sha256",
+        "version",
+        "videos",
+        "visual_widgets_sha256"
+      ],
       "type": "object"
     },
     "MarketingVideo": {

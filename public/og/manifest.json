@@ -1,6 +1,8 @@
 {
   "version": "0.4.0",
   "benchmarks_sha256": "9830e61f72f7012f84aea2fcced260d6a3756a2e919f42c6b1bcd25e4e58105f",
+  "visual_widgets_sha256": "576919e4ac1090b7c1e503ad5e379187f568ac38f739ded3e6b12b2d81e8e52c",
+  "oracle_sha256": "927edc54be205ed76b00954cfa9b7790b3b66c126da8bb64ab2481fdee8433b9",
   "cards": [
     {
       "file": "social-card.png",

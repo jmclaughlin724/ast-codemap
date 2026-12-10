@@ -1,33 +1,34 @@
 # Releasing `ast-codemap`
 
-All releases follow a deterministic three-command pipeline implemented in `scripts/release.mts` (executed via `oxnode`) and enforced by CI (`tests/cli.rs` + `.github/workflows/{ci,docs,release}.yml`).
+A release takes three commands, all in `scripts/release.mts` (run through `oxnode`). `release:verify` runs every gate locally; CI (`.github/workflows/ci.yml`) runs the Rust and docs checks on each push.
 
 ## 1. Author changelog notes
 
 Create `docs/changelog/vX-Y-Z.mdx` with a `70..=155`-character frontmatter `description` and `changelog.version: X.Y.Z`.
 
-## 2. Prepare & verify locally
+## 2. Prepare and verify locally
 
 ```bash
 npm run release:prepare -- X.Y.Z
 ```
 
-This single command atomically:
+This command:
 
-1. Validates `docs/changelog/vX-Y-Z.mdx` frontmatter and description length.
-2. Syncs `X.Y.Z` across `Cargo.toml`, `plugin.json`, `server.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, and `antigravity/ast-codemap/plugin.json`.
-3. Runs `CODEMAP_UPDATE_DOCS=1 cargo test --test cli docs_reference_is_current` to update `Cargo.lock` and `docs/_generated/*`.
-4. Regenerates all three Open Graph PNG cards and the marketing assets, stamping `public/og/manifest.json` and `marketing/assets/manifest.json` (`version` + `benchmarks_sha256`).
-5. Runs the full verification suite (zero-`.mjs` check, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build --release --locked`, `./scripts/codemap --version`, `./scripts/codemap diagnostics --json`, `cargo run --release --example agent_vs_codemap`, `cargo publish --dry-run`, `oxfmt --check`, `oxlint --type-aware --type-check`, `tsrs -p . --noEmit`, upstream-schema validation of `plugin.json`, `mcp.json`, `server.json` and `antigravity/ast-codemap/plugin.json`, `claude plugin validate --strict --profile directory .`, `claude plugin validate --strict .claude-plugin/marketplace.json`, `agy plugin validate antigravity/ast-codemap --strict`, and `blume doctor/check/validate/build/audit`).
+1. Checks that `docs/changelog/vX-Y-Z.mdx` exists; `cargo test` and `blume audit` validate its frontmatter.
+2. Writes `X.Y.Z` into `Cargo.toml`, `plugin.json`, `server.json`, `codex/ast-codemap/plugin.json`, `antigravity/ast-codemap/plugin.json` and `claude/ast-codemap/.claude-plugin/plugin.json`.
+3. Copies the root originals into each agent's plugin folder, from the `PLUGIN_COPIES` list in `scripts/release.mts`.
+4. Runs `CODEMAP_UPDATE_DOCS=1 cargo test --test cli docs_reference_is_current` to update `Cargo.lock` and `docs/_generated/*`, and `cargo run --release --example agent_vs_codemap` to re-measure `docs/_generated/visual-widgets.json`.
+5. Regenerates the Open Graph cards and the marketing assets. Their manifests (`public/og/manifest.json`, `marketing/assets/manifest.json`) record the version and the SHA-256 of each data file the generators read: `benchmarks_sha256`, `visual_widgets_sha256` and `oracle_sha256`.
+6. Runs `release:verify`: the JavaScript-file check, the changelog check, the manifest stamps, the upstream schemas of every manifest, the plugin-folder copies, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build --release --locked`, `./scripts/codemap --version`, the example, `cargo publish --dry-run`, `oxfmt --check`, `oxlint`, `claude plugin validate --strict --profile directory claude/ast-codemap`, `claude plugin validate --strict .claude-plugin/marketplace.json`, `agy plugin validate antigravity/ast-codemap --strict`, `blume doctor/check/validate/build/audit`, `tsrs`, and last `npm run check:diagnostics`, which fails on every non-empty finding list of `./scripts/codemap diagnostics --json`.
 
 ## 3. Commit and cut the release
 
-Commit the prepared changes to `master` (making sure `git status --porcelain` is empty), then run:
+Commit the prepared changes to `master` (so `git status --porcelain` is empty), then run:
 
 ```bash
 npm run release:cut
 ```
 
-`release:cut` enforces a clean `master` work tree, verifies `HEAD`, pushes `master` first, creates and pushes annotated tag `vX.Y.Z` in a separate single-ref push, watches `Release binaries` (auto-healing via `workflow_dispatch --ref master -f tag=vX.Y.Z` if a push webhook drops or orphans), verifies all **7 GitHub Release assets** (6 platform archives + `SHA256SUMS`) and **`crates.io` HTTP 200**, and confirms `Deploy docs to Pages` and `CI` complete green.
+`release:cut` requires a clean `master`, runs `release:verify` unless a stamp for `HEAD` exists, pushes `master`, then creates and pushes the annotated tag `vX.Y.Z`. It follows `release.yml` (dispatching it through the GitHub API if no run starts), checks that the GitHub Release assets are exactly the archives `SHA256SUMS` lists plus `SHA256SUMS`, waits for `crates.io` to return HTTP 200, and follows `docs.yml` and `ci.yml` to success.
 
-> **Docs-before-binaries guard:** `docs.yml` automatically defers `push` Pages deploys when `Cargo.toml`'s version does not yet have a published GitHub Release; `release.yml`'s `sync-docs` job dispatches `docs.yml` on `master` immediately after `Publish GitHub Release` and `Publish to crates.io` succeed.
+> **Docs-before-binaries guard:** on a push, `docs.yml` defers the Pages deploy while the version in `plugin.json` has no published GitHub Release; `release.yml`'s `sync-docs` job dispatches `docs.yml` on `master` after the release and the crate publish succeed.

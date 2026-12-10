@@ -24,6 +24,8 @@
     "format:check": "oxfmt --check",
     "typecheck": "tsrs -p . --noEmit --fast",
     "check:javascript": "oxnode ./scripts/release.mts check-javascript",
+    "check:plugin-copies": "oxnode ./scripts/release.mts check-plugin-copies",
+    "check:diagnostics": "oxnode ./scripts/release.mts diagnostics",
     "release:prepare": "oxnode ./scripts/release.mts prepare",
     "release:verify": "oxnode ./scripts/release.mts verify",
     "release:cut": "oxnode ./scripts/release.mts cut"

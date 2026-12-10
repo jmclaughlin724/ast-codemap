@@ -34,6 +34,7 @@ import {
   MONO,
   REPO_ROOT,
   readBenchReport,
+  readInputHashes,
   readOracleReport,
   readPluginVersion,
   readVisualWidgets,
@@ -70,9 +71,8 @@ const GIF_DIR = join(REPO_ROOT, "marketing", "assets", "gifs");
 const MANIFEST_PATH = join(REPO_ROOT, "marketing", "assets", "manifest.json");
 
 const CRATE_VERSION = readPluginVersion();
-const BENCH_INPUT = readBenchReport();
-const BENCH = BENCH_INPUT.report;
-const BENCH_SHA256 = BENCH_INPUT.sha256;
+const BENCH = readBenchReport();
+const INPUT_HASHES = readInputHashes();
 const WIDGETS = readVisualWidgets();
 const ORACLE = readOracleReport();
 
@@ -4215,7 +4215,7 @@ async function main() {
 
   const manifest: MarketingManifest = {
     version: CRATE_VERSION,
-    benchmarks_sha256: BENCH_SHA256,
+    ...INPUT_HASHES,
     images: imageManifest,
     videos: videoManifest,
     gifs: gifManifest,

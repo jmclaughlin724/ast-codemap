@@ -30,11 +30,23 @@
           },
           "type": "array"
         },
+        "oracle_sha256": {
+          "type": "string"
+        },
         "version": {
+          "type": "string"
+        },
+        "visual_widgets_sha256": {
           "type": "string"
         }
       },
-      "required": ["version", "benchmarks_sha256", "cards"],
+      "required": [
+        "benchmarks_sha256",
+        "cards",
+        "oracle_sha256",
+        "version",
+        "visual_widgets_sha256"
+      ],
       "type": "object"
     }
   }

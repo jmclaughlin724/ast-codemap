@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { GoogleFontFamily } from "takumi-js/helpers";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
-import type { BenchReport, OracleReport } from "./report-types.ts";
+import type { BenchReport, InputHashes, OracleReport } from "./report-types.ts";
 import {
   ajv2020,
   pluginIdentity,
@@ -40,21 +40,28 @@ export function readPluginVersion(): string {
   return pluginIdentity(JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8"))).version;
 }
 
-export interface BenchInput {
-  report: BenchReport;
-  sha256: string;
-}
-
-/** The benchmark report and the SHA-256 of its bytes, which both manifests record. */
-export function readBenchReport(): BenchInput {
-  const raw = readFileSync(BENCH_PATH, "utf8");
-  const report: unknown = JSON.parse(raw);
+/** The headless-agent benchmark report, validated against its schema. */
+export function readBenchReport(): BenchReport {
+  const report: unknown = JSON.parse(readFileSync(BENCH_PATH, "utf8"));
   if (!validateBenchReport(report)) {
     throw new Error(
       `${BENCH_PATH} fails its schema: ${ajv2020.errorsText(validateBenchReport.errors)}`,
     );
   }
-  return { report, sha256: createHash("sha256").update(raw, "utf8").digest("hex") };
+  return report;
+}
+
+function fileSha256(path: string): string {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+/** The SHA-256 of the bytes of each data file the image generators read. */
+export function readInputHashes(): InputHashes {
+  return {
+    benchmarks_sha256: fileSha256(BENCH_PATH),
+    visual_widgets_sha256: fileSha256(WIDGETS_PATH),
+    oracle_sha256: fileSha256(ORACLE_PATH),
+  };
 }
 
 /** What `examples/agent_vs_codemap.rs` measured, validated against the schema it derives. */

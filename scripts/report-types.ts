@@ -171,10 +171,19 @@ export interface OgCard {
   height: number;
 }
 
-/** `public/og/manifest.json`, written by `scripts/generate-og-images.mts`. */
-export interface OgManifest {
-  version: string;
+/**
+ * The SHA-256 of each generated data file the image generators read, which their manifests record
+ * so the release check finds an image built from older data.
+ */
+export interface InputHashes {
   benchmarks_sha256: string;
+  visual_widgets_sha256: string;
+  oracle_sha256: string;
+}
+
+/** `public/og/manifest.json`, written by `scripts/generate-og-images.mts`. */
+export interface OgManifest extends InputHashes {
+  version: string;
   cards: OgCard[];
 }
 
@@ -201,9 +210,8 @@ export interface MarketingGif {
 }
 
 /** `marketing/assets/manifest.json`, written by `scripts/generate-marketing-assets.mts`. */
-export interface MarketingManifest {
+export interface MarketingManifest extends InputHashes {
   version: string;
-  benchmarks_sha256: string;
   images: MarketingImage[];
   videos: MarketingVideo[];
   gifs: MarketingGif[];

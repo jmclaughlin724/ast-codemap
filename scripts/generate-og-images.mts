@@ -20,6 +20,7 @@ import {
   MONO,
   REPO_ROOT,
   readBenchReport,
+  readInputHashes,
   readOracleReport,
   readPluginVersion,
   readVisualWidgets,
@@ -40,9 +41,8 @@ if (!import.meta.filename.endsWith(".mts")) {
 const OUT_DIR = join(REPO_ROOT, "public", "og");
 
 const CRATE_VERSION = readPluginVersion();
-const BENCH_INPUT = readBenchReport();
-const BENCH = BENCH_INPUT.report;
-const BENCH_SHA256 = BENCH_INPUT.sha256;
+const BENCH = readBenchReport();
+const INPUT_HASHES = readInputHashes();
 const WIDGETS = readVisualWidgets();
 const ORACLE = readOracleReport();
 
@@ -873,13 +873,13 @@ async function main(): Promise<void> {
 
   const manifest: OgManifest = {
     version: CRATE_VERSION,
-    benchmarks_sha256: BENCH_SHA256,
+    ...INPUT_HASHES,
     cards: specs.map(({ file, width, height }) => ({ file, width, height })),
   };
   const manifestPath = join(OUT_DIR, "manifest.json");
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   console.log(
-    `✓ Wrote ${manifestPath} (v${manifest.version}, sha256=${BENCH_SHA256.slice(0, 12)}…)`,
+    `✓ Wrote ${manifestPath} (v${manifest.version}, benchmarks sha256=${INPUT_HASHES.benchmarks_sha256.slice(0, 12)}…)`,
   );
 }
 

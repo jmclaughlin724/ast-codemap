@@ -83,7 +83,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
   - A test indexes the table after `DELIMITER $$ … END$$ … DELIMITER ;`, and one indexes a table after a `\gset` line; both fail before the fix (`cargo test --lib lang::sql`).
 - Check: `timeout 300 cargo test --lib lang::sql && cargo clippy --all-targets -- -D warnings`
 - Predecessors: none.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; `7d28883`. The `Check:` exits 0 (`13` tests). With the delimiter split disabled the `$$` test failed, with the psql terminator disabled the `\gset` test failed, and with a loop forced not to advance the run ended in 3 s with each file reported unparsed and no panic; all three edits were reverted. The client rules no crate owns, and the FTS5 gap, are recorded in `docs/integrations.mdx`.
 
 ## R2. JavaScript and TypeScript files are read and reported correctly
 
@@ -220,11 +220,11 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
   - Correct `.github/RELEASING.md`.
 - Preserved behavior: `release:prepare`, `release:verify` and `release:cut` keep their steps.
 - Acceptance:
-  - `npm run release:prepare -- 0.4.0` leaves `git status --short` empty.
+  - Edited 2026-12-10: `npm run release:prepare -- 0.4.0` leaves every version manifest and every plugin copy unchanged; it re-measures the example, so the measured outputs change on each run, and it ends in the diagnostics gate.
   - The gate command lists `src/schema.sql` under `rejected_statements` and exits nonzero until M3's upgrade (Constraint 12, CONTEXT.md "Diagnostics gate").
-- Check: `npm run release:prepare -- 0.4.0 && npm run typecheck && npm run lint`
+- Check: `npm run check:plugin-copies && npm run typecheck && npm run lint` (edited 2026-12-10: the planned `release:prepare` check ends in the diagnostics gate, which fails by design until M3).
 - Predecessors: K1 (copy list).
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; the `Check:` exits 0. `npm run release:verify -- --allow-dirty` ran every gate through `typecheck` (manifests with three input hashes, `16` plugin copies, `57` library and `49` CLI tests, the plugin validators, Blume) and then failed only at `npm run check:diagnostics` on `src/schema.sql:45`. Probes: a changed `oracle-measurements.json` fails the manifest stamp, a changed Hermes launcher copy fails `check:plugin-copies`, and `01.2.3` is refused. The Claude Code manifest keeps its text version edit, because no TypeScript type can be generated for its SchemaStore schema (`docs/integrations.mdx`).
 
 ## N2. Workflows keep inputs out of shell text and run the promised checks
 

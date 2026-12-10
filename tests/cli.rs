@@ -3025,47 +3025,8 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         }
     }
 
-    // Each agent's plugin folder is all that agent caches, so it carries copies of the shared
-    // files; `npm run release:prepare` writes them.
-    for (src, dst) in [
-        ("scripts/codemap", "claude/ast-codemap/scripts/codemap"),
-        (
-            "skills/ast-codemap/SKILL.md",
-            "claude/ast-codemap/skills/ast-codemap/SKILL.md",
-        ),
-        ("scripts/codemap", "codex/ast-codemap/scripts/codemap"),
-        (
-            "scripts/codemap.ps1",
-            "codex/ast-codemap/scripts/codemap.ps1",
-        ),
-        (
-            "skills/ast-codemap/SKILL.md",
-            "codex/ast-codemap/skills/ast-codemap/SKILL.md",
-        ),
-        ("mcp.json", "codex/ast-codemap/mcp.json"),
-        ("assets/icon.png", "codex/ast-codemap/assets/icon.png"),
-        ("scripts/codemap", "antigravity/ast-codemap/scripts/codemap"),
-        (
-            "scripts/codemap.ps1",
-            "antigravity/ast-codemap/scripts/codemap.ps1",
-        ),
-        (
-            "skills/ast-codemap/SKILL.md",
-            "antigravity/ast-codemap/skills/ast-codemap/SKILL.md",
-        ),
-        ("assets/logo.svg", "antigravity/ast-codemap/assets/logo.svg"),
-        ("plugin.json", "hermes/ast-codemap/plugin.json"),
-        ("mcp.json", "hermes/ast-codemap/mcp.json"),
-        ("scripts/codemap", "hermes/ast-codemap/scripts/codemap"),
-        (
-            "skills/ast-codemap/SKILL.md",
-            "hermes/ast-codemap/skills/ast-codemap/SKILL.md",
-        ),
-    ] {
-        if std::fs::read(root.join(src))? != std::fs::read(root.join(dst))? {
-            bail!("{dst} is out of sync with canonical {src}");
-        }
-    }
+    // The plugin-folder copies are checked by `npm run check:plugin-copies`, which reads the list
+    // `scripts/release.mts` copies from.
 
     // Claude Code runs an npm or Bun install in a plugin whose root holds `package.json` and one of
     // these lockfiles, and the install cannot be turned off (code.claude.com/docs/en/plugins/

@@ -55,7 +55,12 @@
     ],
     "import/no-mutable-exports": "error",
     "import/no-namespace": "error",
-    "oxc/no-barrel-file": "error",
+    "oxc/no-barrel-file": [
+      "error",
+      {
+        "threshold": 0
+      }
+    ],
     "oxc/no-const-enum": "error",
     "promise/catch-or-return": "error",
     "typescript/ban-ts-comment": [
