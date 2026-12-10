@@ -1,0 +1,381 @@
+# Tasks
+
+Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each finding, and its verdict, is in [CONTEXT.md](CONTEXT.md) under the section that this task names. Code is cited by symbol, because line numbers move as tasks land. Each task first reads the upstream owner in its `Owners` item, confirms each finding against the code, drops a finding that does not reproduce (with the reason in its commit message), and commits on `master` with `git commit --only` once its `Check:` passes. The full gate runs once, in M1.
+
+## P1. Reconcile the verifier-findings plan with the evidence
+
+- Owner paths: `.claude/plans/verifier-findings/START-HERE.md`, `TASKS.md`, `CONTEXT.md`.
+- Owners: the planner skill (`~/.claude/skills/planner/SKILL.md`, "Execute and resume", step 1; `references/structure.md`); each task's own `Check:` command.
+- Findings: CONTEXT.md, "P1: the verifier-findings plan".
+- Required change:
+  - Treat every recorded status as a claim. Rerun each `Check:` line that needs no paid run and no exhausted quota, and set each status from that result.
+  - T2: replace its `Check:` line, which now fails ("--profile directory needs a plugin folder"), with one that names a plugin folder.
+  - T19: keep it `in_progress`. Its oracle proof was measured by `codemap 0.3.1`, and R2 finds Flow files that are stored as parsed; it closes after R2 and M1.
+  - T15: remove the open decisions that later tasks settled, and point its blockers at M4 of this plan.
+  - T12: name the dated quota and limit blockers, each with its source.
+  - `START-HERE.md`: correct the sentence that says no row authorizes a paid benchmark run while a row does, and point to this plan for the authority this plan holds.
+  - Fix every owner path that the plugin-folder move left stale (`hooks/hooks.json`, `hooks/codex-hooks.json`).
+- Preserved behavior: the quoted words in the authority table; the task IDs.
+- Acceptance:
+  - Every status line cites a check run in this session, or a blocker with its source and date.
+  - Every owner path in `verifier-findings/TASKS.md` exists (`ls`).
+- Check: `node /Users/johnmclaughlin/.claude/skills/planner/scripts/check-plan.mts .claude/plans/verifier-findings`
+- Predecessors: none.
+- Status (2026-12-10): pending; planned, not started.
+
+## K1. Hermes installs from its own plugin folder
+
+- Owner paths: a new `hermes/ast-codemap/` (manifest, `mcp.json`, launcher, skill), the copy list in `scripts/release.mts` (`cmdPrepare`), the manifest test `plugin_manifests_and_versions_are_consistent` in `tests/cli.rs`, `AGENTS.md` (the "Each agent installs its own plugin folder" line), the Hermes install lines in `README.md`, `docs/integrations.mdx` and `docs/quickstart.mdx`, the Hermes bullet in the missing-capabilities section of `docs/integrations.mdx`, and the Hermes install call in `scripts/bench-headless-agents.mts`.
+- Owners: Hermes's subdirectory install (`~/.hermes/hermes-agent/hermes_cli/plugins_cmd.py`, `_resolve_git_url`; `plugins_cmd_install.py`, which scans `tmp_target`; `website/docs/user-guide/features/plugins.md`); `scan_plugin` and `should_allow_plugin_install` in `tools/plugin_guard.py`; `release:prepare`, which already fills the other plugin folders from the root originals.
+- Findings: CONTEXT.md, "K1: Hermes".
+- Required change:
+  - Create `hermes/ast-codemap/` and let `release:prepare` fill it from the root originals, as it fills the Codex and Antigravity folders.
+  - Document `hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap` (or the `#hermes/ast-codemap` form Hermes documents) everywhere the root install is documented now.
+  - The benchmark installs `file://<repo>#hermes/ast-codemap`.
+  - Correct the `AGENTS.md` line that says Hermes installs the repository root "because Hermes installs only from a Git URL".
+  - Move the Hermes bullet out of "Verified missing native upstream capabilities", because Hermes has the capability and the cause was this repository's layout.
+  - The vendored MCP registry schema and its generated type stay tracked and unedited.
+- Preserved behavior: `server.json` is still validated against the upstream MCP registry schema; the other three plugin folders are unchanged.
+- Acceptance:
+  - `scan_plugin` on a `git archive` export of `hermes/ast-codemap` at the new `HEAD` returns a verdict that is not `dangerous`, and every remaining finding is listed in the commit message. Command in CONTEXT.md, "K1: Hermes".
+  - `hermes plugins validate --json` on that export exits zero.
+  - `cargo test --test cli plugin_manifests_and_versions_are_consistent` covers the Hermes folder and passes.
+- Check: `cargo test --test cli plugin_manifests_and_versions_are_consistent && npm run release:verify -- --allow-dirty`
+- Predecessors: none.
+- Status (2026-12-10): pending; planned, not started.
+
+## K2. Every documented install runs a released binary
+
+- Owner paths: `scripts/codemap`, `scripts/codemap.ps1`, `scripts/install.sh`, `scripts/install.ps1`, `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`, `cmdCut` in `scripts/release.mts`, the plugin-folder copies (through `release:prepare`), `antigravity/ast-codemap/scripts/codemap.ps1`, `tests/cli.rs`, and the install sections of `README.md` and `docs/integrations.mdx`.
+- Owners: Claude Code `plugins-reference.md` ("How Claude Code computes the version") and `plugins/marketplace-reference.md` (plugin sources `git-subdir` with `ref` and `sha`); the Codex plugins guide (`developers.openai.com/plugins/build/plugins`: "Git-backed entries may use `ref` or `sha` selectors"); Hermes `--ref`; `no-silent-failures.md`.
+- Findings: CONTEXT.md, "K2: installs and launchers".
+- Required change:
+  - Pin each marketplace entry to the commit of the latest release with a `git-subdir` source and its `sha`. `release:cut` writes the new pin after it tags, so a marketplace install never serves an unreleased version from `master`. Choose the pin that works before v0.4.0 exists from the sources above, and record the choice with its source in this row.
+  - Document a released `--ref` for Hermes and a released tag for the Antigravity clone-and-install path.
+  - Launchers: run the source build only where a `Cargo.toml` exists; print download errors instead of discarding them; make the bash and PowerShell resolution order and checks identical; add `schemas/` to the freshness check; read the repository URL from the manifest; correct the `cargo install` advice so it names a version that exists.
+  - Remove `antigravity/ast-codemap/scripts/codemap.ps1`, which no manifest runs, with its copy-list and test entries (Constraint 5).
+  - Add a CI step, and a test where the platform allows it, that runs each plugin folder's launcher with no `codemap` on `PATH`.
+- Preserved behavior: a checkout with `cargo` still builds from source; checksum verification of downloads.
+- Acceptance:
+  - In a scratch `HOME` with no `codemap` on `PATH`, each plugin folder's launcher prints a released version, or fails only with a message that names a working remedy. Probe in CONTEXT.md, "K2: installs and launchers".
+  - The new probe fails at `1a9f62a` and passes after the fix.
+  - `claude plugin validate claude/ast-codemap` and `agy plugin validate antigravity/ast-codemap --strict` exit zero.
+- Check: `cargo test --test cli plugin_manifests_and_versions_are_consistent && claude plugin validate claude/ast-codemap && agy plugin validate antigravity/ast-codemap --strict`
+- Predecessors: K1, because both edit the copy list and the install docs.
+- Status (2026-12-10): pending; planned, not started.
+
+## R1. The SQL extractor reports what it cannot read
+
+- Owner paths: `src/lang/sql.rs` and its `mod tests`; the FTS5 bullet in `docs/integrations.mdx`.
+- Owners: the mysql client manual (`mysql-commands.html`, delimiter recognition); the psql manual (meta-commands, `\g` family); sqlite `complete.c` (`sqlite3_complete`); `sqlparser` 0.64.0 (`Tokenizer`, `Parser::parse_create_virtual_table`, `dialect/mysql.rs` identifier rules).
+- Findings: CONTEXT.md, "R1: SQL".
+- Required change:
+  - Replace the `assert!` in `parse_each` with a stop that reports the file as unparsed, with a reason that names the cause, through `Extracted::unparsed`.
+  - Recognize a client delimiter from the source text at a token's span, so `END$$` ends a statement under `DELIMITER $$`.
+  - Recognize psql commands that run the buffer at the end of a line (`\g`, `\gset`, `\gx`, `\gexec`, `\watch`).
+  - When the tokenizer rejects the file, report the reason and line instead of a bare `None`.
+  - Keep the collected parse errors when no statement parsed.
+  - For each hand-copied client rule (`MYSQL_COMMANDS`, the `complete.c` transition table, the psqlscan rules), search crates.io for an owner. Use one that exists; otherwise record the gap in `docs/integrations.mdx` under Constraint 12 with its source.
+  - Record the FTS5 module-argument gap in `docs/integrations.mdx`, with the `parse_create_virtual_table` comment quoted and apache/datafusion-sqlparser-rs#3021 linked.
+- Preserved behavior: statements around a rejected one are still indexed (`keeps_the_statements_around_one_the_parser_rejects`).
+- Acceptance:
+  - `parse_each` holds no `assert!`; a temporary edit that stops the loop from advancing makes `cargo test --lib lang::sql` report the file as unparsed, with no panic and no hang (record it in the commit message, then revert the edit).
+  - A test indexes the table after `DELIMITER $$ … END$$ … DELIMITER ;`, and one indexes a table after a `\gset` line; both fail before the fix (`cargo test --lib lang::sql`).
+- Check: `timeout 300 cargo test --lib lang::sql && cargo clippy --all-targets -- -D warnings`
+- Predecessors: none.
+- Status (2026-12-10): pending; planned, not started.
+
+## R2. JavaScript and TypeScript files are read and reported correctly
+
+- Owner paths: `src/repo.rs` (`Lang::from_path`, history author matching), `src/lang/js.rs`, new tests in `tests/cli.rs`, `docs/configuration.mdx` and `docs/usage-guide.mdx` (the `exclude_authors` and `__tests__` lines).
+- Owners: `oxc_span` 0.162.0 `SourceType::from_path`; `oxc_parser` 0.162.0 `ParserReturn` (`fatal_error`, `is_flow_language`, `errors`); `oxc_resolver` and the Node.js "Subpath exports" rules; `globset` for author patterns.
+- Findings: CONTEXT.md, "R2: JavaScript and TypeScript".
+- Required change:
+  - One file with an extension oxc rejects (such as `.JS`) is reported as unparsed with its reason and no longer fails the whole sync.
+  - Report a Flow file as `flow` whenever `is_flow_language` is true, and report recoverable parse errors, independent of `fatal_error`.
+  - The workspace fallback resolves a subpath only when the target package declares no `exports`, or its `exports` lists the subpath.
+  - A tsconfig that fails to load is reported as an index note.
+  - Make `exclude_authors` and its two doc lines agree, choosing the behavior from the config schema's own doc comment.
+  - Correct the `__tests__` wording in `docs/usage-guide.mdx`.
+- Preserved behavior: the Jest default-glob list and its citation (the claim that it was uncited did not hold); the decision "Keep oxc only" (no second parser for Flow).
+- Acceptance:
+  - A fixture with `src/Legacy.JS` syncs, and `diagnostics` lists that file with a reason (`cargo test --test cli`).
+  - Tests with a fatal Flow file and a Flow file with only recoverable errors both report the reason `flow`; each test fails with the `flow` branch removed (`cargo test --test cli`).
+  - An import of a subpath that the target's `exports` omits stays unresolved (`cargo test --test cli`).
+- Check: `cargo test && cargo clippy --all-targets -- -D warnings`
+- Predecessors: none.
+- Status (2026-12-10): pending; planned, not started.
+
+## R3. The index stays consistent with several writers and covers dotfiles
+
+- Owner paths: `src/inventory.rs`, `src/graph.rs`, `src/store.rs`, new tests in `tests/cli.rs`.
+- Owners: SQLite transaction isolation (`sqlite.org/lang_transaction.html`, `isolation.html`); `Store::write` (`BEGIN IMMEDIATE`); `ignore` 0.4.35 `WalkBuilder::hidden`; Rust `std::env::current_exe` platform notes.
+- Findings: CONTEXT.md, "R3: index consistency".
+- Required change:
+  - Each link pass (`link_rust`, `link_python`, `link_go`, `link_sql`, `relink_js`, `assign_packages`, `mark_generated`) reads what it writes inside the same `Store::write` transaction; `graph.rs` reads its three tables inside one read transaction.
+  - Read the stored extractor identity inside the write transaction that sets it, make `sync_file` check it, and derive the identity from the running code, not from the file at `current_exe()`.
+  - Index dotfiles: `.hidden(false)` with `.git` excluded explicitly, so the index covers "every non-ignored file" as `docs/how-it-works.mdx`, the skill and the MCP instructions say.
+  - Report an unreadable or invalid workspace `package.json` and an mtime before the epoch; remove the never-written `python_note` read.
+- Preserved behavior: `concurrent_history_updates_count_each_commit_once` and `another_codemap_binary_extracts_every_file_again` pass; `.codemap/` stays out of the index.
+- Acceptance:
+  - A test runs two `codemap index` processes at once with different extractor identities and fails before the fix (`cargo test --test cli`).
+  - A fixture's `.github/workflows/ci.yml` appears in `codemap map --json` (`cargo test --test cli`).
+- Check: `cargo test --test cli && cargo clippy --all-targets -- -D warnings`
+- Predecessors: none.
+- Status (2026-12-10): pending; planned, not started.
+
+## R4. Rust, Python and Go extraction follows each toolchain's rules
+
+- Owner paths: `src/lang/tags.rs`, `src/resolve/rust.rs`, `src/resolve/python.rs`, `src/resolve/go.rs`, `src/history.rs`, `src/project.rs`, and the doc lines each finding names.
+- Owners: the `go` command docs on test files (`_test.go`); `pkg.go.dev/embed`; the installed `tree-sitter-rust`, `tree-sitter-python` and `tree-sitter-go` `tags.scm`; the Rust Reference on the `path` attribute; `gix` `is_shallow` and `merge_base`; `pyproject-toml` 0.13.7.
+- Findings: CONTEXT.md, "R4: Rust, Python and Go".
+- Required change: decide Go test files by the `_test.go` suffix; resolve `//go:embed` as pkg.go.dev/embed says and correct the test that pins the wrong behavior; report `go.mod` read and parse errors; record a parse-error row when tree-sitter reports errors and symbols were still extracted; support `#[path]` on `mod`; correct the Rust macro list; detect `cfg(all(test, …))`; report history errors instead of defaulting them; make the coupling doc say "truncated" (the code follows code-maat); report `project.rs` errors; bind `resolve_lib` once instead of the `.unwrap()`; correct the symbol-kind and Python-manifest doc lines.
+- Preserved behavior: precision of existing Rust, Python and Go edges.
+- Acceptance:
+  - A Go fixture with `func TestConnection()` in a non-test file keeps its importer's edge and reports no unresolved import (`cargo test --test cli`).
+  - Each other fixed finding has a test that fails without its fix (`cargo test`).
+- Check: `cargo test && cargo clippy --all-targets -- -D warnings`
+- Predecessors: none.
+- Status (2026-12-10): pending; planned, not started.
+
+## R5. Agent hooks report what their docs promise for every agent
+
+- Owner paths: `src/hooks.rs`, `claude/ast-codemap/hooks/hooks.json`, `codex/ast-codemap/hooks/hooks.json`, `antigravity/ast-codemap/hooks.json`, `antigravity/ast-codemap/mcp_config.json`, hook tests in `tests/cli.rs`, the "Hooks" section of `AGENTS.md`, `docs/hooks.mdx`, `antigravity/ast-codemap/README.md`.
+- Owners: the Codex hooks page (`learn.chatgpt.com/docs/hooks`: regex matchers, MCP tools named `mcp__<server>__<tool>`, `SessionEnd` timeout limit); the Antigravity hooks page (`antigravity.google/docs/hooks`: `call_mcp_tool` and `mcp_<server>_<tool>`); Claude Code `hooks.md` ("Matcher patterns", plugin MCP names); Codex `apply_patch.lark` at the pinned tag; the generated input types in `schemas/`.
+- Findings: CONTEXT.md, "R5: hooks".
+- Required change:
+  - Codex post-edit takes the patched files from `patched_files`, re-indexes them and reports their problems; replace the test that asserts silence.
+  - Report the Codex session-start history error; honour `tool_target_is_remote` in post-edit; give `FileChanged` the same visible handling as Antigravity's unsupported actions; parse patch markers only at the start of a line; watch the configuration file that `Config::find_path` returns and match it by file name.
+  - Set the Codex `SessionEnd` timeout within the documented limit.
+  - Add post-edit groups for MCP tool calls in Codex and Antigravity with the narrowest pattern each owner documents, and skip codemap's own MCP calls by reading the typed tool name.
+  - Give `mcp_config.json` one owner: generate it from `mcp.json`, or document why Antigravity needs its own format.
+  - Make the `AGENTS.md` "Hooks" section and `docs/hooks.mdx` match.
+- Preserved behavior: Claude Code hook behavior; Antigravity's always-exit-zero contract.
+- Acceptance:
+  - A Codex `apply_patch` post-edit that adds a broken import reports that import (`cargo test --test cli hook`).
+  - Each agent's MCP post-edit path has a test (`cargo test --test cli hook`).
+- Check: `cargo test --test cli hook && claude plugin validate claude/ast-codemap && agy plugin validate antigravity/ast-codemap --strict`
+- Predecessors: none.
+- Status (2026-12-10): pending; planned, not started.
+
+## R6. Query commands refuse input they cannot apply
+
+- Owner paths: `src/render.rs`, `src/mcp.rs`, `src/cli.rs`, the regenerated files under `docs/_generated/`.
+- Owners: `normalize_path` and `rel_string` in `src/repo.rs`; the symbol kinds the extractors emit; the Codex plugin environment documentation (`PLUGIN_ROOT`, `PLUGIN_DATA`).
+- Findings: CONTEXT.md, "R6: queries".
+- Required change: an unresolvable path filter in `symbols`, `ownership`, `diagnostics` and `map --focus` is an error, while `.` and the repository root still mean the whole repository; `impact` reports `base` only when it used it; derive the `kind` description from the extractors' kind set and regenerate the schemas; keep `CODEX_PROJECT_DIR` only if Codex documents it; make the MCP instructions match R3's dotfile decision.
+- Preserved behavior: valid filters return the same results.
+- Acceptance: `codemap symbols foo --path-prefix ../x` exits nonzero with a message naming the prefix (`cargo test --test cli`).
+- Check: `CODEMAP_UPDATE_DOCS=1 cargo test --test cli docs_reference_is_current && cargo test --test cli`
+- Predecessors: R3, for the MCP instruction text.
+- Status (2026-12-10): pending; planned, not started.
+
+## R7. The language server keeps working under protocol edge cases
+
+- Owner paths: `src/lsp.rs`, LSP tests in `tests/cli.rs`.
+- Owners: LSP 3.17 (`publishDiagnostics` `version`; "The `initialize` request may only be sent once"); `tower-lsp-server` 0.24.0-rc.1 `service/layers.rs`.
+- Findings: CONTEXT.md, "R7: LSP".
+- Required change: remove the `.expect`; send the document version with published diagnostics; read the file text in the same step as the index problems it annotates; a second concurrent `initialize` is rejected without leaving the server unusable.
+- Preserved behavior: the pull-diagnostics answer on failure (`RequestFailed`).
+- Acceptance: a test sends two pipelined `initialize` requests and then a request that succeeds (`cargo test --test cli`).
+- Check: `cargo test --test cli lsp && cargo clippy --all-targets -- -D warnings`
+- Predecessors: none.
+- Status (2026-12-10): pending; planned, not started.
+
+## R8. Lints reject assertions and panics outside tests
+
+- Owner paths: `Cargo.toml` (`[lints.clippy]`), `build.rs`, `benches/codemap.rs`, and any file the lints flag.
+- Owners: Clippy's `unwrap_used`, `expect_used` and `panic` lints; the Cargo build-script reference (`cargo::error=MESSAGE`, "MSRV: Respected as of 1.84"; "Scripts should exit with a non-zero exit code to halt the build if there is an error").
+- Findings: CONTEXT.md, "R8: lints".
+- Required change: enable the three lints without an `allow` knob; `build.rs` reports failures through `cargo::error` or a `Result` from `main`; benches return errors instead of unwrapping.
+- Preserved behavior: tests return `Result` and fail with `bail!` (repository `AGENTS.md`).
+- Acceptance: a temporary `.unwrap()` in `src/` fails `cargo clippy --all-targets -- -D warnings` (record it in the commit message, then revert it).
+- Check: `cargo clippy --all-targets -- -D warnings && cargo test`
+- Predecessors: R1, R4, R7, N5, which remove the current sites.
+- Status (2026-12-10): pending; planned, not started.
+
+## R9. Tests fail when the behavior they name breaks
+
+- Owner paths: `tests/cli.rs`.
+- Owners: `Fixture::isolate` in `tests/cli.rs`; the generated benchmark report schema; the plugin copy-list owner that N1 establishes.
+- Findings: CONTEXT.md, "R9: tests".
+- Required change: match language names as whole words; stop the benchmark checks from skipping themselves through optional fields, and read the report through its generated schema; assert the concurrent session-start outcome, not only exit codes; isolate the `git status` calls; fail `docs_reference_is_current` on a stale extra file; derive the copy list from its owner.
+- Preserved behavior: each test's stated intent.
+- Acceptance: for each repaired test, a temporary removal of the behavior makes it fail; each such run is listed in the commit message (`cargo test --test cli`).
+- Check: `cargo test`
+- Predecessors: N1 (copy-list owner) and the R tasks that add tests to `tests/cli.rs`.
+- Status (2026-12-10): pending; planned, not started.
+
+## N1. One owner for each release gate and each copied fact
+
+- Owner paths: `scripts/release.mts`, `scripts/generate-types.mts`, `.oxlintrc.json`, `schemas/package.json`, `blume.config.ts` (repository identity), `package.json` (scripts), `.github/RELEASING.md`.
+- Owners: the generated diagnostics schema (`docs/_generated/tools/diagnostics.output.schema.json`, type `DiagnosticsOutput`); `plugin.json` `repository`; Octokit `paginate`; `~/.claude/rules/typescript.md` (`oxc/no-barrel-file` threshold, re-export and suppression rules); the `oxlint` configuration schema.
+- Findings: CONTEXT.md, "N1: release script and tooling".
+- Required change:
+  - One command owns the self-diagnostics gate. It takes every array field from the diagnostics schema, prints each non-empty list, and fails on any. `release:verify` and both CI diagnostics steps (N2) run it.
+  - Stamp the manifests with the hash of every generator input, not only the benchmark report.
+  - One owner for the plugin copy list; the test reads it (R9).
+  - Check the exit status of `gh run cancel`; derive workflow names from the workflow files and the repository identity from `plugin.json`.
+  - Set the `no-barrel-file` threshold the TypeScript rule requires; fail on a missing schema input; reject leading zeros in versions; paginate releases; edit manifests as JSON; make the `server.json` rewrite byte-identical.
+  - Correct `.github/RELEASING.md`.
+- Preserved behavior: `release:prepare`, `release:verify` and `release:cut` keep their steps.
+- Acceptance:
+  - `npm run release:prepare -- 0.4.0` leaves `git status --short` empty.
+  - The gate command lists `src/schema.sql` under `rejected_statements` and exits nonzero until M3's upgrade (Constraint 12, CONTEXT.md "Diagnostics gate").
+- Check: `npm run release:prepare -- 0.4.0 && npm run typecheck && npm run lint`
+- Predecessors: K1 (copy list).
+- Status (2026-12-10): pending; planned, not started.
+
+## N2. Workflows keep inputs out of shell text and run the promised checks
+
+- Owner paths: `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/workflows/docs.yml`.
+- Owners: the GitHub Actions hardening guide ("Use an intermediate environment variable"); crates.io Trusted Publishing docs; Cargo's `rust-version` documentation; N1's gate command.
+- Findings: CONTEXT.md, "N2: workflows".
+- Required change:
+  - Pass every expression that carries a dispatch input or a value derived from it through `env:`.
+  - CI runs both plugin validators and N1's gate command in place of its own five-list `jq` checks, with the findings printed.
+  - The release workflow tests before it publishes and publishes the crate only for a tag; Trusted Publishing fails the job when it fails.
+  - `docs.yml` treats only a missing release as "not released yet" and fails on any other error; remove the Rust install it no longer needs.
+  - Test `rust-version`, or set it to the toolchain CI tests.
+  - Add K2's launcher probe.
+- Preserved behavior: every action stays pinned by SHA.
+- Acceptance: no `run:` block in `.github/workflows/` holds a `${{ }}` expression whose value comes from an input or a step output derived from one (`grep -F '${{' .github/workflows/*.yml`, each hit reviewed).
+- Check: `npm run release:verify -- --allow-dirty`
+- Predecessors: N1, K2. M2's push is this task's only run-time test (repository `AGENTS.md`).
+- Status (2026-12-10): pending; planned, not started.
+
+## N3. Benchmark scripts measure what their fields name
+
+- Owner paths: `scripts/bench-headless-agents.mts`, `scripts/repo-receipt.mts`, `scripts/measure-oracle.mts`, `scripts/report-types.ts`, `scripts/measurement-lookups.ts`.
+- Owners: `@anthropic-ai/claude-agent-sdk` 0.3.337 `sdk.d.ts` (`usage`: "Prefer modelUsage for token/cost accounting"); Hermes `hermes_cli/oneshot.py` usage keys; the Antigravity headless docs; Node `util.parseArgs`.
+- Findings: CONTEXT.md, "N3: benchmark scripts".
+- Required change: take Claude tokens and models from `modelUsage`; count Hermes auxiliary calls and the Antigravity token fields their owners define; give each agent's "turns" its own named unit or one shared definition; grade tests and hubs by path, not by basename or substring, and name the score honestly; do not grade failed runs; fix the receipt's "TRACKED" figure and its language and timing sources; record the codemap binary and the corpus `HEAD`; keep `note` and `quota_limited` on `--merge`; parse arguments with `util.parseArgs` in strict mode; give each repeated constant one owner.
+- Preserved behavior: the stored benchmark JSON is unchanged until M4's runs.
+- Acceptance:
+  - `npm run bench:agents -- --only` with no value exits nonzero without starting a run.
+  - `git diff --exit-code -- docs/_generated/headless-agent-benchmarks.json` exits zero after `npm run bench:agents -- --payloads-only`.
+- Check: `npm run bench:agents -- --payloads-only && npm run typecheck && npm run lint`
+- Predecessors: K1 (the Hermes install call).
+- Status (2026-12-10): pending; planned, not started.
+
+## N4. Components show only measured, labelled values
+
+- Owner paths: `components/**`.
+- Owners: `docs/_generated/visual-widgets.json`, `oracle-measurements.json` and `headless-agent-benchmarks.json` through their generated types; Blume's `footer` configuration in `blume.config.ts`; `components/scripts/format.ts`.
+- Findings: CONTEXT.md, "N4: components".
+- Required change: label the co-change figure "planted fixture pairs" and keep it out of oracle-recall tables; show agent recall only for runs that carry `graded_against`; remove the unmeasured hardware label and derive the toolchain label; drop the "exact AST graph" claim where the oracle measures less; draw no bar for a measured zero; pair first-edit context with a measurement of the first-edit path or drop the pairing; derive hand-typed values (footer from Blume's config, colours from the theme, payload commands from the bench script).
+- Preserved behavior: the interactions (mode buttons, stage selection, task and agent tabs).
+- Acceptance: each changed panel is checked in the browser pane on the built site, and no rendered figure lacks a data source (`npm run build`).
+- Check: `npm run check && npm run build`
+- Predecessors: none.
+- Status (2026-12-10): pending; planned, not started.
+
+## N5. Images and videos show only what a run measured
+
+- Owner paths: `scripts/generate-marketing-assets.mts`, `scripts/generate-og-images.mts`, `scripts/image-theme.ts`, `examples/agent_vs_codemap.rs`, `benches/codemap.rs`, and the regenerated `public/og/`, `marketing/assets/`, `public/media/`.
+- Owners: the three generated data files; `ffprobe` for video durations; `.codemap.toml` for the boundary rule text.
+- Findings: CONTEXT.md, "N5: generators".
+- Required change: pair each latency with the path it measured; remove the hand-typed violation frame and the "(Auto-Fixed)" text, because the post-edit hook edits nothing; take the race end card's figures from the replayed run; reconcile the two import-edge counts or label each with its scope; read durations with `ffprobe`; remove duplicated icons, bars, URLs and install commands; fail on a missing agent; draw zero as zero; make the example's grep baseline able to match its fixture; give the history fixture and `REACT_COMMIT` one owner.
+- Preserved behavior: asset names, sizes and palette.
+- Acceptance: each changed card and one frame of each changed video is opened and checked against its data file (`npm run og && npm run marketing:assets`).
+- Check: `npm run og && npm run marketing:assets && npm run typecheck`
+- Predecessors: N4 for shared figure wording; N3 for `REACT_COMMIT`.
+- Status (2026-12-10): pending; planned, not started.
+
+## N6. Docs claim only what the engine does
+
+- Owner paths: `docs/**`, `README.md`, `evals.yaml`, `skills/ast-codemap/SKILL.md` (with its plugin-folder copies), and the comments in `src/lib.rs`, `src/store.rs` and `src/inventory.rs` that name `go.work` or only Claude Code hooks.
+- Owners: the code each claim describes; the generated includes under `docs/_generated/`; repository `AGENTS.md`, "Docs".
+- Findings: CONTEXT.md, "N6: docs".
+- Required change: correct each claim the findings list (post-edit checks, context limits, the Antigravity adapter, transactions, the index lock, git at run time, stale matchers and paths, the untagged v0.4.0 changelog); replace hand-typed counts with generated includes; delete unmeasured speed claims.
+- Preserved behavior: page structure and navigation.
+- Acceptance: each corrected sentence cites, in the commit message, the code or generated file that backs it (`npm run audit`).
+- Check: `cargo test --test cli docs_ && npm run check && npm run validate && npm run audit && npm run format:check`
+- Predecessors: R1 to R7, N4, N5, K1, K2.
+- Status (2026-12-10): pending; planned, not started.
+
+## N7. The docs build compiles React and builds every time
+
+- Owner paths: `package.json`, `package-lock.json`, `blume.config.ts` (the `react` option only).
+- Owners: Blume 2.2.7 `resolveReactCompiler` (`node_modules/blume/dist/cli/chunk-8qc6p7b7.js`) and its message ("Reinstall Blume, or set `react: { compiler: false }`"); npm's dependency placement; Astro's prerender build.
+- Findings: CONTEXT.md, "N7: docs build".
+- Required change: make `oxc-transform-react` resolvable from `@vitejs/plugin-react` the way Blume's docs prescribe, or set the documented option, and record which with its source; run `npm run build` ten times in the background with each exit status logged, and fix the `ERR_MODULE_NOT_FOUND` failure if it recurs, or record it as unknown with the sources checked.
+- Preserved behavior: the built site.
+- Acceptance:
+  - `npm run build` prints no React Compiler fallback warning.
+  - The build log of every run of the loop records its exit status in a file under the scratchpad.
+- Check: `npm run build`
+- Predecessors: none.
+- Status (2026-12-10): pending; planned, not started.
+
+## I1. Project feedback hooks and path-scoped rules
+
+- Owner paths: `.claude/hooks/<Event>/` (runners, actions, cases, generator), `.claude/rules/rust.md`, `hooks.md`, `release.md`, `docs.md`, `AGENTS.md`.
+- Owners: `~/.claude/rules/claude-code-hooks.md` (layout, generation, exec form, dispatch proof); `~/.claude/rules/ci.md` (hooked checks run the repository's own commands); `~/.claude/rules/agent-instructions.md` (path-scoped rules, `paths`-only frontmatter); `code.claude.com/docs/en/hooks.md`.
+- Findings: CONTEXT.md, "I1: project hooks".
+- Required change:
+  - `PostToolUse` fixers on the edited file and a `Stop` check, each running a command the repository already defines.
+  - The generator writes the `hooks` block of `.claude/settings.json`; the user runs it or applies its output, because a deny rule refuses Claude's edits there (START-HERE.md, constraints).
+  - Move the area sections of `AGENTS.md` into path-scoped rules, and keep in `AGENTS.md` each line a session needs before it touches a matching file.
+- Preserved behavior: CI stays the merge gate.
+- Acceptance:
+  - The generator's check mode and the hook cases pass (`node .claude/hooks/generate.mts --check` or the command the generator defines).
+  - A `claude -p --debug-file` run shows each hook firing, after the user applies the settings.
+- Check: `npm run format:check`
+- Predecessors: R5 and K1, which edit `AGENTS.md` first.
+- Status (2026-12-10): pending; planned, not started.
+
+## M1. Re-measure on an idle machine
+
+- Owner paths: `docs/_generated/visual-widgets.json`, `docs/_generated/oracle-measurements.json`, `public/og/`, `marketing/assets/`, `public/media/`, `docs/benchmarks.mdx`.
+- Owners: the Criterion book ("benchmarks should be run on a quiet computer"; the `change:` report and its noise threshold); `npm run bench:oracle`; the example `agent_vs_codemap`.
+- Findings: CONTEXT.md, "M1: measurements".
+- Required change: with `uptime` and the process list recorded before each run, run `cargo bench --bench codemap` twice and keep the result only when Criterion reports no change beyond its noise threshold between the two runs; then run the example with `CODEMAP_WRITE_VISUAL_WIDGETS=1`, `npm run bench:oracle`, `npm run og` and `npm run marketing:assets`, and update the dated statements in `docs/benchmarks.mdx`.
+- Preserved behavior: the stored agent benchmark runs.
+- Acceptance:
+  - `oracle-measurements.json` names the current binary version (`npm run bench:oracle`).
+  - The commit message records both `uptime` readings and Criterion's comparison.
+- Check: `npm run release:verify`
+- Predecessors: every R, N and K task.
+- Status (2026-12-10): pending; planned, not started.
+
+## M2. Push once and follow CI
+
+- Owner paths: none; this task changes files only to fix what CI finds.
+- Owners: `~/.claude/rules/verification.md`, "CI"; `~/.claude/rules/ci.md`.
+- Findings: CONTEXT.md, "M2: push".
+- Required change: confirm that every other session's work is committed, run `git push origin master`, find the run with `gh run list --commit <sha>`, follow it with one background `gh run watch <run-id> --exit-status`, read any failure with `gh run view <run-id> --log-failed`, fix it at its cause and push again.
+- Preserved behavior: no force push.
+- Acceptance: every job passes on the pushed `HEAD`, except the self-diagnostics step's report of `src/schema.sql:45`, which is the documented Constraint 12 gap (`gh run view <run-id>`).
+- Check: `gh run watch <run-id> --exit-status`
+- Predecessors: M1.
+- Status (2026-12-10): pending; planned, not started.
+
+## M3. Upgrade sqlparser and cut v0.4.0
+
+- Owner paths: `Cargo.toml`, `Cargo.lock`, `src/lang/sql.rs`, `tests/cli.rs`, the marketplaces (through `release:cut`).
+- Owners: `sqlparser` releases on crates.io; `npm run release:cut`.
+- Findings: CONTEXT.md, "Diagnostics gate" and "M3: release".
+- Required change:
+  - When `cargo search sqlparser` shows a release that contains apache/datafusion-sqlparser-rs#3021, upgrade to it. Commit `Cargo.toml` and `Cargo.lock` before building with them (`~/.claude/AGENTS.md`, "Shared checkout").
+  - Update `keeps_the_statements_around_one_the_parser_rejects`, the schema test in `src/lang/sql.rs`, and `diagnostics_report_a_rejected_sql_statement_and_index_the_rest` to the new behavior, and remove the FTS5 gap entry.
+  - Run every gate, then `npm run release:cut`, which tags, publishes and pins the marketplaces (K2).
+- Preserved behavior: the release steps `release:cut` already runs.
+- Acceptance:
+  - `codemap symbols symbols_fts --json` returns the table.
+  - The K2 probe prints `codemap 0.4.0` for each plugin folder.
+- Check: `npm run release:cut`
+- Predecessors: M2. Blocked on a `sqlparser` release containing #3021 (`cargo search sqlparser`).
+- Status (2026-12-10): pending; planned, not started.
+
+## M4. Finish the verifier-findings benchmark refresh and verifier run
+
+- Owner paths: `docs/_generated/headless-agent-benchmarks.json`, `.claude/plans/verifier-findings/TASKS.md`.
+- Owners: `npm run bench:agents`; `agy` with the `constraint-verifier` agent (`~/.gemini/config/agents/constraint-verifier.md`); `agy usage`.
+- Findings: CONTEXT.md, "M4: quotas".
+- Required change: when `agy usage` shows quota, rerun the Antigravity rows; after K1, rerun the Hermes rows; when the Codex limit has reset (check at run time), rerun the Codex rows; record each run's reported cost; regenerate the cards; then run the constraint verifier, fix what it reports, and mark `verifier-findings` T12 and T15.
+- Preserved behavior: rows that were not rerun keep their values and notes.
+- Acceptance: the verifier report ends with `Verdict: PASS` and lists the commands it ran with their exit codes.
+- Check: `npm run bench:agents -- --payloads-only && npm run release:verify`
+- Predecessors: M2. Blocked on quotas: Gemini models until `2026-12-13T04:37:44Z`, Claude and GPT models until `2026-12-14T16:10:02Z` (`agy usage`, 2026-12-10).
+- Status (2026-12-10): pending; planned, not started.
