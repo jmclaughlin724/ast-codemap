@@ -18,11 +18,11 @@ Each task is committed locally on `master` when its check passes. The full verif
   - `./scripts/codemap diagnostics --json` reports no unresolved imports.
 - Check: `npm run types && npx tsrs -p . --noEmit`
 - Predecessors: none.
-- Status (2026-12-09): completed; `npm run types && npx tsrs -p . --noEmit` exit 0; a temporary type error in a generated file made `tsrs` exit 2; `codemap diagnostics` reports no unresolved imports.
+- Status (2026-12-10): completed; rechecked: `npm run release:verify` at `e8a2ac0` exit 0, which runs `npm run types` and `tsrs -p . --noEmit`, and `codemap diagnostics` reported no unresolved imports.
 
 ## T2. Hooks declare the tools they act on
 
-- Owner paths: `hooks/hooks.json`, `hooks/codex-hooks.json`, `docs/integrations.mdx`, `src/hooks.rs` (doc comments only), `tests/cli.rs` if it reads the hook files.
+- Owner paths: `claude/ast-codemap/hooks/hooks.json`, `codex/ast-codemap/hooks/hooks.json` (edited 2026-12-10: commit `0320798` moved both from `hooks/hooks.json` and `hooks/codex-hooks.json`), `docs/integrations.mdx`, `src/hooks.rs` (doc comments only), `tests/cli.rs` if it reads the hook files.
 - Owners: Claude Code hook `matcher` (`code.claude.com/docs/en/hooks.md`); Codex hooks (`learn.chatgpt.com/docs/hooks`); AGENTS.md constraint seven and missing capability one.
 - Required change:
   - `hooks/hooks.json`: `"matcher": "Edit|Write"` on the `PreToolUse` and `PostToolUse` groups.
@@ -33,9 +33,9 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance:
   - Both plugin validators exit zero.
   - A `claude -p` session with `--plugin-dir .` and `--debug-file` shows no `pre-edit` hook start for a `Read` call and one for an `Edit` call.
-- Check: `claude plugin validate --strict --profile directory . && cargo test --test cli`
+- Check: `claude plugin validate --strict --profile directory claude/ast-codemap && cargo test --test cli`
 - Predecessors: none.
-- Status (2026-12-09): completed; `claude plugin validate --strict --profile directory .` exit 0 and `cargo test --test cli` passed; a `claude -p --plugin-dir` debug log shows `PreToolUse:Edit` and `PostToolUse:Edit` hook runs and none for `Read`. The Codex `sh -c` wrapper was removed: `codex-rs/hooks/src/engine/command_runner.rs` at `rust-v0.175.0` runs `command` through a shell.
+- Status (2026-12-10): completed; the old `Check:` on `.` now fails ("--profile directory needs a plugin folder"), so it names the plugin folder (edited 2026-12-10); `claude plugin validate --strict --profile directory claude/ast-codemap` exit 0, and `cargo test --test cli` passed (49) inside `npm run release:verify` at `e8a2ac0`.
 
 ## T3. Ajv runs in strict mode from one module
 
@@ -51,7 +51,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - Running the scripts prints no "unknown format" line.
 - Check: `npm run marketing:receipt -- --all-presets && npm run bench:agents -- --payloads-only`
 - Predecessors: T1.
-- Status (2026-12-09): completed; `npm run marketing:receipt -- --all-presets && npm run bench:agents -- --payloads-only` exit 0 with no "unknown format" line; `grep` finds no `strict: false` under `scripts/`. The draft-07 instance also declares the `example` keyword, which the MCP registry schema uses and strict mode rejects.
+- Status (2026-12-10): completed; rechecked: `npm run marketing:receipt -- --all-presets` and `npm run bench:agents -- --payloads-only` exit 0. The committed receipts differ from a fresh run (hub order and counts), so they are stale outputs; `.claude/plans/audit-2026-12-10/` task M1 regenerates them.
 
 ## T4. One declaration per repo-owned TypeScript output
 
@@ -59,7 +59,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Owners: `scripts/report-types.ts` declares the benchmark report, the OG manifest and the marketing manifest; `ts-json-schema-generator` (already used in `schemas/package.json`) generates their JSON Schemas; `scripts/validators.mts` compiles them; `plugin.json`, validated by the Agent Plugins schema, supplies the version.
 - Required change:
   - Declare the three shapes once as interfaces, with the agent-id and task-id lists declared once and used everywhere. Include `note` and `quota_limited`, which the stored JSON already holds.
-  - Add a `generate:reports` script in `schemas/package.json` that writes `schemas/headless-agent-benchmarks.schema.json`, `schemas/og-manifest.schema.json` and `schemas/marketing-manifest.schema.json`.
+  - Add a `generate:reports` script in `schemas/package.json` that writes `schemas/reports/headless-agent-benchmarks.schema.json`, `schemas/reports/og-manifest.schema.json` and `schemas/reports/marketing-manifest.schema.json` (edited 2026-12-10: the schemas live under `schemas/reports/`).
   - Delete the Zod report schemas, the duplicate interfaces, the partial copies in both generators, `BenchStampedManifestSchema`, and all four `CargoMetadataSchema` copies. Readers validate with the generated schema; the version comes from `plugin.json`.
   - GitHub responses in `release.mts`: replace the hand-written Zod shapes with `@octokit/rest` typed calls, authenticated with the token `gh auth token` prints, held in memory only.
 - Preserved behavior: the stored benchmark JSON validates unchanged; `--merge` keeps `note` and `quota_limited`; the release checks compare the same values.
@@ -69,11 +69,11 @@ Each task is committed locally on `master` when its check passes. The full verif
   - Edited 2026-12-09: the byte-identical `--merge` criterion moved to T6, because every run re-measures the payloads and no path merges without running an agent until T6 adds one.
 - Check: `npm --prefix schemas run generate && npm run types && npm run typecheck`
 - Predecessors: T1, T3.
-- Status (2026-12-09): completed; `npm --prefix schemas run generate && npm run types` exit 0 and every gate of `npm run release:verify -- --allow-dirty` passed (the docs gates were rerun after a corrupted `docs/integrations.mdx` from T2 was repaired). Report schemas live in `schemas/reports/`; the release stamp fails closed and `published_at` is read alone (T13 items done here); a read-only Octokit probe returned runs, jobs and the latest release.
+- Status (2026-12-10): in_progress; `npm --prefix schemas run generate` exit 0 with no tracked change, and types and typecheck pass in `npm run release:verify`. The preserved behavior fails: `summarizeAgent` in `scripts/bench-headless-agents.mts` writes neither `note` nor `quota_limited`, so `--merge` drops them; `.claude/plans/audit-2026-12-10/` task N3 owns the fix.
 
 ## T5. The Rust example measures, declares its schema, and guesses nothing
 
-- Owner paths: `examples/agent_vs_codemap.rs`, `Cargo.toml` (dev-dependencies if needed), `schemas/visual-widgets.schema.json`, `docs/_generated/visual-widgets.json`, `components/VisualOverview.astro` (the `hot` mapping only).
+- Owner paths: `examples/agent_vs_codemap.rs`, `Cargo.toml` (dev-dependencies if needed), `schemas/reports/visual-widgets.schema.json` (edited 2026-12-10: the schema lives under `schemas/reports/`), `docs/_generated/visual-widgets.json`, `components/VisualOverview.astro` (the `hot` mapping only).
 - Owners: `schemars::JsonSchema` derive (already a dependency) for the widgets schema; the codemap library calls the example already makes (`render::impact`, `render::repo_map`, `inventory::sync`, the store) for every measured value; Criterion's `target/criterion` tree for timings.
 - Required change:
   - Derive `JsonSchema` on the widget structs and write the schema beside the JSON when `CODEMAP_WRITE_VISUAL_WIDGETS` is set.
@@ -83,12 +83,12 @@ Each task is committed locally on `master` when its check passes. The full verif
   - Remove the fixed dependent-count guard, the second repository entry, and the `hot` DOM ids. Replace each silent default with an error.
 - Preserved behavior: the report printed to stdout keeps its five sections; `tests/cli.rs` still passes.
 - Acceptance:
-  - `docs/_generated/visual-widgets.json` validates against `schemas/visual-widgets.schema.json`.
+  - `docs/_generated/visual-widgets.json` validates against `schemas/reports/visual-widgets.schema.json`.
   - The example file contains no struct that reads `headless-agent-benchmarks.json`.
   - Deleting one `estimates.json` makes the example exit non-zero with the `cargo bench --bench codemap` hint.
 - Check: `CODEMAP_WRITE_VISUAL_WIDGETS=1 cargo run --release --example agent_vs_codemap && cargo clippy --all-targets -- -D warnings`
 - Predecessors: T1.
-- Status (2026-12-09): completed; `CODEMAP_WRITE_VISUAL_WIDGETS=1 cargo run --release --example agent_vs_codemap` and `cargo clippy --all-targets -- -D warnings` exit 0; with one `estimates.json` moved away the example exits 1 with the `cargo bench --bench codemap` hint. The widgets JSON holds numbers only and validates against `schemas/reports/visual-widgets.schema.json`. Not measurable through a public API: type-only edges excluded from cycles (`Graph.out` is private), a co-change partner in the depth-1 React fetch, barrel-routed dependents (depth only).
+- Status (2026-12-10): completed; rechecked: `npm run release:prepare -- 0.4.0` at `cda81a3` ran the example with `CODEMAP_WRITE_VISUAL_WIDGETS=1` and passed every gate, `cargo clippy` included. The fresh run changed `index_db_bytes`, `impact_json_bytes` and every timing, so the stored file is stale against the current code; `.claude/plans/audit-2026-12-10/` task M1 regenerates it on an idle machine.
 
 ## T6. The benchmark script writes only what it measured
 
@@ -108,7 +108,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - After `--payloads-only --merge`, the `agents` object of the stored report is unchanged (compare with `git show HEAD:docs/_generated/headless-agent-benchmarks.json`).
 - Check: `npm run bench:agents -- --payloads-only`
 - Predecessors: T3, T4.
-- Status (2026-12-09): completed; `npm run bench:agents -- --payloads-only` exit 0 and prints the measured blast-radius bytes, equal to `git -C target/bench/react grep -n Pipeline | wc -c`; after `--payloads-only --merge` the `agents` object equalled the committed one (then the file was restored). Swallowed errors now fail or log with their command; Hermes installs the plugin through one form, the `file://` Git URL of the working tree (`hermes plugins install --help`: "Git URL, or owner/repo shorthand").
+- Status (2026-12-10): completed; rechecked: `npm run bench:agents -- --payloads-only` exit 0 with no tracked change. Edited 2026-12-10: Hermes now installs `file://<repo>#hermes/ast-codemap` (`cda81a3`).
 
 ## T7. Antigravity and Hermes output is read by its real field names
 
@@ -124,7 +124,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - A captured output file from each CLI validates against its generated schema.
 - Check: `npm run bench:agents -- --only antigravity,hermes --tasks blast_radius --merge`
 - Predecessors: T4, T6. The Antigravity capture needs Gemini quota, which `agy usage` shows returning on `2026-12-13`; Hermes does not wait for it.
-- Status (2026-12-09): completed; One captured `agy -p --output-format json` result, its four transcript steps, and one Hermes usage file each validate against the schemas generated from `scripts/report-types.ts`; no alternate-name chain, mtime search or `?? 0` default remains. `hermes --safe-mode` needs an explicit model, so the default run reuses the codemap run's provider and model (tested: exit 0). The Antigravity capture used `claude-sonnet-5-5-low` because the Gemini quota is 0% until 2026-12-13.
+- Status (2026-12-10): in_progress; blocked on `agy` quota (Gemini models 0% until `2026-12-13T04:37:44Z`, Claude and GPT models 0% until `2026-12-14T16:10:02Z`, `agy usage` 2026-12-10), so its `Check:` cannot run now; the earlier capture is a claim until it does. `.claude/plans/audit-2026-12-10/` task M4 reruns it.
 
 ## T8. OG cards render from the generated data
 
@@ -137,7 +137,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - The manifest hash equals the SHA-256 of the benchmark JSON (`npm run release:verify -- --allow-dirty` prints "benchmarks sha256 match").
 - Check: `npm run og`
 - Predecessors: T4, T5.
-- Status (2026-12-09): completed; `npm run og` exit 0; the benchmarks card shows widget values (12 -> 148, 0 -> 8, 2 -> 10, 3% -> 100%, 0 -> 6, "3-task aggregate"); only layout literals remain.
+- Status (2026-12-10): completed; rechecked: `npm run og` exit 0 and reproduced every committed card byte for byte.
 
 ## T9. Marketing assets render from the generated data
 
@@ -154,7 +154,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - `npm run marketing:assets` exits zero and the manifest validates.
 - Check: `npm run marketing:assets`
 - Predecessors: T4, T5.
-- Status (2026-12-09): completed; `npm run marketing:assets` exit 0 (11 PNGs, 8 MP4s, 6 GIFs); the manifest hash equals the SHA-256 of the benchmark JSON; four rendered PNGs and a race frame were checked against values computed from the JSON. The ROI card (card 08) is deleted because its cells assumed 20 tasks per developer per day, which no file holds. Remaining digit literals are palette, layout, ordinals, URLs, asset names and ffmpeg arguments.
+- Status (2026-12-10): completed; rechecked: `npm run marketing:assets` exit 0 and reproduced every committed asset byte for byte. The figures those assets show are audited in `.claude/plans/audit-2026-12-10/` task N5.
 
 ## T10. Components run typed scripts and show only measured values
 
@@ -171,7 +171,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - In the built pages, each interaction updates its panel, checked in the browser pane.
 - Check: `npm run check && npm run build`
 - Predecessors: T1, T4, T5.
-- Status (2026-12-09): completed; `npm run check && npm run build` exit 0 on the T10 files; a wrong field name in `components/scripts/overview-content.ts` failed `npm run check` with ts(2551) and was reverted; no `is:inline` in the three components; no `NaN`, `undefined` or `Infinity` in the built pages; each interaction was checked in the browser pane.
+- Status (2026-12-10): completed; rechecked: `npm run check` and `npm run build` exit 0 inside `npm run release:verify` at `e8a2ac0`.
 
 ## T11. Explain the Claude codemap-mode token count
 
@@ -182,18 +182,18 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance: CONTEXT.md states the cause with its evidence, and the runner is fixed when the cause is in it.
 - Check: `git diff --exit-code -- docs/_generated/headless-agent-benchmarks.json`
 - Predecessors: T2, T6.
-- Status (2026-12-09): completed; `git diff --exit-code -- docs/_generated/headless-agent-benchmarks.json` exit 0. Cause and evidence are in CONTEXT.md ("Claude codemap-mode tokens: cause found"); the runner now sets `ENABLE_CLAUDEAI_MCP_SERVERS=false`, and a logged rerun read the cached prefix on the second call.
+- Status (2026-12-10): completed; rechecked: `git diff --exit-code -- docs/_generated/headless-agent-benchmarks.json` exit 0 on a clean tree; `scripts/bench-headless-agents.mts` still sets `ENABLE_CLAUDEAI_MCP_SERVERS` to `"false"`.
 
 ## T12. Refresh the stored benchmark numbers
 
 - Owner paths: `docs/_generated/headless-agent-benchmarks.json`, `public/og/`, `marketing/assets/`, `docs/benchmarks.mdx`.
 - Owners: `scripts/bench-headless-agents.mts`.
-- Required change: after T11 explains the Claude count, ask the user for a go-ahead with the measured per-run cost of each agent, because a full run across four agents and three tasks spends an amount this plan cannot state in advance. On a yes, run the benchmark, then `npm run og` and `npm run marketing:assets`, and update the dated statements in `docs/benchmarks.mdx`.
+- Required change: run the benchmark for the agents whose rows are stale, then `npm run og` and `npm run marketing:assets`, and update the dated statements in `docs/benchmarks.mdx`. Edited 2026-12-10: the runs execute under the authority of `.claude/plans/audit-2026-12-10/` task M4, which the user approved on 2026-12-10, with each run's reported cost recorded.
 - Preserved behavior: none of the stored numbers change before the go-ahead.
 - Acceptance: the stored payload figures equal what `npm run bench:agents -- --payloads-only` prints, and both manifests report a matching benchmark hash.
 - Check: `npm run bench:agents -- --payloads-only && npm run og && npm run marketing:assets`
 - Predecessors: T6, T7, T8, T9, T11.
-- Status (2026-12-09): in_progress; blocked on the Codex usage limit (resets 2027-01-05), the Antigravity Gemini quota (resets 2026-12-13, user decision to refresh then), and Hermes's install scanner (CONTEXT.md, "T12 refresh"). Done: all six Claude runs and the payloads refreshed (`fda7435`); OG and marketing assets regenerated from the refreshed data; every docs figure renders from data; `npm run release:verify -- --allow-dirty` runs in T15.
+- Status (2026-12-10): in_progress; blocked on the Antigravity Gemini quota (0% until `2026-12-13T04:37:44Z`, `agy usage` 2026-12-10) and the Codex usage limit (until 2027-01-05 according to CONTEXT.md, "T12 refresh", not rechecked). Hermes's install scanner no longer blocks it: `hermes/ast-codemap/` scans `safe` (`cda81a3`). `npm run bench:agents -- --payloads-only`, `npm run og` and `npm run marketing:assets` exit 0 with no tracked change.
 
 ## T13. Release script, CI and build inputs use their owners
 
@@ -214,7 +214,7 @@ Each task is committed locally on `master` when its check passes. The full verif
   - The Windows job's PowerShell diagnostics step in `ci.yml` passes on the next authorized push.
 - Check: `npm run release:prepare -- 0.4.0 && npm run typecheck && cargo build`
 - Predecessors: T4.
-- Status (2026-12-09): completed; `npm run release:verify -- --allow-dirty` passed every gate ("All verification gates passed"). Codex schemas regenerated from `rust-v0.175.0` with no content change; `build.rs` discovers `schemas/*.schema.json`; the PowerShell snippets were run in `pwsh`. The launcher itself cannot run on macOS (`cmd.exe`), so the Windows CI job proves it on the next authorized push.
+- Status (2026-12-10): completed; rechecked: `npm run release:prepare -- 0.4.0` at `cda81a3` exit 0 with every gate passing, and it left `server.json`, every `plugin.json` and `Cargo.toml` unchanged. It rewrote the measured outputs (widgets timings and the assets drawn from them), which re-measure on every run; `.claude/plans/audit-2026-12-10/` task M1 commits fresh ones.
 
 ## T14. Each missing-capability entry quotes its evidence
 
@@ -225,7 +225,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance: every bullet holds a quotation and a locator, and `npm run audit` exits zero.
 - Check: `npm run validate && npm run audit`
 - Predecessors: T1, T2, T3, T7, T13.
-- Status (2026-12-09): completed; `npm run validate && npm run audit` exit 0; every bullet under "Verified missing native upstream capabilities" holds a verbatim quotation and a locator (35 quotations rechecked with `grep -F` against the fetched sources). Follow-ups applied: SchemaStore's Claude Code plugin and marketplace schemas are downloaded and validated in `release.mts`; `AgyPrintResult` gained the documented optional `error`, `structured_output` and `json_schema`; the Codex matcher is the anchored literal `^apply_patch$` (restored on 2026-12-09 after the second verifier audit, per AGENTS.md "anchor Codex literals").
+- Status (2026-12-10): completed; rechecked: `npm run validate` and `npm run audit` exit 0 inside `npm run release:verify` at `cda81a3`. The Hermes bullet left the section in `cda81a3`, because Hermes supports subdirectory installs.
 
 ## T15. Full verification and verifier verdict
 
@@ -236,7 +236,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance: the verifier's report lists the commands it ran with their exit codes and ends with `Verdict: PASS`.
 - Check: `npm run release:verify`
 - Predecessors: T1 to T14.
-- Status (2026-12-09): in_progress; All gates exit 0 on the committed tree. Blocked: the constraint-verifier runs through `agy`, whose Gemini quota is 0% until 2026-12-13 and Claude/GPT quota 0% until 2026-12-14 (`agy usage`, 2026-12-09); rerun it then with the prompt that asks for outside-sandbox builds. Open decisions for the user: Hermes usage type, an independent oracle for the codemap "100%" figures, and recorded tool steps for the race video.
+- Status (2026-12-10): in_progress; `npm run release:verify` exit 0 at `e8a2ac0` and `cda81a3`. Blocked: the constraint-verifier runs through `agy`, whose Gemini quota is 0% until `2026-12-13T04:37:44Z` and Claude/GPT quota 0% until `2026-12-14T16:10:02Z` (`agy usage`, 2026-12-10). The open decisions listed here before were settled by T7, T16 and T17. `.claude/plans/audit-2026-12-10/` task M4 runs the verifier after that plan's fixes.
 
 ## T16. Measure codemap against an independent oracle and show that measurement
 
@@ -247,7 +247,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance: no figure shows codemap at 100% unless the measured value is 1.0 in `docs/_generated/oracle-measurements.json` as `npm run bench:oracle` writes it, and each accuracy figure names its ground truth.
 - Check: `npm run bench:oracle && npm run typecheck && npm run lint && npm run build`
 - Predecessors: T5, T6.
-- Status (2026-12-09): completed; oracle owns every accuracy figure (codemap 149/160 dependents, 8/19 tests, 21/32 Environment, 7/10 hubs; precision 1.0); widgets hold timings only; bench grades against the oracle; agent recall hidden until runs carry `graded_against`; `npm run typecheck`, `npm run lint`, `npm run build`, `cargo test --test cli` exit 0
+- Status (2026-12-10): in_progress; `npm run bench:oracle` exit 0 with `codemap 0.4.0`, and only `generated_at` and `codemap_version` changed. The consumers do not meet the required change: `components/scripts/benchmark-tables.ts` shows agent recall without checking `graded_against`, and no stored run carries it. `.claude/plans/audit-2026-12-10/` task N4 owns the fix.
 
 ## T17. Record bench tool steps and replay them in the race video
 
@@ -258,7 +258,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance: the race shows no step, time or token count that the stored run does not hold.
 - Check: `npm run marketing:assets`
 - Predecessors: T9.
-- Status (2026-12-09): completed; `35121df`, `67ebd8a`, `d8fe626` (Claude blast-radius pair rerun: default 6 calls in 39.6 s, codemap 2 calls in 20.8 s).
+- Status (2026-12-10): in_progress; `npm run marketing:assets` exit 0, but the race end card shows the oracle's dependent and test counts while the replayed run records `148=yes, direct=4/4, tests=8/8` (`scripts/generate-marketing-assets.mts`, race end card), which breaks the acceptance. `.claude/plans/audit-2026-12-10/` task N5 owns the fix.
 
 ## T18. Replace helpers with native calls and remove duplicates
 
@@ -269,7 +269,7 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance: no helper wraps a single native call, and no logic exists twice.
 - Check: `npm run typecheck && npm run lint`
 - Predecessors: T15.
-- Status (2026-12-09): completed; `55fbc37`, `b1e7e11`, `748c936`, `52e59dd`, `41f0c0a`, `72988af`.
+- Status (2026-12-10): in_progress; `npm run typecheck` and `npm run lint` exit 0, but logic still exists twice: `ICONS` in both image generators, `REACT_COMMIT` in three files. `.claude/plans/audit-2026-12-10/` tasks N3 and N5 own the fixes.
 
 ## T19. Fix the codemap misses the TypeScript oracle found
 
@@ -280,4 +280,4 @@ Each task is committed locally on `master` when its check passes. The full verif
 - Acceptance: `npm run bench:oracle` reports the codemap recall for dependents and covering tests as 1 in `docs/_generated/oracle-measurements.json`.
 - Check: `cargo test && npm run bench:oracle`
 - Predecessors: T16.
-- Status (2026-12-09): in_progress; dependents 160 of 160 (`d9b54e6`), covering tests 19 of 19 with 1 false hit (`__tests__/test-utils/validateNoUseBeforeDefine.ts`, which that package's `scripts/jest/main.config.js` excludes and codemap does not read). Open: 12 declarations in Flow files, which oxc 0.160 does not parse (`oxc_parser` `src/diagnostics.rs` line 102); `swc_ecma_parser` 48.1.1 with its `flow` feature parsed 904 of the 910 rejected files in a probe, and adopting it is the user's decision.
+- Status (2026-12-10): in_progress; `npm run bench:oracle` exit 0 with `codemap 0.4.0` keeps `transitive_dependents.codemap.recall` and `covering_tests.codemap.recall` at `1`, which meets the acceptance. The user chose "Keep oxc only". The required Flow behavior is incomplete: `extract` in `src/lang/js.rs` reports `flow` only inside `if ret.fatal_error`, while `oxc_parser` 0.162.0 sets `is_flow_language` on any error, so a Flow file with only recoverable errors is stored as parsed. `.claude/plans/audit-2026-12-10/` task R2 owns the fix.

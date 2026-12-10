@@ -21,7 +21,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
   - Every owner path in `verifier-findings/TASKS.md` exists (`ls`).
 - Check: `node /Users/johnmclaughlin/.claude/skills/planner/scripts/check-plan.mts .claude/plans/verifier-findings`
 - Predecessors: none.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; the plan check exits 0. Rerun on 2026-12-10: `npm run release:verify` (exit 0), `claude plugin validate --strict --profile directory claude/ast-codemap`, `npm run bench:agents -- --payloads-only`, `npm run marketing:receipt -- --all-presets`, `npm run og`, `npm run marketing:assets`, `npm run bench:oracle`, `npm --prefix schemas run generate` and `npm run release:prepare -- 0.4.0`, all exit 0. T1, T2, T3, T5, T6, T8, T9, T10, T11, T13 and T14 are `completed`; T4, T16, T17, T18 and T19 reopened with the task here that owns each gap; T7, T12 and T15 wait on M4.
 
 ## K1. Hermes installs from its own plugin folder
 
@@ -42,7 +42,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
   - `cargo test --test cli plugin_manifests_and_versions_are_consistent` covers the Hermes folder and passes.
 - Check: `cargo test --test cli plugin_manifests_and_versions_are_consistent && npm run release:verify -- --allow-dirty`
 - Predecessors: none.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; `cda81a3`. The `Check:` exits 0 (after an `oxfmt` fix to the bench script). `scan_plugin` on a `git archive` of `hermes/ast-codemap` at `cda81a3`: verdict `safe`, no findings, `(True, 'Allowed (clean scan)')`. `hermes plugins validate --json`: `"ok": true`.
 
 ## K2. Every documented install runs a released binary
 

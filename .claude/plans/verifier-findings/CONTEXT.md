@@ -2,6 +2,8 @@
 
 Facts this plan depends on. Each cites what the planning session read or ran on 2026-12-09 unless a row says otherwise. Line numbers refer to commit `42f83c0`; they move as tasks land, so tasks cite symbols.
 
+Edited 2026-12-10: the hook files named under "Hooks" moved in `0320798` to `claude/ast-codemap/hooks/hooks.json` and `codex/ast-codemap/hooks/hooks.json`, and the Hermes install block in "T12 refresh" is fixed by `hermes/ast-codemap/` (`cda81a3`). Facts re-derived on 2026-12-10 are in [`.claude/plans/audit-2026-12-10/CONTEXT.md`](../audit-2026-12-10/CONTEXT.md).
+
 ## Rules that changed during the previous session
 
 `~/.gemini/config/AGENTS.md` was rewritten on 2026-12-09 at 00:26 (file timestamp). Three changes decide tasks here:
