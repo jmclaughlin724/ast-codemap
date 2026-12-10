@@ -139,9 +139,20 @@ pub struct SqlItem {
     pub line: u32,
 }
 
+/// A statement the parser rejected in a file whose other statements parsed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ParseError {
+    /// 1-based line the rejected statement starts on.
+    pub line: u32,
+    /// The parser's error message.
+    pub reason: String,
+}
+
 pub struct Extracted {
     pub parsed: bool,
     pub unparsed_reason: Option<String>,
+    /// Statements the parser rejected while the rest of the file parsed.
+    pub parse_errors: Vec<ParseError>,
     pub has_tests: bool,
     pub symbols: Vec<Symbol>,
     pub imports: Vec<Import>,
@@ -157,6 +168,7 @@ impl Extracted {
         Extracted {
             parsed: false,
             unparsed_reason: Some(reason.to_string()),
+            parse_errors: Vec::new(),
             has_tests: false,
             symbols: Vec::new(),
             imports: Vec::new(),
@@ -899,10 +911,16 @@ fn write_file(
     tx.execute("DELETE FROM python_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM go_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM sql_items WHERE file_id = ?1", [id])?;
+    tx.execute("DELETE FROM parse_errors WHERE file_id = ?1", [id])?;
     // Only JS/TS populate `x.imports` directly; Rust, Python, Go, and SQL edges are rewritten by
     // their cross-file `link_*` passes.
     if matches!(lang, Lang::TypeScript | Lang::JavaScript) {
         tx.execute("DELETE FROM imports WHERE src = ?1", [id])?;
+    }
+    let mut err =
+        tx.prepare_cached("INSERT INTO parse_errors(file_id, line, reason) VALUES (?1, ?2, ?3)")?;
+    for e in &x.parse_errors {
+        err.execute(params![id, e.line, e.reason])?;
     }
     let mut sym = tx.prepare_cached("INSERT INTO symbols(file_id, name, kind, line, end_line, exported, signature) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
     for s in &x.symbols {

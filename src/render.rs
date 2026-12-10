@@ -420,6 +420,16 @@ pub struct UnparsedFile {
     pub reason: String,
 }
 
+/// A statement the parser rejected in a file whose other statements parsed.
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct RejectedStatement {
+    pub path: String,
+    /// 1-based line the statement starts on.
+    pub line: u32,
+    /// The parser's error message.
+    pub reason: String,
+}
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SymbolOut {
     pub name: String,
@@ -1062,6 +1072,8 @@ pub struct Diagnostics {
     pub unresolved_imports: Vec<UnresolvedImport>,
     /// Source files that failed to parse (`parsed = 0`), with the reason.
     pub unparsed_files: Vec<UnparsedFile>,
+    /// SQL statements the parser rejected in files whose other statements were indexed.
+    pub rejected_statements: Vec<RejectedStatement>,
     pub codeowners_errors: Vec<OwnersError>,
     /// Conditions that limit the index (failed cargo metadata, shallow git history, skipped paths).
     pub index_notes: Vec<String>,
@@ -1165,12 +1177,30 @@ pub fn diagnostics_with_graph(
             }
         }
     }
+    let mut rejected_statements = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT f.path, e.line, e.reason FROM parse_errors e JOIN files f ON f.id = e.file_id ORDER BY f.path, e.line",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let path: String = r.get(0)?;
+            if under(&path, pre) {
+                rejected_statements.push(RejectedStatement {
+                    path,
+                    line: r.get(1)?,
+                    reason: r.get(2)?,
+                });
+            }
+        }
+    }
     let mut out = Diagnostics {
         path_prefix: prefix,
         import_cycles,
         boundary_violations,
         unresolved_imports,
         unparsed_files,
+        rejected_statements,
         codeowners_errors: CodeOwners::load(&ctx.repo.root)?
             .map(|c| c.errors)
             .unwrap_or_default(),
@@ -1185,6 +1215,7 @@ pub fn diagnostics_with_graph(
             &mut out.unresolved_imports,
             &mut out.boundary_violations,
             &mut out.unparsed_files,
+            &mut out.rejected_statements,
             &mut out.import_cycles,
             &mut out.codeowners_errors,
         ],
@@ -1734,6 +1765,15 @@ impl fmt::Display for Diagnostics {
         )?;
         list(
             f,
+            "rejected SQL statements",
+            &self
+                .rejected_statements
+                .iter()
+                .map(|r| format!("{}:{} {}", r.path, r.line, r.reason))
+                .collect::<Vec<_>>(),
+        )?;
+        list(
+            f,
             "CODEOWNERS errors",
             &self
                 .codeowners_errors
@@ -1746,6 +1786,7 @@ impl fmt::Display for Diagnostics {
             && self.boundary_violations.is_empty()
             && self.unresolved_imports.is_empty()
             && self.unparsed_files.is_empty()
+            && self.rejected_statements.is_empty()
             && self.codeowners_errors.is_empty()
         {
             writeln!(f, "no diagnostics")?;

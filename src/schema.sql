@@ -21,6 +21,14 @@ CREATE TABLE IF NOT EXISTS files (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS files_lang ON files(lang);
 
+-- Statements the parser rejected in a file whose other statements parsed (SQL).
+CREATE TABLE IF NOT EXISTS parse_errors (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    line    INTEGER NOT NULL,         -- 1-based line the rejected statement starts on
+    reason  TEXT NOT NULL             -- the parser's error message
+) STRICT;
+CREATE INDEX IF NOT EXISTS parse_errors_file ON parse_errors(file_id);
+
 CREATE TABLE IF NOT EXISTS symbols (
     id        INTEGER PRIMARY KEY,
     file_id   INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,

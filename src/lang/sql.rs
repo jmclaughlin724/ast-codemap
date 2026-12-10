@@ -1,4 +1,4 @@
-//! SQL AST extraction via upstream `sqlparser` (`Parser::parse_sql`, `ast::Visit`, `Statement::to_string`).
+//! SQL AST extraction via upstream `sqlparser` (`Parser::parse_statement`, `ast::Visit`, `Statement::to_string`).
 //!
 //! Extracts DDL symbols (`table`, `view`, `materialized_view`, `function`, `procedure`, `type`,
 //! `trigger`, `index`, `sequence`, `schema`, `policy`), upstream `Statement::to_string()` skeletons,
@@ -20,11 +20,11 @@ use sqlparser::{
         MsSqlDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect, SnowflakeDialect,
     },
     parser::Parser,
-    tokenizer::Span,
+    tokenizer::{Span, Token},
 };
 
 use crate::{
-    inventory::{Extracted, SqlItem, SqlItemKind, Symbol},
+    inventory::{Extracted, ParseError, SqlItem, SqlItemKind, Symbol},
     repo::SqlDialect,
 };
 
@@ -80,10 +80,60 @@ fn dialect_impl(d: SqlDialect) -> Box<dyn Dialect> {
     }
 }
 
-fn parse_statements(src: &str, dialect_cfg: SqlDialect) -> Option<Vec<Statement>> {
+/// The statements one dialect parsed, and the ones it rejected.
+struct Parsed {
+    statements: Vec<Statement>,
+    errors: Vec<ParseError>,
+}
+
+/// Parse `src` one statement at a time, as `Parser::parse_statements` does, but go on after a
+/// statement the parser rejects: record its line and the parser's message, and continue after the
+/// statement's first `;`. `None` when the dialect's tokenizer rejects the file.
+fn parse_each(dialect: &dyn Dialect, src: &str) -> Option<Parsed> {
+    let mut parser = Parser::new(dialect).try_with_sql(src).ok()?;
+    let mut parsed = Parsed {
+        statements: Vec::new(),
+        errors: Vec::new(),
+    };
+    loop {
+        while parser.consume_token(&Token::SemiColon) {}
+        // The index of the statement's first token, not of the whitespace before it, so the
+        // rewind after a rejection stops at this statement and not at the previous `;`.
+        let first = parser.next_token();
+        if first.token == Token::EOF {
+            return Some(parsed);
+        }
+        let start = parser.index() - 1;
+        parser.prev_token();
+        // A statement ends at `;` or at the end of the input, as in `parse_statements`.
+        let statement =
+            parser
+                .parse_statement()
+                .and_then(|statement| match parser.peek_token().token {
+                    Token::SemiColon | Token::EOF => Ok(statement),
+                    _ => parser.expected("end of statement", parser.peek_token()),
+                });
+        match statement {
+            Ok(statement) => parsed.statements.push(statement),
+            Err(e) => {
+                parsed.errors.push(ParseError {
+                    line: line_from_span(first.span, 1),
+                    reason: e.to_string(),
+                });
+                while parser.index() > start {
+                    parser.prev_token();
+                }
+                while !matches!(parser.next_token().token, Token::SemiColon | Token::EOF) {}
+            }
+        }
+    }
+}
+
+/// Parse with the configured dialect, or for `auto` with the first dialect that accepts every
+/// statement, else the one that rejects the fewest.
+fn parse_statements(src: &str, dialect_cfg: SqlDialect) -> Option<Parsed> {
     if dialect_cfg != SqlDialect::Auto {
-        let dialect = dialect_impl(dialect_cfg);
-        return Parser::parse_sql(dialect.as_ref(), src).ok();
+        return parse_each(dialect_impl(dialect_cfg).as_ref(), src);
     }
     let dialects: [Box<dyn Dialect>; 4] = [
         Box::new(PostgreSqlDialect {}),
@@ -91,12 +141,22 @@ fn parse_statements(src: &str, dialect_cfg: SqlDialect) -> Option<Vec<Statement>
         Box::new(MySqlDialect {}),
         Box::new(GenericDialect {}),
     ];
+    let mut best: Option<Parsed> = None;
     for dialect in &dialects {
-        if let Ok(stmts) = Parser::parse_sql(dialect.as_ref(), src) {
-            return Some(stmts);
+        let Some(parsed) = parse_each(dialect.as_ref(), src) else {
+            continue;
+        };
+        if parsed.errors.is_empty() {
+            return Some(parsed);
+        }
+        if best
+            .as_ref()
+            .is_none_or(|b| parsed.errors.len() < b.errors.len())
+        {
+            best = Some(parsed);
         }
     }
-    None
+    best
 }
 
 struct RefCollector<'a> {
@@ -242,9 +302,12 @@ impl Visitor for RefCollector<'_> {
 }
 
 pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
-    let Some(statements) = parse_statements(src, dialect_cfg) else {
+    let Some(Parsed { statements, errors }) = parse_statements(src, dialect_cfg) else {
         return Extracted::unparsed("syntax error");
     };
+    if statements.is_empty() && !errors.is_empty() {
+        return Extracted::unparsed("syntax error");
+    }
 
     let mut symbols: Vec<Symbol> = Vec::new();
     let mut sql_items: Vec<SqlItem> = Vec::new();
@@ -532,6 +595,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
     Extracted {
         parsed: true,
         unparsed_reason: None,
+        parse_errors: errors,
         has_tests: false,
         symbols,
         imports: Vec::new(),
@@ -607,6 +671,85 @@ SELECT * FROM users JOIN orgs ON orgs.id = users.id;
         }
         if refs.contains(&"users") {
             bail!("CTE `users` must not emit a catalog ref: {refs:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn keeps_the_statements_around_one_the_parser_rejects() -> Result<()> {
+        let src = "\
+CREATE TABLE a (id INTEGER);
+CREATE VIRTUAL TABLE f USING fts5(name, content = 'a');
+CREATE TABLE b (id INTEGER REFERENCES a(id));
+";
+        let x = extract(src, SqlDialect::Auto);
+        if !x.parsed {
+            bail!("expected the file to parse, got: {:?}", x.unparsed_reason);
+        }
+        let lines: Vec<(&str, u32)> = x
+            .symbols
+            .iter()
+            .map(|s| (s.name.as_str(), s.line))
+            .collect();
+        if lines != [("a", 1), ("b", 3)] {
+            bail!("unexpected symbols: {lines:?}");
+        }
+        if x.parse_errors.len() != 1
+            || x.parse_errors[0].line != 2
+            || x.parse_errors[0].reason.is_empty()
+        {
+            bail!(
+                "expected one rejected statement on line 2: {:?}",
+                x.parse_errors
+            );
+        }
+        if !x
+            .sql_items
+            .iter()
+            .any(|i| i.kind == SqlItemKind::Ref && i.name == "a")
+        {
+            bail!(
+                "the statement after the rejected one lost its reference: {:?}",
+                x.sql_items
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn parses_codemap_own_index_schema() -> Result<()> {
+        let src = include_str!("../schema.sql");
+        let x = extract(src, SqlDialect::Auto);
+        if !x.parsed {
+            bail!("src/schema.sql did not parse: {:?}", x.unparsed_reason);
+        }
+        let names: Vec<(&str, &str)> = x
+            .symbols
+            .iter()
+            .map(|s| (s.name.as_str(), s.kind.as_str()))
+            .collect();
+        for expected in [
+            ("files", "table"),
+            ("parse_errors", "table"),
+            ("symbols_ai", "trigger"),
+            ("symbols_ad", "trigger"),
+            ("hook_seen", "table"),
+        ] {
+            if !names.contains(&expected) {
+                bail!("missing {expected:?} in {names:?}");
+            }
+        }
+        // sqlparser 0.64 reads FTS5 module arguments as a column list (`parse_create_virtual_table`),
+        // so the one statement it may reject is the virtual table.
+        let source_lines: Vec<&str> = src.lines().collect();
+        for e in &x.parse_errors {
+            let text = usize::try_from(e.line)
+                .ok()
+                .and_then(|l| source_lines.get(l.saturating_sub(1)))
+                .ok_or_else(|| anyhow::anyhow!("no line {}", e.line))?;
+            if !text.starts_with("CREATE VIRTUAL TABLE") {
+                bail!("unexpected rejected statement at line {}: {text}", e.line);
+            }
         }
         Ok(())
     }

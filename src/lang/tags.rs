@@ -441,6 +441,7 @@ pub fn extract(lang: Lang, src: &str, configs: &Configs, worker: &mut Worker) ->
     Ok(Extracted {
         parsed: true,
         unparsed_reason: None,
+        parse_errors: Vec::new(),
         has_tests,
         symbols,
         imports: Vec::new(),

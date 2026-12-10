@@ -592,8 +592,9 @@ fn init_writes_the_config_once_and_keeps_the_index_out_of_git() -> Result<()> {
         );
     }
     let _: IndexOutput = f.json(&["index"])?;
-    if !f.repo.path().join(".codemap/index-v3.sqlite3").is_file() {
-        bail!("missing index-v3.sqlite3");
+    let index = format!(".codemap/index-v{}.sqlite3", codemap::store::SCHEMA_VERSION);
+    if !f.repo.path().join(&index).is_file() {
+        bail!("missing {index}");
     }
     let status = Command::new("git")
         .args(["status", "--porcelain"])
@@ -1173,6 +1174,47 @@ fn rust_mod_edges_do_not_inflate_impact_and_inline_tests_are_reported() -> Resul
     }
     if imp.tests != vec!["src/leaf.rs".to_string()] {
         bail!("unexpected inline tests: {:?}", imp.tests);
+    }
+    Ok(())
+}
+
+#[test]
+fn diagnostics_report_a_rejected_sql_statement_and_index_the_rest() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "db/search.sql",
+        "CREATE TABLE docs (id INTEGER PRIMARY KEY, body TEXT);\n\
+         CREATE VIRTUAL TABLE docs_fts USING fts5(body, content = 'docs');\n\
+         CREATE VIEW recent AS SELECT id FROM docs;\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let diag: Diagnostics = f.json(&["diagnostics"])?;
+    if !diag.unparsed_files.is_empty() {
+        bail!("the file must not be unparsed: {:?}", diag.unparsed_files);
+    }
+    let rejected: Vec<(&str, u32)> = diag
+        .rejected_statements
+        .iter()
+        .map(|r| (r.path.as_str(), r.line))
+        .collect();
+    if rejected != [("db/search.sql", 2)] || diag.rejected_statements[0].reason.is_empty() {
+        bail!(
+            "unexpected rejected statements: {:?}",
+            diag.rejected_statements
+        );
+    }
+    let view: SymbolHits = f.json(&["symbols", "recent"])?;
+    if !view
+        .hits
+        .iter()
+        .any(|h| h.path == "db/search.sql" && h.kind == "view" && h.line == 3)
+    {
+        bail!(
+            "the view after the rejected statement is missing: {:?}",
+            view.hits
+        );
     }
     Ok(())
 }

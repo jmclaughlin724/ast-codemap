@@ -50,6 +50,26 @@
       },
       "required": ["path", "reason"]
     },
+    "RejectedStatement": {
+      "description": "A statement the parser rejected in a file whose other statements parsed.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "line": {
+          "description": "1-based line the statement starts on.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "reason": {
+          "description": "The parser's error message.",
+          "type": "string"
+        }
+      },
+      "required": ["path", "line", "reason"]
+    },
     "OwnersError": {
       "type": "object",
       "properties": {
@@ -103,6 +123,13 @@
         "$ref": "#/$defs/UnparsedFile"
       }
     },
+    "rejected_statements": {
+      "description": "SQL statements the parser rejected in files whose other statements were indexed.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RejectedStatement"
+      }
+    },
     "codeowners_errors": {
       "type": "array",
       "items": {
@@ -126,6 +153,7 @@
     "boundary_violations",
     "unresolved_imports",
     "unparsed_files",
+    "rejected_statements",
     "codeowners_errors",
     "index_notes",
     "truncated"

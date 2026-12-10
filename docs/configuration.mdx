@@ -103,7 +103,7 @@ Controls the SQL dialect used when parsing `.sql`, `.ddl`, and `.pgsql` files (`
 
 ## The `.codemap/` directory [#the-codemap-directory]
 
-`ast-codemap` stores its SQLite index (`index-v3.sqlite3`), JSON Schema (`config.schema.json`), and `--local` config (`config.toml`) inside `.codemap/` at the work-tree root:
+`ast-codemap` stores its SQLite index (`index-v4.sqlite3`), JSON Schema (`config.schema.json`), and `--local` config (`config.toml`) inside `.codemap/` at the work-tree root:
 
 <FileTree>
 
@@ -111,7 +111,7 @@ Controls the SQL dialect used when parsing `.sql`, `.ddl`, and `.pgsql` files (`
   - .gitignore (ignores `*`, preventing any cache file from being committed)
   - config.schema.json (JSON Schema referenced by `#:schema` for Taplo completion)
   - config.toml (only present when initialized with `codemap init --local`)
-  - index-v3.sqlite3 (SQLite WAL database + FTS5 trigram symbol index)
+  - index-v4.sqlite3 (SQLite WAL database + FTS5 trigram symbol index)
 
 </FileTree>
 
