@@ -1,3 +1,4 @@
+mod hook_inputs;
 mod support;
 
 use std::{
@@ -146,116 +147,32 @@ fn hook(action: &str, input: &str) -> Result<()> {
 }
 
 fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
-    use codemap::generated::{
-        claude_code_hooks::{
-            ExitReason, PostToolUseHookInput, PostToolUseHookInputHookEventName,
-            PreToolUseHookInput, PreToolUseHookInputHookEventName, SessionEndHookInput,
-            SessionEndHookInputHookEventName, SessionStartHookInput,
-            SessionStartHookInputHookEventName, SessionStartHookInputSource,
-        },
-        claude_code_tools::FileEditInput,
-    };
-    let dir = dunce::canonicalize(corpus).context("resolving the corpus path")?;
-    let cwd = dir.display().to_string();
-    let file = dir
-        .join("compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts")
-        .display()
-        .to_string();
-    let session_start = serde_json::to_string(&SessionStartHookInput {
-        agent_id: None,
-        agent_type: None,
-        context_tokens: None,
-        cwd: cwd.clone(),
-        effort: None,
-        estimated_cache_write_usd: None,
-        hook_event_name: SessionStartHookInputHookEventName::SessionStart,
-        model: None,
-        permission_mode: None,
-        prompt_cache_likely_expired: None,
-        prompt_id: None,
-        seconds_since_last_response: None,
-        session_id: "bench".to_string(),
-        session_title: None,
-        source: SessionStartHookInputSource::Startup,
-        transcript_path: "/t".to_string(),
-    })?;
-    let edit = serde_json::to_value(&FileEditInput {
-        file_path: file,
-        new_string: "b".to_string(),
-        old_string: "a".to_string(),
-        replace_all: None,
-    })?;
-    let pre_edit_in = |session_id: String| {
-        serde_json::to_string(&PreToolUseHookInput {
-            agent_id: None,
-            agent_type: None,
-            cwd: cwd.clone(),
-            effort: None,
-            hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
-            mcp_server: None,
-            permission_mode: None,
-            prompt_id: None,
-            session_id,
-            tool_input: edit.clone(),
-            tool_name: "Edit".to_string(),
-            tool_use_id: "u".to_string(),
-            transcript_path: "/t".to_string(),
-        })
-    };
-    let pre_edit = pre_edit_in("bench".to_string())?;
+    let inputs = hook_inputs::HookInputs::new(corpus, "bench")?;
+    let pre_edit = inputs.pre_edit("bench")?;
     let run = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("the system clock is before 1970")?
         .as_nanos();
     let mut first_edits: u64 = 0;
-    let post_edit = serde_json::to_string(&PostToolUseHookInput {
-        agent_id: None,
-        agent_type: None,
-        cwd: cwd.clone(),
-        duration_ms: None,
-        effort: None,
-        hook_event_name: PostToolUseHookInputHookEventName::PostToolUse,
-        mcp_server: None,
-        permission_mode: None,
-        prompt_id: None,
-        session_id: "bench".to_string(),
-        tool_input: edit.clone(),
-        tool_name: "Edit".to_string(),
-        tool_response: serde_json::Value::Object(serde_json::Map::new()),
-        tool_use_id: "u".to_string(),
-        transcript_path: "/t".to_string(),
-    })?;
-    let session_end = serde_json::to_string(&SessionEndHookInput {
-        agent_id: None,
-        agent_type: None,
-        cwd: cwd.clone(),
-        effort: None,
-        hook_event_name: SessionEndHookInputHookEventName::SessionEnd,
-        permission_mode: None,
-        prompt_id: None,
-        reason: ExitReason::Other,
-        session_id: "bench".to_string(),
-        transcript_path: "/t".to_string(),
-    })?;
-    hook("session-start", &session_start)?;
+    hook("session-start", &inputs.session_start)?;
     hook("pre-edit", &pre_edit)?;
     let mut group = c.benchmark_group("hooks");
     bench_steps(&mut group, "session_start", || {
-        timed(|| hook("session-start", &session_start))
+        timed(|| hook("session-start", &inputs.session_start))
     })?;
     bench_steps(&mut group, "pre_edit_first", || {
         first_edits += 1;
-        let input = pre_edit_in(format!("bench-first-{run}-{first_edits}"))?;
+        let input = inputs.pre_edit(&format!("bench-first-{run}-{first_edits}"))?;
         timed(|| hook("pre-edit", &input))
     })?;
     bench_steps(&mut group, "pre_edit_repeat", || {
         timed(|| hook("pre-edit", &pre_edit))
     })?;
     bench_steps(&mut group, "post_edit_unchanged", || {
-        timed(|| hook("post-edit", &post_edit))
+        timed(|| hook("post-edit", &inputs.post_edit))
     })?;
     group.finish();
-    hook("session-end", &session_end)
+    hook("session-end", &inputs.session_end)
 }
 
 fn history_bench(c: &mut Criterion) -> Result<()> {

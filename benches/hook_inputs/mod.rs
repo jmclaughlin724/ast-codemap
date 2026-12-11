@@ -1,0 +1,107 @@
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use codemap::generated::{
+    claude_code_hooks::{
+        ExitReason, PostToolUseHookInput, PostToolUseHookInputHookEventName, PreToolUseHookInput,
+        PreToolUseHookInputHookEventName, SessionEndHookInput, SessionEndHookInputHookEventName,
+        SessionStartHookInput, SessionStartHookInputHookEventName, SessionStartHookInputSource,
+    },
+    claude_code_tools::FileEditInput,
+};
+
+pub const EDITED_FILE: &str =
+    "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts";
+
+pub struct HookInputs {
+    pub session_start: String,
+    pub post_edit: String,
+    pub session_end: String,
+    cwd: String,
+    edit: serde_json::Value,
+}
+
+impl HookInputs {
+    pub fn new(corpus: &Path, session_id: &str) -> Result<HookInputs> {
+        let dir = dunce::canonicalize(corpus).context("resolving the corpus path")?;
+        let cwd = dir.display().to_string();
+        let edit = serde_json::to_value(&FileEditInput {
+            file_path: dir.join(EDITED_FILE).display().to_string(),
+            new_string: "b".to_string(),
+            old_string: "a".to_string(),
+            replace_all: None,
+        })?;
+        let session_start = serde_json::to_string(&SessionStartHookInput {
+            agent_id: None,
+            agent_type: None,
+            context_tokens: None,
+            cwd: cwd.clone(),
+            effort: None,
+            estimated_cache_write_usd: None,
+            hook_event_name: SessionStartHookInputHookEventName::SessionStart,
+            model: None,
+            permission_mode: None,
+            prompt_cache_likely_expired: None,
+            prompt_id: None,
+            seconds_since_last_response: None,
+            session_id: session_id.to_string(),
+            session_title: None,
+            source: SessionStartHookInputSource::Startup,
+            transcript_path: "/t".to_string(),
+        })?;
+        let post_edit = serde_json::to_string(&PostToolUseHookInput {
+            agent_id: None,
+            agent_type: None,
+            cwd: cwd.clone(),
+            duration_ms: None,
+            effort: None,
+            hook_event_name: PostToolUseHookInputHookEventName::PostToolUse,
+            mcp_server: None,
+            permission_mode: None,
+            prompt_id: None,
+            session_id: session_id.to_string(),
+            tool_input: edit.clone(),
+            tool_name: "Edit".to_string(),
+            tool_response: serde_json::Value::Object(serde_json::Map::new()),
+            tool_use_id: "u".to_string(),
+            transcript_path: "/t".to_string(),
+        })?;
+        let session_end = serde_json::to_string(&SessionEndHookInput {
+            agent_id: None,
+            agent_type: None,
+            cwd: cwd.clone(),
+            effort: None,
+            hook_event_name: SessionEndHookInputHookEventName::SessionEnd,
+            permission_mode: None,
+            prompt_id: None,
+            reason: ExitReason::Other,
+            session_id: session_id.to_string(),
+            transcript_path: "/t".to_string(),
+        })?;
+        Ok(HookInputs {
+            session_start,
+            post_edit,
+            session_end,
+            cwd,
+            edit,
+        })
+    }
+
+    pub fn pre_edit(&self, session_id: &str) -> Result<String> {
+        Ok(serde_json::to_string(&PreToolUseHookInput {
+            agent_id: None,
+            agent_type: None,
+            cwd: self.cwd.clone(),
+            effort: None,
+            hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
+            mcp_server: None,
+            permission_mode: None,
+            prompt_id: None,
+            session_id: session_id.to_string(),
+            tool_input: self.edit.clone(),
+            tool_name: "Edit".to_string(),
+            tool_use_id: "u".to_string(),
+            transcript_path: "/t".to_string(),
+        })?)
+    }
+}
