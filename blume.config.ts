@@ -86,14 +86,10 @@ export default defineConfig({
       { href: "/benchmarks", icon: "gauge", label: "Benchmarks" },
     ],
   },
+  // `components/Footer.astro` replaces Blume's footer, renders its own link columns and shows
+  // this copyright line.
   footer: {
     copyright: "© 2026 ast-codemap",
-    links: [
-      { label: "Quickstart", href: "/quickstart" },
-      { label: "MCP tools", href: "/mcp-tools" },
-      { label: "Benchmarks", href: "/benchmarks" },
-      { label: "Changelog", href: "/changelog" },
-    ],
   },
   changelog: {
     title: "Changelog",

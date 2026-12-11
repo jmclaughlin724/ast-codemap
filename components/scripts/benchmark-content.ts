@@ -1,7 +1,8 @@
 /**
  * The text `BenchmarkDeck.astro` renders: the five accuracy tasks, the headless agent cards for
  * every task and token-accounting mode, and the Criterion rows. The copy lives here; each figure
- * in it comes from the data files, and every accuracy figure from `oracle-measurements.json`.
+ * in it comes from the data files, and every accuracy figure from `oracle-measurements.json`
+ * except co-change, whose ground truth is the pairs the history fixture plants.
  */
 
 import { posix } from "node:path";
@@ -34,6 +35,7 @@ import {
   PERCENT,
   SECONDS,
   TOKEN_COUNT,
+  barPercent,
   change,
   quotient,
 } from "./format.ts";
@@ -190,9 +192,9 @@ export function accuracyTasks(): AccuracyTask[] {
       label: "05 Co-Changes",
       short: "Git Co-Changes",
       withoutCodemap: {
-        score: `${String(coupling.grep_pairs)} / ${pairCount} pairs`,
+        score: `${String(coupling.grep_pairs)} / ${pairCount} planted fixture pairs`,
         pct: coupling.grep_recall_pct,
-        description: `Grep across .ts source files finds ${String(coupling.grep_pairs)} of the ${pairCount} .ts and .sql pairs the fixture's ${String(coupling.commits)} commits change together.`,
+        description: `No oracle measures co-change; the ground truth is the ${pairCount} .ts and .sql pairs the ${String(coupling.commits)}-commit fixture plants. Grep across .ts source files finds ${String(coupling.grep_pairs)} of them.`,
         stats: [
           { label: "Coupled found", value: String(coupling.grep_pairs) },
           { label: "Missed pairs", value: String(coupling.pairs - coupling.grep_pairs) },
@@ -200,9 +202,9 @@ export function accuracyTasks(): AccuracyTask[] {
         ],
       },
       withCodemap: {
-        score: `${String(coupling.found_pairs)} / ${pairCount} pairs`,
+        score: `${String(coupling.found_pairs)} / ${pairCount} planted fixture pairs`,
         pct: coupling.recall_pct,
-        description: `codemap owners finds ${String(coupling.found_pairs)} of the ${pairCount} pairs the fixture changes together, with ${String(coupling.false_pairs)} false pairs.`,
+        description: `codemap owners finds ${String(coupling.found_pairs)} of the ${pairCount} pairs the fixture plants, with ${String(coupling.false_pairs)} false pairs.`,
         stats: [
           { label: "Commits walked", value: String(coupling.commits) },
           { label: "False pairs", value: String(coupling.false_pairs) },
@@ -245,7 +247,7 @@ export function microRows(): MicroRow[] {
       return {
         name: bench.name,
         latency,
-        barWidth: PERCENT.format(Math.max(5, logShare)),
+        barWidth: PERCENT.format(barPercent(logShare, 5)),
         fast: bench.median_ms < FAST_MS,
         search: `${bench.name} ${latency}`.toLowerCase(),
       };
@@ -509,8 +511,8 @@ function comparisonCard(
   const speed = speedRatio >= 1.05 ? ` · ${MULTIPLE.format(speedRatio)}× faster` : "";
   const recall =
     comparison.defaultRecallPct !== undefined && comparison.codemapRecallPct !== undefined
-      ? ` · ${String(comparison.defaultRecallPct)}% → ${String(comparison.codemapRecallPct)}% answer recall vs the TypeScript oracle`
-      : " · exact AST graph & symbol index";
+      ? ` · ${String(comparison.defaultRecallPct)}% → ${String(comparison.codemapRecallPct)}% file-path recall vs the TypeScript oracle`
+      : "";
   const taskShare = `${String(agent.completed_task_count)}/${String(report.tasks.length)} tasks`;
   return {
     kind: "comparison",
@@ -519,15 +521,15 @@ function comparisonCard(
     subtitle: [subtitle(agent, agent.model), ...(partial ? [taskShare] : [])].join(" · "),
     badge: `${change(diffPct)} tok${speed}`,
     saved: diffPct >= 0,
-    defaultBarWidth: PERCENT.format(Math.max(4, quotient(defaultValue, largest, what) * 100)),
-    codemapBarWidth: PERCENT.format(Math.max(4, quotient(codemapValue, largest, what) * 100)),
+    defaultBarWidth: PERCENT.format(barPercent(quotient(defaultValue, largest, what) * 100, 4)),
+    codemapBarWidth: PERCENT.format(barPercent(quotient(codemapValue, largest, what) * 100, 4)),
     defaultTokens: `${TOKEN_COUNT.format(defaultValue)} tok`,
     defaultSeconds: SECONDS.format(comparison.default.durationMs / 1000),
     codemapTokens: `${TOKEN_COUNT.format(codemapValue)} tok`,
     codemapSeconds: SECONDS.format(comparison.codemap.durationMs / 1000),
     breakdown: breakdown(comparison, speedRatio),
     footnote: partial ? agent.note : undefined,
-    turns: `${String(comparison.default.turns)} → ${String(comparison.codemap.turns)} LLM turns${recall}`,
+    turns: `${String(comparison.default.turns)} → ${String(comparison.codemap.turns)} ${agent.turns_unit ?? "turns"}${recall}`,
   };
 }
 

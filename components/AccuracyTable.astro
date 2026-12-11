@@ -84,22 +84,35 @@ const pairCount = COUNT.format(coupling.pairs);
           </tr>
         )),
       )}
+    </tbody>
+  </table>
+</div>
+
+<p>
+  The co-change task has no oracle: its ground truth is the {pairCount} <code>.ts</code> ↔ <code>.sql</code> pairs that
+  the {COUNT.format(coupling.commits)}-commit history fixture plants, so its recall counts planted fixture pairs, not
+  oracle files.
+</p>
+
+<div class="blume-table-scroll" tabindex="0">
+  <table>
+    <thead>
       <tr>
-        <td><strong>05 Non-Code Co-Changes</strong>: {pairCount} <code>.ts</code> ↔ <code>.sql</code> pairs the {COUNT.format(coupling.commits)}-commit fixture changes together</td>
-        <td><code>git grep -l schema_ -- src/*.ts</code></td>
-        <td><code>{COUNT.format(coupling.grep_pairs)} / {pairCount}</code></td>
-        <td>{PERCENT.format(coupling.grep_recall_pct)}</td>
-        <td>not recorded</td>
-        <td>not recorded</td>
-        <td>{COUNT.format(coupling.pairs - coupling.grep_pairs)}</td>
-        <td>not timed</td>
+        <th>Task &amp; ground truth</th>
+        <th>Search</th>
+        <th>Planted pairs found</th>
+        <th>Recall of planted fixture pairs</th>
+        <th>False pairs</th>
+        <th>Missed</th>
+        <th>In-process time</th>
       </tr>
+    </thead>
+    <tbody>
       <tr>
-        <td><strong>05 Non-Code Co-Changes</strong>: same fixture</td>
+        <td><strong>05 Non-Code Co-Changes</strong>: {pairCount} planted fixture pairs</td>
         <td><strong><code>codemap owners</code></strong></td>
         <td><code>{COUNT.format(coupling.found_pairs)} / {pairCount}</code></td>
         <td>{PERCENT.format(coupling.recall_pct)}</td>
-        <td>not recorded</td>
         <td>{COUNT.format(coupling.false_pairs)}</td>
         <td>{COUNT.format(coupling.pairs - coupling.found_pairs)}</td>
         <td><strong>{MILLISECONDS.format(coupling.ownership_ms)}</strong> (render::ownership)</td>

@@ -14,7 +14,9 @@ import {
   benchAgent,
   benchComparison,
   benchRun,
+  gradedByOracle,
   measuredAgents,
+  oracleRecallPct,
 } from "../../scripts/measurement-lookups.ts";
 import { agentRuns, taskRuns, type CompleteRuns } from "./benchmark-content.ts";
 import { COUNT, MULTIPLE, PERCENT, SECONDS, change, quotient } from "./format.ts";
@@ -121,7 +123,7 @@ export function agentSummaryRows(): AgentSummaryRow[] {
           aggregate.codemap_duration_ms,
           `${agent.id} aggregate duration`,
         ),
-        recall: recallText(aggregate.default_avg_recall_pct, aggregate.codemap_avg_recall_pct),
+        recall: agentRecall(agent),
       };
     });
 }
@@ -159,14 +161,24 @@ function runTurns(run: RunMetrics): string {
   return details.length === 0 ? turns : `${turns} (${details.join(", ")})`;
 }
 
+/** Not graded against the TypeScript oracle, so its stored score measures nothing. */
+const NOT_GRADED = "not graded by the oracle";
+
 function runRecall(run: RunMetrics): string {
-  const recall = run.recall_pct ?? undefined;
+  const recall = oracleRecallPct(run);
   if (recall === undefined) {
-    return NOT_RECORDED;
+    return NOT_GRADED;
   }
   return run.accuracy_detail === undefined
     ? PERCENT.format(recall)
     : `${PERCENT.format(recall)} (${run.accuracy_detail})`;
+}
+
+/** The agent's average file-path recall, when the oracle graded every run it holds. */
+function agentRecall(agent: AgentBenchSummary): string {
+  return gradedByOracle(agent)
+    ? recallText(agent.aggregate.default_avg_recall_pct, agent.aggregate.codemap_avg_recall_pct)
+    : NOT_GRADED;
 }
 
 function runRow(task: string, run: RunMetrics, totalChange: string, wallTime: string): RunRow {
@@ -252,7 +264,7 @@ function aggregateRow(agent: AgentBenchSummary): RunRow {
       pairTotal(runs, (run) => run.cost_usd ?? undefined),
       (usd) => `$${usd.toFixed(2)}`,
     ),
-    recall: recallText(aggregate.default_avg_recall_pct, aggregate.codemap_avg_recall_pct),
+    recall: agentRecall(agent),
   };
 }
 

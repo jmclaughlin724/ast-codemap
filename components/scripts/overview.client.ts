@@ -64,8 +64,11 @@ function createPixelField(root: HTMLElement, canvas: HTMLCanvasElement): PixelFi
   };
 
   const fillCell = (column: number, row: number, alpha: number): void => {
-    context.fillStyle = `rgba(242, 106, 27, ${alpha.toFixed(3)})`;
+    // The theme owns the brand colour (`theme.css`, `--brand`), in light and dark mode alike.
+    context.fillStyle = getComputedStyle(root).getPropertyValue("--brand");
+    context.globalAlpha = alpha;
     context.fillRect(column * CELL + 1, row * CELL + 1, CELL - 1, CELL - 1);
+    context.globalAlpha = 1;
   };
 
   const draw = (): void => {

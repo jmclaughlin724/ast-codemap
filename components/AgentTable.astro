@@ -15,9 +15,9 @@ const notes = rows.flatMap((row) => (row.note === undefined ? [] : [{ name: row.
         <th>Total Δ</th>
         <th>Fresh + output tokens (Without → With)</th>
         <th>Fresh Δ</th>
-        <th>LLM turns / tool calls</th>
+        <th>Turns / tool calls</th>
         <th>Wall time (Without → With)</th>
-        <th>Avg recall</th>
+        <th>Avg file-path recall vs the oracle</th>
       </tr>
     </thead>
     <tbody>

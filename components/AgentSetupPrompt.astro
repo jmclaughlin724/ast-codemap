@@ -2,6 +2,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { withBase } from "blume/components/islands/base-path.ts";
+import claudeHooks from "../claude/ast-codemap/hooks/hooks.json";
+import codexHooks from "../codex/ast-codemap/hooks/hooks.json";
 
 interface Props {
   compact?: boolean;
@@ -45,7 +47,7 @@ const AGENTS: [AgentPromptItem, ...AgentPromptItem[]] = [
     id: "claude",
     name: "Claude Code",
     shortName: "Claude Code",
-    badge: "Plugin + 6 hooks",
+    badge: `Plugin + ${String(Object.keys(claudeHooks.hooks).length)} hook events`,
     icon: withBase("/agents/claude.svg"),
     file: "setup-ast-codemap-claude.prompt.txt",
     prompt: readReadmePrompt("<strong>Claude Code</strong>"),
@@ -54,7 +56,7 @@ const AGENTS: [AgentPromptItem, ...AgentPromptItem[]] = [
     id: "codex",
     name: "OpenAI Codex",
     shortName: "OpenAI Codex",
-    badge: "Plugin + hooks",
+    badge: `Plugin + ${String(Object.keys(codexHooks.hooks).length)} hook events`,
     icon: withBase("/agents/codex.svg"),
     file: "setup-ast-codemap-codex.prompt.txt",
     prompt: readReadmePrompt("<strong>OpenAI Codex</strong>"),

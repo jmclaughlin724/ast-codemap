@@ -16,12 +16,8 @@ const agents = measuredAgents(report);
     </thead>
     <tbody>
       <tr>
-        <td><strong>Hardware</strong></td>
-        <td>Apple M4 Max (14 cores), 36 GB RAM, macOS arm64</td>
-      </tr>
-      <tr>
         <td><strong>Toolchain &amp; build</strong></td>
-        <td>Rust 1.100.1 (MSRV 1.98), <code>release</code> profile (<code>lto = "thin"</code>, <code>codegen-units = 1</code>)</td>
+        <td>The Rust toolchain <code>rust-toolchain.toml</code> pins, <code>release</code> profile as <code>Cargo.toml</code> sets it</td>
       </tr>
       <tr>
         <td><strong>Benchmark harnesses</strong></td>

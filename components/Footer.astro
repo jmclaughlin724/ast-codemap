@@ -1,14 +1,19 @@
 ---
 import { withBase } from "blume/components/islands/base-path.ts";
+import type { FooterConfig } from "blume/core/config-input.ts";
+import { resolveLocalizable } from "blume/core/localizable.ts";
 import { pluginRepository, pluginVersion } from "./scripts/measurements.ts";
 
 interface Props {
-  footer?: unknown;
+  /** `footer` from `blume.config.ts`; this override renders its `copyright` line. */
+  footer?: FooterConfig | null;
   locale?: string;
   site?: { title: string };
   navigation?: { repoUrl?: string };
   ui?: unknown;
 }
+
+const copyright = Astro.props.footer?.copyright;
 
 const columns = [
   {
@@ -194,7 +199,7 @@ const platforms = [
 
     <!-- Bottom mono status bar -->
     <div class="co-label flex flex-col gap-2 px-1 pt-2 sm:flex-row sm:items-center sm:justify-between md:col-span-6 lg:col-span-12">
-      <p class="m-0">&copy; 2026 ast-codemap</p>
+      {copyright !== undefined && <p class="m-0">{resolveLocalizable(copyright, Astro.props.locale)}</p>}
     </div>
   </div>
 </footer>

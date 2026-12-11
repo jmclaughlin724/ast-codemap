@@ -63,6 +63,14 @@ export const MULTIPLE = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 1,
 });
 
+/**
+ * The length, in percent of the scale, of the bar for a value at `share` percent: a measured zero
+ * draws no bar, and any other value at least `minimum` percent, so a small value stays visible.
+ */
+export function barPercent(share: number, minimum: number): number {
+  return share === 0 ? 0 : Math.max(minimum, share);
+}
+
 /** `numerator / denominator`; a zero denominator is a data error, not a value to render. */
 export function quotient(numerator: number, denominator: number, what: string): number {
   if (denominator === 0) {

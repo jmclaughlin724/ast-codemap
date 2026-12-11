@@ -62,14 +62,15 @@ export function syncModes(): SyncMode[] {
     {
       id: "edit",
       tab: `1-File Edit · ${MILLISECONDS.format(postEdit)}`,
-      stages: ALL_STAGES,
-      connectors: ALL_CONNECTORS,
-      statSkip: "1 file parsed",
+      // `inventory::sync_file` neither walks the tree nor stats other files.
+      stages: "3 4 5 6",
+      connectors: "3 4 5",
+      statSkip: "no tree walk",
       query: `1 file updated · ${MILLISECONDS.format(postEdit)}`,
       latency: MILLISECONDS.format(postEdit),
       barWidth: share(postEdit),
       description:
-        "Only the 1 modified file hashes, parses, re-links edges, and commits atomically.",
+        "The post-edit hook hashes, parses and re-links only the edited file; the median is the whole hook process for an edit that left the file's content unchanged.",
     },
   ];
 }
