@@ -106,6 +106,9 @@ jobs:
         run: |
           sdk_claude=$(dirname "$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json')")")
           PATH="$sdk_claude:$PATH" npm run check:repository
+      # The project hooks' generated files and settings match their actions, and the hook cases pass.
+      - name: Project Claude Code hooks
+        run: npm run check:hooks
       - name: Doctor, check, validate, build, and audit docs
         run: npm run doctor && npm run check && npm run validate && npm run build && npm run audit
       - name: Self-diagnostics

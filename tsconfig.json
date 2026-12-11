@@ -23,6 +23,6 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": [".blume/.astro/types.d.ts", "**/*"],
+  "include": [".blume/.astro/types.d.ts", "**/*", ".claude/hooks/**/*"],
   "exclude": [".blume", "target", "dist", "node_modules", "schemas/node_modules"]
 }
