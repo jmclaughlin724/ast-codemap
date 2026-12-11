@@ -86,6 +86,8 @@ pub struct Import {
 #[strum(serialize_all = "snake_case")]
 pub enum RustItemKind {
     Mod,
+    /// The value of a `#[path = "..."]` attribute on the `mod name;` item at the same line.
+    ModPath,
     Use,
     Path,
     BinExe,
@@ -217,7 +219,9 @@ impl Extractors {
             Lang::TypeScript | Lang::JavaScript => {
                 js::extract(abs, &repo.root, src, &self.resolvers, js_workspaces)
             }
-            Lang::Rust | Lang::Python | Lang::Go => tags::extract(lang, src, &self.tags, worker),
+            Lang::Rust | Lang::Python | Lang::Go => {
+                tags::extract(lang, abs, src, &self.tags, worker)
+            }
             Lang::Sql => Ok(sql::extract(src, repo.config.sql.dialect)),
         }
     }
@@ -949,10 +953,16 @@ fn read_extractor_identity() -> Result<String> {
 
 /// Notes recorded by the cross-file and history passes (failed metadata, shallow history, etc.).
 pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
-    ["rust_note", "js_note", "npm_note", "history_note"]
-        .iter()
-        .filter_map(|k| get_meta(conn, k).transpose())
-        .collect()
+    [
+        "rust_note",
+        "js_note",
+        "npm_note",
+        "go_note",
+        "history_note",
+    ]
+    .iter()
+    .filter_map(|k| get_meta(conn, k).transpose())
+    .collect()
 }
 
 fn write_non_code_file(tx: &Transaction<'_>, rel: &str, stamp: Stamp) -> Result<i64> {
@@ -1384,9 +1394,21 @@ fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) 
                 });
             }
         }
-        let edges = go::link(&files, &all_files, &items, &modules);
+        let edges = go::link(&files, &all_files, &items, &modules.modules);
         replace_edges(tx, Lang::Go, edges.iter().map(|e| (e.src, &e.import)))?;
         set_meta(tx, "go_fingerprint", go_fp)?;
+        if modules.errors.is_empty() {
+            delete_meta(tx, "go_note")?;
+        } else {
+            set_meta(
+                tx,
+                "go_note",
+                &format!(
+                    "go.mod files that could not be read (their imports are external): {}",
+                    modules.errors.join("; ")
+                ),
+            )?;
+        }
         Ok(())
     })
 }

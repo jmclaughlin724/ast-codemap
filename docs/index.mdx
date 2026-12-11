@@ -45,13 +45,13 @@ sidebar:
 
 Every supported ecosystem is indexed into the same local SQLite graph, including mixed-language monorepos. See [How it works](/how-it-works#language-extractors-and-module-resolvers) for AST parser and module-resolver internals.
 
-| Language                    | Workspaces & manifests                                                | Test conventions                                                                      | External tools required |
-| --------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------- |
-| **TypeScript / JavaScript** | `package.json` workspaces & `#imports`, `tsconfig.json` `paths`       | AST-detected `test`/`it`/`describe`/`suite` calls                                     | None                    |
-| **Rust**                    | `Cargo.toml` workspaces & crate targets                               | Cargo test targets, `#[test]` / `#[cfg(test)]`, `CARGO_BIN_EXE_`                      | `cargo` on `PATH`       |
-| **Python**                  | `pyproject.toml` (PEP 621, Poetry, PDM, Hatch), `src/` & flat layouts | AST-detected `pytest` / `unittest` definitions                                        | None                    |
-| **Go**                      | `go.mod` modules                                                      | AST-detected `Test*`/`Benchmark*`/`Example*`/`Fuzz*` in `*_test.go`                   | None                    |
-| **SQL**                     | `.sql`, `.ddl`, `.pgsql` (`[sql].dialect = "auto"` or 9 dialects)     | Embedded query & co-change links (`sqlx::query_file*!`, `include_str!`, `//go:embed`) | None                    |
+| Language                    | Workspaces & manifests                                                  | Test conventions                                                                      | External tools required |
+| --------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------- |
+| **TypeScript / JavaScript** | `package.json` workspaces & `#imports`, `tsconfig.json` `paths`         | AST-detected `test`/`it`/`describe`/`suite` calls                                     | None                    |
+| **Rust**                    | `Cargo.toml` workspaces & crate targets                                 | Cargo test targets, `#[test]` / `#[cfg(test)]`, `CARGO_BIN_EXE_`                      | `cargo` on `PATH`       |
+| **Python**                  | `pyproject.toml` (the PEP 621 `[project]` table), `src/` & flat layouts | AST-detected `pytest` / `unittest` definitions                                        | None                    |
+| **Go**                      | `go.mod` modules                                                        | AST-detected `Test*`/`Benchmark*`/`Example*`/`Fuzz*` in `*_test.go`                   | None                    |
+| **SQL**                     | `.sql`, `.ddl`, `.pgsql` (`[sql].dialect = "auto"` or 9 dialects)       | Embedded query & co-change links (`sqlx::query_file*!`, `include_str!`, `//go:embed`) | None                    |
 
 ## Where to go next
 

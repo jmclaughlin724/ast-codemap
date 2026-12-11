@@ -39,12 +39,13 @@ The first `SessionStart` hook indexes the source tree automatically and kicks of
 <Tab title="Rust">
   - **Workspaces & targets**: Discovers every library, binary, example, benchmark, and integration
   test target via `cargo metadata --no-deps` for each `Cargo.toml` workspace root. - **Inline
-  modules, tests & embedded SQL**: Resolves `mod` (including `#[path = "..."]`), `use` trees,
-  qualified paths (`crate::...`), `CARGO_BIN_EXE_` integration tests, inline `#[cfg(test)]` modules,
-  and file-relative `include_str!`/`include_bytes!` or `CARGO_MANIFEST_DIR`-relative
-  `sqlx::query_file*!` edges so `file_context` and `impact` link Rust code directly to `.sql` and
-  embedded assets. - **No sibling blast-radius inflation**: `mod` containment edges link `lib.rs` to
-  submodules without pulling unrelated siblings into transitive `impact`.
+  modules, tests & embedded SQL**: Resolves `mod` (including `#[path = "..."]` on a `mod name;`
+  declaration), `use` trees, qualified paths (`crate::...`), `CARGO_BIN_EXE_` integration tests,
+  inline `#[cfg(test)]` modules, and file-relative `include!`/`include_str!`/`include_bytes!` or
+  `CARGO_MANIFEST_DIR`-relative `sqlx::query_file*!` edges so `file_context` and `impact` link Rust
+  code directly to `.sql` and embedded assets. - **No sibling blast-radius inflation**: `mod`
+  containment edges link `lib.rs` to submodules without pulling unrelated siblings into transitive
+  `impact`.
 </Tab>
 
 <Tab title="Python">
@@ -52,17 +53,20 @@ The first `SessionStart` hook indexes the source tree automatically and kicks of
   PEP 420 namespaces resolve natively with no Python interpreter or `ruff` on `PATH`. - **Type-only
   guards**: Imports inside `if TYPE_CHECKING:` remain visible in `file_context` while never
   triggering false runtime import cycles in `diagnostics`. - **Project scripts**: Reads
-  `pyproject.toml` (`[project.scripts]`, Poetry, PDM, Hatch) so `project_info` surfaces runnable
-  commands automatically.
+  `pyproject.toml`'s PEP 621 `[project.scripts]` and `[project.gui-scripts]` so `project_info`
+  surfaces runnable commands automatically; tool-specific tables such as `[tool.poetry.scripts]` are
+  not read.
 </Tab>
 
 <Tab title="Go">
   - **Module resolution**: Reads `go.mod` via `gomod-parser` with no `go` toolchain required on
-  `PATH`. - **Package tests & `//go:embed`**: `*_test.go` files link automatically to same-package
-  production `.go` files, and `//go:embed` file, glob, and `all:` directory directives link embedded
-  `.sql` queries and assets into `file_context` and `impact`. - **Diagnostics**: Missing
-  intra-module package imports appear in `diagnostics.unresolved_imports`; standard-library and
-  third-party packages are classified as external.
+  `PATH`; a `go.mod` it cannot read is listed in `diagnostics.index_notes`. - **Package tests &
+  `//go:embed`**: `*_test.go` files link automatically to same-package production `.go` files, and
+  `//go:embed` patterns link the files they embed, as the `embed` package documents (a named file
+  whatever its name, a named directory without its `.` and `_` entries unless `all:`), into
+  `file_context` and `impact`. - **Diagnostics**: Missing intra-module package imports appear in
+  `diagnostics.unresolved_imports`; standard-library and third-party packages are classified as
+  external.
 </Tab>
 
   <Tab title="SQL">

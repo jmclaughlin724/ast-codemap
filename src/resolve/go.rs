@@ -63,26 +63,44 @@ pub fn parse_go_mod(mod_dir: &str, text: &str) -> Result<ParsedGoMod> {
     Ok(ParsedGoMod { module, replaces })
 }
 
-/// Discover Go modules (`module_path -> work-tree relative dir`) from all `go.mod` files.
-pub fn discover_modules(root: &Path, go_mods: &[&str]) -> Vec<(String, String)> {
-    let mut mods = Vec::new();
+/// The Go modules of the work tree, and each `go.mod` that could not be read.
+#[derive(Debug, Default)]
+pub struct Modules {
+    /// `module_path -> work-tree relative dir`, longest module path first so nested modules win.
+    pub modules: Vec<(String, String)>,
+    /// A `go.mod` that could not be read or parsed, with the reason. Its module's imports are
+    /// treated as external.
+    pub errors: Vec<String>,
+}
+
+/// Discover Go modules from all `go.mod` files.
+pub fn discover_modules(root: &Path, go_mods: &[&str]) -> Modules {
+    let mut out = Modules::default();
     for rel in go_mods {
-        let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
-            continue;
+        let text = match std::fs::read_to_string(root.join(rel)) {
+            Ok(text) => text,
+            Err(e) => {
+                out.errors.push(format!("{rel}: {e}"));
+                continue;
+            }
         };
         let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
-        let Ok(parsed) = parse_go_mod(dir, &text) else {
-            continue;
+        let parsed = match parse_go_mod(dir, &text) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                out.errors.push(format!("{rel}: {e:#}"));
+                continue;
+            }
         };
         if let Some(m) = parsed.module {
-            mods.push((m, dir.to_string()));
+            out.modules.push((m, dir.to_string()));
         }
-        mods.extend(parsed.replaces);
+        out.modules.extend(parsed.replaces);
     }
-    // Longest module prefix first so nested modules win.
-    mods.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
-    mods.dedup_by(|a, b| a.0 == b.0);
-    mods
+    out.modules
+        .sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+    out.modules.dedup_by(|a, b| a.0 == b.0);
+    out
 }
 
 /// Find work-tree relative directories under `mod_dir` containing a non-test `package main` file,
@@ -140,12 +158,21 @@ pub fn main_packages(root: &Path, go_files: &[(String, bool)], mod_dir: &str) ->
     dirs.into_iter().collect()
 }
 
+/// The work-tree files one `//go:embed` pattern embeds, as the `embed` package documents (Go 1.26
+/// `src/embed/embed.go`, "Directives"). The pattern is a `path.Match` pattern relative to the
+/// source file's directory. A file it names is embedded, whatever its name: "`image/*` embeds
+/// `image/.tempfile` while `image` does not". A directory it names embeds every file below it,
+/// "except that files with names beginning with '.' or '_' are excluded", which also holds for the
+/// directories it walks; an `all:` prefix keeps them.
 fn resolve_go_embed(src_dir: &str, raw: &str, all_files: &BTreeSet<String>) -> Vec<String> {
-    let (include_hidden, pat) = raw
+    let (all, pat) = raw
         .strip_prefix("all:")
         .map_or((false, raw), |rest| (true, rest));
+    // "Patterns may not contain '.' or '..' or empty path elements, nor may they begin or end with
+    // a slash."
     if pat.is_empty()
         || pat.starts_with('/')
+        || pat.ends_with('/')
         || pat.split('/').any(|s| matches!(s, "" | "." | ".."))
     {
         return Vec::new();
@@ -155,53 +182,32 @@ fn resolve_go_embed(src_dir: &str, raw: &str, all_files: &BTreeSet<String>) -> V
     } else {
         format!("{src_dir}/{pat}")
     };
-    if all_files.contains(&full) {
-        return vec![full];
-    }
-    let dir_prefix = format!("{full}/");
-    let has_dir_children = all_files.iter().any(|p| p.starts_with(&dir_prefix));
-    if has_dir_children {
-        return all_files
-            .iter()
-            .filter(|p| {
-                let Some(rel) = p.strip_prefix(&dir_prefix) else {
-                    return false;
-                };
-                include_hidden
-                    || !rel
+    let Ok(glob) = GlobBuilder::new(&full).literal_separator(true).build() else {
+        return Vec::new();
+    };
+    let matcher = glob.compile_matcher();
+    all_files
+        .iter()
+        .filter(|file| {
+            // The file itself, or the shallowest of its directories, that the pattern names.
+            let ends = file
+                .match_indices('/')
+                .map(|(i, _)| i)
+                .chain(std::iter::once(file.len()));
+            for end in ends {
+                if !matcher.is_match(&file[..end]) {
+                    continue;
+                }
+                let below = file.get(end + 1..).unwrap_or_default();
+                return all
+                    || !below
                         .split('/')
-                        .any(|seg| seg.starts_with('.') || seg.starts_with('_'))
-            })
-            .cloned()
-            .collect();
-    }
-    if pat.contains(['*', '?', '['])
-        && let Ok(glob) = GlobBuilder::new(&full).literal_separator(true).build()
-    {
-        let matcher = glob.compile_matcher();
-        return all_files
-            .iter()
-            .filter(|p| {
-                if !matcher.is_match(p.as_str()) {
-                    return false;
-                }
-                if include_hidden {
-                    return true;
-                }
-                let rel = if src_dir.is_empty() {
-                    p.as_str()
-                } else {
-                    p.strip_prefix(&format!("{src_dir}/")).unwrap_or(p.as_str())
-                };
-                !rel.split('/').zip(pat.split('/')).any(|(seg, pseg)| {
-                    (seg.starts_with('.') || seg.starts_with('_'))
-                        && !(pseg.starts_with('.') || pseg.starts_with('_'))
-                })
-            })
-            .cloned()
-            .collect();
-    }
-    Vec::new()
+                        .any(|name| name.starts_with('.') || name.starts_with('_'));
+            }
+            false
+        })
+        .cloned()
+        .collect()
 }
 
 /// Resolve Go `import` specs, `//go:embed` directives, and same-package test relationships
@@ -473,11 +479,59 @@ mod tests {
         }) {
             bail!("missing go:embed edge");
         }
-        if edges
+        // A file the pattern names is embedded whatever its name ("`image/*` embeds
+        // `image/.tempfile`", Go `src/embed/embed.go`).
+        if !edges
             .iter()
             .any(|e| e.import.target.as_deref() == Some("cmd/app/migrations/_hidden.sql"))
         {
-            bail!("without `all:`, `_`-prefixed files must be excluded per pkg.go.dev/embed");
+            bail!("`migrations/*.sql` names cmd/app/migrations/_hidden.sql, so it is embedded");
+        }
+        Ok(())
+    }
+
+    /// The examples of Go's `src/embed/embed.go`, "Directives".
+    #[test]
+    fn go_embed_walks_directories_as_the_embed_package_documents() -> Result<()> {
+        let files: BTreeSet<String> = [
+            "server/image/logo.png",
+            "server/image/.tempfile",
+            "server/image/dir/photo.png",
+            "server/image/dir/.tempfile",
+            "server/image/_draft/a.png",
+            "server/html/index.html",
+        ]
+        .map(String::from)
+        .into();
+        let embed = |pattern: &str| resolve_go_embed("server", pattern, &files);
+        let want =
+            |paths: &[&str]| -> Vec<String> { paths.iter().map(|p| p.to_string()).collect() };
+        // `image/*` embeds `image/.tempfile` while `image` does not; neither embeds
+        // `image/dir/.tempfile`. A directory the pattern names is walked from itself, so
+        // `image/_draft`, which `image/*` names, is walked (`path != file` in `resolveEmbed`,
+        // `cmd/go/internal/load/pkg.go`).
+        let star = embed("image/*");
+        if star
+            != want(&[
+                "server/image/.tempfile",
+                "server/image/_draft/a.png",
+                "server/image/dir/photo.png",
+                "server/image/logo.png",
+            ])
+        {
+            bail!("image/*: {star:?}");
+        }
+        let dir = embed("image");
+        if dir != want(&["server/image/dir/photo.png", "server/image/logo.png"]) {
+            bail!("image: {dir:?}");
+        }
+        // `all:image` embeds both `image/.tempfile` and `image/dir/.tempfile`.
+        let all = embed("all:image");
+        if all.len() != 5 || !all.contains(&"server/image/dir/.tempfile".to_string()) {
+            bail!("all:image: {all:?}");
+        }
+        if embed("html/index.html") != want(&["server/html/index.html"]) || !embed(".").is_empty() {
+            bail!("a file path names one file, and `.` is not a pattern");
         }
         Ok(())
     }

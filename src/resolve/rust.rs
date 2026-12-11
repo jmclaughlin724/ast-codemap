@@ -195,6 +195,28 @@ pub fn mod_candidates(file: &str, inline: &[String], name: &str, mod_rs: bool) -
     [join(format!("{name}.rs")), join(format!("{name}/mod.rs"))]
 }
 
+/// The file `#[path = "..."]` names for `mod name;` declared in `file` inside the inline modules
+/// `inline` (the Rust Reference, "The `path` attribute"): relative to the source file's directory;
+/// inside inline module blocks the inline modules are directories, after a directory named for the
+/// module itself when `file` is not a mod-rs file. A `#[path]` on an inline module block is not
+/// read, so a `mod name;` inside one resolves as if it had none.
+pub fn path_attr_target(file: &str, inline: &[String], path: &str, mod_rs: bool) -> Option<String> {
+    let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
+    let mut base: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    if !inline.is_empty() {
+        if !mod_rs {
+            base.push(
+                file.rsplit('/')
+                    .next()
+                    .unwrap_or(file)
+                    .trim_end_matches(".rs"),
+            );
+        }
+        base.extend(inline.iter().map(String::as_str));
+    }
+    join_rel(&base.join("/"), path)
+}
+
 fn nearest_manifest_dir<'a>(path: &str, manifest_dirs: &'a [String]) -> &'a str {
     let mut dir = path.rsplit_once('/').map_or("", |(d, _)| d);
     loop {
@@ -243,7 +265,18 @@ pub fn link(
                 .or_insert_with(|| module.clone());
             file_of.insert(module.clone(), file.clone());
             let mod_rs = is_mod_rs(&file, &roots);
-            for i in by_file.get(file.as_str()).into_iter().flatten() {
+            let entries = by_file.get(file.as_str()).map_or(&[][..], Vec::as_slice);
+            let mod_paths: HashMap<(u32, &[String]), &str> = entries
+                .iter()
+                .filter(|i| i.item.kind == RustItemKind::ModPath)
+                .map(|i| {
+                    (
+                        (i.item.line, i.item.inline.as_slice()),
+                        i.item.text.as_str(),
+                    )
+                })
+                .collect();
+            for i in entries {
                 for depth in 1..=i.item.inline.len() {
                     file_of
                         .entry(module.child(&i.item.inline[..depth]))
@@ -252,10 +285,14 @@ pub fn link(
                 if i.item.kind != RustItemKind::Mod {
                     continue;
                 }
-                let Some(child) = mod_candidates(&file, &i.item.inline, &i.item.text, mod_rs)
-                    .into_iter()
-                    .find(|c| files.contains(c))
-                else {
+                let child = match mod_paths.get(&(i.item.line, i.item.inline.as_slice())) {
+                    Some(path) => path_attr_target(&file, &i.item.inline, path, mod_rs)
+                        .filter(|c| files.contains(c)),
+                    None => mod_candidates(&file, &i.item.inline, &i.item.text, mod_rs)
+                        .into_iter()
+                        .find(|c| files.contains(c)),
+                };
+                let Some(child) = child else {
                     continue;
                 };
                 edges.push(Linked {
@@ -306,7 +343,7 @@ pub fn link(
 
     for i in items {
         match i.item.kind {
-            RustItemKind::Mod => continue,
+            RustItemKind::Mod | RustItemKind::ModPath => continue,
             RustItemKind::BinExe => {
                 if let Some(&bin_root) = bins.get(i.item.text.as_str())
                     && files.contains(bin_root)
@@ -447,30 +484,32 @@ pub fn link(
                 name if file_of.contains_key(&here.child(&[name.to_string()])) => {
                     (here.clone(), &segs[..])
                 }
-                name if resolve_lib(here.krate, name).is_some() => (
-                    Module {
-                        krate: resolve_lib(here.krate, name).unwrap(),
-                        path: Vec::new(),
-                    },
-                    &segs[1..],
-                ),
-                _ => {
-                    if !is_path {
-                        edges.push(Linked {
-                            src: i.file_id,
-                            import: Import {
-                                specifier: clean.to_string(),
-                                target: None,
-                                kind: ImportKind::Use,
-                                line: i.item.line,
-                                external: true,
-                                weight: 1,
-                                symbols: String::new(),
-                            },
-                        });
+                name => match resolve_lib(here.krate, name) {
+                    Some(krate) => (
+                        Module {
+                            krate,
+                            path: Vec::new(),
+                        },
+                        &segs[1..],
+                    ),
+                    None => {
+                        if !is_path {
+                            edges.push(Linked {
+                                src: i.file_id,
+                                import: Import {
+                                    specifier: clean.to_string(),
+                                    target: None,
+                                    kind: ImportKind::Use,
+                                    line: i.item.line,
+                                    external: true,
+                                    weight: 1,
+                                    symbols: String::new(),
+                                },
+                            });
+                        }
+                        continue;
                     }
-                    continue;
-                }
+                },
             }
         };
         let mut target = file_of.get(&base).cloned();
@@ -557,6 +596,58 @@ mod tests {
             if got != want {
                 bail!("mod_candidates mismatch: got {got:?}, want {want:?}");
             }
+        }
+        Ok(())
+    }
+
+    /// The tables of the Rust Reference, "The `path` attribute".
+    #[test]
+    fn path_attributes_follow_the_reference() -> anyhow::Result<()> {
+        use anyhow::bail;
+        let none: &[String] = &[];
+        let inline = ["inline".to_string()];
+        for (file, within, path, mod_rs, want) in [
+            ("src/a/b.rs", none, "foo.rs", false, "src/a/foo.rs"),
+            ("src/a/mod.rs", none, "foo.rs", true, "src/a/foo.rs"),
+            (
+                "src/a/b.rs",
+                &inline[..],
+                "other.rs",
+                false,
+                "src/a/b/inline/other.rs",
+            ),
+            (
+                "src/a/mod.rs",
+                &inline[..],
+                "other.rs",
+                true,
+                "src/a/inline/other.rs",
+            ),
+        ] {
+            let got = path_attr_target(file, within, path, mod_rs);
+            if got.as_deref() != Some(want) {
+                bail!("#[path = {path:?}] in {file} {within:?}: got {got:?}, want {want}");
+            }
+        }
+        let files: HashSet<String> = ["src/lib.rs", "src/impls/unix.rs"].map(String::from).into();
+        let crates = vec![Crate {
+            name: "app".to_string(),
+            root: "src/lib.rs".to_string(),
+            manifest_dir: String::new(),
+            lib: true,
+            bin_name: None,
+            deps: Vec::new(),
+        }];
+        let items = vec![
+            item(1, "src/lib.rs", RustItemKind::ModPath, &[], "impls/unix.rs"),
+            item(1, "src/lib.rs", RustItemKind::Mod, &[], "sys"),
+        ];
+        let edges = link(&files, &files, &items, &crates, &[]);
+        if !edges
+            .iter()
+            .any(|e| e.import.target.as_deref() == Some("src/impls/unix.rs"))
+        {
+            bail!("`#[path = \"impls/unix.rs\"] mod sys;` must link src/impls/unix.rs: {edges:?}");
         }
         Ok(())
     }

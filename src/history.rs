@@ -186,16 +186,21 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
     if same_params && last == Some(head) {
         return Ok(HistoryReport::default());
     }
+    // The counts extend from the stored head only when it is an ancestor of HEAD. A stored head that
+    // git has since pruned (after a rewrite) has no merge base, so the counts are rebuilt; any other
+    // failure of the traversal is an error (`merge_base`: "Traversal failures are returned as
+    // errors").
     let incremental = match last {
-        Some(old) if same_params => git
+        Some(old) if same_params && git.has_object(old) => git
             .merge_base(old, head)
-            .ok()
-            .flatten()
+            .context("finding the merge base of the stored history head and HEAD")?
             .is_some_and(|b| b.detach() == old),
         _ => false,
     };
 
-    let shallow = git.is_shallow().unwrap_or(false);
+    let shallow = git
+        .is_shallow()
+        .context("reading whether the repository is a shallow clone")?;
     let index = git.index_or_empty()?;
     let cache = git.compute_object_cache_size_for_tree_diffs(&index);
     git.object_cache_size_if_unset(cache);

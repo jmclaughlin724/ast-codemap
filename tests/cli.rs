@@ -1077,6 +1077,78 @@ fn go_imports_cycles_boundaries_tests_and_manifest_metadata() -> Result<()> {
     Ok(())
 }
 
+/// `go test` selects `*_test.go` files; a `Test` function in another file is package code, so the
+/// package keeps its importers.
+#[test]
+fn a_go_test_function_outside_a_test_file_is_package_code() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("go.mod", "module example.com/app\n\ngo 1.23\n")?;
+    f.write(
+        "main.go",
+        "package main\n\nimport \"example.com/app/db\"\n\nfunc main() { db.Open() }\n",
+    )?;
+    f.write(
+        "db/db.go",
+        "package db\n\nfunc Open() {}\n\n// TestConnection checks a live connection; it is not a Go test.\nfunc TestConnection() bool { return true }\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let d: Diagnostics = f.json(&["diagnostics"])?;
+    if !d.unresolved_imports.is_empty() {
+        bail!("unexpected unresolved imports: {:?}", d.unresolved_imports);
+    }
+    let ctx: FileContext = f.json(&["context", "main.go"])?;
+    if !ctx.imports.iter().any(|i| i.path == "db/db.go") {
+        bail!("main.go must import db/db.go: {:?}", ctx.imports);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_go_mod_that_does_not_parse_is_an_index_note() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("go.mod", "module\n")?;
+    f.write("main.go", "package main\n\nfunc main() {}\n")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let d: Diagnostics = f.json(&["diagnostics"])?;
+    if !d
+        .index_notes
+        .iter()
+        .any(|n| n.starts_with("go.mod files that could not be read") && n.contains("go.mod: "))
+    {
+        bail!("expected a note for go.mod: {:?}", d.index_notes);
+    }
+    Ok(())
+}
+
+/// npm takes a string `bin` under the package's `name`; without a `name` the reader refuses it.
+#[test]
+fn a_bin_field_the_reader_refuses_is_the_manifest_error() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("package.json", r#"{"bin":"cli.js"}"#)?;
+    f.write("cli.js", "export const run = 1;\n")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let proj: ProjectInfo = f.json(&["project"])?;
+    let npm = proj
+        .manifests
+        .iter()
+        .find(|m| m.path == "package.json")
+        .ok_or_else(|| anyhow!("missing package.json manifest: {:?}", proj.manifests))?;
+    if !npm
+        .error
+        .as_deref()
+        .is_some_and(|e| e.starts_with("reading the bin field of package.json"))
+    {
+        bail!("expected the bin error: {npm:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn incremental_js_sync_and_mcp_stay_accurate_on_file_create_and_delete() -> Result<()> {
     let f = Fixture::new()?;

@@ -76,7 +76,7 @@ CREATE INDEX IF NOT EXISTS imports_target ON imports(target);
 -- resolved into `imports` by resolve::rust.
 CREATE TABLE IF NOT EXISTS rust_items (
     file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-    kind    TEXT NOT NULL,            -- RustItemKind: 'mod', 'use', 'path', or 'bin_exe'
+    kind    TEXT NOT NULL,            -- RustItemKind ('mod', 'mod_path', 'use', 'path', 'bin_exe', 'include', 'manifest_include')
     inline  TEXT NOT NULL,            -- enclosing inline modules, '::'-joined ('' at file level)
     text    TEXT NOT NULL,
     line    INTEGER NOT NULL

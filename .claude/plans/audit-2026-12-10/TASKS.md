@@ -136,7 +136,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
   - Each other fixed finding has a test that fails without its fix (`cargo test`).
 - Check: `cargo test && cargo clippy --all-targets -- -D warnings`
 - Predecessors: none.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; the `Check:` exits 0 (`63` library and `57` CLI tests). Nine new tests each failed with their fix reverted: the `TestConnection` fixture reported `example.com/app/db` unresolved, `db/conn.go` was a test file, `all:image` lost its subtree, `#[path = "impls/unix.rs"] mod sys;` linked nothing, `include!` gave no item, the recovered Python error gave no row, `cfg(all(test, unix))` was not test code, the broken `go.mod` gave no note, and the name-less string `bin` gave no manifest error. `//go:embed` follows Go 1.26 (`src/embed/embed.go`, and `resolveEmbed` in `cmd/go/internal/load/pkg.go`, which walks a named directory from itself, so `image/*` embeds `image/_draft/a.png`); the old test pinned the wrong rule. sqlx macro names and argument positions come from sqlx 0.9.1 on docs.rs. Not covered by a failing test: the history change, which keeps the rebuild for a pruned stored head (`has_object`) and passes other `merge_base` and `is_shallow` errors up (no fixture produces a traversal error), and the `resolve_lib` rebind, which changes no behavior. `#[path]` on an inline module block is not followed; `docs/how-it-works.mdx` says so. Symbol-kind docs now match the installed `tags.scm` captures (no Rust `const`/`static`, no Go `const`/`var`/alias, Python `constant`); Python manifests are PEP 621 only.
 
 ## R5. Agent hooks report what their docs promise for every agent
 

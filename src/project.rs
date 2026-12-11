@@ -76,30 +76,32 @@ fn npm(root: &Path, rel: &str) -> Result<ManifestInfo> {
             .map(|(name, command)| Script { name, command })
             .collect();
     }
-    if let Ok(deno_pkg) = deno_package_json::PackageJson::load_from_string(abs.clone(), &raw)
-        && let Ok(bins) = deno_pkg.resolve_bins()
-    {
-        let pkg_dir = abs.parent().unwrap_or(root);
-        match bins {
-            PackageJsonBins::Directory(d) => {
-                let display = d
+    // A `bin` the reader refuses (a string `bin` without `name`, `resolve_bins`) is the manifest's
+    // error; the rest of the manifest is still read.
+    let bins = deno_package_json::PackageJson::load_from_string(abs.clone(), &raw)
+        .map_err(anyhow::Error::from)
+        .and_then(|deno_pkg| Ok(deno_pkg.resolve_bins()?));
+    let pkg_dir = abs.parent().unwrap_or(root);
+    match bins {
+        Ok(PackageJsonBins::Directory(d)) => {
+            let display = d
+                .strip_prefix(pkg_dir)
+                .ok()
+                .and_then(rel_string)
+                .unwrap_or_else(|| d.display().to_string());
+            info.entry_points.push(format!("bin: {display}"));
+        }
+        Ok(PackageJsonBins::Bins(m)) => {
+            for (k, p) in m {
+                let display = p
                     .strip_prefix(pkg_dir)
                     .ok()
                     .and_then(rel_string)
-                    .unwrap_or_else(|| d.display().to_string());
-                info.entry_points.push(format!("bin: {display}"));
-            }
-            PackageJsonBins::Bins(m) => {
-                for (k, p) in m {
-                    let display = p
-                        .strip_prefix(pkg_dir)
-                        .ok()
-                        .and_then(rel_string)
-                        .unwrap_or_else(|| p.display().to_string());
-                    info.entry_points.push(format!("bin {k}: {display}"));
-                }
+                    .unwrap_or_else(|| p.display().to_string());
+                info.entry_points.push(format!("bin {k}: {display}"));
             }
         }
+        Err(e) => info.error = Some(format!("reading the bin field of {rel}: {e:#}")),
     }
     if let Some(m) = v.main {
         info.entry_points.push(format!("main: {}", m.display()));
@@ -309,6 +311,8 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
     let pkg_paths: Vec<String> = pkg_stmt
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    // A `package.json` that cannot be read or parsed adds no entry point here; the sync reports it
+    // (the `npm_note` index note) and `project_info` shows it as that manifest's `error`.
     for rel in pkg_paths {
         let abs = repo.root.join(&rel);
         let Ok(text) = std::fs::read_to_string(&abs) else {
