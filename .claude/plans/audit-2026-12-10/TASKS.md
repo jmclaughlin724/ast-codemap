@@ -363,7 +363,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
 - Acceptance: every job passes on the pushed `HEAD` (`gh run view <run-id>`). Edited 2026-12-10: S1 removed the one expected failure, the `symbols_fts` statement that `sqlparser` rejected.
 - Check: `gh run watch <run-id> --exit-status`
 - Predecessors: M1.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-11): completed; `git push origin master` sent `1cbfedd..669ed83`. CI run `48720529039` failed only `Rust (windows-latest)`, in "Verify the PowerShell launchers (Windows)". GitHub appends `exit $LASTEXITCODE` to a pwsh step, and that step's last probe exits 1 by design. `8f1fd10` ends the step with `exit 0`, and a pwsh 7.7.0 run under the same wrapper shows a failing check still exits 1. CI run `48721593136` on `8f1fd10` passed all five jobs, and the Pages run `48721593059` passed.
 
 ## M3. Cut v0.4.0
 
@@ -375,7 +375,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
 - Acceptance: the K2 probe prints `codemap 0.4.0` for each plugin folder.
 - Check: `npm run release:cut`
 - Predecessors: M2.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-11): pending; blocked: `release:cut` refuses a working tree with uncommitted changes (`scripts/release.mts`, `cmdCut`), and at 00:42 local time 77 tracked files and `docs/adr/` held uncommitted work of the running sessions "Delete code comments with oxlint ratchet" (`local_c675de7c`) and "ast-codemap real-environment tests" (`local_8905c43f`). Once they commit, CI must pass on the new `HEAD` before the cut, because the cut tags `HEAD`.
 
 ## M4. Finish the verifier-findings benchmark refresh and verifier run
 
