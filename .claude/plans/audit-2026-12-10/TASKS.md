@@ -375,7 +375,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
 - Acceptance: the K2 probe prints `codemap 0.4.0` for each plugin folder.
 - Check: `npm run release:cut`
 - Predecessors: M2.
-- Status (2026-12-11): pending; blocked: `release:cut` refuses a working tree with uncommitted changes (`scripts/release.mts`, `cmdCut`), and at 00:42 local time 77 tracked files and `docs/adr/` held uncommitted work of the running sessions "Delete code comments with oxlint ratchet" (`local_c675de7c`) and "ast-codemap real-environment tests" (`local_8905c43f`). Once they commit, CI must pass on the new `HEAD` before the cut, because the cut tags `HEAD`.
+- Status (2026-12-11): completed; v0.4.0 is published from `84c0a2b`: release run `48772723973` passed, `gh release view v0.4.0` shows 7 assets (published 11:39:31Z), crates.io serves 0.4.0, `docs.yml` run `48775317931` passed, and `bb0e2b2` pins both marketplaces to v0.4.0. The K2 probe printed `codemap 0.4.0` for the claude, codex, antigravity and hermes folders with `PATH=/usr/bin:/bin` and an empty `PLUGIN_DATA`, each downloading `bin/v0.4.0/codemap`. Fixes the cut needed, by `.github/RELEASING.md`: `b383304` (changelog), `c5452ca` (project hooks run on Bash, user 2026-12-11: "BASH MUST LIVE IN THE HOOK"), `9341810` (no benchmark in the release scripts, `~/.claude/AGENTS.md` "Scope"), `527b073` (ETXTBSY in two tests, rust-lang/rust#114554; release run `48751872094` failed on aarch64 Linux), `84c0a2b` (clear an unpublished tag before verify) and `d0449b3` (CI run `48772720435` failed the pin check on the tagged commit, which cannot pin itself).
 
 ## M4. Finish the verifier-findings benchmark refresh and verifier run
 
