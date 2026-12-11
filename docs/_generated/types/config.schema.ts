@@ -15,7 +15,6 @@ export interface Config {
   history?: HistoryConfig;
   session_start?: SessionStartConfig;
   pagerank?: PageRankConfig;
-  sql?: SqlConfig;
 }
 export interface BoundaryRule {
   name: string;
@@ -85,20 +84,4 @@ export interface PageRankConfig {
    * Convergence tolerance: iteration stops when the L1 change is below `tol` times the node count.
    */
   tol?: number;
-}
-export interface SqlConfig {
-  /**
-   * SQL dialect for `.sql` / `.ddl` / `.pgsql` extraction (`auto` tries common dialects).
-   */
-  dialect?:
-    | "auto"
-    | "postgres"
-    | "sqlite"
-    | "mysql"
-    | "bigquery"
-    | "snowflake"
-    | "duckdb"
-    | "mssql"
-    | "clickhouse"
-    | "ansi";
 }

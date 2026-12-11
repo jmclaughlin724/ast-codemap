@@ -319,7 +319,7 @@ fn is_direct_declaration_member(lang: Lang, node: Node<'_>) -> bool {
                 || (parent.kind() == "type_declaration"
                     && parent.parent().is_some_and(|gp| gp.kind() == "source_file"))
         }
-        Lang::TypeScript | Lang::JavaScript | Lang::Sql => false,
+        Lang::TypeScript | Lang::JavaScript => false,
     }
 }
 
@@ -346,7 +346,7 @@ pub fn extract(
         Lang::Rust => (&configs.rust_lang, &configs.rust_tags),
         Lang::Python => (&configs.python_lang, &configs.python_tags),
         Lang::Go => (&configs.go_lang, &configs.go_tags),
-        Lang::TypeScript | Lang::JavaScript | Lang::Sql => {
+        Lang::TypeScript | Lang::JavaScript => {
             anyhow::bail!("{lang} is not extracted by tree-sitter")
         }
     };
@@ -396,7 +396,7 @@ pub fn extract(
                 }
             }
             Lang::Go => go_node_kind(node).map_or_else(tagged, Ok)?,
-            Lang::TypeScript | Lang::JavaScript | Lang::Sql => tagged()?,
+            Lang::TypeScript | Lang::JavaScript => tagged()?,
         };
         let exported = match lang {
             Lang::Rust => {
@@ -413,7 +413,7 @@ pub fn extract(
             }
             Lang::Python => !name.starts_with('_'),
             Lang::Go => name.chars().next().is_some_and(char::is_uppercase),
-            Lang::TypeScript | Lang::JavaScript | Lang::Sql => false,
+            Lang::TypeScript | Lang::JavaScript => false,
         };
         let signature = src
             .get(tag.line_range.clone())
@@ -512,7 +512,7 @@ pub fn extract(
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| name.ends_with("_test.go"));
         }
-        Lang::TypeScript | Lang::JavaScript | Lang::Sql => {}
+        Lang::TypeScript | Lang::JavaScript => {}
     }
 
     if root.has_error()
@@ -542,7 +542,6 @@ pub fn extract(
         rust_items,
         python_items,
         go_items,
-        sql_items: Vec::new(),
     })
 }
 

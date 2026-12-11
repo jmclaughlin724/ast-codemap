@@ -1367,49 +1367,10 @@ fn rust_mod_edges_do_not_inflate_impact_and_inline_tests_are_reported() -> Resul
     Ok(())
 }
 
+/// `.sql` files are tracked like other non-code files: code links to them, and they have owners and
+/// history, but codemap reads no symbols from them.
 #[test]
-fn diagnostics_report_a_rejected_sql_statement_and_index_the_rest() -> Result<()> {
-    let f = Fixture::new()?;
-    f.write(
-        "db/search.sql",
-        "CREATE TABLE docs (id INTEGER PRIMARY KEY, body TEXT);\n\
-         CREATE VIRTUAL TABLE docs_fts USING fts5(body, content = 'docs');\n\
-         CREATE VIEW recent AS SELECT id FROM docs;\n",
-    )?;
-    f.init()?;
-    f.commit_all("Ada", "initial")?;
-
-    let diag: Diagnostics = f.json(&["diagnostics"])?;
-    if !diag.unparsed_files.is_empty() {
-        bail!("the file must not be unparsed: {:?}", diag.unparsed_files);
-    }
-    let rejected: Vec<(&str, u32)> = diag
-        .rejected_statements
-        .iter()
-        .map(|r| (r.path.as_str(), r.line))
-        .collect();
-    if rejected != [("db/search.sql", 2)] || diag.rejected_statements[0].reason.is_empty() {
-        bail!(
-            "unexpected rejected statements: {:?}",
-            diag.rejected_statements
-        );
-    }
-    let view: SymbolHits = f.json(&["symbols", "recent"])?;
-    if !view
-        .hits
-        .iter()
-        .any(|h| h.path == "db/search.sql" && h.kind == "view" && h.line == 3)
-    {
-        bail!(
-            "the view after the rejected statement is missing: {:?}",
-            view.hits
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn sql_indexing_cross_language_embeds_and_non_code_ownership_context_hooks() -> Result<()> {
+fn code_links_to_non_code_files_with_owners_context_and_hooks() -> Result<()> {
     let f = Fixture::new()?;
     f.write(
         "Cargo.toml",
@@ -1471,39 +1432,15 @@ fn sql_indexing_cross_language_embeds_and_non_code_ownership_context_hooks() -> 
     f.commit_all("Ada", "ignore tmp.log")?;
 
     let users_sym: SymbolHits = f.json(&["symbols", "users"])?;
-    if !users_sym
-        .hits
-        .iter()
-        .any(|h| h.path == "db/001_users.sql" && h.kind == "table")
-    {
-        bail!("missing users table: {:?}", users_sym.hits);
+    if users_sym.hits.iter().any(|h| h.path.starts_with("db/")) {
+        bail!(
+            "codemap reads no symbols from .sql files: {:?}",
+            users_sym.hits
+        );
     }
-    let view_sym: SymbolHits = f.json(&["symbols", "active_users"])?;
-    if !view_sym
-        .hits
-        .iter()
-        .any(|h| h.path == "db/002_active.sql" && h.kind == "view")
-    {
-        bail!("missing active_users view: {:?}", view_sym.hits);
-    }
-    let map: RepoMap = f.json(&["map", "--focus", "db"])?;
-    let db_files: Vec<&str> = map
-        .files
-        .iter()
-        .map(|m| m.path.as_str())
-        .filter(|p| p.starts_with("db/"))
-        .collect();
-    if db_files.first().copied() != Some("db/001_users.sql") {
-        bail!("unexpected db_files: {db_files:?}");
-    }
-    let schema_skel = map
-        .files
-        .iter()
-        .find(|m| m.path == "db/001_users.sql")
-        .map(|m| m.skeleton.as_str())
-        .unwrap_or_default();
-    if !schema_skel.contains("email TEXT NOT NULL") {
-        bail!("unexpected SQL skeleton: {schema_skel}");
+    let schema: FileContext = f.json(&["context", "db/001_users.sql"])?;
+    if schema.lang.is_some() {
+        bail!("expected db/001_users.sql lang=None, got {:?}", schema.lang);
     }
 
     let diag: Diagnostics = f.json(&["diagnostics"])?;
@@ -1554,20 +1491,25 @@ fn sql_indexing_cross_language_embeds_and_non_code_ownership_context_hooks() -> 
         bail!("package-lock.json must be marked generated via .gitattributes");
     }
 
-    let sql_imp: Impact = f.json(&["impact", "db/001_users.sql"])?;
-    let sql_deps: Vec<&str> = sql_imp.dependents.iter().map(|d| d.path.as_str()).collect();
-    for expected in [
-        "db/002_active.sql",
-        "db/all.sql",
-        "src/lib.rs",
-        "store/queries/q.sql",
-        "store/embed.go",
-        "tests/db_test.rs",
+    for (target, expected) in [
+        (
+            "db/001_users.sql",
+            ["src/lib.rs", "tests/db_test.rs"].as_slice(),
+        ),
+        (
+            "db/002_active.sql",
+            ["src/lib.rs", "tests/db_test.rs"].as_slice(),
+        ),
+        ("store/queries/q.sql", ["store/embed.go"].as_slice()),
+        ("db/all.sql", [].as_slice()),
     ] {
-        if !sql_deps.contains(&expected) {
-            bail!("missing {expected} in {sql_deps:?}");
+        let imp: Impact = f.json(&["impact", target])?;
+        let deps: Vec<&str> = imp.dependents.iter().map(|d| d.path.as_str()).collect();
+        if deps != expected {
+            bail!("{target}: expected dependents {expected:?}, got {deps:?}");
         }
     }
+    let sql_imp: Impact = f.json(&["impact", "db/001_users.sql"])?;
     if !sql_imp.tests.contains(&"tests/db_test.rs".to_string()) {
         bail!("missing tests/db_test.rs in {:?}", sql_imp.tests);
     }
@@ -1581,11 +1523,12 @@ fn sql_indexing_cross_language_embeds_and_non_code_ownership_context_hooks() -> 
     }
 
     let proj: ProjectInfo = f.json(&["project"])?;
-    if proj.languages.get("sql").copied() != Some(4) {
-        bail!("expected 4 sql files, got {:?}", proj.languages);
+    if proj.languages.keys().any(|l| l == "sql") {
+        bail!("sql is not a parsed language: {:?}", proj.languages);
     }
-    if proj.other_files < 3 {
-        bail!("expected >= 3 other_files, got {}", proj.other_files);
+    // 4 .sql files, docs/glossary.md, web/config.json and the manifests and dotfiles.
+    if proj.other_files < 6 {
+        bail!("expected >= 6 other_files, got {}", proj.other_files);
     }
 
     let root = f.root()?;
@@ -1717,13 +1660,13 @@ fn javascript_files_oxc_cannot_fully_read_are_reported_without_failing_the_sync(
     {
         bail!("unexpected unparsed_files: {unparsed:?}");
     }
-    let rejected: Vec<(&str, u32)> = d
-        .rejected_statements
+    let recovered: Vec<(&str, u32)> = d
+        .parse_errors
         .iter()
         .map(|r| (r.path.as_str(), r.line))
         .collect();
-    if rejected != [("src/separator.js", 1)] {
-        bail!("expected the recovered error in src/separator.js: {rejected:?}");
+    if recovered != [("src/separator.js", 1)] {
+        bail!("expected the recovered error in src/separator.js: {recovered:?}");
     }
     let ctx: FileContext = f.json(&["context", "src/separator.js"])?;
     if !ctx.parsed {
@@ -3959,7 +3902,7 @@ fn thousands(n: usize) -> String {
 }
 
 /// Whether `word` occurs in `text` with no letter, digit or `_` next to it, so `Go` does not
-/// match inside `Google` and `SQL` does not match inside `SQLite`.
+/// match inside `Google`.
 fn contains_word(text: &str, word: &str) -> bool {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     text.match_indices(word).any(|(at, _)| {

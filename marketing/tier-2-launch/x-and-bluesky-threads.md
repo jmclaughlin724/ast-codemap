@@ -66,7 +66,7 @@ _(258 chars)_
 ```text
 One local Rust binary (#![forbid(unsafe_code)], 0 cloud bytes):
 
-• Languages: TS/JS (oxc), Rust, Python, Go, SQL + git history (gix)
+• Languages: TS/JS (oxc), Rust, Python, Go + git history (gix) for every file
 • Delivery: 7 MCP tools + SessionStart / PreToolUse / PostToolUse hooks
 • Works in Claude, Codex, Antigravity, Hermes & CI
 ```
@@ -120,14 +120,12 @@ ast-codemap pairs 7 MCP tools with automatic lifecycle hooks:
 
 _(Reply with link: `https://jmclaughlin724.github.io/ast-codemap/hooks`)_
 
-### Day +6 — Rust + Oxc + Cross-Language SQL Architecture Post
-
-_(275 chars)_
+### Day +6 — Rust + Oxc + Cross-Language Embed Links Post
 
 ```text
-Small systems detail we shipped in ast-codemap v0.3.1:
+Small systems detail in ast-codemap:
 
-It parses SQL (9 dialects via sqlparser) AND links Rust `sqlx::query_file!` / `include_str!` and Go `//go:embed` straight into the AST blast-radius graph.
+It links Rust `sqlx::query_file!` / `include_str!` and Go `//go:embed` to the `.sql` files they load, straight into the AST blast-radius graph.
 
 Edit a `.sql` migration -> your agent sees its callers & tests.
 ```

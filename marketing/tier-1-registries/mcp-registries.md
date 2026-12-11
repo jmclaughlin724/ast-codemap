@@ -39,7 +39,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 - **One-Line Tagline (99 chars):**
   > Local Rust AST import graph, blast radius, tests, CODEOWNERS & git co-changes for AI coding agents.
 - **Short Description (~70 words):**
-  > `ast-codemap` replaces blind `Glob`/`Grep` exploration with a single local Rust + SQLite v3 binary (`codemap`). It parses TypeScript, JavaScript, Rust, Python, Go, and SQL — plus `CODEOWNERS` and rename-aware `.git` co-change history — into a local index that an incremental `stat` sync keeps fresh. Exposes 7 read-only MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`) alongside native lifecycle hooks for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent.
+  > `ast-codemap` replaces blind `Glob`/`Grep` exploration with a single local Rust + SQLite v3 binary (`codemap`). It parses TypeScript, JavaScript, Rust, Python, and Go — plus `CODEOWNERS` and rename-aware `.git` co-change history for every tracked file — into a local index that an incremental `stat` sync keeps fresh. Exposes 7 read-only MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`) alongside native lifecycle hooks for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent.
 - **Categories / Tags:** `developer-tools`, `code-analysis`, `ast`, `git`, `monorepo`, `refactoring`, `rust`, `sqlite`, `local-first`
 - **Logo / Icon URL:** `https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/assets/icon.png`
 - **Social Preview URL:** `https://jmclaughlin724.github.io/ast-codemap/og/social-card.png`
@@ -81,7 +81,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
    - **Editorial Note for PulseMCP Weekly Newsletter:**
      > Worth flagging for the weekly newsletter: `ast-codemap` v0.3.1 includes reproducible headless A/B MCP benchmarks across 4 agent harnesses (Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent) on `facebook/react`, where every harness used fewer total session tokens, and documents real MCP wire-size lessons (including eliminating Antigravity disk spillovers and Codex dual-serializing `content` + `structuredContent`). Live benchmark tables: https://jmclaughlin724.github.io/ast-codemap/benchmarks
 4. **mcp.so (`https://mcp.so/submit`)** & **Cursor Directory (`https://cursor.directory/mcp`):**
-   - Submit using the shared fields and `mcpServers` JSON above; highlight zero cloud bytes and TypeScript/JS/Rust/Python/Go/SQL monorepo support.
+   - Submit using the shared fields and `mcpServers` JSON above; highlight zero cloud bytes and TypeScript/JS/Rust/Python/Go monorepo support.
 
 ---
 

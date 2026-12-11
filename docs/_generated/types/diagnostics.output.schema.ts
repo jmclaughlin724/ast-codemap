@@ -15,10 +15,9 @@ export interface DiagnosticsOutput {
    */
   unparsed_files: UnparsedFile[];
   /**
-   * SQL statements the parser rejected, and JavaScript or TypeScript errors the parser recovered
-   * from, in files that were otherwise indexed.
+   * Syntax errors the parser recovered from, in files that were otherwise indexed.
    */
-  rejected_statements: RejectedStatement[];
+  parse_errors: ParseErrorOut[];
   codeowners_errors: OwnersError[];
   /**
    * Conditions that limit the index (failed cargo metadata, shallow git history, skipped paths).
@@ -42,13 +41,12 @@ export interface UnparsedFile {
   reason: string;
 }
 /**
- * A statement the parser rejected (SQL), or an error it recovered from (JavaScript and
- * TypeScript), in a file that was otherwise indexed.
+ * A syntax error the parser recovered from in a file that was otherwise indexed.
  */
-export interface RejectedStatement {
+export interface ParseErrorOut {
   path: string;
   /**
-   * 1-based line the statement starts on.
+   * 1-based line of the error.
    */
   line: number;
   /**

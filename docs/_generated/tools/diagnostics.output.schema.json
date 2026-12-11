@@ -50,15 +50,15 @@
       },
       "required": ["path", "reason"]
     },
-    "RejectedStatement": {
-      "description": "A statement the parser rejected (SQL), or an error it recovered from (JavaScript and\nTypeScript), in a file that was otherwise indexed.",
+    "ParseErrorOut": {
+      "description": "A syntax error the parser recovered from in a file that was otherwise indexed.",
       "type": "object",
       "properties": {
         "path": {
           "type": "string"
         },
         "line": {
-          "description": "1-based line the statement starts on.",
+          "description": "1-based line of the error.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -123,11 +123,11 @@
         "$ref": "#/$defs/UnparsedFile"
       }
     },
-    "rejected_statements": {
-      "description": "SQL statements the parser rejected, and JavaScript or TypeScript errors the parser recovered\nfrom, in files that were otherwise indexed.",
+    "parse_errors": {
+      "description": "Syntax errors the parser recovered from, in files that were otherwise indexed.",
       "type": "array",
       "items": {
-        "$ref": "#/$defs/RejectedStatement"
+        "$ref": "#/$defs/ParseErrorOut"
       }
     },
     "codeowners_errors": {
@@ -153,7 +153,7 @@
     "boundary_violations",
     "unresolved_imports",
     "unparsed_files",
-    "rejected_statements",
+    "parse_errors",
     "codeowners_errors",
     "index_notes",
     "truncated"

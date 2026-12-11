@@ -439,12 +439,11 @@ pub struct UnparsedFile {
     pub reason: String,
 }
 
-/// A statement the parser rejected (SQL), or an error it recovered from (JavaScript and
-/// TypeScript), in a file that was otherwise indexed.
+/// A syntax error the parser recovered from in a file that was otherwise indexed.
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct RejectedStatement {
+pub struct ParseErrorOut {
     pub path: String,
-    /// 1-based line the statement starts on.
+    /// 1-based line of the error.
     pub line: u32,
     /// The parser's error message.
     pub reason: String,
@@ -462,8 +461,8 @@ pub struct SymbolOut {
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct FileContext {
     pub path: String,
-    /// Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`, `sql`), or `None` for
-    /// tracked non-AST work-tree files (docs, glossaries, configs, schemas, assets).
+    /// Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`), or `None` for tracked
+    /// non-AST work-tree files (SQL, docs, glossaries, configs, schemas, assets).
     pub lang: Option<String>,
     /// Nearest manifest of the file's ecosystem.
     pub package: Option<String>,
@@ -1108,9 +1107,8 @@ pub struct Diagnostics {
     pub unresolved_imports: Vec<UnresolvedImport>,
     /// Source files that failed to parse (`parsed = 0`), with the reason.
     pub unparsed_files: Vec<UnparsedFile>,
-    /// SQL statements the parser rejected, and JavaScript or TypeScript errors the parser recovered
-    /// from, in files that were otherwise indexed.
-    pub rejected_statements: Vec<RejectedStatement>,
+    /// Syntax errors the parser recovered from, in files that were otherwise indexed.
+    pub parse_errors: Vec<ParseErrorOut>,
     pub codeowners_errors: Vec<OwnersError>,
     /// Conditions that limit the index (failed cargo metadata, shallow git history, skipped paths).
     pub index_notes: Vec<String>,
@@ -1211,7 +1209,7 @@ pub fn diagnostics(
             }
         }
     }
-    let mut rejected_statements = Vec::new();
+    let mut parse_errors = Vec::new();
     {
         let mut stmt = conn.prepare(
             "SELECT f.path, e.line, e.reason FROM parse_errors e JOIN files f ON f.id = e.file_id ORDER BY f.path, e.line",
@@ -1220,7 +1218,7 @@ pub fn diagnostics(
         while let Some(r) = rows.next()? {
             let path: String = r.get(0)?;
             if under(&path, pre) {
-                rejected_statements.push(RejectedStatement {
+                parse_errors.push(ParseErrorOut {
                     path,
                     line: r.get(1)?,
                     reason: r.get(2)?,
@@ -1234,7 +1232,7 @@ pub fn diagnostics(
         boundary_violations,
         unresolved_imports,
         unparsed_files,
-        rejected_statements,
+        parse_errors,
         codeowners_errors: CodeOwners::load(&ctx.repo.root)?
             .map(|c| c.errors)
             .unwrap_or_default(),
@@ -1249,7 +1247,7 @@ pub fn diagnostics(
             &mut out.unresolved_imports,
             &mut out.boundary_violations,
             &mut out.unparsed_files,
-            &mut out.rejected_statements,
+            &mut out.parse_errors,
             &mut out.import_cycles,
             &mut out.codeowners_errors,
         ],
@@ -1801,9 +1799,9 @@ impl fmt::Display for Diagnostics {
         )?;
         list(
             f,
-            "rejected SQL statements",
+            "recovered parse errors",
             &self
-                .rejected_statements
+                .parse_errors
                 .iter()
                 .map(|r| format!("{}:{} {}", r.path, r.line, r.reason))
                 .collect::<Vec<_>>(),
@@ -1822,7 +1820,7 @@ impl fmt::Display for Diagnostics {
             && self.boundary_violations.is_empty()
             && self.unresolved_imports.is_empty()
             && self.unparsed_files.is_empty()
-            && self.rejected_statements.is_empty()
+            && self.parse_errors.is_empty()
             && self.codeowners_errors.is_empty()
         {
             writeln!(f, "no diagnostics")?;

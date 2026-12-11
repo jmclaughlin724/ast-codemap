@@ -27,7 +27,7 @@ Hi HN — I built ast-codemap (MIT, Rust + bundled SQLite v3, `codemap` CLI) aft
 The concrete failure mode that motivated it: take `Entrypoint/Pipeline.ts` inside `facebook/react`. If an agent runs `Grep "Pipeline"`, most of the text matches are docs, comments, or unrelated packages, and it finds only a small share of the actual dependents. The other callers import through `Entrypoint/index.ts` barrels or workspace package exports without ever mentioning `"Pipeline"` in their source text. Similarly, `Glob "*pipeline*test*"` finds none of the covering test suites.
 
 What ast-codemap does instead:
-- Parses TypeScript/JS (`oxc` + `oxc_resolver`), Rust, Python, Go (`tree-sitter`), and SQL (`sqlparser`, 9 dialects) plus `CODEOWNERS` and rename-aware `.git` history (`gix`) into a local `.codemap/index-v3.sqlite3` file. Zero cloud calls, zero background daemon, `#![forbid(unsafe_code)]`.
+- Parses TypeScript/JS (`oxc` + `oxc_resolver`), Rust, Python, and Go (`tree-sitter`) plus `CODEOWNERS` and rename-aware `.git` history (`gix`) for every tracked file into a local `.codemap/index-v6.sqlite3` file. Zero cloud calls, zero background daemon, `#![forbid(unsafe_code)]`.
 - Indexes `facebook/react` in one cold parallel pass; after that, a `stat`-based incremental resync skips every file whose `mtime` and size are unchanged.
 - Delivers context both via 7 read-only stdio MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`) and automatic lifecycle hooks (`SessionStart`, `PreToolUse`, `PostToolUse`) for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent — plus any MCP client (Cursor, Windsurf, Zed) and CI.
 

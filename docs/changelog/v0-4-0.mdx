@@ -1,6 +1,6 @@
 ---
 title: 0.4.0
-description: An LSP server for import problems, one plugin folder per agent, hooks that re-sync after shell and MCP writes, and SQL read per statement.
+description: An LSP server for import problems, one plugin folder per agent, hooks that re-sync after shell and MCP writes, and SQL files tracked without a parser.
 type: changelog
 date: "2026-12-09T23:00:00Z"
 changelog:
@@ -8,7 +8,7 @@ changelog:
   category: Features
 ---
 
-This release adds `codemap lsp`, gives each agent its own plugin folder, re-syncs the index after every tool that can write a file, and reads SQL files statement by statement.
+This release adds `codemap lsp`, gives each agent its own plugin folder, re-syncs the index after every tool that can write a file, and stops parsing SQL.
 
 ## Highlights
 
@@ -17,7 +17,8 @@ This release adds `codemap lsp`, gives each agent its own plugin folder, re-sync
 - **Antigravity hooks**: `antigravity/ast-codemap/hooks.json` runs `codemap hook --agent antigravity`. `SessionStart` injects the repository summary as a system message, and `PostToolUse` re-indexes a file `edit_file` or `write_file` changed and re-syncs the work tree after `run_command` and MCP tools. The hook always exits `0` with JSON and reports its own failures, because Antigravity ignores a hook that exits nonzero.
 - **Codex hooks**: `codex/ast-codemap/hooks/hooks.json` runs `codemap hook --agent codex pre-edit` on `apply_patch` and adds the dependents, tests, owners and co-changes of each file the patch adds, updates or deletes; `post-edit` runs after `apply_patch`, `Bash` and MCP tools.
 - **Writes that name no file**: in every agent, the post-edit hook re-syncs the whole index after a tool that can write a file without naming it, such as a shell command.
-- **SQL statements**: each statement is parsed on its own and ends where `psql`, `sqlite3` or `mysql` ends it; `diagnostics` lists each statement the parser rejects in `rejected_statements` and indexes the rest of the file.
+- **SQL without a parser (breaking)**: `.sql`, `.ddl` and `.pgsql` files are tracked like other non-code files. They keep `CODEOWNERS`, history and co-change, and `include_str!`, `sqlx::query_file*!` and `//go:embed` still link code to them; `symbol_search` and `repo_map` no longer list SQL tables or views, and SQL files no longer link to each other. The `[sql]` setting is removed, so a `.codemap.toml` that still has it fails to load until the table is deleted. The SQL parser rejected valid SQLite and could not decide where a statement ends the way `psql`, `sqlite3` and `mysql` do ([Integrations](/integrations)).
+- **Recovered parse errors**: `diagnostics` lists the syntax errors a parser recovered from, in a file that was still indexed, in `parse_errors`.
 - **Index rebuilds**: a sync by a different `codemap` binary extracts every file again, and hidden files are indexed like any other file the ignore rules keep.
 - **Query filters**: a path filter that names nothing in the work tree is an error instead of an answer for the whole repository.
 - **Claude Code network hosts**: `claude/ast-codemap/.claude-plugin/plugin.json` lists `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com`, the hosts the launcher downloads release binaries from.

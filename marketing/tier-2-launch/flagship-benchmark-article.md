@@ -100,7 +100,7 @@ Three edge cases separate a demo AST parser from one that survives production mo
 
 `ast-codemap` is written in `#![forbid(unsafe_code)]` Rust and compiles into a single local binary (`codemap`) with no background daemon, no network calls, and no telemetry:
 
-- **Parsers & resolvers (`rayon`-parallel):** `oxc` + `oxc_resolver` (TS/JS), `tree-sitter` (Rust, Python, Go), `sqlparser` (9 SQL dialects + cross-language `sqlx::query_file*!`, `include_str!`, and Go `//go:embed` edges), plus `gix` for chronological, rename-aware git co-change history.
+- **Parsers & resolvers (`rayon`-parallel):** `oxc` + `oxc_resolver` (TS/JS), `tree-sitter` (Rust, Python, Go, with `sqlx::query_file*!`, `include_str!`, and Go `//go:embed` edges to the files they load), plus `gix` for chronological, rename-aware git co-change history.
 - **Storage & graph:** Bundled `rusqlite` SQLite v3 WAL (`.codemap/index-v3.sqlite3`; the [corpus table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#corpus-anatomy-and-sqlite-footprint) lists its size on `facebook/react`), `petgraph` weighted PageRank, and Tarjan SCC.
 - **Criterion 0.8.2 medians on `facebook/react`** (listed under [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks), with the machine named in the [test environment](https://jmclaughlin724.github.io/ast-codemap/benchmarks#test-environment-isolation-flags-and-reproduction)):
   - Cold parallel sync (`index/first_sync`)

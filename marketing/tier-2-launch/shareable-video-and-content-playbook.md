@@ -110,7 +110,7 @@ Turn `ast-codemap` from a one-day launch spike into a repeatable weekly develope
 ### How to Generate a Fresh X-Ray Receipt
 
 ```bash
-# 1. Clone any popular TypeScript, Rust, Python, Go, or SQL repository
+# 1. Clone any popular TypeScript, JavaScript, Rust, Python, or Go repository
 git clone --depth=200 https://github.com/astral-sh/ruff.git /tmp/xray-ruff
 
 # 2. Initialize locally (zero repo footprint) & generate both ASCII + 1200×675 PNG receipt
@@ -125,7 +125,7 @@ This writes `marketing/assets/receipts/xray-receipt-xray-ruff.{png,txt}` automat
 1. **Week 1:** `facebook/react` _(already pre-generated: `marketing/assets/receipts/xray-receipt-facebook-react.{png,txt}`)_
 2. **Week 2:** `astral-sh/ruff` (Rust monorepo — huge `r/rust` + Python crossover engagement)
 3. **Week 3:** `vercel/next.js` (TypeScript + Rust turbo monorepo — massive barrel & workspace graph)
-4. **Week 4:** `supabase/supabase` (TypeScript + PostgreSQL `.sql` migrations — showcases v0.3 SQL + co-change edges)
+4. **Week 4:** `supabase/supabase` (TypeScript + PostgreSQL `.sql` migrations — showcases `.sql` co-change history)
 5. **Week 5:** `denoland/deno` (Rust + TypeScript hybrid — showcases polyglot indexing)
 
 ### Weekly Post Template (Attach `xray-receipt-<repo>.png`)

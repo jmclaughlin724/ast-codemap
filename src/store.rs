@@ -11,7 +11,7 @@ use rusqlite::{
 use crate::repo::Lang;
 
 /// Part of the database file name (see `repo::index_path`).
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 
 pub struct Store {
     conn: Connection,
@@ -150,13 +150,11 @@ pub enum ImportKind {
     Go,
     /// Static file embed/include from code (`include_str!`, `include_bytes!`, `sqlx::query_file*!`, `//go:embed`).
     Include,
-    /// Declarative SQL catalog object reference (table, view, function, type, sequence).
-    Sql,
 }
 
 impl ImportKind {
     /// Edges that execute module code when the importer loads. Type-only imports, dynamic
-    /// `import()`, declarative SQL catalog references, and Rust module edges do not form load-time cycles.
+    /// `import()`, and Rust module edges do not form load-time cycles.
     pub fn is_load_time(self) -> bool {
         matches!(
             self,

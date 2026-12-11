@@ -16,12 +16,13 @@ Earlier sessions are not a source. The user said on 2026-12-10: "you cannot reas
 
 ## Authority
 
-| Date       | User's words                                                                                                                                                                                    | Actions they name                                                                                                                                                                        |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-10 | "the following handoffs need to be consolidated, audited against upstream best practices and standards, and properly validated against the state of the repo."                                  | This plan and the plan in `~/.claude/plans/hook-corrections/`.                                                                                                                           |
-| 2026-12-10 | "you cannot reasonably Take anything that happened in previous sessions seriously, and you must reaudit against upstream standards and best practices to confirm the optimal course of action." | Every fact and fix is re-derived from the code, installed sources and live upstream documentation; no earlier status, handoff fix or session-recorded decision is relied on.             |
-| 2026-12-10 | "Cut v0.4.0 last (Recommended)" (answer on a question card)                                                                                                                                     | M3 runs `npm run release:cut` for v0.4.0, which publishes the GitHub Release and the crates.io crate, after every gate passes.                                                           |
-| 2026-12-10 | Approval of the consolidated plan in plan mode                                                                                                                                                  | Every task in [TASKS.md](TASKS.md): the local commits, the push and CI fixes in M2, the release in M3, and the benchmark and verifier runs in M4 with each run's reported cost recorded. |
+| Date       | User's words                                                                                                                                                                                                                                      | Actions they name                                                                                                                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-10 | "the following handoffs need to be consolidated, audited against upstream best practices and standards, and properly validated against the state of the repo."                                                                                    | This plan and the plan in `~/.claude/plans/hook-corrections/`.                                                                                                                                                        |
+| 2026-12-10 | "you cannot reasonably Take anything that happened in previous sessions seriously, and you must reaudit against upstream standards and best practices to confirm the optimal course of action."                                                   | Every fact and fix is re-derived from the code, installed sources and live upstream documentation; no earlier status, handoff fix or session-recorded decision is relied on.                                          |
+| 2026-12-10 | "Cut v0.4.0 last (Recommended)" (answer on a question card)                                                                                                                                                                                       | M3 runs `npm run release:cut` for v0.4.0, which publishes the GitHub Release and the crates.io crate, after every gate passes.                                                                                        |
+| 2026-12-10 | Approval of the consolidated plan in plan mode                                                                                                                                                                                                    | Every task in [TASKS.md](TASKS.md): the local commits, the push and CI fixes in M2, the release in M3, and the benchmark and verifier runs in M4 with each run's reported cost recorded.                              |
+| 2026-12-10 | "this clearly is not going to be an option to use sqlparser. you need to audit the root purpose for this even being necessary. what's the point of this and how is it used?", then "Remove SQL parsing (Recommended)" (answer on a question card) | S1 removes the SQL extractor, the SQL resolver, `sqlparser`, the `sql_items` table and the `[sql]` setting with no compatibility path; `.sql` files become tracked non-code files. M3 no longer waits on `sqlparser`. |
 
 No other row authorizes anything. The `verifier-findings` authority table is not relied on, because its action columns were written by earlier sessions.
 
@@ -58,6 +59,7 @@ The source batches are named in [CONTEXT.md](CONTEXT.md), "Source batches". Each
 | Timings measured on a busy machine; oracle measured by an older binary                                                      | Batch A handoff 4, batch B handoff 7, batch D handoff 7                                     | M1     |
 | Push `master` and follow CI                                                                                                 | Batch A handoff 2, batch B handoff 4, batch D handoff 6                                     | M2     |
 | v0.4.0 release                                                                                                              | User, 2026-12-10, "Cut v0.4.0 last (Recommended)"                                           | M3     |
+| Stop parsing SQL                                                                                                            | User, 2026-12-10, "Remove SQL parsing (Recommended)"                                        | S1     |
 | Finish `verifier-findings` T12 and T15 when quotas return                                                                   | Batch E handoff 7                                                                           | M4     |
 
 ## Governing instructions
@@ -70,7 +72,7 @@ The source batches are named in [CONTEXT.md](CONTEXT.md), "Source batches". Each
 
 - One session writes a given file at a time, and one session at a time runs `cargo`, because every session shares this checkout and its `target/` directory. The user's rule "NO WORKTREES. ALL WORK MUST BE BROUGHT TO THE CURRENT ACTIVE BRANCH" (`~/.claude/AGENTS.md`, "One checkout") overrides Claude Code's advice to give each parallel session its own checkout (`code.claude.com/docs/en/best-practices.md`, "Run sessions in parallel").
 - A figure on a page, card or video comes from a generated data file or a same-run measurement of what it names, and an accuracy figure names its ground truth (`~/.gemini/config/AGENTS.md` Constraints 1 and 16).
-- The self-diagnostics gate fails on every finding list the diagnostics schema declares. It is not narrowed to pass (`~/.gemini/config/AGENTS.md` Constraint 4 and edge case 3). Until a `sqlparser` release parses the `symbols_fts` statement in `src/schema.sql`, that gate fails, and M3 waits.
+- The self-diagnostics gate fails on every finding list the diagnostics schema declares. It is not narrowed to pass (`~/.gemini/config/AGENTS.md` Constraint 4 and edge case 3). Its one finding, `sqlparser` 0.64 rejecting the `symbols_fts` statement in `src/schema.sql`, goes away at its root in S1, which stops parsing SQL (user, 2026-12-10).
 - Claude does not write `.claude/settings.json` in this repository. The user writes it (`~/.claude/settings.json` deny rule `Edit(//**/.claude/settings.json)`; `~/.claude/hooks/AGENTS.md`). I1 is the only task that needs it.
 - No paid run happens outside M4.
 - Each commit uses `git commit --only` on the task's paths, as `verification.md` says. Nothing is pushed before M2.
@@ -83,7 +85,7 @@ Tasks in one wave may run in parallel only when their owner paths are disjoint a
 2. R2, R3, R4, R5, R6, R7, one at a time (each runs `cargo`), beside the wave-1 TypeScript tasks.
 3. K2, N2, N5, then R8, then R9.
 4. N6, then I1.
-5. M1, then M2, then M3 (waits on `sqlparser`) and M4 (waits on quotas).
+5. S1 (stop parsing SQL), then M1, then M2, then M3 and M4 (waits on quotas).
 
 ## First action
 
@@ -93,4 +95,4 @@ The session that wrote this plan stops after committing it, so the executing ses
 
 ## Completion
 
-Every task in [TASKS.md](TASKS.md) is `completed`, or M3 alone is `in_progress` with its `sqlparser` check result as the blocker. The final reply uses the four `OUTPUT_FORMAT` sections of `~/.gemini/config/AGENTS.md`.
+Every task in [TASKS.md](TASKS.md) is `completed`, or M4 alone is pending with its dated quota as the blocker. The final reply uses the four `OUTPUT_FORMAT` sections of `~/.gemini/config/AGENTS.md`.

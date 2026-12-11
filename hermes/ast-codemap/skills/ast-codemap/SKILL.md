@@ -5,7 +5,7 @@ description: Use the ast-codemap MCP tools or codemap CLI to learn a repository'
 
 # ast-codemap
 
-ast-codemap keeps a local SQLite index of a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, Go, and SQL, plus metadata, CODEOWNERS, and commit history for every non-ignored file (including docs, glossaries, schemas, and configs) — in the work tree's `.codemap/` directory. It activates in repositories that have a `.codemap.toml` at the root (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`); tools return that setup instruction if neither exists. When running ast-codemap as a global plugin across workspaces (for example in Antigravity, Hermes, or Codex), pass `repo` set to the target workspace's absolute path.
+ast-codemap keeps a local SQLite index of a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, and Go, plus metadata, CODEOWNERS, and commit history for every non-ignored file (including SQL, docs, glossaries, schemas, and configs) — in the work tree's `.codemap/` directory. It activates in repositories that have a `.codemap.toml` at the root (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`); tools return that setup instruction if neither exists. When running ast-codemap as a global plugin across workspaces (for example in Antigravity, Hermes, or Codex), pass `repo` set to the target workspace's absolute path.
 
 Pick the tool by question (answer in one call; omit `max_chars` on first call so responses stay compact and inline without file spillover):
 

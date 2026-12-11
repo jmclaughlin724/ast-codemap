@@ -48,7 +48,7 @@ claude plugin install --scope user ast-codemap@ast-codemap
 
 No Rust toolchain needed — the plugin launcher auto-downloads and SHA-256-verifies the prebuilt binary for macOS, Linux, or Windows. Then opt in per repo with `codemap init --local` (gitignored, zero repo footprint) or `codemap init` (committed `.codemap.toml`).
 
-Supports **TypeScript, JavaScript, Rust, Python, Go, and SQL** (plus `sqlx::query_file!` and `//go:embed` cross-language edges), fully locally with zero cloud bytes.
+Supports **TypeScript, JavaScript, Rust, Python, and Go** (plus `sqlx::query_file!`, `include_str!` and `//go:embed` edges to the `.sql` and other files they load), fully locally with zero cloud bytes.
 
 - Repo: https://github.com/jmclaughlin724/ast-codemap
 - Full benchmarks & CLI isolation flags: https://jmclaughlin724.github.io/ast-codemap/benchmarks
@@ -96,7 +96,7 @@ Repo: https://github.com/jmclaughlin724/ast-codemap · Docs: https://jmclaughlin
 ### Bonus: _This Week in Rust_ (`users.rust-lang.org` Crate of the Week + TWiR PR)
 
 ```markdown
-**Crate of the Week nomination:** [`ast-codemap`](https://crates.io/crates/ast-codemap) (`codemap` CLI) — a `#![forbid(unsafe_code)]` Rust CLI and MCP server combining `oxc`, `tree-sitter`, `sqlparser`, `gix`, `petgraph`, and `rusqlite` to build fast local AST import graphs, PageRank repo maps, blast-radius analysis, and git co-change coupling for AI coding agents across TS/JS, Rust, Python, Go, and SQL.
+**Crate of the Week nomination:** [`ast-codemap`](https://crates.io/crates/ast-codemap) (`codemap` CLI) — a `#![forbid(unsafe_code)]` Rust CLI and MCP server combining `oxc`, `tree-sitter`, `gix`, `petgraph`, and `rusqlite` to build fast local AST import graphs, PageRank repo maps, blast-radius analysis, and git co-change coupling for AI coding agents across TS/JS, Rust, Python, and Go.
 ```
 
 ---

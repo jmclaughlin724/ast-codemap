@@ -133,7 +133,7 @@ The user pasted five batches on 2026-12-10. They are named here by their opening
 
 - `.github/workflows/ci.yml` repeats the five-list `jq` check in the Unix and Windows jobs and discards its output with `> /dev/null` (read for Unix, checker for Windows).
 - `~/.gemini/config/AGENTS.md` Constraint 4 counts "narrowed verification subsets to force exit `0`" as escape hatches, and edge case 3 says "Never add escape hatches, silently drop strict flags, or filter commands to a passing subset" (read).
-- Decision: the gate fails on every array the schema declares. Until a `sqlparser` release contains #3021, it fails on the `symbols_fts` statement in `src/schema.sql`, and that failure is reported under Constraint 12 with the `parse_create_virtual_table` comment and the pull request as evidence.
+- Decision: the gate fails on every array the schema declares. Edited 2026-12-10: its one finding, `sqlparser` 0.64 rejecting the `symbols_fts` statement in `src/schema.sql`, is removed at its root by S1, which stops parsing SQL.
 
 ## N2: workflows
 
@@ -171,17 +171,25 @@ The user pasted five batches on 2026-12-10. They are named here by their opening
 - With the sandbox on (`~/.claude` plan, U0), Bash cannot write `.claude/hooks/` (sandboxing "Protected paths", above), so a generator that writes there runs outside the sandbox or through the edit tools.
 - The repository has no `CLAUDE.md`, so Claude Code reads `AGENTS.md` (read; `agent-instructions.md`).
 
+## S1: SQL parsing
+
+- What the SQL parser served: symbols and skeletons of `.sql` files, `sql` edges between `.sql` files (`link_sql`), and the `[sql].dialect` setting (read, `src/lang/sql.rs` 1,415 lines and `src/resolve/sql.rs` 192 lines before deletion). This repository's only `.sql` file is `src/schema.sql`, the index's own schema (`git ls-files '*.sql' '*.ddl' '*.pgsql'`).
+- What did not need it: co-change comes from git history for every tracked file; `include_str!`, `sqlx::query_file*!` and `//go:embed` resolve against `SELECT path FROM files`, which holds every tracked file (`link_rust`, `link_go` in `src/inventory.rs`); `CODEOWNERS` and ownership cover every tracked file (read).
+- Why it was removed: `sqlparser` 0.64.0 rejects valid SQLite (`parse_create_virtual_table`: "but we don't implement that"); the fix, apache/datafusion-sqlparser-rs#3021, merged on 2026-11-20 and is in no release (newest tag `v0.64.0`, 2026-11-04; `gh release list`, `gh pr view 3021`, 2026-12-10); a release needs a release candidate and at least three PMC votes (`dev/release/README.md`), and the last four releases came 57 to 129 days apart (tag dates). Where a statement ends is decided by each client, and the extractor kept hand copies of those rules, which Constraint 10 forbids. `tree-sitter-sequel` 0.3.13, the other upstream SQL grammar, ships `highlights.scm` and `indents.scm` and no `tags.scm` (GitHub `DerekStride/tree-sitter-sql` `queries/`, 2026-12-10), so a definition query would be written by hand (Constraint 12).
+- User, 2026-12-10: "this clearly is not going to be an option to use sqlparser. you need to audit the root purpose for this even being necessary. what's the point of this and how is it used?", then "Remove SQL parsing (Recommended)".
+- `diagnostics.rejected_statements` was added in `c3b3493`, which no tag contains (`git tag --contains`), so S1 renamed it to `parse_errors` without a compatibility path.
+
 ## M1: measurements
 
 - The stored Criterion timings come from runs under load. The figures are claims in `verifier-findings/CONTEXT.md` (load about 47, then 6.48 to 28.54), and the Criterion book asks for a quiet computer (read, fetched).
 
 ## M2: push
 
-- The plan pushes once, after M1, as `verification.md` says. The self-diagnostics steps will fail on the `symbols_fts` statement in `src/schema.sql` (Diagnostics gate); every other failure is fixed.
+- The plan pushes once, after M1, as `verification.md` says. Every failure is fixed. Edited 2026-12-10: the self-diagnostics steps no longer have an expected failure, because S1 stopped parsing SQL.
 
 ## M3: release
 
-- User, 2026-12-10: "Cut v0.4.0 last (Recommended)". The release waits for the gate, which waits for a `sqlparser` release with #3021. A git dependency on the merged commit is rejected, because crates.io publishes with the registry version (Cargo "Multiple locations").
+- User, 2026-12-10: "Cut v0.4.0 last (Recommended)". Edited 2026-12-10: the release no longer waits for `sqlparser`, because S1 removed it.
 
 ## M4: quotas
 
@@ -191,5 +199,8 @@ The user pasted five batches on 2026-12-10. They are named here by their opening
 
 - **Untrack or reword the MCP registry schema for Hermes.** Hermes's documented subdirectory install scans only the plugin folder, so the schema stays an unedited upstream copy.
 - **Narrow the diagnostics gate, or exempt the FTS5 statement.** Constraint 4 and edge case 3 forbid it.
-- **Depend on `sqlparser` from git until a release.** crates.io would publish with the registry version, so the shipped crate and CI would differ.
+- **Depend on `sqlparser` from git until a release.** crates.io would publish with the registry version, so the shipped crate and CI would differ (Cargo "Multiple locations": "when published to a registry like crates.io, it will use the registry version").
+- **Wait for `sqlparser` 0.65.** No release candidate exists, and the parser's other gaps (client statement rules) would remain.
+- **Override `Dialect::parse_statement` for `CREATE VIRTUAL TABLE`.** It is a hand-written parser for the missing capability, which Constraint 12 forbids.
+- **Gate only the four defect lists that the `diagnostics` command describes.** That narrows the gate to pass, which Constraint 4 forbids, while the cause stays.
 - **A separate checkout per parallel session.** Upstream advises it; the user's "NO WORKTREES" rule overrides it.

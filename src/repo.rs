@@ -232,7 +232,6 @@ pub enum Lang {
     Rust,
     Python,
     Go,
-    Sql,
 }
 
 impl Lang {
@@ -242,7 +241,6 @@ impl Lang {
         Lang::Rust,
         Lang::Python,
         Lang::Go,
-        Lang::Sql,
     ];
 
     pub const fn display_name(self) -> &'static str {
@@ -252,7 +250,6 @@ impl Lang {
             Lang::Rust => "Rust",
             Lang::Python => "Python",
             Lang::Go => "Go",
-            Lang::Sql => "SQL",
         }
     }
 
@@ -264,7 +261,6 @@ impl Lang {
             "rs" => Lang::Rust,
             "py" | "pyi" => Lang::Python,
             "go" => Lang::Go,
-            "sql" | "ddl" | "pgsql" => Lang::Sql,
             _ => return None,
         })
     }
@@ -283,7 +279,6 @@ pub struct Config {
     pub history: HistoryConfig,
     pub session_start: SessionStartConfig,
     pub pagerank: PageRankConfig,
-    pub sql: SqlConfig,
     #[serde(skip)]
     compiled: Vec<CompiledBoundary>,
     #[serde(skip)]
@@ -387,44 +382,6 @@ impl Default for PageRankConfig {
     }
 }
 
-/// SQL dialect for `.sql` / `.ddl` / `.pgsql` parsing.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    Deserialize,
-    Serialize,
-    JsonSchema,
-    strum::Display,
-    strum::EnumString,
-    strum::IntoStaticStr,
-)]
-#[serde(rename_all = "lowercase")]
-#[strum(serialize_all = "lowercase")]
-pub enum SqlDialect {
-    #[default]
-    Auto,
-    Postgres,
-    Sqlite,
-    Mysql,
-    Bigquery,
-    Snowflake,
-    Duckdb,
-    Mssql,
-    Clickhouse,
-    Ansi,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct SqlConfig {
-    /// SQL dialect for `.sql` / `.ddl` / `.pgsql` extraction (`auto` tries common dialects).
-    pub dialect: SqlDialect,
-}
-
 #[derive(Debug)]
 struct CompiledBoundary {
     name: String,
@@ -457,7 +414,6 @@ impl Config {
             history: HistoryConfig::default(),
             session_start: SessionStartConfig::default(),
             pagerank: PageRankConfig::default(),
-            sql: SqlConfig::default(),
             compiled: Vec::new(),
             excluded_authors: None,
         }

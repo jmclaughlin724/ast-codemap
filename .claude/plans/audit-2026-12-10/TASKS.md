@@ -325,6 +325,20 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
 - Predecessors: R5 and K1, which edit `AGENTS.md` first.
 - Status (2026-12-10): completed; the `Check:` exits 0, with lint, typecheck and `actionlint` at 0, and `npm run check:hooks` exits 0 (generator check mode, 8 cases) after the user wrote `.claude/settings.json` with `npm run hooks:generate -- --write-settings`. Dispatch proof (`claude -p --model haiku --debug-file`): an `Edit` logged `PostToolUse:Edit [node ${CLAUDE_PROJECT_DIR}/.claude/hooks/PostToolUse/index.mts] finished with status 0 (352ms)` and left `export const after = 1;` formatted, the turn's end logged `Stop [node ${CLAUDE_PROJECT_DIR}/.claude/hooks/Stop/index.mts] finished with status 0 (269ms)`, and an edit that added an unused variable returned `{"decision":"block","reason":"[PostToolUse/lint#oxlint] …"}`, which the session reported back. Earlier proof: Built: `PostToolUse` `lint` (`npm run lint -- --fix` on the edited file) and `format` (`npm run format`, or `rustfmt` with the edition `cargo metadata` resolves), and a `Stop` `typecheck` (`npm run typecheck`, skipped when `stop_hook_active`). The codecs bind the SDK-generated `schemas/claude-code-hooks.schema.json` (now with `StopHookInput`) and `claude-code-tools.schema.json`; findings are LSP `Diagnostic`s. `npm run hooks:generate` writes the registry, each runner, the case list, `ACTIONS.generated.md` and the settings `hooks` block, refusing a folder outside the SDK's `HOOK_EVENTS` and a tool outside `BUILTIN_TOOL_NAMES`. The 8 cases (`node --test .claude/hooks/cases.generated.mts`) pass, each fed to its runner as Claude Code feeds it; the runners take 0.31 s (`PostToolUse`) and 0.21 s (`Stop`). CI's docs job runs `npm run check:hooks`. `AGENTS.md` keeps the lines a session needs before it touches a file; `.claude/rules/rust.md`, `hooks.md`, `release.md` and `docs.md` hold the rest, and a fresh `claude -p` session that read `src/store.rs` quoted the first bullet of `rust.md`.
 
+## S1. Stop parsing SQL
+
+- Owner paths: `src/lang/sql.rs` and `src/resolve/sql.rs` (deleted), `Cargo.toml`, `Cargo.lock`, `src/repo.rs`, `src/inventory.rs`, `src/store.rs`, `src/schema.sql`, `src/render.rs`, `src/mcp.rs`, `src/lang/js.rs`, `src/lang/tags.rs`, `src/lib.rs`, `.codemap.toml`, `tests/cli.rs`, the pages, the skill, the diagrams and the marketing drafts that claimed SQL parsing, and `docs/_generated/` through its generators.
+- Owners: `Lang` and `Config` (`src/repo.rs`); `ImportKind` and `SCHEMA_VERSION` (`src/store.rs`); the generated docs (`CODEMAP_UPDATE_DOCS=1 cargo test --test cli docs_reference_is_current`, `npm run types`); the plugin copies (`scripts/release.mts write-plugin-copies`).
+- Findings: CONTEXT.md, "S1: SQL parsing".
+- Required change: delete the SQL extractor and resolver, `sqlparser`, `Lang::Sql`, `ImportKind::Sql`, the `sql_items` table and the `[sql]` setting with no compatibility path (Constraint 5); raise `SCHEMA_VERSION` to 6; rename the unreleased `diagnostics.rejected_statements` to `parse_errors`, which now holds only recovered syntax errors; keep code-to-`.sql` links (`include_str!`, `sqlx::query_file*!`, `//go:embed`), which resolve against every tracked file; correct every page that claimed SQL parsing.
+- Preserved behavior: `.sql` files keep `CODEOWNERS`, history, co-change, `file_context`, `impact` and the pre-edit hook.
+- Acceptance:
+  - `npm run check:diagnostics` prints "every finding list is empty".
+  - `code_links_to_non_code_files_with_owners_context_and_hooks` passes: code links to the `.sql` files, and no symbol comes from them.
+- Check: `cargo clippy --all-targets -- -D warnings && cargo test && npm run check:diagnostics`
+- Predecessors: none.
+- Status (2026-12-10): completed; the `Check:` exits 0 (clippy; 50 unit and 62 CLI tests; "✓ ./scripts/codemap diagnostics --json -> every finding list is empty"), with `cargo fmt --check`, `npm run lint`, `typecheck`, `format:check`, `validate`, `audit`, `check`, `check:hooks` and `check:plugin-copies` at 0. `npm run check:repository` fails only on `marketing/assets/manifest.json`'s `config_sha256`, because `.codemap.toml` lost its `[sql]` table; M1 regenerates `marketing:assets`.
+
 ## M1. Re-measure on an idle machine
 
 - Owner paths: `docs/_generated/visual-widgets.json`, `docs/_generated/oracle-measurements.json`, `public/og/`, `marketing/assets/`, `public/media/`, `docs/benchmarks.mdx`.
@@ -336,8 +350,8 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
   - `oracle-measurements.json` names the current binary version (`npm run bench:oracle`).
   - The commit message records both `uptime` readings and Criterion's comparison.
 - Check: `npm run release:verify`
-- Predecessors: every R, N and K task.
-- Status (2026-12-10): pending; planned, not started.
+- Predecessors: every R, N, K and S task.
+- Status (2026-12-10): pending; waiting for an idle machine: the 1-minute load average was 27.70 on 14 cores at 22:21 local time (`sysctl -n vm.loadavg`).
 
 ## M2. Push once and follow CI
 
@@ -346,27 +360,22 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
 - Findings: CONTEXT.md, "M2: push".
 - Required change: confirm that every other session's work is committed, run `git push origin master`, find the run with `gh run list --commit <sha>`, follow it with one background `gh run watch <run-id> --exit-status`, read any failure with `gh run view <run-id> --log-failed`, fix it at its cause and push again.
 - Preserved behavior: no force push.
-- Acceptance: every job passes on the pushed `HEAD`, except the self-diagnostics step's report of the `symbols_fts` statement in `src/schema.sql`, which is the documented Constraint 12 gap (`gh run view <run-id>`).
+- Acceptance: every job passes on the pushed `HEAD` (`gh run view <run-id>`). Edited 2026-12-10: S1 removed the one expected failure, the `symbols_fts` statement that `sqlparser` rejected.
 - Check: `gh run watch <run-id> --exit-status`
 - Predecessors: M1.
 - Status (2026-12-10): pending; planned, not started.
 
-## M3. Upgrade sqlparser and cut v0.4.0
+## M3. Cut v0.4.0
 
-- Owner paths: `Cargo.toml`, `Cargo.lock`, `src/lang/sql.rs`, `tests/cli.rs`, the marketplaces (through `release:cut`).
-- Owners: `sqlparser` releases on crates.io; `npm run release:cut`.
-- Findings: CONTEXT.md, "Diagnostics gate" and "M3: release".
-- Required change:
-  - When `cargo search sqlparser` shows a release that contains apache/datafusion-sqlparser-rs#3021, upgrade to it. Commit `Cargo.toml` and `Cargo.lock` before building with them (`~/.claude/AGENTS.md`, "Shared checkout").
-  - Update `keeps_the_statements_around_one_the_parser_rejects`, the schema test in `src/lang/sql.rs`, and `diagnostics_report_a_rejected_sql_statement_and_index_the_rest` to the new behavior, and remove the FTS5 gap entry.
-  - Run every gate, then `npm run release:cut`, which tags, publishes and pins the marketplaces (K2).
+- Owner paths: the marketplaces (through `release:cut`).
+- Owners: `npm run release:cut`.
+- Findings: CONTEXT.md, "M3: release". Edited 2026-12-10: the release no longer waits for `sqlparser`, because S1 stopped parsing SQL.
+- Required change: after M2's CI run passes, run every gate, then `npm run release:cut`, which tags, publishes and pins the marketplaces (K2).
 - Preserved behavior: the release steps `release:cut` already runs.
-- Acceptance:
-  - `codemap symbols symbols_fts --json` returns the table.
-  - The K2 probe prints `codemap 0.4.0` for each plugin folder.
+- Acceptance: the K2 probe prints `codemap 0.4.0` for each plugin folder.
 - Check: `npm run release:cut`
-- Predecessors: M2. Blocked on a `sqlparser` release containing #3021 (`cargo search sqlparser`).
-- Status (2026-12-10): pending; blocked: `cargo search sqlparser` at 22:18 local time still shows `0.64.0` as the newest release.
+- Predecessors: M2.
+- Status (2026-12-10): pending; planned, not started.
 
 ## M4. Finish the verifier-findings benchmark refresh and verifier run
 

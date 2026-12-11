@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    lang::{js, sql, tags},
+    lang::{js, tags},
     repo::{self, Lang, Repo, rel_string},
     resolve::{go, python, rust},
     store::{ImportKind, Store, delete_meta, get_meta, set_meta},
@@ -171,28 +171,10 @@ pub struct GoItem {
     pub line: u32,
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, strum::Display, strum::EnumString, strum::IntoStaticStr,
-)]
-#[strum(serialize_all = "snake_case")]
-pub enum SqlItemKind {
-    Def,
-    Ref,
-}
-
-/// A raw SQL catalog definition or catalog object reference.
-#[derive(Debug, PartialEq, Eq)]
-pub struct SqlItem {
-    pub kind: SqlItemKind,
-    pub schema: String,
-    pub name: String,
-    pub line: u32,
-}
-
-/// A statement the parser rejected in a file whose other statements parsed.
+/// A syntax error the parser recovered from in a file whose symbols were still extracted.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ParseError {
-    /// 1-based line the rejected statement starts on.
+    /// 1-based line of the error.
     pub line: u32,
     /// The parser's error message.
     pub reason: String,
@@ -201,7 +183,7 @@ pub struct ParseError {
 pub struct Extracted {
     pub parsed: bool,
     pub unparsed_reason: Option<String>,
-    /// Statements the parser rejected while the rest of the file parsed.
+    /// Syntax errors the parser recovered from.
     pub parse_errors: Vec<ParseError>,
     pub has_tests: bool,
     pub symbols: Vec<Symbol>,
@@ -210,7 +192,6 @@ pub struct Extracted {
     pub rust_items: Vec<RustItem>,
     pub python_items: Vec<PythonItem>,
     pub go_items: Vec<GoItem>,
-    pub sql_items: Vec<SqlItem>,
 }
 
 impl Extracted {
@@ -226,7 +207,6 @@ impl Extracted {
             rust_items: Vec::new(),
             python_items: Vec::new(),
             go_items: Vec::new(),
-            sql_items: Vec::new(),
         }
     }
 }
@@ -264,7 +244,6 @@ impl Extractors {
             Lang::Rust | Lang::Python | Lang::Go => {
                 tags::extract(lang, abs, src, &self.tags, worker)
             }
-            Lang::Sql => Ok(sql::extract(src, repo.config.sql.dialect)),
         }
     }
 }
@@ -334,7 +313,6 @@ impl ManifestKind {
             Lang::Rust => Some(ManifestKind::Cargo),
             Lang::Python => Some(ManifestKind::Python),
             Lang::Go => Some(ManifestKind::Go),
-            Lang::Sql => None,
         }
     }
 }
@@ -637,10 +615,6 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
         .filter(|p| !present.contains(p.as_str()))
         .cloned()
         .collect();
-    let sql_dialect = repo.config.sql.dialect;
-    let sql_dialect_str = sql_dialect.to_string();
-    let sql_dialect_changed =
-        get_meta(store.conn(), "sql_dialect")?.as_deref() != Some(sql_dialect_str.as_str());
     // Each row records the binary that extracted it, in the statement that writes the row, so a row
     // another binary wrote (a concurrent sync, or a hook's `sync_file`) is extracted again here.
     let extractor = extractor_identity()?;
@@ -649,10 +623,9 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
         .candidates
         .iter()
         .filter(|c| {
-            (sql_dialect_changed && c.lang == Some(Lang::Sql))
-                || existing.get(&c.rel).is_none_or(|stored| {
-                    stored.stamp != c.stamp || (c.lang.is_some() && other_extractor(stored))
-                })
+            existing.get(&c.rel).is_none_or(|stored| {
+                stored.stamp != c.stamp || (c.lang.is_some() && other_extractor(stored))
+            })
         })
         .collect();
 
@@ -728,9 +701,7 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
                 Err(e) => return Err(e).with_context(|| format!("reading {}", c.rel)),
             };
             let hash = blake3::hash(&bytes).as_bytes().to_vec();
-            let force =
-                stored.is_some_and(other_extractor) || (sql_dialect_changed && lang == Lang::Sql);
-            if !force && stored.is_some_and(|s| s.hash == hash) {
+            if !stored.is_some_and(other_extractor) && stored.is_some_and(|s| s.hash == hash) {
                 return Ok(Work::Touch {
                     rel: c.rel.clone(),
                     stamp: c.stamp,
@@ -760,9 +731,7 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
     for lang in removed.iter().filter_map(|p| Lang::from_path(Path::new(p))) {
         touched_langs.insert(lang);
     }
-    let structural = !removed.is_empty()
-        || sql_dialect_changed
-        || work.iter().any(|w| !matches!(w, Work::Touch { .. }));
+    let structural = !removed.is_empty() || work.iter().any(|w| !matches!(w, Work::Touch { .. }));
     store.write(|tx| {
         for path in &removed {
             tx.execute("DELETE FROM files WHERE path = ?1", [path])?;
@@ -913,18 +882,11 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
         {
             link_go(repo, store, &scan.manifests, &go_fp)?;
         }
-        if touched_langs.contains(&Lang::Sql)
-            || sql_dialect_changed
-            || ((added_any || !all_removed.is_empty()) && has_lang(store, Lang::Sql)?)
-        {
-            link_sql(store)?;
-        }
         assign_packages(store, &scan.manifests, None)?;
         mark_generated(repo, store, None)?;
         store.write(|tx| {
             set_meta(tx, "aux_fingerprint", &aux_fp)?;
             set_meta(tx, "js_config_fingerprint", &js_cfg_fp)?;
-            set_meta(tx, "sql_dialect", &sql_dialect_str)?;
             Ok(())
         })?;
     }
@@ -1064,10 +1026,9 @@ fn write_file(
     tx.execute("DELETE FROM rust_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM python_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM go_items WHERE file_id = ?1", [id])?;
-    tx.execute("DELETE FROM sql_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM parse_errors WHERE file_id = ?1", [id])?;
-    // Only JS/TS populate `x.imports` directly; Rust, Python, Go, and SQL edges are rewritten by
-    // their cross-file `link_*` passes.
+    // Only JS/TS populate `x.imports` directly; Rust, Python and Go edges are rewritten by their
+    // cross-file `link_*` passes.
     if matches!(lang, Lang::TypeScript | Lang::JavaScript) {
         tx.execute("DELETE FROM imports WHERE src = ?1", [id])?;
     }
@@ -1139,12 +1100,6 @@ fn write_file(
     )?;
     for i in &x.go_items {
         gitem.execute(params![id, i.path, i.embed, i.line])?;
-    }
-    let mut sitem = tx.prepare_cached(
-        "INSERT INTO sql_items(file_id, kind, schema, name, line) VALUES (?1, ?2, ?3, ?4, ?5)",
-    )?;
-    for i in &x.sql_items {
-        sitem.execute(params![id, <&str>::from(i.kind), i.schema, i.name, i.line])?;
     }
     Ok(id)
 }
@@ -1452,35 +1407,6 @@ fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) 
     })
 }
 
-/// Cross-file SQL resolution from `sql_items`.
-fn link_sql(store: &mut Store) -> Result<()> {
-    store.write(|tx| {
-        let mut items = Vec::new();
-        {
-            let mut stmt = tx.prepare(
-                "SELECT f.id, f.path, s.kind, s.schema, s.name, s.line
-                 FROM sql_items s JOIN files f ON f.id = s.file_id",
-            )?;
-            let mut rows = stmt.query([])?;
-            while let Some(r) = rows.next()? {
-                items.push(crate::resolve::sql::Item {
-                    file_id: r.get(0)?,
-                    path: r.get(1)?,
-                    item: SqlItem {
-                        kind: r.get::<_, String>(2)?.parse()?,
-                        schema: r.get(3)?,
-                        name: r.get(4)?,
-                        line: r.get(5)?,
-                    },
-                });
-            }
-        }
-        let edges = crate::resolve::sql::link(&items);
-        replace_edges(tx, Lang::Sql, edges.iter().map(|e| (e.src, &e.import)))?;
-        Ok(())
-    })
-}
-
 /// A manifest's directory and ecosystem.
 #[derive(PartialEq, Eq, Hash)]
 struct ManifestKey {
@@ -1626,7 +1552,7 @@ pub struct LineProblem {
 
 /// Import kinds that report unresolved internal imports when `target` is `None` and `external = 0`.
 pub fn is_unresolved_import(kind: ImportKind) -> bool {
-    !matches!(kind, ImportKind::Mod | ImportKind::Use | ImportKind::Sql)
+    !matches!(kind, ImportKind::Mod | ImportKind::Use)
 }
 
 pub fn file_problems(conn: &Connection, repo: &Repo, path: &str) -> Result<BTreeSet<LineProblem>> {
@@ -1759,9 +1685,6 @@ pub fn sync_file(
                             let go_fp =
                                 get_meta(store.conn(), "go_fingerprint")?.unwrap_or_default();
                             link_go(repo, store, &scan.manifests, &go_fp)?;
-                        }
-                        Lang::Sql => {
-                            link_sql(store)?;
                         }
                         Lang::TypeScript | Lang::JavaScript => {}
                     }

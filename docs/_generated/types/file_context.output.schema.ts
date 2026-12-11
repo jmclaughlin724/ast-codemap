@@ -1,8 +1,8 @@
 export interface FileContextOutput {
   path: string;
   /**
-   * Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`, `sql`), or `None` for
-   * tracked non-AST work-tree files (docs, glossaries, configs, schemas, assets).
+   * Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`), or `None` for tracked
+   * non-AST work-tree files (SQL, docs, glossaries, configs, schemas, assets).
    */
   lang: string | null;
   /**

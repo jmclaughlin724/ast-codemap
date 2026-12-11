@@ -22,10 +22,10 @@ CREATE TABLE IF NOT EXISTS files (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS files_lang ON files(lang);
 
--- Statements the parser rejected in a file whose other statements parsed (SQL).
+-- Syntax errors the parser recovered from in a file whose symbols were still extracted.
 CREATE TABLE IF NOT EXISTS parse_errors (
     file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-    line    INTEGER NOT NULL,         -- 1-based line the rejected statement starts on
+    line    INTEGER NOT NULL,         -- 1-based line of the error
     reason  TEXT NOT NULL             -- the parser's error message
 ) STRICT;
 CREATE INDEX IF NOT EXISTS parse_errors_file ON parse_errors(file_id);
@@ -102,17 +102,6 @@ CREATE TABLE IF NOT EXISTS go_items (
     line    INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS go_items_file ON go_items(file_id);
-
--- Raw SQL catalog definitions, catalog object references, and script file includes;
--- resolved into `imports` by resolve::sql.
-CREATE TABLE IF NOT EXISTS sql_items (
-    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-    kind    TEXT NOT NULL,            -- SqlItemKind: 'def' or 'ref'
-    schema  TEXT NOT NULL,            -- normalized lowercase schema qualifier ('' when unqualified)
-    name    TEXT NOT NULL,            -- normalized object name, or raw include path for include_*
-    line    INTEGER NOT NULL
-) STRICT;
-CREATE INDEX IF NOT EXISTS sql_items_file ON sql_items(file_id);
 
 -- Commit history (code-maat metrics). Paths are history paths, not file ids.
 CREATE TABLE IF NOT EXISTS file_revs (

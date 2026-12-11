@@ -37,7 +37,7 @@ claude plugin install --scope user ast-codemap@ast-codemap
 ```
 ````
 
-Then run `codemap init --local` (zero repo footprint) or `codemap init` (team `.codemap.toml`) inside any TS/JS, Rust, Python, Go, or SQL repo. No Rust toolchain required — the plugin launcher auto-downloads and SHA-256-verifies the prebuilt binary.
+Then run `codemap init --local` (zero repo footprint) or `codemap init` (team `.codemap.toml`) inside any TS/JS, Rust, Python, or Go repo. No Rust toolchain required — the plugin launcher auto-downloads and SHA-256-verifies the prebuilt binary.
 
 Repo: https://github.com/jmclaughlin724/ast-codemap
 Benchmarks & docs: https://jmclaughlin724.github.io/ast-codemap/benchmarks
@@ -81,7 +81,7 @@ Full benchmark methodology & scripts: https://jmclaughlin724.github.io/ast-codem
 
 When Codex researches a large monorepo with read-only shell grep loops, indirect imports behind `index.ts` barrels and workspace packages force multi-turn scans that still miss most callers.
 
-`ast-codemap` parses TS/JS, Rust, Python, Go, and SQL plus git history into a local SQLite v3 index (fast incremental resync) and ships an **Agent Plugins v1.0.0** `plugin.json` (`extensions["com.openai"]`) + `.claude-plugin/marketplace.json` bundle plus a generated `--agent codex` hook wire contract.
+`ast-codemap` parses TS/JS, Rust, Python, and Go plus git history for every tracked file into a local SQLite v3 index (fast incremental resync) and ships an **Agent Plugins v1.0.0** `plugin.json` (`extensions["com.openai"]`) + `.claude-plugin/marketplace.json` bundle plus a generated `--agent codex` hook wire contract.
 
 **Headless `codex exec` A/B results on `facebook/react`:**
 - Blast Radius (`Pipeline.ts`): **far fewer tokens** and **faster**
@@ -133,7 +133,7 @@ Docs & reproducible benchmarks: https://jmclaughlin724.github.io/ast-codemap/ben
 
 ### Body
 ```markdown
-If you work in a medium-to-large TypeScript, Rust, Python, Go, or SQL repo, you've probably seen your agent grep for a filename, miss everything imported through `index.ts` barrels or workspace packages, and skip half the relevant tests.
+If you work in a medium-to-large TypeScript, Rust, Python, or Go repo, you've probably seen your agent grep for a filename, miss everything imported through `index.ts` barrels or workspace packages, and skip half the relevant tests.
 
 I built **ast-codemap** (`MIT`, pure Rust + local SQLite v3, fast incremental sync) to give any MCP editor structural answers in one tool call:
 

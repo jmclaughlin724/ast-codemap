@@ -36,8 +36,8 @@ pub const MCP_DEFAULT_MAX_CHARS: usize = 16_000;
 pub const MCP_MAX_CHARS_CAP: usize = 25_000;
 
 const INSTRUCTIONS: &str = "\
-ast-codemap indexes a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, Go, and SQL, \
-plus metadata, CODEOWNERS, and commit history for every non-ignored file (including docs, glossaries, schemas, and configs). \
+ast-codemap indexes a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, and Go, \
+plus metadata, CODEOWNERS, and commit history for every non-ignored file (including SQL, docs, glossaries, schemas, and configs). \
 Use it to answer structural questions in one call: repo_map (pass focus to filter to a directory/files and limit for top-N hubs; \
 each file already includes PageRank, direct/transitive dependent counts, and exported skeletons), file_context (imports, direct and \
 transitive dependents, tests, owners, co-changes, and symbols), impact (exact total_dependents, direct_dependents, depth-grouped \
@@ -242,7 +242,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Pure AST definitions (functions, methods, classes, structs, enums, traits, interfaces, types, variables, SQL tables/views — excluding ESM imports and CommonJS require bindings) whose name contains `query`, with file, line, and compact signature. Supports `kind`, `path_prefix`, `exported_only`, and `limit`. For references to a symbol, use the LSP tool.",
+        description = "Pure AST definitions (functions, methods, classes, structs, enums, traits, interfaces, types, variables — excluding ESM imports and CommonJS require bindings) whose name contains `query`, with file, line, and compact signature. Supports `kind`, `path_prefix`, `exported_only`, and `limit`. For references to a symbol, use the LSP tool.",
         annotations(read_only_hint = true, open_world_hint = false),
         output_schema = rmcp::handler::server::tool::schema_for_output::<render::SymbolHits>()
     )]

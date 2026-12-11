@@ -129,7 +129,7 @@
       "type": "string"
     },
     "lang": {
-      "description": "Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`, `sql`), or `None` for\ntracked non-AST work-tree files (docs, glossaries, configs, schemas, assets).",
+      "description": "Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`), or `None` for tracked\nnon-AST work-tree files (SQL, docs, glossaries, configs, schemas, assets).",
       "type": ["string", "null"]
     },
     "package": {

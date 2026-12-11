@@ -31,7 +31,7 @@
   <text x="46" y="110" class="lbl" fill="#B44708">01 · INPUTS</text>
   <text x="46" y="134" class="h2" fill="#141414">Git Work Tree</text>
   <rect x="46" y="150" width="196" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
-  <text x="60" y="171" class="t" fill="#141414">TS · JS · Rust · Py · Go · SQL</text>
+  <text x="60" y="171" class="t" fill="#141414">TS · JS · Rust · Py · Go</text>
   <rect x="46" y="192" width="196" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
   <text x="60" y="213" class="t" fill="#141414">.git Commit History</text>
   <rect x="46" y="234" width="196" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
@@ -47,7 +47,7 @@
   <rect x="322" y="150" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
   <text x="336" y="171" class="t" fill="#141414">oxc + oxc_resolver</text>
   <rect x="322" y="192" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
-  <text x="336" y="213" class="t" fill="#141414">tree-sitter + sqlparser</text>
+  <text x="336" y="213" class="t" fill="#141414">tree-sitter</text>
   <rect x="322" y="234" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#DCDAD2"/>
   <text x="336" y="255" class="t" fill="#141414">gix Rename Tracking</text>
   <text x="322" y="294" class="s" fill="#67665F">cold full index · per-file edits</text>

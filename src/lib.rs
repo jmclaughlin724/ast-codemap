@@ -21,7 +21,6 @@ pub mod store;
 /// Per-language extraction.
 pub mod lang {
     pub mod js;
-    pub mod sql;
     pub mod tags;
 }
 
@@ -30,5 +29,4 @@ pub mod resolve {
     pub mod go;
     pub mod python;
     pub mod rust;
-    pub mod sql;
 }
