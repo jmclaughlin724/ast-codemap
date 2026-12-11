@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { inspect } from "node:util";
 import type {
@@ -12,7 +12,7 @@ import type {
   NotebookEditInput,
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { Ajv } from "ajv";
-import type { ValidateFunction } from "ajv";
+import type { JSONSchemaType, ValidateFunction } from "ajv";
 import { Diagnostic, DiagnosticSeverity, Range } from "vscode-languageserver-types";
 import hookSchema from "../../../schemas/claude-code-hooks.schema.json" with { type: "json" };
 import toolSchema from "../../../schemas/claude-code-tools.schema.json" with { type: "json" };
@@ -37,32 +37,73 @@ const decodeNotebookInput = ajv.compile<NotebookEditInput>({
   $ref: "tools#/definitions/NotebookEditInput",
 });
 
+interface BashEditDiff {
+  changedFiles?: string[];
+}
+
+interface BashToolResponse {
+  bashEditDiff?: BashEditDiff;
+}
+
+const bashResponseSchema: JSONSchemaType<BashToolResponse> = {
+  type: "object",
+  required: [],
+  properties: {
+    bashEditDiff: {
+      type: "object",
+      nullable: true,
+      required: [],
+      properties: {
+        changedFiles: { type: "array", items: { type: "string" }, nullable: true },
+      },
+    },
+  },
+};
+const decodeBashResponse = ajv.compile(bashResponseSchema);
+
+function toolPaths(event: PostToolUseHookInput): string[] {
+  const input = event.tool_input;
+  if (event.tool_name === "Edit" && decodeEditInput(input)) {
+    return [input.file_path];
+  }
+  if (event.tool_name === "Write" && decodeWriteInput(input)) {
+    return [input.file_path];
+  }
+  if (event.tool_name === "NotebookEdit" && decodeNotebookInput(input)) {
+    return [input.notebook_path];
+  }
+  if (event.tool_name !== "Bash" || typeof event.tool_response === "string") {
+    return [];
+  }
+  const response = event.tool_response;
+  if (!decodeBashResponse(response)) {
+    throw new Error(
+      `the Bash tool_response fails the documented bashEditDiff shape: ${ajv.errorsText(decodeBashResponse.errors)}`,
+    );
+  }
+  return response.bashEditDiff?.changedFiles ?? [];
+}
+
+export function editedFiles(event: PostToolUseHookInput): string[] {
+  return toolPaths(event)
+    .map((path) => resolve(event.cwd, path))
+    .filter((absolute) => {
+      const inProject = relative(PROJECT_ROOT, absolute);
+      return (
+        inProject !== "" &&
+        !inProject.startsWith("..") &&
+        !isAbsolute(inProject) &&
+        existsSync(absolute)
+      );
+    });
+}
+
 export function readEvent<T>(validate: ValidateFunction<T>): T {
   const input: unknown = JSON.parse(readFileSync(0, "utf8"));
   if (!validate(input)) {
     throw new Error(`the hook input fails its schema: ${ajv.errorsText(validate.errors)}`);
   }
   return input;
-}
-
-export function editedFile(event: PostToolUseHookInput): string | undefined {
-  const input = event.tool_input;
-  let path: string | undefined;
-  if (event.tool_name === "Edit" && decodeEditInput(input)) {
-    path = input.file_path;
-  } else if (event.tool_name === "Write" && decodeWriteInput(input)) {
-    path = input.file_path;
-  } else if (event.tool_name === "NotebookEdit" && decodeNotebookInput(input)) {
-    path = input.notebook_path;
-  }
-  if (path === undefined) {
-    return undefined;
-  }
-  const absolute = resolve(event.cwd, path);
-  const inProject = relative(PROJECT_ROOT, absolute);
-  return inProject === "" || inProject.startsWith("..") || isAbsolute(inProject)
-    ? undefined
-    : absolute;
 }
 
 export function finding(rule: string, message: string): Diagnostic {

@@ -1,43 +1,86 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { editEvent, feed } from "../feed/runner.mts";
+import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
+import { bashEvent, editEvent, feed } from "../feed/runner.mts";
 import { PROJECT_ROOT } from "../protocol/event.mts";
 
 const DIR = join(PROJECT_ROOT, "target", "hook-cases", "format");
 
-function formatted(name: string, text: string): string {
+const UNFORMATTED_TS = "export const  spaced=1\n";
+const FORMATTED_TS = "export const spaced = 1;\n";
+const UNFORMATTED_RS = "pub fn f(a:Option<u8>,b:bool)->bool{if let Some(x)=a&&b{x>0}else{false}}\n";
+const FORMATTED_RS_CHAIN = "if let Some(x) = a\n        && b\n";
+
+interface CaseFile {
+  name: string;
+  text: string;
+}
+
+function formatted(files: CaseFile[], event: (paths: string[]) => PostToolUseHookInput): string[] {
   mkdirSync(DIR, { recursive: true });
-  const file = join(DIR, name);
-  writeFileSync(file, text, "utf8");
+  const paths = files.map(({ name, text }) => {
+    const path = join(DIR, name);
+    writeFileSync(path, text, "utf8");
+    return path;
+  });
   try {
-    const out = feed("PostToolUse", JSON.stringify(editEvent(PROJECT_ROOT, file)));
+    const out = feed("PostToolUse", JSON.stringify(event(paths)));
     if (out.status !== 0 || out.stdout !== "") {
       throw new Error(
         `expected no output; status ${String(out.status)}: ${out.stdout}${out.stderr}`,
       );
     }
-    return readFileSync(file, "utf8");
+    return paths.map((path) => readFileSync(path, "utf8"));
   } finally {
-    rmSync(file, { force: true });
+    for (const path of paths) {
+      rmSync(path, { force: true });
+    }
   }
+}
+
+function editOf(paths: string[]): PostToolUseHookInput {
+  const [path] = paths;
+  if (path === undefined) {
+    throw new Error("an Edit case names one file");
+  }
+  return editEvent(PROJECT_ROOT, path);
 }
 
 export async function formatCases(): Promise<void> {
   await test("format runs oxfmt on an edited TypeScript file", () => {
-    const text = formatted("spaced.mts", "export const  spaced=1\n");
-    if (text !== "export const spaced = 1;\n") {
+    const [text] = formatted([{ name: "spaced.mts", text: UNFORMATTED_TS }], editOf);
+    if (text !== FORMATTED_TS) {
       throw new Error(`oxfmt did not format the file: ${JSON.stringify(text)}`);
     }
   });
 
   await test("format runs rustfmt with the crate's 2024 edition on an edited Rust file", () => {
-    const text = formatted(
-      "chain.rs",
-      "pub fn f(a:Option<u8>,b:bool)->bool{if let Some(x)=a&&b{x>0}else{false}}\n",
-    );
-    if (!text.includes("if let Some(x) = a\n        && b\n")) {
+    const [text] = formatted([{ name: "chain.rs", text: UNFORMATTED_RS }], editOf);
+    if (text === undefined || !text.includes(FORMATTED_RS_CHAIN)) {
       throw new Error(`rustfmt did not format the file with edition 2024: ${JSON.stringify(text)}`);
+    }
+  });
+
+  await test("format runs oxfmt and rustfmt on the files that bashEditDiff lists", () => {
+    const [ts, rs] = formatted(
+      [
+        { name: "bash-spaced.mts", text: UNFORMATTED_TS },
+        { name: "bash-chain.rs", text: UNFORMATTED_RS },
+      ],
+      (paths) =>
+        bashEvent(PROJECT_ROOT, {
+          stdout: "",
+          stderr: "",
+          interrupted: false,
+          bashEditDiff: { changedFiles: paths },
+        }),
+    );
+    if (ts !== FORMATTED_TS) {
+      throw new Error(`oxfmt did not format the Bash-changed file: ${JSON.stringify(ts)}`);
+    }
+    if (rs === undefined || !rs.includes(FORMATTED_RS_CHAIN)) {
+      throw new Error(`rustfmt did not format the Bash-changed file: ${JSON.stringify(rs)}`);
     }
   });
 }

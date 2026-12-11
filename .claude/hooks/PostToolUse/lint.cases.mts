@@ -1,21 +1,25 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { editEvent, feed } from "../feed/runner.mts";
+import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
+import { bashEvent, editEvent, feed } from "../feed/runner.mts";
 import { PROJECT_ROOT } from "../protocol/event.mts";
 
 const DIR = join(PROJECT_ROOT, "target", "hook-cases", "lint");
 
+const BASH_OUTPUT = { stdout: "", stderr: "", interrupted: false };
+
 function edited(
   file: string,
   text: string,
+  event: (path: string) => PostToolUseHookInput,
   check: (status: number | null, stdout: string, stderr: string) => string | undefined,
 ): void {
   mkdirSync(DIR, { recursive: true });
   const path = join(DIR, file);
   writeFileSync(path, text, "utf8");
   try {
-    const out = feed("PostToolUse", JSON.stringify(editEvent(PROJECT_ROOT, path)));
+    const out = feed("PostToolUse", JSON.stringify(event(path)));
     const problem = check(out.status, out.stdout, out.stderr);
     if (problem !== undefined) {
       throw new Error(`${problem}; status ${String(out.status)}: ${out.stdout}${out.stderr}`);
@@ -25,30 +29,80 @@ function edited(
   }
 }
 
+function blocksWithLintFinding(status: number | null, stdout: string): string | undefined {
+  if (status !== 0 || !stdout.includes("[PostToolUse/lint#oxlint]")) {
+    return "expected a lint finding from the lint action";
+  }
+  return stdout.includes('"decision":"block"')
+    ? undefined
+    : "a finding must block, so Claude Code shows its reason";
+}
+
+function silent(event: PostToolUseHookInput): void {
+  const out = feed("PostToolUse", JSON.stringify(event));
+  if (out.status !== 0 || out.stdout !== "") {
+    throw new Error(`expected no output; status ${String(out.status)}: ${out.stdout}${out.stderr}`);
+  }
+}
+
 export async function lintCases(): Promise<void> {
   await test("lint reports what --fix leaves in an edited TypeScript file", () => {
-    edited("unused.mts", "const unused = 1;\nexport {};\n", (status, stdout) => {
-      if (status !== 0 || !stdout.includes("[PostToolUse/lint#oxlint]")) {
-        return "expected a lint finding from the lint action";
-      }
-      return stdout.includes('"decision":"block"')
-        ? undefined
-        : "a finding must block, so Claude Code shows its reason";
-    });
+    edited(
+      "unused.mts",
+      "const unused = 1;\nexport {};\n",
+      (path) => editEvent(PROJECT_ROOT, path),
+      blocksWithLintFinding,
+    );
+  });
+
+  await test("lint reports what --fix leaves in a file that bashEditDiff lists", () => {
+    edited(
+      "bash-unused.mts",
+      "const unused = 1;\nexport {};\n",
+      (path) => bashEvent(PROJECT_ROOT, { ...BASH_OUTPUT, bashEditDiff: { changedFiles: [path] } }),
+      blocksWithLintFinding,
+    );
   });
 
   await test("lint and format print nothing for a clean file", () => {
-    edited("clean.mts", "export const clean = 1;\n", (status, stdout) =>
-      status === 0 && stdout === "" ? undefined : "expected no output",
+    edited(
+      "clean.mts",
+      "export const clean = 1;\n",
+      (path) => editEvent(PROJECT_ROOT, path),
+      (status, stdout) => (status === 0 && stdout === "" ? undefined : "expected no output"),
     );
   });
 
   await test("a file outside the project is not the project's to check", () => {
-    const out = feed("PostToolUse", JSON.stringify(editEvent(PROJECT_ROOT, "/tmp/elsewhere.mts")));
-    if (out.status !== 0 || out.stdout !== "") {
-      throw new Error(
-        `expected no output; status ${String(out.status)}: ${out.stdout}${out.stderr}`,
-      );
+    silent(editEvent(PROJECT_ROOT, "/tmp/elsewhere.mts"));
+  });
+
+  await test("a Bash command without bashEditDiff gets no check", () => {
+    silent(bashEvent(PROJECT_ROOT, BASH_OUTPUT));
+  });
+
+  await test("a deleted file and a file outside the project in bashEditDiff get no check", () => {
+    silent(
+      bashEvent(PROJECT_ROOT, {
+        ...BASH_OUTPUT,
+        bashEditDiff: { changedFiles: [join(DIR, "deleted.mts"), "/tmp/elsewhere.mts"] },
+      }),
+    );
+  });
+
+  await test("a bashEditDiff that breaks its documented shape fails visibly", () => {
+    const out = feed(
+      "PostToolUse",
+      JSON.stringify(
+        bashEvent(PROJECT_ROOT, { ...BASH_OUTPUT, bashEditDiff: { changedFiles: "src/lib.rs" } }),
+      ),
+    );
+    if (
+      out.status !== 0 ||
+      !out.stdout.includes("[PostToolUse/lint#crashed]") ||
+      !out.stdout.includes("bashEditDiff")
+    ) {
+      throw new Error(`expected a crashed finding; status ${String(out.status)}: ${out.stdout}`);
     }
   });
 

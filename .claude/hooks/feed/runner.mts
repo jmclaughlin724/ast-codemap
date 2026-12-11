@@ -34,6 +34,19 @@ export function editEvent(cwd: string, filePath: string): PostToolUseHookInput {
   };
 }
 
+export function bashEvent(cwd: string, toolResponse: unknown): PostToolUseHookInput {
+  return {
+    session_id: "hook-cases",
+    transcript_path: "/dev/null",
+    cwd,
+    hook_event_name: "PostToolUse",
+    tool_name: "Bash",
+    tool_input: { command: "true" },
+    tool_response: toolResponse,
+    tool_use_id: "hook-case",
+  };
+}
+
 export function stopEvent(cwd: string, stopHookActive: boolean): StopHookInput {
   return {
     session_id: "hook-cases",

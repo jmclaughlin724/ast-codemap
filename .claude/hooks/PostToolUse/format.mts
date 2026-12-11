@@ -5,7 +5,7 @@ import { Ajv } from "ajv";
 import type { JSONSchemaType } from "ajv";
 import type { Diagnostic } from "vscode-languageserver-types";
 import { runCommand } from "../commands/process.mts";
-import { PROJECT_ROOT, editedFile, finding } from "../protocol/event.mts";
+import { PROJECT_ROOT, editedFiles, finding } from "../protocol/event.mts";
 import type { Action } from "../protocol/event.mts";
 
 interface CargoMetadata {
@@ -57,35 +57,44 @@ function edition(manifest: string): string | undefined {
   return metadata.packages.find((pkg) => pkg.manifest_path === manifest)?.edition;
 }
 
-function rustfmt(file: string): Diagnostic[] {
-  const manifest = crateManifest(dirname(file));
-  const crateEdition = manifest === undefined ? undefined : edition(manifest);
-  if (crateEdition === undefined) {
-    return [
-      finding(
-        "edition",
-        `${file}: \`cargo metadata\` resolved no edition for a package above it, so rustfmt cannot be given the crate's edition; run \`cargo fmt --all\`.`,
-      ),
-    ];
+function rustfmt(files: string[]): Diagnostic[] {
+  const crates = files.map((file) => ({ file, manifest: crateManifest(dirname(file)) }));
+  const manifests = [
+    ...new Set(crates.flatMap((crate) => (crate.manifest === undefined ? [] : [crate.manifest]))),
+  ];
+  const editions = new Map(manifests.map((manifest) => [manifest, edition(manifest)]));
+  const groups = new Map<string, string[]>();
+  const found: Diagnostic[] = [];
+  for (const { file, manifest } of crates) {
+    const crateEdition = manifest === undefined ? undefined : editions.get(manifest);
+    if (crateEdition === undefined) {
+      found.push(
+        finding(
+          "edition",
+          `${file}: \`cargo metadata\` resolved no edition for a package above it, so rustfmt cannot be given the crate's edition; run \`cargo fmt --all\`.`,
+        ),
+      );
+    } else {
+      groups.set(crateEdition, [...(groups.get(crateEdition) ?? []), file]);
+    }
   }
-  const result = runCommand(["rustfmt", "--edition", crateEdition, file]);
-  return result.status === 0
-    ? []
-    : [
+  for (const [crateEdition, group] of groups) {
+    const result = runCommand(["rustfmt", "--edition", crateEdition, ...group]);
+    if (result.status !== 0) {
+      found.push(
         finding(
           "rustfmt",
-          `\`rustfmt --edition ${crateEdition} ${file}\` failed:\n${result.output}`,
+          `\`rustfmt --edition ${crateEdition} ${group.join(" ")}\` failed:\n${result.output}`,
         ),
-      ];
+      );
+    }
+  }
+  return found;
 }
 
-function findings(event: PostToolUseHookInput): Diagnostic[] {
-  const file = editedFile(event);
-  if (file === undefined) {
+function oxfmt(files: string[]): Diagnostic[] {
+  if (files.length === 0) {
     return [];
-  }
-  if (extname(file) === ".rs") {
-    return rustfmt(file);
   }
   const result = runCommand([
     "npm",
@@ -94,19 +103,27 @@ function findings(event: PostToolUseHookInput): Diagnostic[] {
     "format",
     "--",
     "--no-error-on-unmatched-pattern",
-    file,
+    ...files,
   ]);
   return result.status === 0
     ? []
-    : [finding("oxfmt", `\`npm run format -- ${file}\` failed:\n${result.output}`)];
+    : [finding("oxfmt", `\`npm run format -- ${files.join(" ")}\` failed:\n${result.output}`)];
+}
+
+function findings(event: PostToolUseHookInput): Diagnostic[] {
+  const files = editedFiles(event);
+  return [
+    ...rustfmt(files.filter((file) => extname(file) === ".rs")),
+    ...oxfmt(files.filter((file) => extname(file) !== ".rs")),
+  ];
 }
 
 export const format: Action<PostToolUseHookInput> = {
   name: "format",
-  tools: ["Edit", "Write", "NotebookEdit"],
+  tools: ["Bash", "Edit", "Write", "NotebookEdit"],
   runsAfter: ["lint"],
   decides:
-    "Formats the file an edit wrote: Oxfmt through the `format` script, or `rustfmt` with the crate's edition for a `.rs` file.",
+    "Formats the file an edit wrote, or the files a Bash command changed as Claude Code lists them in `tool_response.bashEditDiff.changedFiles`: Oxfmt through the `format` script, and `rustfmt` with each crate's edition for `.rs` files.",
   href: import.meta.url,
   findings,
 };
