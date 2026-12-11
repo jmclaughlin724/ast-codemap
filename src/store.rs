@@ -95,10 +95,6 @@ impl Store {
         tx.commit()?;
         Ok(out)
     }
-
-    pub fn meta(&self, key: &str) -> Result<Option<String>> {
-        get_meta(&self.conn, key)
-    }
 }
 
 pub fn get_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
@@ -234,12 +230,12 @@ mod tests {
         if (lang, kind) != (Lang::TypeScript, ImportKind::Type) {
             bail!("unexpected (lang, kind): {:?}", (lang, kind));
         }
-        if store.meta("k")?.as_deref() != Some("v") {
+        if get_meta(store.conn(), "k")?.as_deref() != Some("v") {
             bail!("unexpected meta k");
         }
         drop(store);
         let store = Store::open(&dir.path().join("i.sqlite3"))?;
-        if store.meta("k")?.as_deref() != Some("v") {
+        if get_meta(store.conn(), "k")?.as_deref() != Some("v") {
             bail!("reopened store lost meta k");
         }
         Ok(())

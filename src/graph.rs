@@ -422,13 +422,10 @@ mod tests {
         }
     }
 
-    fn rank(g: &Graph, focus: &[usize]) -> Result<Vec<f64>> {
-        g.rank(focus, &Config::recommended().pagerank)
-    }
-
     #[test]
     fn pagerank_matches_closed_form_two_node_case() -> Result<()> {
-        let r = rank(&graph(&["a", "b"], &[edge(0, 1, true)]), &[])?;
+        let r =
+            graph(&["a", "b"], &[edge(0, 1, true)]).rank(&[], &Config::recommended().pagerank)?;
         if (r[0] - 0.5 / 1.425).abs() >= 1e-5 {
             bail!("unexpected rank: {r:?}");
         }
@@ -459,7 +456,7 @@ mod tests {
                 },
             ],
         );
-        let r = rank(&g, &[])?;
+        let r = g.rank(&[], &Config::recommended().pagerank)?;
         if r[1] <= r[2] {
             bail!("expected heavier edge to rank higher: {r:?}");
         }
@@ -469,11 +466,11 @@ mod tests {
     #[test]
     fn personalization_moves_rank_toward_focus() -> Result<()> {
         let g = graph(&["a", "b", "c", "d"], &[edge(0, 2, true), edge(1, 3, true)]);
-        let uniform = rank(&g, &[])?;
+        let uniform = g.rank(&[], &Config::recommended().pagerank)?;
         if (uniform[2] - uniform[3]).abs() >= 1e-9 {
             bail!("expected symmetric uniform ranks: {uniform:?}");
         }
-        let focused = rank(&g, &[0])?;
+        let focused = g.rank(&[0], &Config::recommended().pagerank)?;
         if focused[2] <= focused[3] {
             bail!("expected focused node target to rank higher: {focused:?}");
         }

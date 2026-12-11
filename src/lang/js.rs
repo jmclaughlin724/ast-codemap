@@ -43,13 +43,15 @@ pub struct Resolvers {
     require: Resolver,
 }
 
-impl Resolvers {
-    pub fn new() -> Resolvers {
+impl Default for Resolvers {
+    fn default() -> Resolvers {
         let import = Resolver::new(resolve_options("import"));
         let require = import.clone_with_options(resolve_options("require"));
         Resolvers { import, require }
     }
+}
 
+impl Resolvers {
     /// The resolver for an import of `kind`.
     pub fn of(&self, kind: ImportKind) -> &Resolver {
         if kind == ImportKind::Require {
@@ -63,12 +65,6 @@ impl Resolvers {
     pub fn clear_cache(&self) {
         self.import.clear_cache();
         self.require.clear_cache();
-    }
-}
-
-impl Default for Resolvers {
-    fn default() -> Resolvers {
-        Resolvers::new()
     }
 }
 
@@ -964,7 +960,7 @@ mod tests {
                 workspaces.insert(name, pkg_dir.to_path_buf());
             }
         }
-        extract(&abs, &root, &src, &Resolvers::new(), &workspaces)
+        extract(&abs, &root, &src, &Resolvers::default(), &workspaces)
     }
 
     #[test]

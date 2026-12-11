@@ -154,7 +154,7 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
     agy plugin list
     ```
 
-    Once enabled, Antigravity automatically exposes all seven `ast-codemap` MCP tools via `antigravity/ast-codemap/mcp_config.json`, loads `antigravity/ast-codemap/skills/ast-codemap/SKILL.md` (`/ast-codemap`), and runs the hooks in `antigravity/ast-codemap/hooks.json` with `--agent antigravity`: `SessionStart` injects the repository summary as a system message, and `PostToolUse` on `edit_file` and `write_file` re-indexes the edited file.
+    Once enabled, Antigravity automatically exposes all seven `ast-codemap` MCP tools via `antigravity/ast-codemap/mcp_config.json`, loads `antigravity/ast-codemap/skills/ast-codemap/SKILL.md` (`/ast-codemap`), and runs the hooks in `antigravity/ast-codemap/hooks.json` with `--agent antigravity`: `SessionStart` injects the repository summary as a system message, and `PostToolUse` on `edit_file` and `write_file` re-indexes the edited file, and after `run_command`, `call_mcp_tool` and eager MCP tools (`^mcp_.*$`) re-syncs the work tree.
 
     :::note[Antigravity ignores a hook that fails before it replies]
     The hooks always exit `0` and print JSON, and they report their own failures in the `SessionStart` system message or on `PostToolUse` stderr. Antigravity logs and ignores a hook that exits nonzero, so a missing `codemap` binary, a crash or a timeout does not reach the agent (see [missing upstream capabilities](#verified-missing-native-upstream-capabilities)).

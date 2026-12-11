@@ -191,7 +191,7 @@ fn main() -> Result<()> {
     let react_repo = Repo::discover(&react_dir)?
         .with_context(|| format!("{} is not a git work tree", react_dir.display()))?;
     let mut react_store = Store::open(&react_repo.db_path)?;
-    let react_sync = inventory::sync(&react_repo, &mut react_store, &ex)?;
+    let (react_sync, _) = inventory::sync(&react_repo, &mut react_store, &ex)?;
     let index_db_bytes = file_bytes(&react_repo.db_path)?;
     let react_ctx = Ctx {
         repo: &react_repo,

@@ -86,7 +86,7 @@ fn run(cli: Cli) -> Result<()> {
     if let Command::Index { full: true } = cli.command {
         inventory::reset(&mut store)?;
     }
-    let index = inventory::sync(&repo, &mut store, &extractors)?;
+    let (index, _) = inventory::sync(&repo, &mut store, &extractors)?;
     let needs_history = matches!(
         cli.command,
         Command::Index { .. } | Command::Context { .. } | Command::Owners { .. }
@@ -157,7 +157,7 @@ fn run(cli: Cli) -> Result<()> {
             max_chars,
         } => emit(
             json,
-            &render::diagnostics(&ctx, path_prefix.as_deref(), max_chars)?,
+            &render::diagnostics(&ctx, None, path_prefix.as_deref(), max_chars)?,
         ),
         Command::Project { max_chars } => emit(json, &render::project_info(&ctx, max_chars)?),
         Command::Init { .. } | Command::Mcp | Command::Lsp | Command::Hook { .. } => Ok(()),

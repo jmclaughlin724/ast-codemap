@@ -27,17 +27,21 @@ if (!existsSync(join(REPO_ROOT, WIDGETS_SCHEMA))) {
     `Missing ${WIDGETS_SCHEMA}: run CODEMAP_WRITE_VISUAL_WIDGETS=1 cargo run --release --example agent_vs_codemap`,
   );
 }
-const generatedSchemas = globSync("docs/_generated/**/*.schema.json", { cwd: REPO_ROOT });
-const manifestSchemas = globSync("schemas/manifests/*.schema.json", { cwd: REPO_ROOT });
-for (const [pattern, found] of [
-  ["docs/_generated/**/*.schema.json", generatedSchemas],
-  ["schemas/manifests/*.schema.json", manifestSchemas],
-] as const) {
-  if (found.length === 0) {
-    throw new Error(`No schema matches ${pattern}`);
-  }
-}
-const schemaFiles = [...generatedSchemas, ...manifestSchemas, WIDGETS_SCHEMA].toSorted();
+// Each pattern must match a schema, so a moved directory fails here instead of emitting no types.
+const SCHEMA_GLOBS: readonly string[] = [
+  "docs/_generated/**/*.schema.json",
+  "schemas/manifests/*.schema.json",
+];
+const schemaFiles = [
+  ...SCHEMA_GLOBS.flatMap((pattern) => {
+    const found = globSync(pattern, { cwd: REPO_ROOT });
+    if (found.length === 0) {
+      throw new Error(`No schema matches ${pattern}`);
+    }
+    return found;
+  }),
+  WIDGETS_SCHEMA,
+].toSorted();
 
 rmSync(OUT_DIR, { recursive: true, force: true });
 mkdirSync(OUT_DIR, { recursive: true });

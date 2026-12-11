@@ -192,15 +192,9 @@ pub struct Extractors {
 impl Extractors {
     pub fn new() -> Result<Extractors> {
         Ok(Extractors {
-            resolvers: js::Resolvers::new(),
+            resolvers: js::Resolvers::default(),
             tags: tags::Configs::new()?,
         })
-    }
-
-    /// Clear `oxc_resolver`'s cached filesystem and tsconfig state. Must be called when no
-    /// concurrent resolution is in progress.
-    pub fn clear_cache(&self) {
-        self.resolvers.clear_cache();
     }
 
     fn extract(
@@ -563,18 +557,10 @@ impl Indexer {
     }
 }
 
-/// Bring the index up to date with the work tree. Unchanged files cost one `stat`.
-pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<SyncReport> {
-    Ok(sync_with_scan(repo, store, ex)?.0)
-}
-
-/// Bring the index up to date and return both the [`SyncReport`] and the [`Scan`] so callers such
-/// as `SessionStart` can reuse the discovered manifests and config files without walking again.
-pub fn sync_with_scan(
-    repo: &Repo,
-    store: &mut Store,
-    ex: &Extractors,
-) -> Result<(SyncReport, Scan)> {
+/// Bring the index up to date with the work tree; unchanged files cost one `stat`. Returns the
+/// [`SyncReport`] and the [`Scan`], so callers such as `SessionStart` can reuse the discovered
+/// manifests and config files without walking again.
+pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncReport, Scan)> {
     repo::ensure_config_schema(&repo.root)?;
     let scan = scan(repo)?;
     let mut existing: HashMap<String, Stored> = HashMap::new();
@@ -606,7 +592,7 @@ pub fn sync_with_scan(
     let sql_dialect = repo.config.sql.dialect;
     let sql_dialect_str = sql_dialect.to_string();
     let sql_dialect_changed =
-        store.meta("sql_dialect")?.as_deref() != Some(sql_dialect_str.as_str());
+        get_meta(store.conn(), "sql_dialect")?.as_deref() != Some(sql_dialect_str.as_str());
     // Each row records the binary that extracted it, in the statement that writes the row, so a row
     // another binary wrote (a concurrent sync, or a hook's `sync_file`) is extracted again here.
     let extractor = extractor_identity()?;
@@ -651,12 +637,13 @@ pub fn sync_with_scan(
     let attrs_fp = gitattributes_stamp(repo);
     let aux_fp =
         fingerprint([manifests_fp.as_str(), js_cfg_fp.as_str(), attrs_fp.as_str()].into_iter());
-    let aux_changed = store.meta("aux_fingerprint")?.as_deref() != Some(aux_fp.as_str());
+    let aux_changed =
+        get_meta(store.conn(), "aux_fingerprint")?.as_deref() != Some(aux_fp.as_str());
     let js_cfg_changed =
-        store.meta("js_config_fingerprint")?.as_deref() != Some(js_cfg_fp.as_str());
+        get_meta(store.conn(), "js_config_fingerprint")?.as_deref() != Some(js_cfg_fp.as_str());
 
     if !removed.is_empty() || !changed.is_empty() || aux_changed {
-        ex.clear_cache();
+        ex.resolvers.clear_cache();
     }
 
     let npm_read = changed
@@ -676,7 +663,7 @@ pub fn sync_with_scan(
 
     let work: Vec<Work> = changed
         .par_iter()
-        .map_init(tags::Worker::new, |worker, c| -> Result<Work> {
+        .map_init(tags::Worker::default, |worker, c| -> Result<Work> {
             let stored = existing.get(&c.rel);
             let Some(lang) = c.lang else {
                 return Ok(Work::TrackNonCode {
@@ -849,7 +836,8 @@ pub fn sync_with_scan(
                 Ok(())
             })?;
         }
-        let cargo_changed = store.meta("cargo_fingerprint")?.as_deref() != Some(cargo_fp.as_str());
+        let cargo_changed =
+            get_meta(store.conn(), "cargo_fingerprint")?.as_deref() != Some(cargo_fp.as_str());
         if touched_langs.contains(&Lang::Rust)
             || cargo_changed
             || ((added_any || !all_removed.is_empty()) && has_lang(store, Lang::Rust)?)
@@ -864,11 +852,13 @@ pub fn sync_with_scan(
                 }),
             )?;
         }
-        let py_changed = store.meta("python_fingerprint")?.as_deref() != Some(py_fp.as_str());
+        let py_changed =
+            get_meta(store.conn(), "python_fingerprint")?.as_deref() != Some(py_fp.as_str());
         if touched_langs.contains(&Lang::Python) || py_changed {
             link_python(store, &scan.manifests, &py_fp)?;
         }
-        let go_changed = store.meta("go_fingerprint")?.as_deref() != Some(go_fp.as_str());
+        let go_changed =
+            get_meta(store.conn(), "go_fingerprint")?.as_deref() != Some(go_fp.as_str());
         if touched_langs.contains(&Lang::Go)
             || go_changed
             || ((added_any || !all_removed.is_empty()) && has_lang(store, Lang::Go)?)
@@ -890,7 +880,7 @@ pub fn sync_with_scan(
             Ok(())
         })?;
     }
-    if js_cfg_changed || store.meta("jest_roots")?.is_none() {
+    if js_cfg_changed || get_meta(store.conn(), "jest_roots")?.is_none() {
         let roots = if npm_read {
             jest_roots
         } else {
@@ -1659,13 +1649,13 @@ pub fn sync_file(
     // New files go through a full sync so every ignore rule applies and importers re-resolve; so
     // do Rust/Python/Go files before their manifest fingerprints are cached.
     let needs_walk = known.is_none()
-        || (lang == Some(Lang::Rust) && store.meta("cargo_workspaces")?.is_none())
-        || (lang == Some(Lang::Python) && store.meta("python_fingerprint")?.is_none())
-        || (lang == Some(Lang::Go) && store.meta("go_fingerprint")?.is_none());
+        || (lang == Some(Lang::Rust) && get_meta(store.conn(), "cargo_workspaces")?.is_none())
+        || (lang == Some(Lang::Python) && get_meta(store.conn(), "python_fingerprint")?.is_none())
+        || (lang == Some(Lang::Go) && get_meta(store.conn(), "go_fingerprint")?.is_none());
     if needs_walk {
         sync(repo, store, ex)?;
     } else {
-        ex.clear_cache();
+        ex.resolvers.clear_cache();
         match lang {
             None => match std::fs::metadata(abs) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -1700,7 +1690,7 @@ pub fn sync_file(
                         abs,
                         &bytes,
                         &js_workspaces,
-                        &mut tags::Worker::new(),
+                        &mut tags::Worker::default(),
                     )?;
                     let extractor = extractor_identity()?;
                     store.write(|tx| write_file(tx, &rel, lang, st, &hash, extractor, &x))?;
@@ -1711,12 +1701,14 @@ pub fn sync_file(
                         }
                         Lang::Python => {
                             let scan = scan(repo)?;
-                            let py_fp = store.meta("python_fingerprint")?.unwrap_or_default();
+                            let py_fp =
+                                get_meta(store.conn(), "python_fingerprint")?.unwrap_or_default();
                             link_python(store, &scan.manifests, &py_fp)?;
                         }
                         Lang::Go => {
                             let scan = scan(repo)?;
-                            let go_fp = store.meta("go_fingerprint")?.unwrap_or_default();
+                            let go_fp =
+                                get_meta(store.conn(), "go_fingerprint")?.unwrap_or_default();
                             link_go(repo, store, &scan.manifests, &go_fp)?;
                         }
                         Lang::Sql => {

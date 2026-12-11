@@ -18,6 +18,7 @@ import type {
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import type { ValidateFunction } from "ajv";
 import { Octokit } from "@octokit/rest";
 import { REPO_ROOT, readInputHashes, readPluginVersion } from "./generated-inputs.mts";
@@ -170,7 +171,7 @@ function verifyUpstreamManifests(): void {
  * `hermes_cli/plugins_cmd.py`, `_resolve_git_url`). `release:prepare` writes the copies, and
  * `check-plugin-copies` fails on a copy that differs.
  */
-const PLUGIN_COPIES = [
+const PLUGIN_COPIES: readonly (readonly [original: string, copy: string])[] = [
   ["scripts/codemap", "claude/ast-codemap/scripts/codemap"],
   ["skills/ast-codemap/SKILL.md", "claude/ast-codemap/skills/ast-codemap/SKILL.md"],
   ["assets/icon.png", "claude/ast-codemap/.claude-plugin/icon.png"],
@@ -187,20 +188,56 @@ const PLUGIN_COPIES = [
   ["mcp.json", "hermes/ast-codemap/mcp.json"],
   ["scripts/codemap", "hermes/ast-codemap/scripts/codemap"],
   ["skills/ast-codemap/SKILL.md", "hermes/ast-codemap/skills/ast-codemap/SKILL.md"],
-] as const;
+];
+
+const ANTIGRAVITY_MCP_CONFIG = "antigravity/ast-codemap/mcp_config.json";
+
+/**
+ * The Antigravity plugin's MCP config, derived from `mcp.json`: the same `mcpServers` map without
+ * each server's Agent Plugins `type`, which `agy plugin validate --strict` refuses ("unknown field
+ * \"type\" is ignored: the transport follows from the fields, \"command\" for stdio and \"url\"
+ * for HTTP").
+ */
+function antigravityMcpConfig(): string {
+  const mcp: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "mcp.json"), "utf8"));
+  if (!validateAgentPluginsMcp(mcp)) {
+    throw new Error(
+      `mcp.json fails its upstream schema: ${ajv2020.errorsText(validateAgentPluginsMcp.errors)}`,
+    );
+  }
+  const mcpServers = Object.fromEntries(
+    Object.entries(mcp.mcpServers).map(([name, { type: _transport, ...server }]) => [name, server]),
+  );
+  return `${JSON.stringify({ mcpServers }, null, 2)}\n`;
+}
+
+/** Writes each plugin-folder copy from its original, and the Antigravity MCP config. */
+function writePluginCopies(): void {
+  for (const [src, dst] of PLUGIN_COPIES) {
+    mkdirSync(dirname(join(REPO_ROOT, dst)), { recursive: true });
+    copyFileSync(join(REPO_ROOT, src), join(REPO_ROOT, dst));
+  }
+  writeFileSync(join(REPO_ROOT, ANTIGRAVITY_MCP_CONFIG), antigravityMcpConfig(), "utf8");
+  console.log(`✓ Wrote ${String(PLUGIN_COPIES.length + 1)} plugin-folder copies`);
+}
 
 function verifyPluginCopies(): void {
   const differ = PLUGIN_COPIES.filter(
     ([original, copy]) =>
       !existsSync(join(REPO_ROOT, copy)) ||
       !readFileSync(join(REPO_ROOT, original)).equals(readFileSync(join(REPO_ROOT, copy))),
-  );
+  ).map(([original, copy]) => `${copy} <- ${original}`);
+  // Compared as JSON values, because `oxfmt` lays the written file out after `release:prepare`.
+  const config: unknown = JSON.parse(readFileSync(join(REPO_ROOT, ANTIGRAVITY_MCP_CONFIG), "utf8"));
+  if (!isDeepStrictEqual(config, JSON.parse(antigravityMcpConfig()))) {
+    differ.push(`${ANTIGRAVITY_MCP_CONFIG} <- mcp.json`);
+  }
   if (differ.length > 0) {
     throw new Error(
-      `Plugin copies differ from their originals (run \`npm run release:prepare -- <version>\`): ${differ.map(([original, copy]) => `${copy} <- ${original}`).join(", ")}`,
+      `Plugin copies differ from their originals (run \`npm run release:prepare -- <version>\`): ${differ.join(", ")}`,
     );
   }
-  console.log(`✓ ${String(PLUGIN_COPIES.length)} plugin-folder copies match their originals`);
+  console.log(`✓ ${String(PLUGIN_COPIES.length + 1)} plugin-folder copies match their originals`);
 }
 
 function replaceVersionInFile(relPath: string, replacer: (before: string) => string): void {
@@ -288,10 +325,7 @@ function cmdPrepare(version: string | undefined): void {
     });
   }
 
-  for (const [src, dst] of PLUGIN_COPIES) {
-    mkdirSync(dirname(join(REPO_ROOT, dst)), { recursive: true });
-    copyFileSync(join(REPO_ROOT, src), join(REPO_ROOT, dst));
-  }
+  writePluginCopies();
 
   execFileSync("cargo", ["test", "--test", "cli", "docs_reference_is_current"], {
     ...INHERIT,
@@ -439,13 +473,12 @@ async function waitForWorkflowRun({
   let activeRunId: number | null = null;
   let queuedSinceMs: number | null = null;
   const repo = { owner: REPO_OWNER, repo: REPO_NAME };
-  const dispatch = () =>
-    octokit.rest.actions.createWorkflowDispatch({
-      ...repo,
-      workflow_id: workflowFile,
-      ref: dispatchRef,
-      ...(dispatchInputs === undefined ? {} : { inputs: dispatchInputs }),
-    });
+  const dispatchRequest = {
+    ...repo,
+    workflow_id: workflowFile,
+    ref: dispatchRef,
+    ...(dispatchInputs === undefined ? {} : { inputs: dispatchInputs }),
+  };
 
   async function poll() {
     if (Date.now() - start >= timeoutMs) {
@@ -480,7 +513,7 @@ async function waitForWorkflowRun({
     if (!candidate) {
       if (!dispatched && Date.now() - start > 30_000) {
         console.log(`Dispatching ${workflowFile} on ${dispatchRef}…`);
-        await dispatch();
+        await octokit.rest.actions.createWorkflowDispatch(dispatchRequest);
         dispatched = true;
         queuedSinceMs = Date.now();
       }
@@ -532,7 +565,7 @@ async function waitForWorkflowRun({
           `⚠ ${workflowFile} run ${String(activeRunId)} appears orphaned (0 jobs after ${String(stuckSec)}s); cancelling and re-dispatching…`,
         );
         await octokit.rest.actions.cancelWorkflowRun({ ...repo, run_id: activeRunId });
-        await dispatch();
+        await octokit.rest.actions.createWorkflowDispatch(dispatchRequest);
         dispatched = true;
         queuedSinceMs = Date.now();
       }
@@ -762,12 +795,14 @@ if (sub === "prepare") {
   verifyNoJavaScriptFiles();
 } else if (sub === "check-plugin-copies") {
   verifyPluginCopies();
+} else if (sub === "write-plugin-copies") {
+  writePluginCopies();
 } else if (sub === "diagnostics") {
   verifySelfDiagnostics();
 } else if (sub === "cut") {
   await cmdCut({ retagUnpublished: rest.includes("--retag-unpublished") });
 } else {
   throw new Error(
-    "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | diagnostics | cut [--retag-unpublished]>",
+    "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | cut [--retag-unpublished]>",
   );
 }

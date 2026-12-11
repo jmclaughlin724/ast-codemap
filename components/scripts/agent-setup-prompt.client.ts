@@ -37,22 +37,22 @@ onComponentPage("[data-cm-prompt-root]", (root) => {
   const body = requiredElement(root, "[data-cm-prompt-body]");
 
   let activeTab = firstTab;
+  let activeShortName = requiredAttribute(firstTab, "data-cm-short-name");
   let copyTimer = 0;
-
-  const shortName = (): string => requiredAttribute(activeTab, "data-cm-short-name");
 
   function resetCopyState(): void {
     window.clearTimeout(copyTimer);
-    copyLabel.textContent = `Copy ${shortName()} prompt`;
-    copyButton.setAttribute("aria-label", `Copy ${shortName()} setup prompt`);
+    copyLabel.textContent = `Copy ${activeShortName} prompt`;
+    copyButton.setAttribute("aria-label", `Copy ${activeShortName} setup prompt`);
     copyIcon.classList.remove("hidden");
     checkIcon.classList.add("hidden");
     termCopyLabel.textContent = "Copy";
-    termCopyButton.setAttribute("aria-label", `Copy ${shortName()} setup prompt`);
+    termCopyButton.setAttribute("aria-label", `Copy ${activeShortName} setup prompt`);
   }
 
   function selectAgent(tab: Element, focusTab: boolean): void {
     activeTab = tab;
+    activeShortName = requiredAttribute(tab, "data-cm-short-name");
     const agentId = requiredAttribute(tab, "data-cm-agent-tab");
     for (const candidate of tabs) {
       const selected = candidate === tab;
@@ -66,7 +66,7 @@ onComponentPage("[data-cm-prompt-root]", (root) => {
     activeIcon.setAttribute("src", icon);
     termIcon.setAttribute("src", icon);
     termFile.textContent = requiredAttribute(tab, "data-cm-file");
-    summaryLabel.textContent = `View ${shortName()} prompt text`;
+    summaryLabel.textContent = `View ${activeShortName} prompt text`;
     panel.setAttribute("aria-labelledby", `${uid}-tab-${agentId}`);
     body.textContent = promptText(root, agentId);
     resetCopyState();
@@ -81,7 +81,7 @@ onComponentPage("[data-cm-prompt-root]", (root) => {
       console.error("Setup prompt copy failed", error);
       return;
     }
-    copyLabel.textContent = `Copied ${shortName()} prompt`;
+    copyLabel.textContent = `Copied ${activeShortName} prompt`;
     copyIcon.classList.add("hidden");
     checkIcon.classList.remove("hidden");
     termCopyLabel.textContent = "Copied";

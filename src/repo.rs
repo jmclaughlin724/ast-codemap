@@ -78,6 +78,15 @@ fn work_tree_root(git: &gix::Repository) -> Result<Option<PathBuf>> {
         .transpose()
 }
 
+/// The config file ([`Config::find_path`]) of the git work tree containing `start`, whether or not
+/// it parses.
+pub fn config_file(start: &Path) -> Result<Option<PathBuf>> {
+    let Some(git) = discover_git(start)? else {
+        return Ok(None);
+    };
+    Ok(work_tree_root(&git)?.and_then(|root| Config::find_path(&root)))
+}
+
 impl Repo {
     /// Find the configured git work tree containing `start`. `Ok(None)` when `start` is not inside
     /// a work tree; an error that downcasts to [`MissingConfig`] when it has no `.codemap.toml`.

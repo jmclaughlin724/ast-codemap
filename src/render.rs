@@ -32,12 +32,6 @@ pub struct Ctx<'a> {
     pub store: &'a Store,
 }
 
-impl Ctx<'_> {
-    fn conn(&self) -> &Connection {
-        self.store.conn()
-    }
-}
-
 /// Normalize a user-supplied path (absolute, or relative to the work tree) to the index form.
 pub fn normalize_path(repo: &Repo, input: &str) -> Option<String> {
     let p = Path::new(input);
@@ -251,7 +245,7 @@ pub fn repo_map(
     max_chars: Option<usize>,
 ) -> Result<RepoMap> {
     let max = max_chars.unwrap_or(DEFAULT_MAX_CHARS);
-    let graph = Graph::load(ctx.conn())?;
+    let graph = Graph::load(ctx.store.conn())?;
     let focus: Vec<String> = focus
         .iter()
         .filter_map(|f| normalize_path(ctx.repo, f))
@@ -276,7 +270,7 @@ pub fn repo_map(
     let entry_set: HashSet<String> = entry_points.iter().cloned().collect();
     let mut rows: Vec<MapRow> = Vec::new();
     {
-        let mut stmt = ctx.conn().prepare(
+        let mut stmt = ctx.store.conn().prepare(
             "SELECT id, path, lang FROM files WHERE lang IS NOT NULL AND generated = 0 AND parsed = 1",
         )?;
         let mut q = stmt.query([])?;
@@ -296,7 +290,7 @@ pub fn repo_map(
     let mut unparsed_files: usize = 0;
     let mut unparsed_reasons: BTreeMap<String, usize> = BTreeMap::new();
     {
-        let mut stmt = ctx.conn().prepare(
+        let mut stmt = ctx.store.conn().prepare(
             "SELECT path, coalesce(unparsed_reason, 'parse error') FROM files WHERE lang IS NOT NULL AND parsed = 0",
         )?;
         let mut q = stmt.query([])?;
@@ -311,7 +305,7 @@ pub fn repo_map(
     }
     rows.sort_by(|a, b| b.rank.total_cmp(&a.rank).then_with(|| a.path.cmp(&b.path)));
     let single_prefix = (focus.len() == 1).then(|| focus[0].as_str());
-    let diagnostics = diagnostics_with_graph(ctx, Some(&graph), single_prefix, Some(usize::MAX))?;
+    let diagnostics = diagnostics(ctx, Some(&graph), single_prefix, Some(usize::MAX))?;
     let import_cycles = if focus.len() > 1 {
         diagnostics
             .import_cycles
@@ -360,7 +354,7 @@ pub fn repo_map(
             map.omitted_files = rows.len() - map.files.len();
             break;
         }
-        let raw_skel = skeleton(ctx.conn(), row.id)?;
+        let raw_skel = skeleton(ctx.store.conn(), row.id)?;
         let (skel, pre_truncated) = if cap_per_file {
             trim_skeleton(raw_skel, per_file_skel_max)
         } else {
@@ -483,14 +477,16 @@ pub struct FileContext {
 /// `jest`.
 fn test_files(ctx: &Ctx<'_>) -> Result<HashSet<String>> {
     let mut out: HashSet<String> = ctx
+        .store
         .conn()
         .prepare("SELECT path FROM files WHERE has_tests = 1")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let jest_roots = cached_jest_roots(ctx.conn())?;
+    let jest_roots = cached_jest_roots(ctx.store.conn())?;
     if !jest_roots.is_empty() {
         let jest = JestDefaults::new()?;
         let candidates: Vec<String> = ctx
+            .store
             .conn()
             .prepare("SELECT path FROM files WHERE lang IN (?1, ?2) AND has_tests = 0")?
             .query_map(params![Lang::TypeScript, Lang::JavaScript], |r| r.get(0))?
@@ -499,7 +495,7 @@ fn test_files(ctx: &Ctx<'_>) -> Result<HashSet<String>> {
             jest_roots.iter().any(|root| under(path, Some(root))) && jest.selects(path)
         }));
     }
-    for w in crate::inventory::cached_workspaces(ctx.conn())? {
+    for w in crate::inventory::cached_workspaces(ctx.store.conn())? {
         for p in &w.packages {
             for t in &p.targets {
                 if t.is_test()
@@ -528,7 +524,7 @@ struct IndexedFile {
 pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Result<FileContext> {
     let rel = normalize_path(ctx.repo, path)
         .with_context(|| format!("{path} is not inside {}", ctx.repo.root.display()))?;
-    let conn = ctx.conn();
+    let conn = ctx.store.conn();
     let file: Option<IndexedFile> = conn
         .query_row(
             "SELECT id, lang, package, generated, parsed, unparsed_reason, has_tests FROM files WHERE path = ?1",
@@ -749,7 +745,7 @@ pub fn symbol_search(
     };
     let mut hits: Vec<SymbolHit> = if q.chars().count() >= 3 {
         let phrase = format!("\"{}\"", q.replace('"', "\"\""));
-        let mut stmt = ctx.conn().prepare(
+        let mut stmt = ctx.store.conn().prepare(
             "SELECT f.path, s.name, s.kind, s.line, s.exported, f.generated, s.signature
              FROM symbols_fts JOIN symbols s ON s.id = symbols_fts.rowid JOIN files f ON f.id = s.file_id
              WHERE symbols_fts MATCH ?1 AND (?2 IS NULL OR s.kind = ?2) AND (?3 = 0 OR s.exported = 1)
@@ -764,7 +760,7 @@ pub fn symbol_search(
                 .replace('%', "\\%")
                 .replace('_', "\\_")
         );
-        let mut stmt = ctx.conn().prepare(
+        let mut stmt = ctx.store.conn().prepare(
             "SELECT f.path, s.name, s.kind, s.line, s.exported, f.generated, s.signature
              FROM symbols s JOIN files f ON f.id = s.file_id
              WHERE s.name LIKE ?1 ESCAPE '\\' AND (?2 IS NULL OR s.kind = ?2) AND (?3 = 0 OR s.exported = 1)
@@ -851,7 +847,7 @@ pub fn impact(
             );
         }
     }
-    let graph = Graph::load(ctx.conn())?;
+    let graph = Graph::load(ctx.store.conn())?;
     let seeds: Vec<usize> = changed.iter().filter_map(|p| graph.node(p)).collect();
     let mut reach = graph.reverse_reachable(&seeds);
     reach.sort_by(|a, b| {
@@ -949,7 +945,7 @@ pub fn ownership(
     prefix: Option<&str>,
     max_chars: Option<usize>,
 ) -> Result<Ownership> {
-    let conn = ctx.conn();
+    let conn = ctx.store.conn();
     let max = max_chars.unwrap_or(DEFAULT_MAX_CHARS);
     let prefix = prefix.and_then(|p| normalize_path(ctx.repo, p));
     let owners = CodeOwners::load(&ctx.repo.root)?;
@@ -1082,21 +1078,15 @@ pub struct Diagnostics {
     pub truncated: bool,
 }
 
+/// The index's findings under `prefix`. `shared_graph` is the import graph when the caller has
+/// already loaded it; otherwise it is loaded here.
 pub fn diagnostics(
-    ctx: &Ctx<'_>,
-    prefix: Option<&str>,
-    max_chars: Option<usize>,
-) -> Result<Diagnostics> {
-    diagnostics_with_graph(ctx, None, prefix, max_chars)
-}
-
-pub fn diagnostics_with_graph(
     ctx: &Ctx<'_>,
     shared_graph: Option<&Graph>,
     prefix: Option<&str>,
     max_chars: Option<usize>,
 ) -> Result<Diagnostics> {
-    let conn = ctx.conn();
+    let conn = ctx.store.conn();
     let prefix = prefix.and_then(|p| normalize_path(ctx.repo, p));
     let pre = prefix.as_deref();
     let owned_graph;
@@ -1242,12 +1232,14 @@ pub struct ProjectInfo {
 
 pub fn project_info(ctx: &Ctx<'_>, max_chars: Option<usize>) -> Result<ProjectInfo> {
     let languages: BTreeMap<String, i64> = ctx
+        .store
         .conn()
         .prepare("SELECT lang, count(*) FROM files WHERE lang IS NOT NULL GROUP BY lang")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let other_files: i64 =
-        ctx.conn()
+        ctx.store
+            .conn()
             .query_row("SELECT count(*) FROM files WHERE lang IS NULL", [], |r| {
                 r.get(0)
             })?;

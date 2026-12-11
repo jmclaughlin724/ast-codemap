@@ -57,7 +57,7 @@ use crate::{
     project,
     render::{self, Ctx},
     repo::{CONFIG_FILE, LOCAL_CONFIG_FILE, MissingConfig, Repo},
-    store::Store,
+    store::{Store, get_meta},
 };
 
 /// Claude Code's limit for `additionalContext` (hooks.md, "JSON output").
@@ -142,7 +142,11 @@ fn parse<T: DeserializeOwned>(raw: &str) -> Result<T> {
 enum Configured {
     Repo(Box<Repo>),
     None,
-    InvalidConfig { cwd: PathBuf, message: String },
+    /// The config file at the work-tree root (`Config::find_path`) that failed to load.
+    InvalidConfig {
+        config: Option<PathBuf>,
+        message: String,
+    },
 }
 
 /// Discover the configured repository containing `cwd`. Outside a git work tree or without a
@@ -155,7 +159,7 @@ fn configured(cwd: &str) -> Result<Configured> {
         Ok(None) => Ok(Configured::None),
         Err(e) if e.downcast_ref::<MissingConfig>().is_some() => Ok(Configured::None),
         Err(e) => Ok(Configured::InvalidConfig {
-            cwd: p.to_path_buf(),
+            config: crate::repo::config_file(p)?,
             message: format!("{e:#}"),
         }),
     }
@@ -188,10 +192,17 @@ fn edited_file(tool_name: &str, tool_input: &serde_json::Value) -> Result<Option
 /// The lines that name a file in an `apply_patch` patch: `add_hunk`, `delete_hunk` and
 /// `update_hunk` in the grammar `codex-rs/core/assets/tools/apply_patch.lark` (openai/codex
 /// `rust-v0.175.0`). `codex-apply-patch`, the crate that owns its parser, is not on crates.io.
-const PATCH_FILE_MARKERS: [&str; 3] = ["*** Add File: ", "*** Delete File: ", "*** Update File: "];
+const PATCH_FILE_MARKERS: [&str; 4] = [
+    "*** Add File: ",
+    "*** Delete File: ",
+    "*** Update File: ",
+    "*** Move to: ",
+];
 
-/// The files a Codex `apply_patch` call adds, deletes or updates, resolved against `cwd`. Codex
-/// sends the patch text as `tool_input.command` (`codex-rs/core/src/tools/handlers/apply_patch.rs`).
+/// The files a Codex `apply_patch` call adds, deletes, updates or moves a file to, resolved
+/// against `cwd`: each line that starts with a marker, as the grammar places them (`change_move`
+/// is the target of a move). Codex sends the patch text as `tool_input.command`
+/// (`codex-rs/core/src/tools/handlers/apply_patch.rs`).
 fn patched_files(
     cwd: &str,
     tool_name: &str,
@@ -207,7 +218,6 @@ fn patched_files(
     Ok(patch
         .lines()
         .filter_map(|line| {
-            let line = line.trim();
             PATCH_FILE_MARKERS
                 .iter()
                 .find_map(|marker| line.strip_prefix(marker))
@@ -238,9 +248,10 @@ fn sync_after_unnamed_write(cwd: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether `path` names a codemap config file: `.codemap.toml`, or `config.toml` in `.codemap/`,
+/// compared by path component (`docs/example.codemap.toml` is not one).
 fn is_config_file(path: &Path) -> bool {
-    let s = path.to_string_lossy();
-    s.ends_with(CONFIG_FILE) || s.ends_with(LOCAL_CONFIG_FILE)
+    path.file_name() == Some(std::ffi::OsStr::new(CONFIG_FILE)) || path.ends_with(LOCAL_CONFIG_FILE)
 }
 
 pub fn run(
@@ -316,7 +327,7 @@ fn antigravity_session_start(raw: &str) -> Result<Option<String>> {
         Configured::Repo(repo) => {
             let mut store = Store::open(&repo.db_path)?;
             let (mut text, _watch) = session_start_summary(&repo, &mut store)?;
-            if store.meta("history_head")?.is_some()
+            if get_meta(store.conn(), "history_head")?.is_some()
                 && let Err(e) = history::update(&repo, &mut store)
             {
                 text.push_str(&format!(
@@ -354,9 +365,12 @@ fn run_claude(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> 
             let input: SessionStartHookInput = parse(raw)?;
             match configured(&input.cwd)? {
                 Configured::None => return Ok(()),
-                Configured::InvalidConfig { cwd, message } => {
+                Configured::InvalidConfig { config, message } => {
                     if action == Action::SessionStart {
-                        let watch = vec![cwd.join(CONFIG_FILE).display().to_string()];
+                        let watch = config
+                            .iter()
+                            .map(|path| path.display().to_string())
+                            .collect();
                         Some(
                             SyncHookJsonOutputHookSpecificOutput::SessionStartHookSpecificOutput(
                                 SessionStartHookSpecificOutput {
@@ -527,9 +541,13 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
                 }),
                 Configured::Repo(repo) => {
                     let mut store = Store::open(&repo.db_path)?;
-                    let (text, _watch) = session_start_summary(&repo, &mut store)?;
-                    if store.meta("history_head")?.is_some() {
-                        let _ = history::update(&repo, &mut store);
+                    let (mut text, _watch) = session_start_summary(&repo, &mut store)?;
+                    if get_meta(store.conn(), "history_head")?.is_some()
+                        && let Err(e) = history::update(&repo, &mut store)
+                    {
+                        text.push_str(&format!(
+                            "\ncodemap could not update the commit history: {e:#}"
+                        ));
                     }
                     Some(SessionStartCommandOutput {
                         continue_: Some(true),
@@ -588,49 +606,51 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
         }
         Action::PostEdit => {
             let input: PostToolUseCommandInput = parse(raw)?;
-            let output = if let Some(file) = edited_file(&input.tool_name, &input.tool_input)? {
-                match configured(&input.cwd)? {
-                    Configured::None => None,
-                    Configured::InvalidConfig { message, .. } => {
-                        is_config_file(&file).then(|| PostToolUseCommandOutput {
-                            continue_: Some(true),
-                            hook_specific_output: Some(PostToolUseHookSpecificOutputWire {
-                                additional_context: Some(bounded(
-                                    [format!("codemap configuration error: {message}")],
-                                    CONTEXT_LIMIT,
-                                )),
-                                hook_event_name:
-                                    PostToolUseHookSpecificOutputWireHookEventName::PostToolUse,
-                                updated_mcp_tool_output: serde_json::Map::new(),
-                            }),
-                            ..Default::default()
-                        })
-                    }
-                    Configured::Repo(repo) => {
-                        post_edit_text(&repo, &mut Store::open(&repo.db_path)?, &file)?.map(
-                            |text| PostToolUseCommandOutput {
-                                continue_: Some(true),
-                                hook_specific_output: Some(PostToolUseHookSpecificOutputWire {
-                                    additional_context: Some(text),
-                                    hook_event_name:
-                                        PostToolUseHookSpecificOutputWireHookEventName::PostToolUse,
-                                    updated_mcp_tool_output: serde_json::Map::new(),
-                                }),
-                                ..Default::default()
-                            },
-                        )
-                    }
-                }
-            } else {
+            // "True means the hook must skip local reads of the target" (the input schema).
+            if input.tool_target_is_remote == Some(true) {
+                return Ok(());
+            }
+            // Codex reports every file edit as `apply_patch` (`HookToolName::apply_patch`); any
+            // other tool (a shell command, an MCP tool) names no file.
+            let files = patched_files(&input.cwd, &input.tool_name, &input.tool_input)?;
+            let text = if files.is_empty() {
                 sync_after_unnamed_write(&input.cwd)?;
                 None
+            } else {
+                match configured(&input.cwd)? {
+                    Configured::None => None,
+                    Configured::InvalidConfig { message, .. } => files
+                        .iter()
+                        .any(|file| is_config_file(file))
+                        .then(|| format!("codemap configuration error: {message}")),
+                    Configured::Repo(repo) => {
+                        let mut store = Store::open(&repo.db_path)?;
+                        let mut notes = Vec::new();
+                        for file in &files {
+                            notes.extend(post_edit_text(&repo, &mut store, file)?);
+                        }
+                        (!notes.is_empty()).then(|| notes.join("\n"))
+                    }
+                }
             };
-            if let Some(o) = output {
+            if let Some(text) = text {
+                let o = PostToolUseCommandOutput {
+                    continue_: Some(true),
+                    hook_specific_output: Some(PostToolUseHookSpecificOutputWire {
+                        additional_context: Some(bounded([text], CONTEXT_LIMIT)),
+                        hook_event_name:
+                            PostToolUseHookSpecificOutputWireHookEventName::PostToolUse,
+                        updated_mcp_tool_output: serde_json::Map::new(),
+                    }),
+                    ..Default::default()
+                };
                 serde_json::to_writer(&mut *stdout, &o)?;
                 stdout.flush()?;
             }
         }
-        Action::FileChanged => {}
+        Action::FileChanged => anyhow::bail!(
+            "codemap hook --agent codex handles session-start, history, pre-edit, post-edit and session-end, not file-changed: Codex has no FileChanged event"
+        ),
         Action::SessionEnd => {
             let input: SessionEndCommandInput = parse(raw)?;
             if let Configured::Repo(repo) = configured(&input.cwd)? {
@@ -648,7 +668,7 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
 
 fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<String>)> {
     // One filesystem scan and one graph load feed sync, manifests, hubs, diagnostics, and watches.
-    let (report, scan) = inventory::sync_with_scan(repo, store, &Extractors::new()?)?;
+    let (report, scan) = inventory::sync(repo, store, &Extractors::new()?)?;
     let ctx = Ctx { repo, store };
     let git = project::git_state(repo)?;
     let manifests = project::manifests_from_scan(repo, store, &scan.manifests)?;
@@ -724,7 +744,7 @@ fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<
         }
     }
 
-    let d = render::diagnostics_with_graph(&ctx, Some(&graph), None, Some(usize::MAX))?;
+    let d = render::diagnostics(&ctx, Some(&graph), None, Some(usize::MAX))?;
     let mut diag_line = format!(
         "Import cycles: {}. Boundary violations: {}. Unresolved relative imports: {}.",
         d.import_cycles.len(),
@@ -808,7 +828,7 @@ fn pre_edit_text(
     let Some(rel) = repo.relative(file) else {
         return Ok(None);
     };
-    let history_ready = store.meta("history_head")?.is_some();
+    let history_ready = get_meta(store.conn(), "history_head")?.is_some();
     let seen_with_history: Option<bool> = store
         .conn()
         .query_row(
@@ -834,7 +854,7 @@ fn pre_edit_text(
     if !indexed {
         return Ok(None);
     }
-    let history_ready = store.meta("history_head")?.is_some();
+    let history_ready = get_meta(store.conn(), "history_head")?.is_some();
     store.write(|tx| {
         tx.execute(
             "INSERT INTO hook_seen(session_id, path, with_history) VALUES (?1, ?2, ?3)
@@ -1063,6 +1083,30 @@ mod tests {
         }
         if patched_files("/r", "apply_patch", &serde_json::json!({})).is_ok() {
             bail!("an apply_patch input without `command` was accepted");
+        }
+        // A marker counts only at the start of a line (`apply_patch.lark`); an added line that
+        // quotes one is file content. A move's target (`change_move`) is a patched file.
+        let quoted = serde_json::json!({"command": "*** Begin Patch\n*** Update File: a.ts\n*** Move to: b.ts\n@@\n+  *** Update File: quoted.ts\n *** Delete File: context.ts\n*** End Patch\n"});
+        let files = patched_files("/r", "apply_patch", &quoted)?;
+        if files != [PathBuf::from("/r/a.ts"), PathBuf::from("/r/b.ts")] {
+            bail!("only line-start markers name files: {files:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn config_files_are_matched_by_path_component() -> Result<()> {
+        for (path, want) in [
+            ("/r/.codemap.toml", true),
+            ("/r/sub/.codemap.toml", true),
+            ("/r/.codemap/config.toml", true),
+            ("/r/docs/example.codemap.toml", false),
+            ("/r/x.codemap/config.toml", false),
+            ("/r/config.toml", false),
+        ] {
+            if is_config_file(Path::new(path)) != want {
+                bail!("is_config_file({path}) must be {want}");
+            }
         }
         Ok(())
     }

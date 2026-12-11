@@ -49,12 +49,6 @@ if ($env:PLUGIN_DATA) {
   $DataDir = Join-Path $HOME ".cache\codemap"
 }
 
-$CacheBin = Join-Path $DataDir "target\release\codemap.exe"
-if (Test-FreshBinary $CacheBin) {
-  & $CacheBin @args
-  exit $LASTEXITCODE
-}
-
 $PkgVer = ""
 $CargoToml = Join-Path $Root "Cargo.toml"
 # The Claude Code plugin folder keeps its manifest in .claude-plugin/; the other plugins keep it at the root.
@@ -206,36 +200,18 @@ if (-not $ActiveLocalBuild) {
   }
 }
 
-if ($null -eq $CargoCmd) {
-  if ($PkgVer) {
-    [Console]::Error.WriteLine("codemap: prebuilt v$PkgVer binary unavailable (if v$PkgVer was just tagged, GitHub Release assets may still be publishing at https://github.com/jmclaughlin724/ast-codemap/releases/tag/v$PkgVer) and cargo is not on PATH; install Rust (https://rustup.rs) or run ``cargo install ast-codemap``")
-  } else {
-    [Console]::Error.WriteLine("codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/ast-codemap/releases")
-  }
+# A plugin folder holds no source (no Cargo.toml), so only a source checkout builds the binary.
+if (-not (Test-Path -LiteralPath $CargoToml -PathType Leaf)) {
+  [Console]::Error.WriteLine("codemap: no codemap $PkgVer binary for this plugin: none is cached in $DataDir\bin, no ``codemap`` on PATH reports ``codemap $PkgVer``, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: https://github.com/jmclaughlin724/ast-codemap/releases/tag/v$PkgVer)")
   exit 1
 }
 
-$RootWritable = $false
-try {
-  $probe = Join-Path $Root ".codemap_write_probe.$PID"
-  [IO.File]::WriteAllText($probe, "")
-  Remove-Item -LiteralPath $probe -Force
-  $RootWritable = $true
-} catch {
-  $RootWritable = $false
+if ($null -eq $CargoCmd) {
+  [Console]::Error.WriteLine("codemap: cargo is not on PATH, so this source checkout cannot build codemap; install Rust (https://rustup.rs)")
+  exit 1
 }
 
-if ($RootWritable) {
-  & cmd.exe /c "cargo build --release --quiet --manifest-path `"$CargoToml`" 1>&2"
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  & $LocalBin @args
-  exit $LASTEXITCODE
-} else {
-  $CacheTarget = Join-Path $DataDir "target"
-  New-Item -ItemType Directory -Path $CacheTarget -Force | Out-Null
-  $env:CARGO_TARGET_DIR = $CacheTarget
-  & cmd.exe /c "cargo build --release --quiet --manifest-path `"$CargoToml`" 1>&2"
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  & $CacheBin @args
-  exit $LASTEXITCODE
-}
+& cmd.exe /c "cargo build --release --quiet --manifest-path `"$CargoToml`" 1>&2"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $LocalBin @args
+exit $LASTEXITCODE

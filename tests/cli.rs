@@ -28,6 +28,7 @@ use codemap::{
             self, PostToolUseCommandInput, PostToolUseCommandInputHookEventName,
             PostToolUseCommandInputPermissionMode,
         },
+        codex_post_tool_use_output::PostToolUseCommandOutput,
         codex_session_end_input::{
             self, SessionEndCommandInput, SessionEndCommandInputHookEventName,
             SessionEndCommandInputReason,
@@ -70,7 +71,7 @@ impl Fixture {
             home: TempDir::new()?,
         };
         std::fs::write(f.home.path().join("empty.gitconfig"), "")?;
-        f.git(&["init", "-q", "-b", "main"])?;
+        f.git_as("Ada", &["init", "-q", "-b", "main"])?;
         Ok(f)
     }
 
@@ -102,10 +103,6 @@ impl Fixture {
                 self.home.path().join("empty.gitconfig"),
             )
             .env("GIT_CONFIG_NOSYSTEM", "1")
-    }
-
-    fn git(&self, args: &[&str]) -> Result<()> {
-        self.git_as("Ada", args)
     }
 
     fn git_as(&self, author: &str, args: &[&str]) -> Result<()> {
@@ -1250,6 +1247,23 @@ fn init_local_mode_and_partial_config_and_graceful_malformed_config_hooks() -> R
     {
         bail!("expected configuration error in SessionStart: {ss:?}");
     }
+    // From a subdirectory, the watch names the config file at the work-tree root.
+    f.write("sub/b.ts", "export const b = 1;\n")?;
+    let from_sub = f
+        .claude_hook(
+            "session-start",
+            &claude_session_start(&root.join("sub"), "s2"),
+        )?
+        .ok_or_else(|| anyhow!("expected SessionStart error output from sub/"))?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::SessionStartHookSpecificOutput(sub)) =
+        from_sub.hook_specific_output
+    else {
+        bail!("expected SessionStartHookSpecificOutput, got {from_sub:?}");
+    };
+    let config = root.join(".codemap.toml").display().to_string();
+    if sub.watch_paths != [config.clone()] {
+        bail!("the watch must name {config}, got {:?}", sub.watch_paths);
+    }
     let pre = f.claude_hook(
         "pre-edit",
         &claude_pre_edit(&root, "s1", &root.join("a.ts"))?,
@@ -1985,6 +1999,191 @@ fn post_edit_hook_indexes_what_a_shell_command_wrote() -> Result<()> {
     let index: serde_json::Value = f.json(&["index"])?;
     if index["index"]["extracted"] != 0 {
         bail!("the hook left src/from_shell.ts for the next command to index: {index}");
+    }
+    Ok(())
+}
+
+/// Each agent's manifest runs `post-edit` after its MCP tools: Codex `^mcp__.*$` (tool names built
+/// by `hook_tool_name_for`), Antigravity `call_mcp_tool` and `^mcp_.*$` (antigravity.google/docs/
+/// hooks), and Codex's `SessionEnd` stays within the 3 s Codex enforces
+/// (`SESSION_END_MAX_TIMEOUT_SEC`).
+#[test]
+fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |rel: &str| -> Result<serde_json::Value> {
+        Ok(serde_json::from_str(&std::fs::read_to_string(
+            root.join(rel),
+        )?)?)
+    };
+    // The matchers of the groups that run `post-edit`.
+    let post_edit_matchers = |groups: &serde_json::Value| -> Vec<String> {
+        groups
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|group| {
+                group["hooks"].as_array().is_some_and(|hooks| {
+                    hooks.iter().any(|h| {
+                        h["command"]
+                            .as_str()
+                            .is_some_and(|c| c.ends_with(" post-edit"))
+                    })
+                })
+            })
+            .filter_map(|group| group["matcher"].as_str().map(str::to_string))
+            .collect()
+    };
+    let codex = read("codex/ast-codemap/hooks/hooks.json")?;
+    let codex_post = post_edit_matchers(&codex["hooks"]["PostToolUse"]);
+    if !codex_post.iter().any(|m| m == "^mcp__.*$") {
+        bail!("Codex post-edit must match MCP tools: {codex_post:?}");
+    }
+    let timeouts: Vec<u64> = codex["hooks"]["SessionEnd"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|group| group["hooks"].as_array().into_iter().flatten())
+        .filter_map(|h| h["timeout"].as_u64())
+        .collect();
+    if timeouts.is_empty() || timeouts.iter().any(|t| *t > 3) {
+        bail!("Codex caps SessionEnd at 3 s: {timeouts:?}");
+    }
+    let antigravity = read("antigravity/ast-codemap/hooks.json")?;
+    let antigravity_post = post_edit_matchers(&antigravity["ast-codemap-post-edit"]["PostToolUse"]);
+    for want in ["call_mcp_tool", "^mcp_.*$"] {
+        if !antigravity_post.iter().any(|m| m == want) {
+            bail!("Antigravity post-edit must match {want}: {antigravity_post:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Codex has no `FileChanged` event, and a remote `apply_patch` target is not on this disk.
+#[test]
+fn codex_hooks_refuse_file_changed_and_skip_remote_targets() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let changed = f.codemap(
+        &["hook", "--agent", "codex", "file-changed"],
+        &serde_json::to_string(&serde_json::json!({"cwd": root}))?,
+    )?;
+    if changed.status.success()
+        || !String::from_utf8_lossy(&changed.stderr).contains("Codex has no FileChanged event")
+    {
+        bail!(
+            "codex file-changed must fail visibly: {}",
+            String::from_utf8_lossy(&changed.stderr)
+        );
+    }
+    f.json::<serde_json::Value>(&["index"])?;
+    f.write("src/a.ts", "import { missing } from './does-not-exist';\n")?;
+    let remote = PostToolUseCommandInput {
+        agent_id: None,
+        agent_type: None,
+        cwd: root.display().to_string(),
+        hook_event_name: PostToolUseCommandInputHookEventName::PostToolUse,
+        model: "gpt-5.4".to_string(),
+        parent_tool_use_id: None,
+        permission_mode: PostToolUseCommandInputPermissionMode::Default,
+        session_id: "thr_1".to_string(),
+        tool_input: serde_json::json!({"command": "*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch"}),
+        tool_name: "apply_patch".to_string(),
+        tool_response: serde_json::Value::Object(serde_json::Map::new()),
+        tool_target_is_remote: Some(true),
+        tool_use_id: "call_1".to_string(),
+        transcript_path: codex_post_tool_use_input::NullableString(None),
+        turn_id: "turn_1".to_string(),
+        workspace_cwd: None,
+    };
+    let out = f.codemap(
+        &["hook", "--agent", "codex", "post-edit"],
+        &serde_json::to_string(&remote)?,
+    )?;
+    if !out.status.success() || !out.stdout.is_empty() {
+        bail!(
+            "a remote target must be skipped silently: {} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let index: serde_json::Value = f.json(&["index"])?;
+    if index["index"]["extracted"] != 1 {
+        bail!("the hook must not read the remote target's local copy: {index}");
+    }
+    Ok(())
+}
+
+/// An MCP tool names no file it writes, so each agent's post-edit hook re-syncs after one: Claude
+/// Code's `mcp__…` tools, Codex's `mcp__<namespace>__<tool>` (`hook_tool_name_for`), and
+/// Antigravity's `call_mcp_tool` and `mcp_<server>_<tool>` (antigravity.google/docs/hooks).
+#[test]
+fn post_edit_hooks_index_what_an_mcp_tool_wrote() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let cwd = root.display().to_string();
+    let claude = serde_json::json!({
+        "session_id": "s1",
+        "transcript_path": "/t",
+        "cwd": cwd,
+        "hook_event_name": "PostToolUse",
+        "tool_name": "mcp__filesystem__write_file",
+        "tool_input": {"path": "src/from_mcp.ts", "content": "export const x = 1;\n"},
+        "tool_response": {},
+        "tool_use_id": "u1",
+    });
+    let codex = PostToolUseCommandInput {
+        agent_id: None,
+        agent_type: None,
+        cwd: cwd.clone(),
+        hook_event_name: PostToolUseCommandInputHookEventName::PostToolUse,
+        model: "gpt-5.4".to_string(),
+        parent_tool_use_id: None,
+        permission_mode: PostToolUseCommandInputPermissionMode::Default,
+        session_id: "thr_1".to_string(),
+        tool_input: serde_json::json!({"path": "src/from_mcp.ts"}),
+        tool_name: "mcp__filesystem__write_file".to_string(),
+        tool_response: serde_json::Value::Object(serde_json::Map::new()),
+        tool_target_is_remote: Some(false),
+        tool_use_id: "call_1".to_string(),
+        transcript_path: codex_post_tool_use_input::NullableString(None),
+        turn_id: "turn_1".to_string(),
+        workspace_cwd: None,
+    };
+    let antigravity = |name: &str| {
+        serde_json::json!({
+            "toolCall": {"id": "t", "name": name, "args": {}},
+            "stepIdx": 0,
+            "hookEventName": "PostToolUse",
+            "cwd": cwd,
+        })
+    };
+    let calls: [(&[&str], String); 4] = [
+        (&["hook", "post-edit"], serde_json::to_string(&claude)?),
+        (
+            &["hook", "--agent", "codex", "post-edit"],
+            serde_json::to_string(&codex)?,
+        ),
+        (
+            &["hook", "--agent", "antigravity", "post-edit"],
+            serde_json::to_string(&antigravity("call_mcp_tool"))?,
+        ),
+        (
+            &["hook", "--agent", "antigravity", "post-edit"],
+            serde_json::to_string(&antigravity("mcp_filesystem_write_file"))?,
+        ),
+    ];
+    for (n, (args, input)) in calls.iter().enumerate() {
+        f.json::<serde_json::Value>(&["index"])?;
+        let written = format!("src/from_mcp_{n}.ts");
+        f.write(&written, "export const fromMcp = 1;\n")?;
+        let out = f.codemap(args, input)?;
+        if !out.status.success() {
+            bail!("{args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        let index: serde_json::Value = f.json(&["index"])?;
+        if index["index"]["extracted"] != 0 {
+            bail!("{args:?} left {written} for the next command to index: {index}");
+        }
     }
     Ok(())
 }
@@ -3066,11 +3265,17 @@ fn codex_hook_adapter_matches_strict_codex_wire_format() -> Result<()> {
             String::from_utf8_lossy(&post_raw.stderr)
         );
     }
-    if !post_raw.stdout.is_empty() {
-        bail!(
-            "apply_patch post-edit must refresh index silently, got {}",
-            String::from_utf8_lossy(&post_raw.stdout)
-        );
+    // The patched file is re-indexed, and the problem the patch added is reported, as the
+    // `post-edit` action's description says.
+    let post: PostToolUseCommandOutput = serde_json::from_slice(&post_raw.stdout)?;
+    let context = post
+        .hook_specific_output
+        .and_then(|o| o.additional_context)
+        .unwrap_or_default();
+    if !context.contains("the edit to src/a.ts added import problems")
+        || !context.contains("./does-not-exist")
+    {
+        bail!("apply_patch post-edit must report the import it broke, got {context:?}");
     }
     let diag: Diagnostics = f.json(&["diagnostics"])?;
     if !diag

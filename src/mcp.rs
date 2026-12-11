@@ -308,7 +308,7 @@ impl CodeMap {
     ) -> Result<Json<render::Diagnostics>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
         self.run(a.repo, Needs::Index, move |c| {
-            render::diagnostics(c, a.path_prefix.as_deref(), max_chars)
+            render::diagnostics(c, None, a.path_prefix.as_deref(), max_chars)
         })
         .await
     }

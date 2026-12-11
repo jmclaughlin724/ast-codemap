@@ -108,19 +108,13 @@ pub struct Worker {
     tags_ctx: TagsContext,
 }
 
-impl Worker {
-    pub fn new() -> Worker {
+impl Default for Worker {
+    fn default() -> Worker {
         Worker {
             parser: Parser::new(),
             cursor: QueryCursor::new(),
             tags_ctx: TagsContext::new(),
         }
-    }
-}
-
-impl Default for Worker {
-    fn default() -> Self {
-        Worker::new()
     }
 }
 
@@ -1134,16 +1128,6 @@ mod tests {
 
     use super::*;
 
-    fn run(lang: Lang, path: &str, src: &str) -> Result<Extracted> {
-        extract(
-            lang,
-            Path::new(path),
-            src,
-            &Configs::new()?,
-            &mut Worker::new(),
-        )
-    }
-
     fn symbols(x: &Extracted) -> Vec<String> {
         x.symbols
             .iter()
@@ -1162,10 +1146,12 @@ mod tests {
 
     #[test]
     fn rust_methods_visibility_mods_uses_and_tests() -> Result<()> {
-        let x = run(
+        let x = extract(
             Lang::Rust,
-            "src/lib.rs",
+            Path::new("src/lib.rs"),
             "pub type Id = usize;\nmod util;\nmod inline { pub fn x() {} mod nested; use super::util; }\nuse crate::{a, b::{c, d as e}, self};\nuse super::*;\npub(crate) struct S;\npub struct T {\n    pub count: usize,\n    secret: bool,\n}\nimpl T {\n    pub fn open(\n        a: usize,\n        b: usize,\n    ) -> Self { T { count: a + b, secret: false } }\n    fn close(&self) {}\n}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn it_works() { let _ = crate::util::run(); }\n}\n",
+            &Configs::new()?,
+            &mut Worker::default(),
         )?;
         let syms = symbols(&x);
         for want in [
@@ -1207,10 +1193,12 @@ mod tests {
 
     #[test]
     fn python_and_go_extract_symbols_and_imports() -> Result<()> {
-        let py = run(
+        let py = extract(
             Lang::Python,
-            "pkg/models.py",
+            Path::new("pkg/models.py"),
             "from typing import TYPE_CHECKING\nfrom . import sibling\nif TYPE_CHECKING:\n    from pkg import views\ndef public(\n    x: int,\n) -> int:\n    return x\n\ndef _private():\n    pass\n\nclass Model:\n    def save(self):\n        pass\n",
+            &Configs::new()?,
+            &mut Worker::default(),
         )?;
         let py_syms = symbols(&py);
         if py_syms
@@ -1238,10 +1226,12 @@ mod tests {
             bail!("missing TYPE_CHECKING import: {:?}", py.python_items);
         }
 
-        let go = run(
+        let go = extract(
             Lang::Go,
-            "server.go",
+            Path::new("server.go"),
             "package p\n\nimport (\n    \"fmt\"\n    \"example.com/app/internal/auth\"\n)\n\ntype Server struct {\n    Port int\n    secret string\n}\n\nfunc Exported(a int) error { return nil }\nfunc internal() {}\n",
+            &Configs::new()?,
+            &mut Worker::default(),
         )?;
         let go_syms = symbols(&go);
         for want in [
@@ -1278,7 +1268,16 @@ mod tests {
                 true,
             ),
         ] {
-            if run(Lang::Rust, "src/lib.rs", src)?.has_tests != want {
+            if extract(
+                Lang::Rust,
+                Path::new("src/lib.rs"),
+                src,
+                &Configs::new()?,
+                &mut Worker::default(),
+            )?
+            .has_tests
+                != want
+            {
                 bail!("has_tests of {src:?} must be {want}");
             }
         }
@@ -1287,10 +1286,12 @@ mod tests {
 
     #[test]
     fn rust_file_macros_and_path_attributes_become_items() -> Result<()> {
-        let x = run(
+        let x = extract(
             Lang::Rust,
-            "src/a/b.rs",
+            Path::new("src/a/b.rs"),
             "#[path = \"foo.rs\"]\nmod c;\nmod inline {\n    #[path = \"other.rs\"]\n    mod inner;\n}\nfn f() {\n    include!(\"gen.rs\");\n    sqlx::query_file_unchecked!(\"q/a.sql\");\n    sqlx::query_file_as_unchecked!(Row, \"q/b.sql\");\n    other::query_file!(\"q/c.sql\");\n}\n",
+            &Configs::new()?,
+            &mut Worker::default(),
         )?;
         for expected in [
             rust_item(RustItemKind::ModPath, &[], "foo.rs", 2),
@@ -1316,10 +1317,12 @@ mod tests {
     /// A file tree-sitter recovers from keeps its symbols and reports each error with its line.
     #[test]
     fn recovered_syntax_errors_are_reported_with_their_line() -> Result<()> {
-        let x = run(
+        let x = extract(
             Lang::Python,
-            "pkg/a.py",
+            Path::new("pkg/a.py"),
             "def ok():\n    pass\n\ndef broken(:\n    pass\n",
+            &Configs::new()?,
+            &mut Worker::default(),
         )?;
         if !x.parsed || !x.symbols.iter().any(|s| s.name == "ok") {
             bail!(
@@ -1331,7 +1334,13 @@ mod tests {
         if !x.parse_errors.iter().any(|e| e.line == 4) {
             bail!("expected an error at line 4: {:?}", x.parse_errors);
         }
-        let clean = run(Lang::Python, "pkg/b.py", "def ok():\n    pass\n")?;
+        let clean = extract(
+            Lang::Python,
+            Path::new("pkg/b.py"),
+            "def ok():\n    pass\n",
+            &Configs::new()?,
+            &mut Worker::default(),
+        )?;
         if !clean.parse_errors.is_empty() {
             bail!("a clean file has no errors: {:?}", clean.parse_errors);
         }
@@ -1342,10 +1351,26 @@ mod tests {
     #[test]
     fn go_test_files_are_decided_by_their_name() -> Result<()> {
         let src = "package db\n\nimport \"testing\"\n\nfunc TestConnection(t *testing.T) {}\n";
-        if run(Lang::Go, "db/conn.go", src)?.has_tests {
+        if extract(
+            Lang::Go,
+            Path::new("db/conn.go"),
+            src,
+            &Configs::new()?,
+            &mut Worker::default(),
+        )?
+        .has_tests
+        {
             bail!("db/conn.go is not a test file");
         }
-        if !run(Lang::Go, "db/conn_test.go", src)?.has_tests {
+        if !extract(
+            Lang::Go,
+            Path::new("db/conn_test.go"),
+            src,
+            &Configs::new()?,
+            &mut Worker::default(),
+        )?
+        .has_tests
+        {
             bail!("db/conn_test.go is a test file");
         }
         Ok(())

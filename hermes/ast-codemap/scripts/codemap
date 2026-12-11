@@ -4,11 +4,11 @@ set -eu
 # Auto-bootstrapping launcher for ast-codemap across Claude Code, Codex, Antigravity, and Hermes.
 # Resolution order:
 #   1. Bundled prebuilt binary at scripts/codemap-bin
-#   2. Up-to-date local release binary at target/release/codemap
-#   3. Up-to-date cached cargo build in writable PLUGIN_DATA / CLAUDE_PLUGIN_DATA / XDG_CACHE_HOME
-#   4. (When not an active local Cargo build tree) Cached checksum-verified release binary,
+#   2. In a source checkout (it holds Cargo.toml): up-to-date release build at target/release/codemap
+#   3. (When not an active local Cargo build tree) Cached checksum-verified release binary,
 #      version-matched `codemap` on PATH, or on-demand download from GitHub Releases
-#   5. On-demand `cargo build --release` (using writable CARGO_TARGET_DIR when plugin dir is read-only)
+#   4. In a source checkout: on-demand `cargo build --release`
+# A plugin folder holds no source, so it never builds; without a release binary it stops with an error.
 # All download/build output goes to stderr so MCP stdio and hook stdout stay pure JSON.
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -36,10 +36,6 @@ if is_fresh "$LOCAL_BIN"; then
 fi
 
 DATA_DIR="${PLUGIN_DATA:-${CLAUDE_PLUGIN_DATA:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/codemap}}"
-CACHE_BIN="$DATA_DIR/target/release/codemap"
-if is_fresh "$CACHE_BIN"; then
-  exec "$CACHE_BIN" "$@"
-fi
 
 PKG_VER=""
 # The Claude Code plugin folder keeps its manifest in .claude-plugin/; the other plugins keep it at the root.
@@ -194,20 +190,16 @@ if [ "$ACTIVE_LOCAL_BUILD" -eq 0 ]; then
   fi
 fi
 
-if ! command -v cargo >/dev/null 2>&1; then
-  if [ -n "$PKG_VER" ]; then
-    echo "codemap: prebuilt v${PKG_VER} binary unavailable (if v${PKG_VER} was just tagged, GitHub Release assets may still be publishing at https://github.com/jmclaughlin724/ast-codemap/releases/tag/v${PKG_VER}) and cargo is not on PATH; install Rust (https://rustup.rs) or run \`cargo install ast-codemap\`" >&2
-  else
-    echo "codemap: prebuilt binary unavailable and cargo is not on PATH; install Rust (https://rustup.rs) or download a release binary from https://github.com/jmclaughlin724/ast-codemap/releases" >&2
-  fi
+# A plugin folder holds no source (no Cargo.toml), so only a source checkout builds the binary.
+if [ ! -f "$ROOT/Cargo.toml" ]; then
+  echo "codemap: no codemap ${PKG_VER} binary for this plugin: none is cached in $DATA_DIR/bin, no \`codemap\` on PATH reports \`codemap ${PKG_VER}\`, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: https://github.com/jmclaughlin724/ast-codemap/releases/tag/v${PKG_VER})" >&2
   exit 1
 fi
 
-if [ -w "$ROOT" ] && { [ ! -e "$ROOT/target" ] || [ -w "$ROOT/target" ]; }; then
-  cargo build --release --quiet --manifest-path "$ROOT/Cargo.toml" >&2
-  exec "$LOCAL_BIN" "$@"
-else
-  mkdir -p "$DATA_DIR/target"
-  CARGO_TARGET_DIR="$DATA_DIR/target" cargo build --release --quiet --manifest-path "$ROOT/Cargo.toml" >&2
-  exec "$CACHE_BIN" "$@"
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "codemap: cargo is not on PATH, so this source checkout cannot build codemap; install Rust (https://rustup.rs)" >&2
+  exit 1
 fi
+
+cargo build --release --quiet --manifest-path "$ROOT/Cargo.toml" >&2
+exec "$LOCAL_BIN" "$@"

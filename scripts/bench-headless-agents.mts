@@ -1094,14 +1094,24 @@ function summarizeAgent(
   };
 }
 
-async function persistCheckpoint(
-  existingAgents: BenchAgents,
-  payloads: PayloadMetrics,
-  indexedFiles: number,
-  versions: Map<AgentId, string>,
-  results: Map<AgentId, AgentTaskRuns>,
-  selectedAgents: AgentId[],
-): Promise<BenchReport> {
+/** What a benchmark run has measured so far; each checkpoint writes it to the report. */
+interface BenchProgress {
+  existingAgents: BenchAgents;
+  payloads: PayloadMetrics;
+  indexedFiles: number;
+  versions: Map<AgentId, string>;
+  results: Map<AgentId, AgentTaskRuns>;
+  selectedAgents: AgentId[];
+}
+
+async function persistCheckpoint({
+  existingAgents,
+  payloads,
+  indexedFiles,
+  versions,
+  results,
+  selectedAgents,
+}: BenchProgress): Promise<BenchReport> {
   const agentsMap: BenchAgents = { ...existingAgents };
   for (const a of selectedAgents) {
     const r = agentRuns(results, a);
@@ -1168,7 +1178,14 @@ async function main(): Promise<void> {
   const indexedFiles = measureIndexedFiles();
   if (opts.payloadsOnly) {
     if (opts.merge) {
-      await persistCheckpoint(existingAgents, payloads, indexedFiles, new Map(), new Map(), []);
+      await persistCheckpoint({
+        existingAgents,
+        payloads,
+        indexedFiles,
+        versions: new Map(),
+        results: new Map(),
+        selectedAgents: [],
+      });
       console.log(`\nWrote measured payloads to ${OUT_FILE}; agent entries unchanged.`);
     }
     console.log("\nPayloads-only mode complete.");
@@ -1201,8 +1218,15 @@ async function main(): Promise<void> {
     }
   }
 
-  const checkpoint = () =>
-    persistCheckpoint(existingAgents, payloads, indexedFiles, versions, results, selectedAgents);
+  // `versions` and `results` are filled in place as the runs finish, so each checkpoint writes them.
+  const progress: BenchProgress = {
+    existingAgents,
+    payloads,
+    indexedFiles,
+    versions,
+    results,
+    selectedAgents,
+  };
 
   let hermesInstalled = false;
   setupWorktrees();
@@ -1225,7 +1249,7 @@ async function main(): Promise<void> {
                 `claude / default / ${task.id}`,
               ),
             );
-            await checkpoint();
+            await persistCheckpoint(progress);
             agentRuns(results, "claude").codemap.set(
               task.id,
               await runWithRetry(
@@ -1233,7 +1257,7 @@ async function main(): Promise<void> {
                 `claude / codemap / ${task.id}`,
               ),
             );
-            await checkpoint();
+            await persistCheckpoint(progress);
           });
         } catch (err: unknown) {
           failures.push({
@@ -1255,7 +1279,7 @@ async function main(): Promise<void> {
                 `codex / default / ${task.id}`,
               ),
             );
-            await checkpoint();
+            await persistCheckpoint(progress);
             agentRuns(results, "codex").codemap.set(
               task.id,
               await runWithRetry(
@@ -1263,7 +1287,7 @@ async function main(): Promise<void> {
                 `codex / codemap / ${task.id}`,
               ),
             );
-            await checkpoint();
+            await persistCheckpoint(progress);
           });
         } catch (err: unknown) {
           failures.push({
@@ -1285,7 +1309,7 @@ async function main(): Promise<void> {
                 `antigravity / default / ${task.id}`,
               ),
             );
-            await checkpoint();
+            await persistCheckpoint(progress);
             agentRuns(results, "antigravity").codemap.set(
               task.id,
               await runWithRetry(
@@ -1293,7 +1317,7 @@ async function main(): Promise<void> {
                 `antigravity / codemap / ${task.id}`,
               ),
             );
-            await checkpoint();
+            await persistCheckpoint(progress);
           });
         } catch (err: unknown) {
           failures.push({
@@ -1326,7 +1350,7 @@ async function main(): Promise<void> {
               `hermes / codemap / ${task.id}`,
             );
             agentRuns(results, "hermes").codemap.set(task.id, withCodemap);
-            await checkpoint();
+            await persistCheckpoint(progress);
             if (withCodemap.provider === undefined || withCodemap.model === undefined) {
               throw new Error(`hermes / codemap / ${task.id} reported no provider or model`);
             }
@@ -1341,7 +1365,7 @@ async function main(): Promise<void> {
                 `hermes / default / ${task.id}`,
               ),
             );
-            await checkpoint();
+            await persistCheckpoint(progress);
           });
         } catch (err: unknown) {
           failures.push({
@@ -1368,7 +1392,7 @@ async function main(): Promise<void> {
   }
 
   console.log("\n[4/4] Finalizing docs/_generated/headless-agent-benchmarks.json...");
-  await checkpoint();
+  await persistCheckpoint(progress);
   console.log(`Saved ${OUT_FILE}`);
   if (failures.length > 0) {
     console.error("\nSome agent pipelines had failures:");

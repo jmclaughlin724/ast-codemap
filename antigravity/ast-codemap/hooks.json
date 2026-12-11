@@ -39,6 +39,26 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "call_mcp_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/codemap hook --agent antigravity post-edit",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp_.*$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/codemap hook --agent antigravity post-edit",
+            "timeout": 15
+          }
+        ]
       }
     ]
   }
