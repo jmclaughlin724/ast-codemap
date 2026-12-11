@@ -3,27 +3,27 @@
     "repo": "facebook/react",
     "commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
     "indexed_files": 4588,
-    "index_db_bytes": 11497472,
+    "index_db_bytes": 10948608,
     "import_edges": 4897
   },
   "blast_radius": {
     "path": "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts",
-    "impact_ms": 10.94425,
+    "impact_ms": 12.800625,
     "impact_json_bytes": 17891
   },
   "hubs": {
     "focus": "compiler/packages/babel-plugin-react-compiler/src",
     "limit": 10,
-    "map_ms": 21.582250000000002
+    "map_ms": 24.107792
   },
   "symbols": [
     {
       "query": "Environment",
-      "search_ms": 0.8325830000000001
+      "search_ms": 0.645833
     },
     {
       "query": "lower",
-      "search_ms": 0.227625
+      "search_ms": 0.217208
     }
   ],
   "coupling": {
@@ -36,7 +36,7 @@
     "git_log_false_pairs": 1,
     "git_log_recall_pct": 100.0,
     "git_log_calls": 6,
-    "ownership_ms": 0.222375,
+    "ownership_ms": 0.230959,
     "strongest_pair": {
       "a": "src/mod_0.ts",
       "b": "src/schema_0.sql",
@@ -45,47 +45,47 @@
       "average_revisions": 10
     }
   },
-  "languages": ["TypeScript", "JavaScript", "Rust", "Python", "Go", "SQL"],
+  "languages": ["TypeScript", "JavaScript", "Rust", "Python", "Go"],
   "micro": [
     {
       "name": "codeowners/owners_of_every_tracked_file",
-      "median_ms": 7.450848214285714
+      "median_ms": 7.332467214285715
     },
     {
       "name": "codeowners/parse",
-      "median_ms": 1.3871893509615385
+      "median_ms": 1.3260746222826088
     },
     {
       "name": "graph/load_and_pagerank",
-      "median_ms": 9.145007
+      "median_ms": 7.763758785714286
     },
     {
       "name": "history/full_60_commits",
-      "median_ms": 3.8743903182870367
+      "median_ms": 3.528487419642857
     },
     {
       "name": "hooks/post_edit_unchanged",
-      "median_ms": 25.81527075
+      "median_ms": 25.85052125
     },
     {
       "name": "hooks/pre_edit_first",
-      "median_ms": 76.085708
+      "median_ms": 73.8886665
     },
     {
       "name": "hooks/pre_edit_repeat",
-      "median_ms": 4.233862875
+      "median_ms": 3.6359389285714285
     },
     {
       "name": "hooks/session_start",
-      "median_ms": 112.4402915
+      "median_ms": 180.0067295
     },
     {
       "name": "index/first_sync",
-      "median_ms": 792.603125125
+      "median_ms": 857.6814747999999
     },
     {
       "name": "index/resync_unchanged",
-      "median_ms": 54.07686332575758
+      "median_ms": 41.208378226190476
     }
   ]
 }

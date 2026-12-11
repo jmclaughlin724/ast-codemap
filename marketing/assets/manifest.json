@@ -1,9 +1,9 @@
 {
   "version": "0.4.0",
   "benchmarks_sha256": "3fde8810bfd1a3498d2e903a010dbf4b39c8f6d42dc8a8118393ace77afac0dd",
-  "visual_widgets_sha256": "04302461faa575e3a243d7ac75ea55c9c1649074506870c7308b7847ca3c51e3",
-  "oracle_sha256": "927edc54be205ed76b00954cfa9b7790b3b66c126da8bb64ab2481fdee8433b9",
-  "config_sha256": "787fff13f444888d87b7a057b0fbe372ae58134434ac9711652c6bcdb1596b74",
+  "visual_widgets_sha256": "672e639e598ae2eb300f599c0be385e82e1539b1428189bbf6c59d4a606adb37",
+  "oracle_sha256": "361bf70c8b4131dda0c5273252a3525cec6e23a2c4f18648999a14d61c881dd3",
+  "config_sha256": "adda2eb6307892533c754a5a35cfafd4f1246be102e0354fbfd973ab453189b8",
   "images": [
     {
       "file": "images/01-anatomy-missed-blast-radius.png",
@@ -27,13 +27,13 @@
       "file": "images/04-ecosystem-architecture.png",
       "width": 1600,
       "height": 900,
-      "bytes": 68292
+      "bytes": 67954
     },
     {
       "file": "images/05-terminal-shot-pretooluse-hook.png",
       "width": 1600,
       "height": 900,
-      "bytes": 51827
+      "bytes": 52038
     },
     {
       "file": "images/06-terminal-shot-sql-cross-lang.png",
@@ -45,7 +45,7 @@
       "file": "images/07-terminal-shot-boundaries-toml.png",
       "width": 1600,
       "height": 900,
-      "bytes": 62150
+      "bytes": 62130
     },
     {
       "file": "images/linkedin-slide-01-hook.png",
@@ -63,13 +63,13 @@
       "file": "images/linkedin-slide-03-guardrails.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 58710
+      "bytes": 59121
     },
     {
       "file": "images/linkedin-slide-04-local-rollout.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 59590
+      "bytes": 58987
     }
   ],
   "videos": [
@@ -87,7 +87,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 18.25,
-      "bytes": 218318
+      "bytes": 218097
     },
     {
       "file": "videos/zero-touch-install-1080p.mp4",
@@ -95,7 +95,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 15.63,
-      "bytes": 261138
+      "bytes": 261244
     },
     {
       "file": "videos/four-agent-battle-royale-1080p.mp4",
@@ -119,7 +119,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 17.58,
-      "bytes": 170110
+      "bytes": 170028
     },
     {
       "file": "videos/vertical-short-grep-lie-9x16.mp4",
@@ -135,7 +135,7 @@
       "height": 1920,
       "fps": 24,
       "duration_s": 18.21,
-      "bytes": 228056
+      "bytes": 228224
     }
   ],
   "gifs": [
@@ -147,12 +147,12 @@
     {
       "file": "gifs/lifecycle-guardrails-square.gif",
       "width": 760,
-      "bytes": 294521
+      "bytes": 291985
     },
     {
       "file": "gifs/zero-touch-install.gif",
       "width": 1040,
-      "bytes": 250462
+      "bytes": 239174
     },
     {
       "file": "gifs/four-agent-battle-royale.gif",
@@ -167,7 +167,7 @@
     {
       "file": "gifs/pagerank-context-crush-square.gif",
       "width": 760,
-      "bytes": 256301
+      "bytes": 255044
     }
   ]
 }

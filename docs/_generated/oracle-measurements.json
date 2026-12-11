@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-09T20:40:27.603Z",
+  "generated_at": "2026-12-11T05:23:24.903Z",
   "corpus_root": "target/bench/react",
   "corpus_commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
   "typescript_version": "6.0.3",
-  "codemap_version": "codemap 0.3.1",
+  "codemap_version": "codemap 0.4.0",
   "graph": {
     "tracked_files": 7280,
     "source_files": 4447,

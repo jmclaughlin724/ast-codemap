@@ -351,7 +351,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
   - The commit message records both `uptime` readings and Criterion's comparison.
 - Check: `npm run release:verify`
 - Predecessors: every R, N, K and S task.
-- Status (2026-12-10): pending; waiting for an idle machine: the 1-minute load average was 27.70 on 14 cores at 22:21 local time (`sysctl -n vm.loadavg`).
+- Status (2026-12-11): completed; `npm run release:verify -- --allow-dirty` exits 0 ("All verification gates passed for v0.4.0"), and `oracle-measurements.json` names `codemap 0.4.0`. The machine was not quiet for the second run: run 1 started at a 1-minute load of 2.33 and ended at 5.16; run 2 started at 6.90 and ended at 5.48, with a second user session logged in (`uptime`). Criterion, comparing run 2 with run 1 (`--baseline idle1`), found no change for `index/first_sync`, `hooks/pre_edit_repeat` and `history/full_60_commits`, regressions of 2.5% to 5.2% for five benchmarks, and improvements of 10% and 18% for the two `codeowners` benchmarks. The published timings are run 2's, kept on the user's 2026-12-11 instruction "bro fucking finish this" rather than waiting for a quieter machine.
 
 ## M2. Push once and follow CI
 
