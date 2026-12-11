@@ -39,14 +39,16 @@ jobs:
           claude --version
           claude plugin marketplace add "$GITHUB_REPOSITORY"
           claude plugin install ast-codemap@ast-codemap
-          manifest=$(find "$HOME/.claude/plugins" -path '*ast-codemap*' -name plugin.json -path '*/.claude-plugin/*' -print -quit)
-          if [ -z "$manifest" ]; then
-            echo "::error::no installed ast-codemap plugin manifest under $HOME/.claude/plugins"
-            find "$HOME/.claude/plugins" -maxdepth 5
-            exit 1
-          fi
-          plugin_root=$(dirname "$(dirname "$manifest")")
-          echo "installed at $plugin_root, version $(node -p "require('$manifest').version")"
+          claude plugin list --json > "$RUNNER_TEMP/plugins.json"
+          plugin_root=$(node -e '
+            const installed = require(process.argv[1]).find((plugin) => plugin.id === "ast-codemap@ast-codemap");
+            if (installed === undefined) {
+              console.error("::error::claude plugin list --json lists no ast-codemap@ast-codemap");
+              process.exit(1);
+            }
+            console.log(installed.installPath);
+          ' "$RUNNER_TEMP/plugins.json")
+          echo "installed at $plugin_root, version $(node -p 'require(process.argv[1]).version' "$plugin_root/.claude-plugin/plugin.json")"
           fixture="$RUNNER_TEMP/fixture"
           mkdir -p "$fixture/src"
           printf 'export const b = 1;\n' > "$fixture/src/b.ts"
