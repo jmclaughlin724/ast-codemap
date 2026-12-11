@@ -11,7 +11,7 @@ use rusqlite::{
 use crate::repo::Lang;
 
 /// Part of the database file name (see `repo::index_path`).
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 pub struct Store {
     conn: Connection,

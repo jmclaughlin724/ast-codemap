@@ -118,11 +118,11 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
   - Report an unreadable or invalid workspace `package.json` and an mtime before the epoch; remove the never-written `python_note` read.
 - Preserved behavior: `concurrent_history_updates_count_each_commit_once` and `another_codemap_binary_extracts_every_file_again` pass; `.codemap/` stays out of the index.
 - Acceptance:
-  - A test runs two `codemap index` processes at once with different extractor identities and fails before the fix (`cargo test --test cli`).
-  - A fixture's `.github/workflows/ci.yml` appears in `codemap map --json` (`cargo test --test cli`).
+  - Edited 2026-12-10: a row that one binary's process writes (its post-edit hook) is extracted again by the next sync of another binary, and the test fails before the fix (`cargo test --test cli another_codemap_binary_extracts_every_file_again`). Two processes run at once cannot be ordered without a pause inside one of them, so the test orders the two writers instead.
+  - Edited 2026-12-10: a fixture's `.github/workflows/ci.yml` is in the index (`codemap context`), and the index tracks exactly the files `git ls-files --cached --others --exclude-standard` lists (`cargo test --test cli hidden_files_are_indexed_and_git_internals_are_not`). `map` lists only parsed source files (`RepoMap::files`), so a YAML file never appears there.
 - Check: `cargo test --test cli && cargo clippy --all-targets -- -D warnings`
 - Predecessors: none.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; the `Check:` exits 0 (`54` CLI tests, `57` library tests). Each `files` row now records the binary that extracted it (`files.extractor`, `SCHEMA_VERSION` 5), written in the statement that writes the row, so neither a hook's `sync_file` nor a concurrent sync can leave a row whose stated extractor is wrong; the identity is read once per process, first in `run`. The link passes read their rows in the transaction that replaces their edges; `relink_js` resolves before the lock and re-reads its imports inside it. `Graph::load` reads in one transaction. Hidden files are walked, `.git` is skipped by name, `.codemap/` stays out through its `.gitignore`. A pre-epoch modification time is stored as negative nanoseconds; an unreadable `package.json` is the `npm_note` index note; `python_note`, never written, is gone. Proofs: with `sync_file` keeping the old row's extractor the rebuilt binary extracted `(0, 8)` instead of `(1, 8)`; without the `.git` skip the index tracked `36` files against git's `4`; without `hidden(false)` `.github/workflows/ci.yml` was "not in the index"; without the note the broken `package.json` gave no note.
 
 ## R4. Rust, Python and Go extraction follows each toolchain's rules
 
@@ -346,7 +346,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
 - Findings: CONTEXT.md, "M2: push".
 - Required change: confirm that every other session's work is committed, run `git push origin master`, find the run with `gh run list --commit <sha>`, follow it with one background `gh run watch <run-id> --exit-status`, read any failure with `gh run view <run-id> --log-failed`, fix it at its cause and push again.
 - Preserved behavior: no force push.
-- Acceptance: every job passes on the pushed `HEAD`, except the self-diagnostics step's report of `src/schema.sql:45`, which is the documented Constraint 12 gap (`gh run view <run-id>`).
+- Acceptance: every job passes on the pushed `HEAD`, except the self-diagnostics step's report of the `symbols_fts` statement in `src/schema.sql`, which is the documented Constraint 12 gap (`gh run view <run-id>`).
 - Check: `gh run watch <run-id> --exit-status`
 - Predecessors: M1.
 - Status (2026-12-10): pending; planned, not started.

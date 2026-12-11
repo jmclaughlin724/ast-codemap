@@ -40,7 +40,7 @@ questions:
   - id: index-location
     question: Where does ast-codemap store its index, and is it committed?
     expected:
-      - in the .codemap/ directory at the work-tree root, as a SQLite database (index-v4.sqlite3)
+      - in the .codemap/ directory at the work-tree root, as a SQLite database (index-v5.sqlite3)
       - .codemap/ has a .gitignore that ignores everything in it, so nothing is committed
     routes:
       - /configuration

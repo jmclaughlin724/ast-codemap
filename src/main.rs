@@ -54,6 +54,9 @@ impl std::fmt::Display for IndexOutput {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    // First, so the identity names the binary this process started from, even if the file is
+    // replaced while a long-running server runs (`inventory::extractor_identity`).
+    inventory::extractor_identity()?;
     match cli.command {
         Command::Mcp => return mcp::serve(),
         Command::Lsp => return lsp::serve(),

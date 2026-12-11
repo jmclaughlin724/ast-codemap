@@ -15,7 +15,7 @@
 
 **AST import graphs, blast radius, covering tests, `CODEOWNERS`, and git co-changes for AI coding agents.**
 
-`ast-codemap` (`codemap` CLI) indexes **TypeScript, JavaScript, Rust, Python, Go, and SQL** plus `.git` history into `.codemap/index-v4.sqlite3`, and serves structural context via **lifecycle hooks, 7 read-only MCP tools, and a CLI**.
+`ast-codemap` (`codemap` CLI) indexes **TypeScript, JavaScript, Rust, Python, Go, and SQL** plus `.git` history into `.codemap/index-v5.sqlite3`, and serves structural context via **lifecycle hooks, 7 read-only MCP tools, and a CLI**.
 
 <img alt="Default Grep vs. ast-codemap on facebook/react" src="marketing/assets/gifs/agent-race-react.gif" width="1040" />
 
@@ -71,7 +71,7 @@ cargo bench --bench codemap
 
 <img alt="How ast-codemap parses, builds its graph, and delivers context to each agent turn" src="marketing/assets/images/04-ecosystem-architecture.png" width="1040" />
 
-- **Index:** Parses declarations, import/SQL edges, tests, `CODEOWNERS`, and git co-changes into `.codemap/index-v4.sqlite3`.
+- **Index:** Parses declarations, import/SQL edges, tests, `CODEOWNERS`, and git co-changes into `.codemap/index-v5.sqlite3`.
 - **Sync:** `mtime`/size short-circuit skips unchanged files; a single-file edit re-indexes only that file. The [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks) lists the cold-index and warm-sync medians.
 - **Deliver:** Automatic `SessionStart`, `PreToolUse`, and `PostToolUse` hooks, 7 read-only MCP tools, and a CLI.
 

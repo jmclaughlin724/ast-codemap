@@ -63,11 +63,14 @@ fn parse_symbols(raw: &str) -> HashSet<String> {
 
 impl Graph {
     pub fn load(conn: &Connection) -> Result<Graph> {
+        // One read transaction, so the three queries see one snapshot of the index while another
+        // process writes (sqlite.org/isolation.html). It only reads, so dropping it ends it.
+        let snapshot = conn.unchecked_transaction()?;
         let mut paths: Vec<String> = Vec::new();
         let mut generated: Vec<bool> = Vec::new();
         let mut file_ids: Vec<i64> = Vec::new();
         {
-            let mut stmt = conn.prepare(
+            let mut stmt = snapshot.prepare(
                 "SELECT id, path, generated FROM files
                  WHERE lang IS NOT NULL
                     OR EXISTS (SELECT 1 FROM imports i WHERE i.target = files.path)
@@ -95,7 +98,7 @@ impl Graph {
         let mut has_local_defs: HashSet<usize> = HashSet::new();
         {
             let mut stmt =
-                conn.prepare("SELECT DISTINCT file_id FROM symbols WHERE kind != 'module'")?;
+                snapshot.prepare("SELECT DISTINCT file_id FROM symbols WHERE kind != 'module'")?;
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
                 if let Some(&node) = id_to_node.get(&r.get::<_, i64>(0)?) {
@@ -104,7 +107,7 @@ impl Graph {
             }
         }
 
-        let mut stmt = conn.prepare(
+        let mut stmt = snapshot.prepare(
             "SELECT s.path, i.target, i.kind, i.weight, i.symbols
              FROM imports i JOIN files s ON s.id = i.src
              WHERE i.target IS NOT NULL",

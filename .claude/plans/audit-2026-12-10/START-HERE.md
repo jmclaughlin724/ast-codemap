@@ -70,7 +70,7 @@ The source batches are named in [CONTEXT.md](CONTEXT.md), "Source batches". Each
 
 - One session writes a given file at a time, and one session at a time runs `cargo`, because every session shares this checkout and its `target/` directory. The user's rule "NO WORKTREES. ALL WORK MUST BE BROUGHT TO THE CURRENT ACTIVE BRANCH" (`~/.claude/AGENTS.md`, "One checkout") overrides Claude Code's advice to give each parallel session its own checkout (`code.claude.com/docs/en/best-practices.md`, "Run sessions in parallel").
 - A figure on a page, card or video comes from a generated data file or a same-run measurement of what it names, and an accuracy figure names its ground truth (`~/.gemini/config/AGENTS.md` Constraints 1 and 16).
-- The self-diagnostics gate fails on every finding list the diagnostics schema declares. It is not narrowed to pass (`~/.gemini/config/AGENTS.md` Constraint 4 and edge case 3). Until a `sqlparser` release parses `src/schema.sql:45`, that gate fails, and M3 waits.
+- The self-diagnostics gate fails on every finding list the diagnostics schema declares. It is not narrowed to pass (`~/.gemini/config/AGENTS.md` Constraint 4 and edge case 3). Until a `sqlparser` release parses the `symbols_fts` statement in `src/schema.sql`, that gate fails, and M3 waits.
 - Claude does not write `.claude/settings.json` in this repository. The user writes it (`~/.claude/settings.json` deny rule `Edit(//**/.claude/settings.json)`; `~/.claude/hooks/AGENTS.md`). I1 is the only task that needs it.
 - No paid run happens outside M4.
 - Each commit uses `git commit --only` on the task's paths, as `verification.md` says. Nothing is pushed before M2.

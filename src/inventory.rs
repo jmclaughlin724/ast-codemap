@@ -6,7 +6,7 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
     time::UNIX_EPOCH,
 };
 
@@ -250,6 +250,8 @@ struct Stamp {
 struct Stored {
     stamp: Stamp,
     hash: Vec<u8>,
+    /// The [`extractor_identity`] of the binary that extracted the row, `None` for non-AST files.
+    extractor: Option<String>,
 }
 
 struct Candidate {
@@ -317,19 +319,22 @@ fn is_ts_config_name(name: &str) -> bool {
 }
 
 fn stamp(meta: &std::fs::Metadata) -> Result<Stamp> {
-    let mtime = meta
-        .modified()?
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    // Nanoseconds from the epoch, negative for a modification time before it.
+    let mtime_ns = match meta.modified()?.duration_since(UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_nanos())?,
+        Err(before) => -i64::try_from(before.duration().as_nanos())?,
+    };
     Ok(Stamp {
-        mtime_ns: i64::try_from(mtime)?,
+        mtime_ns,
         size: i64::try_from(meta.len())?,
     })
 }
 
 /// Walk the work tree with the same ignore rules git and ripgrep use (.gitignore, .ignore,
-/// .git/info/exclude, global excludes) plus `.codemap.toml` `exclude` patterns.
+/// .git/info/exclude, global excludes) plus `.codemap.toml` `exclude` patterns. Hidden files
+/// (`.github/`, `.oxlintrc.json`) are walked like any other non-ignored file; `ignore` skips them
+/// by default (`WalkBuilder::hidden`), and with that off it enters `.git`, which git never tracks,
+/// so `.git` is skipped by name. `.codemap/` holds a `.gitignore` of `*`, so it stays out.
 pub fn scan(repo: &Repo) -> Result<Scan> {
     let mut overrides = ignore::overrides::OverrideBuilder::new(&repo.root);
     for pattern in &repo.config.exclude {
@@ -338,6 +343,8 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
             .with_context(|| format!("invalid exclude pattern {pattern:?}"))?;
     }
     let walker = ignore::WalkBuilder::new(&repo.root)
+        .hidden(false)
+        .filter_entry(|entry| entry.file_name() != ".git")
         .overrides(overrides.build()?)
         .build();
     let (mut candidates, mut manifests, mut ts_configs, mut notes) =
@@ -452,6 +459,8 @@ struct NpmPackages {
     /// `dependencies` or `devDependencies`. Jest takes that directory as its `rootDir` and
     /// selects its test files with `testMatch`.
     jest_roots: Vec<String>,
+    /// Each `package.json` that could not be read or parsed, with the reason.
+    errors: Vec<String>,
 }
 
 fn npm_packages_from_rels(root: &Path, mut rels: Vec<&str>) -> NpmPackages {
@@ -464,11 +473,19 @@ fn npm_packages_from_rels(root: &Path, mut rels: Vec<&str>) -> NpmPackages {
     let mut out = NpmPackages::default();
     for rel in rels {
         let abs = root.join(rel);
-        let Ok(raw) = std::fs::read_to_string(&abs) else {
-            continue;
+        let raw = match std::fs::read_to_string(&abs) {
+            Ok(raw) => raw,
+            Err(e) => {
+                out.errors.push(format!("{rel}: {e}"));
+                continue;
+            }
         };
-        let Ok(pkg) = serde_json::from_str::<nodejs_package_json::PackageJson>(&raw) else {
-            continue;
+        let pkg = match serde_json::from_str::<nodejs_package_json::PackageJson>(&raw) {
+            Ok(pkg) => pkg,
+            Err(e) => {
+                out.errors.push(format!("{rel}: {e}"));
+                continue;
+            }
         };
         if [&pkg.dependencies, &pkg.dev_dependencies]
             .into_iter()
@@ -560,7 +577,7 @@ pub fn sync_with_scan(
     {
         let mut stmt = store
             .conn()
-            .prepare("SELECT path, mtime_ns, size, hash FROM files")?;
+            .prepare("SELECT path, mtime_ns, size, hash, extractor FROM files")?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             existing.insert(
@@ -571,6 +588,7 @@ pub fn sync_with_scan(
                         size: r.get(2)?,
                     },
                     hash: r.get(3)?,
+                    extractor: r.get(4)?,
                 },
             );
         }
@@ -585,17 +603,18 @@ pub fn sync_with_scan(
     let sql_dialect_str = sql_dialect.to_string();
     let sql_dialect_changed =
         store.meta("sql_dialect")?.as_deref() != Some(sql_dialect_str.as_str());
+    // Each row records the binary that extracted it, in the statement that writes the row, so a row
+    // another binary wrote (a concurrent sync, or a hook's `sync_file`) is extracted again here.
     let extractor = extractor_identity()?;
-    let extractor_changed = store.meta("extractor")?.as_deref() != Some(extractor.as_str());
+    let other_extractor = |stored: &Stored| stored.extractor.as_deref() != Some(extractor);
     let changed: Vec<&Candidate> = scan
         .candidates
         .iter()
         .filter(|c| {
-            (extractor_changed && c.lang.is_some())
-                || (sql_dialect_changed && c.lang == Some(Lang::Sql))
-                || existing
-                    .get(&c.rel)
-                    .is_none_or(|stored| stored.stamp != c.stamp)
+            (sql_dialect_changed && c.lang == Some(Lang::Sql))
+                || existing.get(&c.rel).is_none_or(|stored| {
+                    stored.stamp != c.stamp || (c.lang.is_some() && other_extractor(stored))
+                })
         })
         .collect();
 
@@ -644,6 +663,7 @@ pub fn sync_with_scan(
     let NpmPackages {
         workspaces: js_workspaces,
         jest_roots,
+        errors: npm_errors,
     } = if npm_read {
         npm_packages(&repo.root, &scan.manifests)
     } else {
@@ -669,7 +689,8 @@ pub fn sync_with_scan(
                 Err(e) => return Err(e).with_context(|| format!("reading {}", c.rel)),
             };
             let hash = blake3::hash(&bytes).as_bytes().to_vec();
-            let force = extractor_changed || (sql_dialect_changed && lang == Lang::Sql);
+            let force =
+                stored.is_some_and(other_extractor) || (sql_dialect_changed && lang == Lang::Sql);
             if !force && stored.is_some_and(|s| s.hash == hash) {
                 return Ok(Work::Touch {
                     rel: c.rel.clone(),
@@ -737,7 +758,7 @@ pub fn sync_with_scan(
                     is_new,
                     x,
                 } => {
-                    write_file(tx, rel, *lang, *stamp, hash, x)?;
+                    write_file(tx, rel, *lang, *stamp, hash, extractor, x)?;
                     touched_langs.insert(*lang);
                     if *is_new {
                         added_any = true;
@@ -800,19 +821,28 @@ pub fn sync_with_scan(
                     }
                 })
                 .collect();
+            let js_note = (!failures.is_empty()).then(|| {
+                format!(
+                    "tsconfig files the resolver could not load: {}",
+                    failures.into_iter().collect::<Vec<_>>().join("; ")
+                )
+            });
+            // A `package.json` that cannot be read or parsed drops its workspace package, so its
+            // imports stay unresolved. `js_cfg_changed` implies `npm_read`, so the errors are current.
+            let npm_note = (!npm_errors.is_empty()).then(|| {
+                format!(
+                    "package.json files that could not be read: {}",
+                    npm_errors.join("; ")
+                )
+            });
             store.write(|tx| {
-                if failures.is_empty() {
-                    delete_meta(tx, "js_note")
-                } else {
-                    set_meta(
-                        tx,
-                        "js_note",
-                        &format!(
-                            "tsconfig files the resolver could not load: {}",
-                            failures.into_iter().collect::<Vec<_>>().join("; ")
-                        ),
-                    )
+                for (key, note) in [("js_note", js_note), ("npm_note", npm_note)] {
+                    match note {
+                        Some(note) => set_meta(tx, key, &note)?,
+                        None => delete_meta(tx, key)?,
+                    }
                 }
+                Ok(())
             })?;
         }
         let cargo_changed = store.meta("cargo_fingerprint")?.as_deref() != Some(cargo_fp.as_str());
@@ -853,7 +883,6 @@ pub fn sync_with_scan(
             set_meta(tx, "aux_fingerprint", &aux_fp)?;
             set_meta(tx, "js_config_fingerprint", &js_cfg_fp)?;
             set_meta(tx, "sql_dialect", &sql_dialect_str)?;
-            set_meta(tx, "extractor", &extractor)?;
             Ok(())
         })?;
     }
@@ -892,9 +921,21 @@ pub fn sync_with_scan(
 
 /// The size and modification time of the running `codemap` binary. A stored extraction is valid
 /// only for the binary that made it, so a sync by another binary, a rebuild of the same version
-/// included, extracts every file again. ccache keys its results the same way by default
+/// included, extracts the file again. ccache keys its results the same way by default
 /// (`compiler_check = mtime`: "the modification time and size of the compiler").
-fn extractor_identity() -> Result<String> {
+///
+/// It is read once per process: `std::env::current_exe` returns a path, which names a new file
+/// once the binary is replaced (and on Linux gains " (deleted)"), not the code that is running.
+/// `main` calls this first, so the identity is that of the binary the process started from.
+pub fn extractor_identity() -> Result<&'static str> {
+    static IDENTITY: OnceLock<std::result::Result<String, String>> = OnceLock::new();
+    IDENTITY
+        .get_or_init(|| read_extractor_identity().map_err(|e| format!("{e:#}")))
+        .as_deref()
+        .map_err(|e| anyhow!("{e}"))
+}
+
+fn read_extractor_identity() -> Result<String> {
     let exe = std::env::current_exe().context("locating the running codemap binary")?;
     let meta = std::fs::metadata(&exe)
         .with_context(|| format!("reading the metadata of {}", exe.display()))?;
@@ -908,7 +949,7 @@ fn extractor_identity() -> Result<String> {
 
 /// Notes recorded by the cross-file and history passes (failed metadata, shallow history, etc.).
 pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
-    ["rust_note", "python_note", "js_note", "history_note"]
+    ["rust_note", "js_note", "npm_note", "history_note"]
         .iter()
         .filter_map(|k| get_meta(conn, k).transpose())
         .collect()
@@ -917,8 +958,8 @@ pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
 fn write_non_code_file(tx: &Transaction<'_>, rel: &str, stamp: Stamp) -> Result<i64> {
     let empty: &[u8] = &[];
     let id: i64 = tx.query_row(
-        "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed, unparsed_reason, has_tests)
-         VALUES (?1, NULL, ?2, ?3, ?4, 1, NULL, 0)
+        "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed, unparsed_reason, has_tests, extractor)
+         VALUES (?1, NULL, ?2, ?3, ?4, 1, NULL, 0, NULL)
          ON CONFLICT(path) DO UPDATE SET
              lang = NULL,
              mtime_ns = excluded.mtime_ns,
@@ -926,7 +967,8 @@ fn write_non_code_file(tx: &Transaction<'_>, rel: &str, stamp: Stamp) -> Result<
              hash = excluded.hash,
              parsed = 1,
              unparsed_reason = NULL,
-             has_tests = 0
+             has_tests = 0,
+             extractor = NULL
          RETURNING id",
         params![rel, stamp.mtime_ns, stamp.size, empty],
         |r| r.get(0),
@@ -940,11 +982,12 @@ fn write_file(
     lang: Lang,
     stamp: Stamp,
     hash: &[u8],
+    extractor: &str,
     x: &Extracted,
 ) -> Result<i64> {
     let id: i64 = tx.query_row(
-        "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed, unparsed_reason, has_tests)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed, unparsed_reason, has_tests, extractor)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(path) DO UPDATE SET
              lang = excluded.lang,
              mtime_ns = excluded.mtime_ns,
@@ -952,7 +995,8 @@ fn write_file(
              hash = excluded.hash,
              parsed = excluded.parsed,
              unparsed_reason = excluded.unparsed_reason,
-             has_tests = excluded.has_tests
+             has_tests = excluded.has_tests,
+             extractor = excluded.extractor
          RETURNING id",
         params![
             rel,
@@ -962,7 +1006,8 @@ fn write_file(
             hash,
             x.parsed,
             x.unparsed_reason,
-            x.has_tests
+            x.has_tests,
+            extractor
         ],
         |r| r.get(0),
     )?;
@@ -1068,61 +1113,78 @@ fn relink_js(
     full_relink: bool,
 ) -> Result<()> {
     let removed_set: HashSet<&str> = removed.iter().map(String::as_str).collect();
-    struct Pending {
-        rowid: i64,
-        src_path: String,
-        specifier: String,
-        kind: ImportKind,
-    }
-    let mut pending = Vec::new();
-    {
-        let mut stmt = store.conn().prepare(
-            "SELECT i.rowid, f.path, i.specifier, i.target, i.external, i.kind
-             FROM imports i JOIN files f ON f.id = i.src
-             WHERE i.kind IN ('static', 'type', 're_export', 'dynamic', 'require')",
-        )?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            let target: Option<String> = r.get(3)?;
-            let external: bool = r.get(4)?;
-            let needs = full_relink
-                || (added_any && target.is_none() && !external)
-                || target.as_deref().is_some_and(|t| removed_set.contains(t));
-            if needs {
-                pending.push(Pending {
-                    rowid: r.get(0)?,
-                    src_path: r.get(1)?,
-                    specifier: r.get(2)?,
-                    kind: r.get(5)?,
-                });
-            }
-        }
-    }
-    if pending.is_empty() {
-        return Ok(());
-    }
-    let updates: Vec<(i64, Option<String>, bool)> = pending
-        .par_iter()
-        .map(|p| {
-            let abs = repo.root.join(&p.src_path);
-            let (target, external) = js::resolve_specifier(
-                &p.specifier,
-                &abs,
-                &repo.root,
-                ex.resolvers.of(p.kind),
-                js_workspaces,
-            );
-            (p.rowid, target, external)
-        })
-        .collect();
+    let resolve = |p: &PendingImport| {
+        js::resolve_specifier(
+            &p.specifier,
+            &repo.root.join(&p.src_path),
+            &repo.root,
+            ex.resolvers.of(p.kind),
+            js_workspaces,
+        )
+    };
+    // Resolution reads the file system, so it runs before the write lock. Inside the transaction the
+    // pending imports are read again, because another process may have written since, and an import
+    // that is new or changed is resolved there.
+    let early: HashMap<i64, (PendingImport, (Option<String>, bool))> =
+        pending_js_imports(store.conn(), &removed_set, added_any, full_relink)?
+            .into_par_iter()
+            .map(|p| {
+                let resolved = resolve(&p);
+                (p.rowid, (p, resolved))
+            })
+            .collect();
     store.write(|tx| {
         let mut upd =
             tx.prepare_cached("UPDATE imports SET target = ?2, external = ?3 WHERE rowid = ?1")?;
-        for (rowid, target, external) in updates {
-            upd.execute(params![rowid, target, external])?;
+        for p in pending_js_imports(tx, &removed_set, added_any, full_relink)? {
+            let (target, external) = match early.get(&p.rowid) {
+                Some((read_early, resolved)) if *read_early == p => resolved.clone(),
+                _ => resolve(&p),
+            };
+            upd.execute(params![p.rowid, target, external])?;
         }
         Ok(())
     })
+}
+
+/// A JavaScript or TypeScript import [`relink_js`] resolves again.
+#[derive(PartialEq)]
+struct PendingImport {
+    rowid: i64,
+    src_path: String,
+    specifier: String,
+    kind: ImportKind,
+}
+
+fn pending_js_imports(
+    conn: &Connection,
+    removed: &HashSet<&str>,
+    added_any: bool,
+    full_relink: bool,
+) -> Result<Vec<PendingImport>> {
+    let mut stmt = conn.prepare(
+        "SELECT i.rowid, f.path, i.specifier, i.target, i.external, i.kind
+         FROM imports i JOIN files f ON f.id = i.src
+         WHERE i.kind IN ('static', 'type', 're_export', 'dynamic', 'require')",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut pending = Vec::new();
+    while let Some(r) = rows.next()? {
+        let target: Option<String> = r.get(3)?;
+        let external: bool = r.get(4)?;
+        let needs = full_relink
+            || (added_any && target.is_none() && !external)
+            || target.as_deref().is_some_and(|t| removed.contains(t));
+        if needs {
+            pending.push(PendingImport {
+                rowid: r.get(0)?,
+                src_path: r.get(1)?,
+                specifier: r.get(2)?,
+                kind: r.get(5)?,
+            });
+        }
+    }
+    Ok(pending)
 }
 
 /// Replace every import edge of the `lang` files with `edges` (source file id and import).
@@ -1171,30 +1233,18 @@ fn link_rust(
     manifests: &[Manifest],
     refresh: Option<CargoRefresh<'_>>,
 ) -> Result<()> {
-    let (workspaces, note) = match &refresh {
-        Some(r) => {
-            let cargo: Vec<&str> = r
-                .manifests
-                .iter()
-                .filter(|m| m.kind == ManifestKind::Cargo)
-                .map(|m| m.rel.as_str())
-                .collect();
-            let res = rust::workspaces(&repo.root, &cargo);
-            let note = (!res.notes.is_empty()).then(|| res.notes.join("; "));
-            (res.workspaces, note)
-        }
-        None => (cached_workspaces(store.conn())?, store.meta("rust_note")?),
-    };
-    let crates = rust::crates(&repo.root, &workspaces);
-    let conn = store.conn();
-    let files: HashSet<String> = conn
-        .prepare("SELECT path FROM files WHERE lang = ?1")?
-        .query_map([Lang::Rust], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let all_files: HashSet<String> = conn
-        .prepare("SELECT path FROM files")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    // `cargo metadata` reads only the manifests and is slow, so it runs before the write lock.
+    let fresh = refresh.as_ref().map(|r| {
+        let cargo: Vec<&str> = r
+            .manifests
+            .iter()
+            .filter(|m| m.kind == ManifestKind::Cargo)
+            .map(|m| m.rel.as_str())
+            .collect();
+        let res = rust::workspaces(&repo.root, &cargo);
+        let note = (!res.notes.is_empty()).then(|| res.notes.join("; "));
+        (res.workspaces, note)
+    });
     let cargo_manifest_dirs: Vec<String> = manifests
         .iter()
         .filter(|m| m.kind == ManifestKind::Cargo)
@@ -1204,30 +1254,45 @@ fn link_rust(
                 .map_or(String::new(), |(d, _)| d.to_string())
         })
         .collect();
-    let mut items = Vec::new();
-    {
-        let mut stmt = conn.prepare("SELECT f.id, f.path, r.kind, r.inline, r.text, r.line FROM rust_items r JOIN files f ON f.id = r.file_id")?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            let inline: String = r.get(3)?;
-            items.push(rust::Item {
-                file_id: r.get(0)?,
-                path: r.get(1)?,
-                item: RustItem {
-                    kind: r.get::<_, String>(2)?.parse()?,
-                    inline: inline
-                        .split("::")
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                        .collect(),
-                    text: r.get(4)?,
-                    line: r.get(5)?,
-                },
-            });
-        }
-    }
-    let edges = rust::link(&files, &all_files, &items, &crates, &cargo_manifest_dirs);
+    // The rows the edges come from are read in the transaction that replaces the edges, so another
+    // process's write cannot fall between them.
     store.write(|tx| {
+        let (workspaces, note) = match fresh {
+            Some(fresh) => fresh,
+            None => (cached_workspaces(tx)?, get_meta(tx, "rust_note")?),
+        };
+        let crates = rust::crates(&repo.root, &workspaces);
+        let files: HashSet<String> = tx
+            .prepare("SELECT path FROM files WHERE lang = ?1")?
+            .query_map([Lang::Rust], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let all_files: HashSet<String> = tx
+            .prepare("SELECT path FROM files")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut items = Vec::new();
+        {
+            let mut stmt = tx.prepare("SELECT f.id, f.path, r.kind, r.inline, r.text, r.line FROM rust_items r JOIN files f ON f.id = r.file_id")?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                let inline: String = r.get(3)?;
+                items.push(rust::Item {
+                    file_id: r.get(0)?,
+                    path: r.get(1)?,
+                    item: RustItem {
+                        kind: r.get::<_, String>(2)?.parse()?,
+                        inline: inline
+                            .split("::")
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .collect(),
+                        text: r.get(4)?,
+                        line: r.get(5)?,
+                    },
+                });
+            }
+        }
+        let edges = rust::link(&files, &all_files, &items, &crates, &cargo_manifest_dirs);
         replace_edges(tx, Lang::Rust, edges.iter().map(|e| (e.src, &e.import)))?;
         if let Some(r) = &refresh {
             set_meta(tx, "cargo_fingerprint", r.fingerprint)?;
@@ -1243,86 +1308,83 @@ fn link_rust(
 
 /// Native Python cross-file resolution from `python_items`.
 fn link_python(store: &mut Store, manifests: &[Manifest], py_fp: &str) -> Result<()> {
-    let conn = store.conn();
-    let files: HashSet<String> = conn
-        .prepare("SELECT path FROM files WHERE lang = ?1")?
-        .query_map([Lang::Python], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut items = Vec::new();
-    {
-        let mut stmt = conn.prepare(
-            "SELECT f.id, f.path, p.module, p.names, p.level, p.type_only, p.line
-             FROM python_items p JOIN files f ON f.id = p.file_id",
-        )?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            let names_raw: String = r.get(3)?;
-            items.push(python::Item {
-                file_id: r.get(0)?,
-                path: r.get(1)?,
-                item: PythonItem {
-                    module: r.get(2)?,
-                    names: names_raw
-                        .lines()
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                        .collect(),
-                    level: r.get(4)?,
-                    type_only: r.get(5)?,
-                    line: r.get(6)?,
-                },
-            });
-        }
-    }
     let py_manifests: Vec<&str> = manifests
         .iter()
         .filter(|m| m.kind == ManifestKind::Python)
         .map(|m| m.rel.as_str())
         .collect();
-    let edges = python::link(&files, &items, &py_manifests);
     store.write(|tx| {
+        let files: HashSet<String> = tx
+            .prepare("SELECT path FROM files WHERE lang = ?1")?
+            .query_map([Lang::Python], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut items = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT f.id, f.path, p.module, p.names, p.level, p.type_only, p.line
+                 FROM python_items p JOIN files f ON f.id = p.file_id",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                let names_raw: String = r.get(3)?;
+                items.push(python::Item {
+                    file_id: r.get(0)?,
+                    path: r.get(1)?,
+                    item: PythonItem {
+                        module: r.get(2)?,
+                        names: names_raw
+                            .lines()
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .collect(),
+                        level: r.get(4)?,
+                        type_only: r.get(5)?,
+                        line: r.get(6)?,
+                    },
+                });
+            }
+        }
+        let edges = python::link(&files, &items, &py_manifests);
         replace_edges(tx, Lang::Python, edges.iter().map(|e| (e.src, &e.import)))?;
         set_meta(tx, "python_fingerprint", py_fp)?;
-        delete_meta(tx, "python_note")?;
         Ok(())
     })
 }
 
 /// Native Go cross-file resolution from `go.mod` / `go.work` and `go_items`.
 fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) -> Result<()> {
-    let conn = store.conn();
-    let files: Vec<(i64, String, bool)> = conn
-        .prepare("SELECT id, path, has_tests FROM files WHERE lang = ?1 ORDER BY path")?
-        .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let all_files: BTreeSet<String> = conn
-        .prepare("SELECT path FROM files")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut items = Vec::new();
-    {
-        let mut stmt = conn.prepare(
-            "SELECT f.id, f.path, g.path, g.embed, g.line FROM go_items g JOIN files f ON f.id = g.file_id",
-        )?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            items.push(go::Item {
-                file_id: r.get(0)?,
-                path: r.get(1)?,
-                import_path: r.get(2)?,
-                embed: r.get(3)?,
-                line: r.get(4)?,
-            });
-        }
-    }
     let go_mods: Vec<&str> = manifests
         .iter()
         .filter(|m| m.kind == ManifestKind::Go && m.rel.ends_with("go.mod"))
         .map(|m| m.rel.as_str())
         .collect();
     let modules = go::discover_modules(&repo.root, &go_mods);
-    let edges = go::link(&files, &all_files, &items, &modules);
     store.write(|tx| {
+        let files: Vec<(i64, String, bool)> = tx
+            .prepare("SELECT id, path, has_tests FROM files WHERE lang = ?1 ORDER BY path")?
+            .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let all_files: BTreeSet<String> = tx
+            .prepare("SELECT path FROM files")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut items = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT f.id, f.path, g.path, g.embed, g.line FROM go_items g JOIN files f ON f.id = g.file_id",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                items.push(go::Item {
+                    file_id: r.get(0)?,
+                    path: r.get(1)?,
+                    import_path: r.get(2)?,
+                    embed: r.get(3)?,
+                    line: r.get(4)?,
+                });
+            }
+        }
+        let edges = go::link(&files, &all_files, &items, &modules);
         replace_edges(tx, Lang::Go, edges.iter().map(|e| (e.src, &e.import)))?;
         set_meta(tx, "go_fingerprint", go_fp)?;
         Ok(())
@@ -1331,29 +1393,28 @@ fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) 
 
 /// Cross-file SQL resolution from `sql_items`.
 fn link_sql(store: &mut Store) -> Result<()> {
-    let conn = store.conn();
-    let mut items = Vec::new();
-    {
-        let mut stmt = conn.prepare(
-            "SELECT f.id, f.path, s.kind, s.schema, s.name, s.line
-             FROM sql_items s JOIN files f ON f.id = s.file_id",
-        )?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            items.push(crate::resolve::sql::Item {
-                file_id: r.get(0)?,
-                path: r.get(1)?,
-                item: SqlItem {
-                    kind: r.get::<_, String>(2)?.parse()?,
-                    schema: r.get(3)?,
-                    name: r.get(4)?,
-                    line: r.get(5)?,
-                },
-            });
-        }
-    }
-    let edges = crate::resolve::sql::link(&items);
     store.write(|tx| {
+        let mut items = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT f.id, f.path, s.kind, s.schema, s.name, s.line
+                 FROM sql_items s JOIN files f ON f.id = s.file_id",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                items.push(crate::resolve::sql::Item {
+                    file_id: r.get(0)?,
+                    path: r.get(1)?,
+                    item: SqlItem {
+                        kind: r.get::<_, String>(2)?.parse()?,
+                        schema: r.get(3)?,
+                        name: r.get(4)?,
+                        line: r.get(5)?,
+                    },
+                });
+            }
+        }
+        let edges = crate::resolve::sql::link(&items);
         replace_edges(tx, Lang::Sql, edges.iter().map(|e| (e.src, &e.import)))?;
         Ok(())
     })
@@ -1405,7 +1466,6 @@ fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>
             .map_or(String::new(), |(d, _)| d.to_string());
         by_dir.insert(ManifestKey { dir, kind: m.kind }, m.rel.clone());
     }
-    let rows = file_rows(store.conn(), only)?;
     let nearest = |path: &str, kind: ManifestKind| -> Option<String> {
         let mut dir: &str = path.rsplit_once('/').map_or("", |(d, _)| d);
         loop {
@@ -1422,6 +1482,7 @@ fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>
         }
     };
     store.write(|tx| {
+        let rows = file_rows(tx, only)?;
         let mut upd = tx.prepare_cached("UPDATE files SET package = ?2 WHERE id = ?1")?;
         for row in &rows {
             let package = row
@@ -1447,33 +1508,28 @@ fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<
         gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
     )?;
     let mut outcome = stack.selected_attribute_matches(["linguist-generated", "linguist-vendored"]);
-    let mut updates = Vec::new();
-    for mut row in file_rows(store.conn(), only)? {
-        outcome.reset();
-        stack
-            .at_entry(Path::new(&row.path), None)?
-            .matching_attributes(&mut outcome);
-        let mut explicit_true = false;
-        let mut explicit_false = false;
-        for m in outcome.iter_selected() {
-            match m.assignment.state {
-                StateRef::Set => explicit_true = true,
-                StateRef::Value(v) if v.as_bstr() == "true" => explicit_true = true,
-                StateRef::Unset => explicit_false = true,
-                StateRef::Value(v) if v.as_bstr() == "false" => explicit_false = true,
-                StateRef::Value(_) | StateRef::Unspecified => {}
-            }
-        }
-        let generated = explicit_true && !explicit_false;
-        if generated != row.generated {
-            row.generated = generated;
-            updates.push(row);
-        }
-    }
     store.write(|tx| {
         let mut upd = tx.prepare_cached("UPDATE files SET generated = ?2 WHERE id = ?1")?;
-        for row in &updates {
-            upd.execute(params![row.id, row.generated])?;
+        for row in file_rows(tx, only)? {
+            outcome.reset();
+            stack
+                .at_entry(Path::new(&row.path), None)?
+                .matching_attributes(&mut outcome);
+            let mut explicit_true = false;
+            let mut explicit_false = false;
+            for m in outcome.iter_selected() {
+                match m.assignment.state {
+                    StateRef::Set => explicit_true = true,
+                    StateRef::Value(v) if v.as_bstr() == "true" => explicit_true = true,
+                    StateRef::Unset => explicit_false = true,
+                    StateRef::Value(v) if v.as_bstr() == "false" => explicit_false = true,
+                    StateRef::Value(_) | StateRef::Unspecified => {}
+                }
+            }
+            let generated = explicit_true && !explicit_false;
+            if generated != row.generated {
+                upd.execute(params![row.id, generated])?;
+            }
         }
         Ok(())
     })
@@ -1624,7 +1680,8 @@ pub fn sync_file(
                         &js_workspaces,
                         &mut tags::Worker::new(),
                     )?;
-                    store.write(|tx| write_file(tx, &rel, lang, st, &hash, &x))?;
+                    let extractor = extractor_identity()?;
+                    store.write(|tx| write_file(tx, &rel, lang, st, &hash, extractor, &x))?;
                     match lang {
                         Lang::Rust => {
                             let scan = scan(repo)?;

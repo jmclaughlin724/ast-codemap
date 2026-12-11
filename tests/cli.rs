@@ -615,6 +615,37 @@ fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
     if index(&rebuilt)? != (0, files) {
         bail!("the rebuilt binary's second run must extract nothing");
     }
+    // The original binary's post-edit hook re-extracts one file (`sync_file`); the rebuilt binary's
+    // next sync must extract that row again, because another binary wrote it.
+    let root = f.root()?;
+    f.write("src/db/query.ts", "export const query = 2;\n")?;
+    let edit = PostToolUseHookInput {
+        agent_id: None,
+        agent_type: None,
+        cwd: root.display().to_string(),
+        duration_ms: None,
+        effort: None,
+        hook_event_name: PostToolUseHookInputHookEventName::PostToolUse,
+        mcp_server: None,
+        permission_mode: None,
+        prompt_id: None,
+        session_id: "s1".to_string(),
+        tool_input: serde_json::to_value(FileWriteInput {
+            content: String::new(),
+            file_path: root.join("src/db/query.ts").display().to_string(),
+        })?,
+        tool_name: "Write".to_string(),
+        tool_response: serde_json::Value::Object(serde_json::Map::new()),
+        tool_use_id: "u1".to_string(),
+        transcript_path: "/t".to_string(),
+    };
+    let _ = f.claude_hook("post-edit", &edit)?;
+    let after_hook = index(&rebuilt)?;
+    if after_hook != (1, files) {
+        bail!(
+            "the rebuilt binary must extract the one row the original binary's hook wrote, got {after_hook:?}"
+        );
+    }
     Ok(())
 }
 
@@ -1641,6 +1672,66 @@ fn a_tsconfig_the_resolver_cannot_load_is_an_index_note() -> Result<()> {
         .any(|n| n.starts_with("tsconfig files the resolver could not load: tsconfig.json"))
     {
         bail!("expected a note for tsconfig.json: {:?}", d.index_notes);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_package_json_that_does_not_parse_is_an_index_note() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("packages/broken/package.json", "{ not json")?;
+    f.write("packages/broken/src/a.ts", "export const a = 1;\n")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let d: Diagnostics = f.json(&["diagnostics"])?;
+    if !d.index_notes.iter().any(|n| {
+        n.starts_with("package.json files that could not be read: packages/broken/package.json")
+    }) {
+        bail!(
+            "expected a note for packages/broken/package.json: {:?}",
+            d.index_notes
+        );
+    }
+    Ok(())
+}
+
+/// The index covers every file git does not ignore, hidden ones included, and never `.git`.
+#[test]
+fn hidden_files_are_indexed_and_git_internals_are_not() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(".github/workflows/ci.yml", "on: push\n")?;
+    f.write(".oxlintrc.json", "{}\n")?;
+    f.write("src/a.ts", "export const a = 1;\n")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    for path in [".github/workflows/ci.yml", ".oxlintrc.json"] {
+        let ctx: FileContext = f.json(&["context", path])?;
+        if ctx.path != path || ctx.lang.is_some() {
+            bail!("{path} must be indexed as a non-AST file: {ctx:?}");
+        }
+    }
+    // git's own list of the files it does not ignore: the index holds exactly these, so `.git` and
+    // `.codemap/` (whose `.gitignore` is `*`) stay out.
+    let listed = f
+        .isolate(&mut Command::new("git"))
+        .args(["ls-files", "--cached", "--others", "--exclude-standard"])
+        .output()?;
+    if !listed.status.success() {
+        bail!("git ls-files: {}", String::from_utf8_lossy(&listed.stderr));
+    }
+    let git_files = String::from_utf8(listed.stdout)?.lines().count();
+    let out = f.codemap(&["--json", "index"], "")?;
+    if !out.status.success() {
+        bail!("codemap index: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    let tracked = report["index"]["tracked_files"]
+        .as_u64()
+        .ok_or_else(|| anyhow!("no index.tracked_files in {report}"))?;
+    if usize::try_from(tracked)? != git_files {
+        bail!("the index tracks {tracked} files, git lists {git_files}");
     }
     Ok(())
 }

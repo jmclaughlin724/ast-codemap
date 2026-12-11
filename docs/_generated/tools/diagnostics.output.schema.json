@@ -19,12 +19,7 @@
           "minimum": 0
         }
       },
-      "required": [
-        "rule",
-        "from",
-        "to",
-        "line"
-      ]
+      "required": ["rule", "from", "to", "line"]
     },
     "UnresolvedImport": {
       "type": "object",
@@ -41,11 +36,7 @@
           "minimum": 0
         }
       },
-      "required": [
-        "path",
-        "specifier",
-        "line"
-      ]
+      "required": ["path", "specifier", "line"]
     },
     "UnparsedFile": {
       "type": "object",
@@ -57,10 +48,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "path",
-        "reason"
-      ]
+      "required": ["path", "reason"]
     },
     "RejectedStatement": {
       "description": "A statement the parser rejected (SQL), or an error it recovered from (JavaScript and\nTypeScript), in a file that was otherwise indexed.",
@@ -80,11 +68,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "path",
-        "line",
-        "reason"
-      ]
+      "required": ["path", "line", "reason"]
     },
     "OwnersError": {
       "type": "object",
@@ -101,20 +85,13 @@
           "type": "string"
         }
       },
-      "required": [
-        "file",
-        "line",
-        "message"
-      ]
+      "required": ["file", "line", "message"]
     }
   },
   "type": "object",
   "properties": {
     "path_prefix": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": ["string", "null"]
     },
     "import_cycles": {
       "description": "Load-time import cycles (type-only imports, `import()`, and Rust `mod` edges excluded).",

@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS files (
     unparsed_reason TEXT,                   -- why parsed = 0 (non-utf8, flow, syntax error)
     generated       INTEGER NOT NULL DEFAULT 0, -- linguist-generated / linguist-vendored
     has_tests       INTEGER NOT NULL DEFAULT 0, -- inline unit tests (e.g. Rust #[cfg(test)])
-    package         TEXT                    -- manifest (package.json, Cargo.toml, ...) that owns the file
+    package         TEXT,                   -- manifest (package.json, Cargo.toml, ...) that owns the file
+    extractor       TEXT                    -- identity of the codemap binary that extracted the row (NULL for non-AST files)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS files_lang ON files(lang);
 

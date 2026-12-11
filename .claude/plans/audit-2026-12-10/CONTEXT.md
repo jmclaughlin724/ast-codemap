@@ -133,7 +133,7 @@ The user pasted five batches on 2026-12-10. They are named here by their opening
 
 - `.github/workflows/ci.yml` repeats the five-list `jq` check in the Unix and Windows jobs and discards its output with `> /dev/null` (read for Unix, checker for Windows).
 - `~/.gemini/config/AGENTS.md` Constraint 4 counts "narrowed verification subsets to force exit `0`" as escape hatches, and edge case 3 says "Never add escape hatches, silently drop strict flags, or filter commands to a passing subset" (read).
-- Decision: the gate fails on every array the schema declares. Until a `sqlparser` release contains #3021, it fails on `src/schema.sql:45`, and that failure is reported under Constraint 12 with the `parse_create_virtual_table` comment and the pull request as evidence.
+- Decision: the gate fails on every array the schema declares. Until a `sqlparser` release contains #3021, it fails on the `symbols_fts` statement in `src/schema.sql`, and that failure is reported under Constraint 12 with the `parse_create_virtual_table` comment and the pull request as evidence.
 
 ## N2: workflows
 
@@ -177,7 +177,7 @@ The user pasted five batches on 2026-12-10. They are named here by their opening
 
 ## M2: push
 
-- The plan pushes once, after M1, as `verification.md` says. The self-diagnostics steps will fail on `src/schema.sql:45` (Diagnostics gate); every other failure is fixed.
+- The plan pushes once, after M1, as `verification.md` says. The self-diagnostics steps will fail on the `symbols_fts` statement in `src/schema.sql` (Diagnostics gate); every other failure is fixed.
 
 ## M3: release
 
