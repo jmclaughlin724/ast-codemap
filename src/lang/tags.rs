@@ -4,12 +4,15 @@
 
 use std::{collections::HashMap, path::Path};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator};
 use tree_sitter_tags::{TagsConfiguration, TagsContext};
 
 use crate::{
-    inventory::{Extracted, GoItem, Lines, ParseError, PythonItem, RustItem, RustItemKind, Symbol},
+    inventory::{
+        Extracted, GoItem, Lines, ParseError, PythonItem, RustItem, RustItemKind, Symbol,
+        SymbolKind,
+    },
     repo::Lang,
 };
 
@@ -254,32 +257,33 @@ fn rust_in_test_mod(mut node: Node<'_>, src: &str) -> bool {
     false
 }
 
-fn rust_kind_for_node(node: Node<'_>, tag_kind: &str) -> String {
-    match node.kind() {
-        "struct_item" => "struct".to_string(),
-        "enum_item" => "enum".to_string(),
-        "union_item" => "union".to_string(),
-        "type_item" => "type".to_string(),
-        "trait_item" => "trait".to_string(),
-        "const_item" => "const".to_string(),
-        "static_item" => "static".to_string(),
-        "mod_item" => "module".to_string(),
-        "macro_definition" => "macro".to_string(),
-        _ => tag_kind.to_string(),
-    }
+/// The kind a Rust item declares, where its node says more than its `tags.scm` capture.
+fn rust_node_kind(node: Node<'_>) -> Option<SymbolKind> {
+    Some(match node.kind() {
+        "struct_item" => SymbolKind::Struct,
+        "enum_item" => SymbolKind::Enum,
+        "union_item" => SymbolKind::Union,
+        "type_item" => SymbolKind::Type,
+        "trait_item" => SymbolKind::Trait,
+        "const_item" => SymbolKind::Const,
+        "static_item" => SymbolKind::Static,
+        "mod_item" => SymbolKind::Module,
+        "macro_definition" => SymbolKind::Macro,
+        _ => return None,
+    })
 }
 
-fn go_kind_for_node(node: Node<'_>, tag_kind: &str) -> String {
-    if node.kind() == "type_spec"
-        && let Some(ty) = node.child_by_field_name("type")
-    {
-        return match ty.kind() {
-            "struct_type" => "struct".to_string(),
-            "interface_type" => "interface".to_string(),
-            _ => "type".to_string(),
-        };
+/// The kind a Go type declares, where its node says more than its `tags.scm` capture.
+fn go_node_kind(node: Node<'_>) -> Option<SymbolKind> {
+    if node.kind() != "type_spec" {
+        return None;
     }
-    tag_kind.to_string()
+    let ty = node.child_by_field_name("type")?;
+    Some(match ty.kind() {
+        "struct_type" => SymbolKind::Struct,
+        "interface_type" => SymbolKind::Interface,
+        _ => SymbolKind::Type,
+    })
 }
 
 fn is_direct_declaration_member(lang: Lang, node: Node<'_>) -> bool {
@@ -358,7 +362,7 @@ pub fn extract(
     let (tags_iter, _had_err) = worker
         .tags_ctx
         .generate_tags(tags_cfg, src.as_bytes(), None)?;
-    let mut by_name_span: HashMap<(usize, usize), (String, Symbol, bool)> = HashMap::new();
+    let mut by_name_span: HashMap<(usize, usize), (SymbolKind, Symbol, bool)> = HashMap::new();
     for tag_res in tags_iter {
         let tag = tag_res?;
         if !tag.is_definition {
@@ -371,8 +375,13 @@ pub fn extract(
         let node = root
             .descendant_for_byte_range(tag.range.start, tag.range.end)
             .unwrap_or(root);
+        let tagged = || {
+            raw_kind.parse::<SymbolKind>().with_context(|| {
+                format!("the {lang} tags.scm capture definition.{raw_kind} names no symbol kind")
+            })
+        };
         let kind = match lang {
-            Lang::Rust => rust_kind_for_node(node, raw_kind),
+            Lang::Rust => rust_node_kind(node).map_or_else(tagged, Ok)?,
             Lang::Python => {
                 if raw_kind == "function"
                     && (node.parent().is_some_and(is_direct_py_class_body)
@@ -381,19 +390,19 @@ pub fn extract(
                                 && p.parent().is_some_and(is_direct_py_class_body)
                         }))
                 {
-                    "method".to_string()
+                    SymbolKind::Method
                 } else {
-                    raw_kind.to_string()
+                    tagged()?
                 }
             }
-            Lang::Go => go_kind_for_node(node, raw_kind),
-            Lang::TypeScript | Lang::JavaScript | Lang::Sql => raw_kind.to_string(),
+            Lang::Go => go_node_kind(node).map_or_else(tagged, Ok)?,
+            Lang::TypeScript | Lang::JavaScript | Lang::Sql => tagged()?,
         };
         let exported = match lang {
             Lang::Rust => {
                 if node.kind() == "macro_definition" {
                     false
-                } else if kind == "method" {
+                } else if kind == SymbolKind::Method {
                     let trait_impl = node.parent().and_then(|p| p.parent()).is_some_and(|gp| {
                         gp.kind() == "impl_item" && gp.child_by_field_name("trait").is_some()
                     });
@@ -413,7 +422,7 @@ pub fn extract(
             .to_string();
         let sym = Symbol {
             name: name.to_string(),
-            kind: kind.clone(),
+            kind,
             line: lines.line_of(tag.name_range.start),
             end_line: lines.line_of(tag.range.end.saturating_sub(1).max(tag.range.start)),
             exported,
@@ -426,7 +435,9 @@ pub fn extract(
         // for methods inside a declaration_list; keep "method" when both match the same name span.
         let replace = match by_name_span.get(&key) {
             None => true,
-            Some((existing_kind, _, _)) => existing_kind == "function" && kind == "method",
+            Some((existing_kind, _, _)) => {
+                *existing_kind == SymbolKind::Function && kind == SymbolKind::Method
+            }
         };
         if replace {
             by_name_span.insert(key, (kind, sym, include_in_skel));

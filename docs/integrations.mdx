@@ -234,7 +234,7 @@ When Antigravity, Hermes, or Codex launches a plugin's stdio MCP server (`script
 | **Progressive skill (`SKILL.md`)** | Auto-loaded (`skills/ast-codemap/`)                                   | Auto-loaded (`skills/ast-codemap/`)                                     | Auto-loaded (`/ast-codemap`)                                        | Auto-loaded (`skills_list`)                                        |
 | **SessionStart context injection** | `additionalContext` + `watchPaths`                                    | `additionalContext` (generated Codex wire schema)                       | `injectSteps` system message (`antigravity/ast-codemap/hooks.json`) | Not wired in shell hooks (use MCP + skill)                         |
 | **Edit-loop hooks**                | `PreToolUse` + `PostToolUse` (`matcher` `Edit\|Write`)                | `PreToolUse` + `PostToolUse` (`matcher` `^apply_patch$`) + `SessionEnd` | `PostToolUse` (`matcher` `edit_file`, `write_file`)                 | Not wired in shell hooks (see missing upstream capabilities below) |
-| **Workspace root resolution**      | `CLAUDE_PROJECT_DIR` (automatic)                                      | `CODEX_PROJECT_DIR` / `cwd` / `repo` arg                                | `PLUGIN_ROOT` guard → pass `repo` arg                               | `PLUGIN_ROOT` guard → pass `repo` arg                              |
+| **Workspace root resolution**      | `CLAUDE_PROJECT_DIR` (automatic)                                      | `PLUGIN_ROOT` guard → pass `repo` arg                                   | `PLUGIN_ROOT` guard → pass `repo` arg                               | `PLUGIN_ROOT` guard → pass `repo` arg                              |
 
 ### Verified CLI and SDK versions
 

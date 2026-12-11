@@ -100,7 +100,10 @@ Definitions whose name contains QUERY
 
 ### **Options:**
 
-- `--kind <KIND>`
+- `--kind <KIND>` — Only definitions of this kind
+
+  Possible values: `class`, `function`, `method`, `interface`, `type`, `enum`, `namespace`, `variable`, `struct`, `union`, `trait`, `const`, `static`, `module`, `macro`, `constant`, `table`, `view`, `materialized_view`, `procedure`, `index`, `trigger`, `sequence`, `schema`, `policy`
+
 - `--path-prefix <PATH>` — Only definitions in files under this directory (relative to the repository root)
 - `--exported-only` — Only exported / public definitions
 - `--limit <LIMIT>`

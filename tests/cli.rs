@@ -95,7 +95,6 @@ impl Fixture {
             .env("USERPROFILE", self.home.path())
             .env_remove("XDG_CACHE_HOME")
             .env_remove("CLAUDE_PROJECT_DIR")
-            .env_remove("CODEX_PROJECT_DIR")
             .env_remove("CODEMAP_PROJECT_DIR")
             .env_remove("PLUGIN_ROOT")
             .env(
@@ -3055,6 +3054,59 @@ fn symbol_search_filters_exported_and_path_prefix_and_excludes_require_bindings(
     Ok(())
 }
 
+/// A query input that cannot apply is refused with its own text instead of answering a wider
+/// question: a path filter outside the work tree, `base` together with paths, and an unknown kind.
+/// `.` and the work-tree root still mean the whole work tree.
+#[test]
+fn queries_refuse_filters_they_cannot_apply() -> Result<()> {
+    let f = typescript()?;
+    for args in [
+        vec!["symbols", "a", "--path-prefix", "../x"],
+        vec!["owners", "../x"],
+        vec!["diagnostics", "../x"],
+        vec!["map", "--focus", "../x"],
+    ] {
+        let out = f.codemap(&args, "")?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if out.status.success() || !stderr.contains("../x is not a path inside") {
+            bail!(
+                "codemap {args:?} must refuse ../x, got {}: {stderr}",
+                out.status
+            );
+        }
+    }
+    let root = f.root()?;
+    let root = root
+        .to_str()
+        .ok_or_else(|| anyhow!("the fixture root is not UTF-8"))?;
+    let whole: SymbolHits = f.json(&["symbols", "a"])?;
+    for prefix in [".", root] {
+        let same: SymbolHits = f.json(&["symbols", "a", "--path-prefix", prefix])?;
+        if same.total_hits != whole.total_hits {
+            bail!(
+                "--path-prefix {prefix} must mean the whole work tree: {} hits, not {}",
+                same.total_hits,
+                whole.total_hits
+            );
+        }
+    }
+    let impact = f.codemap(&["impact", "--base", "HEAD", "src/a.ts"], "")?;
+    let stderr = String::from_utf8_lossy(&impact.stderr);
+    if impact.status.success() || !stderr.contains("applies only without paths") {
+        bail!("impact must refuse --base with paths: {stderr}");
+    }
+    let kind = f.codemap(&["symbols", "a", "--kind", "widget"], "")?;
+    let stderr = String::from_utf8_lossy(&kind.stderr);
+    if kind.status.success() || !stderr.contains("materialized_view") {
+        bail!("--kind must refuse an unknown kind and list the kinds: {stderr}");
+    }
+    let functions: SymbolHits = f.json(&["symbols", "twice", "--kind", "function"])?;
+    if functions.total_hits != 1 {
+        bail!("--kind function must find twice: {functions:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn js_workspace_packages_resolve_without_node_modules_in_impact() -> Result<()> {
     let f = Fixture::new()?;
@@ -3314,7 +3366,6 @@ fn mcp_requires_explicit_repo_when_spawned_inside_plugin_root() -> Result<()> {
     f.isolate(&mut cmd)
         .env("PLUGIN_ROOT", &root)
         .env_remove("CODEMAP_PROJECT_DIR")
-        .env_remove("CODEX_PROJECT_DIR")
         .arg("mcp")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

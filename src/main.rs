@@ -130,7 +130,7 @@ fn run(cli: Cli) -> Result<()> {
             &render::symbol_search(
                 &ctx,
                 &query,
-                kind.as_deref(),
+                kind,
                 path_prefix.as_deref(),
                 exported_only,
                 limit,

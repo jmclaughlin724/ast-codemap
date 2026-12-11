@@ -60,9 +60,57 @@ impl Lines {
     }
 }
 
+/// What a definition declares. Its text form is the `kind` column of `symbols` and the value that
+/// the `kind` filter of `symbols` and `symbol_search` accepts.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+    strum::Display,
+    strum::EnumString,
+    strum::IntoStaticStr,
+    strum::VariantNames,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum SymbolKind {
+    Class,
+    Function,
+    Method,
+    Interface,
+    Type,
+    Enum,
+    Namespace,
+    Variable,
+    Struct,
+    Union,
+    Trait,
+    /// A Rust `const` item.
+    Const,
+    Static,
+    Module,
+    Macro,
+    /// A Python module-level constant (tree-sitter-python `tags.scm`).
+    Constant,
+    Table,
+    View,
+    MaterializedView,
+    Procedure,
+    Index,
+    Trigger,
+    Sequence,
+    Schema,
+    Policy,
+}
+
 pub struct Symbol {
     pub name: String,
-    pub kind: String,
+    pub kind: SymbolKind,
     pub line: u32,
     pub end_line: u32,
     pub exported: bool,
@@ -1033,7 +1081,7 @@ fn write_file(
         sym.execute(params![
             id,
             s.name,
-            s.kind,
+            <&'static str>::from(s.kind),
             s.line,
             s.end_line,
             s.exported,

@@ -4,7 +4,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fmt,
-    path::Path,
+    path::{Component, Path},
 };
 
 use anyhow::{Context, Result, bail};
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     graph::Graph,
     history::{self, Coupled, Developer},
-    inventory::{cached_jest_roots, index_notes, is_unresolved_import},
+    inventory::{SymbolKind, cached_jest_roots, index_notes, is_unresolved_import},
     lang::js::JestDefaults,
     owners::{CodeOwners, Owned, OwnersError},
     project::{self, GitState, ManifestInfo},
@@ -40,6 +40,27 @@ pub fn normalize_path(repo: &Repo, input: &str) -> Option<String> {
     } else {
         rel_string(p)
     }
+}
+
+/// A path filter the user gave: `None` when it names the whole work tree (`.`, or the root
+/// itself), the index form of a path inside the work tree, or an error that names the input,
+/// so a filter that cannot apply never widens to the whole repository.
+fn path_filter(repo: &Repo, input: &str) -> Result<Option<String>> {
+    let p = Path::new(input);
+    let whole = if p.is_absolute() {
+        dunce::canonicalize(p).is_ok_and(|c| c == repo.root)
+    } else {
+        p.components().all(|c| c == Component::CurDir)
+    };
+    if whole {
+        return Ok(None);
+    }
+    normalize_path(repo, input).map(Some).with_context(|| {
+        format!(
+            "{input} is not a path inside {} (give a path relative to the work-tree root, without `..`, or an absolute path inside it)",
+            repo.root.display()
+        )
+    })
 }
 
 fn under(path: &str, prefix: Option<&str>) -> bool {
@@ -246,10 +267,14 @@ pub fn repo_map(
 ) -> Result<RepoMap> {
     let max = max_chars.unwrap_or(DEFAULT_MAX_CHARS);
     let graph = Graph::load(ctx.store.conn())?;
+    // A focus that names the whole work tree makes the union the whole work tree.
     let focus: Vec<String> = focus
         .iter()
-        .filter_map(|f| normalize_path(ctx.repo, f))
-        .collect();
+        .map(|f| path_filter(ctx.repo, f))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default();
     let in_focus = |p: &str| focus.is_empty() || focus.iter().any(|f| under(p, Some(f)));
     let seeds: Vec<usize> = if focus.is_empty() {
         Vec::new()
@@ -720,7 +745,7 @@ pub struct SymbolHits {
 pub fn symbol_search(
     ctx: &Ctx<'_>,
     query: &str,
-    kind: Option<&str>,
+    kind: Option<SymbolKind>,
     path_prefix: Option<&str>,
     exported_only: bool,
     limit: Option<usize>,
@@ -730,7 +755,11 @@ pub fn symbol_search(
     if q.is_empty() {
         bail!("query must not be empty");
     }
-    let prefix = path_prefix.and_then(|p| normalize_path(ctx.repo, p));
+    let kind = kind.map(<&'static str>::from);
+    let prefix = path_prefix
+        .map(|p| path_filter(ctx.repo, p))
+        .transpose()?
+        .flatten();
     let pre = prefix.as_deref();
     let map = |r: &rusqlite::Row<'_>| {
         Ok(SymbolHit {
@@ -832,6 +861,13 @@ pub fn impact(
     base: Option<&str>,
     max_chars: Option<usize>,
 ) -> Result<Impact> {
+    if let Some(b) = base
+        && !paths.is_empty()
+    {
+        bail!(
+            "base {b} applies only without paths: it adds the commits since the merge base to the uncommitted changes, and paths name the change instead"
+        );
+    }
     let mut changed: BTreeSet<String> = BTreeSet::new();
     if paths.is_empty() {
         let git = ctx.repo.open_git()?;
@@ -947,7 +983,10 @@ pub fn ownership(
 ) -> Result<Ownership> {
     let conn = ctx.store.conn();
     let max = max_chars.unwrap_or(DEFAULT_MAX_CHARS);
-    let prefix = prefix.and_then(|p| normalize_path(ctx.repo, p));
+    let prefix = prefix
+        .map(|p| path_filter(ctx.repo, p))
+        .transpose()?
+        .flatten();
     let owners = CodeOwners::load(&ctx.repo.root)?;
     let mut files = Vec::new();
     let mut pre_truncated = false;
@@ -1087,7 +1126,10 @@ pub fn diagnostics(
     max_chars: Option<usize>,
 ) -> Result<Diagnostics> {
     let conn = ctx.store.conn();
-    let prefix = prefix.and_then(|p| normalize_path(ctx.repo, p));
+    let prefix = prefix
+        .map(|p| path_filter(ctx.repo, p))
+        .transpose()?
+        .flatten();
     let pre = prefix.as_deref();
     let owned_graph;
     let graph = match shared_graph {

@@ -25,7 +25,7 @@ use sqlparser::{
 };
 
 use crate::{
-    inventory::{Extracted, ParseError, SqlItem, SqlItemKind, Symbol},
+    inventory::{Extracted, ParseError, SqlItem, SqlItemKind, Symbol, SymbolKind},
     repo::SqlDialect,
 };
 
@@ -780,7 +780,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
                     let exported = !ct.temporary;
                     symbols.push(Symbol {
                         name: display,
-                        kind: "table".to_string(),
+                        kind: SymbolKind::Table,
                         line,
                         end_line,
                         exported,
@@ -804,7 +804,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
                 if let Some((schema, norm, display)) = split_object_name(name) {
                     symbols.push(Symbol {
                         name: display,
-                        kind: "table".to_string(),
+                        kind: SymbolKind::Table,
                         line,
                         end_line,
                         exported: true,
@@ -823,13 +823,13 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
             Statement::CreateView(cv) => {
                 if let Some((schema, norm, display)) = split_object_name(&cv.name) {
                     let kind = if cv.materialized {
-                        "materialized_view"
+                        SymbolKind::MaterializedView
                     } else {
-                        "view"
+                        SymbolKind::View
                     };
                     symbols.push(Symbol {
                         name: display,
-                        kind: kind.to_string(),
+                        kind,
                         line,
                         end_line,
                         exported: true,
@@ -850,7 +850,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
                     let exported = !cf.temporary;
                     symbols.push(Symbol {
                         name: display,
-                        kind: "function".to_string(),
+                        kind: SymbolKind::Function,
                         line,
                         end_line,
                         exported,
@@ -874,7 +874,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
                 if let Some((schema, norm, display)) = split_object_name(name) {
                     symbols.push(Symbol {
                         name: display,
-                        kind: "procedure".to_string(),
+                        kind: SymbolKind::Procedure,
                         line,
                         end_line,
                         exported: true,
@@ -894,7 +894,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
                 if let Some((schema, norm, display)) = split_object_name(name) {
                     symbols.push(Symbol {
                         name: display,
-                        kind: "type".to_string(),
+                        kind: SymbolKind::Type,
                         line,
                         end_line,
                         exported: true,
@@ -914,7 +914,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
                 if let Some((schema, norm, display)) = split_object_name(&cd.name) {
                     symbols.push(Symbol {
                         name: display,
-                        kind: "type".to_string(),
+                        kind: SymbolKind::Type,
                         line,
                         end_line,
                         exported: true,
@@ -936,7 +936,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
                 {
                     symbols.push(Symbol {
                         name: display,
-                        kind: "index".to_string(),
+                        kind: SymbolKind::Index,
                         line,
                         end_line,
                         exported: true,
@@ -953,7 +953,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
                     let line = line_from_span(ct.name.span(), line);
                     symbols.push(Symbol {
                         name: display,
-                        kind: "trigger".to_string(),
+                        kind: SymbolKind::Trigger,
                         line,
                         end_line: end_line.max(line),
                         exported,
@@ -973,7 +973,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
                     let exported = !temporary;
                     symbols.push(Symbol {
                         name: display,
-                        kind: "sequence".to_string(),
+                        kind: SymbolKind::Sequence,
                         line,
                         end_line,
                         exported,
@@ -1003,7 +1003,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
                 if let Some(display) = name_opt {
                     symbols.push(Symbol {
                         name: display,
-                        kind: "schema".to_string(),
+                        kind: SymbolKind::Schema,
                         line,
                         end_line,
                         exported: true,
@@ -1015,7 +1015,7 @@ pub fn extract(src: &str, dialect_cfg: SqlDialect) -> Extracted {
             Statement::CreatePolicy(cp) => {
                 symbols.push(Symbol {
                     name: cp.name.value.clone(),
-                    kind: "policy".to_string(),
+                    kind: SymbolKind::Policy,
                     line,
                     end_line,
                     exported: true,
@@ -1086,7 +1086,7 @@ CREATE POLICY users_read ON users FOR SELECT USING (true);
         let syms: Vec<(&str, &str)> = x
             .symbols
             .iter()
-            .map(|s| (s.name.as_str(), s.kind.as_str()))
+            .map(|s| (s.name.as_str(), <&'static str>::from(s.kind)))
             .collect();
         for expected in [
             ("status", "type"),
@@ -1346,7 +1346,7 @@ CREATE TABLE after_g (id INTEGER);
         let names: Vec<(&str, &str)> = x
             .symbols
             .iter()
-            .map(|s| (s.name.as_str(), s.kind.as_str()))
+            .map(|s| (s.name.as_str(), <&'static str>::from(s.kind)))
             .collect();
         for expected in [
             ("files", "table"),

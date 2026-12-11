@@ -1,6 +1,50 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "required": ["query"],
+  "$defs": {
+    "SymbolKind": {
+      "description": "What a definition declares. Its text form is the `kind` column of `symbols` and the value that\nthe `kind` filter of `symbols` and `symbol_search` accepts.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "class",
+            "function",
+            "method",
+            "interface",
+            "type",
+            "enum",
+            "namespace",
+            "variable",
+            "struct",
+            "union",
+            "trait",
+            "static",
+            "module",
+            "macro",
+            "table",
+            "view",
+            "materialized_view",
+            "procedure",
+            "index",
+            "trigger",
+            "sequence",
+            "schema",
+            "policy"
+          ]
+        },
+        {
+          "description": "A Rust `const` item.",
+          "type": "string",
+          "const": "const"
+        },
+        {
+          "description": "A Python module-level constant (tree-sitter-python `tags.scm`).",
+          "type": "string",
+          "const": "constant"
+        }
+      ]
+    }
+  },
   "type": "object",
   "properties": {
     "query": {
@@ -8,8 +52,15 @@
       "type": "string"
     },
     "kind": {
-      "description": "Only definitions of this kind (function, method, class, struct, enum, trait, interface, type, const, static, variable, module, macro, table, view, materialized_view, procedure, trigger, index, sequence, schema, policy).",
-      "type": ["string", "null"]
+      "description": "Only definitions of this kind.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SymbolKind"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "path_prefix": {
       "description": "Only definitions in files under this directory (relative to the repository root).",
@@ -34,5 +85,6 @@
       "format": "uint",
       "minimum": 0
     }
-  }
+  },
+  "required": ["query"]
 }

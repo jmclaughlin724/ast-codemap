@@ -3,9 +3,13 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{
+    Parser, Subcommand,
+    builder::{PossibleValuesParser, TypedValueParser},
+};
+use strum::VariantNames;
 
-use crate::hooks;
+use crate::{hooks, inventory::SymbolKind};
 
 #[derive(Parser)]
 #[command(
@@ -58,8 +62,13 @@ pub enum Command {
     /// Definitions whose name contains QUERY.
     Symbols {
         query: String,
-        #[arg(long)]
-        kind: Option<String>,
+        /// Only definitions of this kind.
+        #[arg(
+            long,
+            value_parser = PossibleValuesParser::new(SymbolKind::VARIANTS)
+                .try_map(|kind| kind.parse::<SymbolKind>()),
+        )]
+        kind: Option<SymbolKind>,
         /// Only definitions in files under this directory (relative to the repository root).
         #[arg(long, value_name = "PATH")]
         path_prefix: Option<String>,

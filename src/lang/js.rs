@@ -31,7 +31,7 @@ use oxc::{
 use oxc_resolver::{ResolveError, ResolveOptions, Resolver, TsconfigDiscovery};
 
 use crate::{
-    inventory::{Extracted, Import, Lines, ParseError, Symbol},
+    inventory::{Extracted, Import, Lines, ParseError, Symbol, SymbolKind},
     repo::rel_string,
     store::ImportKind,
 };
@@ -350,7 +350,7 @@ pub fn extract(
             .unwrap_or_else(|| lines.text(src, name_start).trim().to_string());
         symbols.push(Symbol {
             name: name.to_string(),
-            kind: kind.to_string(),
+            kind,
             line: lines.line_of(name_start),
             end_line: lines.line_of(decl_end.saturating_sub(1).max(name_start)),
             exported: exported.contains(name),
@@ -442,24 +442,24 @@ fn is_test_call(callee: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
             .is_some_and(|sid| scoping.symbol_flags(sid).is_import())
 }
 
-fn kind_of(flags: SymbolFlags) -> Option<&'static str> {
+fn kind_of(flags: SymbolFlags) -> Option<SymbolKind> {
     if flags.is_import() {
         return None;
     }
     Some(if flags.is_class() {
-        "class"
+        SymbolKind::Class
     } else if flags.is_function() {
-        "function"
+        SymbolKind::Function
     } else if flags.is_interface() {
-        "interface"
+        SymbolKind::Interface
     } else if flags.is_type_alias() {
-        "type"
+        SymbolKind::Type
     } else if flags.is_enum() {
-        "enum"
+        SymbolKind::Enum
     } else if flags.is_namespace_module() || flags.is_value_module() {
-        "namespace"
+        SymbolKind::Namespace
     } else if flags.is_variable() {
-        "variable"
+        SymbolKind::Variable
     } else {
         return None;
     })
@@ -728,7 +728,7 @@ fn collect_class_members(
                 let sig = lines.text(src, start).trim().to_string();
                 symbols.push(Symbol {
                     name: name.into_owned(),
-                    kind: "method".to_string(),
+                    kind: SymbolKind::Method,
                     line: lines.line_of(start),
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
                     exported: member_exported,
@@ -759,7 +759,7 @@ fn collect_class_members(
                 let sig = lines.text(src, start).trim().to_string();
                 symbols.push(Symbol {
                     name: name.into_owned(),
-                    kind: "method".to_string(),
+                    kind: SymbolKind::Method,
                     line: lines.line_of(start),
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
                     exported: member_exported,

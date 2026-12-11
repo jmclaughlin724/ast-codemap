@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     history,
-    inventory::Indexer,
+    inventory::{Indexer, SymbolKind},
     render::{self, Ctx},
     repo::Repo,
 };
@@ -83,8 +83,8 @@ pub struct PathArgs {
 pub struct SymbolArgs {
     /// Substring of the definition name (case-insensitive).
     pub query: String,
-    /// Only definitions of this kind (function, method, class, struct, enum, trait, interface, type, const, static, variable, module, macro, table, view, materialized_view, procedure, trigger, index, sequence, schema, policy).
-    pub kind: Option<String>,
+    /// Only definitions of this kind.
+    pub kind: Option<SymbolKind>,
     /// Only definitions in files under this directory (relative to the repository root).
     pub path_prefix: Option<String>,
     /// Only exported / public definitions.
@@ -255,7 +255,7 @@ impl CodeMap {
             render::symbol_search(
                 c,
                 &a.query,
-                a.kind.as_deref(),
+                a.kind,
                 a.path_prefix.as_deref(),
                 a.exported_only,
                 a.limit,
@@ -343,11 +343,9 @@ impl ServerHandler for CodeMap {
 }
 
 fn resolve_default_root() -> Result<Option<PathBuf>> {
-    for var in [
-        "CODEMAP_PROJECT_DIR",
-        "CLAUDE_PROJECT_DIR",
-        "CODEX_PROJECT_DIR",
-    ] {
+    // Codex sets no project-directory variable; it starts a plugin's server in `PLUGIN_ROOT`
+    // (`codex-mcp` `agent_plugin_config.rs`), so its callers pass `repo`.
+    for var in ["CODEMAP_PROJECT_DIR", "CLAUDE_PROJECT_DIR"] {
         if let Some(d) = std::env::var_os(var)
             && !d.is_empty()
         {
@@ -370,9 +368,8 @@ fn resolve_default_root() -> Result<Option<PathBuf>> {
 }
 
 /// Serve MCP over stdio until the client disconnects. The default repository comes from
-/// `CODEMAP_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, or `CODEX_PROJECT_DIR`, else the working
-/// directory (unless the server was launched inside `PLUGIN_ROOT`, in which case callers pass
-/// the workspace path in `repo`).
+/// `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR`, else the working directory (unless the server
+/// was launched inside `PLUGIN_ROOT`, in which case callers pass the workspace path in `repo`).
 pub fn serve() -> Result<()> {
     let root = resolve_default_root()?;
     let server = CodeMap::new(root)?;

@@ -168,7 +168,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
 - Acceptance: `codemap symbols foo --path-prefix ../x` exits nonzero with a message naming the prefix (`cargo test --test cli`).
 - Check: `CODEMAP_UPDATE_DOCS=1 cargo test --test cli docs_reference_is_current && cargo test --test cli`
 - Predecessors: R3, for the MCP instruction text.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; the `Check:` exits 0 (`62` CLI tests). `queries_refuse_filters_they_cannot_apply` covers `symbols --path-prefix`, `owners`, `diagnostics` and `map --focus` with `../x`, `.` and the absolute root as the whole tree, `impact --base` beside paths, and an unknown `--kind`; it failed with `../x` widened to the whole tree ("exit status: 0") and again with `base` accepted beside paths. Edited required change: `impact` refuses `base` together with paths instead of reporting it, because the MCP description defines `base` only for empty `paths` ("plus `base` changes"). The kind set has one owner, `inventory::SymbolKind`, which every extractor now produces; the MCP `kind` schema is its generated `enum` and the CLI lists it as possible values (`docs/_generated/_cli.md`). `CODEX_PROJECT_DIR` is removed: `gh search code` finds it nowhere in `openai/codex`, and Codex starts a plugin's server in `PLUGIN_ROOT` (`codex-mcp` `agent_plugin_config.rs`). The MCP instructions' "every non-ignored file" holds after R3 indexed hidden files, so they are unchanged.
 
 ## R7. The language server keeps working under protocol edge cases
 
