@@ -52,6 +52,9 @@ jobs:
           if ($LASTEXITCODE -ne 1 -or -not $out.Contains("binary for this plugin") -or -not $out.Contains("/releases/tag/v")) {
             throw "codex/ast-codemap/scripts/codemap.ps1 must stop with exit 1 and name the release, got $LASTEXITCODE`: $out"
           }
+          # GitHub appends `exit $LASTEXITCODE` to a pwsh step (workflow syntax, "Exit codes and error
+          # action preference"), which would report the probe's intended exit 1; each check above throws.
+          exit 0
 
   msrv:
     name: Rust (rust-version)
