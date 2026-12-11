@@ -715,24 +715,6 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   }
 
   const head = execFileSync("git", ["rev-parse", "HEAD"], CAPTURE).trim();
-  let alreadyVerified = false;
-  if (existsSync(STAMP_PATH)) {
-    const stamp: unknown = JSON.parse(readFileSync(STAMP_PATH, "utf8"));
-    if (!validateReleaseStamp(stamp)) {
-      throw new Error(
-        `${STAMP_PATH} fails its schema: ${ajv2020.errorsText(validateReleaseStamp.errors)} — delete it and run \`npm run release:verify\`.`,
-      );
-    }
-    if (stamp.head_sha === head && stamp.version === version && !stamp.dirty) {
-      alreadyVerified = true;
-      console.log(
-        `✓ Reusing fresh verification stamp for ${tag} @ ${head.slice(0, 7)} (${stamp.verified_at})`,
-      );
-    }
-  }
-  if (!alreadyVerified) {
-    cmdVerify({ allowDirty: false });
-  }
 
   const crateRelease = new Request(`https://crates.io/api/v1/crates/ast-codemap/${version}`, {
     headers: { "User-Agent": "ast-codemap-release-script" },
@@ -790,6 +772,25 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     if (localTagExists) {
       execFileSync("git", ["tag", "-d", tag], INHERIT);
     }
+  }
+
+  let alreadyVerified = false;
+  if (existsSync(STAMP_PATH)) {
+    const stamp: unknown = JSON.parse(readFileSync(STAMP_PATH, "utf8"));
+    if (!validateReleaseStamp(stamp)) {
+      throw new Error(
+        `${STAMP_PATH} fails its schema: ${ajv2020.errorsText(validateReleaseStamp.errors)} — delete it and run \`npm run release:verify\`.`,
+      );
+    }
+    if (stamp.head_sha === head && stamp.version === version && !stamp.dirty) {
+      alreadyVerified = true;
+      console.log(
+        `✓ Reusing fresh verification stamp for ${tag} @ ${head.slice(0, 7)} (${stamp.verified_at})`,
+      );
+    }
+  }
+  if (!alreadyVerified) {
+    cmdVerify({ allowDirty: false });
   }
 
   const cutStartMs = Date.now();
