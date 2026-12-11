@@ -1,11 +1,3 @@
-//! The file import graph: cycles (petgraph's Tarjan SCC), reverse reachability for impact (with
-//! Rust `mod` containment exclusion and pure-barrel symbol filtering), and weighted personalized
-//! PageRank.
-//!
-//! PageRank follows networkx `pagerank` (`weight='weight'`, dangling mass spread by the
-//! personalization vector, convergence when the L1 change is below N * tol) with the `[pagerank]`
-//! values from `.codemap.toml`.
-
 use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
 
 use anyhow::{Result, bail};
@@ -14,20 +6,15 @@ use rusqlite::Connection;
 
 use crate::{repo::PageRankConfig, store::ImportKind};
 
-/// A deduplicated file-to-file import.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Edge {
     pub from: usize,
     pub to: usize,
-    /// True when any import between `from` and `to` executes at module load time.
     pub load_time: bool,
-    /// False only when every edge between `from` and `to` is a Rust `mod` containment declaration.
     pub propagates: bool,
-    /// Weighted edge strength for PageRank (load-time/use symbols = 1.0 each, type-only = 0.5).
     pub weight: f64,
 }
 
-/// A file found by [`Graph::reverse_reachable`], `depth` import steps from the nearest seed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Reached {
     pub node: usize,
@@ -36,20 +23,13 @@ pub struct Reached {
 
 pub struct Graph {
     pub paths: Vec<String>,
-    /// True for files marked `linguist-generated` or `linguist-vendored`.
     pub generated: Vec<bool>,
     index: HashMap<String, usize>,
-    /// `out[u]` = the edges from `u`.
     out: Vec<Vec<Edge>>,
-    /// `rev[v]` = all nodes with any edge `u -> v`.
     rev: Vec<Vec<usize>>,
-    /// `rev_prop[v]` = nodes with a propagating dependency edge `u -> v` (excludes `mod`-only).
     rev_prop: Vec<Vec<usize>>,
-    /// Nodes that define no local non-module symbols and only re-export from other files.
     pure_barrels: HashSet<usize>,
-    /// For a barrel `b -> target`: symbols that `b` re-exports from `target` (`"*"` = wildcard).
     barrel_reexports: HashMap<(usize, usize), HashSet<String>>,
-    /// For an importer `u -> v`: symbols that `u` requests from `v` (`"*"` = wildcard/opaque).
     imported_symbols: HashMap<(usize, usize), HashSet<String>>,
 }
 
@@ -63,8 +43,6 @@ fn parse_symbols(raw: &str) -> HashSet<String> {
 
 impl Graph {
     pub fn load(conn: &Connection) -> Result<Graph> {
-        // One read transaction, so the three queries see one snapshot of the index while another
-        // process writes (sqlite.org/isolation.html). It only reads, so dropping it ends it.
         let snapshot = conn.unchecked_transaction()?;
         let mut paths: Vec<String> = Vec::new();
         let mut generated: Vec<bool> = Vec::new();
@@ -94,7 +72,6 @@ impl Graph {
             .map(|(node, &id)| (id, node))
             .collect();
 
-        // Files that have non-module symbol definitions are not pure re-export barrels.
         let mut has_local_defs: HashSet<usize> = HashSet::new();
         {
             let mut stmt =
@@ -246,8 +223,6 @@ impl Graph {
         self.out[node].iter().map(|e| e.to)
     }
 
-    /// Import cycles over load-time edges (type-only imports, `import()`, and Rust module edges
-    /// do not form load-order cycles). Each cycle is sorted; cycles are sorted by first path.
     pub fn cycles(&self) -> Vec<Vec<String>> {
         let mut g: DiGraph<(), ()> = DiGraph::with_capacity(self.len(), 0);
         let nodes: Vec<NodeIndex> = (0..self.len()).map(|_| g.add_node(())).collect();
@@ -270,7 +245,6 @@ impl Graph {
         cycles
     }
 
-    /// True when an edit reaching pure barrel `barrel` from `origin` should propagate to `consumer`.
     fn barrel_propagates(&self, origin: usize, barrel: usize, consumer: usize) -> bool {
         if !self.pure_barrels.contains(&barrel) {
             return true;
@@ -290,12 +264,6 @@ impl Graph {
         reexported.iter().any(|s| consumed.contains(s))
     }
 
-    /// Every file that transitively depends on one of `seeds`, with its BFS depth (seeds excluded).
-    /// Traverses only propagating dependency edges (excluding Rust `mod`-only containment) and
-    /// skips unrelated consumers across pure re-export barrels when symbol sets are disjoint.
-    ///
-    /// A pure barrel re-exports a different symbol set from each file, so it is expanded once for
-    /// every reached file it re-exports from, not only for the first one the search reaches.
     pub fn reverse_reachable(&self, seeds: &[usize]) -> Vec<Reached> {
         let mut depths: HashMap<usize, u32> = seeds.iter().map(|&node| (node, 0)).collect();
         let mut expanded: HashSet<(usize, Option<usize>)> = HashSet::new();
@@ -339,7 +307,6 @@ impl Graph {
         out
     }
 
-    /// Weighted personalized PageRank. `focus` empty means uniform personalization.
     pub fn rank(&self, focus: &[usize], cfg: &PageRankConfig) -> Result<Vec<f64>> {
         let n = self.len();
         if n == 0 {
@@ -544,10 +511,10 @@ mod tests {
             .map(|(i, p)| (p.clone(), i))
             .collect();
         let edges = vec![
-            edge(2, 0, true), // index -> a
-            edge(2, 1, true), // index -> b
-            edge(3, 2, true), // uses_a -> index
-            edge(4, 2, true), // uses_b -> index
+            edge(2, 0, true),
+            edge(2, 1, true),
+            edge(3, 2, true),
+            edge(4, 2, true),
         ];
         let g = Graph::from_parts(
             paths,
@@ -572,8 +539,6 @@ mod tests {
         Ok(())
     }
 
-    /// The `HIR/index.ts` case in `facebook/react`: the barrel re-exports from two dependents of
-    /// the seed, and the consumer uses only what the second one re-exports.
     #[test]
     fn pure_barrel_reached_from_two_origins_checks_each_origin() -> Result<()> {
         let paths = ["seed.ts", "a.ts", "b.ts", "index.ts", "uses_b.ts"]
@@ -585,11 +550,11 @@ mod tests {
             .map(|(i, p)| (p.clone(), i))
             .collect();
         let edges = vec![
-            edge(1, 0, true), // a -> seed
-            edge(2, 0, true), // b -> seed
-            edge(3, 1, true), // index -> a
-            edge(3, 2, true), // index -> b
-            edge(4, 3, true), // uses_b -> index
+            edge(1, 0, true),
+            edge(2, 0, true),
+            edge(3, 1, true),
+            edge(3, 2, true),
+            edge(4, 3, true),
         ];
         let g = Graph::from_parts(
             paths,

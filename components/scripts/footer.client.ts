@@ -1,5 +1,3 @@
-/** Browser script of `Footer.astro`: copies a footer command to the clipboard. */
-
 import { onComponentPage, requiredAttribute } from "./tab-fields.ts";
 
 const COPIED_MS = 1600;

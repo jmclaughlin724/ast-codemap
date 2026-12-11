@@ -1,5 +1,3 @@
-/** Browser script of `VisualPipelineChart.astro`: the sync-mode tabs and the graph-walk tabs. */
-
 import {
   fillText,
   fillWidth,
@@ -9,7 +7,6 @@ import {
   requiredElement,
 } from "./tab-fields.ts";
 
-/** The tab attribute that lists the numbers of the running parts, and the parts' own attribute. */
 const PART_LISTS = [
   { list: "data-stages", part: "data-vp-stage" },
   { list: "data-connectors", part: "data-vp-connector" },

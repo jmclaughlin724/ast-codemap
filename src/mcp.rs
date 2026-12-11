@@ -1,7 +1,3 @@
-//! MCP stdio server (rmcp). Every tool is read-only from the client's point of view
-//! (`readOnlyHint`, so Claude Code may run calls in parallel), returns structured output with an
-//! output schema, and reports failures as tool errors (`isError`) that Claude can act on.
-
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -26,13 +22,9 @@ use crate::{
     repo::Repo,
 };
 
-/// Default `max_chars` for `repo_map` over MCP (keeps structured JSON compact and prevents bloat).
 pub const MCP_REPO_MAP_DEFAULT_MAX_CHARS: usize = 10_000;
-/// Default `limit` for `repo_map` over MCP when the caller omits `limit`.
 const MCP_REPO_MAP_DEFAULT_LIMIT: usize = 15;
-/// Default `max_chars` for non-map MCP tools (enough for full impact/symbols without bloat).
 pub const MCP_DEFAULT_MAX_CHARS: usize = 16_000;
-/// Upper bound on caller-supplied `max_chars` over MCP so one tool call cannot flood context.
 pub const MCP_MAX_CHARS_CAP: usize = 25_000;
 
 const INSTRUCTIONS: &str = "\
@@ -46,8 +38,6 @@ kind, path_prefix, exported_only, limit), ownership, diagnostics, and project_in
 and type errors, use the LSP tool instead. Pass `repo` explicitly when running as a global plugin across workspaces; omit `max_chars` \
 on first call so responses stay compact and inline without file spillover.";
 
-/// One history lock per repository, so a cold-start git history walk in one repository does not
-/// hold up another.
 type HistoryLocks = HashMap<PathBuf, Arc<Mutex<()>>>;
 
 #[derive(Clone)]
@@ -343,8 +333,6 @@ impl ServerHandler for CodeMap {
 }
 
 fn resolve_default_root() -> Result<Option<PathBuf>> {
-    // Codex sets no project-directory variable; it starts a plugin's server in `PLUGIN_ROOT`
-    // (`codex-mcp` `agent_plugin_config.rs`), so its callers pass `repo`.
     for var in ["CODEMAP_PROJECT_DIR", "CLAUDE_PROJECT_DIR"] {
         if let Some(d) = std::env::var_os(var)
             && !d.is_empty()
@@ -367,9 +355,6 @@ fn resolve_default_root() -> Result<Option<PathBuf>> {
     Ok(Some(cwd))
 }
 
-/// Serve MCP over stdio until the client disconnects. The default repository comes from
-/// `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR`, else the working directory (unless the server
-/// was launched inside `PLUGIN_ROOT`, in which case callers pass the workspace path in `repo`).
 pub fn serve() -> Result<()> {
     let root = resolve_default_root()?;
     let server = CodeMap::new(root)?;

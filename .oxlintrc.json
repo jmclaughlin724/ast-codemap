@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise", "node"],
+  "jsPlugins": ["./lint/comments.mts"],
   "options": {
     "typeAware": true,
     "typeCheck": true,
@@ -121,5 +122,14 @@
     "typescript/return-await": "error",
     "typescript/switch-exhaustiveness-check": "error",
     "unicorn/no-abusive-eslint-disable": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["**/*"],
+      "excludeFiles": ["docs/_generated/**"],
+      "rules": {
+        "comments/budget": "error"
+      }
+    }
+  ]
 }

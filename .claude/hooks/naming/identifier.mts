@@ -1,8 +1,3 @@
-/**
- * The identifier an action or case module exports, from its file name: `type-check` is
- * `typeCheck`. The registry, each runner and the case list import the module under this name, so
- * the generator and its render step derive it in one place.
- */
 export function identifier(file: string): string {
   return file
     .split("-")

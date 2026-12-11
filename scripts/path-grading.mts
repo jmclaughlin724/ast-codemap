@@ -1,8 +1,3 @@
-/**
- * Decides whether an agent's free-text answer names one file of a corpus, which
- * `scripts/bench-headless-agents.mts` grades answers by.
- */
-
 function isPathChar(c: string | undefined): boolean {
   if (c === undefined) return false;
   return (
@@ -13,14 +8,8 @@ function isPathChar(c: string | undefined): boolean {
   );
 }
 
-/**
- * True when `text` names the file `path` of `tracked` unambiguously: some whole path in the text
- * is `path`, ends with `/<path>` (an absolute or worktree path), or is a suffix of `path` that
- * starts at a segment and that no other tracked file ends with.
- */
 export function namesFile(text: string, path: string, tracked: string[]): boolean {
   const segments = path.split("/");
-  // Shortest suffix first.
   const unique = segments
     .map((_, i) => segments.slice(segments.length - 1 - i).join("/"))
     .find((suffix) => tracked.filter((t) => t === suffix || t.endsWith(`/${suffix}`)).length === 1);
@@ -30,7 +19,6 @@ export function namesFile(text: string, path: string, tracked: string[]): boolea
   for (let at = text.indexOf(unique); at !== -1; at = text.indexOf(unique, at + 1)) {
     const end = at + unique.length;
     const next = text[end];
-    // A path ends where no path character follows, or at a sentence's closing period.
     const closed = !isPathChar(next) || (next === "." && !isPathChar(text[end + 1]));
     let start = at;
     while (isPathChar(text[start - 1])) start -= 1;

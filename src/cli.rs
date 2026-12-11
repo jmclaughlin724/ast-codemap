@@ -1,6 +1,3 @@
-//! The `codemap` command line, shared by the binary and the generated CLI reference
-//! (`docs/_generated/_cli.md`, written with clap-markdown from this definition).
-
 use std::path::PathBuf;
 
 use clap::{

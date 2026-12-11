@@ -1,6 +1,3 @@
-//! JavaScript and TypeScript extraction with upstream `oxc` (`Parser`, `SemanticBuilder`,
-//! `IsolatedDeclarations`, `Codegen`, and `oxc_resolver`).
-
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
@@ -36,8 +33,6 @@ use crate::{
     store::ImportKind,
 };
 
-/// One resolver per module system, because `import` and `require` match different `exports`
-/// conditions (oxc-resolver `README.md`, "ESM" and "CJS"). Both share one cache.
 pub struct Resolvers {
     import: Resolver,
     require: Resolver,
@@ -52,7 +47,6 @@ impl Default for Resolvers {
 }
 
 impl Resolvers {
-    /// The resolver for an import of `kind`.
     pub fn of(&self, kind: ImportKind) -> &Resolver {
         if kind == ImportKind::Require {
             &self.require
@@ -61,15 +55,12 @@ impl Resolvers {
         }
     }
 
-    /// Clear `oxc_resolver`'s cached file-system and tsconfig state.
     pub fn clear_cache(&self) {
         self.import.clear_cache();
         self.require.clear_cache();
     }
 }
 
-/// `condition` is `import` or `require`; `types` is TypeScript's own condition, and the
-/// resolver always matches `default`.
 fn resolve_options(condition: &str) -> ResolveOptions {
     ResolveOptions {
         tsconfig: Some(TsconfigDiscovery::Auto),
@@ -111,8 +102,6 @@ pub fn extract(
     resolvers: &Resolvers,
     workspaces: &HashMap<String, PathBuf>,
 ) -> Result<Extracted> {
-    // An extension oxc does not accept (its extensions are lower-case, such as `.js` and not `.JS`)
-    // makes one unparsed file, not a failed sync.
     let mut source_type = match SourceType::from_path(abs) {
         Ok(source_type) => source_type,
         Err(e) => return Ok(Extracted::unparsed(&e.to_string())),
@@ -122,8 +111,6 @@ pub fn extract(
     }
     let alloc = Allocator::default();
     let ret = Parser::new(&alloc, src, source_type).parse();
-    // oxc sets `is_flow_language` when a JavaScript file whose first comment holds `@flow` has any
-    // lexer or parser error, fatal or not (`oxc_parser` 0.162.0, `ParserReturn::is_flow_language`).
     if ret.is_flow_language {
         return Ok(Extracted::unparsed("flow"));
     }
@@ -132,7 +119,6 @@ pub fn extract(
     }
     let is_typescript = source_type.is_typescript();
     let lines = Lines::new(src);
-    // Errors the parser recovered from: the file is indexed, and each error is reported with its line.
     let parse_errors: Vec<ParseError> = ret
         .diagnostics
         .errors()
@@ -159,7 +145,6 @@ pub fn extract(
             ImportImportName::Name(n) => {
                 set.insert(n.name.to_string());
             }
-            // `import source x from "mod"` binds the module itself.
             ImportImportName::NamespaceObject | ImportImportName::Source(_) => {
                 set.insert("*".to_string());
             }
@@ -374,11 +359,6 @@ pub fn extract(
     })
 }
 
-/// Jest's default test-file selection (`jest-config` 30.4.2, `build/index.js` lines 115 and
-/// 116), matched by `globset`: `testMatch` is `**/__tests__/**/*.?([mc])[jt]s?(x)` and
-/// `**/?(*.)+(spec|test).?([mc])[jt]s?(x)`, and `testPathIgnorePatterns` is `/node_modules/`.
-/// `globset` has no repetition, so `+(spec|test)` matches one `spec` or `test`. A package's
-/// own Jest configuration is not read.
 pub struct JestDefaults {
     test_match: GlobSet,
     ignore: GlobSet,
@@ -406,7 +386,6 @@ impl JestDefaults {
         })
     }
 
-    /// True when the defaults select the work-tree path `rel`.
     pub fn selects(&self, rel: &str) -> bool {
         self.test_match.is_match(rel) && !self.ignore.is_match(rel)
     }
@@ -424,8 +403,6 @@ fn is_test_call(callee: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
         }
         _ => return false,
     };
-    // The names `JestFnKind::from` maps to a describe block or a test in `oxc_linter`
-    // (`src/utils/jest.rs`), which crates.io does not publish.
     if !matches!(
         ident.name.as_str(),
         "describe" | "fdescribe" | "xdescribe" | "suite" | "fit" | "it" | "test" | "xit" | "xtest"
@@ -490,10 +467,6 @@ fn resolve_workspace_specifier(
     if workspaces.is_empty() {
         return None;
     }
-    // `resolver.resolve(pkg_dir, spec)` reaches the package through its self-reference, which
-    // applies `exports`. The direct paths below are Node's rule only for a package without
-    // `exports`: "When the "exports" field is defined, all subpaths of the package are encapsulated
-    // and no longer available to importers" (nodejs.org/api/packages.html).
     if let Some(pkg_dir) = workspaces.get(spec) {
         if let Ok(r) = resolver.resolve(pkg_dir, spec) {
             return Some(r);
@@ -523,7 +496,6 @@ fn resolve_workspace_specifier(
     resolver.resolve(pkg_dir, &format!("./{subpath}")).ok()
 }
 
-/// Whether the workspace package in `pkg_dir` declares `exports` in its `package.json`.
 fn declares_exports(pkg_dir: &Path) -> bool {
     std::fs::read_to_string(pkg_dir.join("package.json"))
         .ok()
@@ -619,8 +591,6 @@ fn has_create_require_binding(program: &Program<'_>) -> bool {
     false
 }
 
-/// Detect top-level CommonJS exports (`module.exports = ...`, `exports.foo = ...`), collecting
-/// object properties only when their direct AST parent is the assigned object literal itself.
 fn collect_commonjs_exports(semantic: &Semantic<'_>, exported: &mut HashSet<String>) {
     let nodes = semantic.nodes();
     for node in nodes.iter() {
@@ -676,9 +646,6 @@ fn collect_commonjs_exports(semantic: &Semantic<'_>, exported: &mut HashSet<Stri
     }
 }
 
-/// Collect class methods and arrow/function properties strictly whose immediate semantic parent is
-/// a top-level class declaration's `ClassBody` (enforcing "Only collect a property whose parent is
-/// the declaration itself").
 fn collect_class_members(
     semantic: &Semantic<'_>,
     src: &str,
@@ -803,7 +770,6 @@ struct Declarations {
     signatures: HashMap<String, String>,
 }
 
-/// One statement as `oxc::codegen` prints it, without comments.
 fn printed(stmt: &Statement<'_>) -> String {
     let mut codegen = Codegen::new().with_options(CodegenOptions {
         comments: CommentOptions::disabled(),
@@ -813,8 +779,6 @@ fn printed(stmt: &Statement<'_>) -> String {
     codegen.into_source_text()
 }
 
-/// Emit TypeScript `.d.ts` skeletons and signatures strictly via upstream
-/// `oxc::isolated_declarations::IsolatedDeclarations` + `oxc::codegen::Codegen`.
 fn ts_declarations<'a>(alloc: &'a Allocator, program: &Program<'a>) -> Declarations {
     let dts =
         IsolatedDeclarations::new(alloc, IsolatedDeclarationsOptions::default()).build(program);
@@ -852,7 +816,6 @@ fn ts_declarations<'a>(alloc: &'a Allocator, program: &Program<'a>) -> Declarati
     }
 }
 
-/// Emit plain JavaScript declaration skeletons via upstream `oxc::codegen::Codegen`.
 fn js_declarations(program: &Program<'_>, exported: &HashSet<String>) -> Declarations {
     let mut parts = Vec::new();
     let mut signatures = HashMap::new();

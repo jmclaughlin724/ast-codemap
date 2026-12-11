@@ -1,16 +1,6 @@
 #!/bin/sh
 set -eu
 
-# Auto-bootstrapping launcher for ast-codemap across Claude Code, Codex, Antigravity, and Hermes.
-# `scripts/codemap.ps1` resolves the binary in the same order:
-#   1. Bundled prebuilt binary at scripts/codemap-bin
-#   2. In a source checkout (it holds Cargo.toml): up-to-date release build at target/release/codemap
-#   3. Outside a source checkout with cargo: cached checksum-verified release binary,
-#      version-matched `codemap` on PATH, or on-demand download from the manifest's repository
-#   4. In a source checkout with cargo: on-demand `cargo build --release`
-# A plugin folder holds no source, so it never builds; without a release binary it stops with an error.
-# All download/build output goes to stderr so MCP stdio and hook stdout stay pure JSON.
-
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 
@@ -18,8 +8,6 @@ if [ -x "$SCRIPT_DIR/codemap-bin" ]; then
   exec "$SCRIPT_DIR/codemap-bin" "$@"
 fi
 
-# The inputs of a release build: the manifests, build.rs and what it reads (schemas/package.json
-# and the top-level schemas/*.schema.json), and src/.
 is_fresh() {
   bin="$1"
   [ -x "$bin" ] || return 1
@@ -42,12 +30,9 @@ fi
 
 DATA_DIR="${PLUGIN_DATA:-${CLAUDE_PLUGIN_DATA:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/codemap}}"
 
-# The Claude Code plugin folder keeps its manifest in .claude-plugin/; the other plugins and the
-# source checkout keep it at the root.
 MANIFEST="$ROOT/plugin.json"
 if [ ! -f "$MANIFEST" ]; then MANIFEST="$ROOT/.claude-plugin/plugin.json"; fi
 
-# The first line of $2 that holds `"$1": "`, as the string value that follows it.
 manifest_string() {
   [ -f "$2" ] || return 0
   while IFS= read -r line; do
@@ -101,7 +86,6 @@ sha256_file() {
   fi
 }
 
-# Downloads $1 to $2; curl and wget print their own error to stderr.
 download_url() {
   url="$1"
   dest="$2"
@@ -187,7 +171,6 @@ try_download_release() {
   return 0
 }
 
-# A source checkout with cargo builds from its source; everything else runs a released binary.
 SOURCE_BUILD=0
 if [ -n "${CODEMAP_BUILD_FROM_SOURCE:-}" ]; then
   SOURCE_BUILD=1
@@ -215,7 +198,6 @@ if [ "$SOURCE_BUILD" -eq 0 ]; then
   fi
 fi
 
-# A plugin folder holds no source (no Cargo.toml), so only a source checkout builds the binary.
 if [ ! -f "$ROOT/Cargo.toml" ]; then
   echo "codemap: no codemap ${PKG_VER} binary for this plugin: none is cached in $DATA_DIR/bin, no \`codemap\` on PATH reports \`codemap ${PKG_VER}\`, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: ${REPO_URL}/releases/tag/v${PKG_VER})" >&2
   exit 1

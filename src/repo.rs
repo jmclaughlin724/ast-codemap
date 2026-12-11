@@ -1,6 +1,3 @@
-//! Repository discovery, the required `.codemap.toml`, the per-repository `.codemap/` directory
-//! (index and the config's generated JSON Schema), and shared path/language types.
-
 use std::{
     fmt,
     fs::{self, OpenOptions},
@@ -13,26 +10,18 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The configuration file at the root of every work tree codemap indexes.
 pub const CONFIG_FILE: &str = ".codemap.toml";
-/// Optional gitignored local configuration file inside `.codemap/`.
 pub const LOCAL_CONFIG_FILE: &str = ".codemap/config.toml";
-/// Per-repository directory for the index and the config's JSON Schema.
 pub const STATE_DIR: &str = ".codemap";
 const CONFIG_SCHEMA_FILE: &str = "config.schema.json";
 
-/// A git work tree that codemap indexes.
 pub struct Repo {
-    /// Canonical work-tree root.
     pub root: PathBuf,
-    /// The work tree's git directory (`.git`, or `.git/worktrees/<name>` for linked work trees).
     pub git_dir: PathBuf,
-    /// SQLite index file in the work tree's `.codemap/` directory.
     pub db_path: PathBuf,
     pub config: Config,
 }
 
-/// The work tree has no `.codemap.toml`.
 #[derive(Debug)]
 pub struct MissingConfig {
     pub path: PathBuf,
@@ -50,7 +39,6 @@ impl fmt::Display for MissingConfig {
 
 impl std::error::Error for MissingConfig {}
 
-/// The git repository containing `start`, or `None` when `start` is not inside one.
 fn discover_git(start: &Path) -> Result<Option<gix::Repository>> {
     match gix::discover(start) {
         Ok(repo) => Ok(Some(repo)),
@@ -78,8 +66,6 @@ fn work_tree_root(git: &gix::Repository) -> Result<Option<PathBuf>> {
         .transpose()
 }
 
-/// The config file ([`Config::find_path`]) of the git work tree containing `start`, whether or not
-/// it parses.
 pub fn config_file(start: &Path) -> Result<Option<PathBuf>> {
     let Some(git) = discover_git(start)? else {
         return Ok(None);
@@ -88,8 +74,6 @@ pub fn config_file(start: &Path) -> Result<Option<PathBuf>> {
 }
 
 impl Repo {
-    /// Find the configured git work tree containing `start`. `Ok(None)` when `start` is not inside
-    /// a work tree; an error that downcasts to [`MissingConfig`] when it has no `.codemap.toml`.
     pub fn discover(start: &Path) -> Result<Option<Repo>> {
         let Some(git) = discover_git(start)? else {
             return Ok(None);
@@ -109,8 +93,6 @@ impl Repo {
         }))
     }
 
-    /// Repo-relative `/`-separated path for an absolute path inside the work tree.
-    /// The file itself may not exist (new or deleted files), so only its parent is canonicalized.
     pub fn relative(&self, abs: &Path) -> Option<String> {
         let parent = abs.parent()?;
         let name = abs.file_name()?;
@@ -124,9 +106,6 @@ impl Repo {
     }
 }
 
-/// Write `.codemap.toml` (or `.codemap/config.toml` when `local` is true) at the root of the
-/// work tree containing `start`, with every key set to [`Config::recommended`]. Never overwrites
-/// an existing file.
 pub fn init(start: &Path, local: bool) -> Result<PathBuf> {
     let not_a_work_tree = || anyhow!("{} is not inside a git work tree", start.display());
     let git = discover_git(start)?.ok_or_else(not_a_work_tree)?;
@@ -157,15 +136,11 @@ pub fn init(start: &Path, local: bool) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Ensure `.codemap/config.schema.json` matches the current [`Config`] schema.
 pub fn ensure_config_schema(root: &Path) -> Result<()> {
     prepare_state_dir(root, true)?;
     Ok(())
 }
 
-/// Create `.codemap/` with a `.gitignore` that ignores everything in it, as ruff does for its cache
-/// directory (ruff crates/ruff/src/cache.rs, `init`), and optionally refresh the config's JSON
-/// Schema for Taplo's `#:schema` directive.
 fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
     let dir = root.join(STATE_DIR);
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -188,8 +163,6 @@ fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// `rel` resolved against the work-tree relative directory `base_dir` (`.` and `..` applied);
-/// `None` when it climbs above the work tree. The work-tree root is `""`.
 pub fn join_rel(base_dir: &str, rel: &str) -> Option<String> {
     let mut parts: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
     for seg in rel.split('/') {
@@ -204,7 +177,6 @@ pub fn join_rel(base_dir: &str, rel: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// `/`-joined UTF-8 form of a relative path; `None` when a component is not valid UTF-8.
 pub fn rel_string(rel: &Path) -> Option<String> {
     let mut parts = Vec::new();
     for c in rel.components() {
@@ -221,7 +193,6 @@ pub fn rel_string(rel: &Path) -> Option<String> {
     }
 }
 
-/// Source languages codemap extracts. The text form (`typescript`, `rust`, ...) is derived by strum.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::EnumString, strum::IntoStaticStr,
 )]
@@ -403,9 +374,6 @@ fn globset(patterns: &[String]) -> Result<GlobSet> {
 }
 
 impl Config {
-    /// The values `codemap init` writes: code-maat's documented coupling defaults
-    /// (`--min-revs 5 --min-shared-revs 5 --min-coupling 30 --max-coupling 100 --max-changeset-size 30`),
-    /// networkx `pagerank` defaults (`alpha=0.85, max_iter=100, tol=1e-06`), and ten hubs.
     pub fn recommended() -> Config {
         Config {
             exclude: Vec::new(),
@@ -419,7 +387,6 @@ impl Config {
         }
     }
 
-    /// The path of the config file in `root` (`.codemap.toml` or `.codemap/config.toml`).
     pub fn find_path(root: &Path) -> Option<PathBuf> {
         let primary = root.join(CONFIG_FILE);
         if primary.is_file() {
@@ -469,7 +436,6 @@ impl Config {
         Ok(config)
     }
 
-    /// Names of the boundary rules that forbid `from` importing `to`.
     pub fn violated_rules(&self, from: &str, to: &str) -> Vec<&str> {
         self.compiled
             .iter()

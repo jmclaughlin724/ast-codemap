@@ -23,6 +23,7 @@
     "lint": "oxlint --type-aware --type-check --deny-warnings --disable-nested-config --no-ignore --report-unused-disable-directives-severity error --format=agent",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
+    "check:comments": "node --test ./lint/comments.cases.mts",
     "hooks:generate": "oxnode ./.claude/hooks/generate.mts",
     "check:hooks": "oxnode ./.claude/hooks/generate.mts --check && node --test ./.claude/hooks/cases.generated.mts",
     "typecheck": "tsrs -p . --noEmit --fast",

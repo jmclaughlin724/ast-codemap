@@ -1,15 +1,3 @@
-//! GitHub CODEOWNERS, per "About code owners":
-//!
-//! * the first of `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS` is used;
-//! * the last matching pattern wins, and a pattern with no owners leaves its files unowned;
-//! * `#` starts a comment (also after the owners); `!` negation, `[ ]` ranges, and `\#` escapes
-//!   are not supported, and lines using them are skipped as errors;
-//! * `\ ` escapes spaces in file patterns, and every owner must be `@user`, `@org/team`, or an email;
-//! * patterns follow gitignore rules (matched with the `ignore` crate's gitignore matcher), except
-//!   that a non-directory pattern whose last segment has `*` or `?` (other than `**`) owns matching
-//!   files only, not the contents of matching directories (`docs/*` owns `docs/a.md` but not
-//!   `docs/build-app/b.md`, while `/packages/foo*/` owns everything under matching directories).
-
 use std::{collections::HashMap, path::Path};
 
 use anyhow::{Context, Result};
@@ -18,8 +6,6 @@ use serde::{Deserialize, Serialize};
 
 pub const LOCATIONS: [&str; 3] = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
 
-/// "CODEOWNERS files must be under 3 MB in size. A CODEOWNERS file over this limit will not be
-/// loaded" (GitHub docs, "CODEOWNERS file size"). Read as 3 MiB.
 pub const MAX_BYTES: u64 = 3 * 1024 * 1024;
 
 struct Rule {
@@ -27,10 +13,8 @@ struct Rule {
     owners: Vec<String>,
 }
 
-/// The rules matched one way, as one gitignore matcher.
 struct Group {
     matcher: Gitignore,
-    /// Pattern text (the matched glob's `original()`) → index of the last rule with that pattern.
     rule_of: HashMap<String, usize>,
 }
 
@@ -43,7 +27,6 @@ impl Group {
     }
 }
 
-/// A [`Group`] while its patterns are added.
 struct GroupBuilder {
     builder: GitignoreBuilder,
     rule_of: HashMap<String, usize>,
@@ -85,9 +68,7 @@ pub struct OwnersError {
 pub struct CodeOwners {
     pub file: String,
     rules: Vec<Rule>,
-    /// Patterns whose last segment has `*` or `?` (not ending with `/` or `**`): matched against the file only.
     files_only: Group,
-    /// Every other pattern: matched against the file and the directories that contain it.
     with_parents: Group,
     pub errors: Vec<OwnersError>,
 }
@@ -100,7 +81,6 @@ pub struct Owned {
     pub pattern: String,
 }
 
-/// Cut a `#` comment that starts the line or follows unescaped whitespace.
 fn strip_comment(raw: &str) -> &str {
     let bytes = raw.as_bytes();
     let cut = bytes
@@ -115,8 +95,6 @@ fn strip_comment(raw: &str) -> &str {
     cut.and_then(|i| raw.get(..i)).unwrap_or(raw)
 }
 
-/// Parse a CODEOWNERS line into `(pattern_for_matcher, display_pattern, owners)`, respecting
-/// `\ `-escaped spaces in the pattern.
 fn split_rule(line: &str) -> Option<(String, Vec<String>)> {
     let trimmed = line.trim();
     if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -150,7 +128,6 @@ fn split_rule(line: &str) -> Option<(String, Vec<String>)> {
     Some((pattern, owners))
 }
 
-/// GitHub CODEOWNERS requires every owner to be `@username`, `@org/team`, or `local@domain`.
 fn valid_owner(token: &str) -> bool {
     if let Some(handle) = token.strip_prefix('@') {
         if handle.is_empty() || handle.contains('@') {
@@ -265,7 +242,6 @@ impl CodeOwners {
         }
     }
 
-    /// Owners of a work-tree relative file path, or `None` when no rule matches.
     pub fn owners_of(&self, path: &str) -> Option<Owned> {
         let abs = Path::new("/").join(path);
         let rule_index =

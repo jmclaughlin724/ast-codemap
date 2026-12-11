@@ -5,7 +5,6 @@ import { resolveLocalizable } from "blume/core/localizable.ts";
 import { pluginRepository, pluginVersion } from "./scripts/measurements.ts";
 
 interface Props {
-  /** `footer` from `blume.config.ts`; this override renders its `copyright` line. */
   footer?: FooterConfig | null;
   locale?: string;
   site?: { title: string };
@@ -67,7 +66,6 @@ const platforms = [
   data-blume-footer
 >
   <div class="grid gap-3 md:grid-cols-6 lg:grid-cols-12">
-    <!-- Brand card -->
     <div class="co-card flex flex-col justify-between gap-8 p-6 md:col-span-3 lg:col-span-4">
       <div>
         <a href={withBase("/")} class="inline-flex items-center gap-2.5 text-foreground no-underline">
@@ -106,7 +104,6 @@ const platforms = [
       </div>
     </div>
 
-    <!-- Quick Install & Agent Surface card -->
     <div class="co-card flex flex-col justify-between gap-6 p-6 md:col-span-3 lg:col-span-5">
       <div>
         <p class="co-label flex items-center gap-2">
@@ -141,7 +138,6 @@ const platforms = [
       </div>
     </div>
 
-    <!-- Solid ink panel: Releases & Binaries -->
     <div class="flex flex-col justify-between gap-5 rounded-[18px] bg-panel p-6 text-panel-foreground md:col-span-6 lg:col-span-3">
       <p class="co-label flex items-center justify-between text-panel-foreground/60">
         <span>Releases</span>
@@ -164,7 +160,6 @@ const platforms = [
       </ul>
     </div>
 
-    <!-- Hairline sitemap grid -->
     <nav
       aria-label="Documentation footer navigation"
       class="co-hairgrid grid-cols-2 sm:grid-cols-4 md:col-span-6 lg:col-span-12"
@@ -197,7 +192,6 @@ const platforms = [
       ))}
     </nav>
 
-    <!-- Bottom mono status bar -->
     <div class="co-label flex flex-col gap-2 px-1 pt-2 sm:flex-row sm:items-center sm:justify-between md:col-span-6 lg:col-span-12">
       {copyright !== undefined && <p class="m-0">{resolveLocalizable(copyright, Astro.props.locale)}</p>}
     </div>

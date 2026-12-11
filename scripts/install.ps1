@@ -1,10 +1,3 @@
-# Standalone SHA-256-verified installer for ast-codemap (`codemap` CLI) on Windows (x86_64 & arm64).
-# Usage:
-#   irm https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.ps1 | iex
-# Optional environment variables:
-#   CODEMAP_VERSION       Install a specific version (e.g. 0.3.0); defaults to latest release.
-#   CODEMAP_INSTALL_DIR   Destination directory; defaults to $HOME\.local\bin.
-
 $ErrorActionPreference = "Stop"
 
 $Repo = "jmclaughlin724/ast-codemap"

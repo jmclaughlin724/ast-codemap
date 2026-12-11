@@ -1,0 +1,26 @@
+# ADR-0001: The project's Claude Code hooks run the repository's own commands
+
+## Status
+
+Accepted, 2026-12-11.
+
+## Code
+
+`.claude/hooks/`
+
+## Context
+
+The hooks in `.claude/hooks/` give Claude feedback on the files it edits in this repository. [`.claude/rules/hooks.md`](../../.claude/rules/hooks.md) owns how to add an action and who writes `.claude/settings.json`.
+
+## Decisions
+
+- An action runs the repository's own command (the `lint`, `format` and `typecheck` scripts) through `runCommand` in `commands/process.mts`, and reports what the command printed. The hook and CI then apply one definition of each check (`~/.claude/rules/ci.md`).
+- The `format` action sends a `.rs` file to `rustfmt` with the edition that `cargo metadata` resolves for its crate. It does not run `cargo fmt`, because `cargo fmt` formats every file of the crate, including the edits of other sessions. `rustfmt` without an edition parses with the 2015 edition and refuses a let chain ("let chains are only allowed in Rust 2024 or later", rustfmt 1.11.0 on `src/inventory.rs`). The let-chain case in `PostToolUse/format.cases.mts` fails unless the edition reaches `rustfmt`.
+- `generate.mts` writes `registry.generated.mts`, the static imports of every action. `render.mts` then runs in a new process, so it imports the registry that the first step wrote.
+- `protocol/event.mts` compiles `schemas/claude-code-hooks.schema.json` and `schemas/claude-code-tools.schema.json` itself and does not import `scripts/validators.mts`. A hook compiles its schemas on every call, and `validators.mts` compiles every schema of the repository (0.17 s against 0.06 s).
+- A case feeds its event to the generated runner in a new `node` process, with the event JSON on stdin, as Claude Code does (`feed/runner.mts`). A case then proves what the registered command prints, not only what an action returns.
+- `run` in `protocol/event.mts` turns an action that throws into one `crashed` finding, so the other actions of the event still report.
+- `respond` prints `decision: "block"` with every finding in `reason`, cut to 10,000 characters, which is Claude Code's limit for text that a hook adds (hooks reference, "Add context for Claude"). On `PostToolUse` the reason appears beside the tool result. On `Stop` it sends Claude back to fix the finding.
+- `render.mts` writes no `onFailure` for `Stop`, `SubagentStop`, `TaskCompleted` and `TeammateIdle` (`NO_ON_FAILURE`), because the field has no effect on these events (hooks reference, "Block the action when a hook fails").
+- The runner of `Stop` and `SubagentStop` (`STOP_EVENTS`) skips a stop that a stop hook already continued (`stop_hook_active`). A condition that does not resolve then holds the turn only once (hooks reference, "Stop input").
+- A tool event times out after 60 s (`TOOL_EVENT_TIMEOUT`) instead of the 600 s default (hooks reference, "Timeouts"). One lint or format of a file takes less than a second and the type check takes a few seconds, so the default would hold a hung tool for ten minutes.

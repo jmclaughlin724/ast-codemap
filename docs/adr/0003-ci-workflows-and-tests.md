@@ -1,0 +1,24 @@
+# ADR-0003: CI workflows and the end-to-end test harness
+
+## Status
+
+Accepted, 2026-12-11.
+
+## Code
+
+`.github/workflows/ci.yml`, `.github/workflows/docs.yml`, `.github/workflows/release.yml`, `tests/cli.rs`
+
+## Context
+
+CI runs the repository's own gates on each push, deploys the docs site and publishes releases. [`.claude/rules/release.md`](../../.claude/rules/release.md) owns the SHA pins of actions, the exit status of a step and how a workflow input reaches a shell step. [`.github/RELEASING.md`](../../.github/RELEASING.md) owns what each gate runs.
+
+## Decisions
+
+- The crates.io publish in `release.yml` authenticates only with Trusted Publishing (OIDC). When that step fails, the job fails; it never falls back to a long-lived token.
+- `ci.yml` checks out the whole history (`fetch-depth: 0`), because the marketplace-pin check reads the release tags. `docs.yml` does the same, because `lastModified: "git"` reads the last commit of each page.
+- The repository gate step of `ci.yml` uses the `claude` binary of the Agent SDK's platform package, which `npm ci` installs at the version that the lockfile pins.
+- The Windows launcher step runs the Codex launcher in a child `pwsh`, as the Codex manifest's `commandWindows` runs it, so `2>&1` captures its stderr. The step ends with `exit 0`, because GitHub appends `exit $LASTEXITCODE` to a `pwsh` step (workflow syntax, "Exit codes and error action preference"), which would report the probe's intended exit 1; each check before it throws on failure.
+- On Unix the `Test` step runs `plugin_folder_launchers_run_a_release_binary_or_name_the_release`, which runs the POSIX launcher of every plugin folder with no `codemap` on `PATH`.
+- `docs.yml` follows GitHub's Astro Pages starter workflow (`actions/starter-workflows`, `pages/astro.yml`). It defers a version-bump push only when the GitHub Release is missing (HTTP 404); any other answer fails the job. It uploads hidden files, because `dist/.well-known` holds the agent discovery files.
+- The trailing `# vN` comment after each pinned SHA names the release that the SHA came from, because the SHA alone does not show it.
+- Each end-to-end test in `tests/cli.rs` owns its git repository and its `HOME`. The index then lands in a temporary cache directory, and no user or system git configuration applies.

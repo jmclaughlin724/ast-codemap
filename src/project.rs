@@ -1,5 +1,3 @@
-//! Project manifests (commands, entry points, workspace members) and git work-tree state.
-
 use std::{collections::BTreeSet, path::Path};
 
 use anyhow::{Context, Result, anyhow};
@@ -60,7 +58,6 @@ fn manifest(rel: &str, kind: ManifestKind) -> ManifestInfo {
     }
 }
 
-/// `package.json` parsed directly through upstream `nodejs_package_json` and `deno_package_json`.
 fn npm(root: &Path, rel: &str) -> Result<ManifestInfo> {
     let abs = root.join(rel);
     let raw = std::fs::read_to_string(&abs)?;
@@ -76,8 +73,6 @@ fn npm(root: &Path, rel: &str) -> Result<ManifestInfo> {
             .map(|(name, command)| Script { name, command })
             .collect();
     }
-    // A `bin` the reader refuses (a string `bin` without `name`, `resolve_bins`) is the manifest's
-    // error; the rest of the manifest is still read.
     let bins = deno_package_json::PackageJson::load_from_string(abs.clone(), &raw)
         .map_err(anyhow::Error::from)
         .and_then(|deno_pkg| Ok(deno_pkg.resolve_bins()?));
@@ -121,7 +116,6 @@ fn npm(root: &Path, rel: &str) -> Result<ManifestInfo> {
     Ok(info)
 }
 
-/// Cargo.toml through `cargo metadata`'s own types (the cached workspaces).
 fn cargo(root: &Path, rel: &str, workspaces: &[Metadata]) -> ManifestInfo {
     let abs = root.join(rel);
     let mut info = manifest(rel, ManifestKind::Cargo);
@@ -165,7 +159,6 @@ fn cargo(root: &Path, rel: &str, workspaces: &[Metadata]) -> ManifestInfo {
     info
 }
 
-/// `pyproject.toml` parsed strictly via upstream `pyproject_toml::PyProjectToml` (PEP 621).
 fn python(root: &Path, rel: &str) -> Result<ManifestInfo> {
     let raw = std::fs::read_to_string(root.join(rel))?;
     let v = PyProjectToml::new(&raw).with_context(|| format!("parsing {rel}"))?;
@@ -265,8 +258,6 @@ fn collect_import_export_targets(field: &ImportExportField, out: &mut Vec<String
     }
 }
 
-/// Work-tree relative indexed source files that serve as repository entry points (Cargo bin/lib
-/// roots, package.json main/bin/exports targets, Go `package main` files).
 pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
     let mut out = BTreeSet::new();
     let indexed: BTreeSet<String> = store
@@ -304,15 +295,12 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
             }
         }
     }
-    // Check package.json main / bin / exports targets using typed crates.
     let mut pkg_stmt = store
         .conn()
         .prepare("SELECT DISTINCT package FROM files WHERE package LIKE '%package.json'")?;
     let pkg_paths: Vec<String> = pkg_stmt
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    // A `package.json` that cannot be read or parsed adds no entry point here; the sync reports it
-    // (the `npm_note` index note) and `project_info` shows it as that manifest's `error`.
     for rel in pkg_paths {
         let abs = repo.root.join(&rel);
         let Ok(text) = std::fs::read_to_string(&abs) else {
@@ -368,7 +356,6 @@ pub fn git_state(repo: &Repo) -> Result<GitState> {
     })
 }
 
-/// Staged, unstaged, and untracked files (`git status`), work-tree relative.
 pub fn working_changes(git: &gix::Repository) -> Result<Vec<String>> {
     let mut out = BTreeSet::new();
     let iter = git
@@ -381,7 +368,6 @@ pub fn working_changes(git: &gix::Repository) -> Result<Vec<String>> {
     Ok(out.into_iter().collect())
 }
 
-/// Files changed between the merge base of `base` and HEAD, and HEAD (`git diff base...HEAD`).
 pub fn changes_since(git: &gix::Repository, base: &str) -> Result<Vec<String>> {
     let base_id = git
         .rev_parse_single(base)

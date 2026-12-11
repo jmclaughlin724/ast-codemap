@@ -1,7 +1,3 @@
-//! End-to-end tests of the built `codemap` binary (Cargo's `CARGO_BIN_EXE_<name>`) against small
-//! git repositories created with the git CLI. Each test owns its repository and its HOME, so the
-//! index lands in a temporary cache directory and no user or system git configuration applies.
-
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -74,7 +70,6 @@ impl Fixture {
         Ok(f)
     }
 
-    /// The work tree as codemap reports it (macOS temporary directories sit behind a symlink).
     fn root(&self) -> Result<PathBuf> {
         Ok(dunce::canonicalize(self.repo.path())?)
     }
@@ -566,7 +561,6 @@ struct IndexOutput {
 #[test]
 fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
     let f = typescript()?;
-    // `(extracted, files)` of one `codemap --json index` run with `binary`.
     let index = |binary: &Path| -> Result<(u64, u64)> {
         let out = f
             .isolate(&mut Command::new(binary))
@@ -588,7 +582,6 @@ fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
     if index(built)? != (0, files) {
         bail!("an unchanged work tree must extract nothing");
     }
-    // A rebuilt binary of the same version: same name, new modification time.
     let rebuilt = f.home.path().join("rebuilt").join(
         built
             .file_name()
@@ -596,7 +589,6 @@ fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
     );
     std::fs::create_dir_all(rebuilt.parent().ok_or_else(|| anyhow!("no parent"))?)?;
     std::fs::copy(built, &rebuilt)?;
-    // `fs::copy` keeps the modification time on macOS, so give the copy a new one, as a build does.
     let mtime = std::fs::metadata(built)?.modified()? + Duration::from_secs(60);
     std::fs::File::options()
         .write(true)
@@ -609,8 +601,6 @@ fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
     if index(&rebuilt)? != (0, files) {
         bail!("the rebuilt binary's second run must extract nothing");
     }
-    // The original binary's post-edit hook re-extracts one file (`sync_file`); the rebuilt binary's
-    // next sync must extract that row again, because another binary wrote it.
     let root = f.root()?;
     f.write("src/db/query.ts", "export const query = 2;\n")?;
     let edit = PostToolUseHookInput {
@@ -747,7 +737,6 @@ fn concurrent_session_start_hooks_share_a_new_index() -> Result<()> {
             }
             outputs.push(out.stdout);
         }
-        // The session-start hook briefs on the whole index, whichever process created it.
         let briefing: SyncHookJsonOutput = serde_json::from_slice(
             outputs
                 .first()
@@ -762,7 +751,6 @@ fn concurrent_session_start_hooks_share_a_new_index() -> Result<()> {
         if !context.contains("codemap indexed 8 source files") {
             bail!("the concurrent session start briefed on a partial index: {context}");
         }
-        // Both writers left one complete index: a later sync finds every file and extracts none.
         let after: IndexOutput = f.json(&["index"])?;
         if (after.index.files, after.index.extracted) != (8, 0) {
             bail!(
@@ -1097,8 +1085,6 @@ fn go_imports_cycles_boundaries_tests_and_manifest_metadata() -> Result<()> {
     Ok(())
 }
 
-/// `go test` selects `*_test.go` files; a `Test` function in another file is package code, so the
-/// package keeps its importers.
 #[test]
 fn a_go_test_function_outside_a_test_file_is_package_code() -> Result<()> {
     let f = Fixture::new()?;
@@ -1144,7 +1130,6 @@ fn a_go_mod_that_does_not_parse_is_an_index_note() -> Result<()> {
     Ok(())
 }
 
-/// npm takes a string `bin` under the package's `name`; without a `name` the reader refuses it.
 #[test]
 fn a_bin_field_the_reader_refuses_is_the_manifest_error() -> Result<()> {
     let f = Fixture::new()?;
@@ -1270,7 +1255,6 @@ fn init_local_mode_and_partial_config_and_graceful_malformed_config_hooks() -> R
     {
         bail!("expected configuration error in SessionStart: {ss:?}");
     }
-    // From a subdirectory, the watch names the config file at the work-tree root.
     f.write("sub/b.ts", "export const b = 1;\n")?;
     let from_sub = f
         .claude_hook(
@@ -1367,8 +1351,6 @@ fn rust_mod_edges_do_not_inflate_impact_and_inline_tests_are_reported() -> Resul
     Ok(())
 }
 
-/// `.sql` files are tracked like other non-code files: code links to them, and they have owners and
-/// history, but codemap reads no symbols from them.
 #[test]
 fn code_links_to_non_code_files_with_owners_context_and_hooks() -> Result<()> {
     let f = Fixture::new()?;
@@ -1526,7 +1508,6 @@ fn code_links_to_non_code_files_with_owners_context_and_hooks() -> Result<()> {
     if proj.languages.keys().any(|l| l == "sql") {
         bail!("sql is not a parsed language: {:?}", proj.languages);
     }
-    // 4 .sql files, docs/glossary.md, web/config.json and the manifests and dotfiles.
     if proj.other_files < 6 {
         bail!("expected >= 6 other_files, got {}", proj.other_files);
     }
@@ -1625,14 +1606,11 @@ fn unparsed_files_are_reported_in_diagnostics() -> Result<()> {
     Ok(())
 }
 
-/// oxc accepts only lower-case extensions, rejects Flow, and recovers from some errors; each case is
-/// reported and none stops the sync.
 #[test]
 fn javascript_files_oxc_cannot_fully_read_are_reported_without_failing_the_sync() -> Result<()> {
     let f = Fixture::new()?;
     f.write("src/ok.ts", "export const ok = 1;\n")?;
     f.write("src/Legacy.JS", "export const legacy = 1;\n")?;
-    // A fatal Flow error, and a Flow file with only an error oxc recovers from.
     f.write(
         "src/fatal.js",
         "// @flow\nexport type T = {| a: number |};\n",
@@ -1675,7 +1653,6 @@ fn javascript_files_oxc_cannot_fully_read_are_reported_without_failing_the_sync(
     Ok(())
 }
 
-/// Node opens every subpath of a package only when it has no `exports` (nodejs.org/api/packages.html).
 #[test]
 fn workspace_exports_limit_the_subpaths_an_import_reaches() -> Result<()> {
     let f = Fixture::new()?;
@@ -1748,7 +1725,6 @@ fn a_package_json_that_does_not_parse_is_an_index_note() -> Result<()> {
     Ok(())
 }
 
-/// The index covers every file git does not ignore, hidden ones included, and never `.git`.
 #[test]
 fn hidden_files_are_indexed_and_git_internals_are_not() -> Result<()> {
     let f = Fixture::new()?;
@@ -1764,8 +1740,6 @@ fn hidden_files_are_indexed_and_git_internals_are_not() -> Result<()> {
             bail!("{path} must be indexed as a non-AST file: {ctx:?}");
         }
     }
-    // git's own list of the files it does not ignore: the index holds exactly these, so `.git` and
-    // `.codemap/` (whose `.gitignore` is `*`) stay out.
     let listed = f
         .isolate(&mut Command::new("git"))
         .args(["ls-files", "--cached", "--others", "--exclude-standard"])
@@ -1969,10 +1943,6 @@ fn post_edit_hook_indexes_what_a_shell_command_wrote() -> Result<()> {
     Ok(())
 }
 
-/// Each agent's manifest runs `post-edit` after its MCP tools: Codex `^mcp__.*$` (tool names built
-/// by `hook_tool_name_for`), Antigravity `call_mcp_tool` and `^mcp_.*$` (antigravity.google/docs/
-/// hooks), and Codex's `SessionEnd` stays within the 3 s Codex enforces
-/// (`SESSION_END_MAX_TIMEOUT_SEC`).
 #[test]
 fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1981,7 +1951,6 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
             root.join(rel),
         )?)?)
     };
-    // The matchers of the groups that run `post-edit`.
     let post_edit_matchers = |groups: &serde_json::Value| -> Vec<String> {
         groups
             .as_array()
@@ -2024,7 +1993,6 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
     Ok(())
 }
 
-/// Codex has no `FileChanged` event, and a remote `apply_patch` target is not on this disk.
 #[test]
 fn codex_hooks_refuse_file_changed_and_skip_remote_targets() -> Result<()> {
     let f = typescript()?;
@@ -2079,9 +2047,6 @@ fn codex_hooks_refuse_file_changed_and_skip_remote_targets() -> Result<()> {
     Ok(())
 }
 
-/// An MCP tool names no file it writes, so each agent's post-edit hook re-syncs after one: Claude
-/// Code's `mcp__…` tools, Codex's `mcp__<namespace>__<tool>` (`hook_tool_name_for`), and
-/// Antigravity's `call_mcp_tool` and `mcp_<server>_<tool>` (antigravity.google/docs/hooks).
 #[test]
 fn post_edit_hooks_index_what_an_mcp_tool_wrote() -> Result<()> {
     let f = typescript()?;
@@ -2219,8 +2184,6 @@ fn mcp_exchange(
     Ok(responses)
 }
 
-/// A client of `codemap lsp`: messages go out on its stdin, and a thread reads the framed
-/// messages it writes back.
 struct LspClient {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -2301,7 +2264,6 @@ impl LspClient {
         }
     }
 
-    /// Send `initialize` with `capabilities`, then `initialized`; returns the `initialize` response.
     fn initialize(&mut self, capabilities: serde_json::Value) -> Result<serde_json::Value> {
         let response = self.request(
             1,
@@ -2321,7 +2283,6 @@ impl LspClient {
         )
     }
 
-    /// The `(uri, diagnostics)` of the next `textDocument/publishDiagnostics` for `uri`.
     fn published(&self, uri: &str) -> Result<Vec<(u64, String)>> {
         let message = self.wait(|m| {
             m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri
@@ -2329,20 +2290,17 @@ impl LspClient {
         lsp_diagnostics(&message["params"]["diagnostics"])
     }
 
-    /// Wait for the server's request `method` and answer it with a null result.
     fn answer(&mut self, method: &str) -> Result<serde_json::Value> {
         let request = self.wait(|m| m["method"] == method && !m["id"].is_null())?;
         self.send(&serde_json::json!({"jsonrpc": "2.0", "id": request["id"], "result": null}))?;
         Ok(request)
     }
 
-    /// Ask the server to shut down and exit, and require a clean exit.
     fn finish(mut self, id: i64) -> Result<()> {
         self.request(id, "shutdown", serde_json::Value::Null)?;
         self.exit()
     }
 
-    /// Send `exit` after a `shutdown` request the test sent itself, and require a clean exit.
     fn exit(self) -> Result<()> {
         let (status, _) = self.exit_status()?;
         if !status.success() {
@@ -2351,14 +2309,11 @@ impl LspClient {
         Ok(())
     }
 
-    /// Send `exit` and close the server's input. Returns its exit status and every message it
-    /// wrote that no earlier wait consumed.
     fn exit_status(mut self) -> Result<(ExitStatus, Vec<serde_json::Value>)> {
         self.notify("exit", serde_json::Value::Null)?;
         self.stdin = None;
         let status = self.child.wait()?;
         let mut rest = Vec::new();
-        // The reader thread drops its sender when the server's output ends.
         loop {
             match self.messages.recv_timeout(Duration::from_secs(120)) {
                 Ok(message) => rest.push(message),
@@ -2373,7 +2328,6 @@ impl LspClient {
 
 impl Drop for LspClient {
     fn drop(&mut self) {
-        // A test that fails before `finish` must not leave the server running.
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -2406,7 +2360,6 @@ fn lsp_uri(f: &Fixture, rel: &str) -> Result<String> {
     Ok(uri.to_string())
 }
 
-/// The `(line, message)` of each diagnostic in an LSP diagnostic list.
 fn lsp_diagnostics(items: &serde_json::Value) -> Result<Vec<(u64, String)>> {
     items
         .as_array()
@@ -2501,8 +2454,6 @@ fn lsp_server_answers_pulled_diagnostics_with_lsp_positions() -> Result<()> {
     client.finish(4)
 }
 
-/// "The initialize request may only be sent once" (LSP 3.17); a client that sends two at once still
-/// gets a server that answers its next request.
 #[test]
 fn lsp_server_stays_usable_after_two_pipelined_initialize_requests() -> Result<()> {
     let f = typescript()?;
@@ -2625,7 +2576,6 @@ fn lsp_server_watches_the_config_files_and_asks_a_pulling_client_to_refresh() ->
     )?;
     client.answer("workspace/diagnostic/refresh")?;
 
-    // A document that is not a file on disk has nothing in the index.
     let untitled = client.request(
         2,
         "textDocument/diagnostic",
@@ -2653,14 +2603,11 @@ fn lsp_server_republishes_open_files_on_a_save_and_clears_on_close_and_shutdown(
         bail!("src/a.ts has no import problem");
     }
 
-    // Saving another file can resolve an import of an open one.
     f.write("src/ui/missing.ts", "export const gone = 1;\n")?;
     client.notify(
         "textDocument/didSave",
         serde_json::json!({"textDocument": {"uri": other}}),
     )?;
-    // The save republishes both open files, in either order. Reading both here leaves no
-    // publication of src/a.ts waiting, so the one read at shutdown is the shutdown's own.
     let (mut view_after_save, mut other_republished) = (None, false);
     while view_after_save.is_none() || !other_republished {
         let message = client.notification("textDocument/publishDiagnostics")?;
@@ -2683,7 +2630,6 @@ fn lsp_server_republishes_open_files_on_a_save_and_clears_on_close_and_shutdown(
     }
 
     client.send(&serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "shutdown"}))?;
-    // The response and the clearing notification arrive in either order.
     let (mut responded, mut cleared) = (false, false);
     while !(responded && cleared) {
         let message = client.wait(|_| true)?;
@@ -2707,14 +2653,11 @@ fn lsp_server_publishes_nothing_for_a_document_after_its_close() -> Result<()> {
     let view = lsp_uri(&f, "src/ui/view.ts")?;
     let mut client = LspClient::start(&f)?;
     client.initialize(serde_json::json!({}))?;
-    // The close is handled while the open still indexes the work tree.
     client.open(&view)?;
     client.notify(
         "textDocument/didClose",
         serde_json::json!({"textDocument": {"uri": view}}),
     )?;
-    // This request syncs the index after the open's sync, so its response follows the open's
-    // diagnostics. Every message is kept, because `request` drops the ones it skips.
     let mut messages = Vec::new();
     for (id, method, params) in [
         (
@@ -2787,7 +2730,6 @@ fn lsp_server_is_silent_outside_a_configured_work_tree_and_reports_a_bad_config(
         }
     }
 
-    // A config file that does not parse is a failure the client must see.
     f.write(".codemap.toml", "exclude = [\n")?;
     client.notify(
         "textDocument/didSave",
@@ -2810,7 +2752,6 @@ fn lsp_server_is_silent_outside_a_configured_work_tree_and_reports_a_bad_config(
         "textDocument/diagnostic",
         serde_json::json!({"textDocument": {"uri": in_unconfigured_repo}}),
     )?;
-    // LSP 3.17 `RequestFailed`: a valid request that failed, with the reason in the message.
     if failed["error"]["code"] != -32803
         || failed["error"]["message"]
             .as_str()
@@ -3021,9 +2962,6 @@ fn symbol_search_filters_exported_and_path_prefix_and_excludes_require_bindings(
     Ok(())
 }
 
-/// A query input that cannot apply is refused with its own text instead of answering a wider
-/// question: a path filter outside the work tree, `base` together with paths, and an unknown kind.
-/// `.` and the work-tree root still mean the whole work tree.
 #[test]
 fn queries_refuse_filters_they_cannot_apply() -> Result<()> {
     let f = typescript()?;
@@ -3105,8 +3043,6 @@ fn js_workspace_packages_resolve_without_node_modules_in_impact() -> Result<()> 
     Ok(())
 }
 
-/// The `eslint-plugin-react-compiler` case in `facebook/react`: a test file that defines its tests
-/// through a helper, so it holds no direct `test`, `it` or `describe` call.
 #[test]
 fn jest_default_test_match_marks_tests_in_packages_that_depend_on_jest() -> Result<()> {
     let f = Fixture::new()?;
@@ -3284,8 +3220,6 @@ fn codex_hook_adapter_matches_strict_codex_wire_format() -> Result<()> {
             String::from_utf8_lossy(&post_raw.stderr)
         );
     }
-    // The patched file is re-indexed, and the problem the patch added is reported, as the
-    // `post-edit` action's description says.
     let post: PostToolUseCommandOutput = serde_json::from_slice(&post_raw.stdout)?;
     let context = post
         .hook_specific_output
@@ -3502,7 +3436,6 @@ fn docs_reference_is_current() -> Result<()> {
             }
         }
     }
-    // `tools/` holds only what the tool list above writes, so a file for a removed tool is stale.
     for entry in std::fs::read_dir(dir.join("tools"))? {
         let path = entry?.path();
         if expected.iter().any(|g| g.path == path) {
@@ -3516,6 +3449,101 @@ fn docs_reference_is_current() -> Result<()> {
     }
     if !stale.is_empty() {
         bail!("stale docs reference files (rerun with CODEMAP_UPDATE_DOCS=1): {stale:?}");
+    }
+    Ok(())
+}
+
+fn rust_comment_count(root: tree_sitter::Node<'_>) -> usize {
+    let mut cursor = root.walk();
+    let mut count = 0;
+    loop {
+        if matches!(cursor.node().kind(), "line_comment" | "block_comment") {
+            count += 1;
+        } else if cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return count;
+            }
+        }
+    }
+}
+
+#[test]
+fn rust_comments_stay_within_the_comment_budget() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let budget_path = root.join("lint/comment-budget.json");
+    let mut budget: std::collections::BTreeMap<String, usize> =
+        serde_json::from_str(&std::fs::read_to_string(&budget_path)?)?;
+    let listed = Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(root)
+        .output()?;
+    if !listed.status.success() {
+        bail!(
+            "git ls-files failed: {}",
+            String::from_utf8_lossy(&listed.stderr)
+        );
+    }
+    let tracked: std::collections::BTreeSet<String> = String::from_utf8(listed.stdout)?
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect();
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
+    let mut counts = std::collections::BTreeMap::new();
+    for path in tracked.iter().filter(|path| path.ends_with(".rs")) {
+        let source = std::fs::read_to_string(root.join(path))?;
+        let tree = parser
+            .parse(&source, None)
+            .ok_or_else(|| anyhow!("tree-sitter-rust returned no tree for {path}"))?;
+        counts.insert(path.clone(), rust_comment_count(tree.root_node()));
+    }
+    let update = std::env::var_os("CODEMAP_UPDATE_COMMENT_BUDGET").is_some();
+    let mut problems = Vec::new();
+    for (path, allowed) in &budget {
+        if !tracked.contains(path) {
+            problems.push(format!(
+                "{path} has a budget entry but git tracks no such file"
+            ));
+        }
+        if *allowed == 0 {
+            problems.push(format!("{path} has a budget entry of 0; remove the entry"));
+        }
+    }
+    for (path, count) in &counts {
+        let allowed = budget.get(path).copied().unwrap_or(0);
+        if *count > allowed {
+            problems.push(format!(
+                "{path} holds {count} comments and the budget allows {allowed}: delete the new comments, putting a decision in docs/adr/ and a workaround in an issue"
+            ));
+        } else if *count < allowed {
+            if update {
+                if *count == 0 {
+                    budget.remove(path);
+                } else {
+                    budget.insert(path.clone(), *count);
+                }
+            } else {
+                problems.push(format!(
+                    "{path} holds {count} comments and the budget allows {allowed}: lower the entry (rerun with CODEMAP_UPDATE_COMMENT_BUDGET=1)"
+                ));
+            }
+        }
+    }
+    if update {
+        std::fs::write(
+            &budget_path,
+            format!("{}\n", serde_json::to_string_pretty(&budget)?),
+        )?;
+    }
+    if !problems.is_empty() {
+        bail!("lint/comment-budget.json:\n{}", problems.join("\n"));
     }
     Ok(())
 }
@@ -3549,16 +3577,12 @@ struct OgManifest {
     cards: Vec<OgCard>,
 }
 
-/// A plugin folder holds no source, so its launcher runs a release binary or stops with a message
-/// that names the release; it never runs `cargo`, even with `cargo` on `PATH`. Given a release,
-/// it downloads it, checks its SHA-256 and runs it.
 #[cfg(unix)]
 #[test]
 fn plugin_folder_launchers_run_a_release_binary_or_name_the_release() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let version = env!("CARGO_PKG_VERSION");
     let tmp = TempDir::new()?;
-    // `PATH` holds `cargo` and the system tools, and no `codemap`.
     let bin = tmp.path().join("bin");
     std::fs::create_dir(&bin)?;
     let cargo = std::env::var_os("CARGO").context("cargo test sets CARGO")?;
@@ -3594,7 +3618,6 @@ fn plugin_folder_launchers_run_a_release_binary_or_name_the_release() -> Result<
         }
     }
 
-    // A release served from a file URL, laid out as release.yml uploads it.
     let target = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "aarch64-apple-darwin",
         ("macos", "x86_64") => "x86_64-apple-darwin",
@@ -3672,12 +3695,6 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         }
     }
 
-    // The plugin-folder copies, the Antigravity `mcp_config.json` among them, are checked by
-    // `npm run check:plugin-copies`, which reads the list `scripts/release.mts` copies from.
-
-    // Claude Code runs an npm or Bun install in a plugin whose root holds `package.json` and one of
-    // these lockfiles, and the install cannot be turned off (code.claude.com/docs/en/plugins/
-    // loading.md, "Node.js package dependencies"). The docs site's manifests stay out of it.
     for npm_file in [
         "package.json",
         "package-lock.json",
@@ -3883,12 +3900,9 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
             }
         }
     }
-    // The token sums of `headless-agent-benchmarks.json` are checked by `npm run check:repository`,
-    // which reads the report through its generated schema.
     Ok(())
 }
 
-/// `n` with a comma between each group of three digits, as the docs write numbers (`16,000`).
 fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
@@ -3901,8 +3915,6 @@ fn thousands(n: usize) -> String {
     out
 }
 
-/// Whether `word` occurs in `text` with no letter, digit or `_` next to it, so `Go` does not
-/// match inside `Google`.
 fn contains_word(text: &str, word: &str) -> bool {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     text.match_indices(word).any(|(at, _)| {

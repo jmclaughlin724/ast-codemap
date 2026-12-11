@@ -1,13 +1,6 @@
 #!/bin/sh
 set -eu
 
-# Standalone SHA-256-verified installer for ast-codemap (`codemap` CLI) (macOS & Linux, x86_64 & arm64).
-# Usage:
-#   curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
-# Options (via environment variables):
-#   CODEMAP_VERSION       Install a specific version (e.g. 0.3.0); defaults to latest release.
-#   CODEMAP_INSTALL_DIR   Destination directory; defaults to $HOME/.local/bin.
-
 REPO="jmclaughlin724/ast-codemap"
 INSTALL_DIR="${CODEMAP_INSTALL_DIR:-${HOME:-/tmp}/.local/bin}"
 

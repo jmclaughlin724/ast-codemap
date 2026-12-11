@@ -1,6 +1,3 @@
-# Auto-bootstrapping Windows launcher for ast-codemap across Claude Code, Codex, Antigravity, and Hermes.
-# It resolves the binary in the order `scripts/codemap` documents.
-# All download/build output goes to stderr so MCP stdio and hook stdout stay pure JSON.
 $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -24,7 +21,6 @@ function Test-FreshBinary {
       return $false
     }
   }
-  # build.rs reads the top-level schemas/*.schema.json.
   $schemaDir = Join-Path $Root "schemas"
   if (Test-Path -LiteralPath $schemaDir -PathType Container) {
     $newer = Get-ChildItem -LiteralPath $schemaDir -File -Filter "*.schema.json" | Where-Object { $_.LastWriteTimeUtc -gt $binTime } | Select-Object -First 1
@@ -61,8 +57,6 @@ if ($env:PLUGIN_DATA) {
 $PkgVer = ""
 $RepoUrl = ""
 $CargoToml = Join-Path $Root "Cargo.toml"
-# The Claude Code plugin folder keeps its manifest in .claude-plugin/; the other plugins and the
-# source checkout keep it at the root.
 $PluginJson = Join-Path $Root "plugin.json"
 if (-not (Test-Path -LiteralPath $PluginJson -PathType Leaf)) {
   $PluginJson = Join-Path $Root ".claude-plugin/plugin.json"
@@ -194,7 +188,6 @@ function Try-DownloadRelease {
 }
 
 $CargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
-# A source checkout with cargo builds from its source; everything else runs a released binary.
 $SourceBuild = $false
 if ($env:CODEMAP_BUILD_FROM_SOURCE) {
   $SourceBuild = $true
@@ -226,7 +219,6 @@ if (-not $SourceBuild) {
   }
 }
 
-# A plugin folder holds no source (no Cargo.toml), so only a source checkout builds the binary.
 if (-not (Test-Path -LiteralPath $CargoToml -PathType Leaf)) {
   [Console]::Error.WriteLine("codemap: no codemap $PkgVer binary for this plugin: none is cached in $DataDir\bin, no ``codemap`` on PATH reports ``codemap $PkgVer``, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: $RepoUrl/releases/tag/v$PkgVer)")
   exit 1

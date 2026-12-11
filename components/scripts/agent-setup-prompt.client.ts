@@ -1,9 +1,3 @@
-/**
- * Browser script of `AgentSetupPrompt.astro`: the agent tabs and the copy buttons. Each tab
- * carries its agent's fields in `data-cm-*` attributes and its prompt in a `<template>`, all
- * rendered at build time.
- */
-
 import { onComponentPage, requiredAttribute, requiredElement } from "./tab-fields.ts";
 
 const COPIED_MS = 1800;

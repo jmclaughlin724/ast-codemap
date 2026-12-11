@@ -1,11 +1,4 @@
 #!/usr/bin/env oxnode
-/**
- * Generate TypeScript types from every JSON Schema the repository owns or pins:
- *
- *   npm run types
- *
- * Output is `.ts`, not `.d.ts`, because `skipLibCheck` skips project `.d.ts` files too.
- */
 
 import { existsSync, globSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -19,15 +12,12 @@ const REPO_ROOT = resolve(import.meta.dirname, "..");
 const OUT_DIR = join(REPO_ROOT, "docs", "_generated", "types");
 const SCHEMA_SUFFIX = ".schema.json";
 
-// The one schema under schemas/reports that no TypeScript declaration owns:
-// examples/agent_vs_codemap.rs derives it. The others are generated from scripts/report-types.ts.
 const WIDGETS_SCHEMA = "schemas/reports/visual-widgets.schema.json";
 if (!existsSync(join(REPO_ROOT, WIDGETS_SCHEMA))) {
   throw new Error(
     `Missing ${WIDGETS_SCHEMA}: run CODEMAP_WRITE_VISUAL_WIDGETS=1 cargo run --release --example agent_vs_codemap`,
   );
 }
-// Each pattern must match a schema, so a moved directory fails here instead of emitting no types.
 const SCHEMA_GLOBS: readonly string[] = [
   "docs/_generated/**/*.schema.json",
   "schemas/manifests/*.schema.json",

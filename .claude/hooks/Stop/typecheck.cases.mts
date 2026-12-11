@@ -1,7 +1,3 @@
-/**
- * Cases of the `Stop` `typecheck` action, fed to the runner as Claude Code feeds them.
- */
-
 import { test } from "node:test";
 import { feed, stopEvent } from "../feed/runner.mts";
 import { PROJECT_ROOT } from "../protocol/event.mts";

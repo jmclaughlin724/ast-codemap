@@ -67,7 +67,6 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
 ---
 
 <div class="cm-rl-vo not-prose my-6 grid gap-5" id="cm-vo-root" data-co-paused="false">
-  <!-- Hero Band: Squared Engineering Paper + Interactive PixelField + Working codemap Terminal -->
   <section
     class="co-card relative isolate overflow-hidden p-5 sm:p-8"
     aria-label="ast-codemap interactive overview"
@@ -77,7 +76,6 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
     </div>
 
     <div class="grid items-center gap-8 lg:grid-cols-[1.05fr_0.95fr]">
-      <!-- Left: Claim, Actions, Proof -->
       <div class="min-w-0">
         <h2 class="co-h1 m-0! border-0! p-0!">
           <span class="block">Repo context for AI agents.</span>
@@ -105,7 +103,6 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
         </div>
       </div>
 
-      <!-- Right: Runlit Dark Terminal Card (working interactive codemap command runner) -->
       <div
         class="flex min-h-[370px] flex-col overflow-hidden rounded-[18px] bg-terminal text-terminal-foreground shadow-[0_0_0_1px_var(--terminal-line),0_26px_64px_-28px_rgb(from_var(--co-shadow)_r_g_b/0.45)]"
         id="cm-vo-term"
@@ -160,7 +157,6 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
     </div>
   </section>
 
-  <!-- 4-Cell Measured KPI Hairline Grid (Runlit .co-hairgrid) -->
   <dl class="co-hairgrid m-0 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" aria-label="Measured codemap metrics">
     <div class="flex flex-col justify-between gap-2 p-5">
       <dt class="co-label flex items-center justify-between">
@@ -207,7 +203,6 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
     </div>
   </dl>
 
-  <!-- Interactive Agent-Turn Trace Board (Runlit InfraSection bento: .co-dots + bg-panel) -->
   <section class="grid gap-3 lg:grid-cols-12" aria-label="Interactive agent turn comparison">
     <div class="co-card flex flex-col gap-4 p-5 sm:p-6 lg:col-span-8">
       <div class="flex flex-wrap items-end justify-between gap-3">
@@ -253,7 +248,6 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
 
       <div class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
         <svg viewBox="0 0 760 228" class="block h-auto w-full min-w-[580px]" role="img" aria-label="Agent turn trace comparing Glob/Grep detours against ast-codemap direct graph query">
-          <!-- Top lane: Without codemap -->
           <text x="12" y="20" class="cm-svg-mono" fill="var(--dim)">WITHOUT CODEMAP · GLOB / GREP / READ</text>
           <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def" data-vo-stage-fill="default-title">{selectedStage.defaultTitle}</text>
 
@@ -280,10 +274,8 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
           <text x="683" y="60" text-anchor="middle" class="cm-svg-t" id="cm-vo-def-out" data-vo-stage-fill="default-outcome">{selectedStage.defaultOutcome}</text>
           <text x="683" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-sub" data-vo-stage-fill="default-outcome-detail">{selectedStage.defaultOutcomeDetail}</text>
 
-          <!-- Divider -->
           <line x1="12" y1="114" x2="748" y2="114" stroke="var(--border)" />
 
-          <!-- Bottom lane: With codemap -->
           <text x="12" y="136" class="cm-svg-mono" fill="var(--brand-ink)">WITH CODEMAP · AST + SQLITE GRAPH</text>
           <text x="748" y="136" text-anchor="end" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-t-cm" data-vo-stage-fill="codemap-title">{selectedStage.codemapTitle}</text>
 
@@ -312,7 +304,6 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
       </div>
     </div>
 
-    <!-- Right solid ink/panel telemetry card (Runlit InfraSection right column) -->
     <div class="flex flex-col justify-between gap-5 rounded-[18px] bg-panel p-6 text-panel-foreground lg:col-span-4">
       <p class="co-label m-0 flex items-center justify-between text-panel-foreground/60">
         <span id="cm-vo-stage-kicker" data-vo-stage-fill="kicker">{selectedStage.kicker}</span>

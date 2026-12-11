@@ -1,17 +1,4 @@
 #!/usr/bin/env oxnode
-/**
- * Reproducible headless multi-agent token consumption benchmark on facebook/react, pinned at
- * REACT_COMMIT; the report records the indexed file count it measures.
- *
- * Compares "Without codemap" (each harness's native file-search/read tools) vs.
- * "With codemap" (codemap MCP server) in isolated temporary git worktrees across
- * Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent.
- *
- * Usage:
- *   oxnode ./scripts/bench-headless-agents.mts
- *   oxnode ./scripts/bench-headless-agents.mts --only claude,antigravity,hermes --merge
- *   oxnode ./scripts/bench-headless-agents.mts --payloads-only
- */
 
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -66,7 +53,6 @@ if (!import.meta.filename.endsWith(".mts")) {
 }
 
 const CODEMAP_BIN = process.env["CODEMAP_BIN"] ?? join(REPO_ROOT, "target", "release", "codemap");
-// The corpus, and the paths in it, that examples/agent_vs_codemap.rs measured.
 const WIDGETS = readVisualWidgets();
 const REACT_REPO = WIDGETS.corpus.repo;
 const REACT_COMMIT = WIDGETS.corpus.commit;
@@ -171,7 +157,6 @@ function agentRuns(results: Map<AgentId, AgentTaskRuns>, agent: AgentId): AgentT
   return runs;
 }
 
-/** The oracle's answers, as repository-relative paths. */
 interface GroundTruth {
   totalDependents: number;
   directImporters: string[];
@@ -181,8 +166,6 @@ interface GroundTruth {
   envFiles: string[];
 }
 
-// Answers are graded against the TypeScript oracle `scripts/measure-oracle.mts` measured on the
-// same corpus commit, never against codemap's own output.
 const oracle = readOracleReport();
 if (
   oracle.corpus_commit !== REACT_COMMIT ||
@@ -198,7 +181,6 @@ if (symbolOracle === undefined) {
   throw new Error(`oracle-measurements.json measured no "${SYMBOL_QUERY}" symbol query`);
 }
 const GRADED_AGAINST = `file-path recall against the typescript ${oracle.typescript_version} oracle at ${oracle.corpus_commit}`;
-// Symbol items are `path:line` (OracleSymbolQuery.declarations).
 const groundTruth: GroundTruth = {
   totalDependents: oracle.transitive_dependents.oracle_items.length,
   directImporters: oracle.direct_importers.oracle_items,
@@ -278,7 +260,6 @@ function readOptions(argv: string[]): CliOptions {
   };
 }
 
-/** The binary `CODEMAP_BIN` names: what `--version` prints and the SHA-256 of its bytes. */
 function codemapBinary(): CodemapBinary {
   return {
     version: execFileSync(CODEMAP_BIN, ["--version"], { encoding: "utf8" }).trim(),
@@ -475,7 +456,6 @@ let savedGitExclude: string | null = null;
 
 let trackedCache: string[] | null = null;
 
-/** The corpus's tracked files, which decide whether a partial path names one file. */
 function trackedFiles(): string[] {
   trackedCache ??= execFileSync("git", ["-C", REACT_CORPUS, "ls-files", "-z"], {
     encoding: "utf8",
@@ -486,7 +466,6 @@ function trackedFiles(): string[] {
   return trackedCache;
 }
 
-/** A graded list: how many of its files the answer names, out of how many. */
 interface Found {
   hits: number;
   of: number;
@@ -499,18 +478,12 @@ function found(text: string, expected: string[]): Found {
   };
 }
 
-/** The share of every listed file that the answer names, in percent. */
 function recallPct(...lists: Found[]): number {
   const hits = lists.reduce((sum, list) => sum + list.hits, 0);
   const of = lists.reduce((sum, list) => sum + list.of, 0);
   return Number(((hits / of) * 100).toFixed(1));
 }
 
-/**
- * Grades an answer by file-path recall: the share of the oracle's files for the task that the
- * answer names unambiguously. A count the task asks for is reported in `accuracy_detail` and does
- * not enter the recall.
- */
 function gradeAnswer(
   taskId: TaskId,
   answerText: string,
@@ -574,7 +547,6 @@ function setupWorktrees(): void {
     `   ✓ Grading by ${GRADED_AGAINST}: ${String(groundTruth.totalDependents)} dependents, ${String(groundTruth.tests.length)} tests, top-5 hubs (${groundTruth.top5Hubs.join(", ")}), ${String(groundTruth.envDecls)} ${SYMBOL_QUERY} decls`,
   );
 
-  // Stage canonical Codex workspace skill and canonical Antigravity workspace plugin (zero .agents/, zero hooks.json)
   const codexSkillDir = join(CODEMAP_DIR, ".codex", "skills", "ast-codemap");
   mkdirSync(codexSkillDir, { recursive: true });
   cpSync(join(REPO_ROOT, "skills", "ast-codemap", "SKILL.md"), join(codexSkillDir, "SKILL.md"));
@@ -606,14 +578,10 @@ function cleanupWorktrees(): void {
 
 async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Promise<RunMetrics> {
   const cwd = mode === "codemap" ? CODEMAP_DIR : BASELINE_DIR;
-  // Without this, the account's claude.ai connectors connect after the first model call and,
-  // with tool search off, put every connector tool definition into the next request.
   const env: NodeJS.ProcessEnv = { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" };
   if (mode === "codemap") {
     env["ENABLE_TOOL_SEARCH"] = "false";
     env["CODEMAP_PROJECT_DIR"] = CODEMAP_DIR;
-    // The plugin folder holds no Cargo.toml, so its launcher runs the version-matched `codemap`
-    // on PATH: the binary this run measures.
     env["PATH"] = `${dirname(CODEMAP_BIN)}:${process.env["PATH"] ?? ""}`;
   }
 
@@ -692,7 +660,6 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
   if (!result) {
     throw new Error(`claude [${mode}/${task.id}] produced no result message`);
   }
-  // A run that did not answer is a failure, not a graded answer.
   if (result.subtype !== "success") {
     throw new Error(
       `claude [${mode}/${task.id}] ended ${result.subtype}: ${result.errors.join("; ")}`,
@@ -702,8 +669,6 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     throw new Error(`claude [${mode}/${task.id}] sent no init message naming its model`);
   }
 
-  // `result.usage` covers the main loop only; `modelUsage` covers every model call the run made
-  // (`sdk.d.ts`: "Prefer modelUsage for token/cost accounting").
   const usages: ModelUsage[] = Object.values(result.modelUsage);
   const sum = (pick: (usage: ModelUsage) => number): number =>
     usages.reduce((total, usage) => total + pick(usage), 0);
@@ -731,7 +696,6 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     tool_calls: toolCalls,
     codemap_tool_calls: codemapCalls,
     steps: [...steps.values()],
-    // Wall time on the same clock as the steps and the other runners.
     duration_ms: Math.round(performance.now() - startedAt),
     cost_usd: Number(result.total_cost_usd.toFixed(4)),
     ...grade,
@@ -840,7 +804,6 @@ async function runAntigravity(
   if (mode === "codemap") {
     env["CODEMAP_PROJECT_DIR"] = CODEMAP_DIR;
   }
-  // execFile rejects on a non-zero exit or on the timeout, with stdout and stderr on the error.
   const startedAt = performance.now();
   const { stdout } = await promisify(execFile)(
     "agy",
@@ -902,8 +865,6 @@ async function runAntigravity(
   }
   const convId = result.conversation_id;
   const fullAnswer = result.response;
-  // In every envelope of headless.md, `total_tokens` is `input_tokens + output_tokens`: the cache
-  // reads are part of `input_tokens`, and the thinking tokens part of `output_tokens`.
   const usage = result.usage;
   if (
     usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
@@ -947,11 +908,6 @@ interface HermesModel {
   model: string;
 }
 
-/**
- * `--safe-mode` implies `--ignore-user-config`, so no profile model applies; Hermes then exits with
- * "read no profile default: pass --model explicitly". The default run therefore passes the
- * provider and model the codemap run of the same task reported.
- */
 async function runHermes(
   task: BenchTask,
   mode: RunMode,
@@ -982,7 +938,6 @@ async function runHermes(
         `hermes [default/${task.id}] needs the provider and model of the codemap run`,
       );
     }
-    // `--safe-mode` disables every plugin and MCP server; Hermes has no flag that subtracts toolsets.
     args.unshift("--safe-mode", "--provider", pinned.provider, "--model", pinned.model);
   }
 
@@ -1009,8 +964,6 @@ async function runHermes(
       `hermes [${mode}/${task.id}] did not complete: ${report.turn_exit_reason} (failed=${String(report.failed)}, interrupted=${String(report.interrupted)})`,
     );
   }
-  // The main-loop keys exclude auxiliary calls (title generation, compression, ...); Hermes adds
-  // them in `auxiliary` and bills on `total_including_auxiliary` (`hermes_cli/oneshot.py`).
   const aux = report.auxiliary;
   const cachedInput = report.cache_read_tokens + (aux?.cache_read_tokens ?? 0);
   const outputTokens = report.output_tokens + (aux?.output_tokens ?? 0);
@@ -1074,11 +1027,6 @@ async function runWithRetry(
   }
 }
 
-/**
- * Runs `fn` on each item after the previous one finished. Agent runs are paid and share each
- * account's rate limit, so they never overlap; Oxlint's `no-await-in-loop` (the `perf` category)
- * refuses an `await` in a loop body and offers no form for intended sequencing.
- */
 async function runSequential<T>(
   items: T[],
   fn: (item: T) => Promise<void>,
@@ -1090,7 +1038,6 @@ async function runSequential<T>(
   return runSequential(items, fn, idx + 1);
 }
 
-/** One run of `task` in `mode` by `agent`. */
 function runOnce(
   agent: AgentId,
   task: BenchTask,
@@ -1105,11 +1052,6 @@ function runOnce(
   throw new Error(`No runner for agent ${String(agent)}`);
 }
 
-/**
- * Runs `task` in both modes for `agent`, storing each run with the binary a codemap run served and
- * writing a checkpoint after it. Hermes runs codemap first, because its default run pins the
- * provider and model the codemap run reported.
- */
 async function runAgentTask(
   agent: AgentId,
   task: BenchTask,
@@ -1137,10 +1079,6 @@ async function runAgentTask(
   });
 }
 
-/**
- * The agent's summary. `stored` is its entry in the report a `--merge` started from: its `note`
- * stays, and so does the `quota_limited` mark of each task whose runs this invocation kept.
- */
 function summarizeAgent(
   agentId: AgentId,
   version: string,
@@ -1167,7 +1105,6 @@ function summarizeAgent(
     const c = taskRuns.codemap.get(t.id);
     if (!d && !c) continue;
     model = c?.model ?? d?.model ?? model;
-    // The runs this invocation kept are the stored objects themselves.
     const storedComparison = stored?.tasks[t.id];
     const kept =
       storedComparison !== undefined &&
@@ -1192,7 +1129,6 @@ function summarizeAgent(
       cmTurns += c.turns;
       defMs += d.duration_ms;
       cmMs += c.duration_ms;
-      // Averaged only over runs this grader graded, so no average mixes two definitions.
       if (
         typeof d.recall_pct === "number" &&
         typeof c.recall_pct === "number" &&
@@ -1258,7 +1194,6 @@ function summarizeAgent(
   };
 }
 
-/** What a benchmark run has measured so far; each checkpoint writes it to the report. */
 interface BenchProgress {
   existingAgents: BenchAgents;
   payloads: PayloadMetrics;
@@ -1310,7 +1245,6 @@ async function persistCheckpoint({
     agents: orderedAgents,
   };
   mkdirSync(join(REPO_ROOT, "docs", "_generated"), { recursive: true });
-  // Generated files are formatted by oxfmt, the repository's formatter.
   const formatted = await format(OUT_FILE, JSON.stringify(output));
   if (formatted.errors.length > 0) {
     throw new Error(`oxfmt could not format ${OUT_FILE}: ${JSON.stringify(formatted.errors)}`);
@@ -1379,7 +1313,6 @@ async function main(): Promise<void> {
   const results = new Map<AgentId, AgentTaskRuns>(
     ALL_AGENTS.map((agent) => [agent, { default: new Map(), codemap: new Map() }]),
   );
-  // With --merge, a rerun replaces only the tasks it runs: every stored run seeds the agent's results.
   for (const agent of selectedAgents) {
     const stored = existingAgents[agent];
     if (stored !== undefined) {
@@ -1395,7 +1328,6 @@ async function main(): Promise<void> {
     }
   }
 
-  // `versions` and `results` are filled in place as the runs finish, so each checkpoint writes them.
   const progress: BenchProgress = {
     existingAgents,
     payloads,
@@ -1418,8 +1350,6 @@ async function main(): Promise<void> {
       try {
         if (agent === "hermes") {
           execFileSync("hermes", ["gateway", "ensure"], { stdio: "pipe", timeout: 30_000 });
-          // `#<path>` installs, and scans, only that subdirectory (Hermes
-          // `hermes_cli/plugins_cmd.py`, `_resolve_git_url`).
           execFileSync(
             "hermes",
             ["plugins", "install", "--enable", `file://${REPO_ROOT}#hermes/ast-codemap`],

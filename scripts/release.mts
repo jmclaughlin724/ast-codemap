@@ -1,13 +1,4 @@
 #!/usr/bin/env oxnode
-/**
- * Unified release automation for ast-codemap:
- *
- *   npm run release:prepare -- <X.Y.Z>      Sync all versions/manifests/schemas/OG cards + verify
- *   npm run release:verify                  Run all local Rust, Oxc/tsrs, packaging, and Blume audit gates
- *   npm run release:cut [--retag-unpublished]
- *                                           Push master + tag separately, auto-heal dropped/orphaned CI/release
- *                                           runs, and verify the GitHub Release assets against its SHA256SUMS, crates.io, and Pages.
- */
 
 import { execFileSync, spawnSync } from "node:child_process";
 import type {
@@ -52,18 +43,14 @@ if (!import.meta.filename.endsWith(".mts")) {
 const GITHUB = readGitHubRepository();
 const STAMP_PATH = join(REPO_ROOT, ".blume", "release-verified.json");
 
-/** A gate's output goes to this terminal; `execFileSync` throws on a non-zero exit. */
 const INHERIT: ExecFileSyncOptions = { cwd: REPO_ROOT, stdio: "inherit" };
-/** `execFileSync` returns stdout; on a non-zero exit it throws with the captured stderr. */
 const CAPTURE: ExecFileSyncOptionsWithStringEncoding = {
   cwd: REPO_ROOT,
   encoding: "utf8",
   stdio: ["ignore", "pipe", "pipe"],
 };
-/** For a command whose failure is an answer, read through `spawnSync(...).status`. */
 const QUIET: SpawnSyncOptions = { cwd: REPO_ROOT, stdio: "ignore" };
 
-/** `X.Y.Z` of non-negative integers that "MUST NOT contain leading zeroes" (semver.org, item 2). */
 function isStrictSemver(value: string): boolean {
   const parts = value.split(".");
   if (parts.length !== 3) return false;
@@ -102,10 +89,8 @@ function validateChangelog(version: string): void {
   console.log(`✓ Found ${rel}; \`cargo test\` and \`blume audit\` validate its frontmatter`);
 }
 
-/** One recorded input hash beside the hash of the input now: `[field, recorded, current]`. */
 type HashCheck = [string, string, string];
 
-/** The data-file hashes every generator manifest records, against the files now. */
 function sharedHashChecks(recorded: InputHashes, current: InputHashes): HashCheck[] {
   return [
     ["benchmarks_sha256", recorded.benchmarks_sha256, current.benchmarks_sha256],
@@ -169,15 +154,6 @@ function verifyUpstreamManifests(): void {
   }
 }
 
-/**
- * The files each agent's plugin folder copies from the root original, as `[original, copy]`.
- * Each folder holds copies because Claude Code rejects a component path or symlink that leads
- * outside the plugin (code.claude.com/docs/en/plugins/loading.md, "Paths that escape the plugin
- * directory") and each agent caches only its plugin folder. Hermes installs a repository
- * subdirectory and scans only that folder (`hermes plugins install owner/repo/path`; Hermes
- * `hermes_cli/plugins_cmd.py`, `_resolve_git_url`). `release:prepare` writes the copies, and
- * `check-plugin-copies` fails on a copy that differs.
- */
 const PLUGIN_COPIES: readonly (readonly [original: string, copy: string])[] = [
   ["scripts/codemap", "claude/ast-codemap/scripts/codemap"],
   ["skills/ast-codemap/SKILL.md", "claude/ast-codemap/skills/ast-codemap/SKILL.md"],
@@ -198,12 +174,6 @@ const PLUGIN_COPIES: readonly (readonly [original: string, copy: string])[] = [
 
 const ANTIGRAVITY_MCP_CONFIG = "antigravity/ast-codemap/mcp_config.json";
 
-/**
- * The Antigravity plugin's MCP config, derived from `mcp.json`: the same `mcpServers` map without
- * each server's Agent Plugins `type`, which `agy plugin validate --strict` refuses ("unknown field
- * \"type\" is ignored: the transport follows from the fields, \"command\" for stdio and \"url\"
- * for HTTP").
- */
 function antigravityMcpConfig(): string {
   const mcp: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "mcp.json"), "utf8"));
   if (!validateAgentPluginsMcp(mcp)) {
@@ -217,7 +187,6 @@ function antigravityMcpConfig(): string {
   return `${JSON.stringify({ mcpServers }, null, 2)}\n`;
 }
 
-/** Writes each plugin-folder copy from its original, and the Antigravity MCP config. */
 function writePluginCopies(): void {
   for (const [src, dst] of PLUGIN_COPIES) {
     mkdirSync(dirname(join(REPO_ROOT, dst)), { recursive: true });
@@ -233,7 +202,6 @@ function verifyPluginCopies(): void {
       !existsSync(join(REPO_ROOT, copy)) ||
       !readFileSync(join(REPO_ROOT, original)).equals(readFileSync(join(REPO_ROOT, copy))),
   ).map(([original, copy]) => `${copy} <- ${original}`);
-  // Compared as JSON values, because `oxfmt` lays the written file out after `release:prepare`.
   const config: unknown = JSON.parse(readFileSync(join(REPO_ROOT, ANTIGRAVITY_MCP_CONFIG), "utf8"));
   if (!isDeepStrictEqual(config, JSON.parse(antigravityMcpConfig()))) {
     differ.push(`${ANTIGRAVITY_MCP_CONFIG} <- mcp.json`);
@@ -246,7 +214,6 @@ function verifyPluginCopies(): void {
   console.log(`✓ ${String(PLUGIN_COPIES.length + 1)} plugin-folder copies match their originals`);
 }
 
-/** The newest release tag in HEAD's history, which the marketplaces pin. */
 function latestReleaseTag(): string {
   const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD"], {
     cwd: REPO_ROOT,
@@ -260,14 +227,6 @@ function latestReleaseTag(): string {
   return tag.stdout.trim();
 }
 
-/**
- * Both marketplace manifests, each entry pinned to the commit release `tag` names, so a
- * marketplace install serves a released version and never `master`. Claude Code and Codex take
- * the same `url` and `git-subdir` sources with `ref` and `sha` (Claude Code
- * `plugins/marketplace-reference.md`; Codex `core-plugins/src/marketplace.rs`,
- * `RawMarketplaceManifestPluginSourceObject`). A release from before the plugin folders keeps the
- * plugin at the repository root.
- */
 function pinnedMarketplaces(tag: string): { file: string; manifest: object }[] {
   const sha = execFileSync("git", ["rev-list", "-n", "1", tag], CAPTURE).trim();
   const folders =
@@ -311,7 +270,6 @@ function pinnedMarketplaces(tag: string): { file: string; manifest: object }[] {
   ];
 }
 
-/** Writes both marketplaces pinned to `tag`, and checks the Claude Code one against its schema. */
 async function writeMarketplacePins(tag: string): Promise<void> {
   const written = await Promise.all(
     pinnedMarketplaces(tag).map(async ({ file, manifest }) => ({
@@ -329,7 +287,6 @@ async function writeMarketplacePins(tag: string): Promise<void> {
   console.log(`✓ Pinned both marketplaces to ${tag}`);
 }
 
-/** Fails when a marketplace entry pins anything but HEAD's newest release tag. */
 function verifyMarketplacePins(): void {
   const tag = latestReleaseTag();
   const differ = pinnedMarketplaces(tag).filter(
@@ -356,7 +313,6 @@ function replaceVersionInFile(relPath: string, replacer: (before: string) => str
   console.log(`✓ Updated ${relPath}`);
 }
 
-/** Sets a JSON manifest's `version` after checking the manifest against its upstream schema. */
 function replaceManifestVersion<T extends object>(
   relPath: string,
   validate: ValidateFunction<T>,
@@ -408,9 +364,6 @@ function cmdPrepare(version: string | undefined): void {
   replaceManifestVersion("server.json", validateServerRegistry, version);
   replaceManifestVersion("antigravity/ast-codemap/plugin.json", validateAntigravityPlugin, version);
 
-  // Claude Code reads the manifest's version before the marketplace entry's
-  // (code.claude.com/docs/en/plugins/loading.md, "How Claude Code computes the version"), so
-  // the Claude Code manifest holds the plugin's only version.
   for (const relPath of ["claude/ast-codemap/.claude-plugin/plugin.json"]) {
     replaceVersionInFile(relPath, (raw) => {
       let replaced = false;
@@ -449,10 +402,6 @@ function cmdPrepare(version: string | undefined): void {
   );
 }
 
-/**
- * codemap's diagnostics of its own repository. Every array in the output is a list of findings,
- * so each non-empty one is printed and fails the gate; the output schema owns the list.
- */
 function verifySelfDiagnostics(): void {
   const diag: unknown = JSON.parse(
     execFileSync("./scripts/codemap", ["diagnostics", "--json"], CAPTURE),
@@ -476,18 +425,6 @@ function verifySelfDiagnostics(): void {
   console.log("✓ ./scripts/codemap diagnostics --json -> every finding list is empty");
 }
 
-/**
- * The gates on the repository's files that need neither a build nor an agent install beyond the
- * Claude Code binary the Agent SDK pins: CI runs them as `check:repository`, and
- * `release:verify` runs them first.
- */
-/**
- * The token sums of every stored agent run in the schema-validated benchmark report. A task that
- * hit no quota holds both runs; every run's `total_tokens` counts its `fresh_tokens`; and a run
- * that records the token breakdown adds up: `fresh_tokens = fresh_input_tokens + output_tokens`
- * and `total_tokens = fresh_tokens + cached_input_tokens`. A run measured before the bench
- * recorded the breakdown is named in the output, so the sums it cannot be checked for are visible.
- */
 function verifyBenchTokenSums(): void {
   const problems: string[] = [];
   const withoutBreakdown: string[] = [];
@@ -609,15 +546,13 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
 
   execFileSync("cargo", ["run", "--release", "--example", "agent_vs_codemap"], INHERIT);
 
-  // The dry-run builds the packaged copy. In the shared target directory that build takes the
-  // work tree's own units, and cargo then calls them fresh after a source edit.
   const publishArgs = ["publish", "--dry-run", "--locked", "--target-dir", "target/publish-verify"];
   if (allowDirty) publishArgs.push("--allow-dirty");
   execFileSync("cargo", publishArgs, INHERIT);
 
   execFileSync("npm", ["run", "format:check"], INHERIT);
   execFileSync("npm", ["run", "lint"], INHERIT);
-  // Antigravity documents no installer for a CI runner, so only a local release run holds `agy`.
+  execFileSync("npm", ["run", "check:comments"], INHERIT);
   execFileSync("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"], INHERIT);
 
   execFileSync("npm", ["run", "doctor"], INHERIT);
@@ -626,7 +561,6 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   execFileSync("npm", ["run", "build"], INHERIT);
   execFileSync("npm", ["run", "audit"], INHERIT);
   execFileSync("npm", ["run", "typecheck"], INHERIT);
-  // Last, so a finding here does not hide the result of the gates above.
   verifySelfDiagnostics();
 
   mkdirSync(join(REPO_ROOT, ".blume"), { recursive: true });
@@ -895,7 +829,6 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   });
   const ghRel = ghRelease.data;
   const assetNames = ghRel.assets.map((a) => a.name).toSorted();
-  // release.yml writes SHA256SUMS from every archive it uploads, so it names the expected assets.
   const sumsAsset = ghRel.assets.find((asset) => asset.name === "SHA256SUMS");
   if (sumsAsset === undefined) {
     throw new Error(`GitHub Release ${tag} has no SHA256SUMS asset: ${assetNames.join(", ")}`);
@@ -921,7 +854,6 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     `✓ GitHub Release ${tag} verified (${String(assetNames.length)} assets): ${ghRel.html_url}`,
   );
 
-  // The release's binaries exist now, so the marketplaces can serve it.
   await writeMarketplacePins(tag);
   const pinned = pinnedMarketplaces(tag).map(({ file }) => file);
   execFileSync(

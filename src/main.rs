@@ -1,7 +1,3 @@
-//! `codemap` command line: queries print text (or `--json`), `mcp` serves MCP over stdio, `lsp`
-//! serves Language Server Protocol diagnostics over stdio, and `hook <action>` handles an agent
-//! lifecycle hook event on stdin.
-
 use std::{
     io::{self, Write},
     process::ExitCode,
@@ -54,8 +50,6 @@ impl std::fmt::Display for IndexOutput {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    // First, so the identity names the binary this process started from, even if the file is
-    // replaced while a long-running server runs (`inventory::extractor_identity`).
     inventory::extractor_identity()?;
     match cli.command {
         Command::Mcp => return mcp::serve(),
@@ -167,7 +161,6 @@ fn run(cli: Cli) -> Result<()> {
 fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
-        // A closed stdout (`codemap map | head`) ends the output, not the command.
         Err(e)
             if e.downcast_ref::<io::Error>()
                 .is_some_and(|io| io.kind() == io::ErrorKind::BrokenPipe) =>

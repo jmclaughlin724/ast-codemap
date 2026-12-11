@@ -1,7 +1,3 @@
-//! Tree-sitter extraction for Rust, Python, and Go using upstream `tree-sitter-tags`
-//! (`TagsConfiguration` + `TagsContext` with each grammar's `TAGS_QUERY`) and direct
-//! `tree_sitter::Query` + `QueryCursor` AST queries for imports and tests.
-
 use std::{collections::HashMap, path::Path};
 
 use anyhow::{Context, Result};
@@ -36,7 +32,6 @@ struct GoQueries {
     embed_comment: Query,
 }
 
-/// Shared, read-only Tree-sitter languages, `TagsConfiguration`s, and compiled queries.
 pub struct Configs {
     rust_lang: Language,
     python_lang: Language,
@@ -104,7 +99,6 @@ impl Configs {
     }
 }
 
-/// Per-thread Tree-sitter parser and `TagsContext` state.
 pub struct Worker {
     parser: Parser,
     cursor: QueryCursor,
@@ -135,7 +129,6 @@ fn rust_is_public(node: Node<'_>, src: &str) -> bool {
     false
 }
 
-/// The `attribute` of an `attribute_item` (`#[...]`), its path's last name, and its arguments.
 fn rust_attribute<'t, 's>(attr_item: Node<'t>, src: &'s str) -> Option<(Node<'t>, &'s str)> {
     let attr = attr_item
         .named_child(0)
@@ -149,10 +142,6 @@ fn rust_attribute<'t, 's>(attr_item: Node<'t>, src: &'s str) -> Option<(Node<'t>
     Some((attr, name))
 }
 
-/// Whether an `attribute_item` marks test code: a `test` attribute (`#[test]`, `#[tokio::test]`,
-/// `#[tokio::test(flavor = "multi_thread")]`), or `#[cfg(P)]` where `P` holds only when `test` is
-/// set (the Rust Reference, "Conditional compilation": `all()` holds when every part holds, `any()`
-/// when one does).
 fn rust_attr_is_test(attr_item: Node<'_>, src: &str) -> bool {
     let Some((attr, name)) = rust_attribute(attr_item, src) else {
         return false;
@@ -169,7 +158,6 @@ fn rust_attr_is_test(attr_item: Node<'_>, src: &str) -> bool {
     }
 }
 
-/// The comma-separated predicates of a cfg token tree (`(a, b(c))`), each as its tokens.
 fn cfg_predicates(tree: Node<'_>) -> Vec<Vec<Node<'_>>> {
     let mut cursor = tree.walk();
     let mut predicates: Vec<Vec<Node<'_>>> = vec![Vec::new()];
@@ -188,8 +176,6 @@ fn cfg_predicates(tree: Node<'_>) -> Vec<Vec<Node<'_>>> {
     predicates
 }
 
-/// Whether a cfg predicate holds only when `test` is set: `test`, `all(...)` with such a part, or
-/// `any(...)` whose every part is such a predicate.
 fn cfg_requires_test(predicate: &[Node<'_>], src: &str) -> bool {
     match predicate {
         [name] => slice(src, *name) == "test",
@@ -205,7 +191,6 @@ fn cfg_requires_test(predicate: &[Node<'_>], src: &str) -> bool {
     }
 }
 
-/// The value of a `#[path = "..."]` attribute in front of `item`.
 fn rust_path_attr(item: Node<'_>, src: &str) -> Option<String> {
     let mut prev = item.prev_named_sibling();
     while let Some(sib) = prev {
@@ -257,7 +242,6 @@ fn rust_in_test_mod(mut node: Node<'_>, src: &str) -> bool {
     false
 }
 
-/// The kind a Rust item declares, where its node says more than its `tags.scm` capture.
 fn rust_node_kind(node: Node<'_>) -> Option<SymbolKind> {
     Some(match node.kind() {
         "struct_item" => SymbolKind::Struct,
@@ -273,7 +257,6 @@ fn rust_node_kind(node: Node<'_>) -> Option<SymbolKind> {
     })
 }
 
-/// The kind a Go type declares, where its node says more than its `tags.scm` capture.
 fn go_node_kind(node: Node<'_>) -> Option<SymbolKind> {
     if node.kind() != "type_spec" {
         return None;
@@ -358,7 +341,6 @@ pub fn extract(
     let lines = Lines::new(src);
     let root = tree.root_node();
 
-    // Collect symbol definitions directly from upstream `tree_sitter_tags`.
     let (tags_iter, _had_err) = worker
         .tags_ctx
         .generate_tags(tags_cfg, src.as_bytes(), None)?;
@@ -431,8 +413,6 @@ pub fn extract(
         let include_in_skel = is_direct_declaration_member(lang, node)
             && !(lang == Lang::Rust && rust_in_test_mod(node, src));
         let key = (tag.name_range.start, tag.name_range.end);
-        // `tree-sitter-rust`'s TAGS_QUERY emits both @definition.method and @definition.function
-        // for methods inside a declaration_list; keep "method" when both match the same name span.
         let replace = match by_name_span.get(&key) {
             None => true,
             Some((existing_kind, _, _)) => {
@@ -505,8 +485,6 @@ pub fn extract(
                 &mut worker.cursor,
                 &mut go_items,
             );
-            // "'Go test' recompiles each package along with any files with names matching the file
-            // pattern "*_test.go"" (`go help test`); a function name does not make a test file.
             has_tests = abs
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -545,8 +523,6 @@ pub fn extract(
     })
 }
 
-/// The syntax errors tree-sitter recovered from in a file it still read: one per `ERROR` node and
-/// one per `MISSING` node it inserted (`Node::is_error`, `Node::is_missing`), in line order.
 fn syntax_errors(root: Node<'_>, lines: &Lines) -> Vec<ParseError> {
     let mut out = Vec::new();
     let mut pending = vec![root];
@@ -594,8 +570,6 @@ fn extract_rust_queries(
         if let Some(n) = name_node {
             let inline = rust_inline_ancestry(n, src);
             let line = lines.line_of(n.start_byte());
-            // `#[path = "..."]` names the module's file; the resolver pairs it with the `mod` item
-            // at the same line.
             if let Some(path) = item_node.and_then(|item| rust_path_attr(item, src)) {
                 rust_items.push(RustItem {
                     kind: RustItemKind::ModPath,
@@ -684,13 +658,8 @@ fn extract_rust_queries(
                 .filter(|c| !c.is_whitespace())
                 .collect();
             let (qualifier, tail) = mpath.rsplit_once("::").unwrap_or(("", mpath.as_str()));
-            // The standard library's file macros, and sqlx's file-query macros (sqlx 0.9.1, docs.rs
-            // "Macros"), named bare (in the prelude or imported) or through their own crate only.
             let from_std = matches!(qualifier, "" | "std" | "core" | "::std" | "::core");
             let from_sqlx = matches!(qualifier, "" | "sqlx" | "::sqlx");
-            // `include_str!`, `include_bytes!` and `include!` read a path relative to the current
-            // file; sqlx reads its path relative to `CARGO_MANIFEST_DIR`, as the second argument of
-            // the `_as` forms (`$out_struct:path, $path:literal`) and the first of the others.
             let found = match tail {
                 "include_str" | "include_bytes" | "include" if from_std => {
                     Some((RustItemKind::Include, 0))
@@ -1262,8 +1231,6 @@ mod tests {
         Ok(())
     }
 
-    /// A `cfg` predicate is read from the attribute's syntax tree: `all()` holds when any part needs
-    /// `test`, `any()` when every part does (the Rust Reference, "Conditional compilation").
     #[test]
     fn rust_test_attributes_are_read_from_the_attribute_tree() -> Result<()> {
         for (src, want) in [
@@ -1324,7 +1291,6 @@ mod tests {
         Ok(())
     }
 
-    /// A file tree-sitter recovers from keeps its symbols and reports each error with its line.
     #[test]
     fn recovered_syntax_errors_are_reported_with_their_line() -> Result<()> {
         let x = extract(
@@ -1357,7 +1323,6 @@ mod tests {
         Ok(())
     }
 
-    /// `go test` compiles the files named `*_test.go`; a `Test` function elsewhere is ordinary code.
     #[test]
     fn go_test_files_are_decided_by_their_name() -> Result<()> {
         let src = "package db\n\nimport \"testing\"\n\nfunc TestConnection(t *testing.T) {}\n";

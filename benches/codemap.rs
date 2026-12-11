@@ -1,14 +1,3 @@
-//! Criterion benchmarks over a fixed corpus: facebook/react at a pinned commit, fetched into
-//! `target/bench/react` on first run. Criterion measures single operations in process, and the
-//! `hooks` group times whole `codemap hook` invocations of the built binary
-//! (`CARGO_BIN_EXE_codemap`), as Claude Code runs them.
-//!
-//! Run with `cargo bench`; compare against an earlier run with `cargo bench -- --baseline <name>`
-//! after `cargo bench -- --save-baseline <name>` (criterion's documented baseline flags).
-//!
-//! `main` makes the calls `criterion_main!` makes (criterion 0.8.2 `src/macros.rs`), but returns
-//! a `Result`, so a failed setup or timed step stops the run with its error.
-
 mod support;
 
 use std::{
@@ -30,9 +19,6 @@ use codemap::{
 };
 use criterion::{BenchmarkGroup, Criterion, measurement::WallTime};
 
-/// Benchmarks `step` under `name`, where each call runs one iteration and returns the time to
-/// count, so a step can leave its setup untimed. Iterations stop at the first error, which this
-/// returns once Criterion finishes the benchmark.
 fn bench_steps(
     group: &mut BenchmarkGroup<'_, WallTime>,
     name: &str,
@@ -60,22 +46,18 @@ fn bench_steps(
     }
 }
 
-/// The time `op` takes, with its output kept from the optimizer.
 fn timed<T>(op: impl FnOnce() -> Result<T>) -> Result<Duration> {
     let start = Instant::now();
     black_box(op()?);
     Ok(start.elapsed())
 }
 
-/// The corpus's tracked files, work-tree relative.
 fn tracked_files(dir: &Path) -> Result<Vec<String>> {
     let out = String::from_utf8(support::git(dir, &["ls-files"])?)
         .context("git ls-files printed a path that is not UTF-8")?;
     Ok(out.lines().map(str::to_string).collect())
 }
 
-/// A CODEOWNERS file with one rule per directory that holds tracked files, plus `*.md`: the
-/// shape of a large monorepo's ownership file, built from the corpus itself.
 fn codeowners_for(files: &[String]) -> String {
     let mut dirs: Vec<&str> = files
         .iter()
@@ -112,7 +94,6 @@ fn codeowners(c: &mut Criterion, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The work tree at `dir`, which must be one.
 fn work_tree(dir: &Path) -> Result<Repo> {
     Repo::discover(dir)?.with_context(|| format!("{} is not a git work tree", dir.display()))
 }
@@ -125,7 +106,6 @@ fn index(c: &mut Criterion, dir: &Path) -> Result<()> {
     group
         .sample_size(10)
         .measurement_time(Duration::from_secs(30));
-    // Each iteration empties the index first; only the sync is timed.
     bench_steps(&mut group, "first_sync", || {
         inventory::reset(&mut store)?;
         timed(|| inventory::sync(&repo, &mut store, &ex))
@@ -144,7 +124,6 @@ fn index(c: &mut Criterion, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// One `codemap hook <action>` run with `input` on stdin.
 fn hook(action: &str, input: &str) -> Result<()> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_codemap"))
         .args(["hook", action])
@@ -224,8 +203,6 @@ fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
         })
     };
     let pre_edit = pre_edit_in("bench".to_string())?;
-    // The index keeps each session's noted files, so a first edit needs a session id no earlier
-    // run used.
     let run = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("the system clock is before 1970")?
@@ -260,15 +237,12 @@ fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
         session_id: "bench".to_string(),
         transcript_path: "/t".to_string(),
     })?;
-    // Warm the index, and note the file once so `pre_edit_repeat` measures the repeat-edit path.
     hook("session-start", &session_start)?;
     hook("pre-edit", &pre_edit)?;
     let mut group = c.benchmark_group("hooks");
     bench_steps(&mut group, "session_start", || {
         timed(|| hook("session-start", &session_start))
     })?;
-    // Each iteration edits in a new session, so the hook takes the first-edit path: it syncs the
-    // index and injects the file's context. Only the hook run is timed.
     bench_steps(&mut group, "pre_edit_first", || {
         first_edits += 1;
         let input = pre_edit_in(format!("bench-first-{run}-{first_edits}"))?;
@@ -284,8 +258,6 @@ fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
     hook("session-end", &session_end)
 }
 
-/// History benchmark over the generated co-change fixture (`support::history_fixture`), because
-/// the React corpus is a `--depth 1` shallow clone.
 fn history_bench(c: &mut Criterion) -> Result<()> {
     let repo = work_tree(&support::history_fixture()?)?;
     let mut store = Store::open(&repo.db_path)?;

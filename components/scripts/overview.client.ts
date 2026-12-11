@@ -1,8 +1,3 @@
-/**
- * Browser script of `VisualOverview.astro`: the pixel field behind the hero, the sample terminal
- * queries, the agent lifecycle stage tabs and the motion toggle.
- */
-
 import {
   fillText,
   markSelected,
@@ -11,7 +6,6 @@ import {
   requiredElement,
 } from "./tab-fields.ts";
 
-/** Side of one pixel-field cell, in CSS pixels. */
 const CELL = 32;
 const BURST_MS = 680;
 
@@ -22,9 +16,7 @@ interface Burst {
 }
 
 interface PixelField {
-  /** Lights the cell under a pointer position. */
   trace: (clientX: number, clientY: number) => void;
-  /** Starts an expanding ring from a viewport position. */
   burst: (clientX: number, clientY: number) => void;
 }
 
@@ -64,7 +56,6 @@ function createPixelField(root: HTMLElement, canvas: HTMLCanvasElement): PixelFi
   };
 
   const fillCell = (column: number, row: number, alpha: number): void => {
-    // The theme owns the brand colour (`theme.css`, `--brand`), in light and dark mode alike.
     context.fillStyle = getComputedStyle(root).getPropertyValue("--brand");
     context.globalAlpha = alpha;
     context.fillRect(column * CELL + 1, row * CELL + 1, CELL - 1, CELL - 1);
@@ -171,7 +162,6 @@ function showQuery(root: HTMLElement, chip: Element): void {
 function showStage(root: HTMLElement, tab: Element): void {
   markSelected(root, "[data-vo-stage]", "data-vo-stage", requiredAttribute(tab, "data-vo-stage"));
   fillText(root, "data-vo-stage-fill", tab);
-  // Only stages with a measured default-search figure carry these two attributes.
   const defaultValue = tab.getAttribute("data-default-value");
   const defaultBarWidth = tab.getAttribute("data-default-bar-width");
   const measure = requiredElement(root, "#cm-vo-stage-def-measure");

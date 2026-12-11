@@ -1,15 +1,4 @@
 #!/usr/bin/env oxnode
-/**
- * Generate a shareable "Repo X-Ray Receipt" (both copy-pasteable Unicode ASCII
- * and a 1200×675 Runlit-styled PNG card) for any codemap-indexed git repository,
- * or for the pinned facebook/react benchmark corpus.
- *
- * Usage:
- *   npm run marketing:receipt                        # live run on this repo (ast-codemap)
- *   npm run marketing:receipt -- /path/to/repo       # live run on any initialized git repo
- *   npm run marketing:receipt -- --preset react      # live run on the pinned facebook/react bench corpus
- *   npm run marketing:receipt -- --all-presets       # generate both ast-codemap + facebook/react
- */
 
 import { execFileSync } from "node:child_process";
 import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
@@ -86,7 +75,6 @@ interface ReceiptData {
   };
 }
 
-/** A repository path that fits `maxLen`: the path, its last two segments, or its file name. */
 function compactPath(p: string | undefined, maxLen: number): string {
   if (!p) return "N/A";
   if (p.length <= maxLen) return p;
@@ -130,14 +118,12 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
     }
     topImpact = impact;
   }
-  // Wall time of the four CLI calls above, each one a process start and an index sync.
   const queryMs = Math.round(performance.now() - t0);
 
   const project: unknown = JSON.parse(execFileSync(CODEMAP_BIN, ["project", "--json"], codemap));
   if (!validateProjectInfo(project)) {
     throw new Error(`codemap project --json: ${ajv2020.errorsText(validateProjectInfo.errors)}`);
   }
-  // The three languages with the most indexed source files.
   const langs = Object.entries(project.languages)
     .toSorted(([, a], [, b]) => b - a)
     .slice(0, 3)

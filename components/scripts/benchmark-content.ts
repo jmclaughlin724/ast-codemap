@@ -1,10 +1,3 @@
-/**
- * The text `BenchmarkDeck.astro` renders: the five accuracy tasks, the headless agent cards for
- * every task and token-accounting mode, and the Criterion rows. The copy lives here; each figure
- * in it comes from the data files, and every accuracy figure from `oracle-measurements.json`
- * except co-change, whose ground truth is the pairs the history fixture plants.
- */
-
 import { posix } from "node:path";
 import type {
   AgentBenchSummary,
@@ -48,7 +41,6 @@ export interface Stat {
 
 export interface AccuracySide {
   score: string;
-  /** Share found, in percent. */
   pct: number;
   description: string;
   stats: Stat[];
@@ -62,10 +54,6 @@ export interface AccuracyTask {
   withCodemap: AccuracySide;
 }
 
-/**
- * One side of an accuracy task: a candidate's answer set graded against the oracle set of
- * `oracle-measurements.json`.
- */
 function gradedSide(
   comparison: OracleComparison,
   unit: string,
@@ -216,20 +204,15 @@ export function accuracyTasks(): AccuracyTask[] {
 }
 
 export interface MicroRow {
-  /** Criterion id, `<group>/<benchmark>`. */
   name: string;
   latency: string;
-  /** CSS width of the bar on a log scale against the slowest benchmark. */
   barWidth: string;
-  /** True when the median is under the 15 ms the deck colours as fast. */
   fast: boolean;
-  /** Lower-case text the filter field matches against. */
   search: string;
 }
 
 const FAST_MS = 15;
 
-/** One row per measured Criterion benchmark, fastest first. */
 export function microRows(): MicroRow[] {
   const slowestLog = Math.log10(Math.max(...widgets.micro.map((bench) => bench.median_ms)) + 1);
   const median = new Intl.NumberFormat("en-US", {
@@ -261,7 +244,6 @@ export interface HeadlessTab {
 
 const ALL_TASKS: HeadlessTab = { id: "all", label: "All Measured" };
 
-/** The all-tasks aggregate, then one tab per task the report lists. */
 export function headlessTaskTabs(): HeadlessTab[] {
   return [ALL_TASKS, ...report.tasks.map((task) => ({ id: task.id, label: task.label }))];
 }
@@ -277,20 +259,17 @@ interface AgentCardHeader {
   subtitle: string;
 }
 
-/** An agent whose codemap run of the selected task hit its account quota. */
 export interface QuotaCard extends AgentCardHeader {
   kind: "quota";
   badge: string;
   defaultTokens: string;
   note: string | undefined;
-  /** Labels of the tabs that hold a complete comparison for this agent. */
   completeTabs: string[];
 }
 
 export interface ComparisonCard extends AgentCardHeader {
   kind: "comparison";
   badge: string;
-  /** True when the codemap run used no more tokens than the default run. */
   saved: boolean;
   defaultBarWidth: string;
   codemapBarWidth: string;
@@ -299,7 +278,6 @@ export interface ComparisonCard extends AgentCardHeader {
   codemapTokens: string;
   codemapSeconds: string;
   breakdown: Stat[];
-  /** The agent's note, shown in place of the turns line when it completed only some tasks. */
   footnote: string | undefined;
   turns: string;
 }
@@ -332,7 +310,6 @@ export interface CompleteRuns {
 interface Comparison {
   default: ModeTotals;
   codemap: ModeTotals;
-  /** Present when the runs report input, cache and output tokens separately. */
   defaultDetail: TokenDetail | undefined;
   codemapDetail: TokenDetail | undefined;
   defaultRecallPct: number | undefined;
@@ -351,7 +328,6 @@ function completeRuns(entry: TaskComparison | undefined): CompleteRuns | undefin
   return { default: entry.default, codemap: entry.codemap };
 }
 
-/** The tasks an agent ran in both modes, in the report's task order. */
 export function agentRuns(agent: AgentBenchSummary): CompleteRuns[] {
   return report.tasks.flatMap((task) => {
     const pair = completeRuns(agent.tasks[task.id]);
@@ -359,10 +335,6 @@ export function agentRuns(agent: AgentBenchSummary): CompleteRuns[] {
   });
 }
 
-/**
- * Both runs of one task, or `undefined` when the agent's codemap run hit its account quota. A task
- * that is not quota-limited must hold both runs.
- */
 export function taskRuns(agent: AgentBenchSummary, task: TaskId): CompleteRuns | undefined {
   const entry = benchComparison(agent, task);
   if (entry.quota_limited === true) {
@@ -396,7 +368,6 @@ function addDetail(sum: TokenDetail, run: RunMetrics): TokenDetail {
 
 const NO_DETAIL: TokenDetail = { freshInput: 0, cached: 0, output: 0, toolCalls: 0 };
 
-/** Per-kind token sums over the runs whose default run reports them; `undefined` when none does. */
 function tokenDetail(runs: CompleteRuns[], mode: "default" | "codemap"): TokenDetail | undefined {
   const detailed = runs.filter((pair) => pair.default.fresh_input_tokens !== undefined);
   if (detailed.length === 0) {
@@ -490,7 +461,6 @@ function subtitle(agent: AgentBenchSummary, detail: string | undefined): string 
   return [agent.cli, detail].filter((part) => part !== undefined).join(" · ");
 }
 
-/** `partial` marks the all-tasks card of an agent that completed only some tasks. */
 function comparisonCard(
   agent: AgentBenchSummary,
   logo: string,
@@ -560,10 +530,6 @@ function taskCard(
   return comparisonCard(agent, logo, taskComparison(runs), metric, false);
 }
 
-/**
- * One panel per task tab and token-accounting mode. Agents that completed every task come first;
- * within that, they keep the report's order. `logoUrl` resolves an agent's logo path for the page.
- */
 export function headlessPanels(logoUrl: (logo: string) => string): HeadlessPanel[] {
   const agents = measuredAgents(report).toSorted(
     (a, b) => b.completed_task_count - a.completed_task_count,
@@ -598,12 +564,10 @@ export interface PayloadRow {
   defaultValue: string;
   codemapLabel: string;
   codemapValue: string;
-  /** CSS width of the codemap bar: its tokens as a share of the default payload's. */
   codemapBarWidth: string;
 }
 
 export interface PayloadFootprint {
-  /** Smallest and largest token ratio across the three payloads. */
   range: string;
   rows: PayloadRow[];
 }
@@ -615,7 +579,6 @@ interface PayloadLabels {
   payload: BlastRadiusPayload | PackageMapPayload | SymbolLookupPayload;
 }
 
-/** What each default search and each codemap call puts in the context window, in tokens and bytes. */
 export function payloadFootprint(): PayloadFootprint {
   const payloads = report.payloads;
   const labelled: PayloadLabels[] = [

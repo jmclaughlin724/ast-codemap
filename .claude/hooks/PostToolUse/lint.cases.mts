@@ -1,8 +1,3 @@
-/**
- * Cases of the `PostToolUse` `lint` action, fed to the runner as Claude Code feeds them. Each case
- * writes its file under `target/hook-cases/`, which git ignores, and checks what the runner printed.
- */
-
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,7 +6,6 @@ import { PROJECT_ROOT } from "../protocol/event.mts";
 
 const DIR = join(PROJECT_ROOT, "target", "hook-cases", "lint");
 
-/** Feeds an edit of `file`, written with `text`, and fails unless `check` accepts the output. */
 function edited(
   file: string,
   text: string,

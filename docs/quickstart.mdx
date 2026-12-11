@@ -61,6 +61,8 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks sta
     # cargo binstall ast-codemap
     ```
 
+    The standalone installers read two environment variables: `CODEMAP_VERSION` installs that version instead of the latest release, and `CODEMAP_INSTALL_DIR` sets the install directory, which is `.local/bin` in your home directory by default.
+
     `codemap` reads git history in process with `gix`, so it needs no `git` executable; it runs `cargo metadata` only when it indexes a Rust workspace, so `cargo` must be on `PATH` for that. When using a native agent plugin, the tracked launchers (`scripts/codemap` and `scripts/codemap.ps1`) also auto-download the matching prebuilt release binary with no Rust toolchain required.
 
   </Step>

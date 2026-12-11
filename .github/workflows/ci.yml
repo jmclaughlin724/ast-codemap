@@ -27,8 +27,6 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
-      # On Unix this runs plugin_folder_launchers_run_a_release_binary_or_name_the_release, which
-      # runs every plugin folder's POSIX launcher with no codemap on PATH.
       - name: Test
         run: cargo test
       - name: Verify crates.io package (dry-run)
@@ -43,17 +41,12 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $ver.StartsWith('codemap ')) {
             throw "codemap.ps1 --version failed: $ver"
           }
-          # The Codex plugin folder holds no source, so with no codemap on PATH and no download
-          # its launcher stops with exit 1 and names the release.
           $env:CODEMAP_NO_DOWNLOAD = "1"
           $env:PLUGIN_DATA = Join-Path $env:RUNNER_TEMP "codemap-plugin-data"
-          # A child pwsh, as the Codex manifest's commandWindows runs it, so 2>&1 captures stderr.
           $out = (& pwsh -NoProfile -File ./codex/ast-codemap/scripts/codemap.ps1 --version 2>&1 | Out-String)
           if ($LASTEXITCODE -ne 1 -or -not $out.Contains("binary for this plugin") -or -not $out.Contains("/releases/tag/v")) {
             throw "codex/ast-codemap/scripts/codemap.ps1 must stop with exit 1 and name the release, got $LASTEXITCODE`: $out"
           }
-          # GitHub appends `exit $LASTEXITCODE` to a pwsh step (workflow syntax, "Exit codes and error
-          # action preference"), which would report the probe's intended exit 1; each check above throws.
           exit 0
 
   msrv:
@@ -81,7 +74,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # The release tags, which the marketplace-pin check reads.
           fetch-depth: 0
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
@@ -104,12 +96,12 @@ jobs:
           npm run format:check
           npm run lint
           npm run typecheck
-      # The Agent SDK's platform package holds the claude binary at the version the lockfile pins.
+      - name: Comment rule cases
+        run: npm run check:comments
       - name: Manifests, plugin copies, marketplace pins, and Claude Code validators
         run: |
           sdk_claude=$(dirname "$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json')")")
           PATH="$sdk_claude:$PATH" npm run check:repository
-      # The project hooks' generated files and settings match their actions, and the hook cases pass.
       - name: Project Claude Code hooks
         run: npm run check:hooks
       - name: Doctor, check, validate, build, and audit docs

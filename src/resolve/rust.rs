@@ -1,6 +1,3 @@
-//! Rust file edges from the module tree, `use` paths, inline qualified paths, and
-//! `CARGO_BIN_EXE_<bin>` test references.
-
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
@@ -14,15 +11,11 @@ use crate::{
     store::ImportKind,
 };
 
-/// Result of querying `cargo metadata --no-deps` across all Cargo manifests in a work tree.
-/// Healthy workspaces still succeed when one manifest in a multi-workspace repo is broken.
 pub struct WorkspacesResult {
     pub workspaces: Vec<Metadata>,
     pub notes: Vec<String>,
 }
 
-/// `cargo metadata --no-deps` for every workspace reachable from `manifests` (work-tree relative
-/// Cargo.toml paths), one run per workspace.
 pub fn workspaces(root: &Path, manifests: &[&str]) -> WorkspacesResult {
     let mut sorted: Vec<&str> = manifests.to_vec();
     sorted.sort_by_key(|m| (m.matches('/').count(), *m));
@@ -61,20 +54,13 @@ pub fn workspaces(root: &Path, manifests: &[&str]) -> WorkspacesResult {
     }
 }
 
-/// A crate as `use` paths name it: a cargo target inside the work tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Crate {
-    /// Crate name as written in paths (cargo turns `-` in target names into `_`).
     pub name: String,
-    /// Root source file, work-tree relative.
     pub root: String,
-    /// Owning package's `Cargo.toml` directory, work-tree relative (`""` at repo root).
     pub manifest_dir: String,
-    /// Library or proc-macro target (nameable from other crates).
     pub lib: bool,
-    /// Binary target (nameable via `CARGO_BIN_EXE_<raw_name>`).
     pub bin_name: Option<String>,
-    /// Per-package dependency name aliases (`use` ident -> target package crate name).
     pub deps: Vec<(String, String)>,
 }
 
@@ -96,7 +82,6 @@ pub fn crates(root: &Path, workspaces: &[Metadata]) -> Vec<Crate> {
                     (alias, actual)
                 })
                 .collect();
-            // A package's own bin/test/bench/example targets can import its own lib target.
             for t in &p.targets {
                 if t.is_lib() || t.is_proc_macro() {
                     let lib_name = t.name.replace('-', "_");
@@ -131,21 +116,18 @@ pub fn crates(root: &Path, workspaces: &[Metadata]) -> Vec<Crate> {
     out
 }
 
-/// A stored [`RustItem`] with the file it was extracted from.
 pub struct Item {
     pub file_id: i64,
     pub path: String,
     pub item: RustItem,
 }
 
-/// An import of the file `src` (a file id).
 #[derive(Debug)]
 pub struct Linked {
     pub src: i64,
     pub import: Import,
 }
 
-/// A module: its crate (index into the crate list) and path from the crate root.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Module {
     krate: usize,
@@ -161,7 +143,6 @@ impl Module {
     }
 }
 
-/// A file module reached while walking a crate's module tree.
 struct Reached {
     file: String,
     module: Module,
@@ -171,7 +152,6 @@ fn is_mod_rs(file: &str, roots: &HashSet<&str>) -> bool {
     roots.contains(file) || file.ends_with("/mod.rs") || file == "mod.rs"
 }
 
-/// Candidate files for `mod name;` declared in `file` inside the inline modules `inline`.
 pub fn mod_candidates(file: &str, inline: &[String], name: &str, mod_rs: bool) -> [String; 2] {
     let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
     let mut parts: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
@@ -195,11 +175,6 @@ pub fn mod_candidates(file: &str, inline: &[String], name: &str, mod_rs: bool) -
     [join(format!("{name}.rs")), join(format!("{name}/mod.rs"))]
 }
 
-/// The file `#[path = "..."]` names for `mod name;` declared in `file` inside the inline modules
-/// `inline` (the Rust Reference, "The `path` attribute"): relative to the source file's directory;
-/// inside inline module blocks the inline modules are directories, after a directory named for the
-/// module itself when `file` is not a mod-rs file. A `#[path]` on an inline module block is not
-/// read, so a `mod name;` inside one resolves as if it had none.
 pub fn path_attr_target(file: &str, inline: &[String], path: &str, mod_rs: bool) -> Option<String> {
     let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
     let mut base: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
@@ -230,8 +205,6 @@ fn nearest_manifest_dir<'a>(path: &str, manifest_dirs: &'a [String]) -> &'a str 
     }
 }
 
-/// Resolve `mod`, `use`, inline `path`, `CARGO_BIN_EXE_`, `include_str!`/`include_bytes!`, and
-/// `sqlx::query_file*!` items into file edges.
 pub fn link(
     files: &HashSet<String>,
     all_files: &HashSet<String>,
@@ -600,7 +573,6 @@ mod tests {
         Ok(())
     }
 
-    /// The tables of the Rust Reference, "The `path` attribute".
     #[test]
     fn path_attributes_follow_the_reference() -> anyhow::Result<()> {
         use anyhow::bail;

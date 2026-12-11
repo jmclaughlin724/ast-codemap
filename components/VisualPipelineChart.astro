@@ -50,7 +50,6 @@ const hookWidth = (
 ---
 
 <div class="cm-rl-vp not-prose my-6 grid gap-5" id="cm-vp-root">
-  <!-- Panel 1: Incremental Sync Pipeline & Skeleton Compression -->
   <section class="co-card grid gap-5 p-5 sm:p-6" aria-label="Interactive incremental sync pipeline">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
@@ -87,7 +86,6 @@ const hookWidth = (
     </div>
 
     <div class="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
-      <!-- Orthogonal 6-stage Runlit trace diagram on .co-dots -->
       <div class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
         <svg viewBox="0 0 640 216" class="block h-auto w-full min-w-[500px]" role="img" aria-label="Six-stage incremental sync trace showing which stages execute or short-circuit">
           <g id="cm-vp-s1" class="vp-stage" data-vp-stage="1">
@@ -134,7 +132,6 @@ const hookWidth = (
         </svg>
       </div>
 
-      <!-- Right: Latency readout + compression bars -->
       <div class="grid gap-3">
         <div class="rounded-[14px] bg-panel p-5 text-panel-foreground">
           <div class="flex items-baseline justify-between gap-2">
@@ -180,7 +177,6 @@ const hookWidth = (
     </div>
   </section>
 
-  <!-- Panel 2: Pure Barrel Pruning & Load-Time Cycle Filtering -->
   <section class="co-card grid gap-4 p-5 sm:p-6" aria-label="Interactive barrel pruning and type-only cycle filter diagram">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
@@ -226,7 +222,6 @@ const hookWidth = (
         <text x="347" y="104" text-anchor="middle" class="gt">Barrel: index.ts</text>
         <text x="347" y="124" text-anchor="middle" class="gs">AuthBadge · CalcBtn</text>
 
-        <!-- True consumer -->
         <path d="M430 94 H496 V38 H560" fill="none" stroke="var(--brand)" stroke-width="1.8" />
         <text x="496" y="30" text-anchor="middle" class="gl" fill="var(--brand-ink)">{"{ AuthBadge }"}</text>
         <rect x="560" y="12" width="324" height="54" rx="10" fill="var(--popover)" stroke="var(--brand)" stroke-width="1.8" />
@@ -234,7 +229,6 @@ const hookWidth = (
         <text x="868" y="42" text-anchor="end" class="gbadge" fill="var(--brand-ink)">IMPACTED · TRUE</text>
         <text x="578" y="54" class="gs">Imports matching symbol AuthBadge</text>
 
-        <!-- Disjoint consumer -->
         <path d="M430 110 H560" class="vp-gedge" id="cm-vp-e-disjoint" data-vp-graph-part />
         <text x="496" y="101" text-anchor="middle" class="gl">{"{ CalcBtn }"}</text>
         <rect x="560" y="84" width="324" height="54" rx="10" class="vp-gnode" id="cm-vp-n-disjoint" data-vp-graph-part />
@@ -242,7 +236,6 @@ const hookWidth = (
         <text x="868" y="114" text-anchor="end" class="gbadge" id="cm-vp-b-disjoint" data-vp-graph-badge data-vp-graph-fill="disjoint-badge">{selectedGraph.disjointBadge}</text>
         <text x="578" y="126" class="gs">Imports disjoint symbol CalcBtn</text>
 
-        <!-- Type-only import -->
         <path d="M430 126 H496 V184 H560" class="vp-gedge" id="cm-vp-e-type" data-vp-graph-part />
         <text x="496" y="176" text-anchor="middle" class="gl">import type</text>
         <rect x="560" y="156" width="324" height="54" rx="10" class="vp-gnode" id="cm-vp-n-type" data-vp-graph-part />

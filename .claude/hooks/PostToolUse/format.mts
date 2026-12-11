@@ -1,11 +1,3 @@
-/**
- * Formats the file an edit tool wrote, after `lint` fixed it. Oxfmt formats what it supports
- * through the repository's `format` script. A `.rs` file goes to `rustfmt` with its crate's edition
- * as `cargo metadata` resolves it, because `cargo fmt` formats every file of the crate, other
- * sessions' edits included, and `rustfmt` alone parses with the 2015 edition ("let chains are only
- * allowed in Rust 2024 or later", rustfmt 1.11.0 on `src/inventory.rs`).
- */
-
 import { existsSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
@@ -16,10 +8,6 @@ import { runCommand } from "../commands/process.mts";
 import { PROJECT_ROOT, editedFile, finding } from "../protocol/event.mts";
 import type { Action } from "../protocol/event.mts";
 
-/**
- * The fields of `cargo metadata --format-version 1` this action reads: each package's manifest
- * and resolved edition (doc.rust-lang.org/cargo/commands/cargo-metadata.html, "JSON format").
- */
 interface CargoMetadata {
   packages: { manifest_path: string; edition: string }[];
 }
@@ -40,7 +28,6 @@ const metadataSchema: JSONSchemaType<CargoMetadata> = {
 };
 const decodeMetadata = new Ajv().compile(metadataSchema);
 
-/** The nearest `Cargo.toml` at or above `dir`, inside the project. */
 function crateManifest(dir: string): string | undefined {
   const manifest = join(dir, "Cargo.toml");
   if (existsSync(manifest)) {
@@ -50,7 +37,6 @@ function crateManifest(dir: string): string | undefined {
   return dir === PROJECT_ROOT || parent === dir ? undefined : crateManifest(parent);
 }
 
-/** The edition `cargo metadata` resolves for the package whose manifest is `manifest`. */
 function edition(manifest: string): string | undefined {
   const result = runCommand([
     "cargo",

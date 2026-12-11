@@ -1,10 +1,3 @@
-//! Language server over stdio (tower-lsp-server). It reports a file's unresolved imports and
-//! `.codemap.toml` boundary violations as diagnostics when an editor opens or saves the file.
-//!
-//! The index reads files from disk, so the diagnostics describe the saved file, not unsaved edits.
-//! The service wiring, the choice between pull and push diagnostics and the detached refresh
-//! request follow Oxc's `oxc_language_server` (MIT; see `LICENSE-oxc`).
-
 use std::{
     collections::HashMap,
     path::Path,
@@ -36,24 +29,18 @@ use crate::{
     repo::{CONFIG_FILE, LOCAL_CONFIG_FILE, MissingConfig, Repo},
 };
 
-/// What the client supports, read once from `initialize`.
 #[derive(Clone, Copy)]
 struct ClientSupport {
-    /// The client pulls diagnostics and pulls them again on `workspace/diagnostic/refresh`.
-    /// Without both, the server publishes them.
     pull: bool,
-    /// The client accepts file watcher registrations.
     watch: bool,
 }
 
-/// The import problems of the file at `path`, after bringing its repository's index up to date.
 fn file_diagnostics(indexer: &Indexer, path: &Path) -> Result<Vec<Diagnostic>> {
     let Some(dir) = path.parent() else {
         bail!("{} is not a file in a directory", path.display());
     };
     let repo = match Repo::discover(dir) {
         Ok(Some(repo)) => repo,
-        // Outside a git work tree, or in one without a config file: codemap does not index it.
         Ok(None) => return Ok(Vec::new()),
         Err(e) if e.downcast_ref::<MissingConfig>().is_some() => return Ok(Vec::new()),
         Err(e) => return Err(e),
@@ -65,9 +52,6 @@ fn file_diagnostics(indexer: &Indexer, path: &Path) -> Result<Vec<Diagnostic>> {
             repo.root.display()
         );
     };
-    // The lines of the problems refer to the content the sync indexed, so the text that places them
-    // is read before the sync and used only when the indexed content hash matches it. A save
-    // between the two reads it again.
     for _ in 0..READ_ATTEMPTS {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let store = indexer.synced_store(&repo)?;
@@ -103,12 +87,8 @@ fn file_diagnostics(indexer: &Indexer, path: &Path) -> Result<Vec<Diagnostic>> {
     bail!("{rel} changed during each of {READ_ATTEMPTS} reads")
 }
 
-/// How many times [`file_diagnostics`] reads a file that changes while it is indexed.
 const READ_ATTEMPTS: usize = 3;
 
-/// The LSP range that covers line `line` of `text`. The index counts lines from 1 and ends a line
-/// at `\n`; LSP counts from 0, also ends a line at a lone `\r`, and measures a column in UTF-16
-/// code units.
 fn line_range(text: &str, line: u32) -> Option<Range> {
     let before = usize::try_from(line).ok()?.checked_sub(1)?;
     let start = match before {
@@ -133,23 +113,12 @@ struct Backend {
     client: Client,
     indexer: Arc<Indexer>,
     support: OnceLock<ClientSupport>,
-    /// Open documents, each with the number of the last publish started for it. In push mode
-    /// their diagnostics are published again when a file is saved or a config file changes, and
-    /// cleared at shutdown. The framework runs several handlers at once (`tower-lsp-server`
-    /// `transport.rs`, `buffer_unordered`), so a publish sends only while it holds this lock and
-    /// is still the document's last: one that finishes after a close, or after a later publish
-    /// for the same document, sends nothing.
     open: tokio::sync::Mutex<HashMap<Uri, u64>>,
-    /// The number of the next publish.
     next_publish: AtomicU64,
-    /// Set by the `shutdown` request. LSP requires exit code 1 when the session ends without it.
     shut_down: Arc<AtomicBool>,
 }
 
 impl Backend {
-    /// What the client supports. The framework answers every request that arrives before
-    /// `initialize` itself and calls no handler for it (`tower-lsp-server` `service/layers.rs`,
-    /// `Normal::call`), so a handler that finds no value reports it as a defect in this module.
     async fn support(&self) -> Option<ClientSupport> {
         let support = self.support.get().copied();
         if support.is_none() {
@@ -168,7 +137,6 @@ impl Backend {
     }
 
     async fn diagnostics(&self, uri: &Uri) -> Result<Vec<Diagnostic>> {
-        // Only files on disk are indexed, so a document of another scheme has nothing to report.
         let Ok(path) = uri.to_file_path() else {
             return Ok(Vec::new());
         };
@@ -178,9 +146,6 @@ impl Backend {
             .context("the diagnostics task failed")?
     }
 
-    /// Publish the diagnostics of `uri` if, when they are ready, it is still open and no later
-    /// publish for it has started. The diagnostics describe the file on disk, which LSP versions
-    /// do not number (the server takes no `didChange`), so they carry no `version`.
     async fn publish(&self, uri: Uri) {
         let number = self.next_publish.fetch_add(1, Ordering::Relaxed);
         match self.open.lock().await.get_mut(&uri) {
@@ -198,8 +163,6 @@ impl Backend {
         }
     }
 
-    /// Publish the diagnostics of every open document again. A save or a config change can
-    /// change what resolves in any of them, not only in the file that changed.
     async fn publish_open(&self) {
         let uris: Vec<Uri> = self.open.lock().await.keys().cloned().collect();
         for uri in uris {
@@ -208,7 +171,6 @@ impl Backend {
     }
 }
 
-/// The `initialize` answer for a client that supports `support`.
 fn initialize_result(support: ClientSupport) -> InitializeResult {
     InitializeResult {
         server_info: Some(ServerInfo {
@@ -223,8 +185,6 @@ fn initialize_result(support: ClientSupport) -> InitializeResult {
                 })),
                 ..Default::default()
             })),
-            // An import resolves or not depending on other files, so the client pulls a document
-            // again when another one changes.
             diagnostic_provider: support.pull.then(|| {
                 DiagnosticProvider::DiagnosticOptions(DiagnosticOptions {
                     inter_file_dependencies: true,
@@ -252,11 +212,6 @@ impl LanguageServer for Backend {
             .and_then(|w| w.did_change_watched_files.as_ref())
             .and_then(|f| f.dynamic_registration)
             == Some(true);
-        // "The initialize request may only be sent once" (LSP 3.17). The framework rejects a
-        // second one that arrives after the first is answered, but runs one that arrives while the
-        // first is still running, and sets its state back to uninitialized when that call fails
-        // (`tower-lsp-server` `service/layers.rs`, `InitializeService::call`), which would refuse
-        // every later request. So a concurrent second call gets the first call's answer.
         let support = *self.support.get_or_init(|| ClientSupport { pull, watch });
         Ok(initialize_result(support))
     }
@@ -341,9 +296,6 @@ impl LanguageServer for Backend {
             self.publish_open().await;
             return;
         }
-        // The refresh is a request that the client may answer only after it has pulled again from
-        // this server. Awaiting it here would hold a request slot for that whole round trip, so it
-        // runs detached.
         let client = self.client.clone();
         tokio::spawn(async move {
             if let Err(e) = client.workspace_diagnostic_refresh().await {
@@ -385,9 +337,6 @@ impl LanguageServer for Backend {
     }
 }
 
-/// Serve the language server over stdio until the client sends `exit` or closes the connection.
-/// Fails when that happens without a `shutdown` request, so the process exits with code 1 as LSP
-/// requires.
 pub fn serve() -> Result<()> {
     let indexer = Arc::new(Indexer::new()?);
     let shut_down = Arc::new(AtomicBool::new(false));
@@ -437,16 +386,12 @@ mod tests {
         let cases = [
             ("ab\ncd\n", 1, Some((0, 0, 2))),
             ("ab\ncd\n", 2, Some((1, 0, 2))),
-            // The line after the last `\n` exists and is empty.
             ("ab\ncd\n", 3, Some((2, 0, 0))),
             ("ab\ncd\n", 4, None),
             ("ab\ncd\n", 0, None),
-            // A CRLF is one line break and its `\r` is not part of the line.
             ("ab\r\ncd\r\n", 2, Some((1, 0, 2))),
-            // The index does not count a lone `\r`; LSP does.
             ("a\rb\ncd", 2, Some((2, 0, 2))),
             ("a\rb\ncd", 1, Some((0, 0, 1))),
-            // A character outside the Basic Multilingual Plane is two UTF-16 code units.
             ("\u{1F600}x\n", 1, Some((0, 0, 3))),
         ];
         for (text, line, expected) in cases {

@@ -1,10 +1,3 @@
-//! Native Go import resolution from `go.mod` (`gomod-parser`) and Tree-sitter `import_spec` items.
-//!
-//! Resolves intra-module package imports to the non-test `.go` files in the target package
-//! directory, links test `.go` files (AST `has_tests = true`) to non-test `.go` files in the
-//! same package directory, marks stdlib and external modules as `external = true`, and flags
-//! missing intra-module package paths as unresolved imports.
-
 use std::{
     collections::{BTreeSet, HashMap},
     path::Path,
@@ -22,15 +15,12 @@ use crate::{
     store::ImportKind,
 };
 
-/// Parsed metadata from a `go.mod` file via `gomod_parser::GoMod`.
 #[derive(Debug, Default, Clone)]
 pub struct ParsedGoMod {
     pub module: Option<String>,
-    /// Local path replacements (`old_module -> work-tree relative dir`).
     pub replaces: Vec<(String, String)>,
 }
 
-/// A stored Go import or `//go:embed` item with its source file.
 pub struct Item {
     pub file_id: i64,
     pub path: String,
@@ -39,7 +29,6 @@ pub struct Item {
     pub line: u32,
 }
 
-/// A resolved Go import edge.
 #[derive(Debug)]
 pub struct Linked {
     pub src: i64,
@@ -63,17 +52,12 @@ pub fn parse_go_mod(mod_dir: &str, text: &str) -> Result<ParsedGoMod> {
     Ok(ParsedGoMod { module, replaces })
 }
 
-/// The Go modules of the work tree, and each `go.mod` that could not be read.
 #[derive(Debug, Default)]
 pub struct Modules {
-    /// `module_path -> work-tree relative dir`, longest module path first so nested modules win.
     pub modules: Vec<(String, String)>,
-    /// A `go.mod` that could not be read or parsed, with the reason. Its module's imports are
-    /// treated as external.
     pub errors: Vec<String>,
 }
 
-/// Discover Go modules from all `go.mod` files.
 pub fn discover_modules(root: &Path, go_mods: &[&str]) -> Modules {
     let mut out = Modules::default();
     for rel in go_mods {
@@ -103,8 +87,6 @@ pub fn discover_modules(root: &Path, go_mods: &[&str]) -> Modules {
     out
 }
 
-/// Find work-tree relative directories under `mod_dir` containing a non-test `package main` file,
-/// inspected via the upstream `tree-sitter-go` `package_clause` AST node.
 pub fn main_packages(root: &Path, go_files: &[(String, bool)], mod_dir: &str) -> Vec<String> {
     let language: tree_sitter::Language = tree_sitter_go::LANGUAGE.into();
     let mut parser = Parser::new();
@@ -158,18 +140,10 @@ pub fn main_packages(root: &Path, go_files: &[(String, bool)], mod_dir: &str) ->
     dirs.into_iter().collect()
 }
 
-/// The work-tree files one `//go:embed` pattern embeds, as the `embed` package documents (Go 1.26
-/// `src/embed/embed.go`, "Directives"). The pattern is a `path.Match` pattern relative to the
-/// source file's directory. A file it names is embedded, whatever its name: "`image/*` embeds
-/// `image/.tempfile` while `image` does not". A directory it names embeds every file below it,
-/// "except that files with names beginning with '.' or '_' are excluded", which also holds for the
-/// directories it walks; an `all:` prefix keeps them.
 fn resolve_go_embed(src_dir: &str, raw: &str, all_files: &BTreeSet<String>) -> Vec<String> {
     let (all, pat) = raw
         .strip_prefix("all:")
         .map_or((false, raw), |rest| (true, rest));
-    // "Patterns may not contain '.' or '..' or empty path elements, nor may they begin or end with
-    // a slash."
     if pat.is_empty()
         || pat.starts_with('/')
         || pat.ends_with('/')
@@ -189,7 +163,6 @@ fn resolve_go_embed(src_dir: &str, raw: &str, all_files: &BTreeSet<String>) -> V
     all_files
         .iter()
         .filter(|file| {
-            // The file itself, or the shallowest of its directories, that the pattern names.
             let ends = file
                 .match_indices('/')
                 .map(|(i, _)| i)
@@ -210,8 +183,6 @@ fn resolve_go_embed(src_dir: &str, raw: &str, all_files: &BTreeSet<String>) -> V
         .collect()
 }
 
-/// Resolve Go `import` specs, `//go:embed` directives, and same-package test relationships
-/// (files with AST `has_tests = true`) into file edges.
 pub fn link(
     files: &[(i64, String, bool)],
     all_files: &BTreeSet<String>,
@@ -233,7 +204,6 @@ pub fn link(
 
     let mut edges = Vec::new();
 
-    // Link every Go test file (AST `has_tests = true`) to the non-test `.go` files in its package.
     for (id, path, has_tests) in files {
         if !*has_tests {
             continue;
@@ -479,8 +449,6 @@ mod tests {
         }) {
             bail!("missing go:embed edge");
         }
-        // A file the pattern names is embedded whatever its name ("`image/*` embeds
-        // `image/.tempfile`", Go `src/embed/embed.go`).
         if !edges
             .iter()
             .any(|e| e.import.target.as_deref() == Some("cmd/app/migrations/_hidden.sql"))
@@ -490,7 +458,6 @@ mod tests {
         Ok(())
     }
 
-    /// The examples of Go's `src/embed/embed.go`, "Directives".
     #[test]
     fn go_embed_walks_directories_as_the_embed_package_documents() -> Result<()> {
         let files: BTreeSet<String> = [
@@ -506,10 +473,6 @@ mod tests {
         let embed = |pattern: &str| resolve_go_embed("server", pattern, &files);
         let want =
             |paths: &[&str]| -> Vec<String> { paths.iter().map(|p| p.to_string()).collect() };
-        // `image/*` embeds `image/.tempfile` while `image` does not; neither embeds
-        // `image/dir/.tempfile`. A directory the pattern names is walked from itself, so
-        // `image/_draft`, which `image/*` names, is walked (`path != file` in `resolveEmbed`,
-        // `cmd/go/internal/load/pkg.go`).
         let star = embed("image/*");
         if star
             != want(&[
@@ -525,7 +488,6 @@ mod tests {
         if dir != want(&["server/image/dir/photo.png", "server/image/logo.png"]) {
             bail!("image: {dir:?}");
         }
-        // `all:image` embeds both `image/.tempfile` and `image/dir/.tempfile`.
         let all = embed("all:image");
         if all.len() != 5 || !all.contains(&"server/image/dir/.tempfile".to_string()) {
             bail!("all:image: {all:?}");

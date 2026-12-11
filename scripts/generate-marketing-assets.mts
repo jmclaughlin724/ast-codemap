@@ -1,12 +1,4 @@
 #!/usr/bin/env oxnode
-/**
- * Generates the marketing images, videos and GIFs from the three generated data files and
- * `.codemap.toml`, with takumi-js (Hanken Grotesk and IBM Plex Mono) and ffmpeg. Every figure is
- * read from those files, and each latency names the benchmark path that measured it.
- *
- * Type sizes: at least 22px on 1080x1350 slides and 1080x1080 videos, 20px on 1600x900 cards,
- * 21px on 1920x1080 videos and 26px on 1080x1920 shorts.
- */
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -84,7 +76,6 @@ const WIDGETS = readVisualWidgets();
 const ORACLE = readOracleReport();
 const LINKS = readProductLinks();
 const ICONS = readBrandIcons();
-/* The first boundary rule of `.codemap.toml`, which card 07 shows as the file holds it. */
 function firstBoundary(): BoundaryRule {
   const rule = readCodemapConfig().boundaries?.[0];
   if (rule === undefined) {
@@ -94,26 +85,17 @@ function firstBoundary(): BoundaryRule {
 }
 const BOUNDARY = firstBoundary();
 
-/* -------------------------------------------------------------------------- */
-/* Every figure the visuals show, read or computed once from the input files  */
-/* -------------------------------------------------------------------------- */
-
 interface AgentFigures {
-  /** The report's display name. */
   name: string;
   icon: Uint8Array;
   defaultTokens: number;
   codemapTokens: number;
-  /** `aggregate.total_reduction_pct` as a change: `−53.3%`. */
   cut: string;
-  /** Default wall time over codemap wall time. */
   speedRatio: number;
   speedup: string;
   defaultDurationMs: number;
   codemapDurationMs: number;
-  /** Codemap total tokens as a percent of default total tokens. */
   codemapPct: number;
-  /** Total tokens and turns, default against codemap, in the agent's own turn unit. */
   proof: string;
 }
 
@@ -144,7 +126,6 @@ function agentFigures(agent: AgentBenchSummary): AgentFigures {
   };
 }
 
-/* Every agent the report holds, the largest token cut first. */
 const AGENTS = measuredAgents(BENCH).toSorted(
   (a, b) => b.aggregate.total_reduction_pct - a.aggregate.total_reduction_pct,
 );
@@ -152,12 +133,9 @@ const AGENT_COUNT = AGENTS.length;
 const TASK_COUNT = BENCH.tasks.length;
 const AGENT_FIGS = AGENTS.map((agent) => agentFigures(agent));
 const CUTS = AGENTS.map((agent) => agent.aggregate.total_reduction_pct);
-/* The smallest and largest aggregate token cut: `53.3%–80.1%`. */
 const TOKEN_CUT_RANGE = `${PERCENT.format(Math.min(...CUTS))}–${PERCENT.format(Math.max(...CUTS))}`;
-/* What the cuts cover: each agent's runs of the report's tasks on the corpus. */
 const CUT_SCOPE = `${COUNT.format(AGENT_COUNT)} agents · ${COUNT.format(TASK_COUNT)} tasks on ${WIDGETS.corpus.repo}`;
 const SPEEDUP_MAX = MULTIPLE.format(Math.max(...AGENT_FIGS.map((fig) => fig.speedRatio)));
-/* The lowest codemap-mode answer recall, shown only when the oracle graded every agent's runs. */
 const GRADED_RECALL_MIN = AGENTS.every((agent) => gradedByOracle(agent))
   ? Math.min(
       ...AGENTS.map((agent) =>
@@ -166,7 +144,6 @@ const GRADED_RECALL_MIN = AGENTS.every((agent) => gradedByOracle(agent))
     )
   : undefined;
 
-/* Claude Code's blast-radius runs, which the split-screen race replays. */
 const CLAUDE = benchAgent(BENCH, "claude");
 const RACE_DEFAULT = benchRun(CLAUDE, "blast_radius", "default");
 const RACE_CODEMAP = benchRun(CLAUDE, "blast_radius", "codemap");
@@ -174,7 +151,6 @@ const RACE_DEFAULT_SEC = RACE_DEFAULT.duration_ms / 1000;
 const RACE_TURNS = CLAUDE.turns_unit ?? "turns";
 const RACE_DEFAULT_CALLS = measured(RACE_DEFAULT.tool_calls, "claude blast_radius default calls");
 const RACE_CODEMAP_CALLS = measured(RACE_CODEMAP.tool_calls, "claude blast_radius codemap calls");
-/* Each run's answer recall, shown only when the oracle graded the run. */
 const RACE_DEFAULT_RECALL = oracleRecallPct(RACE_DEFAULT);
 const RACE_CODEMAP_RECALL = oracleRecallPct(RACE_CODEMAP);
 const RACE_SPEEDUP = MULTIPLE.format(
@@ -196,7 +172,6 @@ const RACE_COST_CUT = change(
     100,
 );
 
-/* What the pre-edit hook injects on a first edit of the blast-radius file, against grep output. */
 const BLAST_PAYLOAD = BENCH.payloads.blast_radius;
 const HOOK_TOKENS = COUNT.format(BLAST_PAYLOAD.codemap_tokens_o200k);
 const BLAST_TOKEN_RATIO = COUNT.format(
@@ -207,7 +182,6 @@ const BLAST_TOKEN_RATIO = COUNT.format(
   ),
 );
 
-/* The focused package map, against reading the package's source. */
 const MAP_PAYLOAD = BENCH.payloads.package_map;
 const MAP_DEFAULT_TOK = TOKEN_COUNT.format(MAP_PAYLOAD.default_tokens_o200k);
 const MAP_CODEMAP_TOK = TOKEN_COUNT.format(MAP_PAYLOAD.codemap_tokens_o200k);
@@ -222,19 +196,12 @@ const MAP_TOKEN_RATIO = COUNT.format(
 const MAP_DEFAULT_BYTES = BYTES.format(MAP_PAYLOAD.default_bytes);
 const MAP_CODEMAP_BYTES = BYTES.format(MAP_PAYLOAD.codemap_bytes);
 
-/* codemap's resolved file-to-file import edges over the whole corpus, every language. */
 const IMPORT_EDGES = `${COUNT.format(WIDGETS.corpus.import_edges)} file-to-file import edges`;
 const INDEXED_FILES = COUNT.format(WIDGETS.corpus.indexed_files);
 const INDEX_SIZE = BYTES.format(WIDGETS.corpus.index_db_bytes);
 const LANGUAGES = WIDGETS.languages.join(" · ");
 
-/*
- * codemap's answers and the best default search's answers for the blast-radius file, graded
- * against the oracle: TypeScript's import graph decides the dependents and Jest's own test lists
- * decide which dependents are tests.
- */
 const ORACLE_NAME = `TypeScript ${ORACLE.typescript_version} import graph + Jest test lists`;
-/* The graded file, relative to the hub focus: `Entrypoint/Pipeline.ts`. */
 const TARGET_NAME = hubName(ORACLE.hubs, ORACLE.target);
 const DEPENDENTS = ORACLE.transitive_dependents.codemap;
 const DEPENDENTS_RECALL = measured(DEPENDENTS.recall, "transitive_dependents codemap recall");
@@ -265,10 +232,6 @@ const TESTS_SEARCH = bestBaseline(ORACLE.covering_tests.baselines, "covering_tes
 const TESTS_SEARCH_RECALL = measured(TESTS_SEARCH.recall, "covering_tests baseline recall");
 const TESTS_SEARCH_FOUND = `${TESTS_SEARCH.true_positives} / ${TESTS_SEARCH.oracle_count}`;
 
-/*
- * codemap's top-ranked files under the focus against the oracle's files with the most importers,
- * and the one file-name search against the same files.
- */
 const HUB_RANKING = ORACLE.hubs.codemap;
 const HUBS_FOUND = `${HUB_RANKING.true_positives} / ${HUB_RANKING.oracle_count}`;
 const HUBS_AGREEMENT = measured(HUB_RANKING.recall, "hubs codemap recall");
@@ -276,9 +239,7 @@ const HUB_SEARCH = bestBaseline(ORACLE.hubs.baselines, "hubs");
 const HUB_SEARCH_FOUND = `${HUB_SEARCH.true_positives} / ${HUB_SEARCH.oracle_count}`;
 const HUB_SEARCH_RECALL = measured(HUB_SEARCH.recall, "hubs baseline recall");
 const MAP_MS = MILLISECONDS.format(WIDGETS.hubs.map_ms);
-/* The command whose ranking the hub rows show, at the focus and limit the oracle graded. */
 const MAP_COMMAND = `codemap map --focus ${WIDGETS.hubs.focus} --limit ${COUNT.format(WIDGETS.hubs.limit)}`;
-/* The first hubs in the oracle's rows, with codemap's importer count and the compiler's. */
 const TOP_HUBS = ORACLE.hubs.rows.slice(0, 4).map((hub, index) => ({
   rank: `#${COUNT.format(index + 1)}`,
   file: hubName(ORACLE.hubs, hub.path),
@@ -294,7 +255,6 @@ const PLANTED = `${COUNT.format(COUPLING.pairs)} planted pairs, ${COUNT.format(C
 const STRONGEST_PAIR_TEXT = `${COUPLING.strongest_pair.a} <-> ${COUPLING.strongest_pair.b}`;
 const STRONGEST_DEGREE_TEXT = `${COUNT.format(COUPLING.strongest_pair.degree)}% · ${COUNT.format(COUPLING.strongest_pair.shared_revisions)} of ${COUNT.format(COUPLING.strongest_pair.average_revisions)} revisions`;
 
-/* Criterion medians, each named by the path its benchmark times (`benches/codemap.rs`). */
 const PRE_EDIT_FIRST = MILLISECONDS.format(microMedianMs(WIDGETS, "hooks/pre_edit_first"));
 const POST_EDIT_UNCHANGED = MILLISECONDS.format(
   microMedianMs(WIDGETS, "hooks/post_edit_unchanged"),
@@ -306,7 +266,6 @@ const PAGERANK = MILLISECONDS.format(microMedianMs(WIDGETS, "graph/load_and_page
 const SYNC_LINE = `${FIRST_SYNC} full index · ${RESYNC} re-sync, nothing changed`;
 const HOOK_LINE = `${PRE_EDIT_FIRST} first pre-edit · ${POST_EDIT_UNCHANGED} post-edit, file unchanged`;
 
-/* What each hook does, from `src/hooks.rs`. */
 const SESSION_START_DOES = "Indexed files, top hubs, scripts, problem counts";
 const PRE_EDIT_DOES = "Importers, tests, owners & co-changes of the file";
 const POST_EDIT_DOES = "Re-index the file; unresolved imports & boundary rules";
@@ -385,7 +344,6 @@ function cardHeader(
   });
 }
 
-/** A footer rule with `left` (a caption or a node) and a link in the brand color on the right. */
 function cardFooter(left: string | Node | null, rightText: string, fontSize = 20): ContainerNode {
   const children: Node[] = [];
   if (typeof left === "string") {
@@ -498,7 +456,6 @@ const stepBox = (
     ],
   });
 
-/** `steps` in a row with an arrow in `arrowColor` between each two. */
 function flow(steps: Node[], arrowColor: string): ContainerNode {
   return container({
     style: { display: "flex", alignItems: "center", gap: 18, flex: 1 },
@@ -512,10 +469,6 @@ function flow(steps: Node[], arrowColor: string): ContainerNode {
     ),
   });
 }
-
-/* -------------------------------------------------------------------------- */
-/* 16:9 Social Graphics 01–04 (1600×900)                                      */
-/* -------------------------------------------------------------------------- */
 
 function buildCard01Anatomy() {
   return container({
@@ -670,7 +623,6 @@ function buildCard01Anatomy() {
   });
 }
 
-/** Pixel sizes of one agent tile. */
 interface TileDims {
   icon: number;
   cut: number;
@@ -680,7 +632,6 @@ interface TileDims {
   padY: number;
 }
 
-/** One agent's aggregate: token cut, speedup, both token bars and the totals behind them. */
 function agentTile(c: AgentFigures, dims: TileDims): ContainerNode {
   return container({
     style: {
@@ -826,11 +777,6 @@ const cell = (
   });
 };
 
-/*
- * Each row is a graded measurement: codemap and the strongest default search against the same
- * ground truth. The last row states what codemap leaves to the language server, as its MCP
- * instructions do (`src/mcp.rs`).
- */
 function buildCard03DecisionMatrix() {
   const rows = [
     {
@@ -1107,10 +1053,6 @@ const row = (label: string, val: string, color = PALETTE.ink, labelColor = PALET
       text(val, { color, fontFamily: MONO, fontSize: 24, fontWeight: 600 }),
     ],
   });
-
-/* -------------------------------------------------------------------------- */
-/* 16:9 Bookmark-Worthy Terminal & Code Shot Cards 05–07 (1600×900)           */
-/* -------------------------------------------------------------------------- */
 
 function buildCard05PreToolUseShot() {
   return container({
@@ -1501,10 +1443,6 @@ function buildCard07BoundariesShot() {
   });
 }
 
-/* -------------------------------------------------------------------------- */
-/* 4:5 Portrait Carousel Slides (1080×1350) for LinkedIn & Reddit             */
-/* -------------------------------------------------------------------------- */
-
 function portraitShell(
   slideNum: number,
   totalSlides: number,
@@ -1843,11 +1781,6 @@ function buildLinkedInSlide04() {
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* Shared CTA End-Card Builders                                               */
-/* -------------------------------------------------------------------------- */
-
-/** The sizes of one end card, per video shape. */
 interface CtaLayout {
   width: number;
   height: number;
@@ -1858,7 +1791,6 @@ interface CtaLayout {
   subline: number;
   command: number;
   logos: LogoRowDims;
-  /** The link printed under the logos, or none. */
   link: string | null;
 }
 
@@ -1899,7 +1831,6 @@ const VERTICAL_CTA: CtaLayout = {
   link: LINKS.site,
 };
 
-/** The end card of every video: the mark, a measured headline, the install commands and logos. */
 function ctaCard(layout: CtaLayout, headline: string, subline: string): ContainerNode {
   return container({
     style: {
@@ -1966,10 +1897,6 @@ function ctaCard(layout: CtaLayout, headline: string, subline: string): Containe
   });
 }
 
-/* -------------------------------------------------------------------------- */
-/* VIDEO 1: Split-Screen Agent Race (1920×1080, ~23.8s)                       */
-/* -------------------------------------------------------------------------- */
-
 interface RaceLine {
   at: number;
   line: string;
@@ -1985,10 +1912,6 @@ interface RaceProgress {
   lines: RaceLine[];
 }
 
-/**
- * A recorded run replayed at `tSim` seconds: each step appears at its measured `elapsed_ms`
- * with the tools it called, and the totals are the sums of the steps shown so far.
- */
 function raceProgress(run: RunMetrics, tSim: number, color: string): RaceProgress {
   if (run.steps === undefined) {
     throw new Error(
@@ -2053,7 +1976,6 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
     accent,
   }: {
     title: string;
-    /** Absent once a run is done and the oracle did not grade its answer. */
     badge: Node | null;
     borderColor: string;
     timeSec: number;
@@ -2348,16 +2270,11 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
   });
 }
 
-/* -------------------------------------------------------------------------- */
-/* VIDEO 2: Fluid Lifecycle Guardrails (1080×1080 Square, ~18s)               */
-/* -------------------------------------------------------------------------- */
-
 function renderGuardrailFluidFrame(t: number): ContainerNode {
   if (t >= 14.8) {
     return ctaCard(SQUARE_CTA, "Context and checks around every edit.", HOOK_LINE);
   }
 
-  /* Each stage shows its measured median and what the hook reports, once the stage is reached. */
   const s1Lines = [
     {
       at: 0.3,
@@ -2518,14 +2435,6 @@ function renderGuardrailFluidFrame(t: number): ContainerNode {
   });
 }
 
-/* -------------------------------------------------------------------------- */
-/* VIDEO 3: Index a monorepo (1920×1080)                                      */
-/* -------------------------------------------------------------------------- */
-
-/*
- * The commands appear in order; each result appears whole, with the median that measured it.
- * Install time is not measured, so the install command shows no time.
- */
 function renderZeroTouchFrame(t: number): ContainerNode {
   if (t >= 12.5) {
     return ctaCard(
@@ -2715,11 +2624,6 @@ function renderZeroTouchFrame(t: number): ContainerNode {
   });
 }
 
-/* -------------------------------------------------------------------------- */
-/* VIDEO 4: Every agent, default vs. codemap (1920×1080)                      */
-/* -------------------------------------------------------------------------- */
-
-/* The one time scale of the agent video: the longest default run finishes at 11 s. */
 const BATTLE_SCALE = 11 / Math.max(...AGENT_FIGS.map((fig) => fig.defaultDurationMs));
 
 function renderBattleRoyaleFrame(t: number): ContainerNode {
@@ -2737,7 +2641,6 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
     );
   }
 
-  /* Every run finishes at its measured aggregate wall time, on the one time scale. */
   const quad = (a: AgentFigures) => {
     const defFinishAt = a.defaultDurationMs * BATTLE_SCALE;
     const cmFinishAt = a.codemapDurationMs * BATTLE_SCALE;
@@ -2892,10 +2795,6 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
     ],
   });
 }
-
-/* -------------------------------------------------------------------------- */
-/* VIDEO 5: Co-change pairs (1920×1080)                                       */
-/* -------------------------------------------------------------------------- */
 
 function renderCoChangeFrame(t: number): ContainerNode {
   if (t >= 14.0) {
@@ -3101,10 +3000,6 @@ function renderCoChangeFrame(t: number): ContainerNode {
   });
 }
 
-/* -------------------------------------------------------------------------- */
-/* VIDEO 6: Package map against its source (1080×1080 Square)                 */
-/* -------------------------------------------------------------------------- */
-
 function renderContextCrushFrame(t: number): ContainerNode {
   if (t >= 13.0) {
     return ctaCard(
@@ -3114,7 +3009,6 @@ function renderContextCrushFrame(t: number): ContainerNode {
     );
   }
 
-  /* Each panel shows its measured figures whole once it appears. */
   const showDefault = t >= 1.2;
   const showCodemap = t >= 5.2;
 
@@ -3239,10 +3133,6 @@ function renderContextCrushFrame(t: number): ContainerNode {
   });
 }
 
-/* -------------------------------------------------------------------------- */
-/* VIDEO 7: Vertical 9:16 Short #1 — "Grep Is Lying" (1080×1920)             */
-/* -------------------------------------------------------------------------- */
-
 function renderVerticalShortGrepLie(t: number): ContainerNode {
   if (t >= 15.6) {
     return ctaCard(
@@ -3252,7 +3142,6 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
     );
   }
 
-  /* Each panel shows its graded figures whole once it appears. */
   const showGrep = t >= 2.2;
   const showCodemap = t >= 8.6;
 
@@ -3418,10 +3307,6 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
   });
 }
 
-/* -------------------------------------------------------------------------- */
-/* VIDEO 8: Vertical 9:16 Short #2 — Context Compression (1080×1920)          */
-/* -------------------------------------------------------------------------- */
-
 function renderVerticalShortContext(t: number): ContainerNode {
   if (t >= 14.0) {
     return ctaCard(
@@ -3431,7 +3316,6 @@ function renderVerticalShortContext(t: number): ContainerNode {
     );
   }
 
-  /* The map's measured size replaces the source's once the map step is reached. */
   const mapped = t >= 4.0;
   const shownTok = mapped ? MAP_CODEMAP_TOK_EXACT : COUNT.format(MAP_PAYLOAD.default_tokens_o200k);
   const barPct = mapped
@@ -3441,7 +3325,6 @@ function renderVerticalShortContext(t: number): ContainerNode {
         "package_map payload",
       ) * 100
     : 100;
-  /* Each agent's row appears 0.9 s after the one before it. */
   const agents = AGENT_FIGS.filter((_, index) => t >= 8.5 + index * 0.9);
 
   return container({
@@ -3589,10 +3472,6 @@ function renderVerticalShortContext(t: number): ContainerNode {
   });
 }
 
-/* -------------------------------------------------------------------------- */
-/* Video & GIF Encoding Pipelines                                             */
-/* -------------------------------------------------------------------------- */
-
 interface SlideFrame {
   node: ContainerNode;
   duration: number;
@@ -3663,13 +3542,11 @@ async function encodeSlidesToMp4({
   }
 }
 
-/** The duration and frame rate of the encoded file, as `ffprobe` reads them from its container. */
 interface ProbedVideo {
   duration_s: number;
   fps: number;
 }
 
-/** One `ffprobe` value: the plain `default` writer without keys prints the value alone. */
 function ffprobeValue(path: string, entry: string): string {
   return execFileSync(
     "ffprobe",
@@ -3690,7 +3567,6 @@ function ffprobeValue(path: string, entry: string): string {
 
 function probeVideo(path: string): ProbedVideo {
   const duration = Number(ffprobeValue(path, "format=duration"));
-  /* `avg_frame_rate` is a rational, `num/den` (ffprobe documentation, "Stream"). */
   const [num, den] = ffprobeValue(path, "stream=avg_frame_rate").split("/").map(Number);
   if (!Number.isFinite(duration) || num === undefined || den === undefined) {
     throw new Error(`ffprobe read no duration or frame rate from ${path}`);

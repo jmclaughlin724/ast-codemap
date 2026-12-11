@@ -1,17 +1,3 @@
-//! Times `codemap`'s answers on `facebook/react` and measures its co-change coupling on a
-//! generated commit-history fixture whose coupled pairs are known by construction. Accuracy on
-//! `facebook/react` is not measured here: `scripts/measure-oracle.mts` grades codemap and the
-//! default searches against an independent TypeScript-compiler oracle, for the target, focus and
-//! queries this program records.
-//!
-//! Run with:
-//!   cargo run --release --example agent_vs_codemap
-//!
-//! With `CODEMAP_WRITE_VISUAL_WIDGETS` set it also writes what it measured to
-//! `docs/_generated/visual-widgets.json` and that file's JSON Schema to
-//! `schemas/reports/visual-widgets.schema.json`. The Criterion medians in that file come from
-//! `target/criterion`, so run `cargo bench --bench codemap` first.
-
 #[path = "../benches/support/mod.rs"]
 mod support;
 
@@ -43,7 +29,6 @@ const BENCH_HINT: &str = "run `cargo bench --bench codemap`";
 const WIDGETS_JSON: &str = "docs/_generated/visual-widgets.json";
 const WIDGETS_SCHEMA: &str = "schemas/reports/visual-widgets.schema.json";
 
-/// The non-empty lines of a git command that prints one path per line.
 fn git_paths(dir: &Path, args: &[&str]) -> Result<BTreeSet<String>> {
     let stdout = String::from_utf8(support::git(dir, args)?)
         .with_context(|| format!("git {args:?} printed a path that is not UTF-8"))?;
@@ -60,8 +45,6 @@ fn to_f64(n: usize) -> Result<f64> {
     })?))
 }
 
-/// `num / den`. A zero denominator is an error, because every caller divides by something it
-/// measured and expects to exist.
 fn ratio(num: usize, den: usize) -> Result<f64> {
     if den == 0 {
         bail!("cannot divide {num} by a measured 0");
@@ -80,7 +63,6 @@ fn elapsed_ms(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
 }
 
-/// Precision, recall and F1, in percent, of a retrieved set against a truth set.
 struct Retrieval {
     precision: f64,
     recall: f64,
@@ -88,8 +70,6 @@ struct Retrieval {
 }
 
 impl Retrieval {
-    /// `retrieved` counts the true and the false positives. A search that retrieved nothing has
-    /// precision 0, the information-retrieval convention. An empty truth set is an error.
     fn of(true_positives: usize, retrieved: usize, truth: usize) -> Result<Retrieval> {
         let precision = if retrieved == 0 {
             0.0
@@ -146,9 +126,6 @@ fn main() -> Result<()> {
         react_sync.files
     );
 
-    // -------------------------------------------------------------------------
-    // Task 1: Blast radius of editing Entrypoint/Pipeline.ts
-    // -------------------------------------------------------------------------
     let t0 = Instant::now();
     let imp = render::impact(&react_ctx, &[PIPELINE.to_string()], None, None)?;
     let impact_ms = elapsed_ms(t0);
@@ -165,9 +142,6 @@ fn main() -> Result<()> {
         impact_json_bytes,
     };
 
-    // -------------------------------------------------------------------------
-    // Task 2: Core architectural hubs in babel-plugin-react-compiler/src
-    // -------------------------------------------------------------------------
     let t0 = Instant::now();
     let rmap = render::repo_map(
         &react_ctx,
@@ -195,9 +169,6 @@ fn main() -> Result<()> {
         map_ms,
     };
 
-    // -------------------------------------------------------------------------
-    // Task 3: Symbol declaration lookup (`Environment` & `lower`)
-    // -------------------------------------------------------------------------
     let mut symbols: Vec<SymbolLookup> = Vec::new();
     for query in SYMBOL_QUERIES {
         let t0 = Instant::now();
@@ -216,9 +187,6 @@ fn main() -> Result<()> {
     }
     println!();
 
-    // -------------------------------------------------------------------------
-    // Task 4: Hidden non-code co-change coupling (`history-fixture`, 60 commits)
-    // -------------------------------------------------------------------------
     let t0 = Instant::now();
     let own = render::ownership(&hist_ctx, None, None)?;
     let ownership_ms = elapsed_ms(t0);
@@ -238,8 +206,6 @@ fn main() -> Result<()> {
     let tp_pairs = found_pairs.intersection(&expected_pairs).count();
     let fp_pairs = found_pairs.difference(&expected_pairs).count();
     let codemap_pairs = Retrieval::of(tp_pairs, found_pairs.len(), expected_pairs.len())?;
-    // The default search for files that change with a file is its history: one `git log` per
-    // `.ts` file, listing every file of each commit that touched it (`--full-diff`).
     let mut git_log_found: BTreeSet<(String, String)> = BTreeSet::new();
     for (code, _) in &expected_pairs {
         let changed_with = git_paths(
@@ -309,7 +275,6 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// A file pair in path order, so the same pair compares equal whichever file came first.
 fn ordered_pair(a: &str, b: &str) -> (String, String) {
     if a <= b {
         (a.to_string(), b.to_string())
@@ -424,9 +389,6 @@ struct MicroBench {
     median_ms: f64,
 }
 
-/// One row of Criterion's `raw.csv`. The Criterion book documents this file as the stable
-/// machine-readable output and calls the JSON files beside it private
-/// (`book/src/user_guide/csv_output.md`); only the columns read here are named.
 #[derive(Deserialize)]
 struct CriterionSample {
     sample_measured_value: f64,
@@ -434,7 +396,6 @@ struct CriterionSample {
     iteration_count: f64,
 }
 
-/// The median time per iteration of one `raw.csv`, in nanoseconds.
 fn median_ns(path: &Path) -> Result<f64> {
     let mut reader = csv::Reader::from_path(path)
         .with_context(|| format!("missing Criterion samples {}; {BENCH_HINT}", path.display()))?;
@@ -461,7 +422,6 @@ fn median_ns(path: &Path) -> Result<f64> {
     Ok((lower + upper) / 2.0)
 }
 
-/// The directories directly under `dir`, sorted.
 fn subdirectories(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut dirs = Vec::new();
     let entries = std::fs::read_dir(dir)
@@ -482,8 +442,6 @@ fn directory_name(dir: &Path) -> Result<&str> {
         .with_context(|| format!("{} has no UTF-8 directory name", dir.display()))
 }
 
-/// The median of every benchmark Criterion has measured: each `<group>/<benchmark>` directory
-/// that holds a `new` measurement directory. The `report` directories hold HTML and no `new`.
 fn criterion_medians() -> Result<Vec<MicroBench>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(CRITERION_DIR);
     let mut micro = Vec::new();

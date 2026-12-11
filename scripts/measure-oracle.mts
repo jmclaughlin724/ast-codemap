@@ -1,19 +1,4 @@
 #!/usr/bin/env oxnode
-/**
- * Measures codemap's answers on the facebook/react corpus against an oracle that shares no code
- * with codemap. The TypeScript compiler API decides the import graph (`preProcessFile`,
- * `resolveModuleName`) and the declarations (its parser), and each package's own Jest decides which
- * files are tests (`jest --listTests`). The searches an agent runs without codemap (`git grep`,
- * `git ls-files`) are graded against the same oracle. Writes
- * `docs/_generated/oracle-measurements.json`, the one owner of every accuracy figure.
- *
- * TypeScript resolves a workspace package name only through the link the corpus's package manager
- * creates, so install both yarn workspaces of the corpus first, in `target/bench/react` and in
- * `target/bench/react/compiler`:
- *   npx yarn@1.22.22 install --frozen-lockfile --ignore-scripts --non-interactive
- *
- * Usage: npm run bench:oracle
- */
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -94,18 +79,14 @@ import {
   validateSymbolSearch,
 } from "./validators.mts";
 
-// TypeScript reports each resolved file by its real path (`sys.realpath`).
 const CORPUS = realpathSync(REACT_CORPUS);
 const CODEMAP = join(REPO_ROOT, "scripts", "codemap");
 const OUT_FILE = join(REPO_ROOT, "docs", "_generated", "oracle-measurements.json");
-// The oracle measures the records examples/agent_vs_codemap.rs measured.
 const WIDGETS = readVisualWidgets();
 const TARGET = WIDGETS.blast_radius.path;
 const HUB_FOCUS = WIDGETS.hubs.focus;
 const HUB_LIMIT = WIDGETS.hubs.limit;
 const SYMBOL_QUERIES = WIDGETS.symbols.map((lookup) => lookup.query);
-// An agent without codemap searches for the target's file stem, across the corpus and within the
-// target's top-level directory.
 const TARGET_STEM = basename(TARGET, extname(TARGET));
 const TARGET_SCOPE_END = TARGET.indexOf("/");
 if (TARGET_SCOPE_END < 1) {
@@ -121,7 +102,6 @@ for (const workspaceRoot of [CORPUS, join(CORPUS, "compiler")]) {
   }
 }
 
-/** The corpus-relative `/` path of an absolute path, or undefined when it lies outside the corpus. */
 function corpusPath(absolutePath: string): string | undefined {
   const rel = relative(CORPUS, absolutePath);
   if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) {
@@ -130,7 +110,6 @@ function corpusPath(absolutePath: string): string | undefined {
   return rel.split(sep).join("/");
 }
 
-/** The string literal whose token starts at `pos`, the position `preProcessFile` records. */
 function literalAt(node: Node, pos: number, sourceFile: SourceFile): StringLiteralLike | undefined {
   if (isStringLiteralLike(node) && node.getStart(sourceFile) === pos) {
     return node;
@@ -140,10 +119,6 @@ function literalAt(node: Node, pos: number, sourceFile: SourceFile): StringLiter
   );
 }
 
-/**
- * True for a CommonJS require binding's initializer: `require("x")` with one string literal,
- * read through property access, element access or parentheses.
- */
 function isRequireInitializer(initializer: Expression): boolean {
   if (
     isPropertyAccessExpression(initializer) ||
@@ -171,12 +146,6 @@ function bindingIdentifiers(name: BindingName): Identifier[] {
   );
 }
 
-/**
- * The declarations of one file that codemap's symbol search covers (`src/lang/js.rs`, `extract`):
- * one per top-level binding name (functions, classes, interfaces, type aliases, enums,
- * namespaces, variables; not imports or CommonJS require bindings), and the non-private methods,
- * accessors and function-valued properties of top-level classes, as `[path:line, name]` pairs.
- */
 function declarationsOf(path: string, sourceFile: SourceFile): [string, string][] {
   const topLevel = new Map<string, Identifier>();
   const classes: ClassDeclaration[] = [];
@@ -245,7 +214,6 @@ function declarationsOf(path: string, sourceFile: SourceFile): [string, string][
   return out;
 }
 
-/** The source files that import `path` directly; fails for a path that is not an oracle source file. */
 function importersOf(path: string): Set<string> {
   const direct = importers.get(path);
   if (direct === undefined) {
@@ -254,7 +222,6 @@ function importersOf(path: string): Set<string> {
   return direct;
 }
 
-/** Every source file that reaches `start` over import edges, `start` excluded. */
 function dependentsOf(start: string): Set<string> {
   const reached = new Set<string>([start]);
   const queue = [start];
@@ -270,7 +237,6 @@ function dependentsOf(start: string): Set<string> {
   return reached;
 }
 
-/** `found`, produced by `candidate`, against the oracle's answer to the same question. */
 function compare(candidate: string, oracle: Set<string>, found: Set<string>): OracleComparison {
   const truePositives = found.intersection(oracle).size;
   const falsePositiveItems = [...found.difference(oracle)].toSorted();
@@ -289,10 +255,6 @@ function compare(candidate: string, oracle: Set<string>, found: Set<string>): Or
   };
 }
 
-/**
- * The `path:line` keys of `[path:line, name]` pairs from `source`. Fails when one line holds two
- * names, because one `path:line` item would then stand for two declarations.
- */
 function lineKeys(source: string, pairs: [string, string][]): Set<string> {
   for (const [key, group] of Map.groupBy(pairs, ([lineKey]) => lineKey)) {
     const names = new Set(group.map(([, name]) => name));
@@ -305,7 +267,6 @@ function lineKeys(source: string, pairs: [string, string][]): Set<string> {
   return new Set(pairs.map(([key]) => key));
 }
 
-/** `codemap impact <path> --json`, validated against its output schema. */
 function impactOf(path: string): ImpactOutput {
   const impact: unknown = JSON.parse(
     execFileSync(CODEMAP, ["impact", path, "--root", CORPUS, "--json"], {
@@ -331,8 +292,6 @@ const corpusCommit = execFileSync("git", ["-C", CORPUS, "rev-parse", "HEAD"], {
   encoding: "utf8",
 }).trim();
 
-// TypeScript parses `.json` as JSON and keeps build state in `.tsbuildinfo`; every other
-// `Extension` names a JS or TS file. `createSourceFile` would parse an unknown name as TS.
 const scriptExtensions = Object.values(Extension).filter(
   (extension) => extension !== Extension.Json && extension !== Extension.TsBuildInfo,
 );
@@ -341,7 +300,6 @@ const optionsByConfig = new Map<string, CompilerOptions>();
 const optionsByDirectory = new Map<string, CompilerOptions>();
 const configDiagnostics: OracleConfigDiagnostic[] = [];
 
-/** The options of the nearest `tsconfig.json` inside the corpus, or TypeScript's defaults plus `allowJs`. */
 function optionsFor(directory: string): CompilerOptions {
   const known = optionsByDirectory.get(directory);
   if (known !== undefined) {
@@ -454,15 +412,10 @@ for (const [importer, targets] of resolvedTargets) {
 const oracleDependents = dependentsOf(TARGET);
 const oracleDirect = importersOf(TARGET);
 
-// codemap keeps each file's import resolution until that file, a `package.json` or a tsconfig
-// changes (`src/inventory.rs`, `sync_with_scan`); installing `node_modules` changes none of them,
-// so only a rebuilt index reads the same installed corpus as the oracle.
 execFileSync(CODEMAP, ["index", "--full", "--root", CORPUS], {
   stdio: ["ignore", "ignore", "inherit"],
 });
 
-// a. Blast radius, and the content searches an agent runs for it without codemap. The target
-// matches its own stem, and no agent lists it as its own dependent, so the searches leave it out.
 const impact = impactOf(TARGET);
 if (impact.truncated) {
   throw new Error(`codemap impact truncated its lists for ${TARGET}`);
@@ -490,7 +443,6 @@ const dependentBaselines = (oracle: Set<string>): OracleComparison[] => [
   compare(`git ${grepScopedArgs.join(" ")}, the target left out`, oracle, grepScoped),
 ];
 
-// b. Covering tests: each dependent's package decides with the Jest yarn linked for it.
 const packageOf = new Map<string, string>();
 for (const dependent of oracleDependents) {
   const packageJson = findConfigFile(
@@ -550,7 +502,6 @@ for (const packageDir of [...new Set(packageOf.values())].toSorted()) {
     oracle_dependents: dependents.length,
   });
 }
-// The file-name search and the content search an agent runs for the tests without codemap.
 const stemFolded = TARGET_STEM.toLowerCase();
 const testBaselines: OracleComparison[] = [
   compare(
@@ -575,8 +526,6 @@ const testBaselines: OracleComparison[] = [
   ),
 ];
 
-// c. Symbol lookup, case-insensitive substring like codemap's FTS5 trigram index, and the
-// `git grep -n` an agent runs for it without codemap, over the files the oracle parses.
 const scriptPathspecs = scriptExtensions.map((extension) => `*${extension}`);
 const symbolQueries: OracleSymbolQuery[] = [];
 for (const query of SYMBOL_QUERIES) {
@@ -650,8 +599,6 @@ for (const query of SYMBOL_QUERIES) {
   });
 }
 
-// d. Hubs: codemap ranks the files under the focus by PageRank; the oracle ranks them by their
-// direct importers.
 const map: unknown = JSON.parse(
   execFileSync(
     CODEMAP,
@@ -674,7 +621,6 @@ const hubRows: OracleHub[] = map.files.map((file) => ({
   codemap_transitive_dependents: file.transitive_dependents,
   oracle_transitive_dependents: dependentsOf(file.path).size,
 }));
-// Sorting by path first breaks importer-count ties by path: `toSorted` is stable.
 const oracleRanking: OracleHub[] = [...sourceFiles]
   .filter((path) => path.startsWith(`${HUB_FOCUS}/`))
   .toSorted()
@@ -778,7 +724,6 @@ if (!validateOracleReport(report)) {
     `oracle report fails its schema: ${ajv2020.errorsText(validateOracleReport.errors)}`,
   );
 }
-// Generated files are formatted by oxfmt, the repository's formatter.
 const formatted = await format(OUT_FILE, JSON.stringify(report));
 if (formatted.errors.length > 0) {
   throw new Error(`oxfmt could not format ${OUT_FILE}: ${JSON.stringify(formatted.errors)}`);

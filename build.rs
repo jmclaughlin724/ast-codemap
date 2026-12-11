@@ -1,13 +1,3 @@
-//! Generates Rust types from the JSON Schemas in `schemas/` with typify
-//! (https://github.com/oxidecomputer/typify, `TypeSpace::add_root_schema` + `to_stream`).
-//! `npm run generate` in `schemas/` refreshes those schemas from their upstream sources.
-//!
-//! Every `schemas/<name>.schema.json` becomes `$OUT_DIR/<name with underscores>.rs`; the
-//! subdirectories of `schemas/` hold schemas for other consumers and are not read here.
-//!
-//! A failure is reported with `cargo::error`, which Cargo displays after the script ends and
-//! which fails the build (Cargo book, "Build Scripts", `cargo::error=MESSAGE`).
-
 use std::{env, ffi::OsString, fs, path::Path};
 
 use schemars::schema::RootSchema;
@@ -34,7 +24,6 @@ fn generate() -> Result<(), String> {
     Ok(())
 }
 
-/// Each `schemas/*.schema.json` with the name of the Rust file its types go to, sorted.
 fn schema_files() -> Result<Vec<(String, String)>, String> {
     let mut schemas = Vec::new();
     for entry in fs::read_dir("schemas").map_err(|e| format!("reading schemas/: {e}"))? {

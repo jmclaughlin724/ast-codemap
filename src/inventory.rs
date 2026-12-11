@@ -1,8 +1,3 @@
-//! Keeps the index in step with the work tree: walk (gitignore-aware), stat, hash, extract in
-//! parallel, write in one transaction, then the cross-file passes (JS/TS re-resolution, Rust
-//! module/use/path linking, native Python and Go import resolution, owning manifest, and
-//! linguist-generated attributes).
-
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
@@ -22,7 +17,6 @@ use crate::{
     store::{ImportKind, Store, delete_meta, get_meta, set_meta},
 };
 
-/// 1-based line lookup for byte offsets.
 pub struct Lines {
     starts: Vec<usize>,
 }
@@ -46,7 +40,6 @@ impl Lines {
         u32::try_from(self.index(byte) + 1).unwrap_or(u32::MAX)
     }
 
-    /// The text of the line containing `byte`, without its newline.
     pub fn text<'a>(&self, src: &'a str, byte: usize) -> &'a str {
         let i = self.index(byte);
         let start = self.starts.get(i).copied().unwrap_or(0);
@@ -134,7 +127,6 @@ pub struct Import {
 #[strum(serialize_all = "snake_case")]
 pub enum RustItemKind {
     Mod,
-    /// The value of a `#[path = "..."]` attribute on the `mod name;` item at the same line.
     ModPath,
     Use,
     Path,
@@ -143,8 +135,6 @@ pub enum RustItemKind {
     ManifestInclude,
 }
 
-/// A `mod name;` declaration, expanded `use` path, inline qualified path, or `CARGO_BIN_EXE_`
-/// reference, with the inline modules (`mod a { mod b { ... } }`) enclosing it, outermost first.
 #[derive(Debug, PartialEq, Eq)]
 pub struct RustItem {
     pub kind: RustItemKind,
@@ -153,7 +143,6 @@ pub struct RustItem {
     pub line: u32,
 }
 
-/// A raw Python `import` or `from ... import ...` statement.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PythonItem {
     pub module: String,
@@ -163,7 +152,6 @@ pub struct PythonItem {
     pub line: u32,
 }
 
-/// A raw Go `import` spec or `//go:embed` pattern.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GoItem {
     pub path: String,
@@ -171,19 +159,15 @@ pub struct GoItem {
     pub line: u32,
 }
 
-/// A syntax error the parser recovered from in a file whose symbols were still extracted.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ParseError {
-    /// 1-based line of the error.
     pub line: u32,
-    /// The parser's error message.
     pub reason: String,
 }
 
 pub struct Extracted {
     pub parsed: bool,
     pub unparsed_reason: Option<String>,
-    /// Syntax errors the parser recovered from.
     pub parse_errors: Vec<ParseError>,
     pub has_tests: bool,
     pub symbols: Vec<Symbol>,
@@ -211,7 +195,6 @@ impl Extracted {
     }
 }
 
-/// Process-wide extraction state: the oxc resolver keeps its tsconfig and file-system caches.
 pub struct Extractors {
     resolvers: js::Resolvers,
     tags: tags::Configs,
@@ -264,18 +247,15 @@ pub struct SyncReport {
     pub notes: Vec<String>,
 }
 
-/// Modification time and size: an unchanged stamp means the file needs no re-read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stamp {
     mtime_ns: i64,
     size: i64,
 }
 
-/// What the index holds for a file.
 struct Stored {
     stamp: Stamp,
     hash: Vec<u8>,
-    /// The [`extractor_identity`] of the binary that extracted the row, `None` for non-AST files.
     extractor: Option<String>,
 }
 
@@ -286,7 +266,6 @@ struct Candidate {
     stamp: Stamp,
 }
 
-/// A manifest's ecosystem; the text form (`npm`, `cargo`, `python`, `go`) is derived by strum.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, strum::Display)]
 #[strum(serialize_all = "lowercase")]
 pub enum ManifestKind {
@@ -331,7 +310,6 @@ pub struct ConfigFile {
 pub struct Scan {
     candidates: Vec<Candidate>,
     pub manifests: Vec<Manifest>,
-    /// `tsconfig*.json` and `jsconfig.json` files discovered during the walk.
     pub ts_configs: Vec<ConfigFile>,
     notes: Vec<String>,
 }
@@ -343,7 +321,6 @@ fn is_ts_config_name(name: &str) -> bool {
 }
 
 fn stamp(meta: &std::fs::Metadata) -> Result<Stamp> {
-    // Nanoseconds from the epoch, negative for a modification time before it.
     let mtime_ns = match meta.modified()?.duration_since(UNIX_EPOCH) {
         Ok(after) => i64::try_from(after.as_nanos())?,
         Err(before) => -i64::try_from(before.duration().as_nanos())?,
@@ -354,11 +331,6 @@ fn stamp(meta: &std::fs::Metadata) -> Result<Stamp> {
     })
 }
 
-/// Walk the work tree with the same ignore rules git and ripgrep use (.gitignore, .ignore,
-/// .git/info/exclude, global excludes) plus `.codemap.toml` `exclude` patterns. Hidden files
-/// (`.github/`, `.oxlintrc.json`) are walked like any other non-ignored file; `ignore` skips them
-/// by default (`WalkBuilder::hidden`), and with that off it enters `.git`, which git never tracks,
-/// so `.git` is skipped by name. `.codemap/` holds a `.gitignore` of `*`, so it stays out.
 pub fn scan(repo: &Repo) -> Result<Scan> {
     let mut overrides = ignore::overrides::OverrideBuilder::new(&repo.root);
     for pattern in &repo.config.exclude {
@@ -474,16 +446,10 @@ fn gitattributes_stamp(repo: &Repo) -> String {
     s
 }
 
-/// What the work tree's `package.json` files declare for JS and TS files.
 #[derive(Default)]
 struct NpmPackages {
-    /// Package name to its directory, for workspace specifiers.
     workspaces: HashMap<String, PathBuf>,
-    /// Directories, relative to the work tree, whose `package.json` lists the `jest` runner in
-    /// `dependencies` or `devDependencies`. Jest takes that directory as its `rootDir` and
-    /// selects its test files with `testMatch`.
     jest_roots: Vec<String>,
-    /// Each `package.json` that could not be read or parsed, with the reason.
     errors: Vec<String>,
 }
 
@@ -550,14 +516,10 @@ fn build_js_workspaces_from_db(root: &Path, conn: &Connection) -> Result<HashMap
     Ok(npm_packages_from_rels(root, refs).workspaces)
 }
 
-/// The [`NpmPackages::jest_roots`] the last sync recorded.
 pub fn cached_jest_roots(conn: &Connection) -> Result<Vec<String>> {
     get_meta(conn, "jest_roots")?.map_or(Ok(Vec::new()), |json| Ok(serde_json::from_str(&json)?))
 }
 
-/// The extractors of a long-running process and the lock that each of its syncs holds. The
-/// extractors share one `oxc_resolver` cache and a sync clears it ([`Extractors::clear_cache`]),
-/// which must not happen while another sync resolves.
 pub struct Indexer {
     extractors: Extractors,
     sync: Mutex<()>,
@@ -571,7 +533,6 @@ impl Indexer {
         })
     }
 
-    /// Open the store of `repo` and bring its index up to date with the work tree.
     pub fn synced_store(&self, repo: &Repo) -> Result<Store> {
         let mut store = Store::open(&repo.db_path)?;
         let _guard = self
@@ -583,9 +544,6 @@ impl Indexer {
     }
 }
 
-/// Bring the index up to date with the work tree; unchanged files cost one `stat`. Returns the
-/// [`SyncReport`] and the [`Scan`], so callers such as `SessionStart` can reuse the discovered
-/// manifests and config files without walking again.
 pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncReport, Scan)> {
     repo::ensure_config_schema(&repo.root)?;
     let scan = scan(repo)?;
@@ -615,8 +573,6 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
         .filter(|p| !present.contains(p.as_str()))
         .cloned()
         .collect();
-    // Each row records the binary that extracted it, in the statement that writes the row, so a row
-    // another binary wrote (a concurrent sync, or a hook's `sync_file`) is extracted again here.
     let extractor = extractor_identity()?;
     let other_extractor = |stored: &Stored| stored.extractor.as_deref() != Some(extractor);
     let changed: Vec<&Candidate> = scan
@@ -804,10 +760,6 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
             )?;
         }
         if js_cfg_changed {
-            // `js::resolve_specifier` resolves without a tsconfig the resolver cannot load, and the
-            // resolver skips an `extends` or `references` target it cannot load and records it in
-            // `TsConfig::diagnostics` (oxc_resolver 11.25.0). Either leaves path aliases
-            // unresolved, so each one is reported here.
             let failures: BTreeSet<String> = scan
                 .ts_configs
                 .iter()
@@ -835,8 +787,6 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
                     failures.into_iter().collect::<Vec<_>>().join("; ")
                 )
             });
-            // A `package.json` that cannot be read or parsed drops its workspace package, so its
-            // imports stay unresolved. `js_cfg_changed` implies `npm_read`, so the errors are current.
             let npm_note = (!npm_errors.is_empty()).then(|| {
                 format!(
                     "package.json files that could not be read: {}",
@@ -923,14 +873,6 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
     Ok((report, scan))
 }
 
-/// The size and modification time of the running `codemap` binary. A stored extraction is valid
-/// only for the binary that made it, so a sync by another binary, a rebuild of the same version
-/// included, extracts the file again. ccache keys its results the same way by default
-/// (`compiler_check = mtime`: "the modification time and size of the compiler").
-///
-/// It is read once per process: `std::env::current_exe` returns a path, which names a new file
-/// once the binary is replaced (and on Linux gains " (deleted)"), not the code that is running.
-/// `main` calls this first, so the identity is that of the binary the process started from.
 pub fn extractor_identity() -> Result<&'static str> {
     static IDENTITY: OnceLock<std::result::Result<String, String>> = OnceLock::new();
     IDENTITY
@@ -951,7 +893,6 @@ fn read_extractor_identity() -> Result<String> {
     Ok(format!("{}:{}", meta.len(), mtime.as_nanos()))
 }
 
-/// Notes recorded by the cross-file and history passes (failed metadata, shallow history, etc.).
 pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
     [
         "rust_note",
@@ -1027,8 +968,6 @@ fn write_file(
     tx.execute("DELETE FROM python_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM go_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM parse_errors WHERE file_id = ?1", [id])?;
-    // Only JS/TS populate `x.imports` directly; Rust, Python and Go edges are rewritten by their
-    // cross-file `link_*` passes.
     if matches!(lang, Lang::TypeScript | Lang::JavaScript) {
         tx.execute("DELETE FROM imports WHERE src = ?1", [id])?;
     }
@@ -1104,8 +1043,6 @@ fn write_file(
     Ok(id)
 }
 
-/// Re-resolve affected JS/TS imports in `imports` after files are created/deleted or
-/// `package.json` / `tsconfig*.json` changes.
 fn relink_js(
     repo: &Repo,
     store: &mut Store,
@@ -1125,9 +1062,6 @@ fn relink_js(
             js_workspaces,
         )
     };
-    // Resolution reads the file system, so it runs before the write lock. Inside the transaction the
-    // pending imports are read again, because another process may have written since, and an import
-    // that is new or changed is resolved there.
     let early: HashMap<i64, (PendingImport, (Option<String>, bool))> =
         pending_js_imports(store.conn(), &removed_set, added_any, full_relink)?
             .into_par_iter()
@@ -1150,7 +1084,6 @@ fn relink_js(
     })
 }
 
-/// A JavaScript or TypeScript import [`relink_js`] resolves again.
 #[derive(PartialEq)]
 struct PendingImport {
     rowid: i64,
@@ -1190,7 +1123,6 @@ fn pending_js_imports(
     Ok(pending)
 }
 
-/// Replace every import edge of the `lang` files with `edges` (source file id and import).
 fn replace_edges<'a>(
     tx: &Transaction<'_>,
     lang: Lang,
@@ -1218,13 +1150,11 @@ fn replace_edges<'a>(
     Ok(())
 }
 
-/// The Cargo manifests to read again with `cargo metadata`, and their fingerprint.
 struct CargoRefresh<'a> {
     manifests: &'a [Manifest],
     fingerprint: &'a str,
 }
 
-/// The workspaces cached by the last `cargo metadata` runs (`cargo_metadata::Metadata` JSON).
 pub fn cached_workspaces(conn: &Connection) -> Result<Vec<cargo_metadata::Metadata>> {
     get_meta(conn, "cargo_workspaces")?
         .map_or(Ok(Vec::new()), |json| Ok(serde_json::from_str(&json)?))
@@ -1236,7 +1166,6 @@ fn link_rust(
     manifests: &[Manifest],
     refresh: Option<CargoRefresh<'_>>,
 ) -> Result<()> {
-    // `cargo metadata` reads only the manifests and is slow, so it runs before the write lock.
     let fresh = refresh.as_ref().map(|r| {
         let cargo: Vec<&str> = r
             .manifests
@@ -1257,8 +1186,6 @@ fn link_rust(
                 .map_or(String::new(), |(d, _)| d.to_string())
         })
         .collect();
-    // The rows the edges come from are read in the transaction that replaces the edges, so another
-    // process's write cannot fall between them.
     store.write(|tx| {
         let (workspaces, note) = match fresh {
             Some(fresh) => fresh,
@@ -1309,7 +1236,6 @@ fn link_rust(
     })
 }
 
-/// Native Python cross-file resolution from `python_items`.
 fn link_python(store: &mut Store, manifests: &[Manifest], py_fp: &str) -> Result<()> {
     let py_manifests: Vec<&str> = manifests
         .iter()
@@ -1354,8 +1280,6 @@ fn link_python(store: &mut Store, manifests: &[Manifest], py_fp: &str) -> Result
     })
 }
 
-/// Native Go cross-file resolution from the work tree's `go.mod` modules and `go_items`;
-/// `go.work` files are skipped.
 fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) -> Result<()> {
     let go_mods: Vec<&str> = manifests
         .iter()
@@ -1407,14 +1331,12 @@ fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) 
     })
 }
 
-/// A manifest's directory and ecosystem.
 #[derive(PartialEq, Eq, Hash)]
 struct ManifestKey {
     dir: String,
     kind: ManifestKind,
 }
 
-/// A file whose `package` (or `generated`) column a pass may update.
 struct FileRow {
     id: i64,
     path: String,
@@ -1484,8 +1406,6 @@ fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>
     })
 }
 
-/// Flag files that `.gitattributes` marks `linguist-generated` or `linguist-vendored`
-/// (GitHub Linguist overrides), read strictly through gix's attribute stack.
 fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<()> {
     use gix::attrs::StateRef;
     let git = repo.open_git()?;
@@ -1522,7 +1442,6 @@ fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<
     })
 }
 
-/// Problems codemap reports for one file: broken internal imports and boundary-rule violations.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Problem {
     Unresolved { specifier: String },
@@ -1543,14 +1462,12 @@ impl std::fmt::Display for Problem {
     }
 }
 
-/// A [`Problem`] at a line of the file.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LineProblem {
     pub problem: Problem,
     pub line: u32,
 }
 
-/// Import kinds that report unresolved internal imports when `target` is `None` and `external = 0`.
 pub fn is_unresolved_import(kind: ImportKind) -> bool {
     !matches!(kind, ImportKind::Mod | ImportKind::Use)
 }
@@ -1604,8 +1521,6 @@ pub fn file_problems(conn: &Connection, repo: &Repo, path: &str) -> Result<BTree
     Ok(out)
 }
 
-/// Re-extract one edited file (PostToolUse) and return the problems it gained.
-/// Files not yet indexed go through a full `sync` so every ignore rule applies to them.
 pub fn sync_file(
     repo: &Repo,
     store: &mut Store,
@@ -1621,8 +1536,6 @@ pub fn sync_file(
         .query_row("SELECT id FROM files WHERE path = ?1", [&rel], |r| r.get(0))
         .optional()?;
     let before = file_problems(store.conn(), repo, &rel)?;
-    // New files go through a full sync so every ignore rule applies and importers re-resolve; so
-    // do Rust/Python/Go files before their manifest fingerprints are cached.
     let needs_walk = known.is_none()
         || (lang == Some(Lang::Rust) && get_meta(store.conn(), "cargo_workspaces")?.is_none())
         || (lang == Some(Lang::Python) && get_meta(store.conn(), "python_fingerprint")?.is_none())
@@ -1701,7 +1614,6 @@ pub fn sync_file(
         .collect())
 }
 
-/// Drop everything in the index (`codemap index --full`).
 pub fn reset(store: &mut Store) -> Result<()> {
     store.write(|tx| {
         tx.execute_batch(

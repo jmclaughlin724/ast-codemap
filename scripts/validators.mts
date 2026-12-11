@@ -1,14 +1,3 @@
-/**
- * The one place that binds each JSON Schema to its generated type. Scripts import the
- * compiled validators from here and construct no Ajv instance of their own.
- *
- * Both instances run in Ajv's default strict mode. Two names are declared because no
- * upstream package defines them:
- * - `uint` and `uint32` are schemars' integer formats (`schemars` `json_schema_impls/primitives.rs`);
- *   `ajv-formats` defines `int64`, `double` and `uri` but not these two.
- * - `example` is an annotation keyword the MCP registry `server.schema.json` uses.
- */
-
 import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
@@ -75,7 +64,6 @@ export const validateAntigravityPlugin =
   ajv2020.compile<AntigravityPluginManifest>(antigravityPluginSchema);
 export const validateServerRegistry =
   ajvDraft07.compile<ServerJsonDefiningAModelContextProtocolMCPServer>(mcpRegistryServerSchema);
-/** SchemaStore's Claude Code schemas; the release check needs only their verdict, so no type is generated. */
 export const validateClaudeCodePlugin = ajvDraft07.compile(claudeCodePluginSchema);
 export const validateClaudeCodeMarketplace = ajvDraft07.compile(claudeCodeMarketplaceSchema);
 export const validateSyncHookOutput = ajvDraft07.compile<ClaudeSyncHookOutput>(
@@ -90,7 +78,6 @@ export const validateAgyStreamEvent = ajvDraft07.compile<AgyStreamEvent>(agyStre
 export const validateHermesUsage = ajvDraft07.compile<HermesUsage>(hermesUsageSchema);
 export const validateReleaseStamp = ajvDraft07.compile<ReleaseStamp>(releaseStampSchema);
 export const validateVisualWidgets = ajv2020.compile<VisualWidgets>(visualWidgetsSchema);
-/** `.codemap.toml`, against the schema `codemap` derives from its `Config` (`schemars`). */
 export const validateCodemapConfig = ajv2020.compile<Config>(codemapConfigSchema);
 
 export interface PluginIdentity {
@@ -100,12 +87,6 @@ export interface PluginIdentity {
   homepage: string;
 }
 
-/**
- * The name, version, repository and homepage of `plugin.json`, validated against the Agent
- * Plugins schema. The schema makes the last three optional; the release, the generators and the
- * site need them, so a missing one is an error. `tests/cli.rs` keeps the version equal to
- * `Cargo.toml`.
- */
 export function pluginIdentity(manifest: unknown): PluginIdentity {
   if (!validateAgentPlugin(manifest)) {
     throw new Error(

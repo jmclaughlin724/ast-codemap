@@ -1,9 +1,3 @@
-/**
- * Feeds one event to an event's runner the way Claude Code does: a new `node` process with the
- * event's JSON on stdin (hooks.md, "Hook input and output"), so a case proves what the registered
- * command prints, not what an action returns.
- */
-
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import type { PostToolUseHookInput, StopHookInput } from "@anthropic-ai/claude-agent-sdk";
@@ -16,7 +10,6 @@ export interface RunnerResult {
   stderr: string;
 }
 
-/** Runs `<event>/index.mts` with `input` as its stdin text. */
 export function feed(event: "PostToolUse" | "Stop", input: string): RunnerResult {
   const result = spawnSync(process.execPath, [join(HOOKS_DIR, event, "index.mts")], {
     input,
@@ -28,7 +21,6 @@ export function feed(event: "PostToolUse" | "Stop", input: string): RunnerResult
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
-/** A `PostToolUse` event for an `Edit` of `filePath`, as Claude Code sends it. */
 export function editEvent(cwd: string, filePath: string): PostToolUseHookInput {
   return {
     session_id: "hook-cases",
@@ -42,7 +34,6 @@ export function editEvent(cwd: string, filePath: string): PostToolUseHookInput {
   };
 }
 
-/** A `Stop` event, continued by a stop hook or not. */
 export function stopEvent(cwd: string, stopHookActive: boolean): StopHookInput {
   return {
     session_id: "hook-cases",

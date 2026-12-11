@@ -5,11 +5,9 @@ import type { OracleComparison } from "../scripts/report-types.ts";
 import { COUNT, MILLISECONDS, PERCENT, SHARE } from "./scripts/format.ts";
 import { oracle, widgets } from "./scripts/measurements.ts";
 
-/** One task: each candidate's answer set graded against the same oracle set. */
 interface Section {
   task: string;
   truth: string;
-  /** codemap's in-process time for the query; the default searches record none. */
   codemapTime: string;
   comparisons: OracleComparison[];
 }

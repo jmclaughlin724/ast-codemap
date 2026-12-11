@@ -1,8 +1,3 @@
-/**
- * The colors and shared building blocks of the generated images (OG cards, marketing assets and
- * repository receipts), so each generator holds no copy of them.
- */
-
 import type { ContainerNode } from "takumi-js";
 import { container, image, text } from "takumi-js/helpers";
 import { barPercent } from "../components/scripts/format.ts";
@@ -38,7 +33,6 @@ export const PALETTE = {
   blueBorder: "rgba(116, 176, 255, 0.45)",
 };
 
-/** Pixel sizes of one agent logo row. */
 export interface LogoRowDims {
   tile: number;
   icon: number;
@@ -46,7 +40,6 @@ export interface LogoRowDims {
   radius: number;
 }
 
-/** A row of square logo tiles, one per icon, in the order given. */
 export function agentLogoRow(icons: Uint8Array[], dims: LogoRowDims): ContainerNode {
   return container({
     style: {
@@ -75,14 +68,12 @@ export function agentLogoRow(icons: Uint8Array[], dims: LogoRowDims): ContainerN
   });
 }
 
-/** Pixel sizes of one logo-and-label mark. */
 export interface MarkDims {
   logo: number;
   font: number;
   gap: number;
 }
 
-/** A logo beside a label in the display face: the header of every generated image. */
 export function brandMark(logo: Uint8Array, label: string, dims: MarkDims): ContainerNode {
   return container({
     style: { display: "flex", alignItems: "center", gap: dims.gap },
@@ -99,10 +90,6 @@ export function brandMark(logo: Uint8Array, label: string, dims: MarkDims): Cont
   });
 }
 
-/**
- * A horizontal bar filled to `pct` percent: a measured 0% draws no fill, and any other value at
- * least a 3% sliver, so a small value stays visible (`barPercent`).
- */
 export function bar(pct: number, color: string, height: number): ContainerNode {
   return container({
     style: {

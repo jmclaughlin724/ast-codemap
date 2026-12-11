@@ -1,12 +1,4 @@
 #!/usr/bin/env oxnode
-/**
- * Generate rich, billboard-legible Open Graph & Social Preview cards from live benchmark data:
- *   - public/og/social-card.png (1200x630 — default docs site OG / X / Reddit / Discord card)
- *   - public/og/benchmarks-card.png (1200x630 — dedicated /benchmarks OG card)
- *   - public/og/github-social-preview.png (1280x640 — GitHub Settings > Social preview 2:1 card)
- *
- * Uses takumi-js + Hanken Grotesk & IBM Plex Mono fonts.
- */
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -72,7 +64,6 @@ interface BlastRadiusRow {
   speed: string;
 }
 
-/** Each agent's blast-radius runs, the largest token cut first; a missing comparison is an error. */
 function getBlastRadiusRows(): BlastRadiusRow[] {
   return AGENTS.map((agent) => {
     const br = benchComparison(agent, "blast_radius");
@@ -92,7 +83,6 @@ function getBlastRadiusRows(): BlastRadiusRow[] {
   }).toSorted((a, b) => b.pct - a.pct);
 }
 
-/** The gray and orange swatches that name the two bars of each row. */
 function legend(size: number, swatch: number): ContainerNode {
   return container({
     style: { display: "flex", alignItems: "center", gap: 14 },
@@ -113,7 +103,6 @@ function legend(size: number, swatch: number): ContainerNode {
   });
 }
 
-/** The repository and the site page a card links to. */
 function linkFooter(sitePath: string, size: number): ContainerNode {
   return container({
     style: {
@@ -419,7 +408,6 @@ interface AccuracyRow {
   badge: string;
 }
 
-/** One accuracy row: codemap and the strongest default search, both against the oracle. */
 function oracleRow(
   label: string,
   task: OracleComparison,
@@ -446,7 +434,6 @@ function buildBenchmarksCard() {
     "package_map payload",
   );
 
-  /* Only oracle-graded rows: the co-change figure is graded against planted fixture pairs. */
   const environment = oracleSymbols(ORACLE, "Environment").declarations;
   const accuracyTasks = [
     oracleRow(

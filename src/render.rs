@@ -1,6 +1,3 @@
-//! The queries behind every surface. Each returns one serializable type that is the MCP tool's
-//! structured output, the CLI's `--json` output, and (through `Display`) the CLI's text output.
-
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fmt,
@@ -23,8 +20,6 @@ use crate::{
     store::{ImportKind, Store},
 };
 
-/// Claude Code saves an MCP text result longer than 50,000 characters to a file instead of
-/// showing it (code.claude.com/docs/en/mcp, "MCP output limits"); outputs stay under it by default.
 pub const DEFAULT_MAX_CHARS: usize = 50_000;
 
 pub struct Ctx<'a> {
@@ -32,7 +27,6 @@ pub struct Ctx<'a> {
     pub store: &'a Store,
 }
 
-/// Normalize a user-supplied path (absolute, or relative to the work tree) to the index form.
 pub fn normalize_path(repo: &Repo, input: &str) -> Option<String> {
     let p = Path::new(input);
     if p.is_absolute() {
@@ -42,9 +36,6 @@ pub fn normalize_path(repo: &Repo, input: &str) -> Option<String> {
     }
 }
 
-/// A path filter the user gave: `None` when it names the whole work tree (`.`, or the root
-/// itself), the index form of a path inside the work tree, or an error that names the input,
-/// so a filter that cannot apply never widens to the whole repository.
 fn path_filter(repo: &Repo, input: &str) -> Result<Option<String>> {
     let p = Path::new(input);
     let whole = if p.is_absolute() {
@@ -78,9 +69,6 @@ fn under(path: &str, prefix: Option<&str>) -> bool {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Fitting output under a character budget (measured in Unicode characters).
-
 trait Shrink {
     fn sizes(&self) -> Vec<usize>;
     fn keep(&mut self, n: usize);
@@ -101,8 +89,6 @@ fn json_len<T: Serialize>(value: &T) -> usize {
     serde_json::to_string(value).map_or(0, |s| s.chars().count())
 }
 
-/// Drop trailing items from the largest of `lists` until a value whose JSON form is `total` chars
-/// long fits `max` chars. Returns whether anything was dropped.
 fn fit(total: usize, max: usize, mut lists: Vec<&mut dyn Shrink>) -> bool {
     if total <= max {
         return false;
@@ -130,9 +116,6 @@ fn fit(total: usize, max: usize, mut lists: Vec<&mut dyn Shrink>) -> bool {
     }
     true
 }
-
-// ---------------------------------------------------------------------------------------------
-// repo_map
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct MapFile {
@@ -195,8 +178,6 @@ fn skeleton(conn: &Connection, id: i64) -> Result<String> {
     Ok(if exported.is_empty() { all } else { exported }.join("\n"))
 }
 
-/// The file with the longest leading run of skeleton lines whose JSON fits in `budget` chars, or
-/// `None` when not even one line fits.
 fn cut_to_fit(file: MapFile, budget: usize) -> Result<Option<MapFile>> {
     let full = file.skeleton;
     let lines: Vec<&str> = full.lines().collect();
@@ -225,8 +206,6 @@ fn cut_to_fit(file: MapFile, budget: usize) -> Result<Option<MapFile>> {
     Ok(Some(cut))
 }
 
-/// Trim a single file's skeleton to at most `cap` chars at a clean line boundary so one huge
-/// types file cannot starve lower-ranked hubs in a multi-file `repo_map`.
 fn trim_skeleton(skel: String, cap: usize) -> (String, bool) {
     if skel.chars().count() <= cap {
         return (skel, false);
@@ -251,7 +230,6 @@ fn trim_skeleton(skel: String, cap: usize) -> (String, bool) {
     (out, false)
 }
 
-/// An indexed file with its rank, before its skeleton is read.
 struct MapRow {
     id: i64,
     path: String,
@@ -267,7 +245,6 @@ pub fn repo_map(
 ) -> Result<RepoMap> {
     let max = max_chars.unwrap_or(DEFAULT_MAX_CHARS);
     let graph = Graph::load(ctx.store.conn())?;
-    // A focus that names the whole work tree makes the union the whole work tree.
     let focus: Vec<String> = focus
         .iter()
         .map(|f| path_filter(ctx.repo, f))
@@ -401,8 +378,6 @@ pub fn repo_map(
         let comma = usize::from(!map.files.is_empty());
         let size = json_len(&file) + comma;
         if used + size > max {
-            // Set provisional omitted_files before measuring remaining budget so digit growth cannot
-            // push the final JSON past `max`.
             map.omitted_files = rows.len().saturating_sub(map.files.len() + 1);
             let current_used = json_len(&map);
             let avail = max.saturating_sub(current_used + comma);
@@ -415,9 +390,6 @@ pub fn repo_map(
     }
     Ok(map)
 }
-
-// ---------------------------------------------------------------------------------------------
-// file_context
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Dep {
@@ -496,9 +468,6 @@ pub struct FileContext {
     pub truncated: bool,
 }
 
-/// Paths of files that contain AST-detected tests (`files.has_tests = 1`), are Cargo test targets,
-/// or are JS and TS files that Jest's default `testMatch` selects in a package that depends on
-/// `jest`.
 fn test_files(ctx: &Ctx<'_>) -> Result<HashSet<String>> {
     let mut out: HashSet<String> = ctx
         .store
@@ -534,7 +503,6 @@ fn test_files(ctx: &Ctx<'_>) -> Result<HashSet<String>> {
     Ok(out)
 }
 
-/// The `files` row of one file.
 struct IndexedFile {
     id: i64,
     lang: Option<Lang>,
@@ -716,9 +684,6 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
     Ok(out)
 }
 
-// ---------------------------------------------------------------------------------------------
-// symbol_search
-
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SymbolHit {
     pub path: String,
@@ -739,8 +704,6 @@ pub struct SymbolHits {
     pub truncated: bool,
 }
 
-/// Definitions whose name contains `query` (FTS5 trigram index; case-insensitive). Exact name
-/// matches come first, then non-generated files, then exported definitions, then BM25 rank.
 pub fn symbol_search(
     ctx: &Ctx<'_>,
     query: &str,
@@ -822,9 +785,6 @@ pub fn symbol_search(
     );
     Ok(out)
 }
-
-// ---------------------------------------------------------------------------------------------
-// impact
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Dependent {
@@ -944,9 +904,6 @@ pub fn impact(
     Ok(out)
 }
 
-// ---------------------------------------------------------------------------------------------
-// ownership
-
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct FileOwnership {
     pub path: String,
@@ -989,7 +946,6 @@ pub fn ownership(
     let owners = CodeOwners::load(&ctx.repo.root)?;
     let mut files = Vec::new();
     let mut pre_truncated = false;
-    // Cap raw rows materialized for huge repos when `max_chars` is finite (avoids N*JSON bloat).
     let file_row_cap = if max == usize::MAX {
         usize::MAX
     } else {
@@ -1085,9 +1041,6 @@ pub fn ownership(
     Ok(out)
 }
 
-// ---------------------------------------------------------------------------------------------
-// diagnostics
-
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct BoundaryViolation {
     pub rule: String,
@@ -1115,8 +1068,6 @@ pub struct Diagnostics {
     pub truncated: bool,
 }
 
-/// The index's findings under `prefix`. `shared_graph` is the import graph when the caller has
-/// already loaded it; otherwise it is loaded here.
 pub fn diagnostics(
     ctx: &Ctx<'_>,
     shared_graph: Option<&Graph>,
@@ -1255,9 +1206,6 @@ pub fn diagnostics(
     Ok(out)
 }
 
-// ---------------------------------------------------------------------------------------------
-// project_info
-
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ProjectInfo {
     pub root: String,
@@ -1300,9 +1248,6 @@ pub fn project_info(ctx: &Ctx<'_>, max_chars: Option<usize>) -> Result<ProjectIn
     Ok(out)
 }
 
-// ---------------------------------------------------------------------------------------------
-// Text output for the CLI.
-
 fn list(f: &mut fmt::Formatter<'_>, title: &str, items: &[String]) -> fmt::Result {
     if !items.is_empty() {
         writeln!(f, "{title}:")?;
@@ -1321,8 +1266,6 @@ fn truncated(f: &mut fmt::Formatter<'_>, t: bool) -> fmt::Result {
     }
 }
 
-/// Longest directory prefix shared by at least 60% of `paths` (when `>= 4` paths and prefix
-/// length >= 15 chars), used to avoid repeating 50-character monorepo prefixes on every line.
 fn dominant_dir_prefix(paths: &[&str]) -> Option<String> {
     if paths.len() < 4 {
         return None;

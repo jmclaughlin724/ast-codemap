@@ -1,8 +1,3 @@
-/**
- * Browser script of `BenchmarkDeck.astro`: the accuracy task tabs and bar chart, the headless
- * agent task and token-mode tabs, and the Criterion filter field.
- */
-
 import {
   fillText,
   fillWidth,

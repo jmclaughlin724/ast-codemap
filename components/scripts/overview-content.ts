@@ -1,9 +1,3 @@
-/**
- * The text `VisualOverview.astro` renders: the sample terminal queries and the four agent
- * lifecycle stages. The copy lives here; each figure in it comes from the data files, and every
- * accuracy figure from `oracle-measurements.json`.
- */
-
 import { posix } from "node:path";
 import {
   bestBaseline,
@@ -27,10 +21,8 @@ export interface TerminalQuery {
   lines: TerminalLine[];
 }
 
-/** A measured default-search figure and its bar. */
 export interface DefaultMeasure {
   value: string;
-  /** CSS width of the default-search bar. */
   barWidth: string;
 }
 
@@ -50,10 +42,8 @@ export interface StageView {
   codemapOutcomeDetail: string;
   headline: string;
   codemapNote: string;
-  /** Absent for a stage whose default-search side no benchmark measures. */
   defaultMeasure?: DefaultMeasure;
   defaultNote: string;
-  /** The `id` of the SVG node this stage highlights in the codemap lane. */
   hotNode: string;
 }
 
@@ -90,7 +80,6 @@ const postEdit = MILLISECONDS.format(microMedianMs(widgets, "hooks/post_edit_unc
 const resync = MILLISECONDS.format(microMedianMs(widgets, "index/resync_unchanged"));
 const pagerank = MILLISECONDS.format(microMedianMs(widgets, "graph/load_and_pagerank"));
 
-/** Fewest and most default-mode turns any agent took on the blast-radius task. */
 function blastRadiusTurnRange(): string {
   const turns = measuredAgents(report).flatMap((agent) => {
     const run = agent.tasks.blast_radius?.default;

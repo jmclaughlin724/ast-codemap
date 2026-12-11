@@ -1,9 +1,3 @@
-/**
- * The figures and rows the benchmark tables on `docs/benchmarks.mdx` render. Every figure comes
- * from the two data files through `measurements.ts`; a cell whose value no file records reads
- * `NOT_RECORDED`.
- */
-
 import type {
   AgentBenchSummary,
   AgentId,
@@ -25,7 +19,6 @@ import { report } from "./measurements.ts";
 export const NOT_RECORDED = "not recorded";
 const NOT_RUN = "not run";
 
-/** How many times faster the codemap run finished than the default run. */
 function speed(defaultMs: number, codemapMs: number, what: string): string {
   return defaultMs >= codemapMs
     ? `${MULTIPLE.format(quotient(defaultMs, codemapMs, what))}× faster`
@@ -41,7 +34,6 @@ interface PairTotal {
   withCodemap: number;
 }
 
-/** Sums of one per-run value over the default and codemap runs; `undefined` when a run lacks it. */
 function pairTotal(
   runs: CompleteRuns[],
   pick: (run: RunMetrics) => number | undefined,
@@ -71,7 +63,6 @@ function recallText(without: number | undefined, withCodemap: number | undefined
     : `${PERCENT.format(without)} → ${PERCENT.format(withCodemap)}`;
 }
 
-/** `a → b turns (c → d calls)`, adding the calls and spills only when every run records them. */
 function aggregateTurns(agent: AgentBenchSummary, runs: CompleteRuns[]): string {
   const aggregate = agent.aggregate;
   const turns = `${COUNT.format(aggregate.default_turns)} → ${COUNT.format(aggregate.codemap_turns)} turns`;
@@ -100,7 +91,6 @@ export interface AgentSummaryRow {
   recall: string;
 }
 
-/** One row per agent, the largest total-token reduction first. */
 export function agentSummaryRows(): AgentSummaryRow[] {
   return measuredAgents(report)
     .toSorted((a, b) => b.aggregate.total_reduction_pct - a.aggregate.total_reduction_pct)
@@ -131,7 +121,6 @@ export function agentSummaryRows(): AgentSummaryRow[] {
 export interface RunRow {
   task: string;
   mode: string;
-  /** True for the codemap runs and the aggregate, which the table sets in bold. */
   strong: boolean;
   uncached: string;
   cached: string;
@@ -161,7 +150,6 @@ function runTurns(run: RunMetrics): string {
   return details.length === 0 ? turns : `${turns} (${details.join(", ")})`;
 }
 
-/** Not graded against the TypeScript oracle, so its stored score measures nothing. */
 const NOT_GRADED = "not graded by the oracle";
 
 function runRecall(run: RunMetrics): string {
@@ -174,7 +162,6 @@ function runRecall(run: RunMetrics): string {
     : `${PERCENT.format(recall)} (${run.accuracy_detail})`;
 }
 
-/** The agent's average file-path recall, when the oracle graded every run it holds. */
 function agentRecall(agent: AgentBenchSummary): string {
   return gradedByOracle(agent)
     ? recallText(agent.aggregate.default_avg_recall_pct, agent.aggregate.codemap_avg_recall_pct)
@@ -268,7 +255,6 @@ function aggregateRow(agent: AgentBenchSummary): RunRow {
   };
 }
 
-/** Both runs of every task the report lists, then the agent's aggregate. */
 export function agentRunTable(agentId: AgentId): AgentRunTable {
   const agent = benchAgent(report, agentId);
   return {

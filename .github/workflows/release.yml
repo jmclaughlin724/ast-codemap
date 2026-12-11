@@ -24,8 +24,6 @@ jobs:
       release_tag: ${{ steps.resolve.outputs.release_tag }}
       version: ${{ steps.verify.outputs.version }}
     steps:
-      # Inputs and refs reach the shell only through env, never as script text (GitHub's
-      # "Security hardening for GitHub Actions", "Using an intermediate environment variable").
       - name: Resolve release ref
         id: resolve
         env:
@@ -235,8 +233,6 @@ jobs:
       - name: Install Rust toolchain
         if: steps.check.outputs.skip != 'true'
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
-      # Trusted Publishing is the only credential: a failure here fails the job instead of
-      # falling back to a long-lived token.
       - name: Authenticate with crates.io (Trusted Publishing OIDC)
         id: auth
         if: steps.check.outputs.skip != 'true'

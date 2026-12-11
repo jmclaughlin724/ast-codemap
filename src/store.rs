@@ -1,5 +1,3 @@
-//! SQLite index: WAL mode, one connection per process or MCP call, writes in `BEGIN IMMEDIATE`.
-
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -10,7 +8,6 @@ use rusqlite::{
 
 use crate::repo::Lang;
 
-/// Part of the database file name (see `repo::index_path`).
 pub const SCHEMA_VERSION: u32 = 6;
 
 pub struct Store {
@@ -20,7 +17,6 @@ pub struct Store {
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
         let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
-        // rusqlite already sets a 5000 ms busy timeout; set it explicitly because that default may change.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let mut store = Store { conn };
         let journal: String = store
@@ -41,11 +37,6 @@ impl Store {
         Ok(store)
     }
 
-    /// Switch a new index to WAL (persistent, sqlite.org/wal.html) and create its schema. The two
-    /// SessionStart hooks open a new index at the same moment: two connections that both read the
-    /// file and then ask for the exclusive lock the switch needs deadlock, so SQLite fails one with
-    /// SQLITE_BUSY without calling the busy handler (sqlite.org/c3ref/busy_handler.html). An
-    /// exclusive lock on a file beside the index (`std::fs::File::lock`) makes them take turns.
     fn initialize(&mut self, path: &Path) -> Result<()> {
         let lock_path = path.with_extension("lock");
         let lock = std::fs::File::create(&lock_path)
@@ -55,9 +46,6 @@ impl Store {
         self.conn
             .pragma_update(None, "journal_mode", "WAL")
             .context("setting journal_mode = WAL")?;
-        // A write transaction that re-reads `user_version`: a deferred one could fail with
-        // SQLITE_BUSY when it upgrades to a write (sqlite.org/lang_transaction.html, "Read
-        // transactions versus write transactions").
         self.write(|tx| {
             match tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? {
                 0 => {
@@ -85,8 +73,6 @@ impl Store {
         &self.conn
     }
 
-    /// Run `f` in a write transaction that takes the write lock up front, so it never fails
-    /// halfway when another process writes first (a deferred read upgraded to a write can).
     pub fn write<T>(&mut self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let tx = self
             .conn
@@ -113,7 +99,6 @@ pub fn delete_meta(tx: &Transaction<'_>, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// How a file depends on another. The stored text form (`static`, `re_export`, ...) is derived by strum.
 #[derive(
     Clone,
     Copy,
@@ -128,33 +113,20 @@ pub fn delete_meta(tx: &Transaction<'_>, key: &str) -> Result<()> {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum ImportKind {
-    /// ES module `import` that loads values.
     Static,
-    /// `import type` / `export type ... from` only.
     Type,
-    /// `export ... from`.
     ReExport,
-    /// `import()` with a literal specifier.
     Dynamic,
-    /// CommonJS `require()` with a literal specifier.
     Require,
-    /// Rust `mod name;` file module.
     Mod,
-    /// Rust `use` path.
     Use,
-    /// Python import resolved by `resolve::python`.
     Python,
-    /// Python import that only executes under `if TYPE_CHECKING:`.
     PythonType,
-    /// Go package import resolved against the work tree's `go.mod` modules (`go.work` is not read).
     Go,
-    /// Static file embed/include from code (`include_str!`, `include_bytes!`, `sqlx::query_file*!`, `//go:embed`).
     Include,
 }
 
 impl ImportKind {
-    /// Edges that execute module code when the importer loads. Type-only imports, dynamic
-    /// `import()`, and Rust module edges do not form load-time cycles.
     pub fn is_load_time(self) -> bool {
         matches!(
             self,

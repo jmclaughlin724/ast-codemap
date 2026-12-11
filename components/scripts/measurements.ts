@@ -1,10 +1,3 @@
-/**
- * The three generated data files and the plugin manifest, validated against their schemas once per
- * build. The components and their view modules read every figure from here; nothing in the
- * browser imports this module. Every accuracy figure comes from `oracle`, which grades codemap and
- * the default searches against the TypeScript compiler and Jest; `widgets` holds timings only.
- */
-
 import benchJson from "../../docs/_generated/headless-agent-benchmarks.json";
 import oracleJson from "../../docs/_generated/oracle-measurements.json";
 import type { VisualWidgets } from "../../docs/_generated/types/visual-widgets.schema.ts";

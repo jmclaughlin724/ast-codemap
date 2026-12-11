@@ -4,9 +4,6 @@ import { node } from "blume/deploy";
 import pluginManifest from "./plugin.json" with { type: "json" };
 import { pluginIdentity } from "./scripts/validators.mts";
 
-// GitHub Pages serves files only, so the published site is a static build. `DOCS_SERVER=1`
-// builds the Node server instead, which adds the in-page assistant and the docs MCP server
-// (both need server output: useblume.dev/docs/configuration/assistant#server-output-required).
 const server = process.env["DOCS_SERVER"] === "1";
 const site = "https://jmclaughlin724.github.io";
 const base = "/ast-codemap";
@@ -29,7 +26,6 @@ export default defineConfig({
     mode: "dark",
     toggle: true,
     radius: "md",
-    // Runlit's --brand-ink (#B44708, 4.83:1 on #F2F1EC) in light mode and --primary (#F26A1B, 6.30:1 on #0E0E0D) in dark mode
     accent: { light: "#B44708", dark: "#F26A1B" },
     background: { light: "#F2F1EC", dark: "#0E0E0D" },
     fonts: {
@@ -68,8 +64,6 @@ export default defineConfig({
     imageZoom: true,
     code: {
       icons: true,
-      // Inline {:lang} code and print fallbacks use github-light-default, while
-      // fenced dark-terminal <pre> blocks read --shiki-dark (github-dark-default)
       theme: {
         light: "github-light-default",
         dark: "github-dark-default",
@@ -86,8 +80,6 @@ export default defineConfig({
       { href: "/benchmarks", icon: "gauge", label: "Benchmarks" },
     ],
   },
-  // `components/Footer.astro` replaces Blume's footer, renders its own link columns and shows
-  // this copyright line.
   footer: {
     copyright: "© 2026 ast-codemap",
   },
@@ -96,16 +88,15 @@ export default defineConfig({
     description:
       "Release notes for ast-codemap, the repository map for Claude Code, Codex, Antigravity, and Hermes: what each version adds, changes, and fixes.",
   },
+  content: { exclude: ["adr/**"] },
   export: true,
   narration: true,
-  // No analytics adapter is configured, so a page rating would be recorded nowhere.
   feedback: false,
   agents: {
     llmsTxt: {
       details:
         "Use ast-codemap when an agent needs a repository's structure before editing it: which files matter most, what imports a file, what a change affects, its tests and owners, files that change together (including non-code files), import cycles, boundary violations, and project commands. It indexes TypeScript, JavaScript, Rust, Python, and Go natively (plus every non-ignored work-tree file, SQL included, for CODEOWNERS, ownership, and git co-change history), ships native plugin, MCP, and skill bundles for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent plus Claude/Codex lifecycle hooks and the `codemap` CLI, and activates in git work trees with a `.codemap.toml` (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`). Definitions, references, and type errors come from the host's LSP tool instead.",
     },
-    // The plugin's own skill, published as the site's skill (same name as the site title).
     skills: "./skills",
     mcp: { enabled: server },
   },

@@ -1,13 +1,3 @@
-//! Commit history with gix, measured the way code-maat measures it, enhanced with rename tracking,
-//! shallow-clone detection, and configurable `max_commits` bounds:
-//!
-//! * non-merge commits on HEAD's history, authors resolved through `.mailmap` (`%aN`);
-//! * pure `git mv` renames migrate `file_revs`, `author_revs`, and `pair_revs` to the new path
-//!   without crediting the mover as an author unless the file contents also changed;
-//! * revisions per file (`revisions`), main developer by revisions (`main-dev-by-revs`);
-//! * logical coupling (`coupling`): over commits with at most `max_changeset_size` files,
-//!   degree = shared revisions / average revisions of the pair × 100, filtered by `[coupling]`.
-
 use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{Context, Result};
@@ -27,21 +17,18 @@ pub struct HistoryReport {
     pub rebuilt: bool,
 }
 
-/// Commits touching a file: all of them, and those within `max_changeset_size`.
 #[derive(Default, Clone, Copy)]
 struct FileRevs {
     revs: i64,
     small_revs: i64,
 }
 
-/// A file and an author who changed it.
 #[derive(PartialEq, Eq, Hash, Clone)]
 struct Authorship {
     path: String,
     author: String,
 }
 
-/// Two files (in sorted order) changed in the same commit.
 #[derive(PartialEq, Eq, Hash, Clone)]
 struct Pair {
     a: String,
@@ -164,7 +151,6 @@ fn migrate_sqlite_rename(tx: &Transaction<'_>, old: &str, new: &str) -> Result<(
     Ok(())
 }
 
-/// Add commits reachable from HEAD that are not yet counted.
 pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
     let mut git = repo.open_git()?;
     let head = match git.head_id() {
@@ -187,10 +173,6 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
     if same_params && last == Some(head) {
         return Ok(HistoryReport::default());
     }
-    // The counts extend from the stored head only when it is an ancestor of HEAD. A stored head that
-    // git has since pruned (after a rewrite) has no merge base, so the counts are rebuilt; any other
-    // failure of the traversal is an error (`merge_base`: "Traversal failures are returned as
-    // errors").
     let incremental = match last {
         Some(old) if same_params && git.has_object(old) => git
             .merge_base(old, head)
@@ -214,8 +196,6 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
         walk = walk.with_hidden([old]);
     }
 
-    // Collect non-merge commit IDs + parents, bounding initial walk by `max_commits`, then process
-    // oldest-first so rename migrations flow forward chronologically.
     let mut commit_list: Vec<(gix::ObjectId, Option<gix::ObjectId>)> = Vec::new();
     let mut capped = false;
     for info in walk.all()? {
@@ -280,7 +260,6 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
                             let old = source_location.to_string();
                             let new = location.to_string();
                             commit_renames.push((old, new.clone()));
-                            // Pure identical `git mv` migrates history without inflating authorship.
                             if source_id != id {
                                 files.insert(new);
                             }
@@ -346,8 +325,6 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
     let history_note = (!note_parts.is_empty()).then(|| note_parts.join("; "));
 
     let written = store.write(|tx| {
-        // Another process that started from the same head may have written first; adding these
-        // counts again would count its commits twice.
         if get_meta(tx, "history_head")? != stored_head {
             return Ok(false);
         }
@@ -397,7 +374,6 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
     })
 }
 
-/// Coupling degree in whole percent, truncated as code-maat does.
 pub fn degree(shared: i64, revs_a: i64, revs_b: i64) -> i64 {
     if revs_a + revs_b == 0 {
         0
@@ -406,8 +382,6 @@ pub fn degree(shared: i64, revs_a: i64, revs_b: i64) -> i64 {
     }
 }
 
-/// A pair's revision counts: commits that changed both, and the commits (with at most
-/// `max_changeset_size` files) that changed each.
 pub struct PairRevisions {
     pub shared: i64,
     pub revs_a: i64,
@@ -426,8 +400,6 @@ pub struct Strength {
 }
 
 impl Strength {
-    /// The coupling of a pair, or `None` when it fails the `[coupling]` thresholds. code-maat
-    /// compares the unrounded average revisions against `min_revs`.
     pub fn of(p: &PairRevisions, c: &Coupling) -> Option<Strength> {
         let d = degree(p.shared, p.revs_a, p.revs_b);
         (p.revs_a + p.revs_b >= 2 * i64::from(c.min_revs)
@@ -441,7 +413,6 @@ impl Strength {
         })
     }
 
-    /// Strongest first: by degree, then shared revisions.
     pub fn strongest_first(&self, other: &Strength) -> std::cmp::Ordering {
         other
             .degree
@@ -457,8 +428,6 @@ pub struct Coupled {
     pub strength: Strength,
 }
 
-/// Files logically coupled to `path` (all non-ignored work-tree files currently tracked in
-/// `files`), strongest first.
 pub fn coupled(conn: &Connection, path: &str, c: &Coupling) -> Result<Vec<Coupled>> {
     let mut stmt = conn.prepare(
         "SELECT other, shared, ra.small_revs, rb.small_revs FROM (
@@ -504,7 +473,6 @@ pub struct Developer {
     pub ownership: i64,
 }
 
-/// Main developer by revisions (code-maat `main-dev-by-revs`).
 pub fn main_developer(conn: &Connection, path: &str) -> Result<Option<Developer>> {
     let total: Option<i64> = conn
         .query_row("SELECT revs FROM file_revs WHERE path = ?1", [path], |r| {

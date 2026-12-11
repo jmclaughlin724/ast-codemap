@@ -1,11 +1,3 @@
-//! Native Python import resolution over indexed files and Tree-sitter `python_items`.
-//!
-//! Resolves relative imports (`.`, `..`) and absolute intra-repo module/package imports across
-//! work-tree root and `src/` layouts (supporting `__init__.py`, `.pyi` stubs, and PEP 420
-//! namespace packages), preserves exact 1-based line numbers, classifies `if TYPE_CHECKING:`
-//! edges as `ImportKind::PythonType`, records external packages, and flags broken relative
-//! imports as unresolved.
-
 use std::collections::{BTreeSet, HashSet};
 
 use crate::{
@@ -13,21 +5,18 @@ use crate::{
     store::ImportKind,
 };
 
-/// A stored [`PythonItem`] with its source file.
 pub struct Item {
     pub file_id: i64,
     pub path: String,
     pub item: PythonItem,
 }
 
-/// A resolved Python import edge.
 #[derive(Debug)]
 pub struct Linked {
     pub src: i64,
     pub import: Import,
 }
 
-/// Search roots (`""`, `"src"`, `<manifest_dir>`, `<manifest_dir>/src`) for absolute imports.
 pub fn search_roots(files: &HashSet<String>, manifests: &[&str]) -> Vec<String> {
     let mut roots = BTreeSet::new();
     roots.insert(String::new());
@@ -47,7 +36,6 @@ pub fn search_roots(files: &HashSet<String>, manifests: &[&str]) -> Vec<String> 
             roots.insert(src_dir);
         }
     }
-    // Prefer more specific roots before `""`, deterministic order.
     let mut list: Vec<String> = roots.into_iter().collect();
     list.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     list
@@ -142,7 +130,6 @@ pub fn link(files: &HashSet<String>, items: &[Item], manifests: &[&str]) -> Vec<
             };
             let mut resolved_any = false;
             if !it.names.is_empty() && !it.names.iter().any(|n| n == "*") {
-                // `from . import b, c` or `from .pkg import submod, func`
                 let mut per_target: Vec<(String, String, String)> = Vec::new();
                 let mut unmatched_names: Vec<String> = Vec::new();
                 for name in &it.names {
@@ -194,7 +181,6 @@ pub fn link(files: &HashSet<String>, items: &[Item], manifests: &[&str]) -> Vec<
                         }
                         resolved_any = true;
                     } else if it.module.is_empty() {
-                        // `from . import missing` — each missing name is unresolved.
                         for name in unmatched_names {
                             edges.push(Linked {
                                 src: entry.file_id,
@@ -246,7 +232,6 @@ pub fn link(files: &HashSet<String>, items: &[Item], manifests: &[&str]) -> Vec<
             continue;
         }
 
-        // Absolute import (`level == 0`).
         let mut matched_in_tree = false;
         for root in &roots {
             if !it.names.is_empty() && !it.names.iter().any(|n| n == "*") {
