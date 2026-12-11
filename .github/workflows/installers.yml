@@ -12,6 +12,61 @@ on:
         default: ""
 
 jobs:
+  claude-marketplace:
+    name: Claude Code marketplace install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install the plugin from the marketplace into an empty home and call a tool
+        shell: bash
+        run: |
+          sdk_claude=$(dirname "$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json')")")
+          export PATH="$sdk_claude:$PATH"
+          export HOME="$RUNNER_TEMP/home"
+          mkdir -p "$HOME"
+          claude --version
+          claude plugin marketplace add "$GITHUB_REPOSITORY"
+          claude plugin install ast-codemap@ast-codemap
+          manifest=$(find "$HOME/.claude/plugins" -path '*ast-codemap*' -name plugin.json -path '*/.claude-plugin/*' -print -quit)
+          if [ -z "$manifest" ]; then
+            echo "::error::no installed ast-codemap plugin manifest under $HOME/.claude/plugins"
+            find "$HOME/.claude/plugins" -maxdepth 5
+            exit 1
+          fi
+          plugin_root=$(dirname "$(dirname "$manifest")")
+          echo "installed at $plugin_root, version $(node -p "require('$manifest').version")"
+          fixture="$RUNNER_TEMP/fixture"
+          mkdir -p "$fixture/src"
+          printf 'export const b = 1;\n' > "$fixture/src/b.ts"
+          printf 'import { b } from "./b";\nexport const a = b;\n' > "$fixture/src/a.ts"
+          git -C "$fixture" init -q
+          git -C "$fixture" -c user.name=ci -c user.email=ci@example.invalid add -A
+          git -C "$fixture" -c user.name=ci -c user.email=ci@example.invalid commit -q -m fixture
+          (cd "$fixture" && "$plugin_root/scripts/codemap" init)
+          npx -y @modelcontextprotocol/inspector@2.18.0 --cli "$plugin_root/scripts/codemap" mcp \
+            --method tools/call --tool-name file_context --tool-arg repo="$fixture" path=src/b.ts > "$RUNNER_TEMP/call.json"
+          node -e '
+            const call = require(process.argv[1]);
+            const context = call.structuredContent;
+            if (call.isError || !context || context.path !== "src/b.ts" || context.direct_dependents !== 1) {
+              console.error(JSON.stringify(call, null, 2));
+              process.exit(1);
+            }
+            console.log("file_context through the installed plugin: src/b.ts has", context.direct_dependents, "dependent");
+          ' "$RUNNER_TEMP/call.json"
+
   install:
     name: Install the release (${{ matrix.os }})
     strategy:
