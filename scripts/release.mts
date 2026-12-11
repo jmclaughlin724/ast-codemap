@@ -388,10 +388,6 @@ function cmdPrepare(version: string | undefined): void {
     ...INHERIT,
     env: { ...process.env, CODEMAP_UPDATE_DOCS: "1" },
   });
-  execFileSync("cargo", ["run", "--release", "--example", "agent_vs_codemap"], {
-    ...INHERIT,
-    env: { ...process.env, CODEMAP_WRITE_VISUAL_WIDGETS: "1" },
-  });
   execFileSync("npm", ["run", "og"], INHERIT);
   execFileSync("npm", ["run", "marketing:assets"], INHERIT);
   execFileSync("npx", ["oxfmt"], INHERIT);
@@ -543,8 +539,6 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
     );
   }
   console.log(`✓ ./scripts/codemap --version -> ${verOut}`);
-
-  execFileSync("cargo", ["run", "--release", "--example", "agent_vs_codemap"], INHERIT);
 
   const publishArgs = ["publish", "--dry-run", "--locked", "--target-dir", "target/publish-verify"];
   if (allowDirty) publishArgs.push("--allow-dirty");
