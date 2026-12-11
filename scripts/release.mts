@@ -466,14 +466,12 @@ function verifySelfDiagnostics(): void {
   console.log("✓ ./scripts/codemap diagnostics --json -> every finding list is empty");
 }
 
-function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
-  const allowDirty = opts.allowDirty ?? false;
-  const version = readPluginVersion();
-  const dirty = execFileSync("git", ["status", "--porcelain"], CAPTURE).trim().length > 0;
-  console.log(
-    `Verifying ast-codemap v${version} (dirty=${String(dirty)}, allowDirty=${String(allowDirty)})`,
-  );
-
+/**
+ * The gates on the repository's files that need neither a build nor an agent install beyond the
+ * Claude Code binary the Agent SDK pins: CI runs them as `check:repository`, and
+ * `release:verify` runs them first.
+ */
+function verifyRepositoryFiles(version: string): void {
   verifyNoJavaScriptFiles();
   validateChangelog(version);
   const hashes = readInputHashes();
@@ -488,6 +486,27 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   verifyUpstreamManifests();
   verifyPluginCopies();
   verifyMarketplacePins();
+  execFileSync(
+    "claude",
+    ["plugin", "validate", "--strict", "--profile", "directory", "claude/ast-codemap"],
+    INHERIT,
+  );
+  execFileSync(
+    "claude",
+    ["plugin", "validate", "--strict", ".claude-plugin/marketplace.json"],
+    INHERIT,
+  );
+}
+
+function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
+  const allowDirty = opts.allowDirty ?? false;
+  const version = readPluginVersion();
+  const dirty = execFileSync("git", ["status", "--porcelain"], CAPTURE).trim().length > 0;
+  console.log(
+    `Verifying ast-codemap v${version} (dirty=${String(dirty)}, allowDirty=${String(allowDirty)})`,
+  );
+
+  verifyRepositoryFiles(version);
 
   execFileSync("cargo", ["fmt", "--all", "--", "--check"], INHERIT);
   execFileSync("cargo", ["clippy", "--all-targets", "--", "-D", "warnings"], INHERIT);
@@ -512,16 +531,7 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
 
   execFileSync("npm", ["run", "format:check"], INHERIT);
   execFileSync("npm", ["run", "lint"], INHERIT);
-  execFileSync(
-    "claude",
-    ["plugin", "validate", "--strict", "--profile", "directory", "claude/ast-codemap"],
-    INHERIT,
-  );
-  execFileSync(
-    "claude",
-    ["plugin", "validate", "--strict", ".claude-plugin/marketplace.json"],
-    INHERIT,
-  );
+  // Antigravity documents no installer for a CI runner, so only a local release run holds `agy`.
   execFileSync("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"], INHERIT);
 
   execFileSync("npm", ["run", "doctor"], INHERIT);
@@ -788,7 +798,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     workflowFile: "release.yml",
     sha: head,
     dispatchRef: "master",
-    dispatchInputs: { tag, publish_crate: "true" },
+    dispatchInputs: { tag },
     minCreatedAtMs: cutStartMs,
     timeoutMs: 30 * 60_000,
   });
@@ -908,10 +918,12 @@ if (sub === "prepare") {
   await writeMarketplacePins(latestReleaseTag());
 } else if (sub === "check-marketplace-pins") {
   verifyMarketplacePins();
+} else if (sub === "check-repository") {
+  verifyRepositoryFiles(readPluginVersion());
 } else if (sub === "cut") {
   await cmdCut({ retagUnpublished: rest.includes("--retag-unpublished") });
 } else {
   throw new Error(
-    "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | pin-marketplaces | check-marketplace-pins | cut [--retag-unpublished]>",
+    "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | pin-marketplaces | check-marketplace-pins | check-repository | cut [--retag-unpublished]>",
   );
 }

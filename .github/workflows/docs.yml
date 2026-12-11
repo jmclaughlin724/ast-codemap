@@ -29,23 +29,31 @@ jobs:
         with:
           sparse-checkout: plugin.json
           sparse-checkout-cone-mode: false
+      # Only a missing release (404) defers the deploy; any other answer fails the job.
       - name: Defer version-bump push until GitHub Release exists
         id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           ver=$(jq -r '.version' plugin.json)
           code=$(curl -sS -o /dev/null -w "%{http_code}" \
-            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/releases/tags/v${ver}")
+            "https://api.github.com/repos/${REPOSITORY}/releases/tags/v${ver}")
           if [ "$code" = "200" ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"
-          else
+          elif [ "$code" = "404" ]; then
             echo "::notice::Deferring Pages deploy for v${ver} until GitHub Release v${ver} is published (release.yml dispatches docs.yml automatically)."
             echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::GitHub answered HTTP ${code} for release v${ver}"
+            exit 1
           fi
 
   build:
@@ -64,8 +72,6 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
-      - name: Install Rust toolchain (for cargo metadata in blume.config.ts)
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
       - name: Setup Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - name: Install dependencies

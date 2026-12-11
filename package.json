@@ -28,6 +28,7 @@
     "write:plugin-copies": "oxnode ./scripts/release.mts write-plugin-copies",
     "check:diagnostics": "oxnode ./scripts/release.mts diagnostics",
     "check:marketplace-pins": "oxnode ./scripts/release.mts check-marketplace-pins",
+    "check:repository": "oxnode ./scripts/release.mts check-repository",
     "release:prepare": "oxnode ./scripts/release.mts prepare",
     "release:verify": "oxnode ./scripts/release.mts verify",
     "release:pin-marketplaces": "oxnode ./scripts/release.mts pin-marketplaces",

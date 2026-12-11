@@ -27,26 +27,14 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      # On Unix this runs plugin_folder_launchers_run_a_release_binary_or_name_the_release, which
+      # runs every plugin folder's POSIX launcher with no codemap on PATH.
       - name: Test
         run: cargo test
-      - name: Verify launcher & self-diagnostics (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          test -x scripts/codemap
-          cargo build --release --locked
-          out=$(./scripts/codemap diagnostics --json)
-          echo "$out" | jq -e '
-            (.import_cycles | length) == 0 and
-            (.boundary_violations | length) == 0 and
-            (.unresolved_imports | length) == 0 and
-            (.unparsed_files | length) == 0 and
-            (.codeowners_errors | length) == 0
-          ' > /dev/null
       - name: Verify crates.io package (dry-run)
         if: runner.os == 'Linux'
         run: cargo publish --dry-run --locked --target-dir target/publish-verify
-      - name: Verify launcher & self-diagnostics (Windows)
+      - name: Verify the PowerShell launchers (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -55,29 +43,45 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $ver.StartsWith('codemap ')) {
             throw "codemap.ps1 --version failed: $ver"
           }
-          $raw = (& ./scripts/codemap.ps1 diagnostics --json)
-          if ($LASTEXITCODE -ne 0) {
-            throw "codemap.ps1 diagnostics failed with exit code $LASTEXITCODE"
-          }
-          $diag = $raw | ConvertFrom-Json
-          if (
-            $diag.import_cycles.Count -ne 0 -or
-            $diag.boundary_violations.Count -ne 0 -or
-            $diag.unresolved_imports.Count -ne 0 -or
-            $diag.unparsed_files.Count -ne 0 -or
-            $diag.codeowners_errors.Count -ne 0
-          ) {
-            throw "Unexpected diagnostics findings: $raw"
+          # The Codex plugin folder holds no source, so with no codemap on PATH and no download
+          # its launcher stops with exit 1 and names the release.
+          $env:CODEMAP_NO_DOWNLOAD = "1"
+          $env:PLUGIN_DATA = Join-Path $env:RUNNER_TEMP "codemap-plugin-data"
+          # A child pwsh, as the Codex manifest's commandWindows runs it, so 2>&1 captures stderr.
+          $out = (& pwsh -NoProfile -File ./codex/ast-codemap/scripts/codemap.ps1 --version 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 1 -or -not $out.Contains("binary for this plugin") -or -not $out.Contains("/releases/tag/v")) {
+            throw "codex/ast-codemap/scripts/codemap.ps1 must stop with exit 1 and name the release, got $LASTEXITCODE`: $out"
           }
 
+  msrv:
+    name: Rust (rust-version)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install Rust toolchain
+        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+      - name: Check with the rust-version Cargo.toml declares
+        run: |
+          msrv=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "ast-codemap") | .rust_version')
+          if [ -z "$msrv" ] || [ "$msrv" = "null" ]; then
+            echo "::error::Cargo.toml declares no rust-version"
+            exit 1
+          fi
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --all-targets --locked
+
   docs:
-    name: Docs
+    name: Docs and release gate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # The release tags, which the marketplace-pin check reads.
           fetch-depth: 0
+      - name: Install Rust toolchain
+        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -85,9 +89,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Verify zero JavaScript files, Oxfmt, Oxlint, and tsrs
+      - name: Generated types, Oxfmt, Oxlint, and tsrs
         run: |
-          npm run check:javascript
           npm run types
           drift=$(git status --porcelain -- docs/_generated)
           if [ -n "$drift" ]; then
@@ -98,5 +101,12 @@ jobs:
           npm run format:check
           npm run lint
           npm run typecheck
+      # The Agent SDK's platform package holds the claude binary at the version the lockfile pins.
+      - name: Manifests, plugin copies, marketplace pins, and Claude Code validators
+        run: |
+          sdk_claude=$(dirname "$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json')")")
+          PATH="$sdk_claude:$PATH" npm run check:repository
       - name: Doctor, check, validate, build, and audit docs
         run: npm run doctor && npm run check && npm run validate && npm run build && npm run audit
+      - name: Self-diagnostics
+        run: npm run check:diagnostics

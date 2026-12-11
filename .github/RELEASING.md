@@ -1,6 +1,6 @@
 # Releasing `ast-codemap`
 
-A release takes three commands, all in `scripts/release.mts` (run through `oxnode`). `release:verify` runs every gate locally; CI (`.github/workflows/ci.yml`) runs the Rust and docs checks on each push.
+A release takes three commands, all in `scripts/release.mts` (run through `oxnode`). `release:verify` runs every gate locally. CI (`.github/workflows/ci.yml`) runs on each push the same gates through the same commands, except `agy plugin validate`, because Antigravity documents no installer for a CI runner: the Rust checks on three systems, `cargo check` with the `rust-version` that `Cargo.toml` declares, `npm run check:repository` (the repository-file gates of `release:verify`, with the Claude Code validators from the Agent SDK's pinned binary), the docs gates, and `npm run check:diagnostics`.
 
 ## 1. Author changelog notes
 
@@ -19,7 +19,7 @@ This command:
 3. Copies the root originals into each agent's plugin folder, from the `PLUGIN_COPIES` list in `scripts/release.mts`.
 4. Runs `CODEMAP_UPDATE_DOCS=1 cargo test --test cli docs_reference_is_current` to update `Cargo.lock` and `docs/_generated/*`, and `cargo run --release --example agent_vs_codemap` to re-measure `docs/_generated/visual-widgets.json`.
 5. Regenerates the Open Graph cards and the marketing assets. Their manifests (`public/og/manifest.json`, `marketing/assets/manifest.json`) record the version and the SHA-256 of each data file the generators read: `benchmarks_sha256`, `visual_widgets_sha256` and `oracle_sha256`.
-6. Runs `release:verify`: the JavaScript-file check, the changelog check, the manifest stamps, the upstream schemas of every manifest, the plugin-folder copies, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build --release --locked`, `./scripts/codemap --version`, the example, `cargo publish --dry-run`, `oxfmt --check`, `oxlint`, `claude plugin validate --strict --profile directory claude/ast-codemap`, `claude plugin validate --strict .claude-plugin/marketplace.json`, `agy plugin validate antigravity/ast-codemap --strict`, `blume doctor/check/validate/build/audit`, `tsrs`, and last `npm run check:diagnostics`, which fails on every non-empty finding list of `./scripts/codemap diagnostics --json`.
+6. Runs `release:verify`: the JavaScript-file check, the changelog check, the manifest stamps, the upstream schemas of every manifest, the plugin-folder copies, the marketplace pins, `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build --release --locked`, `./scripts/codemap --version`, the example, `cargo publish --dry-run`, `oxfmt --check`, `oxlint`, `claude plugin validate --strict --profile directory claude/ast-codemap`, `claude plugin validate --strict .claude-plugin/marketplace.json`, `agy plugin validate antigravity/ast-codemap --strict`, `blume doctor/check/validate/build/audit`, `tsrs`, and last `npm run check:diagnostics`, which fails on every non-empty finding list of `./scripts/codemap diagnostics --json`.
 
 ## 3. Commit and cut the release
 
@@ -29,6 +29,8 @@ Commit the prepared changes to `master` (so `git status --porcelain` is empty), 
 npm run release:cut
 ```
 
-`release:cut` requires a clean `master`, runs `release:verify` unless a stamp for `HEAD` exists, pushes `master`, then creates and pushes the annotated tag `vX.Y.Z`. It follows `release.yml` (dispatching it through the GitHub API if no run starts), checks that the GitHub Release assets are exactly the archives `SHA256SUMS` lists plus `SHA256SUMS`, waits for `crates.io` to return HTTP 200, and follows `docs.yml` and `ci.yml` to success.
+`release:cut` requires a clean `master`, runs `release:verify` unless a stamp for `HEAD` exists, pushes `master`, then creates and pushes the annotated tag `vX.Y.Z`. It follows `release.yml` (dispatching it through the GitHub API if no run starts), checks that the GitHub Release assets are exactly the archives `SHA256SUMS` lists plus `SHA256SUMS`, then commits both marketplace files pinned to the new tag's commit and pushes `master`. It waits for `crates.io` to return HTTP 200, and follows `docs.yml` and `ci.yml` to success.
 
-> **Docs-before-binaries guard:** on a push, `docs.yml` defers the Pages deploy while the version in `plugin.json` has no published GitHub Release; `release.yml`'s `sync-docs` job dispatches `docs.yml` on `master` after the release and the crate publish succeed.
+`release.yml` runs `cargo clippy` and `cargo test` on the release ref before it publishes anything, and publishes the GitHub Release and the crate only for a tag; a dispatch without a tag only builds. The crate publish authenticates through crates.io Trusted Publishing only, so a failed authentication fails the job.
+
+> **Docs-before-binaries guard:** on a push, `docs.yml` defers the Pages deploy while the version in `plugin.json` has no published GitHub Release (HTTP 404), and fails on any other answer; `release.yml`'s `sync-docs` job dispatches `docs.yml` on `master` after the release and the crate publish succeed.

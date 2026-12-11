@@ -6,7 +6,7 @@
 
 - Rust: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. One integration test: `cargo test --test cli <test_name>`.
 - TypeScript and docs: `npm run lint`, `npm run typecheck`, `npm run format:check`.
-- Plugin manifests: `claude plugin validate claude/ast-codemap`, `claude plugin validate .claude-plugin/marketplace.json`, `agy plugin validate antigravity/ast-codemap --strict`, and `npm run release:verify`, which checks each manifest against its schema in `schemas/manifests/` and `schemas/claude-code/`.
+- Plugin manifests: `npm run check:repository` (each manifest against its schema in `schemas/manifests/` and `schemas/claude-code/`, the plugin copies, the marketplace pins and both `claude plugin validate` commands, as CI runs it) and `agy plugin validate antigravity/ast-codemap --strict`, which only a local run has; `npm run release:verify` runs both.
 - Release: `npm run release:prepare -- <X.Y.Z>`, `npm run release:verify`, `npm run release:cut`. A release is cut only with `release:cut`, because a hand-pushed tag skips its checks.
 
 ## What the code does not show
