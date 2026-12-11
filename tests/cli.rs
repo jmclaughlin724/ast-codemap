@@ -4291,6 +4291,9 @@ fn serve_one(dir: &Path, mut stream: std::net::TcpStream) -> Result<()> {
         body.len()
     )?;
     stream.write_all(&body)?;
+    stream.shutdown(std::net::Shutdown::Write)?;
+    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+    std::io::copy(&mut reader, &mut std::io::sink())?;
     Ok(())
 }
 
