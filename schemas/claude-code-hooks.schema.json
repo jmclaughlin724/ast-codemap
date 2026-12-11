@@ -1,6 +1,39 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
+    "BackgroundTaskSummary": {
+      "properties": {
+        "agent_type": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "type", "status", "description"],
+      "type": "object"
+    },
     "CwdChangedHookSpecificOutput": {
       "properties": {
         "hookEventName": {
@@ -615,6 +648,24 @@
       "required": ["hookEventName"],
       "type": "object"
     },
+    "SessionCronSummary": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "recurring": {
+          "type": "boolean"
+        },
+        "schedule": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "schedule", "recurring", "prompt"],
+      "type": "object"
+    },
     "SessionEndHookInput": {
       "properties": {
         "agent_id": {
@@ -759,6 +810,64 @@
         }
       },
       "required": ["hookEventName"],
+      "type": "object"
+    },
+    "StopHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "background_tasks": {
+          "items": {
+            "$ref": "#/definitions/BackgroundTaskSummary"
+          },
+          "type": "array"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": ["level"],
+          "type": "object"
+        },
+        "hook_event_name": {
+          "const": "Stop",
+          "type": "string"
+        },
+        "last_assistant_message": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_crons": {
+          "items": {
+            "$ref": "#/definitions/SessionCronSummary"
+          },
+          "type": "array"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "stop_hook_active": {
+          "type": "boolean"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": ["cwd", "hook_event_name", "session_id", "stop_hook_active", "transcript_path"],
       "type": "object"
     },
     "StopHookSpecificOutput": {
