@@ -13,20 +13,20 @@
 
 import { execFileSync } from "node:child_process";
 import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, posix, resolve } from "node:path";
 import { render } from "takumi-js";
 import type { FontLoader } from "takumi-js";
-import { container, googleFonts, image, text } from "takumi-js/helpers";
-import { PALETTE } from "./image-theme.ts";
+import { container, googleFonts, text } from "takumi-js/helpers";
+import { PALETTE, brandMark } from "./image-theme.ts";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import {
-  DISPLAY,
   FONT_FAMILIES,
   MAX_OUTPUT_BYTES,
   MONO,
   REACT_CORPUS,
   REPO_ROOT,
+  readBrandIcons,
   readGitHubRepository,
   readVisualWidgets,
 } from "./generated-inputs.mts";
@@ -47,7 +47,7 @@ const OUT_DIR = join(REPO_ROOT, "marketing", "assets", "receipts");
 const GITHUB = readGitHubRepository();
 const CODEMAP_BIN = join(REPO_ROOT, "scripts", "codemap");
 
-const LOGO = readFileSync(join(REPO_ROOT, "public", "logo.svg"));
+const LOGO = readBrandIcons().logo;
 
 interface ReceiptStat {
   label: string;
@@ -284,19 +284,7 @@ function buildReceiptCard(r: ReceiptData) {
           borderBottom: `1.5px dashed ${PALETTE.border}`,
         },
         children: [
-          container({
-            style: { display: "flex", alignItems: "center", gap: 16 },
-            children: [
-              image({ src: LOGO, width: 44, height: 44 }),
-              text(r.repoLabel, {
-                color: PALETTE.ink,
-                fontFamily: DISPLAY,
-                fontSize: 38,
-                fontWeight: 700,
-                letterSpacing: "-0.03em",
-              }),
-            ],
-          }),
+          brandMark(LOGO, r.repoLabel, { logo: 44, font: 38, gap: 16 }),
           container({
             style: {
               display: "flex",

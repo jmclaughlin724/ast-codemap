@@ -7,13 +7,22 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { parse } from "smol-toml";
 import type { GoogleFontFamily } from "takumi-js/helpers";
+import type { Config } from "../docs/_generated/types/config.schema.ts";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
-import type { BenchReport, InputHashes, OracleReport } from "./report-types.ts";
+import type {
+  AgentBenchSummary,
+  BenchReport,
+  InputHashes,
+  MarketingInputHashes,
+  OracleReport,
+} from "./report-types.ts";
 import {
   ajv2020,
   pluginIdentity,
   validateBenchReport,
+  validateCodemapConfig,
   validateOracleReport,
   validateVisualWidgets,
 } from "./validators.mts";
@@ -26,6 +35,7 @@ export const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const BENCH_PATH = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
 const WIDGETS_PATH = join(REPO_ROOT, "docs", "_generated", "visual-widgets.json");
 const ORACLE_PATH = join(REPO_ROOT, "docs", "_generated", "oracle-measurements.json");
+const CONFIG_PATH = join(REPO_ROOT, ".codemap.toml");
 
 /** The families `googleFonts` loads for every card, as `DISPLAY` and `MONO` name them. */
 export const FONT_FAMILIES: GoogleFontFamily[] = [
@@ -38,6 +48,70 @@ export const MONO = '"IBM Plex Mono"';
 /** The version every manifest carries. */
 export function readPluginVersion(): string {
   return pluginIdentity(JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8"))).version;
+}
+
+/** The product name, links and commands every generated image prints. */
+export interface ProductLinks {
+  /** `plugin.json` `name`. */
+  name: string;
+  /** `plugin.json` `homepage` without its scheme. */
+  site: string;
+  /** `plugin.json` `repository` without its scheme. */
+  repository: string;
+  /** The Homebrew install: the `<owner>/homebrew-tap` repository's formula of the same name. */
+  brewInstall: string;
+  /** The crates.io install of the crate, which carries the plugin's name. */
+  cargoInstall: string;
+  /** The first commands in a repository, from `docs/quickstart.mdx`. */
+  quickstart: string;
+}
+
+/** A URL without its scheme or a trailing slash: `github.com/owner/repo`. */
+function displayUrl(url: string): string {
+  const { host, pathname } = new URL(url);
+  return `${host}${pathname.endsWith("/") ? pathname.slice(0, -1) : pathname}`;
+}
+
+export function readProductLinks(): ProductLinks {
+  const plugin = pluginIdentity(JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8")));
+  const { owner } = readGitHubRepository();
+  return {
+    name: plugin.name,
+    site: displayUrl(plugin.homepage),
+    repository: displayUrl(plugin.repository),
+    brewInstall: `brew install ${owner}/tap/${plugin.name}`,
+    cargoInstall: `cargo install ${plugin.name}`,
+    quickstart: "codemap init --local && codemap map",
+  };
+}
+
+/** The product logo and the MCP logo, as the generators draw them. */
+export interface BrandIcons {
+  logo: Uint8Array;
+  mcp: Uint8Array;
+}
+
+export function readBrandIcons(): BrandIcons {
+  return {
+    logo: readFileSync(join(REPO_ROOT, "public", "logo.svg")),
+    mcp: readFileSync(join(REPO_ROOT, "public", "agents", "mcp.svg")),
+  };
+}
+
+/** An agent's logo, from the `public/` path its benchmark summary names. */
+export function readAgentIcon(agent: AgentBenchSummary): Uint8Array {
+  return readFileSync(join(REPO_ROOT, "public", agent.logo));
+}
+
+/** `.codemap.toml`, parsed and validated against the schema `codemap` derives from `Config`. */
+export function readCodemapConfig(): Config {
+  const config: unknown = parse(readFileSync(CONFIG_PATH, "utf8"));
+  if (!validateCodemapConfig(config)) {
+    throw new Error(
+      `${CONFIG_PATH} fails its schema: ${ajv2020.errorsText(validateCodemapConfig.errors)}`,
+    );
+  }
+  return config;
 }
 
 /** This repository on GitHub, from `plugin.json`'s `repository` URL. */
@@ -81,6 +155,11 @@ export function readInputHashes(): InputHashes {
     visual_widgets_sha256: fileSha256(WIDGETS_PATH),
     oracle_sha256: fileSha256(ORACLE_PATH),
   };
+}
+
+/** `readInputHashes` and the configuration file only the marketing generator reads. */
+export function readMarketingInputHashes(): MarketingInputHashes {
+  return { ...readInputHashes(), config_sha256: fileSha256(CONFIG_PATH) };
 }
 
 /** What `examples/agent_vs_codemap.rs` measured, validated against the schema it derives. */

@@ -12,6 +12,7 @@
 import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import codemapConfigSchema from "../docs/_generated/config.schema.json" with { type: "json" };
 import diagnosticsOutputSchema from "../docs/_generated/tools/diagnostics.output.schema.json" with { type: "json" };
 import impactOutputSchema from "../docs/_generated/tools/impact.output.schema.json" with { type: "json" };
 import projectInfoOutputSchema from "../docs/_generated/tools/project_info.output.schema.json" with { type: "json" };
@@ -22,6 +23,7 @@ import type { AgentPluginsManifest } from "../docs/_generated/types/agent-plugin
 import type { AgentPluginsMCPConfiguration } from "../docs/_generated/types/agent-plugins-mcp.schema.ts";
 import type { AntigravityPluginManifest } from "../docs/_generated/types/antigravity-plugin.schema.ts";
 import type { ClaudeSyncHookOutput } from "../docs/_generated/types/claude-sync-hook-output.schema.ts";
+import type { Config } from "../docs/_generated/types/config.schema.ts";
 import type { DiagnosticsOutput } from "../docs/_generated/types/diagnostics.output.schema.ts";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import type { ServerJsonDefiningAModelContextProtocolMCPServer } from "../docs/_generated/types/mcp-registry-server.schema.ts";
@@ -88,16 +90,21 @@ export const validateAgyStreamEvent = ajvDraft07.compile<AgyStreamEvent>(agyStre
 export const validateHermesUsage = ajvDraft07.compile<HermesUsage>(hermesUsageSchema);
 export const validateReleaseStamp = ajvDraft07.compile<ReleaseStamp>(releaseStampSchema);
 export const validateVisualWidgets = ajv2020.compile<VisualWidgets>(visualWidgetsSchema);
+/** `.codemap.toml`, against the schema `codemap` derives from its `Config` (`schemars`). */
+export const validateCodemapConfig = ajv2020.compile<Config>(codemapConfigSchema);
 
 export interface PluginIdentity {
+  name: string;
   version: string;
   repository: string;
+  homepage: string;
 }
 
 /**
- * The version and repository of `plugin.json`, validated against the Agent Plugins schema. The
- * schema makes both optional; the release, the generators and the site need both, so a missing
- * one is an error. `tests/cli.rs` keeps the version equal to `Cargo.toml`.
+ * The name, version, repository and homepage of `plugin.json`, validated against the Agent
+ * Plugins schema. The schema makes the last three optional; the release, the generators and the
+ * site need them, so a missing one is an error. `tests/cli.rs` keeps the version equal to
+ * `Cargo.toml`.
  */
 export function pluginIdentity(manifest: unknown): PluginIdentity {
   if (!validateAgentPlugin(manifest)) {
@@ -105,10 +112,19 @@ export function pluginIdentity(manifest: unknown): PluginIdentity {
       `plugin.json fails its upstream schema: ${ajv2020.errorsText(validateAgentPlugin.errors)}`,
     );
   }
-  if (manifest.version === undefined || manifest.repository === undefined) {
-    throw new Error("plugin.json needs both version and repository");
+  if (
+    manifest.version === undefined ||
+    manifest.repository === undefined ||
+    manifest.homepage === undefined
+  ) {
+    throw new Error("plugin.json needs version, repository and homepage");
   }
-  return { version: manifest.version, repository: manifest.repository };
+  return {
+    name: manifest.name,
+    version: manifest.version,
+    repository: manifest.repository,
+    homepage: manifest.homepage,
+  };
 }
 
 export const validateOracleReport = ajvDraft07.compile<OracleReport>(oracleReportSchema);

@@ -1,42 +1,49 @@
 #!/usr/bin/env oxnode
 /**
- * Generate the full Tier 2 shareable visual & video suite directly from live Cargo.toml
- * version & benchmark data using takumi-js (Hanken Grotesk + IBM Plex Mono) + ffmpeg.
+ * Generates the marketing images, videos and GIFs from the three generated data files and
+ * `.codemap.toml`, with takumi-js (Hanken Grotesk and IBM Plex Mono) and ffmpeg. Every figure is
+ * read from those files, and each latency names the benchmark path that measured it.
  *
- * Billboard-grade typography & layout rules:
- *   - Minimum 22px on 1080x1350 LinkedIn slides & 1080x1080 square videos
- *   - Minimum 20px on 1600x900 landscape cards & 21px on 1920x1080 landscape videos
- *   - Minimum 26px on 1080x1920 vertical shorts
- *   - Zero prose paragraphs inside visuals; every panel filled cleanly with flex: 1
+ * Type sizes: at least 22px on 1080x1350 slides and 1080x1080 videos, 20px on 1600x900 cards,
+ * 21px on 1920x1080 videos and 26px on 1080x1920 shorts.
  */
 
 import { execFileSync } from "node:child_process";
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { render } from "takumi-js";
 import type { ContainerNode, FontLoader, Node } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
-import { PALETTE, agentLogoRow, bar } from "./image-theme.ts";
-import type { LogoRowDims } from "./image-theme.ts";
-import { COUNT, PERCENT, SHARE, TOKEN_COUNT } from "../components/scripts/format.ts";
+import { PALETTE, agentLogoRow, bar, brandMark } from "./image-theme.ts";
+import type { LogoRowDims, MarkDims } from "./image-theme.ts";
+import {
+  BYTES,
+  COUNT,
+  DOLLARS,
+  MILLISECONDS,
+  MULTIPLE,
+  PERCENT,
+  SECONDS,
+  SHARE,
+  TOKEN_COUNT,
+  change,
+  quotient,
+} from "../components/scripts/format.ts";
+import type { BoundaryRule } from "../docs/_generated/types/config.schema.ts";
 import {
   DISPLAY,
   FONT_FAMILIES,
   MONO,
   REPO_ROOT,
+  readAgentIcon,
   readBenchReport,
-  readInputHashes,
+  readBrandIcons,
+  readCodemapConfig,
+  readMarketingInputHashes,
   readOracleReport,
   readPluginVersion,
+  readProductLinks,
   readVisualWidgets,
 } from "./generated-inputs.mts";
 import {
@@ -72,12 +79,23 @@ const MANIFEST_PATH = join(REPO_ROOT, "marketing", "assets", "manifest.json");
 
 const CRATE_VERSION = readPluginVersion();
 const BENCH = readBenchReport();
-const INPUT_HASHES = readInputHashes();
+const INPUT_HASHES = readMarketingInputHashes();
 const WIDGETS = readVisualWidgets();
 const ORACLE = readOracleReport();
+const LINKS = readProductLinks();
+const ICONS = readBrandIcons();
+/* The first boundary rule of `.codemap.toml`, which card 07 shows as the file holds it. */
+function firstBoundary(): BoundaryRule {
+  const rule = readCodemapConfig().boundaries?.[0];
+  if (rule === undefined) {
+    throw new Error(".codemap.toml has no [[boundaries]] rule for card 07 to show");
+  }
+  return rule;
+}
+const BOUNDARY = firstBoundary();
 
 /* -------------------------------------------------------------------------- */
-/* Every figure the visuals show, read or computed once from the three files  */
+/* Every figure the visuals show, read or computed once from the input files  */
 /* -------------------------------------------------------------------------- */
 
 interface AgentFigures {
@@ -86,30 +104,43 @@ interface AgentFigures {
   icon: Uint8Array;
   defaultTokens: number;
   codemapTokens: number;
-  /** `aggregate.total_reduction_pct`, rounded. */
-  cutPct: number;
+  /** `aggregate.total_reduction_pct` as a change: `−53.3%`. */
+  cut: string;
   /** Default wall time over codemap wall time. */
   speedRatio: number;
   speedup: string;
+  defaultDurationMs: number;
+  codemapDurationMs: number;
   /** Codemap total tokens as a percent of default total tokens. */
   codemapPct: number;
-  /** Total tokens and turns, default against codemap. */
+  /** Total tokens and turns, default against codemap, in the agent's own turn unit. */
   proof: string;
 }
 
 function agentFigures(agent: AgentBenchSummary): AgentFigures {
   const totals = agent.aggregate;
-  const speedRatio = totals.default_duration_ms / totals.codemap_duration_ms;
+  const speedRatio = quotient(
+    totals.default_duration_ms,
+    totals.codemap_duration_ms,
+    `${agent.id} aggregate duration`,
+  );
   return {
     name: agent.name,
-    icon: readFileSync(join(REPO_ROOT, `public${agent.logo}`)),
+    icon: readAgentIcon(agent),
     defaultTokens: totals.default_total_tokens,
     codemapTokens: totals.codemap_total_tokens,
-    cutPct: Math.round(totals.total_reduction_pct),
+    cut: change(totals.total_reduction_pct),
     speedRatio,
-    speedup: speedRatio.toFixed(1),
-    codemapPct: (totals.codemap_total_tokens / totals.default_total_tokens) * 100,
-    proof: `${TOKEN_COUNT.format(totals.default_total_tokens)} -> ${TOKEN_COUNT.format(totals.codemap_total_tokens)} tok · ${totals.default_turns} -> ${totals.codemap_turns} turns`,
+    speedup: MULTIPLE.format(speedRatio),
+    defaultDurationMs: totals.default_duration_ms,
+    codemapDurationMs: totals.codemap_duration_ms,
+    codemapPct:
+      quotient(
+        totals.codemap_total_tokens,
+        totals.default_total_tokens,
+        `${agent.id} aggregate tokens`,
+      ) * 100,
+    proof: `${TOKEN_COUNT.format(totals.default_total_tokens)} -> ${TOKEN_COUNT.format(totals.codemap_total_tokens)} tok · ${COUNT.format(totals.default_turns)} -> ${COUNT.format(totals.codemap_turns)} ${agent.turns_unit ?? "turns"}`,
   };
 }
 
@@ -118,10 +149,14 @@ const AGENTS = measuredAgents(BENCH).toSorted(
   (a, b) => b.aggregate.total_reduction_pct - a.aggregate.total_reduction_pct,
 );
 const AGENT_COUNT = AGENTS.length;
+const TASK_COUNT = BENCH.tasks.length;
 const AGENT_FIGS = AGENTS.map((agent) => agentFigures(agent));
-const TOKEN_CUT_MIN = Math.min(...AGENT_FIGS.map((fig) => fig.cutPct));
-const TOKEN_CUT_MAX = Math.max(...AGENT_FIGS.map((fig) => fig.cutPct));
-const SPEEDUP_MAX = Math.max(...AGENT_FIGS.map((fig) => fig.speedRatio)).toFixed(1);
+const CUTS = AGENTS.map((agent) => agent.aggregate.total_reduction_pct);
+/* The smallest and largest aggregate token cut: `53.3%–80.1%`. */
+const TOKEN_CUT_RANGE = `${PERCENT.format(Math.min(...CUTS))}–${PERCENT.format(Math.max(...CUTS))}`;
+/* What the cuts cover: each agent's runs of the report's tasks on the corpus. */
+const CUT_SCOPE = `${COUNT.format(AGENT_COUNT)} agents · ${COUNT.format(TASK_COUNT)} tasks on ${WIDGETS.corpus.repo}`;
+const SPEEDUP_MAX = MULTIPLE.format(Math.max(...AGENT_FIGS.map((fig) => fig.speedRatio)));
 /* The lowest codemap-mode answer recall, shown only when the oracle graded every agent's runs. */
 const GRADED_RECALL_MIN = AGENTS.every((agent) => gradedByOracle(agent))
   ? Math.min(
@@ -131,58 +166,67 @@ const GRADED_RECALL_MIN = AGENTS.every((agent) => gradedByOracle(agent))
     )
   : undefined;
 
-/* Claude Code's runs, which the split-screen race replays. */
+/* Claude Code's blast-radius runs, which the split-screen race replays. */
 const CLAUDE = benchAgent(BENCH, "claude");
-const CLAUDE_COST_DEFAULT = BENCH.tasks.reduce(
-  (sum, task) =>
-    sum + measured(benchRun(CLAUDE, task.id, "default").cost_usd, `claude ${task.id} default cost`),
-  0,
-);
-const CLAUDE_COST_CODEMAP = BENCH.tasks.reduce(
-  (sum, task) =>
-    sum + measured(benchRun(CLAUDE, task.id, "codemap").cost_usd, `claude ${task.id} codemap cost`),
-  0,
-);
-const CLAUDE_COST_CUT = Math.round((1 - CLAUDE_COST_CODEMAP / CLAUDE_COST_DEFAULT) * 100);
-
 const RACE_DEFAULT = benchRun(CLAUDE, "blast_radius", "default");
 const RACE_CODEMAP = benchRun(CLAUDE, "blast_radius", "codemap");
 const RACE_DEFAULT_SEC = RACE_DEFAULT.duration_ms / 1000;
-const RACE_CODEMAP_SEC = RACE_CODEMAP.duration_ms / 1000;
+const RACE_TURNS = CLAUDE.turns_unit ?? "turns";
 const RACE_DEFAULT_CALLS = measured(RACE_DEFAULT.tool_calls, "claude blast_radius default calls");
 const RACE_CODEMAP_CALLS = measured(RACE_CODEMAP.tool_calls, "claude blast_radius codemap calls");
 /* Each run's answer recall, shown only when the oracle graded the run. */
 const RACE_DEFAULT_RECALL = oracleRecallPct(RACE_DEFAULT);
 const RACE_CODEMAP_RECALL = oracleRecallPct(RACE_CODEMAP);
-const RACE_SPEEDUP = (RACE_DEFAULT.duration_ms / RACE_CODEMAP.duration_ms).toFixed(1);
-const RACE_TOKEN_CUT = Math.round(
+const RACE_SPEEDUP = MULTIPLE.format(
+  quotient(RACE_DEFAULT.duration_ms, RACE_CODEMAP.duration_ms, "claude blast_radius duration"),
+);
+const RACE_TOKEN_CUT = change(
   measured(
     benchComparison(CLAUDE, "blast_radius").total_reduction_pct,
     "claude blast_radius total_reduction_pct",
   ),
 );
+const RACE_COST_CUT = change(
+  (1 -
+    quotient(
+      measured(RACE_CODEMAP.cost_usd, "claude blast_radius codemap cost"),
+      measured(RACE_DEFAULT.cost_usd, "claude blast_radius default cost"),
+      "claude blast_radius cost",
+    )) *
+    100,
+);
 
-/* What the pre-edit hook injects for the blast-radius file, against the grep output. */
+/* What the pre-edit hook injects on a first edit of the blast-radius file, against grep output. */
 const BLAST_PAYLOAD = BENCH.payloads.blast_radius;
-const HOOK_TOKENS = BLAST_PAYLOAD.codemap_tokens_o200k;
-const BLAST_GREP_TOK = `${(BLAST_PAYLOAD.default_tokens_o200k / 1000).toFixed(1)}k`;
-const BLAST_TOKEN_RATIO = Math.round(
-  BLAST_PAYLOAD.default_tokens_o200k / BLAST_PAYLOAD.codemap_tokens_o200k,
+const HOOK_TOKENS = COUNT.format(BLAST_PAYLOAD.codemap_tokens_o200k);
+const BLAST_TOKEN_RATIO = COUNT.format(
+  quotient(
+    BLAST_PAYLOAD.default_tokens_o200k,
+    BLAST_PAYLOAD.codemap_tokens_o200k,
+    "blast_radius payload",
+  ),
 );
 
 /* The focused package map, against reading the package's source. */
 const MAP_PAYLOAD = BENCH.payloads.package_map;
 const MAP_DEFAULT_TOK = TOKEN_COUNT.format(MAP_PAYLOAD.default_tokens_o200k);
-const MAP_CODEMAP_TOK = `${(MAP_PAYLOAD.codemap_tokens_o200k / 1000).toFixed(1)}k`;
+const MAP_CODEMAP_TOK = TOKEN_COUNT.format(MAP_PAYLOAD.codemap_tokens_o200k);
 const MAP_CODEMAP_TOK_EXACT = COUNT.format(MAP_PAYLOAD.codemap_tokens_o200k);
-const MAP_TOKEN_RATIO = Math.round(
-  MAP_PAYLOAD.default_tokens_o200k / MAP_PAYLOAD.codemap_tokens_o200k,
+const MAP_TOKEN_RATIO = COUNT.format(
+  quotient(
+    MAP_PAYLOAD.default_tokens_o200k,
+    MAP_PAYLOAD.codemap_tokens_o200k,
+    "package_map payload",
+  ),
 );
-const MAP_DEFAULT_MB = (MAP_PAYLOAD.default_bytes / 1_000_000).toFixed(2);
-const MAP_CODEMAP_KB = (MAP_PAYLOAD.codemap_bytes / 1000).toFixed(1);
+const MAP_DEFAULT_BYTES = BYTES.format(MAP_PAYLOAD.default_bytes);
+const MAP_CODEMAP_BYTES = BYTES.format(MAP_PAYLOAD.codemap_bytes);
 
-const IMPORT_EDGES = COUNT.format(WIDGETS.corpus.import_edges);
-const INDEX_MIB = (WIDGETS.corpus.index_db_bytes / (1024 * 1024)).toFixed(1);
+/* codemap's resolved file-to-file import edges over the whole corpus, every language. */
+const IMPORT_EDGES = `${COUNT.format(WIDGETS.corpus.import_edges)} file-to-file import edges`;
+const INDEXED_FILES = COUNT.format(WIDGETS.corpus.indexed_files);
+const INDEX_SIZE = BYTES.format(WIDGETS.corpus.index_db_bytes);
+const LANGUAGES = WIDGETS.languages.join(" · ");
 
 /*
  * codemap's answers and the best default search's answers for the blast-radius file, graded
@@ -190,6 +234,8 @@ const INDEX_MIB = (WIDGETS.corpus.index_db_bytes / (1024 * 1024)).toFixed(1);
  * decide which dependents are tests.
  */
 const ORACLE_NAME = `TypeScript ${ORACLE.typescript_version} import graph + Jest test lists`;
+/* The graded file, relative to the hub focus: `Entrypoint/Pipeline.ts`. */
+const TARGET_NAME = hubName(ORACLE.hubs, ORACLE.target);
 const DEPENDENTS = ORACLE.transitive_dependents.codemap;
 const DEPENDENTS_RECALL = measured(DEPENDENTS.recall, "transitive_dependents codemap recall");
 const DEPENDENTS_PRECISION = measured(
@@ -229,56 +275,46 @@ const HUBS_AGREEMENT = measured(HUB_RANKING.recall, "hubs codemap recall");
 const HUB_SEARCH = bestBaseline(ORACLE.hubs.baselines, "hubs");
 const HUB_SEARCH_FOUND = `${HUB_SEARCH.true_positives} / ${HUB_SEARCH.oracle_count}`;
 const HUB_SEARCH_RECALL = measured(HUB_SEARCH.recall, "hubs baseline recall");
-const HUB_SEARCH_MISSED = HUB_SEARCH.false_negatives;
-const MAP_MS_TEXT = String(Math.round(WIDGETS.hubs.map_ms));
+const MAP_MS = MILLISECONDS.format(WIDGETS.hubs.map_ms);
+/* The command whose ranking the hub rows show, at the focus and limit the oracle graded. */
+const MAP_COMMAND = `codemap map --focus ${WIDGETS.hubs.focus} --limit ${COUNT.format(WIDGETS.hubs.limit)}`;
+/* The first hubs in the oracle's rows, with codemap's importer count and the compiler's. */
 const TOP_HUBS = ORACLE.hubs.rows.slice(0, 4).map((hub, index) => ({
-  rank: `#${index + 1}`,
+  rank: `#${COUNT.format(index + 1)}`,
   file: hubName(ORACLE.hubs, hub.path),
-  deps: `${hub.codemap_importers} importers`,
+  deps: `${COUNT.format(hub.codemap_importers)} importers · tsc ${COUNT.format(hub.oracle_importers)}`,
 }));
-const TOP_HUB_NAMES = TOP_HUBS.slice(0, 2)
-  .map((hub) => hub.file)
-  .join(" · ");
 
 const COUPLING = WIDGETS.coupling;
-const OWNERSHIP_MS_TEXT = COUPLING.ownership_ms.toFixed(1);
-const COUPLING_GREP_PCT = Math.round(COUPLING.grep_recall_pct);
+const OWNERSHIP_MS = MILLISECONDS.format(COUPLING.ownership_ms);
+const COUPLING_FOUND = `${COUNT.format(COUPLING.found_pairs)} / ${COUNT.format(COUPLING.pairs)}`;
+const GIT_LOG_FOUND = `${COUNT.format(COUPLING.git_log_pairs)} / ${COUNT.format(COUPLING.pairs)}`;
+const GIT_LOG_CALLS = `${COUNT.format(COUPLING.git_log_calls)} git log calls`;
+const PLANTED = `${COUNT.format(COUPLING.pairs)} planted pairs, ${COUNT.format(COUPLING.commits)}-commit fixture`;
 const STRONGEST_PAIR_TEXT = `${COUPLING.strongest_pair.a} <-> ${COUPLING.strongest_pair.b}`;
-const STRONGEST_DEGREE_TEXT = `${COUPLING.strongest_pair.degree}% · ${COUPLING.strongest_pair.shared_revisions} of ${COUPLING.strongest_pair.average_revisions} revisions`;
+const STRONGEST_DEGREE_TEXT = `${COUNT.format(COUPLING.strongest_pair.degree)}% · ${COUNT.format(COUPLING.strongest_pair.shared_revisions)} of ${COUNT.format(COUPLING.strongest_pair.average_revisions)} revisions`;
 
-const PRE_EDIT_MS = microMedianMs(WIDGETS, "hooks/pre_edit_repeat");
-const PRE_EDIT_MS_TEXT = PRE_EDIT_MS.toFixed(1);
-const POST_EDIT_MS = microMedianMs(WIDGETS, "hooks/post_edit_unchanged");
-const POST_EDIT_MS_TEXT = POST_EDIT_MS.toFixed(1);
-const SESSION_START_MS = microMedianMs(WIDGETS, "hooks/session_start");
-const SESSION_START_MS_TEXT = String(Math.round(SESSION_START_MS));
-const FIRST_SYNC_MS = microMedianMs(WIDGETS, "index/first_sync");
-const FIRST_SYNC_MS_TEXT = String(Math.round(FIRST_SYNC_MS));
-const RESYNC_MS_TEXT = String(Math.round(microMedianMs(WIDGETS, "index/resync_unchanged")));
-const PAGERANK_MS_TEXT = microMedianMs(WIDGETS, "graph/load_and_pagerank").toFixed(1);
-const CODEOWNERS_MS_TEXT = microMedianMs(
-  WIDGETS,
-  "codeowners/owners_of_every_tracked_file",
-).toFixed(1);
+/* Criterion medians, each named by the path its benchmark times (`benches/codemap.rs`). */
+const PRE_EDIT_FIRST = MILLISECONDS.format(microMedianMs(WIDGETS, "hooks/pre_edit_first"));
+const POST_EDIT_UNCHANGED = MILLISECONDS.format(
+  microMedianMs(WIDGETS, "hooks/post_edit_unchanged"),
+);
+const SESSION_START = MILLISECONDS.format(microMedianMs(WIDGETS, "hooks/session_start"));
+const FIRST_SYNC = MILLISECONDS.format(microMedianMs(WIDGETS, "index/first_sync"));
+const RESYNC = MILLISECONDS.format(microMedianMs(WIDGETS, "index/resync_unchanged"));
+const PAGERANK = MILLISECONDS.format(microMedianMs(WIDGETS, "graph/load_and_pagerank"));
+const SYNC_LINE = `${FIRST_SYNC} full index · ${RESYNC} re-sync, nothing changed`;
+const HOOK_LINE = `${PRE_EDIT_FIRST} first pre-edit · ${POST_EDIT_UNCHANGED} post-edit, file unchanged`;
 
-const ICONS = {
-  logo: readFileSync(join(REPO_ROOT, "public", "logo.svg")),
-  mcp: readFileSync(join(REPO_ROOT, "public", "agents", "mcp.svg")),
-};
+/* What each hook does, from `src/hooks.rs`. */
+const SESSION_START_DOES = "Indexed files, top hubs, scripts, problem counts";
+const PRE_EDIT_DOES = "Importers, tests, owners & co-changes of the file";
+const POST_EDIT_DOES = "Re-index the file; unresolved imports & boundary rules";
 
 const LOGO_ICONS = [...AGENT_FIGS.map((fig) => fig.icon), ICONS.mcp];
 const LOGO_LG: LogoRowDims = { tile: 68, icon: 38, gap: 20, radius: 16 };
 const LOGO_MD: LogoRowDims = { tile: 58, icon: 32, gap: 16, radius: 14 };
 const LOGO_SM: LogoRowDims = { tile: 44, icon: 24, gap: 12, radius: 11 };
-
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
-}
-
-function easeOut(t: number): number {
-  const x = clamp(t, 0, 1);
-  return 1 - Math.pow(1 - x, 3);
-}
 
 function pill(
   label: string,
@@ -344,34 +380,25 @@ function cardHeader(
       }),
       compactLogo
         ? image({ src: ICONS.logo, width: 44, height: 44 })
-        : container({
-            style: { display: "flex", alignItems: "center", gap: 10 },
-            children: [
-              image({ src: ICONS.logo, width: 40, height: 40 }),
-              text("ast-codemap", {
-                color: PALETTE.ink,
-                fontFamily: DISPLAY,
-                fontSize: 30,
-                fontWeight: 700,
-                letterSpacing: "-0.03em",
-              }),
-            ],
-          }),
+        : brandMark(ICONS.logo, LINKS.name, { logo: 40, font: 30, gap: 10 }),
     ],
   });
 }
 
-function cardFooter(leftText: string | null, rightText: string, fontSize = 20): ContainerNode {
+/** A footer rule with `left` (a caption or a node) and a link in the brand color on the right. */
+function cardFooter(left: string | Node | null, rightText: string, fontSize = 20): ContainerNode {
   const children: Node[] = [];
-  if (leftText) {
+  if (typeof left === "string") {
     children.push(
-      text(leftText, {
+      text(left, {
         color: PALETTE.muted,
         fontFamily: MONO,
         fontSize,
         fontWeight: 500,
       }),
     );
+  } else if (left !== null) {
+    children.push(left);
   }
   children.push(
     text(rightText, {
@@ -385,7 +412,7 @@ function cardFooter(leftText: string | null, rightText: string, fontSize = 20): 
     style: {
       display: "flex",
       alignItems: "center",
-      justifyContent: leftText ? "space-between" : "flex-end",
+      justifyContent: left === null ? "flex-end" : "space-between",
       paddingTop: 14,
       borderTop: `1.5px solid ${PALETTE.border}`,
     },
@@ -471,8 +498,20 @@ const stepBox = (
     ],
   });
 
-const arrow = (color = PALETTE.dim) =>
-  text("->", { color, fontFamily: MONO, fontSize: 30, fontWeight: 700 });
+/** `steps` in a row with an arrow in `arrowColor` between each two. */
+function flow(steps: Node[], arrowColor: string): ContainerNode {
+  return container({
+    style: { display: "flex", alignItems: "center", gap: 18, flex: 1 },
+    children: steps.flatMap((step, index) =>
+      index === 0
+        ? [step]
+        : [
+            text("->", { color: arrowColor, fontFamily: MONO, fontSize: 30, fontWeight: 700 }),
+            step,
+          ],
+    ),
+  });
+}
 
 /* -------------------------------------------------------------------------- */
 /* 16:9 Social Graphics 01–04 (1600×900)                                      */
@@ -516,14 +555,14 @@ function buildCard01Anatomy() {
               container({
                 style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
                 children: [
-                  text("DEFAULT GREP + GLOB", {
+                  text("DEFAULT: GIT GREP", {
                     color: PALETTE.muted,
                     fontFamily: MONO,
                     fontSize: 22,
                     fontWeight: 700,
                   }),
                   pill(
-                    `${SHARE.format(DEPENDENTS_GREP_RECALL)} RECALL · ${SHARE.format(DEPENDENTS_GREP_PRECISION)} PRECISION · ${BLAST_GREP_TOK} TOK`,
+                    `${SHARE.format(DEPENDENTS_GREP_RECALL)} RECALL · ${SHARE.format(DEPENDENTS_GREP_PRECISION)} PRECISION`,
                     {
                       color: PALETTE.amber,
                       bg: PALETTE.amberTint,
@@ -533,20 +572,24 @@ function buildCard01Anatomy() {
                   ),
                 ],
               }),
-              container({
-                style: { display: "flex", alignItems: "center", gap: 18, flex: 1 },
-                children: [
-                  stepBox('Grep "Pipeline"', `${DEPENDENTS_GREP.candidate_count} raw text hits`),
-                  arrow(PALETTE.amber),
-                  stepBox(`${DEPENDENTS_GREP.false_positives} False Hits`, "Not dependents", {
-                    border: PALETTE.amberBorder,
-                    bg: PALETTE.amberTint,
-                    accent: PALETTE.amber,
-                  }),
-                  arrow(PALETTE.red),
+              flow(
+                [
+                  stepBox(
+                    "Text search",
+                    `${COUNT.format(DEPENDENTS_GREP.candidate_count)} files name Pipeline`,
+                  ),
+                  stepBox(
+                    `${COUNT.format(DEPENDENTS_GREP.false_positives)} False Hits`,
+                    "Not dependents",
+                    {
+                      border: PALETTE.amberBorder,
+                      bg: PALETTE.amberTint,
+                      accent: PALETTE.amber,
+                    },
+                  ),
                   stepBox(
                     `${DEPENDENTS_GREP_FOUND} Dependents`,
-                    `${TESTS_SEARCH_FOUND} tests found`,
+                    `${COUNT.format(DEPENDENTS_GREP.false_negatives)} missed`,
                     {
                       border: PALETTE.redBorder,
                       bg: PALETTE.redTint,
@@ -554,7 +597,8 @@ function buildCard01Anatomy() {
                     },
                   ),
                 ],
-              }),
+                PALETTE.amber,
+              ),
               bar(DEPENDENTS_GREP_RECALL * 100, PALETTE.red, 22),
             ],
           }),
@@ -574,14 +618,14 @@ function buildCard01Anatomy() {
               container({
                 style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
                 children: [
-                  text("AST-CODEMAP", {
+                  text("AST-CODEMAP: CODEMAP IMPACT", {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
                     fontSize: 22,
                     fontWeight: 700,
                   }),
                   pill(
-                    `${SHARE.format(DEPENDENTS_RECALL)} RECALL · ${SHARE.format(DEPENDENTS_PRECISION)} PRECISION · ${HOOK_TOKENS} TOK (${BLAST_TOKEN_RATIO}× SMALLER)`,
+                    `${SHARE.format(DEPENDENTS_RECALL)} RECALL · ${SHARE.format(DEPENDENTS_PRECISION)} PRECISION`,
                     {
                       color: PALETTE.green,
                       bg: PALETTE.greenTint,
@@ -591,48 +635,67 @@ function buildCard01Anatomy() {
                   ),
                 ],
               }),
-              container({
-                style: { display: "flex", alignItems: "center", gap: 18, flex: 1 },
-                children: [
-                  stepBox("PreToolUse Hook", `${PRE_EDIT_MS_TEXT} ms`, {
+              flow(
+                [
+                  stepBox("Index", `${INDEXED_FILES} files parsed`, {
                     border: PALETTE.brandBorder,
                   }),
-                  arrow(PALETTE.brand),
-                  stepBox("AST Barrel Graph", `${IMPORT_EDGES} import edges`, {
+                  stepBox("Import graph", IMPORT_EDGES, {
                     border: PALETTE.brandBorder,
                     bg: PALETTE.brandTint,
                     accent: PALETTE.brandBright,
                   }),
-                  arrow(PALETTE.green),
-                  stepBox(`${DEPENDENTS_FOUND} Dependents`, `${TESTS_FOUND} tests found`, {
-                    border: PALETTE.greenBorder,
-                    bg: PALETTE.greenTint,
-                    accent: PALETTE.green,
-                  }),
+                  stepBox(
+                    `${DEPENDENTS_FOUND} Dependents`,
+                    `${COUNT.format(DEPENDENTS.false_positives)} false`,
+                    {
+                      border: PALETTE.greenBorder,
+                      bg: PALETTE.greenTint,
+                      accent: PALETTE.green,
+                    },
+                  ),
                 ],
-              }),
+                PALETTE.green,
+              ),
               bar(DEPENDENTS_RECALL * 100, PALETTE.green, 22),
             ],
           }),
         ],
       }),
-      cardFooter(`vs ${ORACLE_NAME}`, "github.com/jmclaughlin724/ast-codemap"),
+      cardFooter(
+        `Dependents of ${TARGET_NAME} vs the TypeScript ${ORACLE.typescript_version} import graph`,
+        LINKS.repository,
+      ),
     ],
   });
 }
 
-const agentTile = (c: AgentFigures) =>
-  container({
+/** Pixel sizes of one agent tile. */
+interface TileDims {
+  icon: number;
+  cut: number;
+  pill: number;
+  bar: number;
+  padX: number;
+  padY: number;
+}
+
+/** One agent's aggregate: token cut, speedup, both token bars and the totals behind them. */
+function agentTile(c: AgentFigures, dims: TileDims): ContainerNode {
+  return container({
     style: {
       flex: 1,
       display: "flex",
       flexDirection: "column",
       justifyContent: "space-between",
-      gap: 16,
+      gap: 14,
       backgroundColor: PALETTE.card,
       border: `2px solid ${PALETTE.border}`,
       borderRadius: 20,
-      padding: 30,
+      paddingLeft: dims.padX,
+      paddingRight: dims.padX,
+      paddingTop: dims.padY,
+      paddingBottom: dims.padY,
     },
     children: [
       container({
@@ -641,7 +704,7 @@ const agentTile = (c: AgentFigures) =>
           container({
             style: { display: "flex", alignItems: "center", gap: 14 },
             children: [
-              image({ src: c.icon, width: 40, height: 40 }),
+              image({ src: c.icon, width: dims.icon, height: dims.icon }),
               text(c.name, {
                 color: PALETTE.ink,
                 fontFamily: DISPLAY,
@@ -653,10 +716,10 @@ const agentTile = (c: AgentFigures) =>
           container({
             style: { display: "flex", alignItems: "center", gap: 12 },
             children: [
-              text(`-${c.cutPct}%`, {
+              text(c.cut, {
                 color: PALETTE.brandBright,
                 fontFamily: DISPLAY,
-                fontSize: 44,
+                fontSize: dims.cut,
                 fontWeight: 700,
                 letterSpacing: "-0.03em",
               }),
@@ -664,7 +727,7 @@ const agentTile = (c: AgentFigures) =>
                 color: PALETTE.green,
                 bg: PALETTE.greenTint,
                 border: PALETTE.greenBorder,
-                fontSize: 20,
+                fontSize: dims.pill,
                 padX: 14,
                 padY: 6,
               }),
@@ -673,12 +736,13 @@ const agentTile = (c: AgentFigures) =>
         ],
       }),
       container({
-        style: { display: "flex", flexDirection: "column", gap: 12 },
-        children: [bar(100, PALETTE.barDef, 20), bar(c.codemapPct, PALETTE.brand, 20)],
+        style: { display: "flex", flexDirection: "column", gap: 10 },
+        children: [bar(100, PALETTE.barDef, dims.bar), bar(c.codemapPct, PALETTE.brand, dims.bar)],
       }),
       text(c.proof, { color: PALETTE.muted, fontFamily: MONO, fontSize: 23, fontWeight: 600 }),
     ],
   });
+}
 
 function buildCard02Scorecard() {
   return container({
@@ -696,20 +760,19 @@ function buildCard02Scorecard() {
       gap: 22,
     },
     children: [
-      cardHeader(`${TOKEN_CUT_MIN}%–${TOKEN_CUT_MAX}% fewer tokens across ${AGENT_COUNT} agents`),
+      cardHeader(`${TOKEN_CUT_RANGE} fewer tokens · ${CUT_SCOPE}`, { titleSize: 46 }),
       container({
         style: { display: "flex", flexDirection: "column", gap: 22, flex: 1 },
         children: AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, rowIndex) =>
           container({
             style: { display: "flex", gap: 24, flex: 1 },
-            children: AGENT_FIGS.slice(rowIndex * 2, rowIndex * 2 + 2).map((fig) => agentTile(fig)),
+            children: AGENT_FIGS.slice(rowIndex * 2, rowIndex * 2 + 2).map((fig) =>
+              agentTile(fig, { icon: 40, cut: 44, pill: 20, bar: 20, padX: 30, padY: 30 }),
+            ),
           }),
         ),
       }),
-      cardFooter(
-        "Default (gray) vs. ast-codemap (orange)",
-        "jmclaughlin724.github.io/ast-codemap/benchmarks",
-      ),
+      cardFooter(`Default (gray) vs. ${LINKS.name} (orange)`, `${LINKS.site}/benchmarks`),
     ],
   });
 }
@@ -763,48 +826,52 @@ const cell = (
   });
 };
 
+/*
+ * Each row is a graded measurement: codemap and the strongest default search against the same
+ * ground truth. The last row states what codemap leaves to the language server, as its MCP
+ * instructions do (`src/mcp.rs`).
+ */
 function buildCard03DecisionMatrix() {
   const rows = [
     {
-      q: "Blast radius recall",
-      cm: {
-        dot: PALETTE.brandBright,
-        text: `${SHARE.format(DEPENDENTS_RECALL)} · ${PRE_EDIT_MS_TEXT} ms`,
+      q: "Blast-radius dependents",
+      cm: { dot: PALETTE.green, text: `${DEPENDENTS_FOUND} · ${SHARE.format(DEPENDENTS_RECALL)}` },
+      grep: {
+        dot: PALETTE.red,
+        text: `${DEPENDENTS_GREP_FOUND} · ${SHARE.format(DEPENDENTS_GREP_RECALL)} (git grep)`,
       },
-      lsp: { dot: PALETTE.amber, text: "Single-symbol" },
-      grep: { dot: PALETTE.red, text: `${SHARE.format(DEPENDENTS_GREP_RECALL)} text` },
-      rag: { dot: PALETTE.amber, text: "Top-K guess" },
     },
     {
-      q: "Top-10 hubs",
-      cm: { dot: PALETTE.brandBright, text: `PageRank ${SHARE.format(HUBS_AGREEMENT)}` },
-      lsp: { dot: PALETTE.red, text: "None" },
-      grep: { dot: PALETTE.red, text: `${SHARE.format(HUB_SEARCH_RECALL)} by name` },
-      rag: { dot: PALETTE.red, text: "No graph" },
+      q: "Covering tests",
+      cm: { dot: PALETTE.green, text: `${TESTS_FOUND} · ${SHARE.format(TESTS_RECALL)}` },
+      grep: {
+        dot: PALETTE.red,
+        text: `${TESTS_SEARCH_FOUND} · ${SHARE.format(TESTS_SEARCH_RECALL)} (file names)`,
+      },
     },
     {
-      q: ".sql & git co-changes",
-      cm: { dot: PALETTE.brandBright, text: "gix + SQL AST" },
-      lsp: { dot: PALETTE.red, text: "No git" },
-      grep: { dot: PALETTE.red, text: `${COUPLING_GREP_PCT}% match` },
-      rag: { dot: PALETTE.red, text: "No commits" },
+      q: `Top ${COUNT.format(WIDGETS.hubs.limit)} hubs`,
+      cm: {
+        dot: PALETTE.green,
+        text: `${HUBS_FOUND} · ${SHARE.format(HUBS_AGREEMENT)} (PageRank)`,
+      },
+      grep: {
+        dot: PALETTE.red,
+        text: `${HUB_SEARCH_FOUND} · ${SHARE.format(HUB_SEARCH_RECALL)} (file names)`,
+      },
     },
     {
-      q: "Layer & cycle gates",
-      cm: { dot: PALETTE.brandBright, text: `${POST_EDIT_MS_TEXT} ms live` },
-      lsp: { dot: PALETTE.red, text: "No rules" },
-      grep: { dot: PALETTE.red, text: "Unresolved" },
-      rag: { dot: PALETTE.red, text: "Cannot gate" },
+      q: "Co-changed pairs",
+      cm: { dot: PALETTE.green, text: `${COUPLING_FOUND} · 1 call` },
+      grep: { dot: PALETTE.amber, text: `${GIT_LOG_FOUND} · ${GIT_LOG_CALLS}` },
     },
     {
-      q: "Types & go-to-def",
-      cm: { dot: PALETTE.muted, text: "Pairs with LSP" },
-      lsp: { dot: PALETTE.green, text: "Compiler AST" },
-      grep: { dot: PALETTE.red, text: "Text only" },
-      rag: { dot: PALETTE.red, text: "Text only" },
+      q: "Types & references",
+      cm: { dot: PALETTE.muted, text: "Left to the LSP" },
+      grep: { dot: PALETTE.green, text: "Editor LSP" },
     },
   ];
-  const colW: [number, number, number, number, number] = [368, 300, 270, 275, 275];
+  const colW: [number, number, number] = [420, 520, 548];
 
   return container({
     style: {
@@ -821,7 +888,7 @@ function buildCard03DecisionMatrix() {
       gap: 22,
     },
     children: [
-      cardHeader("ast-codemap vs. LSP vs. Grep vs. RAG"),
+      cardHeader(`${LINKS.name} vs. default search, graded`),
       container({
         style: {
           flex: 1,
@@ -842,15 +909,13 @@ function buildCard03DecisionMatrix() {
             },
             children: [
               cell("CAPABILITY", colW[0], { color: PALETTE.dim, bold: true, size: 22 }),
-              cell("AST-CODEMAP", colW[1], {
+              cell(LINKS.name.toUpperCase(), colW[1], {
                 color: PALETTE.brandBright,
                 bg: PALETTE.brandTint,
                 bold: true,
                 size: 23,
               }),
-              cell("EDITOR LSP", colW[2], { color: PALETTE.ink, bold: true, size: 22 }),
-              cell("GLOB / GREP", colW[3], { color: PALETTE.muted, bold: true, size: 22 }),
-              cell("VECTOR RAG", colW[4], {
+              cell("DEFAULT SEARCH", colW[2], {
                 color: PALETTE.muted,
                 bold: true,
                 size: 22,
@@ -868,21 +933,20 @@ function buildCard03DecisionMatrix() {
               children: [
                 cell(r.q, colW[0], { color: PALETTE.ink, bold: true, size: 26 }),
                 cell(r.cm, colW[1], {
-                  color: i === 4 ? PALETTE.muted : PALETTE.brandBright,
-                  bg: i === 4 ? PALETTE.cardInset : "rgba(242, 106, 27, 0.08)",
+                  color: i === rows.length - 1 ? PALETTE.muted : PALETTE.brandBright,
+                  bg: i === rows.length - 1 ? PALETTE.cardInset : "rgba(242, 106, 27, 0.08)",
                   size: 23,
                 }),
-                cell(r.lsp, colW[2], { color: i === 4 ? PALETTE.green : PALETTE.muted, size: 22 }),
-                cell(r.grep, colW[3], { color: PALETTE.dim, size: 22 }),
-                cell(r.rag, colW[4], { color: PALETTE.dim, size: 22, borderRight: false }),
+                cell(r.grep, colW[2], { color: PALETTE.muted, size: 22, borderRight: false }),
               ],
             }),
           ),
         ],
       }),
       cardFooter(
-        `Recall vs TypeScript ${ORACLE.typescript_version} import graph · co-changes vs ${COUPLING.commits}-commit fixture`,
-        "jmclaughlin724.github.io/ast-codemap",
+        `Rows 1–3 vs tsc ${ORACLE.typescript_version} + Jest lists · row 4 vs ${PLANTED}`,
+        LINKS.site,
+        18,
       ),
     ],
   });
@@ -982,29 +1046,29 @@ function buildCard04Ecosystem() {
               stageCard(
                 "01 · PARSE",
                 "Languages + Git",
-                ["TS / JS (oxc)", "Rust · Python · Go", "SQL + gix history"],
-                `${FIRST_SYNC_MS_TEXT} ms cold · ${RESYNC_MS_TEXT} ms sync`,
+                [
+                  WIDGETS.languages.slice(0, 2).join(" · "),
+                  WIDGETS.languages.slice(2).join(" · "),
+                  "Git history (gix)",
+                ],
+                `${FIRST_SYNC} full index`,
               ),
               stageCard(
                 "02 · GRAPH",
                 "Local SQLite",
-                [
-                  `PageRank hubs (${PAGERANK_MS_TEXT} ms)`,
-                  "Barrel blast radius",
-                  "Cycles & [[boundaries]]",
-                ],
-                `${INDEX_MIB} MiB SQLite index`,
+                [`PageRank hubs (${PAGERANK})`, "Blast radius & tests", "Cycles & [[boundaries]]"],
+                `${INDEX_SIZE} SQLite index`,
                 true,
               ),
               stageCard(
                 "03 · DELIVER",
                 "Hooks + MCP + CI",
                 [
-                  `${PRE_EDIT_MS_TEXT} ms PreToolUse`,
+                  `${PRE_EDIT_FIRST} first pre-edit`,
                   "Read-only MCP tools",
-                  "GitHub Actions PR gate",
+                  "codemap diagnostics in CI",
                 ],
-                `${PRE_EDIT_MS_TEXT} ms pre · ${POST_EDIT_MS_TEXT} ms post`,
+                `${POST_EDIT_UNCHANGED} post-edit, no change`,
               ),
             ],
           }),
@@ -1014,10 +1078,7 @@ function buildCard04Ecosystem() {
           }),
         ],
       }),
-      cardFooter(
-        "brew install jmclaughlin724/tap/ast-codemap",
-        "github.com/jmclaughlin724/ast-codemap",
-      ),
+      cardFooter(LINKS.brewInstall, LINKS.repository),
     ],
   });
 }
@@ -1067,7 +1128,9 @@ function buildCard05PreToolUseShot() {
       gap: 20,
     },
     children: [
-      cardHeader(`${HOOK_TOKENS} tokens injected in ${PRE_EDIT_MS_TEXT} ms before edit`),
+      cardHeader(`${HOOK_TOKENS} tokens of context in ${PRE_EDIT_FIRST}, before the first edit`, {
+        titleSize: 50,
+      }),
       container({
         style: {
           flex: 1,
@@ -1080,8 +1143,8 @@ function buildCard05PreToolUseShot() {
         },
         children: [
           windowDots(
-            "codemap hook pre-edit · Entrypoint/Pipeline.ts",
-            pill(`${PRE_EDIT_MS_TEXT} ms · ${HOOK_TOKENS} tok`, {
+            `codemap hook pre-edit · ${TARGET_NAME}`,
+            pill(`${PRE_EDIT_FIRST} · ${HOOK_TOKENS} tok`, {
               color: PALETTE.green,
               bg: PALETTE.greenTint,
               border: PALETTE.greenBorder,
@@ -1092,23 +1155,18 @@ function buildCard05PreToolUseShot() {
             style: { flex: 1, display: "flex", flexDirection: "column", gap: 14, padding: 26 },
             children: [
               row(
-                "Blast radius",
-                `${DEPENDENTS_FOUND} dependents (${SHARE.format(DEPENDENTS_RECALL)}) · ${DIRECT.true_positives} / ${DIRECT.oracle_count} direct`,
+                "Importers",
+                `${COUNT.format(DIRECT.true_positives)} / ${COUNT.format(DIRECT.oracle_count)} direct · ${DEPENDENTS_FOUND} at any depth`,
                 PALETTE.brandBright,
                 PALETTE.brandBright,
               ),
               row(
-                "Test files",
-                `${TESTS_FOUND} tests (${SHARE.format(TESTS_RECALL)}) · ${TESTS.false_positives} false`,
+                "Tests",
+                `${TESTS_FOUND} tests (${SHARE.format(TESTS_RECALL)}) · ${COUNT.format(TESTS.false_positives)} false`,
                 PALETTE.green,
                 PALETTE.green,
               ),
-              row(
-                "CODEOWNERS",
-                `owners of every tracked file in ${CODEOWNERS_MS_TEXT} ms`,
-                PALETTE.blue,
-                PALETTE.blue,
-              ),
+              row("Also", "CODEOWNERS · main developer · co-changes", PALETTE.blue, PALETTE.blue),
               container({
                 style: {
                   display: "flex",
@@ -1123,16 +1181,16 @@ function buildCard05PreToolUseShot() {
                   paddingBottom: 18,
                 },
                 children: [
-                  text(`${BLAST_TOKEN_RATIO}× fewer tokens than Grep`, {
+                  text(`${BLAST_TOKEN_RATIO}× fewer tokens than the grep output`, {
                     color: PALETTE.ink,
                     fontFamily: DISPLAY,
                     fontSize: 26,
                     fontWeight: 700,
                   }),
-                  text(`vs TypeScript ${ORACLE.typescript_version} + Jest`, {
+                  text(`counts vs ${ORACLE_NAME}`, {
                     color: PALETTE.green,
                     fontFamily: MONO,
-                    fontSize: 24,
+                    fontSize: 20,
                     fontWeight: 700,
                   }),
                 ],
@@ -1141,24 +1199,7 @@ function buildCard05PreToolUseShot() {
           }),
         ],
       }),
-      container({
-        style: {
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          paddingTop: 14,
-          borderTop: `1.5px solid ${PALETTE.border}`,
-        },
-        children: [
-          agentLogoRow(LOGO_ICONS, LOGO_SM),
-          text("github.com/jmclaughlin724/ast-codemap", {
-            color: PALETTE.brandBright,
-            fontFamily: MONO,
-            fontSize: 20,
-            fontWeight: 600,
-          }),
-        ],
-      }),
+      cardFooter(agentLogoRow(LOGO_ICONS, LOGO_SM), LINKS.repository),
     ],
   });
 }
@@ -1198,9 +1239,7 @@ function buildCard06SqlCrossLangShot() {
       gap: 20,
     },
     children: [
-      cardHeader(
-        `${COUPLING.found_pairs} / ${COUPLING.pairs} co-changed pairs from ${COUPLING.commits} commits`,
-      ),
+      cardHeader(`${COUPLING_FOUND} planted co-change pairs in 1 call`),
       container({
         style: { display: "flex", gap: 24, flex: 1 },
         children: [
@@ -1216,23 +1255,27 @@ function buildCard06SqlCrossLangShot() {
             },
             children: [
               windowDots(
-                "Default: git grep",
-                pill(`${COUPLING_GREP_PCT}% recall`, {
-                  color: PALETTE.red,
-                  bg: PALETTE.redTint,
-                  border: PALETTE.redBorder,
+                "Default: git log, per file",
+                pill(`${PERCENT.format(COUPLING.git_log_recall_pct)} recall`, {
+                  color: PALETTE.amber,
+                  bg: PALETTE.amberTint,
+                  border: PALETTE.amberBorder,
                   fontSize: 19,
                 }),
               ),
               container({
                 style: { flex: 1, display: "flex", flexDirection: "column", gap: 14, padding: 22 },
                 children: [
-                  impactRow("[commits]", `${COUPLING.commits} in the history`, PALETTE.muted),
-                  impactRow("[pairs]", `${COUPLING.pairs} change together`, PALETTE.muted),
                   impactRow(
-                    "[grep]",
-                    `${COUPLING.grep_pairs} / ${COUPLING.pairs} pairs found`,
-                    PALETTE.red,
+                    "[commits]",
+                    `${COUNT.format(COUPLING.commits)} in the history`,
+                    PALETTE.muted,
+                  ),
+                  impactRow("[calls]", GIT_LOG_CALLS, PALETTE.amber),
+                  impactRow(
+                    "[found]",
+                    `${GIT_LOG_FOUND} pairs · ${COUNT.format(COUPLING.git_log_false_pairs)} false`,
+                    PALETTE.amber,
                   ),
                 ],
               }),
@@ -1251,7 +1294,7 @@ function buildCard06SqlCrossLangShot() {
             children: [
               windowDots(
                 "codemap owners",
-                pill(`${OWNERSHIP_MS_TEXT} ms · ${COUPLING.found_pairs}/${COUPLING.pairs}`, {
+                pill(`${OWNERSHIP_MS} · ${COUPLING_FOUND}`, {
                   color: PALETTE.green,
                   bg: PALETTE.greenTint,
                   border: PALETTE.greenBorder,
@@ -1263,7 +1306,11 @@ function buildCard06SqlCrossLangShot() {
                 children: [
                   impactRow("[pair]", STRONGEST_PAIR_TEXT, PALETTE.green),
                   impactRow("[degree]", STRONGEST_DEGREE_TEXT, PALETTE.blue),
-                  impactRow("[false]", `${COUPLING.false_pairs} false pairs`, PALETTE.brandBright),
+                  impactRow(
+                    "[false]",
+                    `${COUNT.format(COUPLING.false_pairs)} false pairs`,
+                    PALETTE.brandBright,
+                  ),
                   container({
                     style: {
                       display: "flex",
@@ -1275,7 +1322,7 @@ function buildCard06SqlCrossLangShot() {
                     },
                     children: [
                       text(
-                        `Grep finds ${COUPLING.grep_pairs} / ${COUPLING.pairs} pairs · ast-codemap finds ${COUPLING.found_pairs} / ${COUPLING.pairs}`,
+                        `git log: ${GIT_LOG_FOUND} in ${GIT_LOG_CALLS} · ${LINKS.name}: ${COUPLING_FOUND} in 1`,
                         {
                           color: PALETTE.ink,
                           fontFamily: DISPLAY,
@@ -1291,7 +1338,7 @@ function buildCard06SqlCrossLangShot() {
           }),
         ],
       }),
-      cardFooter(null, "github.com/jmclaughlin724/ast-codemap"),
+      cardFooter(`Ground truth: ${PLANTED}`, LINKS.repository),
     ],
   });
 }
@@ -1312,7 +1359,7 @@ function buildCard07BoundariesShot() {
       gap: 20,
     },
     children: [
-      cardHeader(`Enforce layer rules in ${POST_EDIT_MS_TEXT} ms`),
+      cardHeader("Import boundaries as config"),
       container({
         style: { display: "flex", gap: 24, flex: 1 },
         children: [
@@ -1342,47 +1389,43 @@ function buildCard07BoundariesShot() {
                   display: "flex",
                   flexDirection: "column",
                   justifyContent: "center",
-                  gap: 16,
-                  padding: 34,
+                  gap: 6,
+                  paddingLeft: 34,
+                  paddingRight: 34,
+                  paddingTop: 20,
+                  paddingBottom: 20,
                 },
                 children: [
                   text("[[boundaries]]", {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
-                    fontSize: 26,
+                    fontSize: 22,
                     fontWeight: 700,
                   }),
-                  text('name = "core-no-interfaces"', {
+                  text(`name = ${JSON.stringify(BOUNDARY.name)}`, {
                     color: PALETTE.ink,
                     fontFamily: MONO,
-                    fontSize: 24,
+                    fontSize: 20,
                     fontWeight: 600,
                   }),
-                  text('from = ["src/lang/**", "src/graph.rs"]', {
-                    color: PALETTE.green,
-                    fontFamily: MONO,
-                    fontSize: 23,
-                    fontWeight: 600,
-                  }),
-                  text('deny = ["src/cli.rs", "src/mcp.rs"]', {
-                    color: PALETTE.red,
-                    fontFamily: MONO,
-                    fontSize: 23,
-                    fontWeight: 600,
-                  }),
-                  text("[sql]", {
-                    color: PALETTE.brandBright,
-                    fontFamily: MONO,
-                    fontSize: 26,
-                    fontWeight: 700,
-                    marginTop: 12,
-                  }),
-                  text('dialect = "auto"', {
-                    color: PALETTE.muted,
-                    fontFamily: MONO,
-                    fontSize: 23,
-                    fontWeight: 500,
-                  }),
+                  ...[
+                    { key: "from", globs: BOUNDARY.from, color: PALETTE.green },
+                    { key: "deny", globs: BOUNDARY.deny, color: PALETTE.red },
+                  ].flatMap(({ key, globs, color }) =>
+                    [
+                      { line: `${key} = [`, indent: 0 },
+                      ...globs.map((glob) => ({ line: `${JSON.stringify(glob)},`, indent: 28 })),
+                      { line: "]", indent: 0 },
+                    ].map(({ line, indent }) =>
+                      text(line, {
+                        color,
+                        fontFamily: MONO,
+                        fontSize: 20,
+                        fontWeight: 600,
+                        paddingLeft: indent,
+                      }),
+                    ),
+                  ),
                 ],
               }),
             ],
@@ -1398,13 +1441,27 @@ function buildCard07BoundariesShot() {
               overflow: "hidden",
             },
             children: [
-              windowDots(
-                "codemap diagnostics --json",
-                pill(`${POST_EDIT_MS_TEXT} ms`, { fontSize: 19 }),
-              ),
+              windowDots("Where the rule is checked"),
               container({
                 style: { flex: 1, display: "flex", flexDirection: "column", gap: 20, padding: 28 },
                 children: [
+                  {
+                    title: "codemap diagnostics",
+                    body: "Every import against every rule",
+                    note: "boundary_violations in --json; run it in CI",
+                    color: PALETTE.brandBright,
+                    bg: PALETTE.brandTint,
+                    border: PALETTE.brandBorder,
+                  },
+                  {
+                    title: `post-edit hook · ${POST_EDIT_UNCHANGED}`,
+                    body: "The edited file's imports",
+                    note: "Time measured on an unchanged file",
+                    color: PALETTE.green,
+                    bg: PALETTE.greenTint,
+                    border: PALETTE.greenBorder,
+                  },
+                ].map((check) =>
                   container({
                     style: {
                       flex: 1,
@@ -1412,70 +1469,34 @@ function buildCard07BoundariesShot() {
                       flexDirection: "column",
                       justifyContent: "center",
                       gap: 12,
-                      backgroundColor: PALETTE.redTint,
-                      border: `2px solid ${PALETTE.redBorder}`,
+                      backgroundColor: check.bg,
+                      border: `2px solid ${check.border}`,
                       borderRadius: 16,
                       padding: 26,
                     },
                     children: [
-                      text(`VIOLATION CAUGHT LIVE (${POST_EDIT_MS_TEXT} ms)`, {
-                        color: PALETTE.red,
+                      text(check.title, {
+                        color: check.color,
                         fontFamily: MONO,
                         fontSize: 22,
                         fontWeight: 700,
                       }),
-                      text("src/graph.rs -> src/cli.rs", {
-                        color: PALETTE.ink,
-                        fontFamily: MONO,
-                        fontSize: 28,
-                        fontWeight: 700,
-                      }),
-                      text("rule: core-no-interfaces", {
-                        color: PALETTE.muted,
-                        fontFamily: MONO,
-                        fontSize: 22,
-                      }),
-                    ],
-                  }),
-                  container({
-                    style: {
-                      flex: 1,
-                      display: "flex",
-                      flexDirection: "column",
-                      justifyContent: "center",
-                      gap: 12,
-                      backgroundColor: PALETTE.greenTint,
-                      border: `2px solid ${PALETTE.greenBorder}`,
-                      borderRadius: 16,
-                      padding: 26,
-                    },
-                    children: [
-                      text("TYPE-ONLY IMPORTS", {
-                        color: PALETTE.green,
-                        fontFamily: MONO,
-                        fontSize: 22,
-                        fontWeight: 700,
-                      }),
-                      text("import type edges skipped", {
+                      text(check.body, {
                         color: PALETTE.ink,
                         fontFamily: MONO,
                         fontSize: 26,
                         fontWeight: 700,
                       }),
-                      text("Python TYPE_CHECKING also ignored", {
-                        color: PALETTE.muted,
-                        fontFamily: MONO,
-                        fontSize: 21,
-                      }),
+                      text(check.note, { color: PALETTE.muted, fontFamily: MONO, fontSize: 21 }),
                     ],
                   }),
-                ],
+                ),
               }),
             ],
           }),
         ],
       }),
-      cardFooter(null, "github.com/jmclaughlin724/ast-codemap"),
+      cardFooter(`Rule text read from this repository's .codemap.toml`, LINKS.repository),
     ],
   });
 }
@@ -1510,20 +1531,12 @@ function portraitShell(
       container({
         style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
         children: [
-          container({
-            style: { display: "flex", alignItems: "center", gap: 14 },
-            children: [
-              image({ src: ICONS.logo, width: 42, height: 42 }),
-              text("ast-codemap", {
-                color: PALETTE.ink,
-                fontFamily: DISPLAY,
-                fontSize: 32,
-                fontWeight: 700,
-                letterSpacing: "-0.03em",
-              }),
-            ],
+          brandMark(ICONS.logo, LINKS.name, { logo: 42, font: 32, gap: 14 }),
+          pill(`${String(slideNum).padStart(2, "0")} / ${String(totalSlides).padStart(2, "0")}`, {
+            fontSize: 21,
+            padX: 16,
+            padY: 6,
           }),
-          pill(`0${slideNum} / 0${totalSlides}`, { fontSize: 21, padX: 16, padY: 6 }),
         ],
       }),
       text(headline, {
@@ -1538,7 +1551,7 @@ function portraitShell(
         style: { display: "flex", flexDirection: "column", gap: 22, flex: 1 },
         children: bodyNodes,
       }),
-      cardFooter(footerLeft, "ast-codemap", 22),
+      cardFooter(footerLeft, LINKS.name, 22),
     ],
   });
 }
@@ -1612,9 +1625,9 @@ function buildLinkedInSlide01() {
     "Grep is lying to your coding agent.",
     [
       statCard(
-        String(DEPENDENTS_GREP.false_negatives),
-        "Dependents Grep missed",
-        `Grep found ${DEPENDENTS_GREP.true_positives} of ${DEPENDENTS_GREP.oracle_count} (${SHARE.format(DEPENDENTS_GREP_RECALL)})`,
+        COUNT.format(DEPENDENTS_GREP.false_negatives),
+        "Dependents git grep missed",
+        `It found ${DEPENDENTS_GREP_FOUND} (${SHARE.format(DEPENDENTS_GREP_RECALL)})`,
         DEPENDENTS_GREP_RECALL * 100,
         PALETTE.amber,
         PALETTE.amberBorder,
@@ -1622,8 +1635,8 @@ function buildLinkedInSlide01() {
       ),
       statCard(
         TESTS_SEARCH_FOUND,
-        "Tests found by search",
-        `${TESTS_SEARCH.false_positives} false hits · vs Jest lists`,
+        "Tests found by file name",
+        `${COUNT.format(TESTS_SEARCH.false_positives)} false hits · vs Jest lists`,
         TESTS_SEARCH_RECALL * 100,
         PALETTE.red,
         PALETTE.redBorder,
@@ -1631,7 +1644,7 @@ function buildLinkedInSlide01() {
       ),
       statCard(
         SHARE.format(DEPENDENTS_RECALL),
-        `Found in ${PRE_EDIT_MS_TEXT} ms · ${DEPENDENTS.false_positives} false`,
+        `codemap impact · ${COUNT.format(DEPENDENTS.false_positives)} false`,
         `${DEPENDENTS_FOUND} dependents · ${TESTS_FOUND} tests`,
         DEPENDENTS_RECALL * 100,
         PALETTE.green,
@@ -1647,71 +1660,12 @@ function buildLinkedInSlide02() {
   return portraitShell(
     2,
     4,
-    `${TOKEN_CUT_MIN}%–${TOKEN_CUT_MAX}% fewer tokens across ${AGENT_COUNT} agents.`,
-    AGENT_FIGS.map((r) =>
-      container({
-        style: {
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "space-between",
-          gap: 12,
-          backgroundColor: PALETTE.card,
-          border: `2px solid ${PALETTE.border}`,
-          borderRadius: 20,
-          paddingLeft: 28,
-          paddingRight: 28,
-          paddingTop: 22,
-          paddingBottom: 22,
-        },
-        children: [
-          container({
-            style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
-            children: [
-              container({
-                style: { display: "flex", alignItems: "center", gap: 14 },
-                children: [
-                  image({ src: r.icon, width: 38, height: 38 }),
-                  text(r.name, {
-                    color: PALETTE.ink,
-                    fontFamily: DISPLAY,
-                    fontSize: 34,
-                    fontWeight: 700,
-                  }),
-                ],
-              }),
-              container({
-                style: { display: "flex", alignItems: "center", gap: 12 },
-                children: [
-                  text(`-${r.cutPct}%`, {
-                    color: PALETTE.brandBright,
-                    fontFamily: DISPLAY,
-                    fontSize: 42,
-                    fontWeight: 700,
-                    letterSpacing: "-0.03em",
-                  }),
-                  pill(`${r.speedup}× faster`, {
-                    color: PALETTE.green,
-                    bg: PALETTE.greenTint,
-                    border: PALETTE.greenBorder,
-                    fontSize: 21,
-                    padX: 14,
-                    padY: 6,
-                  }),
-                ],
-              }),
-            ],
-          }),
-          container({
-            style: { display: "flex", flexDirection: "column", gap: 10 },
-            children: [bar(100, PALETTE.barDef, 18), bar(r.codemapPct, PALETTE.brand, 18)],
-          }),
-          text(r.proof, { color: PALETTE.muted, fontFamily: MONO, fontSize: 23, fontWeight: 600 }),
-        ],
-      }),
+    `${TOKEN_CUT_RANGE} fewer tokens: ${CUT_SCOPE}.`,
+    AGENT_FIGS.map((fig) =>
+      agentTile(fig, { icon: 38, cut: 42, pill: 21, bar: 18, padX: 28, padY: 22 }),
     ),
     "Swipe: automatic edit hooks ->",
-    { titleSize: 44 },
+    { titleSize: 40 },
   );
 }
 
@@ -1768,29 +1722,29 @@ function buildLinkedInSlide03() {
   return portraitShell(
     3,
     4,
-    "Automatic guardrails on every edit.",
+    "Hooks on every session and edit.",
     [
       hookCard(
         "01 · SessionStart",
-        `${SESSION_START_MS_TEXT} ms`,
-        "PageRank repo map",
-        "Top hubs, scripts & CODEOWNERS",
+        SESSION_START,
+        "Repository summary",
+        SESSION_START_DOES,
         PALETTE.ink,
         PALETTE.border,
       ),
       hookCard(
         "02 · PreToolUse",
-        `${PRE_EDIT_MS_TEXT} ms · ${HOOK_TOKENS} tok`,
-        "Pre-edit blast radius",
-        "Callers, tests & .sql co-changes",
+        `${PRE_EDIT_FIRST} · ${HOOK_TOKENS} tok`,
+        "Context before the first edit",
+        PRE_EDIT_DOES,
         PALETTE.brandBright,
         PALETTE.brandBorder,
       ),
       hookCard(
         "03 · PostToolUse",
-        `${POST_EDIT_MS_TEXT} ms`,
-        "Live architecture gate",
-        "Cycles & layer rules",
+        `${POST_EDIT_UNCHANGED}, no change`,
+        "Import check after the edit",
+        POST_EDIT_DOES,
         PALETTE.green,
         PALETTE.greenBorder,
       ),
@@ -1844,19 +1798,15 @@ function buildLinkedInSlide04() {
           container({
             style: { flex: 1, display: "flex", gap: 20 },
             children: [
-              tile("LANGUAGES", "TS · JS · Rust · Py · Go · SQL"),
-              tile("INDEX SPEED", `${FIRST_SYNC_MS_TEXT} ms cold · ${RESYNC_MS_TEXT} ms sync`),
+              tile("LANGUAGES", LANGUAGES),
+              tile("FULL INDEX", `${FIRST_SYNC} · ${INDEXED_FILES} files`),
             ],
           }),
           container({
             style: { flex: 1, display: "flex", gap: 20 },
             children: [
-              tile(
-                "HOOK LATENCY",
-                `${PRE_EDIT_MS_TEXT} ms pre · ${POST_EDIT_MS_TEXT} ms post`,
-                PALETTE.green,
-              ),
-              tile("PR CI GATE", "codemap diagnostics"),
+              tile("FIRST PRE-EDIT", `${PRE_EDIT_FIRST} · ${HOOK_TOKENS} tok`, PALETTE.green),
+              tile("CI CHECK", "codemap diagnostics"),
             ],
           }),
         ],
@@ -1879,28 +1829,17 @@ function buildLinkedInSlide04() {
             fontSize: 22,
             fontWeight: 700,
           }),
-          text("$ brew install jmclaughlin724/tap/ast-codemap", {
-            color: PALETTE.ink,
-            fontFamily: MONO,
-            fontSize: 25,
-            fontWeight: 700,
-          }),
-          text("$ cargo install ast-codemap", {
-            color: PALETTE.muted,
-            fontFamily: MONO,
-            fontSize: 25,
-            fontWeight: 600,
-          }),
-          text("$ codemap init --local && codemap map", {
-            color: PALETTE.green,
-            fontFamily: MONO,
-            fontSize: 25,
-            fontWeight: 700,
-          }),
+          ...[
+            { command: LINKS.brewInstall, color: PALETTE.ink },
+            { command: LINKS.cargoInstall, color: PALETTE.muted },
+            { command: LINKS.quickstart, color: PALETTE.green },
+          ].map(({ command, color }) =>
+            text(`$ ${command}`, { color, fontFamily: MONO, fontSize: 25, fontWeight: 700 }),
+          ),
         ],
       }),
     ],
-    "jmclaughlin724.github.io/ast-codemap",
+    LINKS.site,
   );
 }
 
@@ -1908,125 +1847,86 @@ function buildLinkedInSlide04() {
 /* Shared CTA End-Card Builders                                               */
 /* -------------------------------------------------------------------------- */
 
-function buildLandscapeCta(
-  headline: string,
-  metricsLine: string,
-  commandLine = "$ brew install jmclaughlin724/tap/ast-codemap",
-): ContainerNode {
-  return container({
-    style: {
-      width: 1920,
-      height: 1080,
-      backgroundColor: PALETTE.bg,
-      display: "flex",
-      flexDirection: "column",
-      justifyContent: "center",
-      alignItems: "center",
-      gap: 34,
-      padding: 80,
-    },
-    children: [
-      container({
-        style: { display: "flex", alignItems: "center", gap: 20 },
-        children: [
-          image({ src: ICONS.logo, width: 76, height: 76 }),
-          text("ast-codemap", {
-            color: PALETTE.ink,
-            fontFamily: DISPLAY,
-            fontSize: 70,
-            fontWeight: 700,
-            letterSpacing: "-0.04em",
-          }),
-        ],
-      }),
-      text(headline, {
-        color: PALETTE.ink,
-        fontFamily: DISPLAY,
-        fontSize: 52,
-        fontWeight: 700,
-        letterSpacing: "-0.03em",
-      }),
-      text(metricsLine, {
-        color: PALETTE.brandBright,
-        fontFamily: MONO,
-        fontSize: 28,
-        fontWeight: 700,
-      }),
-      container({
-        style: {
-          display: "flex",
-          flexDirection: "column",
-          gap: 12,
-          backgroundColor: PALETTE.terminal,
-          border: `2px solid ${PALETTE.brandBorder}`,
-          borderRadius: 20,
-          paddingLeft: 40,
-          paddingRight: 40,
-          paddingTop: 26,
-          paddingBottom: 26,
-        },
-        children: [
-          text(commandLine, {
-            color: PALETTE.ink,
-            fontFamily: MONO,
-            fontSize: 30,
-            fontWeight: 700,
-          }),
-          text("$ codemap init --local && codemap map", {
-            color: PALETTE.green,
-            fontFamily: MONO,
-            fontSize: 30,
-            fontWeight: 700,
-          }),
-        ],
-      }),
-      agentLogoRow(LOGO_ICONS, LOGO_LG),
-    ],
-  });
+/** The sizes of one end card, per video shape. */
+interface CtaLayout {
+  width: number;
+  height: number;
+  gap: number;
+  padding: number;
+  mark: MarkDims;
+  headline: number;
+  subline: number;
+  command: number;
+  logos: LogoRowDims;
+  /** The link printed under the logos, or none. */
+  link: string | null;
 }
 
-function buildSquareCta(
-  headline: string,
-  subline: string,
-  cmd1: string,
-  cmd2: string,
-): ContainerNode {
+const LANDSCAPE_CTA: CtaLayout = {
+  width: 1920,
+  height: 1080,
+  gap: 34,
+  padding: 80,
+  mark: { logo: 76, font: 70, gap: 20 },
+  headline: 52,
+  subline: 28,
+  command: 30,
+  logos: LOGO_LG,
+  link: null,
+};
+const SQUARE_CTA: CtaLayout = {
+  width: 1080,
+  height: 1080,
+  gap: 30,
+  padding: 64,
+  mark: { logo: 64, font: 58, gap: 16 },
+  headline: 44,
+  subline: 24,
+  command: 24,
+  logos: LOGO_MD,
+  link: null,
+};
+const VERTICAL_CTA: CtaLayout = {
+  width: 1080,
+  height: 1920,
+  gap: 44,
+  padding: 72,
+  mark: { logo: 84, font: 74, gap: 22 },
+  headline: 50,
+  subline: 28,
+  command: 26,
+  logos: LOGO_MD,
+  link: LINKS.site,
+};
+
+/** The end card of every video: the mark, a measured headline, the install commands and logos. */
+function ctaCard(layout: CtaLayout, headline: string, subline: string): ContainerNode {
   return container({
     style: {
-      width: 1080,
-      height: 1080,
+      width: layout.width,
+      height: layout.height,
       backgroundColor: PALETTE.bg,
       display: "flex",
       flexDirection: "column",
       justifyContent: "center",
       alignItems: "center",
-      gap: 30,
-      padding: 64,
+      gap: layout.gap,
+      padding: layout.padding,
     },
     children: [
-      container({
-        style: { display: "flex", alignItems: "center", gap: 16 },
-        children: [
-          image({ src: ICONS.logo, width: 64, height: 64 }),
-          text("ast-codemap", {
-            color: PALETTE.ink,
-            fontFamily: DISPLAY,
-            fontSize: 58,
-            fontWeight: 700,
-          }),
-        ],
-      }),
+      brandMark(ICONS.logo, LINKS.name, layout.mark),
       text(headline, {
         color: PALETTE.ink,
         fontFamily: DISPLAY,
-        fontSize: 44,
+        fontSize: layout.headline,
         fontWeight: 700,
         letterSpacing: "-0.03em",
+        lineHeight: 1.05,
       }),
       text(subline, {
         color: PALETTE.brandBright,
         fontFamily: MONO,
-        fontSize: 24,
+        fontSize: layout.subline,
         fontWeight: 700,
       }),
       container({
@@ -2036,16 +1936,32 @@ function buildSquareCta(
           gap: 14,
           backgroundColor: PALETTE.terminal,
           border: `2px solid ${PALETTE.brandBorder}`,
-          borderRadius: 18,
-          padding: 30,
-          width: "100%",
+          borderRadius: 20,
+          padding: 32,
         },
         children: [
-          text(cmd1, { color: PALETTE.ink, fontFamily: MONO, fontSize: 24, fontWeight: 700 }),
-          text(cmd2, { color: PALETTE.green, fontFamily: MONO, fontSize: 24, fontWeight: 700 }),
-        ],
+          { command: LINKS.brewInstall, color: PALETTE.ink },
+          { command: LINKS.quickstart, color: PALETTE.green },
+        ].map(({ command, color }) =>
+          text(`$ ${command}`, {
+            color,
+            fontFamily: MONO,
+            fontSize: layout.command,
+            fontWeight: 700,
+          }),
+        ),
       }),
-      agentLogoRow(LOGO_ICONS, LOGO_MD),
+      agentLogoRow(LOGO_ICONS, layout.logos),
+      ...(layout.link === null
+        ? []
+        : [
+            text(layout.link, {
+              color: PALETTE.brandBright,
+              fontFamily: MONO,
+              fontSize: 28,
+              fontWeight: 600,
+            }),
+          ]),
     ],
   });
 }
@@ -2095,15 +2011,10 @@ function raceProgress(run: RunMetrics, tSim: number, color: string): RaceProgres
           0,
         ),
     calls: shown.reduce((sum, step) => sum + step.tools.length, 0),
-    cost: done ? measured(run.cost_usd, `${run.mode} ${run.task} cost`).toFixed(2) : "…",
+    cost: done ? DOLLARS.format(measured(run.cost_usd, `${run.mode} ${run.task} cost`)) : "…",
     lines: shown.map((step) => ({
       at: step.elapsed_ms / 1000,
-      line:
-        step.tools.length === 0
-          ? "> answer"
-          : `> ${step.tools
-              .map((tool) => (tool.includes("__") ? tool.slice(tool.lastIndexOf("__") + 2) : tool))
-              .join(" · ")}`,
+      line: step.tools.length === 0 ? "> answer" : `> ${step.tools.join(" · ")}`,
       color,
     })),
   };
@@ -2111,15 +2022,16 @@ function raceProgress(run: RunMetrics, tSim: number, color: string): RaceProgres
 
 function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
   if (phase === "cta") {
-    return buildLandscapeCta(
+    return ctaCard(
+      LANDSCAPE_CTA,
       [
         ...(RACE_CODEMAP_RECALL === undefined
           ? []
           : [`${PERCENT.format(RACE_CODEMAP_RECALL)} oracle recall.`]),
         `${RACE_SPEEDUP}× faster.`,
-        `-${RACE_TOKEN_CUT}% tokens.`,
+        `${RACE_TOKEN_CUT} tokens.`,
       ].join(" "),
-      `${DEPENDENTS_FOUND} dependents · ${TESTS_FOUND} tests vs TS oracle · ${PRE_EDIT_MS_TEXT} ms hook`,
+      `${CLAUDE.name} on ${TARGET_NAME}: ${COUNT.format(RACE_DEFAULT_CALLS)} -> ${COUNT.format(RACE_CODEMAP_CALLS)} tool calls · ${RACE_COST_CUT} cost`,
     );
   }
   const left = raceProgress(RACE_DEFAULT, tSim, PALETTE.amber);
@@ -2182,10 +2094,10 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
         container({
           style: { display: "flex", gap: 14 },
           children: [
-            { l: "TIME", v: `${timeSec.toFixed(1)}s` },
+            { l: "TIME", v: SECONDS.format(timeSec) },
             { l: "TOKENS", v: TOKEN_COUNT.format(tok) },
-            { l: "COST", v: `$${cost}` },
-            { l: "CALLS", v: `${calls}` },
+            { l: "COST", v: cost },
+            { l: "CALLS", v: COUNT.format(calls) },
           ].map((k) =>
             container({
               style: {
@@ -2231,7 +2143,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
           children: steps
             .slice(-5)
             .map((s) =>
-              text(s.line, { color: s.color, fontFamily: MONO, fontSize: 24, fontWeight: 600 }),
+              text(s.line, { color: s.color, fontFamily: MONO, fontSize: 21, fontWeight: 600 }),
             ),
         }),
         doneBanner,
@@ -2251,7 +2163,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
         },
         children: [
           text(
-            `${RACE_DEFAULT_SEC.toFixed(1)}s · ${RACE_DEFAULT.turns} turns · ${RACE_DEFAULT_CALLS} calls`,
+            `${SECONDS.format(RACE_DEFAULT_SEC)} · ${COUNT.format(RACE_DEFAULT.turns)} ${RACE_TURNS} · ${COUNT.format(RACE_DEFAULT_CALLS)} calls`,
             {
               color: PALETTE.ink,
               fontFamily: DISPLAY,
@@ -2282,7 +2194,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
           padding: 22,
         },
         children: [
-          text("Grepping workspace imports...", {
+          text("Default tools", {
             color: PALETTE.amber,
             fontFamily: MONO,
             fontSize: 23,
@@ -2310,7 +2222,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
         },
         children: [
           text(
-            `${RACE_CODEMAP_SEC.toFixed(1)}s (${RACE_SPEEDUP}× faster) · ${RACE_CODEMAP.turns} turns · ${RACE_CODEMAP_CALLS} calls`,
+            `${SECONDS.format(RACE_CODEMAP.duration_ms / 1000)} (${RACE_SPEEDUP}× faster) · ${COUNT.format(RACE_CODEMAP.turns)} ${RACE_TURNS} · ${COUNT.format(RACE_CODEMAP_CALLS)} calls`,
             {
               color: PALETTE.ink,
               fontFamily: DISPLAY,
@@ -2341,7 +2253,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
           padding: 22,
         },
         children: [
-          text("Querying local SQLite AST graph...", {
+          text(`${LINKS.name} MCP tools`, {
             color: PALETTE.brandBright,
             fontFamily: MONO,
             fontSize: 23,
@@ -2371,7 +2283,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
       gap: 22,
     },
     children: [
-      cardHeader("Blast radius & tests for Pipeline.ts", { titleSize: 48 }),
+      cardHeader(`${CLAUDE.name}: blast radius & tests for ${TARGET_NAME}`, { titleSize: 44 }),
       container({
         style: { display: "flex", gap: 28, flex: 1 },
         children: [
@@ -2386,7 +2298,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
                     border: PALETTE.redBorder,
                     fontSize: 20,
                   })
-              : pill("GREPPING", {
+              : pill("RUNNING", {
                   color: PALETTE.amber,
                   bg: PALETTE.amberTint,
                   border: PALETTE.amberBorder,
@@ -2413,7 +2325,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
                     border: PALETTE.greenBorder,
                     fontSize: 20,
                   })
-              : pill("INDEX READY", {
+              : pill("RUNNING", {
                   color: PALETTE.brandBright,
                   bg: PALETTE.brandTint,
                   border: PALETTE.brandBorder,
@@ -2431,7 +2343,7 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
           }),
         ],
       }),
-      cardFooter(null, "jmclaughlin724.github.io/ast-codemap", 22),
+      cardFooter("Replayed from the recorded runs, at their measured times", LINKS.site, 22),
     ],
   });
 }
@@ -2442,46 +2354,36 @@ function renderRaceFrame(tSim: number, phase: "race" | "cta"): ContainerNode {
 
 function renderGuardrailFluidFrame(t: number): ContainerNode {
   if (t >= 14.8) {
-    return buildSquareCta(
-      "Automatic guardrails on every edit.",
-      `PreToolUse ${PRE_EDIT_MS_TEXT} ms · PostToolUse ${POST_EDIT_MS_TEXT} ms`,
-      "$ brew install jmclaughlin724/tap/ast-codemap",
-      "$ codemap init --local && codemap map",
-    );
+    return ctaCard(SQUARE_CTA, "Context and checks around every edit.", HOOK_LINE);
   }
 
+  /* Each stage shows its measured median and what the hook reports, once the stage is reached. */
   const s1Lines = [
-    { at: 0.3, text: `Indexed ${IMPORT_EDGES} import edges · PageRank ready`, color: PALETTE.ink },
-    { at: 1.4, text: `Hubs: ${TOP_HUB_NAMES} · CODEOWNERS`, color: PALETTE.brandBright },
+    {
+      at: 0.3,
+      text: `Indexed ${INDEXED_FILES} files of ${WIDGETS.corpus.repo}`,
+      color: PALETTE.ink,
+    },
+    { at: 1.4, text: SESSION_START_DOES, color: PALETTE.brandBright },
   ].filter((l) => t >= l.at);
 
   const s2Lines = [
     {
       at: 3.9,
-      text: `Blast radius: ${DEPENDENTS_FOUND} dependents (${SHARE.format(DEPENDENTS_RECALL)})`,
+      text: `Importers: ${COUNT.format(DIRECT.true_positives)} direct · ${DEPENDENTS_FOUND} at any depth (tsc)`,
       color: PALETTE.brandBright,
     },
     {
       at: 5.1,
-      text: `Tests: ${TESTS_FOUND} files (${SHARE.format(TESTS_RECALL)})`,
+      text: `Tests: ${TESTS_FOUND} (Jest lists)`,
       color: PALETTE.green,
     },
   ].filter((l) => t >= l.at);
 
-  const isFixing = t >= 11.8;
-  const s3Lines = isFixing
-    ? [
-        { at: 11.8, text: "- use crate::cli::Args;  // denied", color: PALETTE.red },
-        { at: 12.6, text: "+ use crate::repo::Config;  // allowed", color: PALETTE.green },
-      ].filter((l) => t >= l.at)
-    : [
-        { at: 8.3, text: "VIOLATION: src/graph.rs -> src/cli.rs", color: PALETTE.red },
-        { at: 9.6, text: "import type edges skipped -> fixing", color: PALETTE.amber },
-      ].filter((l) => t >= l.at);
-
-  const s1Ms = (SESSION_START_MS * easeOut(t / 2.2)).toFixed(0);
-  const s2Ms = (PRE_EDIT_MS * easeOut((t - 3.6) / 1.8)).toFixed(1);
-  const s3Ms = (POST_EDIT_MS * easeOut((t - 8.0) / 1.5)).toFixed(1);
+  const s3Lines = [
+    { at: 8.3, text: "Re-indexes the edited file", color: PALETTE.ink },
+    { at: 9.6, text: "Reports unresolved imports & boundary rules", color: PALETTE.green },
+  ].filter((l) => t >= l.at);
 
   interface ToneStyle {
     color: string;
@@ -2491,13 +2393,11 @@ function renderGuardrailFluidFrame(t: number): ContainerNode {
   interface ToneMap {
     brand: ToneStyle;
     green: ToneStyle;
-    red: ToneStyle;
     dim: ToneStyle;
   }
   const toneMap: ToneMap = {
     brand: { color: PALETTE.brandBright, bg: PALETTE.brandTint, border: PALETTE.brandBorder },
     green: { color: PALETTE.green, bg: PALETTE.greenTint, border: PALETTE.greenBorder },
-    red: { color: PALETTE.red, bg: PALETTE.redTint, border: PALETTE.redBorder },
     dim: { color: PALETTE.dim, bg: PALETTE.cardInset, border: PALETTE.border },
   };
   const stageCards: {
@@ -2513,28 +2413,28 @@ function renderGuardrailFluidFrame(t: number): ContainerNode {
       visible: true,
       title: "01 · SessionStart",
       titleColor: PALETTE.ink,
-      badge: `${s1Ms} ms`,
+      badge: SESSION_START,
       badgeTone: toneMap.brand,
       lines: s1Lines,
       border: t < 3.6 ? PALETTE.brandBorder : PALETTE.border,
     },
     {
       visible: t >= 3.6,
-      title: "02 · PreToolUse",
+      title: "02 · PreToolUse, first edit",
       titleColor: PALETTE.brandBright,
-      badge: t >= 3.6 ? `${s2Ms} ms · ${HOOK_TOKENS} tok` : "WAITING",
+      badge: t >= 3.6 ? `${PRE_EDIT_FIRST} · ${HOOK_TOKENS} tok` : "WAITING",
       badgeTone: t >= 3.6 ? toneMap.brand : toneMap.dim,
       lines: s2Lines,
       border: t >= 3.6 && t < 8.0 ? PALETTE.brandBorder : PALETTE.border,
     },
     {
       visible: t >= 8.0,
-      title: isFixing ? "03 · PostToolUse (Auto-Fixed)" : "03 · PostToolUse",
-      titleColor: isFixing ? PALETTE.green : PALETTE.red,
-      badge: t < 8.0 ? "WAITING" : isFixing ? "FIXED" : `${s3Ms} ms · CAUGHT`,
-      badgeTone: t < 8.0 ? toneMap.dim : isFixing ? toneMap.green : toneMap.red,
+      title: "03 · PostToolUse",
+      titleColor: PALETTE.green,
+      badge: t < 8.0 ? "WAITING" : `${POST_EDIT_UNCHANGED}, no change`,
+      badgeTone: t < 8.0 ? toneMap.dim : toneMap.green,
       lines: s3Lines,
-      border: t < 8.0 ? PALETTE.borderSoft : isFixing ? PALETTE.greenBorder : PALETTE.redBorder,
+      border: t < 8.0 ? PALETTE.borderSoft : PALETTE.greenBorder,
     },
   ];
 
@@ -2550,7 +2450,7 @@ function renderGuardrailFluidFrame(t: number): ContainerNode {
       gap: 22,
     },
     children: [
-      cardHeader("Guardrails on every edit", { titleSize: 48, compactLogo: true }),
+      cardHeader("Hooks around every edit", { titleSize: 48, compactLogo: true }),
       container({
         style: { display: "flex", flexDirection: "column", gap: 20, flex: 1 },
         children: stageCards.map((st) =>
@@ -2613,31 +2513,28 @@ function renderGuardrailFluidFrame(t: number): ContainerNode {
           }),
         ),
       }),
-      cardFooter(null, "ast-codemap", 22),
+      cardFooter("Each median from benches/codemap.rs on facebook/react", LINKS.name, 20),
     ],
   });
 }
 
 /* -------------------------------------------------------------------------- */
-/* VIDEO 3: Zero-Touch 15s Agent Self-Install (1920×1080, ~15.5s)             */
+/* VIDEO 3: Index a monorepo (1920×1080)                                      */
 /* -------------------------------------------------------------------------- */
 
+/*
+ * The commands appear in order; each result appears whole, with the median that measured it.
+ * Install time is not measured, so the install command shows no time.
+ */
 function renderZeroTouchFrame(t: number): ContainerNode {
   if (t >= 12.5) {
-    return buildLandscapeCta(
-      `Install & index your repo in ${FIRST_SYNC_MS_TEXT} ms.`,
-      `${FIRST_SYNC_MS_TEXT} ms cold index · ${RESYNC_MS_TEXT} ms sync · ${PAGERANK_MS_TEXT} ms PageRank`,
+    return ctaCard(
+      LANDSCAPE_CTA,
+      `Index ${WIDGETS.corpus.repo} in ${FIRST_SYNC}.`,
+      `${SYNC_LINE} · ${PAGERANK} PageRank`,
     );
   }
-
-  const installCmd = "$ brew install jmclaughlin724/tap/ast-codemap";
-  const typedLen = Math.min(
-    installCmd.length,
-    Math.round(installCmd.length * clamp(t / 1.8, 0, 1)),
-  );
-  const idxProg = easeOut((t - 3.6) / 3.2);
-  const edgesDone = Math.round(WIDGETS.corpus.import_edges * idxProg);
-  const msDone = Math.round(FIRST_SYNC_MS * idxProg);
+  const indexed = t >= 5.2;
 
   const hubs = TOP_HUBS.filter((_hub, index) => t >= 8.2 + index * 0.7);
 
@@ -2656,7 +2553,7 @@ function renderZeroTouchFrame(t: number): ContainerNode {
       gap: 22,
     },
     children: [
-      cardHeader(`Install & index a monorepo in ${FIRST_SYNC_MS_TEXT} ms`, { titleSize: 52 }),
+      cardHeader(`Index ${WIDGETS.corpus.repo} in ${FIRST_SYNC}`, { titleSize: 52 }),
       container({
         style: {
           flex: 1,
@@ -2669,11 +2566,11 @@ function renderZeroTouchFrame(t: number): ContainerNode {
         },
         children: [
           windowDots(
-            "~/src/facebook/react",
-            pill(t >= 7.2 ? `READY · ${FIRST_SYNC_MS_TEXT} ms` : "INDEXING", {
-              color: t >= 7.2 ? PALETTE.green : PALETTE.brandBright,
-              bg: t >= 7.2 ? PALETTE.greenTint : PALETTE.brandTint,
-              border: t >= 7.2 ? PALETTE.greenBorder : PALETTE.brandBorder,
+            WIDGETS.corpus.repo,
+            pill(indexed ? `INDEXED · ${FIRST_SYNC}` : `@ ${WIDGETS.corpus.commit.slice(0, 7)}`, {
+              color: indexed ? PALETTE.green : PALETTE.brandBright,
+              bg: indexed ? PALETTE.greenTint : PALETTE.brandTint,
+              border: indexed ? PALETTE.greenBorder : PALETTE.brandBorder,
               fontSize: 20,
             }),
             22,
@@ -2681,28 +2578,13 @@ function renderZeroTouchFrame(t: number): ContainerNode {
           container({
             style: { flex: 1, display: "flex", flexDirection: "column", gap: 22, padding: 34 },
             children: [
-              container({
-                style: { display: "flex", flexDirection: "column", gap: 10 },
-                children: [
-                  text(installCmd.slice(0, typedLen) + (t < 1.9 ? "_" : ""), {
-                    color: PALETTE.ink,
-                    fontFamily: MONO,
-                    fontSize: 30,
-                    fontWeight: 700,
-                  }),
-                  ...(t >= 2.1
-                    ? [
-                        text("[ok] Installed codemap", {
-                          color: PALETTE.green,
-                          fontFamily: MONO,
-                          fontSize: 24,
-                          fontWeight: 600,
-                        }),
-                      ]
-                    : []),
-                ],
+              text(`$ ${LINKS.brewInstall}`, {
+                color: PALETTE.ink,
+                fontFamily: MONO,
+                fontSize: 30,
+                fontWeight: 700,
               }),
-              ...(t >= 3.4
+              ...(t >= 2.4
                 ? [
                     container({
                       style: {
@@ -2728,15 +2610,28 @@ function renderZeroTouchFrame(t: number): ContainerNode {
                               fontSize: 26,
                               fontWeight: 700,
                             }),
-                            text(`${COUNT.format(edgesDone)} import edges · ${msDone} ms`, {
-                              color: idxProg >= 0.99 ? PALETTE.green : PALETTE.brandBright,
-                              fontFamily: MONO,
-                              fontSize: 24,
-                              fontWeight: 700,
-                            }),
+                            ...(indexed
+                              ? [
+                                  text(`${INDEXED_FILES} files · ${FIRST_SYNC}`, {
+                                    color: PALETTE.green,
+                                    fontFamily: MONO,
+                                    fontSize: 24,
+                                    fontWeight: 700,
+                                  }),
+                                ]
+                              : []),
                           ],
                         }),
-                        bar(idxProg * 100, idxProg >= 0.99 ? PALETTE.green : PALETTE.brand, 18),
+                        ...(indexed
+                          ? [
+                              text(`${IMPORT_EDGES} · ${INDEX_SIZE} index`, {
+                                color: PALETTE.muted,
+                                fontFamily: MONO,
+                                fontSize: 22,
+                                fontWeight: 600,
+                              }),
+                            ]
+                          : []),
                       ],
                     }),
                   ]
@@ -2762,13 +2657,13 @@ function renderZeroTouchFrame(t: number): ContainerNode {
                             alignItems: "center",
                           },
                           children: [
-                            text("$ codemap map --focus react-compiler/src", {
+                            text(`$ ${MAP_COMMAND}`, {
                               color: PALETTE.brandBright,
                               fontFamily: MONO,
-                              fontSize: 26,
+                              fontSize: 22,
                               fontWeight: 700,
                             }),
-                            pill(`${MAP_MS_TEXT} ms · ${MAP_TOKEN_RATIO}× smaller`, {
+                            pill(`${MAP_MS} · ${MAP_TOKEN_RATIO}× fewer tokens than the source`, {
                               color: PALETTE.green,
                               bg: PALETTE.greenTint,
                               border: PALETTE.greenBorder,
@@ -2811,21 +2706,29 @@ function renderZeroTouchFrame(t: number): ContainerNode {
           }),
         ],
       }),
-      cardFooter(null, "github.com/jmclaughlin724/ast-codemap", 22),
+      cardFooter(
+        `Hub importer counts: codemap · tsc ${ORACLE.typescript_version}`,
+        LINKS.repository,
+        22,
+      ),
     ],
   });
 }
 
 /* -------------------------------------------------------------------------- */
-/* VIDEO 4: 4-Agent Battle Royale 2×2 Race (1920×1080, ~18.5s)                */
+/* VIDEO 4: Every agent, default vs. codemap (1920×1080)                      */
 /* -------------------------------------------------------------------------- */
+
+/* The one time scale of the agent video: the longest default run finishes at 11 s. */
+const BATTLE_SCALE = 11 / Math.max(...AGENT_FIGS.map((fig) => fig.defaultDurationMs));
 
 function renderBattleRoyaleFrame(t: number): ContainerNode {
   if (t >= 15.5) {
-    return buildLandscapeCta(
-      `Every coding agent saves ${TOKEN_CUT_MIN}%–${TOKEN_CUT_MAX}% tokens.`,
+    return ctaCard(
+      LANDSCAPE_CTA,
+      `${TOKEN_CUT_RANGE} fewer tokens.`,
       [
-        `${TOKEN_CUT_MIN}%–${TOKEN_CUT_MAX}% fewer tokens`,
+        CUT_SCOPE,
         `up to ${SPEEDUP_MAX}× faster`,
         ...(GRADED_RECALL_MIN === undefined
           ? []
@@ -2834,16 +2737,12 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
     );
   }
 
-  /* Each default run ends a little later than the one before, so the tiles finish in turn. */
-  const quad = (a: AgentFigures, index: number) => {
-    const defFinishAt = 11.0 + index * 0.15;
-    const cmFinishAt = defFinishAt / a.speedRatio;
-    const defP = easeOut(t / defFinishAt);
-    const cmP = easeOut(t / cmFinishAt);
+  /* Every run finishes at its measured aggregate wall time, on the one time scale. */
+  const quad = (a: AgentFigures) => {
+    const defFinishAt = a.defaultDurationMs * BATTLE_SCALE;
+    const cmFinishAt = a.codemapDurationMs * BATTLE_SCALE;
     const cmDone = t >= cmFinishAt;
     const defDone = t >= defFinishAt;
-    const curDef = Math.round(a.defaultTokens * defP);
-    const curCm = Math.round(a.codemapTokens * cmP);
 
     return container({
       style: {
@@ -2877,7 +2776,7 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
               ? container({
                   style: { display: "flex", alignItems: "center", gap: 12 },
                   children: [
-                    text(`-${a.cutPct}%`, {
+                    text(a.cut, {
                       color: PALETTE.brandBright,
                       fontFamily: DISPLAY,
                       fontSize: 44,
@@ -2891,7 +2790,7 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
                     }),
                   ],
                 })
-              : pill("RACING...", {
+              : pill("RUNNING", {
                   color: PALETTE.amber,
                   bg: PALETTE.amberTint,
                   border: PALETTE.amberBorder,
@@ -2902,42 +2801,34 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
         container({
           style: { display: "flex", flexDirection: "column", gap: 14 },
           children: [
+            {
+              label: "DEFAULT",
+              done: defDone,
+              tokens: a.defaultTokens,
+              ink: PALETTE.muted,
+              fill: PALETTE.barDef,
+            },
+            {
+              label: LINKS.name.toUpperCase(),
+              done: cmDone,
+              tokens: a.codemapTokens,
+              ink: PALETTE.green,
+              fill: PALETTE.green,
+            },
+          ].map((run) =>
             container({
               style: { display: "flex", flexDirection: "column", gap: 8 },
               children: [
                 container({
                   style: { display: "flex", justifyContent: "space-between" },
                   children: [
-                    text(defDone ? "WITHOUT (DONE)" : "WITHOUT (GREPPING...)", {
-                      color: defDone ? PALETTE.muted : PALETTE.amber,
+                    text(run.done ? `${run.label} (DONE)` : `${run.label} (RUNNING)`, {
+                      color: run.done ? run.ink : PALETTE.amber,
                       fontFamily: MONO,
                       fontSize: 21,
                       fontWeight: 700,
                     }),
-                    text(`${TOKEN_COUNT.format(curDef)} tok`, {
-                      color: PALETTE.muted,
-                      fontFamily: MONO,
-                      fontSize: 23,
-                      fontWeight: 700,
-                    }),
-                  ],
-                }),
-                bar((curDef / a.defaultTokens) * 100, defDone ? PALETTE.barDef : PALETTE.amber, 18),
-              ],
-            }),
-            container({
-              style: { display: "flex", flexDirection: "column", gap: 8 },
-              children: [
-                container({
-                  style: { display: "flex", justifyContent: "space-between" },
-                  children: [
-                    text(cmDone ? "WITH AST-CODEMAP (DONE)" : "WITH AST-CODEMAP", {
-                      color: cmDone ? PALETTE.green : PALETTE.brandBright,
-                      fontFamily: MONO,
-                      fontSize: 21,
-                      fontWeight: 700,
-                    }),
-                    text(`${TOKEN_COUNT.format(curCm)} tok`, {
+                    text(run.done ? `${TOKEN_COUNT.format(run.tokens)} tok` : "", {
                       color: PALETTE.ink,
                       fontFamily: MONO,
                       fontSize: 23,
@@ -2945,10 +2836,16 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
                     }),
                   ],
                 }),
-                bar((curCm / a.defaultTokens) * 100, cmDone ? PALETTE.green : PALETTE.brand, 18),
+                bar(
+                  run.done
+                    ? quotient(run.tokens, a.defaultTokens, `${a.name} default tokens`) * 100
+                    : 0,
+                  run.fill,
+                  18,
+                ),
               ],
             }),
-          ],
+          ),
         }),
         text(a.proof, {
           color: cmDone ? PALETTE.ink : PALETTE.dim,
@@ -2975,49 +2872,49 @@ function renderBattleRoyaleFrame(t: number): ContainerNode {
       gap: 22,
     },
     children: [
-      cardHeader(`${AGENT_COUNT} coding agents: Default vs. ast-codemap`, { titleSize: 50 }),
+      cardHeader(`${COUNT.format(AGENT_COUNT)} coding agents: default vs. ${LINKS.name}`, {
+        titleSize: 50,
+      }),
       container({
         style: { display: "flex", flexDirection: "column", gap: 24, flex: 1 },
         children: AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, rowIndex) =>
           container({
             style: { display: "flex", gap: 28, flex: 1 },
-            children: AGENT_FIGS.slice(rowIndex * 2, rowIndex * 2 + 2).map((fig, column) =>
-              quad(fig, rowIndex * 2 + column),
-            ),
+            children: AGENT_FIGS.slice(rowIndex * 2, rowIndex * 2 + 2).map((fig) => quad(fig)),
           }),
         ),
       }),
-      cardFooter(null, "jmclaughlin724.github.io/ast-codemap/benchmarks", 22),
+      cardFooter(
+        `Finish times to scale: 1 s here = ${SECONDS.format(1 / BATTLE_SCALE / 1000)} of run time`,
+        `${LINKS.site}/benchmarks`,
+        22,
+      ),
     ],
   });
 }
 
 /* -------------------------------------------------------------------------- */
-/* VIDEO 5: Git Co-Change Pairs (1920×1080, ~17s)                            */
+/* VIDEO 5: Co-change pairs (1920×1080)                                       */
 /* -------------------------------------------------------------------------- */
 
 function renderCoChangeFrame(t: number): ContainerNode {
   if (t >= 14.0) {
-    return buildLandscapeCta(
-      "Catch the files that change together.",
-      `${COUPLING.found_pairs}/${COUPLING.pairs} co-changed pairs · ${OWNERSHIP_MS_TEXT} ms · grep ${COUPLING_GREP_PCT}%`,
+    return ctaCard(
+      LANDSCAPE_CTA,
+      "Find the files that change together.",
+      `${COUPLING_FOUND} planted pairs in 1 call · ${OWNERSHIP_MS} · git log: ${GIT_LOG_FOUND} in ${GIT_LOG_CALLS}`,
     );
   }
 
   const edges = [
     { at: 5.5, tag: "[pair]", color: PALETTE.green, file: STRONGEST_PAIR_TEXT },
     { at: 6.8, tag: "[degree]", color: PALETTE.blue, file: STRONGEST_DEGREE_TEXT },
-    {
-      at: 8.1,
-      tag: "[found]",
-      color: PALETTE.green,
-      file: `${COUPLING.found_pairs} / ${COUPLING.pairs} pairs`,
-    },
+    { at: 8.1, tag: "[found]", color: PALETTE.green, file: `${COUPLING_FOUND} pairs` },
     {
       at: 10.7,
       tag: "[false]",
       color: PALETTE.brandBright,
-      file: `${COUPLING.false_pairs} false pairs`,
+      file: `${COUNT.format(COUPLING.false_pairs)} false pairs`,
     },
   ].filter((e) => t >= e.at);
 
@@ -3036,9 +2933,7 @@ function renderCoChangeFrame(t: number): ContainerNode {
       gap: 22,
     },
     children: [
-      cardHeader(`${COUPLING.pairs} co-changed pairs in ${COUPLING.commits} commits`, {
-        titleSize: 50,
-      }),
+      cardHeader(`${PLANTED}: co-change, graded`, { titleSize: 46 }),
       container({
         style: { display: "flex", gap: 28, flex: 1 },
         children: [
@@ -3058,7 +2953,7 @@ function renderCoChangeFrame(t: number): ContainerNode {
                 children: [
                   windowDots(
                     "git history",
-                    pill(`${COUPLING.commits} commits`, { fontSize: 19 }),
+                    pill(`${COUNT.format(COUPLING.commits)} commits`, { fontSize: 19 }),
                     22,
                   ),
                   container({
@@ -3102,8 +2997,8 @@ function renderCoChangeFrame(t: number): ContainerNode {
                   display: "flex",
                   flexDirection: "column",
                   gap: 14,
-                  backgroundColor: t >= 2.6 ? PALETTE.redTint : PALETTE.card,
-                  border: `2px solid ${t >= 2.6 ? PALETTE.redBorder : PALETTE.border}`,
+                  backgroundColor: t >= 2.6 ? PALETTE.amberTint : PALETTE.card,
+                  border: `2px solid ${t >= 2.6 ? PALETTE.amberBorder : PALETTE.border}`,
                   borderRadius: 20,
                   padding: 28,
                 },
@@ -3115,26 +3010,25 @@ function renderCoChangeFrame(t: number): ContainerNode {
                       alignItems: "center",
                     },
                     children: [
-                      text("DEFAULT GIT GREP", {
-                        color: PALETTE.red,
+                      text("DEFAULT: GIT LOG PER FILE", {
+                        color: PALETTE.amber,
                         fontFamily: MONO,
                         fontSize: 23,
                         fontWeight: 700,
                       }),
-                      pill(
-                        t >= 2.6
-                          ? `${COUPLING.grep_pairs} / ${COUPLING.pairs} PAIRS FOUND`
-                          : "SCANNING...",
-                        {
-                          color: PALETTE.red,
-                          bg: PALETTE.redTint,
-                          border: PALETTE.redBorder,
-                          fontSize: 21,
-                        },
-                      ),
+                      ...(t >= 2.6
+                        ? [
+                            pill(`${GIT_LOG_FOUND} PAIRS`, {
+                              color: PALETTE.amber,
+                              bg: PALETTE.amberTint,
+                              border: PALETTE.amberBorder,
+                              fontSize: 21,
+                            }),
+                          ]
+                        : []),
                     ],
                   }),
-                  text(`${COUPLING_GREP_PCT}% recall`, {
+                  text(`${GIT_LOG_CALLS} · false: ${COUNT.format(COUPLING.git_log_false_pairs)}`, {
                     color: PALETTE.ink,
                     fontFamily: MONO,
                     fontSize: 23,
@@ -3157,17 +3051,12 @@ function renderCoChangeFrame(t: number): ContainerNode {
             children: [
               windowDots(
                 "codemap owners",
-                pill(
-                  t >= 10.7
-                    ? `${COUPLING.found_pairs}/${COUPLING.pairs} PAIRS · ${OWNERSHIP_MS_TEXT} ms`
-                    : "RESOLVING...",
-                  {
-                    color: t >= 10.7 ? PALETTE.green : PALETTE.brandBright,
-                    bg: t >= 10.7 ? PALETTE.greenTint : PALETTE.brandTint,
-                    border: t >= 10.7 ? PALETTE.greenBorder : PALETTE.brandBorder,
-                    fontSize: 20,
-                  },
-                ),
+                pill(t >= 10.7 ? `${COUPLING_FOUND} PAIRS · ${OWNERSHIP_MS}` : "1 CALL", {
+                  color: t >= 10.7 ? PALETTE.green : PALETTE.brandBright,
+                  bg: t >= 10.7 ? PALETTE.greenTint : PALETTE.brandTint,
+                  border: t >= 10.7 ? PALETTE.greenBorder : PALETTE.brandBorder,
+                  fontSize: 20,
+                }),
                 22,
               ),
               container({
@@ -3207,33 +3096,27 @@ function renderCoChangeFrame(t: number): ContainerNode {
           }),
         ],
       }),
-      cardFooter(
-        `${COUPLING.found_pairs}/${COUPLING.pairs} co-changed pairs caught in ${OWNERSHIP_MS_TEXT} ms`,
-        "github.com/jmclaughlin724/ast-codemap",
-        22,
-      ),
+      cardFooter(`Ground truth: ${PLANTED}`, LINKS.repository, 22),
     ],
   });
 }
 
 /* -------------------------------------------------------------------------- */
-/* VIDEO 6: PageRank Context Crush (1080×1080 Square, ~16s)                   */
+/* VIDEO 6: Package map against its source (1080×1080 Square)                 */
 /* -------------------------------------------------------------------------- */
 
 function renderContextCrushFrame(t: number): ContainerNode {
   if (t >= 13.0) {
-    return buildSquareCta(
-      `${MAP_TOKEN_RATIO}× smaller context. ${HUBS_FOUND} top hubs.`,
-      `${MAP_DEFAULT_TOK} -> ${MAP_CODEMAP_TOK} tokens in ${MAP_MS_TEXT} ms`,
-      "$ brew install jmclaughlin724/tap/ast-codemap",
-      "$ codemap init --local && codemap map",
+    return ctaCard(
+      SQUARE_CTA,
+      `${MAP_TOKEN_RATIO}× fewer tokens. ${HUBS_FOUND} top hubs.`,
+      `${MAP_DEFAULT_TOK} -> ${MAP_CODEMAP_TOK} tokens · map in ${MAP_MS}`,
     );
   }
 
-  const rawP = easeOut(t / 4.2);
-  const rawTok = Math.round(MAP_PAYLOAD.default_tokens_o200k * rawP);
-  const cmP = easeOut((t - 5.2) / 3.0);
-  const cmTok = Math.round(MAP_PAYLOAD.codemap_tokens_o200k * cmP);
+  /* Each panel shows its measured figures whole once it appears. */
+  const showDefault = t >= 1.2;
+  const showCodemap = t >= 5.2;
 
   return container({
     style: {
@@ -3248,11 +3131,8 @@ function renderContextCrushFrame(t: number): ContainerNode {
     },
     children: [
       cardHeader(
-        `${MAP_PAYLOAD.file_count} files: ${MAP_DEFAULT_TOK} -> ${MAP_CODEMAP_TOK} tokens`,
-        {
-          titleSize: 48,
-          compactLogo: true,
-        },
+        `${COUNT.format(MAP_PAYLOAD.file_count)} files: ${MAP_DEFAULT_TOK} -> ${MAP_CODEMAP_TOK} tokens`,
+        { titleSize: 48, compactLogo: true },
       ),
       container({
         style: { display: "flex", flexDirection: "column", gap: 24, flex: 1 },
@@ -3265,42 +3145,32 @@ function renderContextCrushFrame(t: number): ContainerNode {
               justifyContent: "space-between",
               gap: 16,
               backgroundColor: PALETTE.card,
-              border: `2.5px solid ${t >= 3.6 ? PALETTE.redBorder : PALETTE.border}`,
+              border: `2.5px solid ${showDefault ? PALETTE.redBorder : PALETTE.border}`,
               borderRadius: 22,
               padding: 32,
+              opacity: showDefault ? 1 : 0.35,
             },
             children: [
-              container({
-                style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
-                children: [
-                  text("DEFAULT · READ + GLOB", {
-                    color: PALETTE.muted,
-                    fontFamily: MONO,
-                    fontSize: 22,
-                    fontWeight: 700,
-                  }),
-                  pill(t >= 3.6 ? `${HUB_SEARCH_FOUND} HUBS BY NAME` : "READING...", {
-                    color: PALETTE.red,
-                    bg: PALETTE.redTint,
-                    border: PALETTE.redBorder,
-                    fontSize: 21,
-                  }),
-                ],
+              text("DEFAULT · READ THE PACKAGE SOURCE", {
+                color: PALETTE.muted,
+                fontFamily: MONO,
+                fontSize: 22,
+                fontWeight: 700,
               }),
-              text(`${COUNT.format(rawTok)} tokens`, {
+              text(showDefault ? `${MAP_DEFAULT_TOK} tokens` : "", {
                 color: PALETTE.red,
                 fontFamily: DISPLAY,
                 fontSize: 64,
                 fontWeight: 700,
                 letterSpacing: "-0.03em",
               }),
-              bar(rawP * 100, PALETTE.red, 24),
-              text(`${MAP_DEFAULT_MB} MB raw source · misses ${HUB_SEARCH_MISSED} top hubs`, {
-                color: PALETTE.muted,
-                fontFamily: MONO,
-                fontSize: 22,
-                fontWeight: 600,
-              }),
+              bar(showDefault ? 100 : 0, PALETTE.red, 24),
+              text(
+                showDefault
+                  ? `${MAP_DEFAULT_BYTES} · hub search by file name: ${HUB_SEARCH_FOUND}`
+                  : "",
+                { color: PALETTE.muted, fontFamily: MONO, fontSize: 22, fontWeight: 600 },
+              ),
             ],
           }),
           container({
@@ -3311,145 +3181,80 @@ function renderContextCrushFrame(t: number): ContainerNode {
               justifyContent: "space-between",
               gap: 16,
               backgroundColor: PALETTE.card,
-              border: `2.5px solid ${t >= 5.2 ? PALETTE.brandBorder : PALETTE.borderSoft}`,
+              border: `2.5px solid ${showCodemap ? PALETTE.brandBorder : PALETTE.borderSoft}`,
               borderRadius: 22,
               padding: 32,
-              opacity: t >= 5.0 ? 1 : 0.35,
+              opacity: showCodemap ? 1 : 0.35,
             },
             children: [
               container({
                 style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
                 children: [
-                  text("AST-CODEMAP · PAGERANK", {
+                  text("CODEMAP MAP · PAGERANK", {
                     color: PALETTE.brandBright,
                     fontFamily: MONO,
                     fontSize: 22,
                     fontWeight: 700,
                   }),
-                  pill(
-                    t >= 8.2
-                      ? `${MAP_TOKEN_RATIO}× SMALLER · ${HUBS_FOUND}`
-                      : `${PAGERANK_MS_TEXT} ms...`,
-                    {
-                      color: PALETTE.green,
-                      bg: PALETTE.greenTint,
-                      border: PALETTE.greenBorder,
-                      fontSize: 21,
-                    },
-                  ),
+                  ...(showCodemap
+                    ? [
+                        pill(`${MAP_TOKEN_RATIO}× FEWER · ${MAP_MS}`, {
+                          color: PALETTE.green,
+                          bg: PALETTE.greenTint,
+                          border: PALETTE.greenBorder,
+                          fontSize: 21,
+                        }),
+                      ]
+                    : []),
                 ],
               }),
-              text(`${COUNT.format(cmTok)} tokens`, {
+              text(showCodemap ? `${MAP_CODEMAP_TOK_EXACT} tokens` : "", {
                 color: PALETTE.green,
                 fontFamily: DISPLAY,
                 fontSize: 64,
                 fontWeight: 700,
                 letterSpacing: "-0.03em",
               }),
-              bar(Math.max(3, (cmTok / MAP_PAYLOAD.default_tokens_o200k) * 100), PALETTE.green, 24),
-              text(`${MAP_CODEMAP_KB} KB signatures · ${HUBS_FOUND} top hubs vs TS graph`, {
-                color: PALETTE.ink,
-                fontFamily: MONO,
-                fontSize: 22,
-                fontWeight: 600,
-              }),
+              bar(
+                showCodemap
+                  ? quotient(
+                      MAP_PAYLOAD.codemap_tokens_o200k,
+                      MAP_PAYLOAD.default_tokens_o200k,
+                      "package_map payload",
+                    ) * 100
+                  : 0,
+                PALETTE.green,
+                24,
+              ),
+              text(
+                showCodemap ? `${MAP_CODEMAP_BYTES} · ${HUBS_FOUND} top hubs vs tsc graph` : "",
+                { color: PALETTE.ink, fontFamily: MONO, fontSize: 22, fontWeight: 600 },
+              ),
             ],
           }),
         ],
       }),
-      cardFooter(null, "ast-codemap", 22),
+      cardFooter(`$ ${MAP_COMMAND}`, LINKS.name, 18),
     ],
   });
 }
 
 /* -------------------------------------------------------------------------- */
-/* VIDEO 7: Vertical 9:16 Short #1 — "Grep Is Lying" (1080×1920, ~19s)        */
+/* VIDEO 7: Vertical 9:16 Short #1 — "Grep Is Lying" (1080×1920)             */
 /* -------------------------------------------------------------------------- */
 
 function renderVerticalShortGrepLie(t: number): ContainerNode {
   if (t >= 15.6) {
-    return container({
-      style: {
-        width: 1080,
-        height: 1920,
-        backgroundColor: PALETTE.bg,
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        alignItems: "center",
-        gap: 44,
-        padding: 72,
-      },
-      children: [
-        container({
-          style: { display: "flex", alignItems: "center", gap: 22 },
-          children: [
-            image({ src: ICONS.logo, width: 84, height: 84 }),
-            text("ast-codemap", {
-              color: PALETTE.ink,
-              fontFamily: DISPLAY,
-              fontSize: 74,
-              fontWeight: 700,
-              letterSpacing: "-0.04em",
-            }),
-          ],
-        }),
-        text(`${SHARE.format(DEPENDENTS_RECALL)} recall in ${PRE_EDIT_MS_TEXT} ms.`, {
-          color: PALETTE.ink,
-          fontFamily: DISPLAY,
-          fontSize: 52,
-          fontWeight: 700,
-          letterSpacing: "-0.03em",
-          lineHeight: 1.05,
-        }),
-        text(`${DEPENDENTS_FOUND} dependents vs TypeScript ${ORACLE.typescript_version} graph`, {
-          color: PALETTE.brandBright,
-          fontFamily: MONO,
-          fontSize: 28,
-          fontWeight: 700,
-        }),
-        container({
-          style: {
-            display: "flex",
-            flexDirection: "column",
-            gap: 18,
-            width: "100%",
-            backgroundColor: PALETTE.terminal,
-            border: `2.5px solid ${PALETTE.brandBorder}`,
-            borderRadius: 24,
-            padding: 38,
-          },
-          children: [
-            text("$ brew install jmclaughlin724/tap/ast-codemap", {
-              color: PALETTE.ink,
-              fontFamily: MONO,
-              fontSize: 26,
-              fontWeight: 700,
-            }),
-            text("$ codemap init --local && codemap map", {
-              color: PALETTE.green,
-              fontFamily: MONO,
-              fontSize: 26,
-              fontWeight: 700,
-            }),
-          ],
-        }),
-        agentLogoRow(LOGO_ICONS, LOGO_MD),
-        text("github.com/jmclaughlin724/ast-codemap", {
-          color: PALETTE.muted,
-          fontFamily: MONO,
-          fontSize: 28,
-          fontWeight: 600,
-        }),
-      ],
-    });
+    return ctaCard(
+      VERTICAL_CTA,
+      `${SHARE.format(DEPENDENTS_RECALL)} of dependents found.`,
+      `${DEPENDENTS_FOUND} vs TypeScript ${ORACLE.typescript_version} graph`,
+    );
   }
 
-  const grepP = easeOut((t - 2.2) / 3.0);
-  const cmP = easeOut((t - 8.6) / 3.0);
-  const foundGrep = Math.round(DEPENDENTS_GREP.true_positives * grepP);
-  const foundCm = Math.round(DEPENDENTS.true_positives * cmP);
-  const testsCm = Math.round(TESTS.true_positives * cmP);
+  /* Each panel shows its graded figures whole once it appears. */
+  const showGrep = t >= 2.2;
+  const showCodemap = t >= 8.6;
 
   return container({
     style: {
@@ -3469,18 +3274,7 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
       container({
         style: { display: "flex", flexDirection: "column", gap: 22 },
         children: [
-          container({
-            style: { display: "flex", alignItems: "center", gap: 12 },
-            children: [
-              image({ src: ICONS.logo, width: 44, height: 44 }),
-              text("ast-codemap", {
-                color: PALETTE.ink,
-                fontFamily: DISPLAY,
-                fontSize: 32,
-                fontWeight: 700,
-              }),
-            ],
-          }),
+          brandMark(ICONS.logo, LINKS.name, { logo: 44, font: 32, gap: 12 }),
           text("Grep is lying to your agent.", {
             color: PALETTE.ink,
             fontFamily: DISPLAY,
@@ -3502,13 +3296,13 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
               justifyContent: "space-between",
               gap: 18,
               backgroundColor: PALETTE.card,
-              border: `2.5px solid ${t >= 2.2 ? PALETTE.redBorder : PALETTE.border}`,
+              border: `2.5px solid ${showGrep ? PALETTE.redBorder : PALETTE.border}`,
               borderRadius: 26,
               padding: 40,
-              opacity: t >= 1.8 ? 1 : 0.3,
+              opacity: showGrep ? 1 : 0.3,
             },
             children: [
-              text('DEFAULT · GREP "Pipeline"', {
+              text("DEFAULT · GIT GREP Pipeline", {
                 color: PALETTE.red,
                 fontFamily: MONO,
                 fontSize: 26,
@@ -3517,13 +3311,13 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
               container({
                 style: { display: "flex", justifyContent: "space-between", alignItems: "baseline" },
                 children: [
-                  text(`${foundGrep} / ${DEPENDENTS_GREP.oracle_count} deps`, {
+                  text(showGrep ? `${DEPENDENTS_GREP_FOUND} deps` : "", {
                     color: PALETTE.ink,
                     fontFamily: DISPLAY,
                     fontSize: 68,
                     fontWeight: 700,
                   }),
-                  text(SHARE.format(DEPENDENTS_GREP_RECALL * grepP), {
+                  text(showGrep ? SHARE.format(DEPENDENTS_GREP_RECALL) : "", {
                     color: PALETTE.red,
                     fontFamily: MONO,
                     fontSize: 44,
@@ -3531,8 +3325,8 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
                   }),
                 ],
               }),
-              bar(DEPENDENTS_GREP_RECALL * grepP * 100, PALETTE.red, 24),
-              text(`Tests found: ${TESTS_SEARCH_FOUND} (Jest lists)`, {
+              bar(showGrep ? DEPENDENTS_GREP_RECALL * 100 : 0, PALETTE.red, 24),
+              text(showGrep ? `Tests by file name: ${TESTS_SEARCH_FOUND} (Jest lists)` : "", {
                 color: PALETTE.amber,
                 fontFamily: MONO,
                 fontSize: 28,
@@ -3548,39 +3342,28 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
               justifyContent: "space-between",
               gap: 18,
               backgroundColor: PALETTE.card,
-              border: `2.5px solid ${t >= 8.5 ? PALETTE.brandBorder : PALETTE.borderSoft}`,
+              border: `2.5px solid ${showCodemap ? PALETTE.brandBorder : PALETTE.borderSoft}`,
               borderRadius: 26,
               padding: 40,
-              opacity: t >= 8.2 ? 1 : 0.25,
+              opacity: showCodemap ? 1 : 0.25,
             },
             children: [
-              container({
-                style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
-                children: [
-                  text("AST-CODEMAP · RUST AST", {
-                    color: PALETTE.brandBright,
-                    fontFamily: MONO,
-                    fontSize: 26,
-                    fontWeight: 700,
-                  }),
-                  pill(`${PRE_EDIT_MS_TEXT} ms · ${HOOK_TOKENS} tok`, {
-                    color: PALETTE.green,
-                    bg: PALETTE.greenTint,
-                    border: PALETTE.greenBorder,
-                    fontSize: 23,
-                  }),
-                ],
+              text("CODEMAP IMPACT", {
+                color: PALETTE.brandBright,
+                fontFamily: MONO,
+                fontSize: 26,
+                fontWeight: 700,
               }),
               container({
                 style: { display: "flex", justifyContent: "space-between", alignItems: "baseline" },
                 children: [
-                  text(`${foundCm} / ${DEPENDENTS.oracle_count} deps`, {
+                  text(showCodemap ? `${DEPENDENTS_FOUND} deps` : "", {
                     color: PALETTE.ink,
                     fontFamily: DISPLAY,
                     fontSize: 68,
                     fontWeight: 700,
                   }),
-                  text(SHARE.format(DEPENDENTS_RECALL * cmP), {
+                  text(showCodemap ? SHARE.format(DEPENDENTS_RECALL) : "", {
                     color: PALETTE.green,
                     fontFamily: MONO,
                     fontSize: 44,
@@ -3588,8 +3371,8 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
                   }),
                 ],
               }),
-              bar(DEPENDENTS_RECALL * cmP * 100, PALETTE.brand, 24),
-              text(`Covering tests: ${testsCm} / ${TESTS.oracle_count} (Jest lists)`, {
+              bar(showCodemap ? DEPENDENTS_RECALL * 100 : 0, PALETTE.brand, 24),
+              text(showCodemap ? `Covering tests: ${TESTS_FOUND} (Jest lists)` : "", {
                 color: PALETTE.green,
                 fontFamily: MONO,
                 fontSize: 28,
@@ -3609,8 +3392,8 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
                       children: [
                         text(
                           [
-                            `Opus: ${RACE_SPEEDUP}× faster`,
-                            `-${CLAUDE_COST_CUT}% cost`,
+                            `${CLAUDE.name}, this task: ${RACE_SPEEDUP}× faster`,
+                            `${RACE_COST_CUT} cost`,
                             ...(RACE_CODEMAP_RECALL === undefined
                               ? []
                               : [`${PERCENT.format(RACE_CODEMAP_RECALL)} recall`]),
@@ -3630,93 +3413,34 @@ function renderVerticalShortGrepLie(t: number): ContainerNode {
           }),
         ],
       }),
-      cardFooter(`vs TypeScript ${ORACLE.typescript_version} graph`, "ast-codemap", 26),
+      cardFooter(`vs TypeScript ${ORACLE.typescript_version} graph`, LINKS.name, 26),
     ],
   });
 }
 
 /* -------------------------------------------------------------------------- */
-/* VIDEO 8: Vertical 9:16 Short #2 — Context Compression (1080×1920, ~17s)    */
+/* VIDEO 8: Vertical 9:16 Short #2 — Context Compression (1080×1920)          */
 /* -------------------------------------------------------------------------- */
 
 function renderVerticalShortContext(t: number): ContainerNode {
   if (t >= 14.0) {
-    return container({
-      style: {
-        width: 1080,
-        height: 1920,
-        backgroundColor: PALETTE.bg,
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        alignItems: "center",
-        gap: 44,
-        padding: 72,
-      },
-      children: [
-        container({
-          style: { display: "flex", alignItems: "center", gap: 22 },
-          children: [
-            image({ src: ICONS.logo, width: 84, height: 84 }),
-            text("ast-codemap", {
-              color: PALETTE.ink,
-              fontFamily: DISPLAY,
-              fontSize: 74,
-              fontWeight: 700,
-            }),
-          ],
-        }),
-        text(`${MAP_TOKEN_RATIO}× smaller maps. -${TOKEN_CUT_MAX}% tokens.`, {
-          color: PALETTE.ink,
-          fontFamily: DISPLAY,
-          fontSize: 46,
-          fontWeight: 700,
-          letterSpacing: "-0.03em",
-          lineHeight: 1.05,
-        }),
-        container({
-          style: {
-            display: "flex",
-            flexDirection: "column",
-            gap: 18,
-            width: "100%",
-            backgroundColor: PALETTE.terminal,
-            border: `2.5px solid ${PALETTE.brandBorder}`,
-            borderRadius: 24,
-            padding: 38,
-          },
-          children: [
-            text("$ brew install jmclaughlin724/tap/ast-codemap", {
-              color: PALETTE.ink,
-              fontFamily: MONO,
-              fontSize: 26,
-              fontWeight: 700,
-            }),
-            text("$ codemap init --local && codemap map", {
-              color: PALETTE.green,
-              fontFamily: MONO,
-              fontSize: 26,
-              fontWeight: 700,
-            }),
-          ],
-        }),
-        agentLogoRow(LOGO_ICONS, LOGO_MD),
-        text("jmclaughlin724.github.io/ast-codemap", {
-          color: PALETTE.brandBright,
-          fontFamily: MONO,
-          fontSize: 28,
-          fontWeight: 600,
-        }),
-      ],
-    });
+    return ctaCard(
+      VERTICAL_CTA,
+      `${MAP_TOKEN_RATIO}× fewer tokens per map.`,
+      `${TOKEN_CUT_RANGE} fewer agent tokens · ${CUT_SCOPE}`,
+    );
   }
 
-  const crushP = easeOut((t - 2.0) / 4.0);
-  const curTok = Math.round(
-    MAP_PAYLOAD.default_tokens_o200k -
-      (MAP_PAYLOAD.default_tokens_o200k - MAP_PAYLOAD.codemap_tokens_o200k) * crushP,
-  );
-  const barPct = Math.max(3, (curTok / MAP_PAYLOAD.default_tokens_o200k) * 100);
+  /* The map's measured size replaces the source's once the map step is reached. */
+  const mapped = t >= 4.0;
+  const shownTok = mapped ? MAP_CODEMAP_TOK_EXACT : COUNT.format(MAP_PAYLOAD.default_tokens_o200k);
+  const barPct = mapped
+    ? quotient(
+        MAP_PAYLOAD.codemap_tokens_o200k,
+        MAP_PAYLOAD.default_tokens_o200k,
+        "package_map payload",
+      ) * 100
+    : 100;
   /* Each agent's row appears 0.9 s after the one before it. */
   const agents = AGENT_FIGS.filter((_, index) => t >= 8.5 + index * 0.9);
 
@@ -3738,26 +3462,18 @@ function renderVerticalShortContext(t: number): ContainerNode {
       container({
         style: { display: "flex", flexDirection: "column", gap: 22 },
         children: [
-          container({
-            style: { display: "flex", alignItems: "center", gap: 12 },
-            children: [
-              image({ src: ICONS.logo, width: 44, height: 44 }),
-              text("ast-codemap", {
-                color: PALETTE.ink,
-                fontFamily: DISPLAY,
-                fontSize: 32,
-                fontWeight: 700,
-              }),
-            ],
-          }),
-          text(`${MAP_PAYLOAD.file_count} files -> ${MAP_CODEMAP_TOK_EXACT} tokens.`, {
-            color: PALETTE.ink,
-            fontFamily: DISPLAY,
-            fontSize: 56,
-            fontWeight: 700,
-            letterSpacing: "-0.035em",
-            lineHeight: 1.04,
-          }),
+          brandMark(ICONS.logo, LINKS.name, { logo: 44, font: 32, gap: 12 }),
+          text(
+            `${COUNT.format(MAP_PAYLOAD.file_count)} files -> ${MAP_CODEMAP_TOK_EXACT} tokens.`,
+            {
+              color: PALETTE.ink,
+              fontFamily: DISPLAY,
+              fontSize: 56,
+              fontWeight: 700,
+              letterSpacing: "-0.035em",
+              lineHeight: 1.04,
+            },
+          ),
         ],
       }),
       container({
@@ -3769,7 +3485,7 @@ function renderVerticalShortContext(t: number): ContainerNode {
               flexDirection: "column",
               gap: 22,
               backgroundColor: PALETTE.card,
-              border: `2.5px solid ${crushP > 0.9 ? PALETTE.greenBorder : PALETTE.brandBorder}`,
+              border: `2.5px solid ${mapped ? PALETTE.greenBorder : PALETTE.brandBorder}`,
               borderRadius: 26,
               padding: 40,
             },
@@ -3777,30 +3493,36 @@ function renderVerticalShortContext(t: number): ContainerNode {
               container({
                 style: { display: "flex", justifyContent: "space-between", alignItems: "center" },
                 children: [
-                  text(`PAGERANK MAP (${MAP_MS_TEXT} ms)`, {
+                  text(mapped ? `PAGERANK MAP (${MAP_MS})` : "THE PACKAGE SOURCE", {
                     color: PALETTE.muted,
                     fontFamily: MONO,
                     fontSize: 24,
                     fontWeight: 700,
                   }),
-                  pill(crushP > 0.9 ? `${MAP_TOKEN_RATIO}× SMALLER` : "COMPRESSING", {
-                    color: crushP > 0.9 ? PALETTE.green : PALETTE.brandBright,
-                    bg: crushP > 0.9 ? PALETTE.greenTint : PALETTE.brandTint,
-                    border: crushP > 0.9 ? PALETTE.greenBorder : PALETTE.brandBorder,
-                    fontSize: 23,
-                  }),
+                  ...(mapped
+                    ? [
+                        pill(`${MAP_TOKEN_RATIO}× FEWER`, {
+                          color: PALETTE.green,
+                          bg: PALETTE.greenTint,
+                          border: PALETTE.greenBorder,
+                          fontSize: 23,
+                        }),
+                      ]
+                    : []),
                 ],
               }),
-              text(`${COUNT.format(curTok)} tokens`, {
-                color: crushP > 0.9 ? PALETTE.green : PALETTE.brandBright,
+              text(`${shownTok} tokens`, {
+                color: mapped ? PALETTE.green : PALETTE.brandBright,
                 fontFamily: DISPLAY,
                 fontSize: 82,
                 fontWeight: 700,
                 letterSpacing: "-0.04em",
               }),
-              bar(barPct, crushP > 0.9 ? PALETTE.green : PALETTE.brand, 26),
+              bar(barPct, mapped ? PALETTE.green : PALETTE.brand, 26),
               text(
-                `${MAP_DEFAULT_MB} MB -> ${MAP_CODEMAP_KB} KB · ${HUBS_FOUND} top hubs vs TS graph`,
+                mapped
+                  ? `${MAP_DEFAULT_BYTES} -> ${MAP_CODEMAP_BYTES} · ${HUBS_FOUND} top hubs vs tsc graph`
+                  : MAP_DEFAULT_BYTES,
                 {
                   color: PALETTE.ink,
                   fontFamily: MONO,
@@ -3822,7 +3544,7 @@ function renderVerticalShortContext(t: number): ContainerNode {
               padding: 38,
             },
             children: [
-              text("HEADLESS AGENT SAVINGS", {
+              text(`AGENT TOKENS · ${COUNT.format(TASK_COUNT)} TASKS`, {
                 color: PALETTE.brandBright,
                 fontFamily: MONO,
                 fontSize: 24,
@@ -3851,7 +3573,7 @@ function renderVerticalShortContext(t: number): ContainerNode {
                             }),
                           ],
                         }),
-                        pill(`-${a.cutPct}% · ${a.speedup}×`, { fontSize: 22, padX: 16, padY: 6 }),
+                        pill(`${a.cut} · ${a.speedup}×`, { fontSize: 22, padX: 16, padY: 6 }),
                       ],
                     }),
                     bar(a.codemapPct, PALETTE.brand, 14),
@@ -3862,7 +3584,7 @@ function renderVerticalShortContext(t: number): ContainerNode {
           }),
         ],
       }),
-      cardFooter(null, "ast-codemap", 26),
+      cardFooter(`$ ${MAP_COMMAND}`, LINKS.name, 18),
     ],
   });
 }
@@ -3941,6 +3663,44 @@ async function encodeSlidesToMp4({
   }
 }
 
+/** The duration and frame rate of the encoded file, as `ffprobe` reads them from its container. */
+interface ProbedVideo {
+  duration_s: number;
+  fps: number;
+}
+
+/** One `ffprobe` value: the plain `default` writer without keys prints the value alone. */
+function ffprobeValue(path: string, entry: string): string {
+  return execFileSync(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-select_streams",
+      "v:0",
+      "-show_entries",
+      entry,
+      "-of",
+      "default=noprint_wrappers=1:nokey=1",
+      path,
+    ],
+    { encoding: "utf8" },
+  ).trim();
+}
+
+function probeVideo(path: string): ProbedVideo {
+  const duration = Number(ffprobeValue(path, "format=duration"));
+  /* `avg_frame_rate` is a rational, `num/den` (ffprobe documentation, "Stream"). */
+  const [num, den] = ffprobeValue(path, "stream=avg_frame_rate").split("/").map(Number);
+  if (!Number.isFinite(duration) || num === undefined || den === undefined) {
+    throw new Error(`ffprobe read no duration or frame rate from ${path}`);
+  }
+  return {
+    duration_s: Math.round(duration * 100) / 100,
+    fps: quotient(num, den, `${path} frame rate`),
+  };
+}
+
 function encodeMp4ToGif(mp4Path: string, gifPath: string, width: number): void {
   execFileSync(
     "ffmpeg",
@@ -3967,7 +3727,7 @@ function sampleTimeline(
   const frames: SlideFrame[] = [];
   const count = Math.floor(totalSec / stepSec);
   for (let i = 0; i <= count; i++) {
-    const t = Math.min(totalSec, +(i * stepSec).toFixed(3));
+    const t = Math.min(totalSec, Math.round(i * stepSec * 1000) / 1000);
     frames.push({ node: buildFn(t), duration: i === count ? holdLastSec : stepSec });
   }
   return frames;
@@ -4056,7 +3816,7 @@ async function main() {
       const outPath = join(IMG_DIR, spec.file);
       writeFileSync(outPath, buf);
       console.log(
-        `✓ PNG ${spec.file} (${String(spec.width)}×${String(spec.height)}, ${(buf.length / 1024).toFixed(1)} KB)`,
+        `✓ PNG ${spec.file} (${String(spec.width)}×${String(spec.height)}, ${BYTES.format(buf.length)})`,
       );
       return {
         file: `images/${spec.file}`,
@@ -4083,7 +3843,6 @@ async function main() {
       publicMedia: true,
       width: 1920,
       height: 1080,
-      duration_s: 23.8,
       frames: raceFrames,
     },
     {
@@ -4092,7 +3851,6 @@ async function main() {
       publicMedia: true,
       width: 1080,
       height: 1080,
-      duration_s: 18.0,
       frames: [
         ...sampleTimeline(14.5, 0.35, 0.35, renderGuardrailFluidFrame),
         { node: renderGuardrailFluidFrame(15.0), duration: 3.2 },
@@ -4104,7 +3862,6 @@ async function main() {
       publicMedia: false,
       width: 1920,
       height: 1080,
-      duration_s: 15.5,
       frames: [
         ...sampleTimeline(12.2, 0.3, 0.3, renderZeroTouchFrame),
         { node: renderZeroTouchFrame(13.0), duration: 3.0 },
@@ -4116,7 +3873,6 @@ async function main() {
       publicMedia: true,
       width: 1920,
       height: 1080,
-      duration_s: 18.5,
       frames: [
         ...sampleTimeline(12.6, 0.3, 2.7, renderBattleRoyaleFrame),
         { node: renderBattleRoyaleFrame(16.0), duration: 3.2 },
@@ -4128,7 +3884,6 @@ async function main() {
       publicMedia: true,
       width: 1920,
       height: 1080,
-      duration_s: 17.0,
       frames: [
         ...sampleTimeline(12.0, 0.35, 1.8, renderCoChangeFrame),
         { node: renderCoChangeFrame(14.5), duration: 3.2 },
@@ -4140,7 +3895,6 @@ async function main() {
       publicMedia: true,
       width: 1080,
       height: 1080,
-      duration_s: 16.0,
       frames: [
         ...sampleTimeline(11.0, 0.3, 1.8, renderContextCrushFrame),
         { node: renderContextCrushFrame(13.5), duration: 3.2 },
@@ -4152,7 +3906,6 @@ async function main() {
       publicMedia: false,
       width: 1080,
       height: 1920,
-      duration_s: 19.0,
       frames: [
         ...sampleTimeline(14.0, 0.35, 1.6, renderVerticalShortGrepLie),
         { node: renderVerticalShortGrepLie(16.0), duration: 3.4 },
@@ -4164,7 +3917,6 @@ async function main() {
       publicMedia: false,
       width: 1080,
       height: 1920,
-      duration_s: 17.0,
       frames: [
         ...sampleTimeline(12.4, 0.35, 1.4, renderVerticalShortContext),
         { node: renderVerticalShortContext(14.5), duration: 3.2 },
@@ -4188,16 +3940,17 @@ async function main() {
       outPath,
     });
     const bytes = statSync(outPath).size;
+    const probed = probeVideo(outPath);
     videoManifest.push({
       file: `videos/${spec.file}`,
       width: spec.width,
       height: spec.height,
-      fps: 24,
-      duration_s: spec.duration_s,
+      fps: probed.fps,
+      duration_s: probed.duration_s,
       bytes,
     });
     console.log(
-      `✓ MP4 ${spec.file} (${String(spec.width)}×${String(spec.height)}, ${(bytes / 1024).toFixed(1)} KB)`,
+      `✓ MP4 ${spec.file} (${String(spec.width)}×${String(spec.height)}, ${String(probed.duration_s)} s, ${BYTES.format(bytes)})`,
     );
 
     if (spec.gif) {
@@ -4206,7 +3959,7 @@ async function main() {
       const gifBytes = statSync(gifPath).size;
       gifManifest.push({ file: `gifs/${spec.gif.file}`, width: spec.gif.width, bytes: gifBytes });
       console.log(
-        `✓ GIF ${spec.gif.file} (${String(spec.gif.width)}px wide, ${(gifBytes / 1024).toFixed(1)} KB)`,
+        `✓ GIF ${spec.gif.file} (${String(spec.gif.width)}px wide, ${BYTES.format(gifBytes)})`,
       );
     }
     return renderVideos(idx + 1);

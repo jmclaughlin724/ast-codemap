@@ -6,12 +6,14 @@
 //! Run with `cargo bench`; compare against an earlier run with `cargo bench -- --baseline <name>`
 //! after `cargo bench -- --save-baseline <name>` (criterion's documented baseline flags).
 
+mod support;
+
 use std::{
     hint::black_box,
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use codemap::{
@@ -19,59 +21,19 @@ use codemap::{
     history,
     inventory::{self, Extractors},
     owners::CodeOwners,
-    repo::{self, Repo},
+    repo::Repo,
     store::Store,
 };
 use criterion::{Criterion, criterion_group, criterion_main};
 
-const REACT: &str = "https://github.com/facebook/react";
-const REACT_COMMIT: &str = "edae846a9a17442c00429f2b15375afbfa0376c9";
-
-fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .status()
-        .expect("running git");
-    if !status.success() {
-        panic!("git {args:?} failed with {status}");
-    }
-}
-
-/// The corpus work tree, fetched at `REACT_COMMIT` and configured with `codemap init`.
+/// The corpus work tree (`support::react_corpus`).
 fn corpus() -> PathBuf {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench/react");
-    if !dir.join(".git").is_dir() {
-        std::fs::create_dir_all(&dir).expect("creating the corpus directory");
-        git(&dir, &["init", "-q"]);
-        git(&dir, &["fetch", "-q", "--depth", "1", REACT, REACT_COMMIT]);
-        git(
-            &dir,
-            &[
-                "-c",
-                "advice.detachedHead=false",
-                "checkout",
-                "-q",
-                "FETCH_HEAD",
-            ],
-        );
-    }
-    if !dir.join(repo::CONFIG_FILE).is_file() {
-        repo::init(&dir, false).expect("codemap init in the corpus");
-    }
-    dir
+    support::react_corpus().expect("preparing the facebook/react corpus")
 }
 
 /// The corpus's tracked files, work-tree relative.
 fn tracked_files(dir: &Path) -> Vec<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .arg("ls-files")
-        .output()
-        .expect("git ls-files");
-    String::from_utf8(out.stdout)
+    String::from_utf8(support::git(dir, &["ls-files"]).expect("git ls-files"))
         .expect("UTF-8 paths")
         .lines()
         .map(str::to_string)
@@ -219,22 +181,32 @@ fn hooks(c: &mut Criterion) {
         replace_all: None,
     })
     .expect("serializing FileEditInput");
-    let pre_edit = serde_json::to_string(&PreToolUseHookInput {
-        agent_id: None,
-        agent_type: None,
-        cwd: cwd.clone(),
-        effort: None,
-        hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
-        mcp_server: None,
-        permission_mode: None,
-        prompt_id: None,
-        session_id: "bench".to_string(),
-        tool_input: edit.clone(),
-        tool_name: "Edit".to_string(),
-        tool_use_id: "u".to_string(),
-        transcript_path: "/t".to_string(),
-    })
-    .expect("serializing PreToolUseHookInput");
+    let pre_edit_in = |session_id: String| {
+        serde_json::to_string(&PreToolUseHookInput {
+            agent_id: None,
+            agent_type: None,
+            cwd: cwd.clone(),
+            effort: None,
+            hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
+            mcp_server: None,
+            permission_mode: None,
+            prompt_id: None,
+            session_id,
+            tool_input: edit.clone(),
+            tool_name: "Edit".to_string(),
+            tool_use_id: "u".to_string(),
+            transcript_path: "/t".to_string(),
+        })
+        .expect("serializing PreToolUseHookInput")
+    };
+    let pre_edit = pre_edit_in("bench".to_string());
+    // The index keeps each session's noted files, so a first edit needs a session id no earlier
+    // run used.
+    let run = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("a clock after 1970")
+        .as_nanos();
+    let mut first_edits: u64 = 0;
     let post_edit = serde_json::to_string(&PostToolUseHookInput {
         agent_id: None,
         agent_type: None,
@@ -246,7 +218,7 @@ fn hooks(c: &mut Criterion) {
         permission_mode: None,
         prompt_id: None,
         session_id: "bench".to_string(),
-        tool_input: edit,
+        tool_input: edit.clone(),
         tool_name: "Edit".to_string(),
         tool_response: serde_json::Value::Object(serde_json::Map::new()),
         tool_use_id: "u".to_string(),
@@ -256,7 +228,7 @@ fn hooks(c: &mut Criterion) {
     let session_end = serde_json::to_string(&SessionEndHookInput {
         agent_id: None,
         agent_type: None,
-        cwd,
+        cwd: cwd.clone(),
         effort: None,
         hook_event_name: SessionEndHookInputHookEventName::SessionEnd,
         permission_mode: None,
@@ -266,12 +238,27 @@ fn hooks(c: &mut Criterion) {
         transcript_path: "/t".to_string(),
     })
     .expect("serializing SessionEndHookInput");
-    // Warm the index, and note the file once so pre-edit measures the repeat-edit path.
+    // Warm the index, and note the file once so `pre_edit_repeat` measures the repeat-edit path.
     hook("session-start", &session_start);
     hook("pre-edit", &pre_edit);
     let mut group = c.benchmark_group("hooks");
     group.bench_function("session_start", |b| {
         b.iter(|| hook("session-start", &session_start))
+    });
+    // Each iteration edits in a new session, so the hook takes the first-edit path: it syncs the
+    // index and injects the file's context. Only the hook run is timed.
+    group.bench_function("pre_edit_first", |b| {
+        b.iter_custom(|iters| {
+            let mut total = Duration::ZERO;
+            for _ in 0..iters {
+                first_edits += 1;
+                let input = pre_edit_in(format!("bench-first-{run}-{first_edits}"));
+                let start = Instant::now();
+                hook("pre-edit", &input);
+                total += start.elapsed();
+            }
+            total
+        })
     });
     group.bench_function("pre_edit_repeat", |b| {
         b.iter(|| hook("pre-edit", &pre_edit))
@@ -283,34 +270,17 @@ fn hooks(c: &mut Criterion) {
     hook("session-end", &session_end);
 }
 
-/// Multi-commit history benchmark over a synthetic 60-commit fixture (the React corpus is a
-/// `--depth 1` shallow clone).
+/// History benchmark over the generated co-change fixture (`support::history_fixture`), because
+/// the React corpus is a `--depth 1` shallow clone.
 fn history_bench(c: &mut Criterion) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench/history-fixture");
-    if !dir.join(".git").is_dir() {
-        std::fs::create_dir_all(&dir).expect("creating history fixture");
-        git(&dir, &["init", "-q", "-b", "main"]);
-        git(&dir, &["config", "user.name", "Bench"]);
-        git(&dir, &["config", "user.email", "bench@example.com"]);
-        git(&dir, &["config", "commit.gpgsign", "false"]);
-        repo::init(&dir, false).expect("init history fixture");
-        for i in 0..60 {
-            let f1 = dir.join(format!("src/mod_{}.ts", i % 6));
-            let f2 = dir.join(format!("src/schema_{}.sql", i % 6));
-            std::fs::create_dir_all(f1.parent().unwrap()).unwrap();
-            std::fs::write(&f1, format!("export const v = {i};\n")).unwrap();
-            std::fs::write(&f2, format!("-- rev {i}\n")).unwrap();
-            git(&dir, &["add", "-A"]);
-            git(&dir, &["commit", "-q", "-m", &format!("commit {i}")]);
-        }
-    }
+    let dir = support::history_fixture().expect("preparing the history fixture");
     let repo = Repo::discover(&dir)
         .expect("discover history fixture")
         .expect("git work tree");
     let mut store = Store::open(&repo.db_path).expect("opening index");
     let mut group = c.benchmark_group("history");
     group.sample_size(10);
-    group.bench_function("full_60_commits", |b| {
+    group.bench_function(format!("full_{}_commits", support::HISTORY_COMMITS), |b| {
         b.iter_custom(|iters| {
             let mut total = Duration::ZERO;
             for _ in 0..iters {

@@ -12,6 +12,10 @@ export interface VisualWidgets {
   symbols: SymbolLookup[];
   coupling: CoChange;
   /**
+   * The languages the measured binary extracts (`Lang::ALL`), by display name.
+   */
+  languages: string[];
+  /**
    * One record per benchmark directory under `target/criterion`, sorted by name.
    */
   micro: MicroBench[];
@@ -111,13 +115,22 @@ export interface CoChange {
    */
   recall_pct: number;
   /**
-   * `.ts` files in which `git grep -l schema_` found a reference to a `.sql` file.
+   * Fixture pairs that `git log --format= --name-only --full-diff -- <file>` listed, one call
+   * per `.ts` file of the fixture.
    */
-  grep_pairs: number;
+  git_log_pairs: number;
   /**
-   * `grep_pairs / pairs` in percent.
+   * Pairs those calls listed that the fixture does not hold.
    */
-  grep_recall_pct: number;
+  git_log_false_pairs: number;
+  /**
+   * `git_log_pairs / pairs` in percent.
+   */
+  git_log_recall_pct: number;
+  /**
+   * `git log` calls the baseline made: one per `.ts` file of the fixture.
+   */
+  git_log_calls: number;
   /**
    * Wall time of the one in-process `render::ownership` call.
    */

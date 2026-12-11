@@ -4,7 +4,9 @@
  */
 
 import type { ContainerNode } from "takumi-js";
-import { container, image } from "takumi-js/helpers";
+import { container, image, text } from "takumi-js/helpers";
+import { barPercent } from "../components/scripts/format.ts";
+import { DISPLAY } from "./generated-inputs.mts";
 
 export const PALETTE = {
   bg: "#0E0E0D",
@@ -73,7 +75,34 @@ export function agentLogoRow(icons: Uint8Array[], dims: LogoRowDims): ContainerN
   });
 }
 
-/** A horizontal bar filled to `pct` percent; a measured 0% still draws a 3% sliver. */
+/** Pixel sizes of one logo-and-label mark. */
+export interface MarkDims {
+  logo: number;
+  font: number;
+  gap: number;
+}
+
+/** A logo beside a label in the display face: the header of every generated image. */
+export function brandMark(logo: Uint8Array, label: string, dims: MarkDims): ContainerNode {
+  return container({
+    style: { display: "flex", alignItems: "center", gap: dims.gap },
+    children: [
+      image({ src: logo, width: dims.logo, height: dims.logo }),
+      text(label, {
+        color: PALETTE.ink,
+        fontFamily: DISPLAY,
+        fontSize: dims.font,
+        fontWeight: 700,
+        letterSpacing: "-0.03em",
+      }),
+    ],
+  });
+}
+
+/**
+ * A horizontal bar filled to `pct` percent: a measured 0% draws no fill, and any other value at
+ * least a 3% sliver, so a small value stays visible (`barPercent`).
+ */
 export function bar(pct: number, color: string, height: number): ContainerNode {
   return container({
     style: {
@@ -87,7 +116,7 @@ export function bar(pct: number, color: string, height: number): ContainerNode {
     children: [
       container({
         style: {
-          width: `${Math.max(3, Math.min(100, pct))}%`,
+          width: `${Math.min(100, barPercent(pct, 3))}%`,
           height,
           borderRadius: 999,
           backgroundColor: color,

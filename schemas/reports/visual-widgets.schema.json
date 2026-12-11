@@ -23,6 +23,13 @@
     "coupling": {
       "$ref": "#/$defs/CoChange"
     },
+    "languages": {
+      "description": "The languages the measured binary extracts (`Lang::ALL`), by display name.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "micro": {
       "description": "One record per benchmark directory under `target/criterion`, sorted by name.",
       "type": "array",
@@ -32,7 +39,7 @@
     }
   },
   "additionalProperties": false,
-  "required": ["corpus", "blast_radius", "hubs", "symbols", "coupling", "micro"],
+  "required": ["corpus", "blast_radius", "hubs", "symbols", "coupling", "languages", "micro"],
   "$defs": {
     "Corpus": {
       "description": "The repository every measurement except `coupling` and `micro` ran against.",
@@ -163,16 +170,28 @@
           "type": "number",
           "format": "double"
         },
-        "grep_pairs": {
-          "description": "`.ts` files in which `git grep -l schema_` found a reference to a `.sql` file.",
+        "git_log_pairs": {
+          "description": "Fixture pairs that `git log --format= --name-only --full-diff -- <file>` listed, one call\nper `.ts` file of the fixture.",
           "type": "integer",
           "format": "uint",
           "minimum": 0
         },
-        "grep_recall_pct": {
-          "description": "`grep_pairs / pairs` in percent.",
+        "git_log_false_pairs": {
+          "description": "Pairs those calls listed that the fixture does not hold.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "git_log_recall_pct": {
+          "description": "`git_log_pairs / pairs` in percent.",
           "type": "number",
           "format": "double"
+        },
+        "git_log_calls": {
+          "description": "`git log` calls the baseline made: one per `.ts` file of the fixture.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
         },
         "ownership_ms": {
           "description": "Wall time of the one in-process `render::ownership` call.",
@@ -191,8 +210,10 @@
         "found_pairs",
         "false_pairs",
         "recall_pct",
-        "grep_pairs",
-        "grep_recall_pct",
+        "git_log_pairs",
+        "git_log_false_pairs",
+        "git_log_recall_pct",
+        "git_log_calls",
         "ownership_ms",
         "strongest_pair"
       ]

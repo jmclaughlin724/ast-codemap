@@ -230,7 +230,12 @@ export interface MarketingGif {
 }
 
 /** `marketing/assets/manifest.json`, written by `scripts/generate-marketing-assets.mts`. */
-export interface MarketingManifest extends InputHashes {
+/** `InputHashes`, and `.codemap.toml`, whose boundary rule the marketing images show. */
+export interface MarketingInputHashes extends InputHashes {
+  config_sha256: string;
+}
+
+export interface MarketingManifest extends MarketingInputHashes {
   version: string;
   images: MarketingImage[];
   videos: MarketingVideo[];

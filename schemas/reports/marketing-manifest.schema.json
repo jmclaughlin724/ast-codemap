@@ -43,6 +43,9 @@
         "benchmarks_sha256": {
           "type": "string"
         },
+        "config_sha256": {
+          "type": "string"
+        },
         "gifs": {
           "items": {
             "$ref": "#/definitions/MarketingGif"
@@ -73,6 +76,7 @@
       },
       "required": [
         "benchmarks_sha256",
+        "config_sha256",
         "gifs",
         "images",
         "oracle_sha256",

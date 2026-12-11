@@ -12,10 +12,12 @@
 //! `schemas/reports/visual-widgets.schema.json`. The Criterion medians in that file come from
 //! `target/criterion`, so run `cargo bench --bench codemap` first.
 
+#[path = "../benches/support/mod.rs"]
+mod support;
+
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    process::Command,
     time::Instant,
 };
 
@@ -25,105 +27,31 @@ use codemap::{
     history,
     inventory::{self, Extractors},
     render::{self, CoupledPair, Ctx},
-    repo::{self, Repo},
+    repo::{Lang, Repo},
     store::Store,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use support::{COUPLED_PAIRS, HISTORY_COMMITS, REACT_COMMIT, REACT_REPO};
 
-const REACT_REPO: &str = "facebook/react";
-const REACT_COMMIT: &str = "edae846a9a17442c00429f2b15375afbfa0376c9";
 const PIPELINE: &str = "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts";
 const COMPILER_SRC: &str = "compiler/packages/babel-plugin-react-compiler/src";
 const SYMBOL_QUERIES: [&str; 2] = ["Environment", "lower"];
 const HUB_COUNT: usize = 10;
-const HISTORY_COMMITS: usize = 60;
-const COUPLED_PAIRS: usize = 6;
 const CRITERION_DIR: &str = "target/criterion";
 const BENCH_HINT: &str = "run `cargo bench --bench codemap`";
 const WIDGETS_JSON: &str = "docs/_generated/visual-widgets.json";
 const WIDGETS_SCHEMA: &str = "schemas/reports/visual-widgets.schema.json";
 
-/// Runs git in `dir` and returns its stdout. `git grep` exits 1 when nothing matches, which is a
-/// result and not a failure.
-fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output()?;
-    let no_match = args.first() == Some(&"grep") && out.status.code() == Some(1);
-    if !(out.status.success() || no_match) {
-        bail!(
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    Ok(out.stdout)
-}
-
 /// The non-empty lines of a git command that prints one path per line.
 fn git_paths(dir: &Path, args: &[&str]) -> Result<BTreeSet<String>> {
-    let stdout = String::from_utf8(git(dir, args)?)
+    let stdout = String::from_utf8(support::git(dir, args)?)
         .with_context(|| format!("git {args:?} printed a path that is not UTF-8"))?;
     Ok(stdout
         .lines()
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect())
-}
-
-fn ensure_react_corpus() -> Result<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench/react");
-    if !dir.join(".git").is_dir() {
-        std::fs::create_dir_all(&dir)?;
-        git(&dir, &["init", "-q"])?;
-        git(
-            &dir,
-            &[
-                "fetch",
-                "-q",
-                "--depth",
-                "1",
-                &format!("https://github.com/{REACT_REPO}"),
-                REACT_COMMIT,
-            ],
-        )?;
-        git(
-            &dir,
-            &[
-                "-c",
-                "advice.detachedHead=false",
-                "checkout",
-                "-q",
-                "FETCH_HEAD",
-            ],
-        )?;
-    }
-    if !dir.join(repo::CONFIG_FILE).is_file() {
-        repo::init(&dir, false)?;
-    }
-    Ok(dir)
-}
-
-fn ensure_history_fixture() -> Result<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench/history-fixture");
-    if !dir.join(".git").is_dir() {
-        std::fs::create_dir_all(&dir)?;
-        git(&dir, &["init", "-q", "-b", "main"])?;
-        git(&dir, &["config", "user.name", "Bench"])?;
-        git(&dir, &["config", "user.email", "bench@example.com"])?;
-        git(&dir, &["config", "commit.gpgsign", "false"])?;
-        repo::init(&dir, false)?;
-        for i in 0..HISTORY_COMMITS {
-            let f1 = dir.join(format!("src/mod_{}.ts", i % COUPLED_PAIRS));
-            let f2 = dir.join(format!("src/schema_{}.sql", i % COUPLED_PAIRS));
-            if let Some(parent) = f1.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(&f1, format!("export const v = {i};\n"))?;
-            std::fs::write(&f2, format!("-- rev {i}\n"))?;
-            git(&dir, &["add", "-A"])?;
-            git(&dir, &["commit", "-q", "-m", &format!("commit {i}")])?;
-        }
-    }
-    Ok(dir)
 }
 
 fn to_f64(n: usize) -> Result<f64> {
@@ -184,8 +112,8 @@ impl Retrieval {
 }
 
 fn main() -> Result<()> {
-    let react_dir = ensure_react_corpus()?;
-    let hist_dir = ensure_history_fixture()?;
+    let react_dir = support::react_corpus()?;
+    let hist_dir = support::history_fixture()?;
     let ex = Extractors::new()?;
 
     let react_repo = Repo::discover(&react_dir)?
@@ -299,30 +227,41 @@ fn main() -> Result<()> {
             "codemap owners truncated its lists for the history fixture; the pair counts would be partial"
         );
     }
-    let grep_sql_hits = git_paths(&hist_dir, &["grep", "-l", "schema_", "--", "src/*.ts"])?.len();
     let expected_pairs: BTreeSet<(String, String)> = (0..COUPLED_PAIRS)
         .map(|i| (format!("src/mod_{i}.ts"), format!("src/schema_{i}.sql")))
         .collect();
     let found_pairs: BTreeSet<(String, String)> = own
         .couplings
         .iter()
-        .map(|c| {
-            if c.a <= c.b {
-                (c.a.clone(), c.b.clone())
-            } else {
-                (c.b.clone(), c.a.clone())
-            }
-        })
+        .map(|c| ordered_pair(&c.a, &c.b))
         .collect();
     let tp_pairs = found_pairs.intersection(&expected_pairs).count();
     let fp_pairs = found_pairs.difference(&expected_pairs).count();
     let codemap_pairs = Retrieval::of(tp_pairs, found_pairs.len(), expected_pairs.len())?;
-    let grep_recall_pct = ratio(grep_sql_hits, expected_pairs.len())? * 100.0;
+    // The default search for files that change with a file is its history: one `git log` per
+    // `.ts` file, listing every file of each commit that touched it (`--full-diff`).
+    let mut git_log_found: BTreeSet<(String, String)> = BTreeSet::new();
+    for (code, _) in &expected_pairs {
+        let changed_with = git_paths(
+            &hist_dir,
+            &["log", "--format=", "--name-only", "--full-diff", "--", code],
+        )?;
+        git_log_found.extend(
+            changed_with
+                .iter()
+                .filter(|path| *path != code)
+                .map(|path| ordered_pair(code, path)),
+        );
+    }
+    let git_log_pairs = git_log_found.intersection(&expected_pairs).count();
+    let git_log_false_pairs = git_log_found.difference(&expected_pairs).count();
+    let git_log_recall_pct = ratio(git_log_pairs, expected_pairs.len())? * 100.0;
+    let git_log_calls = expected_pairs.len();
     println!(
-        "4. Hidden Non-Code Co-Changes (`history-fixture` — {COUPLED_PAIRS} `.ts` <-> `.sql` pairs across {HISTORY_COMMITS} commits):"
+        "4. Co-changes (`history-fixture` — {COUPLED_PAIRS} `.ts` <-> `.sql` pairs across {HISTORY_COMMITS} commits):"
     );
     println!(
-        "   - Default Grep across `.ts` files: {grep_sql_hits}/{COUPLED_PAIRS} pairs found ({grep_recall_pct:.1}% Recall)"
+        "   - git log --name-only --full-diff, one call per `.ts` file ({git_log_calls} calls): {git_log_pairs}/{COUPLED_PAIRS} pairs, {git_log_false_pairs} false ({git_log_recall_pct:.1}% Recall)"
     );
     println!(
         "   - codemap owners / file_context: {tp_pairs}/{COUPLED_PAIRS} pairs found ({:.1}% Precision, {:.1}% Recall, {:.1}% F1) in {ownership_ms:.1} ms",
@@ -352,16 +291,31 @@ fn main() -> Result<()> {
                 found_pairs: tp_pairs,
                 false_pairs: fp_pairs,
                 recall_pct: codemap_pairs.recall,
-                grep_pairs: grep_sql_hits,
-                grep_recall_pct,
+                git_log_pairs,
+                git_log_false_pairs,
+                git_log_recall_pct,
+                git_log_calls,
                 ownership_ms,
                 strongest_pair,
             },
+            languages: Lang::ALL
+                .iter()
+                .map(|lang| lang.display_name().to_string())
+                .collect(),
             micro: criterion_medians()?,
         })?;
     }
 
     Ok(())
+}
+
+/// A file pair in path order, so the same pair compares equal whichever file came first.
+fn ordered_pair(a: &str, b: &str) -> (String, String) {
+    if a <= b {
+        (a.to_string(), b.to_string())
+    } else {
+        (b.to_string(), a.to_string())
+    }
 }
 
 /// `docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` timed on the React
@@ -375,6 +329,8 @@ struct VisualWidgets {
     /// One record per query, in the order the program ran them.
     symbols: Vec<SymbolLookup>,
     coupling: CoChange,
+    /// The languages the measured binary extracts (`Lang::ALL`), by display name.
+    languages: Vec<String>,
     /// One record per benchmark directory under `target/criterion`, sorted by name.
     micro: Vec<MicroBench>,
 }
@@ -443,10 +399,15 @@ struct CoChange {
     false_pairs: usize,
     /// `found_pairs / pairs` in percent.
     recall_pct: f64,
-    /// `.ts` files in which `git grep -l schema_` found a reference to a `.sql` file.
-    grep_pairs: usize,
-    /// `grep_pairs / pairs` in percent.
-    grep_recall_pct: f64,
+    /// Fixture pairs that `git log --format= --name-only --full-diff -- <file>` listed, one call
+    /// per `.ts` file of the fixture.
+    git_log_pairs: usize,
+    /// Pairs those calls listed that the fixture does not hold.
+    git_log_false_pairs: usize,
+    /// `git_log_pairs / pairs` in percent.
+    git_log_recall_pct: f64,
+    /// `git log` calls the baseline made: one per `.ts` file of the fixture.
+    git_log_calls: usize,
     /// Wall time of the one in-process `render::ownership` call.
     ownership_ms: f64,
     /// The first pair of `Ownership::couplings`, which lists the strongest first.

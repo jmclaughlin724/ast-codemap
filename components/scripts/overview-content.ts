@@ -85,7 +85,7 @@ const outlineByteRatio = COUNT.format(
 );
 
 const sessionStart = MILLISECONDS.format(microMedianMs(widgets, "hooks/session_start"));
-const preEdit = MILLISECONDS.format(microMedianMs(widgets, "hooks/pre_edit_repeat"));
+const preEdit = MILLISECONDS.format(microMedianMs(widgets, "hooks/pre_edit_first"));
 const postEdit = MILLISECONDS.format(microMedianMs(widgets, "hooks/post_edit_unchanged"));
 const resync = MILLISECONDS.format(microMedianMs(widgets, "index/resync_unchanged"));
 const pagerank = MILLISECONDS.format(microMedianMs(widgets, "graph/load_and_pagerank"));
@@ -200,7 +200,7 @@ export function overviewQueries(): TerminalQuery[] {
         },
         {
           tone: "brand",
-          text: `Text Grep finds ${String(coupling.grep_pairs)} / ${pairCount} non-code co-changes`,
+          text: `git log, one call per .ts file: ${COUNT.format(coupling.git_log_pairs)} / ${pairCount} pairs in ${COUNT.format(coupling.git_log_calls)} calls`,
         },
         {
           tone: "done",
@@ -245,7 +245,7 @@ export function overviewStages(): StageView[] {
       id: "pre",
       label: "02 Pre-Edit",
       kicker: "02 · PRETOOLUSE",
-      latency: `${preEdit} repeat edit`,
+      latency: `${preEdit} first edit`,
       defaultTitle: `${blastRadiusTurnRange()} TURNS · ${BYTES.format(blastPayload.default_bytes)} · ${grepFound} FOUND`,
       codemapTitle: `1 HOOK · ${hookSize} · ${dependentsFound} FOUND`,
       defaultSearch: `${COUNT.format(dependentsBaseline.candidate_count)} text matches`,
@@ -256,7 +256,7 @@ export function overviewStages(): StageView[] {
       codemapOutcome: "Pre-Edit Note",
       codemapOutcomeDetail: hookSize,
       headline: dependentsFound,
-      codemapNote: `Before the first edit of a file, PreToolUse adds ${hookSize} (${String(blastPayload.codemap_tokens_o200k)} tokens): how many files depend on it, its covering tests, CODEOWNERS and the files that change with it. codemap's dependents are ${COUNT.format(dependents.codemap.true_positives)} of the ${dependentCount} the ${tsc} import graph holds (${COUNT.format(dependents.codemap.false_positives)} false). ${preEdit} is the Criterion median for a repeat edit of a file the session already saw.`,
+      codemapNote: `Before the first edit of a file, PreToolUse adds ${hookSize} (${String(blastPayload.codemap_tokens_o200k)} tokens): how many files depend on it, its covering tests, CODEOWNERS and the files that change with it. codemap's dependents are ${COUNT.format(dependents.codemap.true_positives)} of the ${dependentCount} the ${tsc} import graph holds (${COUNT.format(dependents.codemap.false_positives)} false). ${preEdit} is the Criterion median for that first edit, the sync included.`,
       defaultMeasure: {
         value: `${grepFound} (${SHARE.format(grepRecall)})`,
         barWidth: SHARE.format(grepRecall),

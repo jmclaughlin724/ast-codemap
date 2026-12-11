@@ -8,24 +8,37 @@
  * Uses takumi-js + Hanken Grotesk & IBM Plex Mono fonts.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { render } from "takumi-js";
+import type { ContainerNode } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
-import { SHARE } from "../components/scripts/format.ts";
-import { PALETTE, agentLogoRow, bar } from "./image-theme.ts";
+import {
+  BYTES,
+  COUNT,
+  MILLISECONDS,
+  MULTIPLE,
+  SHARE,
+  change,
+  quotient,
+} from "../components/scripts/format.ts";
+import { PALETTE, agentLogoRow, bar, brandMark } from "./image-theme.ts";
 import {
   DISPLAY,
   FONT_FAMILIES,
   MONO,
   REPO_ROOT,
+  readAgentIcon,
   readBenchReport,
+  readBrandIcons,
   readInputHashes,
   readOracleReport,
   readPluginVersion,
+  readProductLinks,
   readVisualWidgets,
 } from "./generated-inputs.mts";
 import {
+  benchComparison,
   bestBaseline,
   measured,
   measuredAgents,
@@ -45,38 +58,87 @@ const BENCH = readBenchReport();
 const INPUT_HASHES = readInputHashes();
 const WIDGETS = readVisualWidgets();
 const ORACLE = readOracleReport();
+const LINKS = readProductLinks();
+const ICONS = readBrandIcons();
 
 const AGENTS = measuredAgents(BENCH);
 
-const ICONS = {
-  logo: readFileSync(join(REPO_ROOT, "public", "logo.svg")),
-  mcp: readFileSync(join(REPO_ROOT, "public", "agents", "mcp.svg")),
-};
-
 interface BlastRadiusRow {
   name: string;
-  icon: Buffer;
+  icon: Uint8Array;
   defTok: number;
   cmTok: number;
   pct: number;
   speed: string;
 }
 
+/** Each agent's blast-radius runs, the largest token cut first; a missing comparison is an error. */
 function getBlastRadiusRows(): BlastRadiusRow[] {
-  const rows: BlastRadiusRow[] = [];
-  for (const agent of AGENTS) {
-    const br = agent.tasks.blast_radius;
-    if (!br?.default || !br.codemap || br.total_reduction_pct === undefined) continue;
-    rows.push({
+  return AGENTS.map((agent) => {
+    const br = benchComparison(agent, "blast_radius");
+    if (!br.default || !br.codemap || br.total_reduction_pct === undefined) {
+      throw new Error(`headless-agent-benchmarks.json: ${agent.id} has no blast_radius comparison`);
+    }
+    return {
       name: agent.name,
-      icon: readFileSync(join(REPO_ROOT, "public", agent.logo)),
+      icon: readAgentIcon(agent),
       defTok: br.default.total_tokens,
       cmTok: br.codemap.total_tokens,
       pct: br.total_reduction_pct,
-      speed: (br.default.duration_ms / br.codemap.duration_ms).toFixed(1),
-    });
-  }
-  return rows.toSorted((a, b) => b.pct - a.pct);
+      speed: MULTIPLE.format(
+        quotient(br.default.duration_ms, br.codemap.duration_ms, `${agent.id} blast_radius speed`),
+      ),
+    };
+  }).toSorted((a, b) => b.pct - a.pct);
+}
+
+/** The gray and orange swatches that name the two bars of each row. */
+function legend(size: number, swatch: number): ContainerNode {
+  return container({
+    style: { display: "flex", alignItems: "center", gap: 14 },
+    children: [
+      { label: "Default", color: PALETTE.barDef, ink: PALETTE.muted },
+      { label: LINKS.name, color: PALETTE.brand, ink: PALETTE.brandBright },
+    ].map((item) =>
+      container({
+        style: { display: "flex", alignItems: "center", gap: 6 },
+        children: [
+          container({
+            style: { width: swatch, height: swatch, borderRadius: 3, backgroundColor: item.color },
+          }),
+          text(item.label, { color: item.ink, fontFamily: MONO, fontSize: size, fontWeight: 600 }),
+        ],
+      }),
+    ),
+  });
+}
+
+/** The repository and the site page a card links to. */
+function linkFooter(sitePath: string, size: number): ContainerNode {
+  return container({
+    style: {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginTop: 14,
+      paddingTop: 12,
+      borderTop: `1px solid ${PALETTE.border}`,
+    },
+    children: [
+      text(LINKS.repository, {
+        color: PALETTE.muted,
+        fontFamily: MONO,
+        fontSize: size,
+        fontWeight: 500,
+      }),
+      text(`${LINKS.site}${sitePath}`, {
+        color: PALETTE.brandBright,
+        fontFamily: MONO,
+        fontSize: size,
+        fontWeight: 600,
+      }),
+    ],
+  });
 }
 
 interface AgentBarOptions {
@@ -90,8 +152,8 @@ interface AgentBarOptions {
 function agentBarRow(row: BlastRadiusRow, opts: AgentBarOptions) {
   const { nameSize, badgeSize, iconSize, barHeight } = opts;
   const maxTok = Math.max(row.defTok, row.cmTok);
-  const defPct = Math.round((row.defTok / maxTok) * 100);
-  const cmPct = Math.max(8, Math.round((row.cmTok / maxTok) * 100));
+  const defPct = quotient(row.defTok, maxTok, `${row.name} default tokens`) * 100;
+  const cmPct = quotient(row.cmTok, maxTok, `${row.name} codemap tokens`) * 100;
 
   return container({
     style: {
@@ -135,7 +197,7 @@ function agentBarRow(row: BlastRadiusRow, opts: AgentBarOptions) {
               paddingBottom: 3,
             },
             children: [
-              text(`−${String(Math.round(row.pct))}% · ${row.speed}×`, {
+              text(`${change(row.pct)} · ${row.speed}×`, {
                 color: PALETTE.brandBright,
                 fontFamily: MONO,
                 fontSize: badgeSize,
@@ -147,48 +209,7 @@ function agentBarRow(row: BlastRadiusRow, opts: AgentBarOptions) {
       }),
       container({
         style: { display: "flex", flexDirection: "column", gap: 5 },
-        children: [
-          container({
-            style: {
-              display: "flex",
-              width: "100%",
-              height: barHeight,
-              borderRadius: 999,
-              backgroundColor: PALETTE.barTrack,
-              overflow: "hidden",
-            },
-            children: [
-              container({
-                style: {
-                  width: `${String(defPct)}%`,
-                  height: barHeight,
-                  borderRadius: 999,
-                  backgroundColor: PALETTE.barDef,
-                },
-              }),
-            ],
-          }),
-          container({
-            style: {
-              display: "flex",
-              width: "100%",
-              height: barHeight,
-              borderRadius: 999,
-              backgroundColor: PALETTE.barTrack,
-              overflow: "hidden",
-            },
-            children: [
-              container({
-                style: {
-                  width: `${String(cmPct)}%`,
-                  height: barHeight,
-                  borderRadius: 999,
-                  backgroundColor: PALETTE.brand,
-                },
-              }),
-            ],
-          }),
-        ],
+        children: [bar(defPct, PALETTE.barDef, barHeight), bar(cmPct, PALETTE.brand, barHeight)],
       }),
     ],
   });
@@ -208,17 +229,20 @@ function buildMainSocialCard({
   const rows = getBlastRadiusRows();
   const brTokDef = BENCH.payloads.blast_radius.default_tokens_o200k;
   const brTokCm = BENCH.payloads.blast_radius.codemap_tokens_o200k;
-  const brRatio = Math.round(brTokDef / brTokCm);
+  const dependents = ORACLE.transitive_dependents.codemap;
 
   const kpis = [
     {
-      value: `${String(ORACLE.transitive_dependents.codemap.true_positives)} / ${String(ORACLE.transitive_dependents.codemap.oracle_count)}`,
-      label: `Dependents found, ${String(ORACLE.transitive_dependents.codemap.false_positives)} false (vs tsc)`,
+      value: `${COUNT.format(dependents.true_positives)} / ${COUNT.format(dependents.oracle_count)}`,
+      label: `Dependents found, ${COUNT.format(dependents.false_positives)} false (vs tsc)`,
     },
-    { value: `${String(brRatio)}× smaller`, label: `Pre-edit context (${String(brTokCm)} tok)` },
     {
-      value: `${String(Math.round(microMedianMs(WIDGETS, "index/resync_unchanged")))} ms`,
-      label: "Incremental graph sync",
+      value: `${COUNT.format(quotient(brTokDef, brTokCm, "blast-radius payload"))}× fewer tokens`,
+      label: `Pre-edit context: ${COUNT.format(brTokCm)} tok vs grep output`,
+    },
+    {
+      value: MILLISECONDS.format(microMedianMs(WIDGETS, "index/resync_unchanged")),
+      label: "Re-sync with no file changed",
     },
   ];
 
@@ -244,26 +268,13 @@ function buildMainSocialCard({
           justifyContent: "space-between",
         },
         children: [
-          container({
-            style: { display: "flex", alignItems: "center", gap: 12 },
-            children: [
-              image({ src: ICONS.logo, width: 38, height: 38 }),
-              text("ast-codemap", {
-                color: PALETTE.ink,
-                fontFamily: DISPLAY,
-                fontSize: 30,
-                fontWeight: 700,
-                letterSpacing: "-0.03em",
-              }),
-            ],
+          brandMark(ICONS.logo, LINKS.name, { logo: 38, font: 30, gap: 12 }),
+          agentLogoRow([...AGENTS.map((agent) => readAgentIcon(agent)), ICONS.mcp], {
+            tile: 42,
+            icon: 24,
+            gap: 10,
+            radius: 11,
           }),
-          agentLogoRow(
-            [
-              ...AGENTS.map((agent) => readFileSync(join(REPO_ROOT, "public", agent.logo))),
-              ICONS.mcp,
-            ],
-            { tile: 42, icon: 24, gap: 10, radius: 11 },
-          ),
         ],
       }),
 
@@ -375,48 +386,7 @@ function buildMainSocialCard({
                       }),
                     ],
                   }),
-                  container({
-                    style: { display: "flex", alignItems: "center", gap: 12 },
-                    children: [
-                      container({
-                        style: { display: "flex", alignItems: "center", gap: 6 },
-                        children: [
-                          container({
-                            style: {
-                              width: 10,
-                              height: 10,
-                              borderRadius: 3,
-                              backgroundColor: PALETTE.barDef,
-                            },
-                          }),
-                          text("Default", {
-                            color: PALETTE.muted,
-                            fontFamily: MONO,
-                            fontSize: 14,
-                          }),
-                        ],
-                      }),
-                      container({
-                        style: { display: "flex", alignItems: "center", gap: 6 },
-                        children: [
-                          container({
-                            style: {
-                              width: 10,
-                              height: 10,
-                              borderRadius: 3,
-                              backgroundColor: PALETTE.brand,
-                            },
-                          }),
-                          text("Codemap", {
-                            color: PALETTE.brandBright,
-                            fontFamily: MONO,
-                            fontSize: 14,
-                            fontWeight: 600,
-                          }),
-                        ],
-                      }),
-                    ],
-                  }),
+                  legend(14, 10),
                 ],
               }),
 
@@ -437,30 +407,7 @@ function buildMainSocialCard({
         ],
       }),
 
-      container({
-        style: {
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          marginTop: 14,
-          paddingTop: 12,
-          borderTop: `1px solid ${PALETTE.border}`,
-        },
-        children: [
-          text("github.com/jmclaughlin724/ast-codemap", {
-            color: PALETTE.muted,
-            fontFamily: MONO,
-            fontSize: 16.5,
-            fontWeight: 500,
-          }),
-          text("jmclaughlin724.github.io/ast-codemap", {
-            color: PALETTE.brandBright,
-            fontFamily: MONO,
-            fontSize: 16.5,
-            fontWeight: 600,
-          }),
-        ],
-      }),
+      linkFooter("", 16.5),
     ],
   });
 }
@@ -483,20 +430,23 @@ function oracleRow(
     label,
     baselineRecall: measured(baseline.recall, `${label} baseline recall`),
     codemapRecall: measured(task.recall, `${label} codemap recall`),
-    badge: `${String(task.true_positives)} vs ${String(baseline.true_positives)} of ${String(task.oracle_count)}`,
+    badge: `${COUNT.format(task.true_positives)} vs ${COUNT.format(baseline.true_positives)} of ${COUNT.format(task.oracle_count)}`,
   };
 }
 
 function buildBenchmarksCard() {
   const rows = getBlastRadiusRows();
-  const maxAggPct = Math.round(
-    Math.max(...AGENTS.map((agent) => agent.aggregate.total_reduction_pct)),
+  const largestCut = AGENTS.reduce((best, agent) =>
+    agent.aggregate.total_reduction_pct > best.aggregate.total_reduction_pct ? agent : best,
   );
-  const mapPayloadRatio = Math.round(
-    BENCH.payloads.package_map.default_tokens_o200k /
-      BENCH.payloads.package_map.codemap_tokens_o200k,
+  const packageMap = BENCH.payloads.package_map;
+  const mapPayloadRatio = quotient(
+    packageMap.default_tokens_o200k,
+    packageMap.codemap_tokens_o200k,
+    "package_map payload",
   );
 
+  /* Only oracle-graded rows: the co-change figure is graded against planted fixture pairs. */
   const environment = oracleSymbols(ORACLE, "Environment").declarations;
   const accuracyTasks = [
     oracleRow(
@@ -507,12 +457,6 @@ function buildBenchmarksCard() {
     oracleRow("Covering Tests", ORACLE.covering_tests.codemap, ORACLE.covering_tests.baselines),
     oracleRow("Core Hubs", ORACLE.hubs.codemap, ORACLE.hubs.baselines),
     oracleRow("Symbol Defs", environment.codemap, environment.baselines),
-    {
-      label: "Git Co-Changes",
-      baselineRecall: WIDGETS.coupling.grep_recall_pct / 100,
-      codemapRecall: WIDGETS.coupling.recall_pct / 100,
-      badge: `${String(WIDGETS.coupling.found_pairs)} vs ${String(WIDGETS.coupling.grep_pairs)} of ${String(WIDGETS.coupling.pairs)}`,
-    },
   ];
   const recalls = accuracyTasks.map((task) => task.codemapRecall);
   const accuracyRange = `${SHARE.format(Math.min(...recalls))}–${SHARE.format(Math.max(...recalls))} found`;
@@ -538,62 +482,8 @@ function buildBenchmarksCard() {
           justifyContent: "space-between",
         },
         children: [
-          container({
-            style: { display: "flex", alignItems: "center", gap: 14 },
-            children: [
-              image({ src: ICONS.logo, width: 38, height: 38 }),
-              text("ast-codemap Benchmarks", {
-                color: PALETTE.ink,
-                fontFamily: DISPLAY,
-                fontSize: 32,
-                fontWeight: 700,
-                letterSpacing: "-0.03em",
-              }),
-            ],
-          }),
-          container({
-            style: { display: "flex", alignItems: "center", gap: 16 },
-            children: [
-              container({
-                style: { display: "flex", alignItems: "center", gap: 7 },
-                children: [
-                  container({
-                    style: {
-                      width: 12,
-                      height: 12,
-                      borderRadius: 3,
-                      backgroundColor: PALETTE.barDef,
-                    },
-                  }),
-                  text("Default", {
-                    color: PALETTE.muted,
-                    fontFamily: MONO,
-                    fontSize: 16,
-                    fontWeight: 600,
-                  }),
-                ],
-              }),
-              container({
-                style: { display: "flex", alignItems: "center", gap: 7 },
-                children: [
-                  container({
-                    style: {
-                      width: 12,
-                      height: 12,
-                      borderRadius: 3,
-                      backgroundColor: PALETTE.brand,
-                    },
-                  }),
-                  text("ast-codemap", {
-                    color: PALETTE.brandBright,
-                    fontFamily: MONO,
-                    fontSize: 16,
-                    fontWeight: 600,
-                  }),
-                ],
-              }),
-            ],
-          }),
+          brandMark(ICONS.logo, `${LINKS.name} Benchmarks`, { logo: 38, font: 32, gap: 14 }),
+          legend(16, 12),
         ],
       }),
 
@@ -675,7 +565,7 @@ function buildBenchmarksCard() {
                 },
                 children: [
                   text(
-                    `${String(BENCH.tasks.length)}-task aggregate: up to −${String(maxAggPct)}% tokens`,
+                    `${largestCut.name}, ${COUNT.format(BENCH.tasks.length)} tasks: ${change(largestCut.aggregate.total_reduction_pct)} tokens`,
                     {
                       color: PALETTE.brandBright,
                       fontFamily: MONO,
@@ -788,12 +678,15 @@ function buildBenchmarksCard() {
                   marginTop: 8,
                 },
                 children: [
-                  text(`Up to ${String(mapPayloadRatio)}× smaller MCP payloads`, {
-                    color: PALETTE.brandBright,
-                    fontFamily: MONO,
-                    fontSize: 16,
-                    fontWeight: 600,
-                  }),
+                  text(
+                    `Package map: ${COUNT.format(mapPayloadRatio)}× fewer tokens than its ${COUNT.format(packageMap.file_count)} files`,
+                    {
+                      color: PALETTE.brandBright,
+                      fontFamily: MONO,
+                      fontSize: 16,
+                      fontWeight: 600,
+                    },
+                  ),
                 ],
               }),
             ],
@@ -801,30 +694,7 @@ function buildBenchmarksCard() {
         ],
       }),
 
-      container({
-        style: {
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          marginTop: 16,
-          paddingTop: 12,
-          borderTop: `1px solid ${PALETTE.border}`,
-        },
-        children: [
-          text("github.com/jmclaughlin724/ast-codemap", {
-            color: PALETTE.muted,
-            fontFamily: MONO,
-            fontSize: 17,
-            fontWeight: 500,
-          }),
-          text("jmclaughlin724.github.io/ast-codemap/benchmarks", {
-            color: PALETTE.dim,
-            fontFamily: MONO,
-            fontSize: 17,
-            fontWeight: 500,
-          }),
-        ],
-      }),
+      linkFooter("/benchmarks", 17),
     ],
   });
 }
@@ -866,7 +736,7 @@ async function main(): Promise<void> {
       const outPath = join(OUT_DIR, spec.file);
       writeFileSync(outPath, buf);
       console.log(
-        `✓ Generated ${outPath} (${String(spec.width)}×${String(spec.height)}, ${(buf.length / 1024).toFixed(1)} KB)`,
+        `✓ Generated ${outPath} (${String(spec.width)}×${String(spec.height)}, ${BYTES.format(buf.length)})`,
       );
     }),
   );

@@ -19,7 +19,7 @@ import {
   oracleRecallPct,
 } from "../../scripts/measurement-lookups.ts";
 import { agentRuns, taskRuns, type CompleteRuns } from "./benchmark-content.ts";
-import { COUNT, MULTIPLE, PERCENT, SECONDS, change, quotient } from "./format.ts";
+import { COUNT, DOLLARS, MULTIPLE, PERCENT, SECONDS, change, quotient } from "./format.ts";
 import { report } from "./measurements.ts";
 
 export const NOT_RECORDED = "not recorded";
@@ -262,7 +262,7 @@ function aggregateRow(agent: AgentBenchSummary): RunRow {
     wallTime: `${SECONDS.format(aggregate.default_duration_ms / 1000)} → ${SECONDS.format(aggregate.codemap_duration_ms / 1000)} (${speed(aggregate.default_duration_ms, aggregate.codemap_duration_ms, `${agent.id} aggregate duration`)})`,
     cost: pairText(
       pairTotal(runs, (run) => run.cost_usd ?? undefined),
-      (usd) => `$${usd.toFixed(2)}`,
+      (usd) => DOLLARS.format(usd),
     ),
     recall: agentRecall(agent),
   };

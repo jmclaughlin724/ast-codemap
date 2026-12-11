@@ -25,7 +25,7 @@ import { format } from "oxfmt";
 import {
   REPO_ROOT,
   readGitHubRepository,
-  readInputHashes,
+  readMarketingInputHashes,
   readPluginVersion,
 } from "./generated-inputs.mts";
 import type { InputHashes, MarketingManifest, OgManifest, ReleaseStamp } from "./report-types.ts";
@@ -100,12 +100,24 @@ function validateChangelog(version: string): void {
   console.log(`✓ Found ${rel}; \`cargo test\` and \`blume audit\` validate its frontmatter`);
 }
 
-function verifyStampedManifest(
+/** One recorded input hash beside the hash of the input now: `[field, recorded, current]`. */
+type HashCheck = [string, string, string];
+
+/** The data-file hashes every generator manifest records, against the files now. */
+function sharedHashChecks(recorded: InputHashes, current: InputHashes): HashCheck[] {
+  return [
+    ["benchmarks_sha256", recorded.benchmarks_sha256, current.benchmarks_sha256],
+    ["visual_widgets_sha256", recorded.visual_widgets_sha256, current.visual_widgets_sha256],
+    ["oracle_sha256", recorded.oracle_sha256, current.oracle_sha256],
+  ];
+}
+
+function verifyStampedManifest<T extends OgManifest | MarketingManifest>(
   relPath: string,
   npmScript: string,
   version: string,
-  hashes: InputHashes,
-  validate: ValidateFunction<OgManifest | MarketingManifest>,
+  validate: ValidateFunction<T>,
+  hashChecks: (manifest: T) => HashCheck[],
 ): void {
   const manifestPath = join(REPO_ROOT, relPath);
   if (!existsSync(manifestPath)) {
@@ -122,11 +134,7 @@ function verifyStampedManifest(
       `${relPath} version is ${manifest.version}, expected ${version} — run \`npm run ${npmScript}\`.`,
     );
   }
-  const stale = [
-    ["benchmarks_sha256", manifest.benchmarks_sha256, hashes.benchmarks_sha256],
-    ["visual_widgets_sha256", manifest.visual_widgets_sha256, hashes.visual_widgets_sha256],
-    ["oracle_sha256", manifest.oracle_sha256, hashes.oracle_sha256],
-  ].filter(([, recorded, current]) => recorded !== current);
+  const stale = hashChecks(manifest).filter(([, recorded, current]) => recorded !== current);
   if (stale.length > 0) {
     throw new Error(
       `${relPath} was built from other data (${stale.map(([field, recorded, current]) => `${field} ${recorded} != ${current}`).join("; ")}) — run \`npm run ${npmScript}\`.`,
@@ -474,14 +482,19 @@ function verifySelfDiagnostics(): void {
 function verifyRepositoryFiles(version: string): void {
   verifyNoJavaScriptFiles();
   validateChangelog(version);
-  const hashes = readInputHashes();
-  verifyStampedManifest("public/og/manifest.json", "og", version, hashes, validateOgManifest);
+  const hashes = readMarketingInputHashes();
+  verifyStampedManifest("public/og/manifest.json", "og", version, validateOgManifest, (og) =>
+    sharedHashChecks(og, hashes),
+  );
   verifyStampedManifest(
     "marketing/assets/manifest.json",
     "marketing:assets",
     version,
-    hashes,
     validateMarketingManifest,
+    (marketing) => [
+      ...sharedHashChecks(marketing, hashes),
+      ["config_sha256", marketing.config_sha256, hashes.config_sha256],
+    ],
   );
   verifyUpstreamManifests();
   verifyPluginCopies();

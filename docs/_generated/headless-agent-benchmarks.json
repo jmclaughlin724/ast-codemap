@@ -1,26 +1,18 @@
 {
-  "generated_at": "2026-12-09T15:29:48.440Z",
+  "generated_at": "2026-12-11T02:38:51.618Z",
   "corpus": {
     "repo": "facebook/react",
     "commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
-    "indexed_files": 4584
+    "indexed_files": 4588
+  },
+  "codemap": {
+    "version": "codemap 0.4.0",
+    "sha256": "7c9eea462b2f42fd58b1117ad476071664a41aca0c90c8b42ec8eb9d8b56a7fd"
   },
   "tasks": [
-    {
-      "id": "blast_radius",
-      "label": "Blast Radius",
-      "short": "01 Blast Radius"
-    },
-    {
-      "id": "package_map",
-      "label": "Package Map",
-      "short": "02 Package Map"
-    },
-    {
-      "id": "symbol_lookup",
-      "label": "Symbol Lookup",
-      "short": "03 Symbol Lookup"
-    }
+    { "id": "blast_radius", "label": "Blast Radius", "short": "01 Blast Radius" },
+    { "id": "package_map", "label": "Package Map", "short": "02 Package Map" },
+    { "id": "symbol_lookup", "label": "Symbol Lookup", "short": "03 Symbol Lookup" }
   ],
   "payloads": {
     "tokenizer": "tiktoken o200k_base (and cl100k_base)",
@@ -28,21 +20,21 @@
       "default_bytes": 12216,
       "default_tokens_o200k": 2979,
       "default_tokens_cl100k": 2977,
-      "codemap_bytes": 1122,
-      "codemap_tokens_o200k": 253,
-      "codemap_tokens_cl100k": 255,
-      "codemap_impact_bytes": 7054,
-      "codemap_impact_tokens_o200k": 1681,
-      "codemap_impact_tokens_cl100k": 1759
+      "codemap_bytes": 2022,
+      "codemap_tokens_o200k": 443,
+      "codemap_tokens_cl100k": 446,
+      "codemap_impact_bytes": 8602,
+      "codemap_impact_tokens_o200k": 2028,
+      "codemap_impact_tokens_cl100k": 2117
     },
     "package_map": {
       "file_count": 131,
       "default_bytes": 1682217,
       "default_tokens_o200k": 378667,
       "default_tokens_cl100k": 378433,
-      "codemap_bytes": 9401,
-      "codemap_tokens_o200k": 2430,
-      "codemap_tokens_cl100k": 2434
+      "codemap_bytes": 9410,
+      "codemap_tokens_o200k": 2434,
+      "codemap_tokens_cl100k": 2438
     },
     "symbol_lookup": {
       "default_lines": 1071,

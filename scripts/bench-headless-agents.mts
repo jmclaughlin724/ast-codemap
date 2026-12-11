@@ -394,7 +394,7 @@ function measurePayloadBpe(): PayloadMetrics {
 
   const mapOut = execFileSync(
     CODEMAP_BIN,
-    ["map", "--focus", COMPILER_SRC, "--limit", "15", "--max-chars", "10000"],
+    ["map", "--focus", COMPILER_SRC, "--limit", String(WIDGETS.hubs.limit), "--max-chars", "10000"],
     { cwd: REACT_CORPUS, encoding: "utf8" },
   );
   const pmCm = measure(mapOut);

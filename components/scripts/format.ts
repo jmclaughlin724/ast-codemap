@@ -63,6 +63,9 @@ export const MULTIPLE = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 1,
 });
 
+/** An amount in US dollars to the cent: `$0.42`. */
+export const DOLLARS = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
 /**
  * The length, in percent of the scale, of the bar for a value at `share` percent: a measured zero
  * draws no bar, and any other value at least `minimum` percent, so a small value stays visible.

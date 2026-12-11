@@ -192,13 +192,13 @@ export function accuracyTasks(): AccuracyTask[] {
       label: "05 Co-Changes",
       short: "Git Co-Changes",
       withoutCodemap: {
-        score: `${String(coupling.grep_pairs)} / ${pairCount} planted fixture pairs`,
-        pct: coupling.grep_recall_pct,
-        description: `No oracle measures co-change; the ground truth is the ${pairCount} .ts and .sql pairs the ${String(coupling.commits)}-commit fixture plants. Grep across .ts source files finds ${String(coupling.grep_pairs)} of them.`,
+        score: `${COUNT.format(coupling.git_log_pairs)} / ${pairCount} planted fixture pairs`,
+        pct: coupling.git_log_recall_pct,
+        description: `No oracle measures co-change; the ground truth is the ${pairCount} .ts and .sql pairs the ${COUNT.format(coupling.commits)}-commit fixture plants. git log --name-only --full-diff, run once per .ts file, lists ${COUNT.format(coupling.git_log_pairs)} of them. False pairs: ${COUNT.format(coupling.git_log_false_pairs)}.`,
         stats: [
-          { label: "Coupled found", value: String(coupling.grep_pairs) },
-          { label: "Missed pairs", value: String(coupling.pairs - coupling.grep_pairs) },
-          { label: "Commits", value: String(coupling.commits) },
+          { label: "Coupled found", value: COUNT.format(coupling.git_log_pairs) },
+          { label: "False pairs", value: COUNT.format(coupling.git_log_false_pairs) },
+          { label: "git log calls", value: COUNT.format(coupling.git_log_calls) },
         ],
       },
       withCodemap: {
