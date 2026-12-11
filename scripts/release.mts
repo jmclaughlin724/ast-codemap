@@ -214,14 +214,14 @@ function verifyPluginCopies(): void {
   console.log(`✓ ${String(PLUGIN_COPIES.length + 1)} plugin-folder copies match their originals`);
 }
 
-function latestReleaseTag(): string {
-  const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD"], {
+function latestReleaseTag(rev: "HEAD" | "HEAD^"): string {
+  const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", rev], {
     cwd: REPO_ROOT,
     encoding: "utf8",
   });
   if (tag.status !== 0) {
     throw new Error(
-      `git describe found no release tag in HEAD's history (fetch the tags): ${tag.stderr.trim()}`,
+      `git describe found no release tag in ${rev}'s history (fetch the tags): ${tag.stderr.trim()}`,
     );
   }
   return tag.stdout.trim();
@@ -288,14 +288,14 @@ async function writeMarketplacePins(tag: string): Promise<void> {
 }
 
 function verifyMarketplacePins(): void {
-  const tag = latestReleaseTag();
+  const tag = latestReleaseTag("HEAD^");
   const differ = pinnedMarketplaces(tag).filter(
     ({ file, manifest }) =>
       !isDeepStrictEqual(JSON.parse(readFileSync(join(REPO_ROOT, file), "utf8")), manifest),
   );
   if (differ.length > 0) {
     throw new Error(
-      `${differ.map(({ file }) => file).join(", ")} must pin ${tag}, HEAD's newest release (run \`npm run release:pin-marketplaces\`)`,
+      `${differ.map(({ file }) => file).join(", ")} must pin ${tag}, the newest release before HEAD (run \`npm run release:pin-marketplaces\`)`,
     );
   }
   console.log(`✓ Both marketplaces pin ${tag}`);
@@ -928,7 +928,7 @@ if (sub === "prepare") {
 } else if (sub === "diagnostics") {
   verifySelfDiagnostics();
 } else if (sub === "pin-marketplaces") {
-  await writeMarketplacePins(latestReleaseTag());
+  await writeMarketplacePins(latestReleaseTag("HEAD"));
 } else if (sub === "check-marketplace-pins") {
   verifyMarketplacePins();
 } else if (sub === "check-repository") {
