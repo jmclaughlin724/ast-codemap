@@ -45,7 +45,7 @@ struct Index {
     repo: Repo,
     store: Store,
     extractors: Extractors,
-    pool: ThreadPool,
+    _pool_on_this_thread: ThreadPool,
 }
 
 #[cfg(target_os = "linux")]
@@ -62,7 +62,7 @@ fn open(dir: &Path) -> Result<Index> {
         repo,
         store,
         extractors: Extractors::new()?,
-        pool,
+        _pool_on_this_thread: pool,
     })
 }
 
@@ -129,9 +129,7 @@ fn hook_input(action: Action) -> (Index, Action, String) {
     or_exit(support::react_corpus().and_then(|dir| {
         let index = synced(&dir)?;
         let inputs = HookInputs::new(&dir, SESSION)?;
-        index
-            .pool
-            .install(|| run_hook(Action::SessionEnd, &inputs.session_end))?;
+        run_hook(Action::SessionEnd, &inputs.session_end)?;
         let input = match action {
             Action::SessionStart => inputs.session_start,
             Action::PreEdit => inputs.pre_edit(SESSION)?,
@@ -151,13 +149,11 @@ fn hook_input(action: Action) -> (Index, Action, String) {
 #[bench::unchanged(setup = synced_react)]
 #[bench::one_file_changed(setup = edited_react, teardown = restore_edited_file)]
 fn sync(mut index: Index) -> (Index, SyncReport, Scan) {
-    let (report, scan) = index.pool.install(|| {
-        or_exit(inventory::sync(
-            &index.repo,
-            &mut index.store,
-            &index.extractors,
-        ))
-    });
+    let (report, scan) = or_exit(inventory::sync(
+        &index.repo,
+        &mut index.store,
+        &index.extractors,
+    ));
     (index, black_box(report), black_box(scan))
 }
 
@@ -165,11 +161,9 @@ fn sync(mut index: Index) -> (Index, SyncReport, Scan) {
 #[library_benchmark]
 #[bench::load_and_rank(setup = synced_react)]
 fn graph(index: Index) -> (Index, Vec<f64>) {
-    let ranks = index.pool.install(|| {
-        or_exit(
-            Graph::load(index.store.conn()).and_then(|g| g.rank(&[], &index.repo.config.pagerank)),
-        )
-    });
+    let ranks = or_exit(
+        Graph::load(index.store.conn()).and_then(|g| g.rank(&[], &index.repo.config.pagerank)),
+    );
     (index, black_box(ranks))
 }
 
@@ -180,7 +174,7 @@ fn graph(index: Index) -> (Index, Vec<f64>) {
 #[bench::post_edit_unchanged(args = (Action::PostEdit), setup = hook_input)]
 #[bench::session_end(args = (Action::SessionEnd), setup = hook_input)]
 fn hook((index, action, input): (Index, Action, String)) -> (Index, Vec<u8>) {
-    let out = index.pool.install(|| or_exit(run_hook(action, &input)));
+    let out = or_exit(run_hook(action, &input));
     (index, black_box(out))
 }
 
@@ -188,15 +182,13 @@ fn hook((index, action, input): (Index, Action, String)) -> (Index, Vec<u8>) {
 #[library_benchmark]
 #[bench::full(setup = empty_history)]
 fn history_update(mut index: Index) -> (Index, HistoryReport) {
-    let report = index
-        .pool
-        .install(|| or_exit(history::update(&index.repo, &mut index.store)));
+    let report = or_exit(history::update(&index.repo, &mut index.store));
     (index, black_box(report))
 }
 
 #[cfg(target_os = "linux")]
 library_benchmark_group!(
-    name = codemap,
+    name = measured,
     benchmarks = [sync, graph, hook, history_update]
 );
 
@@ -205,11 +197,12 @@ main!(
     config = LibraryBenchmarkConfig::default().tool(
         Callgrind::with_args([
             "--cache-sim=no",
+            "--trace-children=no",
             "--toggle-collect=std::sys::*thread_start*"
         ])
         .soft_limits([(EventKind::Ir, 5.0)])
     ),
-    library_benchmark_groups = codemap
+    library_benchmark_groups = measured
 );
 
 #[cfg(not(target_os = "linux"))]

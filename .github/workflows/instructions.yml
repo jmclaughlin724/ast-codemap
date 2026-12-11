@@ -1,0 +1,67 @@
+name: Instruction counts
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "src/**"
+      - "benches/**"
+      - "build.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "schemas/*.schema.json"
+      - ".github/workflows/instructions.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "benches/**"
+      - "build.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "schemas/*.schema.json"
+      - ".github/workflows/instructions.yml"
+  workflow_dispatch:
+
+jobs:
+  instructions:
+    name: Callgrind instruction counts against the base commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Install Rust toolchain
+        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+      - name: Install Valgrind and gungraun-runner
+        uses: gungraun/setup-gungraun@62591572561bb2f4ed2ae300b8a8bea99ea8ddaf # v1.1.3
+      - name: Record the base commit's counts
+        id: base
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base="${PR_BASE:-$PUSH_BEFORE}"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            base=$(git rev-parse HEAD^)
+          fi
+          head=$(git rev-parse HEAD)
+          git -c advice.detachedHead=false checkout -q "$base"
+          if [ -f benches/instructions.rs ]; then
+            cargo bench --locked --bench instructions -- --save-baseline=base
+            echo "compare=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$base has no benches/instructions.rs; this run records counts without a comparison"
+            echo "compare=false" >> "$GITHUB_OUTPUT"
+          fi
+          git -c advice.detachedHead=false checkout -q "$head"
+      - name: Compare this commit's counts (a regression past the soft limit exits 3)
+        env:
+          COMPARE: ${{ steps.base.outputs.compare }}
+        run: |
+          if [ "$COMPARE" = "true" ]; then
+            cargo bench --locked --bench instructions -- --baseline=base
+          else
+            cargo bench --locked --bench instructions
+          fi
