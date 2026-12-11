@@ -20,12 +20,22 @@ import type { FontLoader } from "takumi-js";
 import { container, googleFonts, image, text } from "takumi-js/helpers";
 import { PALETTE } from "./image-theme.ts";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
-import { DISPLAY, FONT_FAMILIES, MONO, REACT_CORPUS, REPO_ROOT } from "./generated-inputs.mts";
+import {
+  DISPLAY,
+  FONT_FAMILIES,
+  MAX_OUTPUT_BYTES,
+  MONO,
+  REACT_CORPUS,
+  REPO_ROOT,
+  readGitHubRepository,
+  readVisualWidgets,
+} from "./generated-inputs.mts";
 import {
   ajv2020,
   validateDiagnostics,
   validateImpact,
   validateOwnership,
+  validateProjectInfo,
   validateRepoMap,
 } from "./validators.mts";
 
@@ -34,6 +44,7 @@ if (!import.meta.filename.endsWith(".mts")) {
 }
 
 const OUT_DIR = join(REPO_ROOT, "marketing", "assets", "receipts");
+const GITHUB = readGitHubRepository();
 const CODEMAP_BIN = join(REPO_ROOT, "scripts", "codemap");
 
 const LOGO = readFileSync(join(REPO_ROOT, "public", "logo.svg"));
@@ -119,14 +130,27 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
     }
     topImpact = impact;
   }
+  // Wall time of the four CLI calls above, each one a process start and an index sync.
   const queryMs = Math.round(performance.now() - t0);
 
-  const langs = Array.from(new Set(map.files.map((f) => f.lang).filter((l) => l.length > 0)))
-    .slice(0, 3)
-    .map((l) => l.toUpperCase());
-  if (langs.length === 0) {
-    throw new Error(`codemap map found no parsed source files in ${repoDir}`);
+  const project: unknown = JSON.parse(execFileSync(CODEMAP_BIN, ["project", "--json"], codemap));
+  if (!validateProjectInfo(project)) {
+    throw new Error(`codemap project --json: ${ajv2020.errorsText(validateProjectInfo.errors)}`);
   }
+  // The three languages with the most indexed source files.
+  const langs = Object.entries(project.languages)
+    .toSorted(([, a], [, b]) => b - a)
+    .slice(0, 3)
+    .map(([lang]) => lang.toUpperCase());
+  if (langs.length === 0) {
+    throw new Error(`codemap project found no indexed source files in ${repoDir}`);
+  }
+  const tracked = execFileSync("git", ["-C", repoDir, "ls-files", "-z"], {
+    encoding: "utf8",
+    maxBuffer: MAX_OUTPUT_BYTES,
+  })
+    .split("\0")
+    .filter((p) => p.length > 0).length;
 
   const hubs: ReceiptHub[] = map.files.slice(0, 5).map((f, i) => ({
     rank: i + 1,
@@ -140,12 +164,12 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
   const repoName = basename(resolvedDir);
   let slug = repoName;
   let repoLabel = repoName;
-  if (resolvedDir === REPO_ROOT || repoName === "ast-codemap") {
-    slug = "ast-codemap";
-    repoLabel = "jmclaughlin724/ast-codemap";
+  if (resolvedDir === REPO_ROOT || repoName === GITHUB.repo) {
+    slug = GITHUB.repo;
+    repoLabel = `${GITHUB.owner}/${GITHUB.repo}`;
   } else if (resolvedDir === REACT_CORPUS) {
-    slug = "facebook-react";
-    repoLabel = "facebook/react";
+    repoLabel = readVisualWidgets().corpus.repo;
+    slug = repoLabel.replaceAll("/", "-");
   }
 
   return {
@@ -154,8 +178,8 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
     subtitle: "Live local SQLite X-Ray",
     stats: [
       { label: "AST FILES", value: String(map.indexed_files) },
-      { label: "TRACKED", value: String(owners.files.length) },
-      { label: "QUERY TIME", value: `${String(queryMs)} ms` },
+      { label: "TRACKED", value: String(tracked) },
+      { label: "4 CLI CALLS", value: `${String(queryMs)} ms` },
       { label: "LANGUAGES", value: langs.join(" · ") },
     ],
     hubs,
@@ -514,7 +538,7 @@ function buildReceiptCard(r: ReceiptData) {
             fontSize: 17,
             fontWeight: 500,
           }),
-          text("github.com/jmclaughlin724/ast-codemap", {
+          text(`github.com/${GITHUB.owner}/${GITHUB.repo}`, {
             color: PALETTE.brandBright,
             fontFamily: MONO,
             fontSize: 17,

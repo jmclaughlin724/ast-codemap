@@ -21,11 +21,15 @@ import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { ValidateFunction } from "ajv";
 import { Octokit } from "@octokit/rest";
-import { REPO_ROOT, readInputHashes, readPluginVersion } from "./generated-inputs.mts";
+import {
+  REPO_ROOT,
+  readGitHubRepository,
+  readInputHashes,
+  readPluginVersion,
+} from "./generated-inputs.mts";
 import type { InputHashes, MarketingManifest, OgManifest, ReleaseStamp } from "./report-types.ts";
 import {
   ajv2020,
-  pluginIdentity,
   validateAgentPlugin,
   validateAgentPluginsMcp,
   validateAntigravityPlugin,
@@ -42,15 +46,7 @@ if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`Release script must execute from a .mts module, got ${import.meta.filename}`);
 }
 
-// The GitHub owner and repository from `plugin.json`'s `repository` URL.
-const [REPO_OWNER = "", REPO_NAME = ""] = new URL(
-  pluginIdentity(JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8"))).repository,
-).pathname
-  .split("/")
-  .filter((segment) => segment.length > 0);
-if (REPO_OWNER === "" || REPO_NAME === "") {
-  throw new Error("plugin.json repository must be a https://github.com/<owner>/<repo> URL");
-}
+const GITHUB = readGitHubRepository();
 const STAMP_PATH = join(REPO_ROOT, ".blume", "release-verified.json");
 
 /** A gate's output goes to this terminal; `execFileSync` throws on a non-zero exit. */
@@ -472,9 +468,8 @@ async function waitForWorkflowRun({
   let dispatched = false;
   let activeRunId: number | null = null;
   let queuedSinceMs: number | null = null;
-  const repo = { owner: REPO_OWNER, repo: REPO_NAME };
   const dispatchRequest = {
-    ...repo,
+    ...GITHUB,
     workflow_id: workflowFile,
     ref: dispatchRef,
     ...(dispatchInputs === undefined ? {} : { inputs: dispatchInputs }),
@@ -488,7 +483,7 @@ async function waitForWorkflowRun({
     }
 
     const listed = await octokit.rest.actions.listWorkflowRuns({
-      ...repo,
+      ...GITHUB,
       workflow_id: workflowFile,
       head_sha: sha,
       per_page: 30,
@@ -524,15 +519,13 @@ async function waitForWorkflowRun({
     activeRunId = candidate.id;
     const runObj = (
       await octokit.rest.actions.getWorkflowRun({
-        owner: REPO_OWNER,
-        repo: REPO_NAME,
+        ...GITHUB,
         run_id: activeRunId,
       })
     ).data;
     const jobs = (
       await octokit.rest.actions.listJobsForWorkflowRun({
-        owner: REPO_OWNER,
-        repo: REPO_NAME,
+        ...GITHUB,
         run_id: activeRunId,
         per_page: 50,
       })
@@ -564,7 +557,7 @@ async function waitForWorkflowRun({
         console.log(
           `⚠ ${workflowFile} run ${String(activeRunId)} appears orphaned (0 jobs after ${String(stuckSec)}s); cancelling and re-dispatching…`,
         );
-        await octokit.rest.actions.cancelWorkflowRun({ ...repo, run_id: activeRunId });
+        await octokit.rest.actions.cancelWorkflowRun({ ...GITHUB, run_id: activeRunId });
         await octokit.rest.actions.createWorkflowDispatch(dispatchRequest);
         dispatched = true;
         queuedSinceMs = Date.now();
@@ -624,8 +617,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   const crateCheck = await fetch(crateRelease);
   const octokit = new Octokit({ auth: execFileSync("gh", ["auth", "token"], CAPTURE).trim() });
   const releases = await octokit.paginate(octokit.rest.repos.listReleases, {
-    owner: REPO_OWNER,
-    repo: REPO_NAME,
+    ...GITHUB,
     per_page: 100,
   });
   const ghReleaseExists = releases.some((release) => release.tag_name === tag);
@@ -648,8 +640,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
       `Cleaning up unpublished tag ${tag} and any stuck runs before re-tagging ${head.slice(0, 7)}…`,
     );
     const existing = await octokit.rest.actions.listWorkflowRuns({
-      owner: REPO_OWNER,
-      repo: REPO_NAME,
+      ...GITHUB,
       workflow_id: "release.yml",
       per_page: 10,
     });
@@ -662,8 +653,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     await Promise.all(
       staleRuns.map((r) =>
         octokit.rest.actions.cancelWorkflowRun({
-          owner: REPO_OWNER,
-          repo: REPO_NAME,
+          ...GITHUB,
           run_id: r.id,
         }),
       ),
@@ -705,8 +695,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   });
 
   const ghRelease = await octokit.rest.repos.getReleaseByTag({
-    owner: REPO_OWNER,
-    repo: REPO_NAME,
+    ...GITHUB,
     tag,
   });
   const ghRel = ghRelease.data;

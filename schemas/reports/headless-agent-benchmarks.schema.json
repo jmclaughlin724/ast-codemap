@@ -96,6 +96,9 @@
         },
         "tasks": {
           "$ref": "#/definitions/AgentTasks"
+        },
+        "turns_unit": {
+          "type": "string"
         }
       },
       "required": [
@@ -168,6 +171,9 @@
       "properties": {
         "agents": {
           "$ref": "#/definitions/BenchAgents"
+        },
+        "codemap": {
+          "$ref": "#/definitions/CodemapBinary"
         },
         "corpus": {
           "$ref": "#/definitions/BenchCorpus"
@@ -248,6 +254,19 @@
       ],
       "type": "object"
     },
+    "CodemapBinary": {
+      "additionalProperties": false,
+      "properties": {
+        "sha256": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": ["version", "sha256"],
+      "type": "object"
+    },
     "PackageMapPayload": {
       "additionalProperties": false,
       "properties": {
@@ -321,6 +340,9 @@
         "cached_input_tokens": {
           "type": "number"
         },
+        "codemap": {
+          "$ref": "#/definitions/CodemapBinary"
+        },
         "codemap_tool_calls": {
           "type": "number"
         },
@@ -347,6 +369,12 @@
         },
         "model": {
           "type": "string"
+        },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "output_tokens": {
           "type": "number"

@@ -1,12 +1,45 @@
+/**
+ * What a definition declares. Its text form is the `kind` column of `symbols` and the value that
+ * the `kind` filter of `symbols` and `symbol_search` accepts.
+ */
+export type SymbolKind =
+  | (
+      | "class"
+      | "function"
+      | "method"
+      | "interface"
+      | "type"
+      | "enum"
+      | "namespace"
+      | "variable"
+      | "struct"
+      | "union"
+      | "trait"
+      | "static"
+      | "module"
+      | "macro"
+      | "table"
+      | "view"
+      | "materialized_view"
+      | "procedure"
+      | "index"
+      | "trigger"
+      | "sequence"
+      | "schema"
+      | "policy"
+    )
+  | "const"
+  | "constant";
+
 export interface SymbolSearchInput {
   /**
    * Substring of the definition name (case-insensitive).
    */
   query: string;
   /**
-   * Only definitions of this kind (function, method, class, struct, enum, trait, interface, type, const, static, variable, module, macro, table, view, materialized_view, procedure, trigger, index, sequence, schema, policy).
+   * Only definitions of this kind.
    */
-  kind?: string | null;
+  kind?: SymbolKind | null;
   /**
    * Only definitions in files under this directory (relative to the repository root).
    */

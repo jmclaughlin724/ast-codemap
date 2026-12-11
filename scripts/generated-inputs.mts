@@ -40,6 +40,25 @@ export function readPluginVersion(): string {
   return pluginIdentity(JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8"))).version;
 }
 
+/** This repository on GitHub, from `plugin.json`'s `repository` URL. */
+export interface GitHubRepository {
+  owner: string;
+  repo: string;
+}
+
+export function readGitHubRepository(): GitHubRepository {
+  const url = pluginIdentity(
+    JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8")),
+  ).repository;
+  const [owner, repo, ...rest] = new URL(url).pathname
+    .split("/")
+    .filter((segment) => segment.length > 0);
+  if (owner === undefined || repo === undefined || rest.length > 0) {
+    throw new Error(`plugin.json repository ${url} is not a https://github.com/<owner>/<repo> URL`);
+  }
+  return { owner, repo };
+}
+
 /** The headless-agent benchmark report, validated against its schema. */
 export function readBenchReport(): BenchReport {
   const report: unknown = JSON.parse(readFileSync(BENCH_PATH, "utf8"));

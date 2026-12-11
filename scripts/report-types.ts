@@ -23,11 +23,20 @@ export interface RunStep {
   cache_read_input_tokens: number;
 }
 
+/** The `codemap` binary a measurement ran: `codemap --version` and the SHA-256 of its bytes. */
+export interface CodemapBinary {
+  version: string;
+  sha256: string;
+}
+
 export interface RunMetrics {
   agent: AgentId;
   mode: RunMode;
   task: TaskId;
+  /** The model the agent's main loop ran. */
   model?: string | undefined;
+  /** Every model whose tokens the run's totals count, sorted, when the agent reports them by model. */
+  models?: string[] | undefined;
   provider?: string | undefined;
   conversation_id?: string | undefined;
   total_tokens: number;
@@ -35,16 +44,23 @@ export interface RunMetrics {
   fresh_input_tokens?: number | undefined;
   cached_input_tokens?: number | undefined;
   output_tokens?: number | undefined;
+  /** Counted in the agent's `turns_unit`. */
   turns: number;
   tool_calls?: number | undefined;
   codemap_tool_calls?: number | undefined;
   spillovers?: number | undefined;
   duration_ms: number;
   cost_usd?: number | null | undefined;
+  /**
+   * With `graded_against` set: the share, in percent, of the oracle's files for the task that the
+   * answer names unambiguously by path. Without it, a score from an earlier grader.
+   */
   recall_pct?: number | null | undefined;
   accuracy_detail?: string | undefined;
-  /** The oracle `recall_pct` was graded against: `typescript <version> oracle at <corpus commit>`. */
+  /** How `recall_pct` was graded: `file-path recall against the typescript <version> oracle at <corpus commit>`. */
   graded_against?: string | undefined;
+  /** The `codemap` binary a codemap-mode run served. */
+  codemap?: CodemapBinary | undefined;
   /** The run's full final answer, so the run can be graded again without rerunning it. */
   answer?: string | undefined;
   answer_preview?: string | undefined;
@@ -91,6 +107,8 @@ export interface AgentBenchSummary {
   cli: string;
   cli_version: string;
   model?: string | undefined;
+  /** What one of this agent's `turns` counts; each agent reports a different event. */
+  turns_unit?: string | undefined;
   completed_task_count: number;
   note?: string | undefined;
   aggregate: AgentAggregate;
@@ -160,6 +178,8 @@ export interface BenchTaskSummary {
 export interface BenchReport {
   generated_at: string;
   corpus: BenchCorpus;
+  /** The binary that measured `payloads` and `corpus.indexed_files`, which every invocation measures again. */
+  codemap?: CodemapBinary | undefined;
   tasks: BenchTaskSummary[];
   payloads: PayloadMetrics;
   agents: BenchAgents;

@@ -14,11 +14,16 @@
  */
 
 import { execFile, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
-import { promisify } from "node:util";
+import { dirname, join } from "node:path";
+import { parseArgs, promisify } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import type { PreToolUseHookInput, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  ModelUsage,
+  PreToolUseHookInput,
+  SDKResultMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import type { FileEditInput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { Codex } from "@openai/codex-sdk";
 import { getEncoding } from "js-tiktoken";
@@ -28,14 +33,15 @@ import {
   MAX_OUTPUT_BYTES,
   REACT_CORPUS,
   REPO_ROOT,
+  readOracleReport,
   readVisualWidgets,
 } from "./generated-inputs.mts";
+import { namesFile } from "./path-grading.mts";
 import {
   ajv2020,
   validateAgyStreamEvent,
   validateBenchReport,
   validateHermesUsage,
-  validateOracleReport,
   validateProjectInfo,
   validateSymbolSearch,
   validateSyncHookOutput,
@@ -47,6 +53,7 @@ import type {
   AgentTasks,
   BenchAgents,
   BenchReport,
+  CodemapBinary,
   PayloadMetrics,
   RunMetrics,
   RunMode,
@@ -59,17 +66,16 @@ if (!import.meta.filename.endsWith(".mts")) {
 }
 
 const CODEMAP_BIN = process.env["CODEMAP_BIN"] ?? join(REPO_ROOT, "target", "release", "codemap");
-const REACT_REPO = "facebook/react";
-// The corpus paths examples/agent_vs_codemap.rs measured.
+// The corpus, and the paths in it, that examples/agent_vs_codemap.rs measured.
 const WIDGETS = readVisualWidgets();
+const REACT_REPO = WIDGETS.corpus.repo;
+const REACT_COMMIT = WIDGETS.corpus.commit;
 const COMPILER_SRC = WIDGETS.hubs.focus;
 const PIPELINE_PATH = WIDGETS.blast_radius.path;
-const REACT_COMMIT = "edae846a9a17442c00429f2b15375afbfa0376c9";
 const BENCH_TMP = join(REPO_ROOT, "target", "bench", "worktrees");
 const BASELINE_DIR = join(BENCH_TMP, "react-baseline");
 const CODEMAP_DIR = REACT_CORPUS;
 const OUT_FILE = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
-const ORACLE_FILE = join(REPO_ROOT, "docs", "_generated", "oracle-measurements.json");
 const SYMBOL_QUERY = "Environment";
 
 interface BenchTask {
@@ -87,13 +93,13 @@ const TASKS: BenchTask[] = [
     id: "blast_radius",
     label: "Blast Radius",
     short: "01 Blast Radius",
-    prompt: `Determine the blast radius of editing \`compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts\`: (1) total count of files that depend on it directly or transitively, (2) its direct importer file paths, and (3) all test suite files covering it directly or indirectly. ${TOOL_GUIDANCE} Reply concisely with the counts and file paths.`,
+    prompt: `Determine the blast radius of editing \`${PIPELINE_PATH}\`: (1) total count of files that depend on it directly or transitively, (2) its direct importer file paths, and (3) all test suite files covering it directly or indirectly. ${TOOL_GUIDANCE} Reply concisely with the counts and file paths.`,
   },
   {
     id: "package_map",
     label: "Package Map",
     short: "02 Package Map",
-    prompt: `Identify the top 5 most central architectural hub modules (highest import authority / most depended upon by other files) inside \`compiler/packages/babel-plugin-react-compiler/src\` and list 2–3 key exported symbols for each. ${TOOL_GUIDANCE} Reply concisely.`,
+    prompt: `Identify the top 5 most central architectural hub modules (highest import authority / most depended upon by other files) inside \`${COMPILER_SRC}\` and list 2–3 key exported symbols for each. ${TOOL_GUIDANCE} Reply concisely.`,
   },
   {
     id: "symbol_lookup",
@@ -108,6 +114,7 @@ interface AgentMeta {
   name: string;
   logo: string;
   cli: string;
+  turns_unit: string;
 }
 
 const AGENT_META: AgentMeta[] = [
@@ -116,24 +123,28 @@ const AGENT_META: AgentMeta[] = [
     name: "Claude Code",
     logo: "/agents/claude.svg",
     cli: "@anthropic-ai/claude-agent-sdk query()",
+    turns_unit: "model round-trips of the main loop (SDK result num_turns)",
   },
   {
     id: "codex",
     name: "OpenAI Codex",
     logo: "/agents/codex.svg",
     cli: "@openai/codex-sdk runStreamed()",
+    turns_unit: "turns (Codex SDK turn.completed events)",
   },
   {
     id: "antigravity",
     name: "Google Antigravity",
     logo: "/agents/antigravity.svg",
     cli: "agy -p",
+    turns_unit: "agent_response steps (agy stream-json step_update events)",
   },
   {
     id: "hermes",
     name: "Nous Hermes Agent",
     logo: "/agents/hermes.svg",
     cli: "hermes -z",
+    turns_unit: "main-loop API calls (usage file api_calls)",
   },
 ];
 
@@ -160,55 +171,48 @@ function agentRuns(results: Map<AgentId, AgentTaskRuns>, agent: AgentId): AgentT
   return runs;
 }
 
+/** The oracle's answers, as repository-relative paths. */
 interface GroundTruth {
   totalDependents: number;
   directImporters: string[];
   tests: string[];
   top5Hubs: string[];
   envDecls: number;
-  envKeyFiles: string[];
+  envFiles: string[];
 }
 
 // Answers are graded against the TypeScript oracle `scripts/measure-oracle.mts` measured on the
 // same corpus commit, never against codemap's own output.
-const oracle: unknown = JSON.parse(readFileSync(ORACLE_FILE, "utf8"));
-if (!validateOracleReport(oracle)) {
-  throw new Error(
-    `${ORACLE_FILE} fails its schema: ${ajv2020.errorsText(validateOracleReport.errors)}`,
-  );
-}
+const oracle = readOracleReport();
 if (
   oracle.corpus_commit !== REACT_COMMIT ||
   oracle.target !== PIPELINE_PATH ||
   oracle.hubs.focus !== COMPILER_SRC
 ) {
   throw new Error(
-    `${ORACLE_FILE} measured ${oracle.target} and ${oracle.hubs.focus} at ${oracle.corpus_commit}, not ${PIPELINE_PATH} and ${COMPILER_SRC} at ${REACT_COMMIT}; run npm run bench:oracle`,
+    `oracle-measurements.json measured ${oracle.target} and ${oracle.hubs.focus} at ${oracle.corpus_commit}, not ${PIPELINE_PATH} and ${COMPILER_SRC} at ${REACT_COMMIT}; run npm run bench:oracle`,
   );
 }
 const symbolOracle = oracle.symbols.find((lookup) => lookup.query === SYMBOL_QUERY);
 if (symbolOracle === undefined) {
-  throw new Error(`${ORACLE_FILE} measured no "${SYMBOL_QUERY}" symbol query`);
+  throw new Error(`oracle-measurements.json measured no "${SYMBOL_QUERY}" symbol query`);
 }
-const GRADED_AGAINST = `typescript ${oracle.typescript_version} oracle at ${oracle.corpus_commit}`;
-// Answers name files by their last path segments, so the paths are matched by those segments.
+const GRADED_AGAINST = `file-path recall against the typescript ${oracle.typescript_version} oracle at ${oracle.corpus_commit}`;
 // Symbol items are `path:line` (OracleSymbolQuery.declarations).
 const groundTruth: GroundTruth = {
   totalDependents: oracle.transitive_dependents.oracle_items.length,
-  directImporters: oracle.direct_importers.oracle_items.map((p) =>
-    posix.join(posix.basename(posix.dirname(p)), posix.basename(p)),
-  ),
-  tests: oracle.covering_tests.oracle_items.map((p) => posix.basename(p)),
+  directImporters: oracle.direct_importers.oracle_items,
+  tests: oracle.covering_tests.oracle_items,
   top5Hubs: oracle.hubs.oracle_ranking.slice(0, 5).map((hub) => hub.path),
   envDecls: symbolOracle.declarations.oracle_items.length,
-  envKeyFiles: [
+  envFiles: [
     ...new Set(
       symbolOracle.declarations.oracle_items.map((item) => {
         const pathEnd = item.lastIndexOf(":");
         if (pathEnd < 1) {
-          throw new Error(`${ORACLE_FILE}: symbol item "${item}" is not path:line`);
+          throw new Error(`oracle-measurements.json: symbol item "${item}" is not path:line`);
         }
-        return posix.basename(item.slice(0, pathEnd));
+        return item.slice(0, pathEnd);
       }),
     ),
   ],
@@ -217,54 +221,69 @@ if (
   groundTruth.directImporters.length === 0 ||
   groundTruth.tests.length === 0 ||
   groundTruth.top5Hubs.length === 0 ||
-  groundTruth.envKeyFiles.length === 0
+  groundTruth.envFiles.length === 0
 ) {
-  throw new Error(`${ORACLE_FILE} leaves a graded list empty, and its grade would divide by zero`);
+  throw new Error(
+    "oracle-measurements.json leaves a graded list empty, and its grade would divide by zero",
+  );
 }
 
 const WORD_SEGMENTER = new Intl.Segmenter("en", { granularity: "word" });
 
-function parseArgs(argv: string[]): CliOptions {
-  const opts: CliOptions = {
-    only: null,
-    tasks: null,
-    merge: false,
-    payloadsOnly: false,
-    timeoutMs: 540_000,
-  };
-  for (let i = 0; i < argv.length; i += 1) {
-    const a = argv[i];
-    const next = argv[i + 1];
-    if (a === "--only" && next) {
-      i += 1;
-      opts.only = next.split(",").map((value) => {
-        const id = ALL_AGENTS.find((agent) => agent === value.trim());
-        if (id === undefined) {
-          throw new Error(`Unknown agent "${value}"; expected one of ${ALL_AGENTS.join(", ")}`);
-        }
-        return id;
-      });
-    } else if (a === "--tasks" && next) {
-      i += 1;
-      opts.tasks = next.split(",").map((value) => {
-        const task = TASKS.find((entry) => entry.id === value.trim());
-        if (task === undefined) {
-          throw new Error(
-            `Unknown task "${value}"; expected one of ${TASKS.map((entry) => entry.id).join(", ")}`,
-          );
-        }
-        return task.id;
-      });
-    } else if (a === "--merge") {
-      opts.merge = true;
-    } else if (a === "--payloads-only") {
-      opts.payloadsOnly = true;
-    } else if (a === "--timeout-sec" && next) {
-      i += 1;
-      opts.timeoutMs = Number(next) * 1000;
-    }
+function readOptions(argv: string[]): CliOptions {
+  const { values } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: false,
+    options: {
+      only: { type: "string" },
+      tasks: { type: "string" },
+      merge: { type: "boolean", default: false },
+      "payloads-only": { type: "boolean", default: false },
+      "timeout-sec": { type: "string", default: "540" },
+    },
+  });
+  const seconds = Number(values["timeout-sec"]);
+  if (!Number.isInteger(seconds) || seconds <= 0) {
+    throw new Error(
+      `--timeout-sec must be a whole number of seconds, got "${values["timeout-sec"]}"`,
+    );
   }
-  return opts;
+  return {
+    only:
+      values.only === undefined
+        ? null
+        : values.only.split(",").map((value) => {
+            const id = ALL_AGENTS.find((agent) => agent === value.trim());
+            if (id === undefined) {
+              throw new Error(`Unknown agent "${value}"; expected one of ${ALL_AGENTS.join(", ")}`);
+            }
+            return id;
+          }),
+    tasks:
+      values.tasks === undefined
+        ? null
+        : values.tasks.split(",").map((value) => {
+            const task = TASKS.find((entry) => entry.id === value.trim());
+            if (task === undefined) {
+              throw new Error(
+                `Unknown task "${value}"; expected one of ${TASKS.map((entry) => entry.id).join(", ")}`,
+              );
+            }
+            return task.id;
+          }),
+    merge: values.merge,
+    payloadsOnly: values["payloads-only"],
+    timeoutMs: seconds * 1000,
+  };
+}
+
+/** The binary `CODEMAP_BIN` names: what `--version` prints and the SHA-256 of its bytes. */
+function codemapBinary(): CodemapBinary {
+  return {
+    version: execFileSync(CODEMAP_BIN, ["--version"], { encoding: "utf8" }).trim(),
+    sha256: createHash("sha256").update(readFileSync(CODEMAP_BIN)).digest("hex"),
+  };
 }
 
 function agentVersion(agent: AgentId): string {
@@ -454,51 +473,76 @@ function measurePayloadBpe(): PayloadMetrics {
 
 let savedGitExclude: string | null = null;
 
+let trackedCache: string[] | null = null;
+
+/** The corpus's tracked files, which decide whether a partial path names one file. */
+function trackedFiles(): string[] {
+  trackedCache ??= execFileSync("git", ["-C", REACT_CORPUS, "ls-files", "-z"], {
+    encoding: "utf8",
+    maxBuffer: MAX_OUTPUT_BYTES,
+  })
+    .split("\0")
+    .filter((p) => p.length > 0);
+  return trackedCache;
+}
+
+/** A graded list: how many of its files the answer names, out of how many. */
+interface Found {
+  hits: number;
+  of: number;
+}
+
+function found(text: string, expected: string[]): Found {
+  return {
+    hits: expected.filter((p) => namesFile(text, p, trackedFiles())).length,
+    of: expected.length,
+  };
+}
+
+/** The share of every listed file that the answer names, in percent. */
+function recallPct(...lists: Found[]): number {
+  const hits = lists.reduce((sum, list) => sum + list.hits, 0);
+  const of = lists.reduce((sum, list) => sum + list.of, 0);
+  return Number(((hits / of) * 100).toFixed(1));
+}
+
+/**
+ * Grades an answer by file-path recall: the share of the oracle's files for the task that the
+ * answer names unambiguously. A count the task asks for is reported in `accuracy_detail` and does
+ * not enter the recall.
+ */
 function gradeAnswer(
   taskId: TaskId,
   answerText: string,
-): { recall_pct: number | null; accuracy_detail: string; graded_against: string } {
-  const txt = answerText;
+): { recall_pct: number; accuracy_detail: string; graded_against: string } {
   const answerWords = new Set(
-    [...WORD_SEGMENTER.segment(txt)]
+    [...WORD_SEGMENTER.segment(answerText)]
       .filter((segment) => segment.isWordLike === true)
       .map((segment) => segment.segment),
   );
   if (taskId === "blast_radius") {
-    const hasExact = answerWords.has(String(groundTruth.totalDependents));
-    const directHits = groundTruth.directImporters.filter((p) => txt.includes(p)).length;
-    const testHits = groundTruth.tests.filter((p) => txt.includes(p)).length;
-    const directRatio = directHits / groundTruth.directImporters.length;
-    const testRatio = testHits / groundTruth.tests.length;
-    const score = (hasExact ? 40 : 0) + directRatio * 30 + testRatio * 30;
+    const hasCount = answerWords.has(String(groundTruth.totalDependents));
+    const direct = found(answerText, groundTruth.directImporters);
+    const tests = found(answerText, groundTruth.tests);
     return {
-      recall_pct: Number(score.toFixed(1)),
-      accuracy_detail: `${String(groundTruth.totalDependents)}=${hasExact ? "yes" : "no"}, direct=${String(directHits)}/${String(groundTruth.directImporters.length)}, tests=${String(testHits)}/${String(groundTruth.tests.length)}`,
+      recall_pct: recallPct(direct, tests),
+      accuracy_detail: `count ${String(groundTruth.totalDependents)}=${hasCount ? "yes" : "no"}, direct=${String(direct.hits)}/${String(direct.of)}, tests=${String(tests.hits)}/${String(tests.of)}`,
       graded_against: GRADED_AGAINST,
     };
   }
   if (taskId === "package_map") {
-    const hubs = groundTruth.top5Hubs;
-    const matched = hubs.filter((p) => {
-      const base = posix.basename(p);
-      const prefix = `${COMPILER_SRC}/`;
-      const short = p.startsWith(prefix) ? p.slice(prefix.length) : p;
-      return txt.includes(short) || txt.includes(base);
-    }).length;
-    const score = (matched / hubs.length) * 100;
+    const hubs = found(answerText, groundTruth.top5Hubs);
     return {
-      recall_pct: Number(score.toFixed(1)),
-      accuracy_detail: `top5_hubs=${String(matched)}/${String(hubs.length)}`,
+      recall_pct: recallPct(hubs),
+      accuracy_detail: `top5_hubs=${String(hubs.hits)}/${String(hubs.of)}`,
       graded_against: GRADED_AGAINST,
     };
   }
   const hasCount = answerWords.has(String(groundTruth.envDecls));
-  const fileHits = groundTruth.envKeyFiles.filter((p) => txt.includes(p)).length;
-  const keyRatio = fileHits / groundTruth.envKeyFiles.length;
-  const score = (hasCount ? 40 : 0) + keyRatio * 60;
+  const files = found(answerText, groundTruth.envFiles);
   return {
-    recall_pct: Number(score.toFixed(1)),
-    accuracy_detail: `exact${String(groundTruth.envDecls)}=${hasCount ? "yes" : "no"}, key_files=${String(fileHits)}/${String(groundTruth.envKeyFiles.length)}`,
+    recall_pct: recallPct(files),
+    accuracy_detail: `count ${String(groundTruth.envDecls)}=${hasCount ? "yes" : "no"}, files=${String(files.hits)}/${String(files.of)}`,
     graded_against: GRADED_AGAINST,
   };
 }
@@ -527,7 +571,7 @@ function setupWorktrees(): void {
   }
 
   console.log(
-    `   ✓ Grading against the ${GRADED_AGAINST}: ${String(groundTruth.totalDependents)} dependents, ${String(groundTruth.tests.length)} tests, top-5 hubs (${groundTruth.top5Hubs.map((p) => posix.basename(p)).join(", ")}), ${String(groundTruth.envDecls)} ${SYMBOL_QUERY} decls`,
+    `   ✓ Grading by ${GRADED_AGAINST}: ${String(groundTruth.totalDependents)} dependents, ${String(groundTruth.tests.length)} tests, top-5 hubs (${groundTruth.top5Hubs.join(", ")}), ${String(groundTruth.envDecls)} ${SYMBOL_QUERY} decls`,
   );
 
   // Stage canonical Codex workspace skill and canonical Antigravity workspace plugin (zero .agents/, zero hooks.json)
@@ -578,6 +622,7 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     abortController.abort();
   }, timeoutMs);
   let result: SDKResultMessage | null = null;
+  let mainModel: string | undefined;
   let toolCalls = 0;
   let codemapCalls = 0;
   const steps = new Map<string, RunStep>();
@@ -610,6 +655,8 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
     })) {
       if (message.type === "result") {
         result = message;
+      } else if (message.type === "system" && message.subtype === "init") {
+        mainModel = message.model;
       } else if (message.type === "assistant") {
         const usage = message.message.usage;
         if (usage.cache_creation_input_tokens === null || usage.cache_read_input_tokens === null) {
@@ -645,25 +692,36 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
   if (!result) {
     throw new Error(`claude [${mode}/${task.id}] produced no result message`);
   }
+  // A run that did not answer is a failure, not a graded answer.
+  if (result.subtype !== "success") {
+    throw new Error(
+      `claude [${mode}/${task.id}] ended ${result.subtype}: ${result.errors.join("; ")}`,
+    );
+  }
+  if (mainModel === undefined) {
+    throw new Error(`claude [${mode}/${task.id}] sent no init message naming its model`);
+  }
 
-  const inputUncached = result.usage.input_tokens;
-  const cacheCreate = result.usage.cache_creation_input_tokens;
-  const cacheRead = result.usage.cache_read_input_tokens;
-  const outputTokens = result.usage.output_tokens;
-
-  const freshInput = inputUncached + cacheCreate;
+  // `result.usage` covers the main loop only; `modelUsage` covers every model call the run made
+  // (`sdk.d.ts`: "Prefer modelUsage for token/cost accounting").
+  const usages: ModelUsage[] = Object.values(result.modelUsage);
+  const sum = (pick: (usage: ModelUsage) => number): number =>
+    usages.reduce((total, usage) => total + pick(usage), 0);
+  const freshInput =
+    sum((usage) => usage.inputTokens) + sum((usage) => usage.cacheCreationInputTokens);
+  const cacheRead = sum((usage) => usage.cacheReadInputTokens);
+  const outputTokens = sum((usage) => usage.outputTokens);
   const totalTokens = freshInput + cacheRead + outputTokens;
   const freshTokens = freshInput + outputTokens;
-  const modelIds = Object.keys(result.modelUsage);
-  const model = modelIds[0];
-  const fullAnswer = result.subtype === "success" ? result.result : result.errors.join("\n");
+  const fullAnswer = result.result;
   const grade = gradeAnswer(task.id, fullAnswer);
 
   return {
     agent: "claude",
     mode,
     task: task.id,
-    model,
+    model: mainModel,
+    models: Object.keys(result.modelUsage).toSorted(),
     total_tokens: totalTokens,
     fresh_tokens: freshTokens,
     fresh_input_tokens: freshInput,
@@ -744,6 +802,9 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
       `codex [${mode}/${task.id}] reported ${String(cachedInput)} cached of ${String(totalInputAll)} input tokens`,
     );
   }
+  if (lastMessage.length === 0) {
+    throw new Error(`codex [${mode}/${task.id}] completed without an agent message`);
+  }
   const freshInput = totalInputAll - cachedInput;
   const totalTokens = totalInputAll + outputTokens;
   const freshTokens = freshInput + outputTokens;
@@ -783,7 +844,15 @@ async function runAntigravity(
   const startedAt = performance.now();
   const { stdout } = await promisify(execFile)(
     "agy",
-    ["-p", task.prompt, "--sandbox", "--output-format", "stream-json", "--print-timeout", "5m"],
+    [
+      "-p",
+      task.prompt,
+      "--sandbox",
+      "--output-format",
+      "stream-json",
+      "--print-timeout",
+      `${String(Math.ceil(timeoutMs / 1000))}s`,
+    ],
     { cwd, env, timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES },
   );
   const durationMs = Math.round(performance.now() - startedAt);
@@ -833,11 +902,21 @@ async function runAntigravity(
   }
   const convId = result.conversation_id;
   const fullAnswer = result.response;
-  const freshInput = result.usage.input_tokens;
-  const cachedInput = result.usage.cache_read_tokens;
-  const outputTokens = result.usage.output_tokens;
-
-  const totalTokens = freshInput + cachedInput + outputTokens;
+  // In every envelope of headless.md, `total_tokens` is `input_tokens + output_tokens`: the cache
+  // reads are part of `input_tokens`, and the thinking tokens part of `output_tokens`.
+  const usage = result.usage;
+  if (
+    usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
+    usage.cache_read_tokens > usage.input_tokens
+  ) {
+    throw new Error(
+      `agy [${mode}/${task.id}] usage ${JSON.stringify(usage)} breaks headless.md's total = input + output with cache reads inside input`,
+    );
+  }
+  const cachedInput = usage.cache_read_tokens;
+  const outputTokens = usage.output_tokens;
+  const freshInput = usage.input_tokens - cachedInput;
+  const totalTokens = usage.total_tokens;
   const freshTokens = freshInput + outputTokens;
   const grade = gradeAnswer(task.id, fullAnswer);
 
@@ -925,11 +1004,24 @@ async function runHermes(
       `hermes [${mode}/${task.id}] usage file differs from its declared keys: ${ajv2020.errorsText(validateHermesUsage.errors)}`,
     );
   }
-  const cachedInput = report.cache_read_tokens;
-  const outputTokens = report.output_tokens;
-  const freshInput = report.input_tokens + report.cache_write_tokens;
+  if (report.failed || !report.completed) {
+    throw new Error(
+      `hermes [${mode}/${task.id}] did not complete: ${report.turn_exit_reason} (failed=${String(report.failed)}, interrupted=${String(report.interrupted)})`,
+    );
+  }
+  // The main-loop keys exclude auxiliary calls (title generation, compression, ...); Hermes adds
+  // them in `auxiliary` and bills on `total_including_auxiliary` (`hermes_cli/oneshot.py`).
+  const aux = report.auxiliary;
+  const cachedInput = report.cache_read_tokens + (aux?.cache_read_tokens ?? 0);
+  const outputTokens = report.output_tokens + (aux?.output_tokens ?? 0);
+  const freshInput =
+    report.input_tokens +
+    report.cache_write_tokens +
+    (aux?.input_tokens ?? 0) +
+    (aux?.cache_write_tokens ?? 0);
   const totalTokens = freshInput + cachedInput + outputTokens;
   const freshTokens = freshInput + outputTokens;
+  const costUsd = report.total_including_auxiliary?.estimated_cost_usd ?? report.estimated_cost_usd;
   const fullAnswer = stdout.trim();
   const grade = gradeAnswer(task.id, fullAnswer);
 
@@ -946,7 +1038,7 @@ async function runHermes(
     output_tokens: outputTokens,
     turns: report.api_calls,
     duration_ms: durationMs,
-    cost_usd: Number(report.estimated_cost_usd.toFixed(4)),
+    cost_usd: Number(costUsd.toFixed(4)),
     ...grade,
     answer: fullAnswer,
     answer_preview: fullAnswer.slice(0, 260),
@@ -982,6 +1074,11 @@ async function runWithRetry(
   }
 }
 
+/**
+ * Runs `fn` on each item after the previous one finished. Agent runs are paid and share each
+ * account's rate limit, so they never overlap; Oxlint's `no-await-in-loop` (the `perf` category)
+ * refuses an `await` in a loop body and offers no form for intended sequencing.
+ */
 async function runSequential<T>(
   items: T[],
   fn: (item: T) => Promise<void>,
@@ -993,10 +1090,62 @@ async function runSequential<T>(
   return runSequential(items, fn, idx + 1);
 }
 
+/** One run of `task` in `mode` by `agent`. */
+function runOnce(
+  agent: AgentId,
+  task: BenchTask,
+  mode: RunMode,
+  timeoutMs: number,
+  pinned: HermesModel | null,
+): Promise<RunMetrics> {
+  if (agent === "claude") return runClaude(task, mode, timeoutMs);
+  if (agent === "codex") return runCodex(task, mode, timeoutMs);
+  if (agent === "antigravity") return runAntigravity(task, mode, timeoutMs);
+  if (agent === "hermes") return runHermes(task, mode, timeoutMs, pinned);
+  throw new Error(`No runner for agent ${String(agent)}`);
+}
+
+/**
+ * Runs `task` in both modes for `agent`, storing each run with the binary a codemap run served and
+ * writing a checkpoint after it. Hermes runs codemap first, because its default run pins the
+ * provider and model the codemap run reported.
+ */
+async function runAgentTask(
+  agent: AgentId,
+  task: BenchTask,
+  timeoutMs: number,
+  progress: BenchProgress,
+): Promise<void> {
+  const modes: RunMode[] = agent === "hermes" ? ["codemap", "default"] : ["default", "codemap"];
+  let pinned: HermesModel | null = null;
+  await runSequential(modes, async (mode) => {
+    const run = await runWithRetry(
+      () => runOnce(agent, task, mode, timeoutMs, pinned),
+      `${agent} / ${mode} / ${task.id}`,
+    );
+    agentRuns(progress.results, agent)[mode].set(
+      task.id,
+      mode === "codemap" ? { ...run, codemap: progress.codemap } : run,
+    );
+    await persistCheckpoint(progress);
+    if (agent === "hermes" && mode === "codemap") {
+      if (run.provider === undefined || run.model === undefined) {
+        throw new Error(`hermes / codemap / ${task.id} reported no provider or model`);
+      }
+      pinned = { provider: run.provider, model: run.model };
+    }
+  });
+}
+
+/**
+ * The agent's summary. `stored` is its entry in the report a `--merge` started from: its `note`
+ * stays, and so does the `quota_limited` mark of each task whose runs this invocation kept.
+ */
 function summarizeAgent(
   agentId: AgentId,
   version: string,
   taskRuns: AgentTaskRuns,
+  stored: AgentBenchSummary | undefined,
 ): AgentBenchSummary {
   const byTask: AgentTasks = {};
   let defTotal = 0;
@@ -1018,6 +1167,13 @@ function summarizeAgent(
     const c = taskRuns.codemap.get(t.id);
     if (!d && !c) continue;
     model = c?.model ?? d?.model ?? model;
+    // The runs this invocation kept are the stored objects themselves.
+    const storedComparison = stored?.tasks[t.id];
+    const kept =
+      storedComparison !== undefined &&
+      (d ?? null) === storedComparison.default &&
+      (c ?? null) === storedComparison.codemap;
+    const quotaLimited = kept ? storedComparison.quota_limited : undefined;
     if (d && c) {
       if (
         d.total_tokens === 0 ||
@@ -1036,7 +1192,13 @@ function summarizeAgent(
       cmTurns += c.turns;
       defMs += d.duration_ms;
       cmMs += c.duration_ms;
-      if (typeof d.recall_pct === "number" && typeof c.recall_pct === "number") {
+      // Averaged only over runs this grader graded, so no average mixes two definitions.
+      if (
+        typeof d.recall_pct === "number" &&
+        typeof c.recall_pct === "number" &&
+        d.graded_against === GRADED_AGAINST &&
+        c.graded_against === GRADED_AGAINST
+      ) {
         defRecallSum += d.recall_pct;
         cmRecallSum += c.recall_pct;
         recallCount += 1;
@@ -1044,6 +1206,7 @@ function summarizeAgent(
       byTask[t.id] = {
         default: d,
         codemap: c,
+        quota_limited: quotaLimited,
         total_reduction_pct: Number(
           (((d.total_tokens - c.total_tokens) / d.total_tokens) * 100).toFixed(1),
         ),
@@ -1054,7 +1217,7 @@ function summarizeAgent(
         fresh_ratio: Number((d.fresh_tokens / c.fresh_tokens).toFixed(2)),
       };
     } else {
-      byTask[t.id] = { default: d ?? null, codemap: c ?? null };
+      byTask[t.id] = { default: d ?? null, codemap: c ?? null, quota_limited: quotaLimited };
     }
   }
 
@@ -1070,6 +1233,7 @@ function summarizeAgent(
     cli_version: version,
     model,
     completed_task_count: completedTaskCount,
+    note: stored?.note,
     aggregate: {
       default_total_tokens: defTotal,
       codemap_total_tokens: cmTotal,
@@ -1099,6 +1263,7 @@ interface BenchProgress {
   existingAgents: BenchAgents;
   payloads: PayloadMetrics;
   indexedFiles: number;
+  codemap: CodemapBinary;
   versions: Map<AgentId, string>;
   results: Map<AgentId, AgentTaskRuns>;
   selectedAgents: AgentId[];
@@ -1108,6 +1273,7 @@ async function persistCheckpoint({
   existingAgents,
   payloads,
   indexedFiles,
+  codemap,
   versions,
   results,
   selectedAgents,
@@ -1120,7 +1286,7 @@ async function persistCheckpoint({
       if (version === undefined) {
         throw new Error(`No version recorded for ${a}`);
       }
-      agentsMap[a] = summarizeAgent(a, version, r);
+      agentsMap[a] = summarizeAgent(a, version, r, existingAgents[a]);
     }
   }
   const orderedAgents: BenchAgents = {};
@@ -1138,6 +1304,7 @@ async function persistCheckpoint({
       commit: REACT_COMMIT,
       indexed_files: indexedFiles,
     },
+    codemap,
     tasks: TASKS.map(({ id, label, short }) => ({ id, label, short })),
     payloads,
     agents: orderedAgents,
@@ -1153,7 +1320,7 @@ async function persistCheckpoint({
 }
 
 async function main(): Promise<void> {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = readOptions(process.argv.slice(2));
   if (!existsSync(CODEMAP_BIN)) {
     throw new Error(`Missing release binary at ${CODEMAP_BIN}. Run: cargo build --release`);
   }
@@ -1162,6 +1329,15 @@ async function main(): Promise<void> {
       `Missing React corpus at ${REACT_CORPUS}. Run: cargo run --release --example agent_vs_codemap`,
     );
   }
+  const corpusHead = execFileSync("git", ["-C", REACT_CORPUS, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
+  if (corpusHead !== REACT_COMMIT) {
+    throw new Error(
+      `${REACT_CORPUS} is at ${corpusHead}, not the measured corpus commit ${REACT_COMMIT}`,
+    );
+  }
+  const codemap = codemapBinary();
 
   let existingAgents: BenchAgents = {};
   if (opts.merge && existsSync(OUT_FILE)) {
@@ -1182,6 +1358,7 @@ async function main(): Promise<void> {
         existingAgents,
         payloads,
         indexedFiles,
+        codemap,
         versions: new Map(),
         results: new Map(),
         selectedAgents: [],
@@ -1223,6 +1400,7 @@ async function main(): Promise<void> {
     existingAgents,
     payloads,
     indexedFiles,
+    codemap,
     versions,
     results,
     selectedAgents,
@@ -1236,147 +1414,27 @@ async function main(): Promise<void> {
       `\n[3/4] Running headless benchmarks across [${selectedAgents.join(", ")}] on ${String(selectedTasks.length)} tasks...`,
     );
 
-    const pipelines: (() => Promise<void>)[] = [];
-
-    if (selectedAgents.includes("claude")) {
-      pipelines.push(async () => {
-        try {
-          await runSequential(selectedTasks, async (task) => {
-            agentRuns(results, "claude").default.set(
-              task.id,
-              await runWithRetry(
-                () => runClaude(task, "default", opts.timeoutMs),
-                `claude / default / ${task.id}`,
-              ),
-            );
-            await persistCheckpoint(progress);
-            agentRuns(results, "claude").codemap.set(
-              task.id,
-              await runWithRetry(
-                () => runClaude(task, "codemap", opts.timeoutMs),
-                `claude / codemap / ${task.id}`,
-              ),
-            );
-            await persistCheckpoint(progress);
-          });
-        } catch (err: unknown) {
-          failures.push({
-            agent: "claude",
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      });
-    }
-
-    if (selectedAgents.includes("codex")) {
-      pipelines.push(async () => {
-        try {
-          await runSequential(selectedTasks, async (task) => {
-            agentRuns(results, "codex").default.set(
-              task.id,
-              await runWithRetry(
-                () => runCodex(task, "default", opts.timeoutMs),
-                `codex / default / ${task.id}`,
-              ),
-            );
-            await persistCheckpoint(progress);
-            agentRuns(results, "codex").codemap.set(
-              task.id,
-              await runWithRetry(
-                () => runCodex(task, "codemap", opts.timeoutMs),
-                `codex / codemap / ${task.id}`,
-              ),
-            );
-            await persistCheckpoint(progress);
-          });
-        } catch (err: unknown) {
-          failures.push({
-            agent: "codex",
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      });
-    }
-
-    if (selectedAgents.includes("antigravity")) {
-      pipelines.push(async () => {
-        try {
-          await runSequential(selectedTasks, async (task) => {
-            agentRuns(results, "antigravity").default.set(
-              task.id,
-              await runWithRetry(
-                () => runAntigravity(task, "default", opts.timeoutMs),
-                `antigravity / default / ${task.id}`,
-              ),
-            );
-            await persistCheckpoint(progress);
-            agentRuns(results, "antigravity").codemap.set(
-              task.id,
-              await runWithRetry(
-                () => runAntigravity(task, "codemap", opts.timeoutMs),
-                `antigravity / codemap / ${task.id}`,
-              ),
-            );
-            await persistCheckpoint(progress);
-          });
-        } catch (err: unknown) {
-          failures.push({
-            agent: "antigravity",
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      });
-    }
-
-    if (selectedAgents.includes("hermes")) {
-      pipelines.push(async () => {
-        try {
+    await runSequential(selectedAgents, async (agent) => {
+      try {
+        if (agent === "hermes") {
           execFileSync("hermes", ["gateway", "ensure"], { stdio: "pipe", timeout: 30_000 });
           // `#<path>` installs, and scans, only that subdirectory (Hermes
           // `hermes_cli/plugins_cmd.py`, `_resolve_git_url`).
           execFileSync(
             "hermes",
             ["plugins", "install", "--enable", `file://${REPO_ROOT}#hermes/ast-codemap`],
-            {
-              stdio: "pipe",
-              timeout: 60_000,
-            },
+            { stdio: "pipe", timeout: 60_000 },
           );
           hermesInstalled = true;
           execFileSync("hermes", ["gateway", "restart"], { stdio: "pipe", timeout: 30_000 });
-          await runSequential(selectedTasks, async (task) => {
-            const withCodemap = await runWithRetry(
-              () => runHermes(task, "codemap", opts.timeoutMs, null),
-              `hermes / codemap / ${task.id}`,
-            );
-            agentRuns(results, "hermes").codemap.set(task.id, withCodemap);
-            await persistCheckpoint(progress);
-            if (withCodemap.provider === undefined || withCodemap.model === undefined) {
-              throw new Error(`hermes / codemap / ${task.id} reported no provider or model`);
-            }
-            const pinned: HermesModel = {
-              provider: withCodemap.provider,
-              model: withCodemap.model,
-            };
-            agentRuns(results, "hermes").default.set(
-              task.id,
-              await runWithRetry(
-                () => runHermes(task, "default", opts.timeoutMs, pinned),
-                `hermes / default / ${task.id}`,
-              ),
-            );
-            await persistCheckpoint(progress);
-          });
-        } catch (err: unknown) {
-          failures.push({
-            agent: "hermes",
-            error: err instanceof Error ? err.message : String(err),
-          });
         }
-      });
-    }
-
-    await runSequential(pipelines, (runPipeline) => runPipeline());
+        await runSequential(selectedTasks, (task) =>
+          runAgentTask(agent, task, opts.timeoutMs, progress),
+        );
+      } catch (err: unknown) {
+        failures.push({ agent, error: err instanceof Error ? err.message : String(err) });
+      }
+    });
   } finally {
     try {
       if (hermesInstalled) {
