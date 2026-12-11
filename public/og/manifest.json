@@ -2,7 +2,7 @@
   "version": "0.4.0",
   "benchmarks_sha256": "3fde8810bfd1a3498d2e903a010dbf4b39c8f6d42dc8a8118393ace77afac0dd",
   "visual_widgets_sha256": "672e639e598ae2eb300f599c0be385e82e1539b1428189bbf6c59d4a606adb37",
-  "oracle_sha256": "361bf70c8b4131dda0c5273252a3525cec6e23a2c4f18648999a14d61c881dd3",
+  "oracle_sha256": "23deb1244c1cc1e2654ead505fb37054ec581577e5d04070378524357422f1a7",
   "cards": [
     {
       "file": "social-card.png",
