@@ -6,15 +6,16 @@
 //! request follow Oxc's `oxc_language_server` (MIT; see `LICENSE-oxc`).
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     path::Path,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
 use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::OptionalExtension;
 use tower_lsp_server::{
     Client, LanguageServer, LspService, Server,
     gen_lsp_types::{
@@ -64,28 +65,46 @@ fn file_diagnostics(indexer: &Indexer, path: &Path) -> Result<Vec<Diagnostic>> {
             repo.root.display()
         );
     };
-    let store = indexer.synced_store(&repo)?;
-    let problems = inventory::file_problems(store.conn(), &repo, &rel)?;
-    if problems.is_empty() {
-        return Ok(Vec::new());
-    }
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    problems
-        .into_iter()
-        .map(|p| {
-            let range =
-                line_range(&text, p.line).ok_or_else(|| anyhow!("{rel} has no line {}", p.line))?;
-            Ok(Diagnostic {
-                range,
-                severity: Some(DiagnosticSeverity::Error),
-                source: Some("codemap".to_string()),
-                message: Message::String(p.problem.to_string()),
-                ..Default::default()
+    // The lines of the problems refer to the content the sync indexed, so the text that places them
+    // is read before the sync and used only when the indexed content hash matches it. A save
+    // between the two reads it again.
+    for _ in 0..READ_ATTEMPTS {
+        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let store = indexer.synced_store(&repo)?;
+        let problems = inventory::file_problems(store.conn(), &repo, &rel)?;
+        if problems.is_empty() {
+            return Ok(Vec::new());
+        }
+        let indexed: Option<Vec<u8>> = store
+            .conn()
+            .query_row("SELECT hash FROM files WHERE path = ?1", [&rel], |r| {
+                r.get(0)
             })
-        })
-        .collect()
+            .optional()?;
+        if indexed.as_deref() != Some(blake3::hash(&bytes).as_bytes().as_slice()) {
+            continue;
+        }
+        let text = String::from_utf8(bytes).with_context(|| format!("{rel} is not UTF-8"))?;
+        return problems
+            .into_iter()
+            .map(|p| {
+                let range = line_range(&text, p.line)
+                    .ok_or_else(|| anyhow!("{rel} has no line {}", p.line))?;
+                Ok(Diagnostic {
+                    range,
+                    severity: Some(DiagnosticSeverity::Error),
+                    source: Some("codemap".to_string()),
+                    message: Message::String(p.problem.to_string()),
+                    ..Default::default()
+                })
+            })
+            .collect();
+    }
+    bail!("{rel} changed during each of {READ_ATTEMPTS} reads")
 }
+
+/// How many times [`file_diagnostics`] reads a file that changes while it is indexed.
+const READ_ATTEMPTS: usize = 3;
 
 /// The LSP range that covers line `line` of `text`. The index counts lines from 1 and ends a line
 /// at `\n`; LSP counts from 0, also ends a line at a lone `\r`, and measures a column in UTF-16
@@ -114,24 +133,32 @@ struct Backend {
     client: Client,
     indexer: Arc<Indexer>,
     support: OnceLock<ClientSupport>,
-    /// Open documents. In push mode their diagnostics are published again when a file is saved
-    /// or a config file changes, and cleared at shutdown. The framework runs several handlers at
-    /// once (`tower-lsp-server` `transport.rs`, `buffer_unordered`), so every publish holds this
-    /// lock while it sends: a publish that finishes after a close then finds the document closed.
-    open: tokio::sync::Mutex<HashSet<Uri>>,
+    /// Open documents, each with the number of the last publish started for it. In push mode
+    /// their diagnostics are published again when a file is saved or a config file changes, and
+    /// cleared at shutdown. The framework runs several handlers at once (`tower-lsp-server`
+    /// `transport.rs`, `buffer_unordered`), so a publish sends only while it holds this lock and
+    /// is still the document's last: one that finishes after a close, or after a later publish
+    /// for the same document, sends nothing.
+    open: tokio::sync::Mutex<HashMap<Uri, u64>>,
+    /// The number of the next publish.
+    next_publish: AtomicU64,
     /// Set by the `shutdown` request. LSP requires exit code 1 when the session ends without it.
     shut_down: Arc<AtomicBool>,
 }
 
 impl Backend {
-    /// The framework answers every request that arrives before `initialize` itself and calls no
-    /// handler for it (`tower-lsp-server` `service/layers.rs`, `Normal::call`), so a handler
-    /// that runs without this value is a defect in this module.
-    fn support(&self) -> ClientSupport {
-        *self
-            .support
-            .get()
-            .expect("a handler ran before `initialize` set the client's support")
+    /// What the client supports. The framework answers every request that arrives before
+    /// `initialize` itself and calls no handler for it (`tower-lsp-server` `service/layers.rs`,
+    /// `Normal::call`), so a handler that finds no value reports it as a defect in this module.
+    async fn support(&self) -> Option<ClientSupport> {
+        let support = self.support.get().copied();
+        if support.is_none() {
+            self.report(anyhow!(
+                "a handler ran before `initialize` set the client's support"
+            ))
+            .await;
+        }
+        support
     }
 
     async fn report(&self, e: anyhow::Error) {
@@ -151,12 +178,19 @@ impl Backend {
             .context("the diagnostics task failed")?
     }
 
-    /// Publish the diagnostics of `uri` if it is still open when they are ready.
+    /// Publish the diagnostics of `uri` if, when they are ready, it is still open and no later
+    /// publish for it has started. The diagnostics describe the file on disk, which LSP versions
+    /// do not number (the server takes no `didChange`), so they carry no `version`.
     async fn publish(&self, uri: Uri) {
+        let number = self.next_publish.fetch_add(1, Ordering::Relaxed);
+        match self.open.lock().await.get_mut(&uri) {
+            Some(last) => *last = number,
+            None => return,
+        }
         match self.diagnostics(&uri).await {
             Ok(items) => {
                 let open = self.open.lock().await;
-                if open.contains(&uri) {
+                if open.get(&uri) == Some(&number) {
                     self.client.publish_diagnostics(uri, items, None).await;
                 }
             }
@@ -167,10 +201,38 @@ impl Backend {
     /// Publish the diagnostics of every open document again. A save or a config change can
     /// change what resolves in any of them, not only in the file that changed.
     async fn publish_open(&self) {
-        let uris: Vec<Uri> = self.open.lock().await.iter().cloned().collect();
+        let uris: Vec<Uri> = self.open.lock().await.keys().cloned().collect();
         for uri in uris {
             self.publish(uri).await;
         }
+    }
+}
+
+/// The `initialize` answer for a client that supports `support`.
+fn initialize_result(support: ClientSupport) -> InitializeResult {
+    InitializeResult {
+        server_info: Some(ServerInfo {
+            name: "codemap".to_string(),
+            version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        }),
+        capabilities: ServerCapabilities {
+            text_document_sync: Some(TextDocumentSync::Options(TextDocumentSyncOptions {
+                open_close: Some(true),
+                save: Some(Save::SaveOptions(SaveOptions {
+                    include_text: Some(false),
+                })),
+                ..Default::default()
+            })),
+            // An import resolves or not depending on other files, so the client pulls a document
+            // again when another one changes.
+            diagnostic_provider: support.pull.then(|| {
+                DiagnosticProvider::DiagnosticOptions(DiagnosticOptions {
+                    inter_file_dependencies: true,
+                    ..Default::default()
+                })
+            }),
+            ..Default::default()
+        },
     }
 }
 
@@ -190,37 +252,17 @@ impl LanguageServer for Backend {
             .and_then(|w| w.did_change_watched_files.as_ref())
             .and_then(|f| f.dynamic_registration)
             == Some(true);
-        self.support
-            .set(ClientSupport { pull, watch })
-            .map_err(|_| jsonrpc::Error::invalid_request())?;
-        Ok(InitializeResult {
-            server_info: Some(ServerInfo {
-                name: "codemap".to_string(),
-                version: Some(env!("CARGO_PKG_VERSION").to_string()),
-            }),
-            capabilities: ServerCapabilities {
-                text_document_sync: Some(TextDocumentSync::Options(TextDocumentSyncOptions {
-                    open_close: Some(true),
-                    save: Some(Save::SaveOptions(SaveOptions {
-                        include_text: Some(false),
-                    })),
-                    ..Default::default()
-                })),
-                // An import resolves or not depending on other files, so the client pulls a
-                // document again when another one changes.
-                diagnostic_provider: pull.then(|| {
-                    DiagnosticProvider::DiagnosticOptions(DiagnosticOptions {
-                        inter_file_dependencies: true,
-                        ..Default::default()
-                    })
-                }),
-                ..Default::default()
-            },
-        })
+        // "The initialize request may only be sent once" (LSP 3.17). The framework rejects a
+        // second one that arrives after the first is answered, but runs one that arrives while the
+        // first is still running, and sets its state back to uninitialized when that call fails
+        // (`tower-lsp-server` `service/layers.rs`, `InitializeService::call`), which would refuse
+        // every later request. So a concurrent second call gets the first call's answer.
+        let support = *self.support.get_or_init(|| ClientSupport { pull, watch });
+        Ok(initialize_result(support))
     }
 
     async fn initialized(&self, _: InitializedParams) {
-        if !self.support().watch {
+        if !self.support().await.is_some_and(|s| s.watch) {
             return;
         }
         let options = DidChangeWatchedFilesRegistrationOptions {
@@ -256,10 +298,11 @@ impl LanguageServer for Backend {
 
     async fn shutdown(&self) -> jsonrpc::Result<()> {
         self.shut_down.store(true, Ordering::Release);
+        let push = self.support().await.is_some_and(|s| !s.pull);
         let mut open = self.open.lock().await;
         let uris = std::mem::take(&mut *open);
-        if !self.support().pull {
-            for uri in uris {
+        if push {
+            for uri in uris.into_keys() {
                 self.client.publish_diagnostics(uri, Vec::new(), None).await;
             }
         }
@@ -268,29 +311,33 @@ impl LanguageServer for Backend {
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         let uri = params.text_document.uri;
-        self.open.lock().await.insert(uri.clone());
-        if !self.support().pull {
+        self.open.lock().await.insert(uri.clone(), 0);
+        if self.support().await.is_some_and(|s| !s.pull) {
             self.publish(uri).await;
         }
     }
 
     async fn did_save(&self, _: DidSaveTextDocumentParams) {
-        if !self.support().pull {
+        if self.support().await.is_some_and(|s| !s.pull) {
             self.publish_open().await;
         }
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri;
+        let push = self.support().await.is_some_and(|s| !s.pull);
         let mut open = self.open.lock().await;
         open.remove(&uri);
-        if !self.support().pull {
+        if push {
             self.client.publish_diagnostics(uri, Vec::new(), None).await;
         }
     }
 
     async fn did_change_watched_files(&self, _: DidChangeWatchedFilesParams) {
-        if !self.support().pull {
+        let Some(support) = self.support().await else {
+            return;
+        };
+        if !support.pull {
             self.publish_open().await;
             return;
         }
@@ -353,6 +400,7 @@ pub fn serve() -> Result<()> {
             indexer,
             support: OnceLock::new(),
             open: tokio::sync::Mutex::default(),
+            next_publish: AtomicU64::new(1),
             shut_down: Arc::clone(&shut_down),
         })
         .custom_method("textDocument/didOpen", Backend::did_open)

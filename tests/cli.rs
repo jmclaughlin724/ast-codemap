@@ -2336,6 +2336,41 @@ fn lsp_server_answers_pulled_diagnostics_with_lsp_positions() -> Result<()> {
     client.finish(4)
 }
 
+/// "The initialize request may only be sent once" (LSP 3.17); a client that sends two at once still
+/// gets a server that answers its next request.
+#[test]
+fn lsp_server_stays_usable_after_two_pipelined_initialize_requests() -> Result<()> {
+    let f = typescript()?;
+    let uri = lsp_uri(&f, "src/ui/view.ts")?;
+    let mut client = LspClient::start(&f)?;
+    let capabilities = serde_json::json!({
+        "textDocument": {"diagnostic": {}},
+        "workspace": {"diagnostics": {"refreshSupport": true}},
+    });
+    for id in [1, 2] {
+        client.send(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "initialize",
+            "params": {"capabilities": capabilities},
+        }))?;
+    }
+    for id in [1, 2] {
+        client.wait(|m| m.get("method").is_none() && m["id"] == id)?;
+    }
+    client.notify("initialized", serde_json::json!({}))?;
+    client.open(&uri)?;
+    let report = client.request(
+        3,
+        "textDocument/diagnostic",
+        serde_json::json!({"textDocument": {"uri": uri}}),
+    )?;
+    if report["result"]["kind"] != "full" {
+        bail!("the server must answer after two initialize requests: {report}");
+    }
+    client.finish(4)
+}
+
 #[test]
 fn lsp_server_publishes_diagnostics_on_open_save_and_config_change() -> Result<()> {
     let f = typescript()?;

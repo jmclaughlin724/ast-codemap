@@ -180,7 +180,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
 - Acceptance: a test sends two pipelined `initialize` requests and then a request that succeeds (`cargo test --test cli`).
 - Check: `cargo test --test cli lsp && cargo clippy --all-targets -- -D warnings`
 - Predecessors: none.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; the `Check:` exits 0 (`8` LSP tests). `lsp_server_stays_usable_after_two_pipelined_initialize_requests` failed with the old `set(...).map_err(invalid_request)` ("Server not initialized", `-32002`, on the next request), because `tower-lsp-server` `InitializeService::call` resets its state to uninitialized when a concurrent `initialize` fails; a concurrent second call now gets the first call's answer. `.expect` is gone: a handler without the client's support reports it. Edited required change: the server takes no `didChange` (it syncs open, close and save), so it knows no current document version and sends none; the ordering defect the version was meant to fix is closed by a per-document publish number, and only the last publish started for an open document sends. The text that places the diagnostics is read before the sync and used only when its content hash equals the indexed row's, with up to three reads. No deterministic test covers the publish order or the re-read; both need a write that lands between two steps of one request.
 
 ## R8. Lints reject assertions and panics outside tests
 
