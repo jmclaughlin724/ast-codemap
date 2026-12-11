@@ -5,6 +5,9 @@
 //!
 //! Run with `cargo bench`; compare against an earlier run with `cargo bench -- --baseline <name>`
 //! after `cargo bench -- --save-baseline <name>` (criterion's documented baseline flags).
+//!
+//! `main` makes the calls `criterion_main!` makes (criterion 0.8.2 `src/macros.rs`), but returns
+//! a `Result`, so a failed setup or timed step stops the run with its error.
 
 mod support;
 
@@ -16,6 +19,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use anyhow::{Context, Result, bail};
 use codemap::{
     graph::Graph,
     history,
@@ -24,20 +28,50 @@ use codemap::{
     repo::Repo,
     store::Store,
 };
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BenchmarkGroup, Criterion, measurement::WallTime};
 
-/// The corpus work tree (`support::react_corpus`).
-fn corpus() -> PathBuf {
-    support::react_corpus().expect("preparing the facebook/react corpus")
+/// Benchmarks `step` under `name`, where each call runs one iteration and returns the time to
+/// count, so a step can leave its setup untimed. Iterations stop at the first error, which this
+/// returns once Criterion finishes the benchmark.
+fn bench_steps(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    name: &str,
+    mut step: impl FnMut() -> Result<Duration>,
+) -> Result<()> {
+    let mut failure = None;
+    group.bench_function(name, |b| {
+        b.iter_custom(|iters| {
+            let mut total = Duration::ZERO;
+            for _ in 0..iters {
+                if failure.is_some() {
+                    break;
+                }
+                match step() {
+                    Ok(elapsed) => total += elapsed,
+                    Err(error) => failure = Some(error),
+                }
+            }
+            total
+        })
+    });
+    match failure {
+        Some(error) => Err(error.context(format!("benchmark {name}"))),
+        None => Ok(()),
+    }
+}
+
+/// The time `op` takes, with its output kept from the optimizer.
+fn timed<T>(op: impl FnOnce() -> Result<T>) -> Result<Duration> {
+    let start = Instant::now();
+    black_box(op()?);
+    Ok(start.elapsed())
 }
 
 /// The corpus's tracked files, work-tree relative.
-fn tracked_files(dir: &Path) -> Vec<String> {
-    String::from_utf8(support::git(dir, &["ls-files"]).expect("git ls-files"))
-        .expect("UTF-8 paths")
-        .lines()
-        .map(str::to_string)
-        .collect()
+fn tracked_files(dir: &Path) -> Result<Vec<String>> {
+    let out = String::from_utf8(support::git(dir, &["ls-files"])?)
+        .context("git ls-files printed a path that is not UTF-8")?;
+    Ok(out.lines().map(str::to_string).collect())
 }
 
 /// A CODEOWNERS file with one rule per directory that holds tracked files, plus `*.md`: the
@@ -58,9 +92,8 @@ fn codeowners_for(files: &[String]) -> String {
     text
 }
 
-fn codeowners(c: &mut Criterion) {
-    let dir = corpus();
-    let files = tracked_files(&dir);
+fn codeowners(c: &mut Criterion, dir: &Path) -> Result<()> {
+    let files = tracked_files(dir)?;
     let text = codeowners_for(&files);
     let mut group = c.benchmark_group("codeowners");
     group.bench_function("parse", |b| {
@@ -76,70 +109,64 @@ fn codeowners(c: &mut Criterion) {
         })
     });
     group.finish();
+    Ok(())
 }
 
-fn index(c: &mut Criterion) {
-    let dir = corpus();
-    let repo = Repo::discover(&dir)
-        .expect("discovering the corpus")
-        .expect("the corpus is a work tree");
-    let ex = Extractors::new().expect("extractors");
-    let mut store = Store::open(&repo.db_path).expect("opening the index");
+/// The work tree at `dir`, which must be one.
+fn work_tree(dir: &Path) -> Result<Repo> {
+    Repo::discover(dir)?.with_context(|| format!("{} is not a git work tree", dir.display()))
+}
+
+fn index(c: &mut Criterion, dir: &Path) -> Result<()> {
+    let repo = work_tree(dir)?;
+    let ex = Extractors::new()?;
+    let mut store = Store::open(&repo.db_path)?;
     let mut group = c.benchmark_group("index");
     group
         .sample_size(10)
         .measurement_time(Duration::from_secs(30));
-    // Each iteration empties the index first; only the sync is timed (criterion `iter_custom`).
-    group.bench_function("first_sync", |b| {
-        b.iter_custom(|iters| {
-            let mut total = Duration::ZERO;
-            for _ in 0..iters {
-                inventory::reset(&mut store).expect("resetting the index");
-                let start = Instant::now();
-                black_box(inventory::sync(&repo, &mut store, &ex).expect("sync"));
-                total += start.elapsed();
-            }
-            total
-        })
-    });
-    inventory::sync(&repo, &mut store, &ex).expect("sync");
-    group.bench_function("resync_unchanged", |b| {
-        b.iter(|| inventory::sync(&repo, &mut store, &ex).expect("sync"))
-    });
+    // Each iteration empties the index first; only the sync is timed.
+    bench_steps(&mut group, "first_sync", || {
+        inventory::reset(&mut store)?;
+        timed(|| inventory::sync(&repo, &mut store, &ex))
+    })?;
+    inventory::sync(&repo, &mut store, &ex)?;
+    bench_steps(&mut group, "resync_unchanged", || {
+        timed(|| inventory::sync(&repo, &mut store, &ex))
+    })?;
     group.finish();
 
     let mut group = c.benchmark_group("graph");
-    group.bench_function("load_and_pagerank", |b| {
-        b.iter(|| {
-            let graph = Graph::load(store.conn()).expect("loading the graph");
-            graph.rank(&[], &repo.config.pagerank).expect("pagerank")
-        })
-    });
+    bench_steps(&mut group, "load_and_pagerank", || {
+        timed(|| Graph::load(store.conn())?.rank(&[], &repo.config.pagerank))
+    })?;
     group.finish();
+    Ok(())
 }
 
 /// One `codemap hook <action>` run with `input` on stdin.
-fn hook(action: &str, input: &str) {
+fn hook(action: &str, input: &str) -> Result<()> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_codemap"))
         .args(["hook", action])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()
-        .expect("spawning codemap");
+        .context("spawning codemap")?;
     child
         .stdin
         .take()
-        .expect("stdin")
+        .context("codemap has no stdin pipe")?
         .write_all(input.as_bytes())
-        .expect("writing hook input");
-    let status = child.wait().expect("waiting for codemap");
+        .context("writing the hook input")?;
+    let status = child.wait().context("waiting for codemap")?;
     if !status.success() {
-        panic!("codemap hook {action} failed with {status}");
+        bail!("codemap hook {action} failed with {status}");
     }
+    Ok(())
 }
 
-fn hooks(c: &mut Criterion) {
+fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
     use codemap::generated::{
         claude_code_hooks::{
             ExitReason, PostToolUseHookInput, PostToolUseHookInputHookEventName,
@@ -149,7 +176,7 @@ fn hooks(c: &mut Criterion) {
         },
         claude_code_tools::FileEditInput,
     };
-    let dir = dunce::canonicalize(corpus()).expect("resolving the corpus");
+    let dir = dunce::canonicalize(corpus).context("resolving the corpus path")?;
     let cwd = dir.display().to_string();
     let file = dir
         .join("compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts")
@@ -172,15 +199,13 @@ fn hooks(c: &mut Criterion) {
         session_title: None,
         source: SessionStartHookInputSource::Startup,
         transcript_path: "/t".to_string(),
-    })
-    .expect("serializing SessionStartHookInput");
+    })?;
     let edit = serde_json::to_value(&FileEditInput {
         file_path: file,
         new_string: "b".to_string(),
         old_string: "a".to_string(),
         replace_all: None,
-    })
-    .expect("serializing FileEditInput");
+    })?;
     let pre_edit_in = |session_id: String| {
         serde_json::to_string(&PreToolUseHookInput {
             agent_id: None,
@@ -197,14 +222,13 @@ fn hooks(c: &mut Criterion) {
             tool_use_id: "u".to_string(),
             transcript_path: "/t".to_string(),
         })
-        .expect("serializing PreToolUseHookInput")
     };
-    let pre_edit = pre_edit_in("bench".to_string());
+    let pre_edit = pre_edit_in("bench".to_string())?;
     // The index keeps each session's noted files, so a first edit needs a session id no earlier
     // run used.
     let run = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .expect("a clock after 1970")
+        .context("the system clock is before 1970")?
         .as_nanos();
     let mut first_edits: u64 = 0;
     let post_edit = serde_json::to_string(&PostToolUseHookInput {
@@ -223,8 +247,7 @@ fn hooks(c: &mut Criterion) {
         tool_response: serde_json::Value::Object(serde_json::Map::new()),
         tool_use_id: "u".to_string(),
         transcript_path: "/t".to_string(),
-    })
-    .expect("serializing PostToolUseHookInput");
+    })?;
     let session_end = serde_json::to_string(&SessionEndHookInput {
         agent_id: None,
         agent_type: None,
@@ -236,64 +259,54 @@ fn hooks(c: &mut Criterion) {
         reason: ExitReason::Other,
         session_id: "bench".to_string(),
         transcript_path: "/t".to_string(),
-    })
-    .expect("serializing SessionEndHookInput");
+    })?;
     // Warm the index, and note the file once so `pre_edit_repeat` measures the repeat-edit path.
-    hook("session-start", &session_start);
-    hook("pre-edit", &pre_edit);
+    hook("session-start", &session_start)?;
+    hook("pre-edit", &pre_edit)?;
     let mut group = c.benchmark_group("hooks");
-    group.bench_function("session_start", |b| {
-        b.iter(|| hook("session-start", &session_start))
-    });
+    bench_steps(&mut group, "session_start", || {
+        timed(|| hook("session-start", &session_start))
+    })?;
     // Each iteration edits in a new session, so the hook takes the first-edit path: it syncs the
     // index and injects the file's context. Only the hook run is timed.
-    group.bench_function("pre_edit_first", |b| {
-        b.iter_custom(|iters| {
-            let mut total = Duration::ZERO;
-            for _ in 0..iters {
-                first_edits += 1;
-                let input = pre_edit_in(format!("bench-first-{run}-{first_edits}"));
-                let start = Instant::now();
-                hook("pre-edit", &input);
-                total += start.elapsed();
-            }
-            total
-        })
-    });
-    group.bench_function("pre_edit_repeat", |b| {
-        b.iter(|| hook("pre-edit", &pre_edit))
-    });
-    group.bench_function("post_edit_unchanged", |b| {
-        b.iter(|| hook("post-edit", &post_edit))
-    });
+    bench_steps(&mut group, "pre_edit_first", || {
+        first_edits += 1;
+        let input = pre_edit_in(format!("bench-first-{run}-{first_edits}"))?;
+        timed(|| hook("pre-edit", &input))
+    })?;
+    bench_steps(&mut group, "pre_edit_repeat", || {
+        timed(|| hook("pre-edit", &pre_edit))
+    })?;
+    bench_steps(&mut group, "post_edit_unchanged", || {
+        timed(|| hook("post-edit", &post_edit))
+    })?;
     group.finish();
-    hook("session-end", &session_end);
+    hook("session-end", &session_end)
 }
 
 /// History benchmark over the generated co-change fixture (`support::history_fixture`), because
 /// the React corpus is a `--depth 1` shallow clone.
-fn history_bench(c: &mut Criterion) {
-    let dir = support::history_fixture().expect("preparing the history fixture");
-    let repo = Repo::discover(&dir)
-        .expect("discover history fixture")
-        .expect("git work tree");
-    let mut store = Store::open(&repo.db_path).expect("opening index");
+fn history_bench(c: &mut Criterion) -> Result<()> {
+    let repo = work_tree(&support::history_fixture()?)?;
+    let mut store = Store::open(&repo.db_path)?;
     let mut group = c.benchmark_group("history");
     group.sample_size(10);
-    group.bench_function(format!("full_{}_commits", support::HISTORY_COMMITS), |b| {
-        b.iter_custom(|iters| {
-            let mut total = Duration::ZERO;
-            for _ in 0..iters {
-                inventory::reset(&mut store).expect("reset");
-                let start = Instant::now();
-                black_box(history::update(&repo, &mut store).expect("history update"));
-                total += start.elapsed();
-            }
-            total
-        })
-    });
+    let name = format!("full_{}_commits", support::HISTORY_COMMITS);
+    bench_steps(&mut group, &name, || {
+        inventory::reset(&mut store)?;
+        timed(|| history::update(&repo, &mut store))
+    })?;
     group.finish();
+    Ok(())
 }
 
-criterion_group!(benches, codeowners, index, hooks, history_bench);
-criterion_main!(benches);
+fn main() -> Result<()> {
+    let corpus: PathBuf = support::react_corpus()?;
+    let mut criterion = Criterion::default().configure_from_args();
+    codeowners(&mut criterion, &corpus)?;
+    index(&mut criterion, &corpus)?;
+    hooks(&mut criterion, &corpus)?;
+    history_bench(&mut criterion)?;
+    criterion.final_summary();
+    Ok(())
+}

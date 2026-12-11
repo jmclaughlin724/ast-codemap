@@ -23,7 +23,7 @@
 
 - `src/lang/**`, `src/resolve/**`, `src/store.rs` and `src/graph.rs` import nothing from `src/cli.rs`, `src/mcp.rs`, `src/hooks.rs` or `src/main.rs`, because the core serves every interface. Check: `./scripts/codemap diagnostics --json` reports no boundary violation.
 - Several processes write one index at once (two `SessionStart` hooks, a `FileChanged` hook, the MCP server and the CLI). A write that adds to stored values re-reads, inside `Store::write`, the value it started from, because a read made before the transaction can be stale. Check: `cargo test --test cli concurrent_history_updates_count_each_commit_once`.
-- A test returns `Result` and fails with `bail!`. `Cargo.toml` denies `as` conversions and `#[allow]`, and forbids `unsafe`.
+- A test returns `Result` and fails with `bail!`. `Cargo.toml` denies `as` conversions, `#[allow]`, `unwrap`, `expect` and the panicking macros, and forbids `unsafe`, in every target. The bench's `main` returns a `Result` instead of using `criterion_main!`, and `build.rs` reports a failure with `cargo::error`.
 - Hook input and output types come from `schemas/*.schema.json` through `build.rs`. Refresh a schema with `npm run generate` in `schemas/`; write no hook type by hand. Antigravity publishes no hook schema, so `schemas/antigravity-hooks.ts` declares its wire format from the field tables of `antigravity.google/docs/hooks.md`, and `generate:antigravity` turns it into a schema.
 
 ## Hooks
