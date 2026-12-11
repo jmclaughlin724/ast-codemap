@@ -1,0 +1,179 @@
+{
+  "$ref": "#/definitions/ResourcesReport",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "McpLatency": {
+      "additionalProperties": false,
+      "properties": {
+        "calls": {
+          "type": "number"
+        },
+        "ms_max": {
+          "type": "number"
+        },
+        "ms_p50": {
+          "type": "number"
+        },
+        "ms_p95": {
+          "type": "number"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": ["tool", "calls", "ms_p50", "ms_p95", "ms_max"],
+      "type": "object"
+    },
+    "ResourceRuns": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "peak_rss_bytes_max": {
+          "type": "number"
+        },
+        "runs": {
+          "type": "number"
+        },
+        "wall_ms_max": {
+          "type": "number"
+        },
+        "wall_ms_median": {
+          "type": "number"
+        },
+        "wall_ms_min": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "command",
+        "runs",
+        "wall_ms_median",
+        "wall_ms_min",
+        "wall_ms_max",
+        "peak_rss_bytes_max"
+      ],
+      "type": "object"
+    },
+    "ResourceTier": {
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "full_index": {
+          "$ref": "#/definitions/ResourceRuns"
+        },
+        "index_bytes": {
+          "type": "number"
+        },
+        "mcp": {
+          "items": {
+            "$ref": "#/definitions/McpLatency"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "post_edit_hook": {
+          "$ref": "#/definitions/ResourceRuns"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "resync_one_changed_file": {
+          "$ref": "#/definitions/ResourceRuns"
+        },
+        "resync_unchanged": {
+          "$ref": "#/definitions/ResourceRuns"
+        },
+        "source_files": {
+          "type": "number"
+        },
+        "tracked_files": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "repo",
+        "commit",
+        "tracked_files",
+        "source_files",
+        "index_bytes",
+        "full_index",
+        "resync_unchanged",
+        "resync_one_changed_file",
+        "post_edit_hook",
+        "mcp"
+      ],
+      "type": "object"
+    },
+    "ResourcesReport": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_version": {
+          "type": "string"
+        },
+        "generated_at": {
+          "type": "string"
+        },
+        "hyperfine_version": {
+          "type": "string"
+        },
+        "machine": {
+          "additionalProperties": false,
+          "properties": {
+            "arch": {
+              "type": "string"
+            },
+            "cpu_model": {
+              "type": "string"
+            },
+            "cpus": {
+              "type": "number"
+            },
+            "load_average_after": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "load_average_before": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "platform": {
+              "type": "string"
+            },
+            "total_memory_bytes": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "platform",
+            "arch",
+            "cpu_model",
+            "cpus",
+            "total_memory_bytes",
+            "load_average_before",
+            "load_average_after"
+          ],
+          "type": "object"
+        },
+        "tiers": {
+          "items": {
+            "$ref": "#/definitions/ResourceTier"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["generated_at", "codemap_version", "hyperfine_version", "machine", "tiers"],
+      "type": "object"
+    }
+  }
+}

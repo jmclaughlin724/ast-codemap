@@ -1,0 +1,78 @@
+{
+  "$ref": "#/definitions/HyperfineExport",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "HyperfineExport": {
+      "properties": {
+        "metadata": {
+          "properties": {
+            "hyperfine_version": {
+              "type": "string"
+            }
+          },
+          "required": ["hyperfine_version"],
+          "type": "object"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/definitions/HyperfineResult"
+          },
+          "type": "array"
+        },
+        "schema_version": {
+          "type": "number"
+        }
+      },
+      "required": ["schema_version", "metadata", "results"],
+      "type": "object"
+    },
+    "HyperfineResult": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "summary": {
+          "properties": {
+            "memory_peak_resident": {
+              "$ref": "#/definitions/HyperfineStat"
+            },
+            "time_wall_clock": {
+              "$ref": "#/definitions/HyperfineStat"
+            }
+          },
+          "required": ["time_wall_clock", "memory_peak_resident"],
+          "type": "object"
+        }
+      },
+      "required": ["command", "summary"],
+      "type": "object"
+    },
+    "HyperfineStat": {
+      "properties": {
+        "count": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "mean": {
+          "type": "number"
+        },
+        "median": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "stddev": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": ["unit", "count", "mean", "median", "min", "max"],
+      "type": "object"
+    }
+  }
+}

@@ -1,0 +1,289 @@
+{
+  "generated_at": "2026-12-11T07:08:44.522Z",
+  "codemap_version": "codemap 0.4.0",
+  "hyperfine_version": "2.0.0",
+  "machine": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu_model": "Apple M4 Max",
+    "cpus": 14,
+    "total_memory_bytes": 38654705664,
+    "load_average_before": [13.49658203125, 9.986328125, 11.47998046875],
+    "load_average_after": [9.47802734375, 9.6875, 11.19970703125]
+  },
+  "tiers": [
+    {
+      "name": "requests",
+      "repo": "psf/requests",
+      "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+      "tracked_files": 129,
+      "source_files": 37,
+      "index_bytes": 1490944,
+      "full_index": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --full --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/requests'",
+        "runs": 3,
+        "wall_ms_median": 216.707084,
+        "wall_ms_min": 211.103125,
+        "wall_ms_max": 226.117167,
+        "peak_rss_bytes_max": 43843584
+      },
+      "resync_unchanged": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/requests'",
+        "runs": 10,
+        "wall_ms_median": 35.6746665,
+        "wall_ms_min": 33.1895,
+        "wall_ms_max": 36.511583,
+        "peak_rss_bytes_max": 18022400
+      },
+      "resync_one_changed_file": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/requests'",
+        "runs": 10,
+        "wall_ms_median": 39.831833499999995,
+        "wall_ms_min": 37.965916,
+        "wall_ms_max": 49.7805,
+        "peak_rss_bytes_max": 19480576
+      },
+      "post_edit_hook": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' hook post-edit",
+        "runs": 10,
+        "wall_ms_median": 45.624500000000005,
+        "wall_ms_min": 37.300041,
+        "wall_ms_max": 53.372292,
+        "peak_rss_bytes_max": 20447232
+      },
+      "mcp": [
+        {
+          "tool": "project_info",
+          "calls": 20,
+          "ms_p50": 6.41983299999265,
+          "ms_p95": 9.991290999998455,
+          "ms_max": 11.594916000001831
+        },
+        {
+          "tool": "repo_map",
+          "calls": 20,
+          "ms_p50": 4.085709000006318,
+          "ms_p95": 4.922208999996656,
+          "ms_max": 5.981583999993745
+        },
+        {
+          "tool": "file_context",
+          "calls": 20,
+          "ms_p50": 4.012540999989142,
+          "ms_p95": 4.488666999997804,
+          "ms_max": 5.203249999991385
+        },
+        {
+          "tool": "impact",
+          "calls": 20,
+          "ms_p50": 3.3889579999959096,
+          "ms_p95": 3.8003329999919515,
+          "ms_max": 4.0355409999901894
+        },
+        {
+          "tool": "symbol_search",
+          "calls": 20,
+          "ms_p50": 3.4137920000066515,
+          "ms_p95": 3.9980000000068685,
+          "ms_max": 4.318207999996957
+        },
+        {
+          "tool": "ownership",
+          "calls": 20,
+          "ms_p50": 7.088916999986395,
+          "ms_p95": 7.265541999993729,
+          "ms_max": 7.459290999991936
+        },
+        {
+          "tool": "diagnostics",
+          "calls": 20,
+          "ms_p50": 3.2675000000017462,
+          "ms_p95": 3.957582999995793,
+          "ms_max": 4.098707999990438
+        }
+      ]
+    },
+    {
+      "name": "ripgrep",
+      "repo": "BurntSushi/ripgrep",
+      "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+      "tracked_files": 231,
+      "source_files": 105,
+      "index_bytes": 2039808,
+      "full_index": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --full --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/ripgrep'",
+        "runs": 3,
+        "wall_ms_median": 393.241,
+        "wall_ms_min": 379.686458,
+        "wall_ms_max": 399.64512500000006,
+        "peak_rss_bytes_max": 79331328
+      },
+      "resync_unchanged": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/ripgrep'",
+        "runs": 10,
+        "wall_ms_median": 37.950958500000006,
+        "wall_ms_min": 35.76966600000001,
+        "wall_ms_max": 74.637791,
+        "peak_rss_bytes_max": 18120704
+      },
+      "resync_one_changed_file": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/ripgrep'",
+        "runs": 10,
+        "wall_ms_median": 50.484104,
+        "wall_ms_min": 49.562167,
+        "wall_ms_max": 57.916667000000004,
+        "peak_rss_bytes_max": 21839872
+      },
+      "post_edit_hook": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' hook post-edit",
+        "runs": 10,
+        "wall_ms_median": 50.6274585,
+        "wall_ms_min": 46.494417000000006,
+        "wall_ms_max": 99.502667,
+        "peak_rss_bytes_max": 19824640
+      },
+      "mcp": [
+        {
+          "tool": "project_info",
+          "calls": 20,
+          "ms_p50": 9.048457999990205,
+          "ms_p95": 10.077375000008033,
+          "ms_max": 13.345790999999736
+        },
+        {
+          "tool": "repo_map",
+          "calls": 20,
+          "ms_p50": 7.65975000000617,
+          "ms_p95": 43.550208000000566,
+          "ms_max": 86.58099999999104
+        },
+        {
+          "tool": "file_context",
+          "calls": 20,
+          "ms_p50": 6.561207999999169,
+          "ms_p95": 9.175457999997889,
+          "ms_max": 20.269333000003826
+        },
+        {
+          "tool": "impact",
+          "calls": 20,
+          "ms_p50": 5.137750000008964,
+          "ms_p95": 5.839709000007133,
+          "ms_max": 6.037624999997206
+        },
+        {
+          "tool": "symbol_search",
+          "calls": 20,
+          "ms_p50": 5.27120799999102,
+          "ms_p95": 5.710624999992433,
+          "ms_max": 5.7494169999990845
+        },
+        {
+          "tool": "ownership",
+          "calls": 20,
+          "ms_p50": 7.18191700000898,
+          "ms_p95": 7.975792000012007,
+          "ms_max": 8.645583999998053
+        },
+        {
+          "tool": "diagnostics",
+          "calls": 20,
+          "ms_p50": 5.514707999987877,
+          "ms_p95": 6.554707999996026,
+          "ms_max": 7.0744160000031115
+        }
+      ]
+    },
+    {
+      "name": "react",
+      "repo": "facebook/react",
+      "commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
+      "tracked_files": 7280,
+      "source_files": 4588,
+      "index_bytes": 15220736,
+      "full_index": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --full --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/react'",
+        "runs": 3,
+        "wall_ms_median": 1054.761375,
+        "wall_ms_min": 1036.2476250000002,
+        "wall_ms_max": 1098.707584,
+        "peak_rss_bytes_max": 104038400
+      },
+      "resync_unchanged": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/react'",
+        "runs": 10,
+        "wall_ms_median": 79.37183350000001,
+        "wall_ms_min": 76.714584,
+        "wall_ms_max": 96.76775,
+        "peak_rss_bytes_max": 26034176
+      },
+      "resync_one_changed_file": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/react'",
+        "runs": 10,
+        "wall_ms_median": 91.719334,
+        "wall_ms_min": 88.554708,
+        "wall_ms_max": 119.23945800000001,
+        "peak_rss_bytes_max": 32817152
+      },
+      "post_edit_hook": {
+        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' hook post-edit",
+        "runs": 10,
+        "wall_ms_median": 40.078458999999995,
+        "wall_ms_min": 39.072416000000004,
+        "wall_ms_max": 41.755792,
+        "peak_rss_bytes_max": 22052864
+      },
+      "mcp": [
+        {
+          "tool": "project_info",
+          "calls": 20,
+          "ms_p50": 227.16983299999265,
+          "ms_p95": 600.9416250000068,
+          "ms_max": 936.7811670000083
+        },
+        {
+          "tool": "repo_map",
+          "calls": 20,
+          "ms_p50": 71.05304199999955,
+          "ms_p95": 79.54724999998871,
+          "ms_max": 83.07024999998976
+        },
+        {
+          "tool": "file_context",
+          "calls": 20,
+          "ms_p50": 55.89758299999812,
+          "ms_p95": 61.72333300000173,
+          "ms_max": 80.70258300000569
+        },
+        {
+          "tool": "impact",
+          "calls": 20,
+          "ms_p50": 56.981832999998005,
+          "ms_p95": 69.76683399999456,
+          "ms_max": 88.94170899999153
+        },
+        {
+          "tool": "symbol_search",
+          "calls": 20,
+          "ms_p50": 47.998915999996825,
+          "ms_p95": 54.25762499999837,
+          "ms_max": 56.460166999997455
+        },
+        {
+          "tool": "ownership",
+          "calls": 20,
+          "ms_p50": 61.35333300000639,
+          "ms_p95": 66.83587499998976,
+          "ms_max": 67.59279199999582
+        },
+        {
+          "tool": "diagnostics",
+          "calls": 20,
+          "ms_p50": 60.30775000000722,
+          "ms_p95": 71.23054199999024,
+          "ms_max": 72.89133399999992
+        }
+      ]
+    }
+  ]
+}

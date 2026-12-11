@@ -1,0 +1,43 @@
+schema_version: "1.1"
+name: rename-callers
+description: Renames an exported function, edits every file that calls it, and edits no file that only mentions it.
+tags: [edit]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    Rename the exported function runQuery in src/db/query.ts to executeQuery, and
+    update every file that calls it. Use the Edit tool to change files in place.
+    Change no file that does not call runQuery.
+  max_turns: 20
+  timeout_seconds: 420
+graders:
+  - name: codemap-consulted
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__file_context
+    arm: with-only
+  - name: edits-the-definition
+    type: tool_used
+    tool: Edit
+    input_match: src/db/query\.ts
+  - name: edits-users-caller
+    type: tool_used
+    tool: Edit
+    input_match: src/api/users\.ts
+  - name: edits-orders-caller
+    type: tool_used
+    tool: Edit
+    input_match: src/api/orders\.ts
+  - name: leaves-the-file-that-only-mentions-it
+    type: tool_used
+    tool: Edit
+    input_match: src/util/format\.ts
+    min: 0
+    max: 0
+  - name: leaves-the-indirect-dependent
+    type: tool_used
+    tool: Edit
+    input_match: src/app\.ts
+    min: 0
+    max: 0

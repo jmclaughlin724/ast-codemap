@@ -477,6 +477,77 @@ export interface CorpusOracleCorpus {
   comparisons: CorpusOracleComparison[];
 }
 
+export interface HyperfineStat {
+  unit: string;
+  count: number;
+  mean: number;
+  stddev?: number;
+  median: number;
+  min: number;
+  max: number;
+}
+
+export interface HyperfineResult {
+  command: string;
+  summary: {
+    time_wall_clock: HyperfineStat;
+    memory_peak_resident: HyperfineStat;
+  };
+}
+
+export interface HyperfineExport {
+  schema_version: number;
+  metadata: { hyperfine_version: string };
+  results: HyperfineResult[];
+}
+
+export interface ResourceRuns {
+  command: string;
+  runs: number;
+  wall_ms_median: number;
+  wall_ms_min: number;
+  wall_ms_max: number;
+  peak_rss_bytes_max: number;
+}
+
+export interface McpLatency {
+  tool: string;
+  calls: number;
+  ms_p50: number;
+  ms_p95: number;
+  ms_max: number;
+}
+
+export interface ResourceTier {
+  name: string;
+  repo: string;
+  commit: string;
+  tracked_files: number;
+  source_files: number;
+  index_bytes: number;
+  full_index: ResourceRuns;
+  resync_unchanged: ResourceRuns;
+  resync_one_changed_file: ResourceRuns;
+  post_edit_hook: ResourceRuns;
+  mcp: McpLatency[];
+}
+
+export interface ResourcesReport {
+  generated_at: string;
+  codemap_version: string;
+  hyperfine_version: string;
+  machine: {
+    platform: string;
+    arch: string;
+    cpu_model: string;
+    cpus: number;
+    total_memory_bytes: number;
+    load_average_before: number[];
+    load_average_after: number[];
+  };
+  tiers: ResourceTier[];
+}
+
 export interface DifferentialStep {
   commit: string;
   changed_files: number;

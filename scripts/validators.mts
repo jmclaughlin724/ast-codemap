@@ -36,6 +36,11 @@ import goListPackageSchema from "../schemas/reports/go-list-package.schema.json"
 import corpusOracleReportSchema from "../schemas/reports/corpus-oracle.schema.json" with { type: "json" };
 import ruffGraphSchema from "../schemas/reports/ruff-graph.schema.json" with { type: "json" };
 import hermesUsageSchema from "../schemas/reports/hermes-usage.schema.json" with { type: "json" };
+import type { SDKHookResponseMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
+import claudeHookResponseSchema from "../schemas/reports/claude-hook-response.schema.json" with { type: "json" };
+import claudeResultSchema from "../schemas/reports/claude-result.schema.json" with { type: "json" };
+import hyperfineExportSchema from "../schemas/reports/hyperfine-export.schema.json" with { type: "json" };
+import resourcesReportSchema from "../schemas/reports/resources.schema.json" with { type: "json" };
 import benchReportSchema from "../schemas/reports/headless-agent-benchmarks.schema.json" with { type: "json" };
 import marketingManifestSchema from "../schemas/reports/marketing-manifest.schema.json" with { type: "json" };
 import networkxPageRankSchema from "../schemas/reports/networkx-pagerank.schema.json" with { type: "json" };
@@ -49,12 +54,14 @@ import type {
   DifferentialReport,
   GoListPackage,
   HermesUsage,
+  HyperfineExport,
   CorpusOracleReport,
   MarketingManifest,
   NetworkxPageRank,
   OgManifest,
   OracleReport,
   ReleaseStamp,
+  ResourcesReport,
   RuffGraph,
 } from "./report-types.ts";
 
@@ -127,6 +134,11 @@ export const validateNetworkxPageRank =
 export const validateCorpusOracleReport =
   ajvDraft07.compile<CorpusOracleReport>(corpusOracleReportSchema);
 export const validateRuffGraph = ajvDraft07.compile<RuffGraph>(ruffGraphSchema);
+export const validateHyperfineExport = ajvDraft07.compile<HyperfineExport>(hyperfineExportSchema);
+export const validateClaudeHookResponse =
+  ajvDraft07.compile<SDKHookResponseMessage>(claudeHookResponseSchema);
+export const validateClaudeResult = ajvDraft07.compile<SDKResultMessage>(claudeResultSchema);
+export const validateResourcesReport = ajvDraft07.compile<ResourcesReport>(resourcesReportSchema);
 export const validateDifferentialReport =
   ajvDraft07.compile<DifferentialReport>(differentialReportSchema);
 export const validateGoListPackage = ajvDraft07.compile<GoListPackage>(goListPackageSchema);

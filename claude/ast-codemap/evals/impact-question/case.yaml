@@ -1,0 +1,36 @@
+schema_version: "1.1"
+name: impact-question
+description: Names every file that depends on a changed file and its covering test, and leaves out a file that only mentions it.
+tags: [read]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    I am about to change the signature of the exported function in src/db/query.ts.
+    List every file that depends on src/db/query.ts, directly or through other files,
+    and every test file I should run afterwards. Answer with the repository-relative
+    file paths only, one per line.
+  max_turns: 12
+  timeout_seconds: 300
+graders:
+  - name: codemap-impact-called
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__impact
+    arm: with-only
+  - name: names-users
+    type: regex
+    pattern: src/api/users\.ts
+  - name: names-orders
+    type: regex
+    pattern: src/api/orders\.ts
+  - name: names-app
+    type: regex
+    pattern: src/app\.ts
+  - name: names-orders-test
+    type: regex
+    pattern: tests/orders\.test\.ts
+  - name: leaves-out-the-file-that-only-mentions-it
+    type: regex
+    pattern: src/util/format\.ts
+    match: not_contains

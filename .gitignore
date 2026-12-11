@@ -1,4 +1,5 @@
 /target
+/claude/ast-codemap/evals/results/
 /scripts/codemap-bin
 /scripts/codemap-bin.exe
 node_modules/
