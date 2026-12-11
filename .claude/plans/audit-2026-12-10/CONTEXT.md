@@ -162,7 +162,7 @@ The user pasted five batches on 2026-12-10. They are named here by their opening
 ## N7: docs build
 
 - `node_modules/blume/dist/cli/chunk-8qc6p7b7.js` resolves `oxc-transform-react` from `@vitejs/plugin-react` and otherwise prints "React Compiler is enabled but `oxc-transform-react` could not be resolved; falling back to an uncompiled build. Reinstall Blume, or set `react: { compiler: false }` to silence this." (read). `oxc-transform-react` exists under `node_modules/blume/node_modules/`, not at the root (read).
-- The intermittent `ERR_MODULE_NOT_FOUND` for `dist/.prerender/chunks/*.mjs` comes from one earlier session's run and was not reproduced on 2026-12-10.
+- The intermittent `ERR_MODULE_NOT_FOUND` for `dist/.prerender/chunks/*.mjs` comes from one earlier session's run and was not reproduced on 2026-12-10. Edited 2026-12-10: reproduced 3 of 3 times by starting a second `npm run build` 2 s after a first in the same checkout; ten single builds passed. Astro 7.4.14 `core/build/static-build.js` empties the output directory at the start of a build and removes the prerender directory after generation (read).
 
 ## I1: project hooks
 

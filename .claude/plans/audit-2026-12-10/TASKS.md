@@ -306,7 +306,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
   - The build log of every run of the loop records its exit status in a file under the scratchpad.
 - Check: `npm run build`
 - Predecessors: none.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; `f0449bd` installs `oxc-transform-react` `^0.156.0`, inside `@vitejs/plugin-react` 6.3.1's optional peer range `>=0.152.0 <0.157.0`, as that package's own message prescribes ("Install it in your project"); Blume 2.2.7 and 2.3.0 pin `^0.145.0`, which npm keeps out of `@vitejs/plugin-react`'s reach. Ten sequential `npm run build` runs exited `0` in 6 to 8 s with no fallback warning and no `ERR_MODULE_NOT_FOUND` (statuses in the scratchpad `n7-builds/status.txt`). The intermittent failure is reproduced and explained: three pairs of concurrent builds in this checkout each failed the first build with `ERR_MODULE_NOT_FOUND`, because Astro 7.4.14 empties `dist/` when a build starts (`emptyDir` in `core/build/static-build.js`) and removes `dist/.prerender` after generating pages, so a second build deletes the chunks the first is importing. Blume's `--isolated` shares one `.blume-verify` directory, so it does not separate two verification builds; `AGENTS.md` ("Docs") says to run one build at a time per checkout.
 
 ## I1. Project feedback hooks and path-scoped rules
 
