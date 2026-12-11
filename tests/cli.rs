@@ -614,12 +614,8 @@ fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
             .ok_or_else(|| anyhow!("{} has no file name", built.display()))?,
     );
     std::fs::create_dir_all(rebuilt.parent().ok_or_else(|| anyhow!("no parent"))?)?;
-    std::fs::copy(built, &rebuilt)?;
     let mtime = std::fs::metadata(built)?.modified()? + Duration::from_secs(60);
-    std::fs::File::options()
-        .write(true)
-        .open(&rebuilt)?
-        .set_modified(mtime)?;
+    copy_executable_with_mtime(built, &rebuilt, mtime)?;
     let again = index(&rebuilt)?;
     if again != (files, files) {
         bail!("a rebuilt binary must extract all {files} files again, got {again:?}");
@@ -3921,9 +3917,9 @@ fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
     let plugin = TempDir::new()?;
     let data = TempDir::new()?;
     std::fs::create_dir_all(plugin.path().join("scripts"))?;
-    std::fs::copy(
-        root.join("scripts/codemap"),
-        plugin.path().join("scripts/codemap"),
+    copy_in_child_process(
+        &root.join("scripts/codemap"),
+        &plugin.path().join("scripts/codemap"),
     )?;
     std::fs::set_permissions(
         plugin.path().join("scripts/codemap"),
@@ -4222,6 +4218,45 @@ fn sha256_hex(path: &Path) -> Result<String> {
         .next()
         .map(str::to_string)
         .ok_or_else(|| anyhow!("no SHA-256 in {text:?}"))
+}
+
+#[cfg(unix)]
+fn copy_in_child_process(from: &Path, to: &Path) -> Result<()> {
+    let out = Command::new("cp").arg(from).arg(to).output()?;
+    if !out.status.success() {
+        bail!(
+            "cp {} {}: {}",
+            from.display(),
+            to.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn copy_executable_with_mtime(
+    from: &Path,
+    to: &Path,
+    modified: std::time::SystemTime,
+) -> Result<()> {
+    copy_in_child_process(from, to)?;
+    std::fs::File::open(to)?.set_modified(modified)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn copy_executable_with_mtime(
+    from: &Path,
+    to: &Path,
+    modified: std::time::SystemTime,
+) -> Result<()> {
+    std::fs::copy(from, to)?;
+    std::fs::File::options()
+        .write(true)
+        .open(to)?
+        .set_modified(modified)?;
+    Ok(())
 }
 
 fn fake_release() -> Result<FakeRelease> {
