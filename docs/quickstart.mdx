@@ -10,7 +10,7 @@ related:
   - /configuration
 ---
 
-Get `ast-codemap` running in your coding agent and terminal (`codemap`) in under two minutes.
+Get `ast-codemap` running in your coding agent and terminal (`codemap`).
 
 <SpecStrip
   items={[
@@ -61,7 +61,7 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks sta
     # cargo binstall ast-codemap
     ```
 
-    Only `git` is required at runtime (`cargo` is needed only when indexing Rust workspaces). When using a native agent plugin, the tracked launchers (`scripts/codemap` and `scripts/codemap.ps1`) also auto-download the matching prebuilt release binary with no Rust toolchain required.
+    `codemap` reads git history in process with `gix`, so it needs no `git` executable; it runs `cargo metadata` only when it indexes a Rust workspace, so `cargo` must be on `PATH` for that. When using a native agent plugin, the tracked launchers (`scripts/codemap` and `scripts/codemap.ps1`) also auto-download the matching prebuilt release binary with no Rust toolchain required.
 
   </Step>
 

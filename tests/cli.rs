@@ -3518,6 +3518,16 @@ fn docs_reference_is_current() -> Result<()> {
             kinds(false)
         ),
     });
+    expected.push(Generated {
+        path: dir.join("_max-chars.md"),
+        text: format!(
+            "`max_chars` defaults to {} characters for `repo_map` and {} for the other MCP tools, and the MCP server caps a caller's value at {}. CLI `--json` output defaults to {}.\n",
+            thousands(codemap::mcp::MCP_REPO_MAP_DEFAULT_MAX_CHARS),
+            thousands(codemap::mcp::MCP_DEFAULT_MAX_CHARS),
+            thousands(codemap::mcp::MCP_MAX_CHARS_CAP),
+            thousands(codemap::render::DEFAULT_MAX_CHARS)
+        ),
+    });
     let update = std::env::var_os("CODEMAP_UPDATE_DOCS").is_some();
     let mut stale = Vec::new();
     for g in &expected {
@@ -3933,6 +3943,19 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
     // The token sums of `headless-agent-benchmarks.json` are checked by `npm run check:repository`,
     // which reads the report through its generated schema.
     Ok(())
+}
+
+/// `n` with a comma between each group of three digits, as the docs write numbers (`16,000`).
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// Whether `word` occurs in `text` with no letter, digit or `_` next to it, so `Go` does not

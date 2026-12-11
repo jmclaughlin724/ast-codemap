@@ -1,6 +1,6 @@
 ---
 title: 0.4.0
-description: An LSP server for import problems, Antigravity lifecycle hooks, a Codex PreToolUse hook for apply_patch, and the Claude Code plugin's network hosts.
+description: An LSP server for import problems, one plugin folder per agent, hooks that re-sync after shell and MCP writes, and SQL read per statement.
 type: changelog
 date: "2026-12-09T23:00:00Z"
 changelog:
@@ -8,12 +8,17 @@ changelog:
   category: Features
 ---
 
-This release adds `codemap lsp`, restores the Antigravity lifecycle hooks and the Codex `PreToolUse` hook, and lists the hosts the Claude Code plugin's launcher downloads from.
+This release adds `codemap lsp`, gives each agent its own plugin folder, re-syncs the index after every tool that can write a file, and reads SQL files statement by statement.
 
 ## Highlights
 
 - **`codemap lsp`**: serves the import problems of each open file as LSP diagnostics and publishes them again when a file is saved.
-- **Antigravity hooks**: `antigravity/ast-codemap/hooks.json` runs `codemap hook --agent antigravity`. `SessionStart` injects the repository summary as a system message, and `PostToolUse` on `edit_file` and `write_file` re-indexes the edited file. The hook always exits `0` with JSON and reports its own failures, because Antigravity ignores a hook that exits nonzero.
-- **Codex `PreToolUse`**: `hooks/codex-hooks.json` runs `codemap hook --agent codex pre-edit` on `apply_patch` and adds the dependents, tests, owners and co-changes of each file the patch adds, updates or deletes.
-- **Claude Code network hosts**: `.claude-plugin/plugin.json` lists `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com`, the hosts `scripts/codemap` downloads release binaries from.
+- **One plugin folder per agent**: Claude Code installs `claude/ast-codemap/`, Codex `codex/ast-codemap/`, Antigravity `antigravity/ast-codemap/` and Hermes `hermes/ast-codemap/`. Both marketplace files pin their entry to the commit of the newest release, so an install runs a released binary.
+- **Antigravity hooks**: `antigravity/ast-codemap/hooks.json` runs `codemap hook --agent antigravity`. `SessionStart` injects the repository summary as a system message, and `PostToolUse` re-indexes a file `edit_file` or `write_file` changed and re-syncs the work tree after `run_command` and MCP tools. The hook always exits `0` with JSON and reports its own failures, because Antigravity ignores a hook that exits nonzero.
+- **Codex hooks**: `codex/ast-codemap/hooks/hooks.json` runs `codemap hook --agent codex pre-edit` on `apply_patch` and adds the dependents, tests, owners and co-changes of each file the patch adds, updates or deletes; `post-edit` runs after `apply_patch`, `Bash` and MCP tools.
+- **Writes that name no file**: in every agent, the post-edit hook re-syncs the whole index after a tool that can write a file without naming it, such as a shell command.
+- **SQL statements**: each statement is parsed on its own and ends where `psql`, `sqlite3` or `mysql` ends it; `diagnostics` lists each statement the parser rejects in `rejected_statements` and indexes the rest of the file.
+- **Index rebuilds**: a sync by a different `codemap` binary extracts every file again, and hidden files are indexed like any other file the ignore rules keep.
+- **Query filters**: a path filter that names nothing in the work tree is an error instead of an answer for the whole repository.
+- **Claude Code network hosts**: `claude/ast-codemap/.claude-plugin/plugin.json` lists `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com`, the hosts the launcher downloads release binaries from.
 - **Concurrent history updates**: several processes that update the commit history at once count each commit once.

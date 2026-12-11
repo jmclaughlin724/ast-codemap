@@ -100,7 +100,7 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
     args = ["mcp"]
     ```
 
-    To wire lifecycle hooks into a project (`.codex/hooks.json`) or globally (`~/.codex/hooks.json`), use `--agent codex` with the anchored matcher `^apply_patch$` on `PreToolUse` and `PostToolUse` (Codex documents `matcher` as a regex, so the anchors bind it to the whole tool name, and it runs a hook without a `matcher` on every tool call; see [hook `matcher` evaluation](#verified-missing-native-upstream-capabilities)). Note that Codex's `apply_patch` tool uses a freeform Lark grammar (`codex-rs/core/src/tools/handlers/apply_patch_spec.rs`) and the published hook schema leaves its `tool_input` untyped (`"tool_input": true`):
+    To wire lifecycle hooks into a project (`.codex/hooks.json`) or globally (`~/.codex/hooks.json`), use `--agent codex` with the matchers of the plugin's own `codex/ast-codemap/hooks/hooks.json`: the anchored `^apply_patch$` on `PreToolUse` and `PostToolUse`, plus `^Bash$` and `^mcp__.*$` on `PostToolUse` for writes that name no file (Codex documents `matcher` as a regex, so the anchors bind it to the whole tool name, and it runs a hook without a `matcher` on every tool call; see [hook `matcher` evaluation](#verified-missing-native-upstream-capabilities)). Note that Codex's `apply_patch` tool uses a freeform Lark grammar (`codex-rs/core/src/tools/handlers/apply_patch_spec.rs`) and the published hook schema leaves its `tool_input` untyped (`"tool_input": true`):
 
     ```json .codex/hooks.json
     {
@@ -126,12 +126,24 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
             "hooks": [
               { "type": "command", "command": "codemap hook --agent codex post-edit", "timeout": 15 }
             ]
+          },
+          {
+            "matcher": "^Bash$",
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex post-edit", "timeout": 15 }
+            ]
+          },
+          {
+            "matcher": "^mcp__.*$",
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex post-edit", "timeout": 15 }
+            ]
           }
         ],
         "SessionEnd": [
           {
             "hooks": [
-              { "type": "command", "command": "codemap hook --agent codex session-end", "timeout": 15 }
+              { "type": "command", "command": "codemap hook --agent codex session-end", "timeout": 3 }
             ]
           }
         ]
@@ -156,7 +168,7 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
     agy plugin list
     ```
 
-    Once enabled, Antigravity automatically exposes all seven `ast-codemap` MCP tools via `antigravity/ast-codemap/mcp_config.json`, loads `antigravity/ast-codemap/skills/ast-codemap/SKILL.md` (`/ast-codemap`), and runs the hooks in `antigravity/ast-codemap/hooks.json` with `--agent antigravity`: `SessionStart` injects the repository summary as a system message, and `PostToolUse` on `edit_file` and `write_file` re-indexes the edited file, and after `run_command`, `call_mcp_tool` and eager MCP tools (`^mcp_.*$`) re-syncs the work tree.
+    Once enabled, Antigravity automatically exposes every `ast-codemap` MCP tool via `antigravity/ast-codemap/mcp_config.json`, loads `antigravity/ast-codemap/skills/ast-codemap/SKILL.md` (`/ast-codemap`), and runs the hooks in `antigravity/ast-codemap/hooks.json` with `--agent antigravity`: `SessionStart` injects the repository summary as a system message, and `PostToolUse` on `edit_file` and `write_file` re-indexes the edited file, and after `run_command`, `call_mcp_tool` and eager MCP tools (`^mcp_.*$`) re-syncs the work tree.
 
     :::note[Antigravity ignores a hook that fails before it replies]
     The hooks always exit `0` and print JSON, and they report their own failures in the `SessionStart` system message or on `PostToolUse` stderr. Antigravity logs and ignores a hook that exits nonzero, so a missing `codemap` binary, a crash or a timeout does not reach the agent (see [missing upstream capabilities](#verified-missing-native-upstream-capabilities)).
@@ -235,7 +247,7 @@ When Antigravity, Hermes, or Codex launches a plugin's stdio MCP server (`script
 | Feature                            | Claude Code                                                           | OpenAI Codex                                                            | Google Antigravity                                                  | Hermes Agent                                                       |
 | ---------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | **1-command plugin install**       | `claude plugin install` or `--plugin-dir`                             | `codex plugin marketplace add` + `add`                                  | `agy plugin install ./antigravity/ast-codemap`                      | `hermes plugins install` + `enable`                                |
-| **7 read-only MCP tools**          | Yes (`mcpServers` in `claude/ast-codemap/.claude-plugin/plugin.json`) | Yes (`mcp.json` or `codex mcp add`)                                     | Yes (`antigravity/ast-codemap/mcp_config.json`)                     | Yes (`mcp.json` or `config.yaml`)                                  |
+| **Read-only MCP tools**            | Yes (`mcpServers` in `claude/ast-codemap/.claude-plugin/plugin.json`) | Yes (`mcp.json` or `codex mcp add`)                                     | Yes (`antigravity/ast-codemap/mcp_config.json`)                     | Yes (`mcp.json` or `config.yaml`)                                  |
 | **Progressive skill (`SKILL.md`)** | Auto-loaded (`skills/ast-codemap/`)                                   | Auto-loaded (`skills/ast-codemap/`)                                     | Auto-loaded (`/ast-codemap`)                                        | Auto-loaded (`skills_list`)                                        |
 | **SessionStart context injection** | `additionalContext` + `watchPaths`                                    | `additionalContext` (generated Codex wire schema)                       | `injectSteps` system message (`antigravity/ast-codemap/hooks.json`) | Not wired in shell hooks (use MCP + skill)                         |
 | **Edit-loop hooks**                | `PreToolUse` + `PostToolUse` (`matcher` `Edit\|Write`)                | `PreToolUse` + `PostToolUse` (`matcher` `^apply_patch$`) + `SessionEnd` | `PostToolUse` (`matcher` `edit_file`, `write_file`)                 | Not wired in shell hooks (see missing upstream capabilities below) |
@@ -335,7 +347,7 @@ Every agent harness reads its own manifest paths in `ast-codemap` without collid
     - ast-codemap/
       - plugin.json (Isolated Google Antigravity plugin manifest passing `agy plugin validate --strict`)
       - mcp_config.json (Antigravity stdio MCP)
-      - hooks.json (Antigravity lifecycle hooks; `SessionStart` and `PostToolUse` on `edit_file` and `write_file`)
+      - hooks.json (Antigravity lifecycle hooks; `SessionStart`, and `PostToolUse` on `edit_file`, `write_file`, `run_command` and MCP tools)
       - README.md (Antigravity plugin overview)
       - assets/
         - logo.svg (1:1 square vector icon for Antigravity)

@@ -16,7 +16,7 @@ const { version, repository } = pluginIdentity(pluginManifest);
 export default defineConfig({
   title: "ast-codemap",
   description:
-    "Give AI coding agents instant AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes across Claude, Codex, Antigravity, and Hermes.",
+    "Give AI coding agents AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes across Claude, Codex, Antigravity, and Hermes.",
   logo: {
     image: "/logo.svg",
     text: "ast-codemap",

@@ -292,7 +292,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
 - Acceptance: each corrected sentence cites, in the commit message, the code or generated file that backs it (`npm run audit`).
 - Check: `cargo test --test cli docs_ && npm run check && npm run validate && npm run audit && npm run format:check`
 - Predecessors: R1 to R7, N4, N5, K1, K2.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; the `Check:` exits 0 (`docs_` 2 passed, `blume check` 0 errors, validate 0, audit 0, `format:check` 0), with clippy 0, `cargo test` 64 + 63 passed, lint 0, `check:repository` 0 and `npm run build` 0; the built pages show the generated `max_chars` sentence and the first-edit median. Each corrected claim and its source is listed in the commit message. The `max_chars` limits are generated into `docs/_generated/_max-chars.md` from `codemap::mcp` and `codemap::render` constants; the hand-typed tool and dialect counts and the unmeasured speed claims ("instant", "in milliseconds", "under two minutes", "zero blind Glob/Grep turns") are removed, and `evals.yaml` names where the medians live instead of restating old values. The benchmarks page no longer states the round bound of the stored Hermes and Codex runs, because no source records the prompt they ran with. Left as found: the `max_chars` defaults in `src/mcp.rs` doc comments, which feed the generated input schemas, restate the constants by hand (`schemars` takes the description from the doc comment).
 
 ## N7. The docs build compiles React and builds every time
 

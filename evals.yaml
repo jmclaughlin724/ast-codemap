@@ -93,9 +93,9 @@ questions:
   - id: pre-edit-context
     question: What does ast-codemap add before Claude edits a file, and how fast are repeat edits?
     expected:
-      - once per file per session, on PreToolUse for Write and Edit
+      - once per file per session, on PreToolUse for Write, Edit and NotebookEdit (apply_patch in Codex)
       - the files that import it, the tests that depend on it, its CODEOWNERS owners, its main developer, and files that usually change with it
-      - repeat edits in the same session short-circuit via hook_seen in ~4 ms without walking the work tree
+      - repeat edits in the same session short-circuit via hook_seen without walking the work tree; the benchmarks page lists the first-edit and repeat-edit medians
     routes:
       - /hooks
       - /benchmarks
@@ -118,8 +118,8 @@ questions:
   - id: benchmark-react-speed
     question: How fast is ast-codemap on a large monorepo like facebook/react?
     expected:
-      - cold full sync of 4,584 source files takes under 1 second (~868 ms) and unchanged resync takes ~36 ms
-      - graph load and PageRank take ~7.6 ms, SessionStart takes ~176 ms, repeat pre-edit takes ~4 ms, and post-edit takes ~10 ms
+      - the benchmarks page reads each Criterion median on facebook/react from docs/_generated/visual-widgets.json
+      - it lists the cold full sync, the unchanged resync, graph load and PageRank, SessionStart, the first and repeat pre-edit, and post-edit on an unchanged file
     routes:
       - /benchmarks
   - id: multi-agent-install

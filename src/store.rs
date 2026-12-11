@@ -146,7 +146,7 @@ pub enum ImportKind {
     Python,
     /// Python import that only executes under `if TYPE_CHECKING:`.
     PythonType,
-    /// Go package import resolved from `go.mod` / `go.work`.
+    /// Go package import resolved against the work tree's `go.mod` modules (`go.work` is not read).
     Go,
     /// Static file embed/include from code (`include_str!`, `include_bytes!`, `sqlx::query_file*!`, `//go:embed`).
     Include,

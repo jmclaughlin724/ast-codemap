@@ -1399,7 +1399,8 @@ fn link_python(store: &mut Store, manifests: &[Manifest], py_fp: &str) -> Result
     })
 }
 
-/// Native Go cross-file resolution from `go.mod` / `go.work` and `go_items`.
+/// Native Go cross-file resolution from the work tree's `go.mod` modules and `go_items`;
+/// `go.work` files are skipped.
 fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) -> Result<()> {
     let go_mods: Vec<&str> = manifests
         .iter()

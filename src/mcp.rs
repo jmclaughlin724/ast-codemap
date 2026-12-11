@@ -27,13 +27,13 @@ use crate::{
 };
 
 /// Default `max_chars` for `repo_map` over MCP (keeps structured JSON compact and prevents bloat).
-const MCP_REPO_MAP_DEFAULT_MAX_CHARS: usize = 10_000;
+pub const MCP_REPO_MAP_DEFAULT_MAX_CHARS: usize = 10_000;
 /// Default `limit` for `repo_map` over MCP when the caller omits `limit`.
 const MCP_REPO_MAP_DEFAULT_LIMIT: usize = 15;
 /// Default `max_chars` for non-map MCP tools (enough for full impact/symbols without bloat).
-const MCP_DEFAULT_MAX_CHARS: usize = 16_000;
+pub const MCP_DEFAULT_MAX_CHARS: usize = 16_000;
 /// Upper bound on caller-supplied `max_chars` over MCP so one tool call cannot flood context.
-const MCP_MAX_CHARS_CAP: usize = 25_000;
+pub const MCP_MAX_CHARS_CAP: usize = 25_000;
 
 const INSTRUCTIONS: &str = "\
 ast-codemap indexes a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, Go, and SQL, \

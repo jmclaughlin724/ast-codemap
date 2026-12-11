@@ -21,14 +21,14 @@ related:
     },
     {
       label: "PreToolUse",
-      value: "≤ 2 KB context",
-      note: "Blast radius, covering tests, .sql pairs",
+      value: "≤ 10,000 chars",
+      note: "Dependents, covering tests, owners, co-changes",
     },
-    { label: "PostToolUse", value: "Edit guard", note: "Load-time cycles & [[boundaries]]" },
+    { label: "PostToolUse", value: "Edit guard", note: "Broken imports & [[boundaries]]" },
   ]}
 />
 
-On `facebook/react`, each hook run, process startup included, takes a Criterion median of <MicroMedian name="hooks/session_start" digits={1} /> for the `SessionStart` briefing, <MicroMedian name="hooks/pre_edit_repeat" digits={1} /> for `PreToolUse` on a file already annotated in the session, and <MicroMedian name="hooks/post_edit_unchanged" digits={1} /> for `PostToolUse` on an unchanged file ([Benchmarks](/benchmarks#engine-microbenchmarks)).
+On `facebook/react`, each hook run, process startup included, takes a Criterion median of <MicroMedian name="hooks/session_start" digits={1} /> for the `SessionStart` briefing, <MicroMedian name="hooks/pre_edit_first" digits={1} /> for `PreToolUse` on a file's first edit in a session (sync included), <MicroMedian name="hooks/pre_edit_repeat" digits={1} /> for `PreToolUse` on a file already annotated in the session, and <MicroMedian name="hooks/post_edit_unchanged" digits={1} /> for `PostToolUse` on an unchanged file ([Benchmarks](/benchmarks#engine-microbenchmarks)).
 
 <DemoVideo
   src="/media/lifecycle-guardrails-square.mp4"
@@ -57,14 +57,14 @@ sequenceDiagram
     CM-->>CC: Silent fast-path
   else First edit (or history now ready)
     CM->>DB: Query dependents, tests, CODEOWNERS, coupling
-    CM-->>CC: additionalContext (<=2k chars)
+    CM-->>CC: additionalContext (<=10k chars)
   end
 
   CC->>CC: Apply Write / Edit
 
   CC->>CM: PostToolUse Write/Edit (post-edit)
   CM->>DB: Re-index edited file
-  CM-->>CC: Only newly introduced cycles, boundaries, or broken imports
+  CM-->>CC: Only newly introduced broken imports or boundary violations
 
   CC->>CM: FileChanged (file-changed)
   CM->>DB: Async resync on HEAD, config, tsconfig, or manifest change
@@ -77,9 +77,9 @@ sequenceDiagram
 
 | Event                                                                     | Action          | Budget            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ------------------------------------------------------------------------- | --------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SessionStart`                                                            | `session-start` | `<= 2,400` chars  | Runs a single work-tree scan (`sync` + manifest/config discovery), then injects a priority-ordered briefing: branch/dirty state, top `[session_start].hubs` non-generated files, diagnostics counts (with unparsed reason breakdown), exact MCP tool signatures, and up to 6 non-fixture manifests with runnable scripts. Also returns `watchPaths`.                                                                                                                                             |
+| `SessionStart`                                                            | `session-start` | `<= 2,400` chars  | Runs a single work-tree scan (`sync` + manifest/config discovery), then injects a priority-ordered briefing: branch/dirty state, top `[session_start].hubs` non-generated files, diagnostics counts (with unparsed reason breakdown), exact MCP tool signatures, and up to 6 manifests with runnable scripts. Also returns `watchPaths`.                                                                                                                                                         |
 | `SessionStart`                                                            | `history`       | Async (silent)    | Runs asynchronously in the background so startup never blocks on git history, bringing `file_revs`, `author_revs`, and `pair_revs` up to date.                                                                                                                                                                                                                                                                                                                                                   |
-| `PreToolUse` (`Write`, `Edit`)                                            | `pre-edit`      | `<= 2,000` chars  | Checks `hook_seen` first — if the file was already annotated in this session (and history hasn't newly finished), returns silently without scanning the tree (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `facebook/react`). Otherwise syncs and injects direct/transitive dependents, related tests, `CODEOWNERS`, main developer, and logically coupled files. If `history` finishes after the first edit, the next edit injects only the newly available history facts. |
+| `PreToolUse` (`Write`, `Edit`, `NotebookEdit`, `apply_patch`)             | `pre-edit`      | `<= 10,000` chars | Checks `hook_seen` first — if the file was already annotated in this session (and history hasn't newly finished), returns silently without scanning the tree (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `facebook/react`). Otherwise syncs and injects direct/transitive dependents, related tests, `CODEOWNERS`, main developer, and logically coupled files. If `history` finishes after the first edit, the next edit injects only the newly available history facts. |
 | `PostToolUse` (`Write`, `Edit`, `apply_patch`, `edit_file`, `write_file`) | `post-edit`     | `<= 10,000` chars | Re-indexes only the edited files (each file an `apply_patch` adds, updates, deletes or moves to) and reports strictly the problems **that edit introduced**: broken internal imports and boundary-rule violations, or the `.codemap.toml` parse error when the edit touched the config file itself. Codex skips a call whose `tool_target_is_remote` is `true`.                                                                                                                                  |
 | `FileChanged`                                                             | `file-changed`  | Async (silent)    | Triggered when Claude Code observes changes to any registered `watchPaths` entry; brings both the source index and commit history up to date. Codex has no such event, so `--agent codex file-changed` fails with that reason.                                                                                                                                                                                                                                                                   |
 | `SessionEnd`                                                              | `session-end`   | Silent            | Deletes `hook_seen` rows for the ending `session_id` so the next session starts fresh.                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -102,7 +102,7 @@ ast-codemap hooks are designed never to interrupt unrelated work or fail an edit
 - **Outside a git work tree** or in a repository without `.codemap.toml` / `.codemap/config.toml` — exits `0` with empty stdout.
 - **Clean edits** — `PostToolUse` emits nothing if the edit introduced no new broken imports, boundary violations, or parse errors.
 - **Repeat edits** — `PreToolUse` skips already-annotated files via `hook_seen` (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `facebook/react`).
-- **Malformed config** — if `.codemap.toml` contains a syntax or unknown-key error, `SessionStart` and `PreToolUse` degrade gracefully instead of crashing, while `PostToolUse` on `.codemap.toml` itself reports the exact parse error back to Claude Code so it can fix the typo immediately.
+- **Malformed config** — if `.codemap.toml` contains a syntax or unknown-key error, `SessionStart` reports the parse error in its briefing and watches the config file, `PreToolUse` stays silent, and `PostToolUse` on the config file itself reports the parse error so the agent can fix it.
 
 An editor gets a file's broken imports and boundary violations from the [language server](/lsp), `codemap lsp`.
 

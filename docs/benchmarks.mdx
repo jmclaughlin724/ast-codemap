@@ -13,7 +13,7 @@ related:
   - /usage-guide
 ---
 
-The tables on this page read every figure at build time from two generated files. `docs/_generated/visual-widgets.json` holds what `examples/agent_vs_codemap.rs` measured on `facebook/react` and on a generated commit-history fixture, plus the Criterion medians of `benches/codemap.rs`. `docs/_generated/headless-agent-benchmarks.json` holds what `scripts/bench-headless-agents.mts` measured. A cell reads _not recorded_ when neither file holds its value.
+The tables on this page read every figure at build time from three generated files. `docs/_generated/visual-widgets.json` holds what `examples/agent_vs_codemap.rs` measured on `facebook/react` and on a generated commit-history fixture, plus the Criterion medians of `benches/codemap.rs`. `docs/_generated/oracle-measurements.json` holds the accuracy figures that `scripts/measure-oracle.mts` graded against the TypeScript compiler and Jest. `docs/_generated/headless-agent-benchmarks.json` holds what `scripts/bench-headless-agents.mts` measured. A cell reads _not recorded_ when no file holds its value.
 
 ## Default AI Agent Search vs. `ast-codemap`
 
@@ -53,7 +53,7 @@ Exact UTF-8 byte counts and `tiktoken` (`o200k_base` and `cl100k_base`) token co
 
 ### 2. End-to-end headless multi-agent session benchmarks
 
-Isolated baseline (`Glob`/`Grep`/`Read`) vs. `ast-codemap` MCP + hooks runs on `facebook/react`. The harness asks each agent to use at most 6 tool-call rounds; the stored Hermes and Codex runs used a 4-round bound. Each agent's row shows the CLI version its runs recorded:
+Isolated baseline (`Glob`/`Grep`/`Read`) vs. `ast-codemap` MCP + hooks runs on `facebook/react`. The current harness asks each agent to use at most 6 tool-call rounds; the stored runs do not record the prompt they were given. Each agent's row shows the CLI version its runs recorded:
 
 <AgentTable />
 
@@ -77,7 +77,7 @@ Inspect the full per-task token decomposition (uncached input, prompt-cache read
 :::info[Why the codemap runs use fewer tokens]
 
 1. **One focused call replaces a search loop**: `impact`, `repo_map` with `focus`, and `symbol_search` each answer a task's question in one call, where a default run searches and reads files over several turns. Compare the turns, calls, and cached-read columns above.
-2. **Inline MCP payloads stay bounded**: `codemap mcp` emits compact human- and LLM-readable text in `content[0].text` alongside bounded schema-validated JSON in `structuredContent`, both capped by `max_chars`, so a result stays inline in the turn that asked for it. The Antigravity table records each run's spillovers.
+2. **Inline MCP payloads stay bounded**: `codemap mcp` returns each result as schema-validated JSON in `structuredContent`, with the same JSON serialized in `content[0].text`, capped by `max_chars`, so a result stays inline in the turn that asked for it. The Antigravity table records each run's spillovers.
 3. **Wire-size discipline for dual-channel MCP clients**: OpenAI Codex serializes both `content` and `structuredContent` from MCP responses. Its stored codemap **Package Map** run used more fresh tokens than its default run (see its Fresh Δ). The MCP `repo_map` default budget is `10,000` chars ([MCP tools](/mcp-tools#common-behavior)).
 
 :::
@@ -119,7 +119,7 @@ On `facebook/react`, ast-codemap parses TypeScript, Rust (including inline `#[cf
 - **Google Antigravity (`agy -p --sandbox --output-format json`)**: comparing baseline workspace search against the unmodified `antigravity/ast-codemap` plugin staged at `.gemini/plugins/ast-codemap/`. Tokens come from the `usage` object the command prints (`input_tokens`, `cache_read_tokens`, `output_tokens`); model steps, tool calls and spillover notices come from `~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`. Both shapes are pinned to a captured run and a run fails when either differs.
 - **Nous Hermes Agent (`hermes -z --usage-file`)**: the codemap run uses the enabled portable **Agent Plugins v1** `ast-codemap` plugin; the baseline run adds `--safe-mode` (plugins and MCP disabled) with the `--provider` and `--model` the codemap run reported, because `--safe-mode` reads no profile default. Tokens come from the usage file's `input_tokens` (uncached), `cache_write_tokens`, `cache_read_tokens` and `output_tokens`.
 
-### Verbatim task prompts (6-round bound in the current harness; 4-round on the stored Hermes & Codex runs)
+### Verbatim task prompts (the current harness)
 
 1. **Blast Radius**: _"Determine the blast radius of editing `compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts`: (1) total count of files that depend on it directly or transitively, (2) its direct importer file paths, and (3) all test suite files covering it directly or indirectly."_
 2. **Package Map**: _"Identify the top 5 most central architectural hub modules (highest import authority / most depended upon by other files) inside `compiler/packages/babel-plugin-react-compiler/src` and list 2–3 key exported symbols for each."_

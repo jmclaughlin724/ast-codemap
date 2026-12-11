@@ -1,8 +1,8 @@
 //! ast-codemap (`codemap` CLI): a repository code map for AI coding agents and the command line.
 //!
 //! One binary serves four entry points that share these modules: the CLI, an MCP stdio
-//! server (`codemap mcp`), a language server (`codemap lsp`), and Claude Code hook handlers
-//! (`codemap hook <action>`).
+//! server (`codemap mcp`), a language server (`codemap lsp`), and hook handlers for Claude Code,
+//! Codex and Antigravity (`codemap hook [--agent <agent>] <action>`).
 
 pub mod cli;
 pub mod generated;

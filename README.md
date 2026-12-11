@@ -15,7 +15,7 @@
 
 **AST import graphs, blast radius, covering tests, `CODEOWNERS`, and git co-changes for AI coding agents.**
 
-`ast-codemap` (`codemap` CLI) indexes **TypeScript, JavaScript, Rust, Python, Go, and SQL** plus `.git` history into `.codemap/index-v5.sqlite3`, and serves structural context via **lifecycle hooks, 7 read-only MCP tools, and a CLI**.
+`ast-codemap` (`codemap` CLI) indexes **TypeScript, JavaScript, Rust, Python, Go, and SQL** plus `.git` history into `.codemap/index-v5.sqlite3`, and serves structural context via **lifecycle hooks, read-only MCP tools, and a CLI**.
 
 <img alt="Default Grep vs. ast-codemap on facebook/react" src="marketing/assets/gifs/agent-race-react.gif" width="1040" />
 
@@ -47,11 +47,11 @@ Measured on `facebook/react` and a generated commit-history fixture. The [benchm
 </details>
 
 <details>
-<summary><strong>3. Non-code <code>.sql</code> co-changes &amp; zero false cycles</strong></summary>
+<summary><strong>3. Non-code <code>.sql</code> co-changes &amp; load-time cycles</strong></summary>
 
 - **Git co-changes:** Tracks `.sql`, `.proto`, and config co-changes chronologically via `gix` across `git mv` renames.
 - **Load-time cycles &amp; boundaries:** Excludes `import type` statements (and Python `if TYPE_CHECKING:`) from cycle detection while enforcing `.codemap.toml` `[[boundaries]]` after every edit.
-- **Figures:** The [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks#itemized-5-task-accuracy-and-noise-breakdown) lists the co-change recall and the hook timings.
+- **Figures:** The [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks#itemized-5-task-accuracy-and-noise-breakdown) lists the co-change pairs found against the planted fixture pairs, and the hook timings.
 
 </details>
 
@@ -73,7 +73,7 @@ cargo bench --bench codemap
 
 - **Index:** Parses declarations, import/SQL edges, tests, `CODEOWNERS`, and git co-changes into `.codemap/index-v5.sqlite3`.
 - **Sync:** `mtime`/size short-circuit skips unchanged files; a single-file edit re-indexes only that file. The [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks) lists the cold-index and warm-sync medians.
-- **Deliver:** Automatic `SessionStart`, `PreToolUse`, and `PostToolUse` hooks, 7 read-only MCP tools, and a CLI.
+- **Deliver:** Automatic `SessionStart`, `PreToolUse`, and `PostToolUse` hooks, read-only MCP tools, and a CLI.
 
 ---
 
