@@ -8,6 +8,7 @@
 - TypeScript and docs: `npm run lint`, `npm run typecheck`, `npm run format:check`.
 - Plugin manifests: `npm run check:repository` (each manifest against its schema in `schemas/manifests/` and `schemas/claude-code/`, the plugin copies, the marketplace pins and both `claude plugin validate` commands, as CI runs it) and `agy plugin validate antigravity/ast-codemap --strict`, which only a local run has; `npm run release:verify` runs both.
 - This repository's Claude Code hooks: `npm run check:hooks`.
+- Restricted syntax: `npm run lint` (the `eslint-js/no-restricted-syntax` selectors in `.oxlintrc.json`, whose cases `npm run check:restricted-syntax` runs); [ADR-0016](docs/adr/0016-restricted-syntax.md) says what each refuses and why.
 - Comments: `npm run lint` (the `comments/budget` rule of `lint/comments.mts`, whose cases `npm run check:comments` runs) and `cargo test --test cli rust_comments_stay_within_the_comment_budget`. Both hold each file to its entry in `lint/comment-budget.json`; `CODEMAP_UPDATE_COMMENT_BUDGET=1` lowers the Rust entries.
 - Release: `npm run release:prepare -- <X.Y.Z>`, `npm run release:verify`, `npm run release:cut`. A release is cut only with `release:cut`, because a hand-pushed tag skips its checks.
 

@@ -29,6 +29,7 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "check:comments": "node --test ./lint/comments.cases.mts",
+    "check:restricted-syntax": "node --test ./lint/restricted-syntax.cases.mts",
     "hooks:generate": "oxnode ./.claude/hooks/generate.mts",
     "check:hooks": "oxnode ./.claude/hooks/generate.mts --check && node --test ./.claude/hooks/cases.generated.mts",
     "typecheck": "tsrs -p . --noEmit --fast",

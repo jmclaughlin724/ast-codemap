@@ -71,8 +71,11 @@ await test("every registered JS plugin has an enabled rule, and no rule names an
       .map((rule) => rule.split("/")[0] ?? "")
       .filter((name) => !native.has(name)),
   );
-  deepStrictEqual(config.jsPlugins, ["./lint/comments.mts"]);
-  deepStrictEqual([...namespaces], [plugin.meta?.name]);
+  deepStrictEqual(config.jsPlugins, [
+    "./lint/comments.mts",
+    { name: "eslint-js", specifier: "oxlint-plugin-eslint" },
+  ]);
+  deepStrictEqual(namespaces, new Set([plugin.meta?.name, "eslint-js"]));
 });
 
 await test("the repository's lint script reports a comment in a file outside the budget", () => {

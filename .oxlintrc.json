@@ -1,7 +1,10 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise", "node"],
-  "jsPlugins": ["./lint/comments.mts"],
+  "jsPlugins": [
+    "./lint/comments.mts",
+    { "name": "eslint-js", "specifier": "oxlint-plugin-eslint" }
+  ],
   "options": {
     "typeAware": true,
     "typeCheck": true,
@@ -15,6 +18,29 @@
     "perf": "error"
   },
   "rules": {
+    "eslint-js/no-restricted-syntax": [
+      "error",
+      {
+        "selector": "TSTypePredicate",
+        "message": "The compiler does not check a type predicate's or assertion signature's body. Let TypeScript infer the predicate from a boolean return, or validate with the owning schema."
+      },
+      {
+        "selector": "CallExpression[callee.property.name='compile'][typeArguments] > ObjectExpression:not(:has(> Property[key.name='$ref']))",
+        "message": "A type argument on compile checks nothing against a schema written beside it. Validate with the owner's schema, a generated schema or a $ref into one, or annotate the schema as JSONSchemaType<T>."
+      },
+      {
+        "selector": "CallExpression > TSAsExpression.arguments[typeAnnotation.typeName.name='const']",
+        "message": "Give the function a const type parameter instead of an as const argument."
+      },
+      {
+        "selector": "TSTypeReference:matches([typeName.name='ReturnType'], [typeName.name='Parameters']) > TSTypeParameterInstantiation > :not(TSTypeQuery)",
+        "message": "Take the type from its owner with a typeof query of the export, or name the declared type."
+      },
+      {
+        "selector": "TSTypeReference[typeName.name='Awaited'] > TSTypeParameterInstantiation > :not(TSTypeQuery, TSTypeReference[typeName.name='ReturnType'])",
+        "message": "Await a typeof query or the ReturnType of one, or name the declared type."
+      }
+    ],
     "eslint/no-new-func": "error",
     "eslint/no-restricted-globals": [
       "error",
@@ -102,11 +128,8 @@
           "Exclude": "Name the declared type; a derived utility type hides its owner.",
           "Extract": "Name the declared type; a derived utility type hides its owner.",
           "NonNullable": "Name the declared type; a derived utility type hides its owner.",
-          "ReturnType": "Name the declared type; a derived utility type hides its owner.",
-          "Parameters": "Name the declared type; a derived utility type hides its owner.",
           "ConstructorParameters": "Name the declared type; a derived utility type hides its owner.",
-          "InstanceType": "Name the declared type; a derived utility type hides its owner.",
-          "Awaited": "Name the declared type; a derived utility type hides its owner."
+          "InstanceType": "Name the declared type; a derived utility type hides its owner."
         }
       }
     ],
