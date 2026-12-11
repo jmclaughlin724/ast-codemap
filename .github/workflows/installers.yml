@@ -1,0 +1,76 @@
+name: Installers
+
+on:
+  schedule:
+    - cron: "11 7 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version to install (e.g. 0.4.0); empty installs the latest release"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  install:
+    name: Install the release (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          [
+            ubuntu-latest,
+            ubuntu-24.04-arm,
+            macos-latest,
+            macos-15-intel,
+            windows-latest,
+            windows-11-arm,
+          ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Resolve the expected version
+        id: expected
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION#v}"
+          if [ -z "$version" ]; then
+            tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            version="${tag#v}"
+          fi
+          if [ -z "$version" ]; then
+            echo "::error::no release version to install"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Install with scripts/install.sh
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          CODEMAP_VERSION: ${{ inputs.version }}
+          CODEMAP_INSTALL_DIR: ${{ runner.temp }}/codemap-bin
+          EXPECTED: codemap ${{ steps.expected.outputs.version }}
+        run: |
+          sh scripts/install.sh
+          got=$("$CODEMAP_INSTALL_DIR/codemap" --version)
+          if [ "$got" != "$EXPECTED" ]; then
+            echo "::error::installed '$got', expected '$EXPECTED'"
+            exit 1
+          fi
+      - name: Install with scripts/install.ps1
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CODEMAP_VERSION: ${{ inputs.version }}
+          CODEMAP_INSTALL_DIR: ${{ runner.temp }}\codemap-bin
+          EXPECTED: codemap ${{ steps.expected.outputs.version }}
+        run: |
+          & ./scripts/install.ps1
+          $got = (& (Join-Path $env:CODEMAP_INSTALL_DIR "codemap.exe") --version).Trim()
+          if ($got -ne $env:EXPECTED) {
+            throw "installed '$got', expected '$env:EXPECTED'"
+          }

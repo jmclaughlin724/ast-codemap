@@ -48,7 +48,9 @@ sha256_file() {
 TARGET=$(detect_target)
 ARCHIVE="codemap-${TARGET}.tar.gz"
 
-if [ -n "${CODEMAP_VERSION:-}" ]; then
+if [ -n "${CODEMAP_RELEASE_BASE_URL:-}" ]; then
+  BASE_URL="${CODEMAP_RELEASE_BASE_URL%/}"
+elif [ -n "${CODEMAP_VERSION:-}" ]; then
   VER="${CODEMAP_VERSION#v}"
   BASE_URL="https://github.com/${REPO}/releases/download/v${VER}"
 else

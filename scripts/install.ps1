@@ -13,7 +13,9 @@ if ($Arch -eq "ARM64") {
 }
 
 $Archive = "codemap-$Target.zip"
-if ($env:CODEMAP_VERSION) {
+if ($env:CODEMAP_RELEASE_BASE_URL) {
+    $BaseUrl = $env:CODEMAP_RELEASE_BASE_URL.TrimEnd("/")
+} elseif ($env:CODEMAP_VERSION) {
     $Ver = $env:CODEMAP_VERSION.TrimStart("v")
     $BaseUrl = "https://github.com/$Repo/releases/download/v$Ver"
 } else {

@@ -90,10 +90,10 @@ jobs:
             target: aarch64-apple-darwin
             archive: tar.gz
             smoke_test: true
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             archive: tar.gz
-            smoke_test: false
+            smoke_test: true
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
@@ -163,6 +163,24 @@ jobs:
           Copy-Item "target/${{ matrix.target }}/release/codemap.exe" "$stage/codemap.exe"
           Copy-Item LICENSE, README.md "$stage/"
           Compress-Archive -Path $stage -DestinationPath "${stage}.zip" -Force
+      - name: End-to-end suite against the packaged archive (Unix)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          unpacked="$RUNNER_TEMP/unpacked"
+          mkdir -p "$unpacked"
+          tar -xzf "codemap-${{ matrix.target }}.tar.gz" -C "$unpacked"
+          CODEMAP_TEST_BINARY="$unpacked/codemap-${{ matrix.target }}/codemap" \
+            cargo test --locked --release --target ${{ matrix.target }} --test cli
+      - name: End-to-end suite against the packaged archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $unpacked = Join-Path $env:RUNNER_TEMP "unpacked"
+          Expand-Archive -Path "codemap-${{ matrix.target }}.zip" -DestinationPath $unpacked -Force
+          $env:CODEMAP_TEST_BINARY = Join-Path $unpacked "codemap-${{ matrix.target }}\codemap.exe"
+          cargo test --locked --release --target ${{ matrix.target }} --test cli
+          exit $LASTEXITCODE
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -257,3 +275,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
         run: gh workflow run docs.yml --repo "$REPOSITORY" --ref master
+      - name: Install the published release on every platform
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: gh workflow run installers.yml --repo "$REPOSITORY" --ref master -f version="$VERSION"

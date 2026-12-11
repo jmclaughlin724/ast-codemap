@@ -54,6 +54,13 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tempfile::TempDir;
 use tower_lsp_server::gen_lsp_types::Uri;
 
+fn codemap_bin() -> PathBuf {
+    std::env::var_os("CODEMAP_TEST_BINARY").map_or_else(
+        || PathBuf::from(env!("CARGO_BIN_EXE_codemap")),
+        PathBuf::from,
+    )
+}
+
 struct Fixture {
     repo: TempDir,
     home: TempDir,
@@ -99,9 +106,14 @@ impl Fixture {
     }
 
     fn git_as(&self, author: &str, args: &[&str]) -> Result<()> {
+        self.git_in(self.repo.path(), author, args)
+    }
+
+    fn git_in(&self, dir: &Path, author: &str, args: &[&str]) -> Result<()> {
         let email = format!("{}@example.com", author.to_lowercase());
         let out = self
             .isolate(&mut Command::new("git"))
+            .current_dir(dir)
             .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
             .args(args)
             .env("GIT_AUTHOR_NAME", author)
@@ -116,7 +128,11 @@ impl Fixture {
     }
 
     fn init(&self) -> Result<()> {
-        let out = self.codemap(&["init"], "")?;
+        self.init_in(self.repo.path())
+    }
+
+    fn init_in(&self, dir: &Path) -> Result<()> {
+        let out = self.codemap_in(dir, &["init"], "")?;
         if !out.status.success() {
             bail!("codemap init: {}", String::from_utf8_lossy(&out.stderr));
         }
@@ -129,8 +145,13 @@ impl Fixture {
     }
 
     fn codemap(&self, args: &[&str], stdin: &str) -> Result<Output> {
+        self.codemap_in(self.repo.path(), args, stdin)
+    }
+
+    fn codemap_in(&self, dir: &Path, args: &[&str], stdin: &str) -> Result<Output> {
         let mut child = self
-            .isolate(&mut Command::new(env!("CARGO_BIN_EXE_codemap")))
+            .isolate(&mut Command::new(codemap_bin()))
+            .current_dir(dir)
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -145,9 +166,13 @@ impl Fixture {
     }
 
     fn json<T: DeserializeOwned>(&self, args: &[&str]) -> Result<T> {
+        self.json_in(self.repo.path(), args)
+    }
+
+    fn json_in<T: DeserializeOwned>(&self, dir: &Path, args: &[&str]) -> Result<T> {
         let mut all = vec!["--json"];
         all.extend_from_slice(args);
-        let out = self.codemap(&all, "")?;
+        let out = self.codemap_in(dir, &all, "")?;
         if !out.status.success() {
             bail!("codemap {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         }
@@ -577,7 +602,8 @@ fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
         };
         Ok((count("extracted")?, count("files")?))
     };
-    let built = Path::new(env!("CARGO_BIN_EXE_codemap"));
+    let built = codemap_bin();
+    let built = built.as_path();
     let (_, files) = index(built)?;
     if index(built)? != (0, files) {
         bail!("an unchanged work tree must extract nothing");
@@ -716,7 +742,7 @@ fn concurrent_session_start_hooks_share_a_new_index() -> Result<()> {
         let mut children = Vec::new();
         for action in ["session-start", "history"] {
             let mut child = f
-                .isolate(&mut Command::new(env!("CARGO_BIN_EXE_codemap")))
+                .isolate(&mut Command::new(codemap_bin()))
                 .args(["hook", action])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -777,7 +803,7 @@ fn concurrent_history_updates_count_each_commit_once() -> Result<()> {
     let mut children = Vec::new();
     for _ in 0..6 {
         children.push(
-            f.isolate(&mut Command::new(env!("CARGO_BIN_EXE_codemap")))
+            f.isolate(&mut Command::new(codemap_bin()))
                 .args(["--json", "owners"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -940,7 +966,7 @@ fn python_edges_native_without_ruff() -> Result<()> {
     f.init()?;
     f.commit_all("Ada", "initial")?;
     let out = f
-        .isolate(&mut Command::new(env!("CARGO_BIN_EXE_codemap")))
+        .isolate(&mut Command::new(codemap_bin()))
         .env("PATH", "")
         .args(["--json", "diagnostics"])
         .output()?;
@@ -2138,7 +2164,7 @@ fn mcp_exchange(
     requests: &[ClientJsonRpcMessage],
 ) -> Result<Vec<ServerJsonRpcMessage>> {
     let mut child = f
-        .isolate(&mut Command::new(env!("CARGO_BIN_EXE_codemap")))
+        .isolate(&mut Command::new(codemap_bin()))
         .arg("mcp")
         .env("CLAUDE_PROJECT_DIR", f.root()?)
         .stdin(Stdio::piped())
@@ -2193,7 +2219,7 @@ struct LspClient {
 impl LspClient {
     fn start(f: &Fixture) -> Result<LspClient> {
         let mut child = f
-            .isolate(&mut Command::new(env!("CARGO_BIN_EXE_codemap")))
+            .isolate(&mut Command::new(codemap_bin()))
             .arg("lsp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -3263,7 +3289,7 @@ fn codex_hook_adapter_matches_strict_codex_wire_format() -> Result<()> {
 fn mcp_requires_explicit_repo_when_spawned_inside_plugin_root() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codemap"));
+    let mut cmd = Command::new(codemap_bin());
     f.isolate(&mut cmd)
         .env("PLUGIN_ROOT", &root)
         .env_remove("CODEMAP_PROJECT_DIR")
@@ -3618,51 +3644,8 @@ fn plugin_folder_launchers_run_a_release_binary_or_name_the_release() -> Result<
         }
     }
 
-    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "aarch64-apple-darwin",
-        ("macos", "x86_64") => "x86_64-apple-darwin",
-        ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
-        ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
-        other => bail!("release.yml builds no archive for {other:?}"),
-    };
-    let stage = tmp.path().join("stage");
-    std::fs::create_dir_all(stage.join(format!("codemap-{target}")))?;
-    std::fs::copy(
-        env!("CARGO_BIN_EXE_codemap"),
-        stage.join(format!("codemap-{target}/codemap")),
-    )?;
-    let release = tmp.path().join("release");
-    std::fs::create_dir(&release)?;
-    let archive = format!("codemap-{target}.tar.gz");
-    let tar = Command::new("tar")
-        .arg("-czf")
-        .arg(release.join(&archive))
-        .arg("-C")
-        .arg(&stage)
-        .arg(format!("codemap-{target}"))
-        .status()?;
-    if !tar.success() {
-        bail!("tar exited {tar}");
-    }
-    let sums = Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(&archive)
-        .current_dir(&release)
-        .output()
-        .or_else(|_| {
-            Command::new("sha256sum")
-                .arg(&archive)
-                .current_dir(&release)
-                .output()
-        })?;
-    if !sums.status.success() {
-        bail!(
-            "hashing {archive} failed: {}",
-            String::from_utf8_lossy(&sums.stderr)
-        );
-    }
-    std::fs::write(release.join("SHA256SUMS"), &sums.stdout)?;
-    let base = format!("file://{}", release.display());
+    let release = fake_release()?;
+    let base = format!("file://{}", release.dir.path().display());
     let out = launch("claude", &[("CODEMAP_RELEASE_BASE_URL", &base)])?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() || stdout.trim() != format!("codemap {version}") {
@@ -3929,43 +3912,11 @@ fn contains_word(text: &str, word: &str) -> bool {
 fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "aarch64-apple-darwin",
-        ("macos", "x86_64") => "x86_64-apple-darwin",
-        ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
-        ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
-        other => bail!("unsupported unix test target: {other:?}"),
-    };
     let version = env!("CARGO_PKG_VERSION");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-
-    let release_dir = TempDir::new()?;
-    let stage = release_dir.path().join(format!("codemap-{target}"));
-    std::fs::create_dir_all(&stage)?;
-    std::fs::copy(env!("CARGO_BIN_EXE_codemap"), stage.join("codemap"))?;
-    let archive = format!("codemap-{target}.tar.gz");
-    let tar = Command::new("tar")
-        .current_dir(release_dir.path())
-        .args(["-czf", &archive, &format!("codemap-{target}")])
-        .output()?;
-    if !tar.status.success() {
-        bail!("tar failed: {}", String::from_utf8_lossy(&tar.stderr));
-    }
-
-    let sha_out = Command::new("sh")
-        .current_dir(release_dir.path())
-        .args([
-            "-c",
-            &format!(
-                "if command -v sha256sum >/dev/null 2>&1; then sha256sum '{archive}'; else shasum -a 256 '{archive}'; fi"
-            ),
-        ])
-        .output()?;
-    if !sha_out.status.success() {
-        bail!("sha256 command failed");
-    }
-    let sums_path = release_dir.path().join("SHA256SUMS");
-    std::fs::write(&sums_path, &sha_out.stdout)?;
+    let release = fake_release()?;
+    let archive = &release.archive;
+    let sums_path = release.dir.path().join("SHA256SUMS");
 
     let plugin = TempDir::new()?;
     let data = TempDir::new()?;
@@ -3981,7 +3932,7 @@ fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
     std::fs::copy(root.join("Cargo.toml"), plugin.path().join("Cargo.toml"))?;
     std::fs::copy(root.join("plugin.json"), plugin.path().join("plugin.json"))?;
 
-    let base_url = format!("file://{}", release_dir.path().display());
+    let base_url = format!("file://{}", release.dir.path().display());
     let run_launcher = || -> Result<Output> {
         Ok(Command::new(plugin.path().join("scripts/codemap"))
             .arg("--version")
@@ -4027,4 +3978,407 @@ fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn imports_of(context: &FileContext) -> Vec<&str> {
+    context.imports.iter().map(|d| d.path.as_str()).collect()
+}
+
+fn two_commits_of_src_and_docs(f: &Fixture) -> Result<()> {
+    f.write("src/b.ts", "export const b = 1;\n")?;
+    f.write(
+        "src/a.ts",
+        "import { b } from \"./b\";\nexport const a = b;\n",
+    )?;
+    f.write("docs/d.ts", "export const d = 1;\n")?;
+    f.commit_all("Ada", "one")?;
+    f.write(
+        "src/a.ts",
+        "import { b } from \"./b\";\nexport const a = b + 1;\n",
+    )?;
+    f.commit_all("Ada", "two")
+}
+
+#[test]
+fn a_sparse_checkout_indexes_its_checked_out_files_with_their_full_history() -> Result<()> {
+    let f = Fixture::new()?;
+    two_commits_of_src_and_docs(&f)?;
+    let sparse = f.home.path().join("sparse");
+    let origin = f.root()?.display().to_string();
+    let target = sparse.display().to_string();
+    f.git_in(
+        f.home.path(),
+        "Ada",
+        &["clone", "-q", "--sparse", &origin, &target],
+    )?;
+    f.git_in(&sparse, "Ada", &["sparse-checkout", "set", "src"])?;
+    if sparse.join("docs").exists() {
+        bail!("the sparse checkout must leave docs/ out of the work tree");
+    }
+    f.init_in(&sparse)?;
+    let _: IndexOutput = f.json_in(&sparse, &["index"])?;
+    let context: FileContext = f.json_in(&sparse, &["context", "src/a.ts"])?;
+    if context.revisions != 2 || imports_of(&context) != ["src/b.ts"] {
+        bail!(
+            "src/a.ts must keep 2 revisions and its import of src/b.ts, got {} and {:?}",
+            context.revisions,
+            imports_of(&context)
+        );
+    }
+    let outside = f.codemap_in(&sparse, &["context", "docs/d.ts"], "")?;
+    if outside.status.success() {
+        bail!("a path outside the sparse checkout must not be in the index");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_linked_worktree_keeps_its_own_index_and_reads_the_shared_history() -> Result<()> {
+    let f = Fixture::new()?;
+    two_commits_of_src_and_docs(&f)?;
+    let linked = f.home.path().join("linked");
+    let target = linked.display().to_string();
+    f.git_as("Ada", &["worktree", "add", "-q", "-b", "linked", &target])?;
+    f.init_in(&linked)?;
+    let _: IndexOutput = f.json_in(&linked, &["index"])?;
+    let context: FileContext = f.json_in(&linked, &["context", "src/a.ts"])?;
+    if context.revisions != 2 || imports_of(&context) != ["src/b.ts"] {
+        bail!(
+            "src/a.ts in the linked worktree must keep 2 revisions and its import of src/b.ts, got {} and {:?}",
+            context.revisions,
+            imports_of(&context)
+        );
+    }
+    if !linked.join(".codemap").is_dir() || f.repo.path().join(".codemap").exists() {
+        bail!("the linked worktree must hold its own index and the main work tree none");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_submodules_files_are_indexed_with_the_parent_work_tree() -> Result<()> {
+    let f = Fixture::new()?;
+    let lib = f.home.path().join("lib");
+    std::fs::create_dir_all(&lib)?;
+    f.git_in(&lib, "Ada", &["init", "-q", "-b", "main"])?;
+    std::fs::write(lib.join("lib.ts"), "export const lib = 1;\n")?;
+    f.git_in(&lib, "Ada", &["add", "-A"])?;
+    f.git_in(&lib, "Ada", &["commit", "-q", "-m", "lib"])?;
+    f.write(
+        "src/a.ts",
+        "import { lib } from \"../vendor/lib/lib\";\nexport const a = lib;\n",
+    )?;
+    f.commit_all("Ada", "app")?;
+    let source = lib.display().to_string();
+    f.git_as(
+        "Ada",
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &source,
+            "vendor/lib",
+        ],
+    )?;
+    f.commit_all("Ada", "vendor lib")?;
+    f.init()?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let vendored: FileContext = f.json(&["context", "vendor/lib/lib.ts"])?;
+    if !vendored.parsed || vendored.direct_dependents != 1 {
+        bail!(
+            "the submodule's lib.ts must be parsed with one dependent, got parsed {} and {} dependents",
+            vendored.parsed,
+            vendored.direct_dependents
+        );
+    }
+    let app: FileContext = f.json(&["context", "src/a.ts"])?;
+    if imports_of(&app) != ["vendor/lib/lib.ts"] {
+        bail!(
+            "src/a.ts must import the submodule's lib.ts, got {:?}",
+            imports_of(&app)
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_that_is_not_utf8_is_an_index_note_and_the_rest_is_indexed() -> Result<()> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let f = Fixture::new()?;
+    f.write("src/good.ts", "export const good = 1;\n")?;
+    std::fs::write(
+        f.repo
+            .path()
+            .join("src")
+            .join(OsStr::from_bytes(b"bad\xff.ts")),
+        "export const bad = 1;\n",
+    )?;
+    f.init()?;
+    let out: IndexOutput = f.json(&["index"])?;
+    if !out
+        .index
+        .notes
+        .iter()
+        .any(|note| note.contains("skipped a path that is not UTF-8"))
+    {
+        bail!(
+            "the index must note the path that is not UTF-8, got {:?}",
+            out.index.notes
+        );
+    }
+    let good: FileContext = f.json(&["context", "src/good.ts"])?;
+    if !good.parsed {
+        bail!("src/good.ts must be indexed beside the path that is not UTF-8");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_large_source_file_is_parsed_to_its_last_line() -> Result<()> {
+    const LINES: usize = 60_000;
+    let f = Fixture::new()?;
+    let mut text = String::new();
+    for i in 0..LINES {
+        text.push_str(&format!("export const value{i} = {i};\n"));
+    }
+    text.push_str("export function lastSymbolInTheLargeFile() {\n  return 1;\n}\n");
+    f.write("src/large.ts", &text)?;
+    f.write(
+        "src/use.ts",
+        "import { value1 } from \"./large\";\nexport const used = value1;\n",
+    )?;
+    f.commit_all("Ada", "large")?;
+    f.init()?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let hits: SymbolHits = f.json(&["symbols", "lastSymbolInTheLargeFile"])?;
+    let last_line = u32::try_from(LINES + 1)?;
+    let found: Vec<(&str, u32)> = hits
+        .hits
+        .iter()
+        .map(|hit| (hit.path.as_str(), hit.line))
+        .collect();
+    if found != [("src/large.ts", last_line)] {
+        bail!("the last function must be found at src/large.ts:{last_line}, got {found:?}");
+    }
+    let large: FileContext = f.json(&["context", "src/large.ts"])?;
+    if !large.parsed || large.direct_dependents != 1 {
+        bail!(
+            "src/large.ts must be parsed with one dependent, got parsed {} and {} dependents",
+            large.parsed,
+            large.direct_dependents
+        );
+    }
+    Ok(())
+}
+
+fn release_target() -> Result<&'static str> {
+    Ok(match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        ("macos", "x86_64") => "x86_64-apple-darwin",
+        ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
+        ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
+        ("windows", "x86_64") => "x86_64-pc-windows-msvc",
+        ("windows", "aarch64") => "aarch64-pc-windows-msvc",
+        other => bail!("release.yml builds no archive for {other:?}"),
+    })
+}
+
+struct FakeRelease {
+    dir: TempDir,
+    archive: String,
+}
+
+fn sha256_hex(path: &Path) -> Result<String> {
+    let out = if cfg!(windows) {
+        Command::new("pwsh")
+            .args(["-NoProfile", "-Command"])
+            .arg(format!(
+                "(Get-FileHash -Algorithm SHA256 -LiteralPath '{}').Hash.ToLowerInvariant()",
+                path.display()
+            ))
+            .output()?
+    } else {
+        Command::new("sh")
+            .args([
+                "-c",
+                "if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$1\"; else shasum -a 256 \"$1\"; fi",
+                "sh",
+            ])
+            .arg(path)
+            .output()?
+    };
+    if !out.status.success() {
+        bail!(
+            "hashing {} failed: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let text = String::from_utf8(out.stdout)?;
+    text.split_whitespace()
+        .next()
+        .map(str::to_string)
+        .ok_or_else(|| anyhow!("no SHA-256 in {text:?}"))
+}
+
+fn fake_release() -> Result<FakeRelease> {
+    let target = release_target()?;
+    let dir = TempDir::new()?;
+    let stage_name = format!("codemap-{target}");
+    let stage = dir.path().join(&stage_name);
+    std::fs::create_dir_all(&stage)?;
+    let (exe, archive) = if cfg!(windows) {
+        ("codemap.exe", format!("{stage_name}.zip"))
+    } else {
+        ("codemap", format!("{stage_name}.tar.gz"))
+    };
+    std::fs::copy(codemap_bin(), stage.join(exe))?;
+    let packed = if cfg!(windows) {
+        Command::new("pwsh")
+            .current_dir(dir.path())
+            .args(["-NoProfile", "-Command"])
+            .arg(format!(
+                "Compress-Archive -Path '{stage_name}' -DestinationPath '{archive}' -Force"
+            ))
+            .output()?
+    } else {
+        Command::new("tar")
+            .current_dir(dir.path())
+            .args(["-czf", &archive, &stage_name])
+            .output()?
+    };
+    if !packed.status.success() {
+        bail!(
+            "packing {archive} failed: {}",
+            String::from_utf8_lossy(&packed.stderr)
+        );
+    }
+    let sum = sha256_hex(&dir.path().join(&archive))?;
+    std::fs::write(dir.path().join("SHA256SUMS"), format!("{sum}  {archive}\n"))?;
+    Ok(FakeRelease { dir, archive })
+}
+
+fn serve_one(dir: &Path, mut stream: std::net::TcpStream) -> Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut request = String::new();
+    reader.read_line(&mut request)?;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header)? == 0 || header.trim().is_empty() {
+            break;
+        }
+    }
+    let name = request
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("/")
+        .trim_start_matches('/');
+    let found = if name.is_empty() || name.contains("..") {
+        None
+    } else {
+        std::fs::read(dir.join(name)).ok()
+    };
+    let (status, body) = match found {
+        Some(bytes) => ("200 OK", bytes),
+        None => ("404 Not Found", Vec::new()),
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
+    stream.write_all(&body)?;
+    Ok(())
+}
+
+fn serve_directory(dir: PathBuf) -> Result<String> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            if let Err(error) = serve_one(&dir, stream) {
+                eprintln!("test release server: {error:#}");
+            }
+        }
+    });
+    Ok(format!("http://{address}"))
+}
+
+fn installer_installs_a_verified_release_and_refuses_a_bad_checksum(
+    shell: &str,
+    shell_args: &[&str],
+    script: &str,
+    exe: &str,
+) -> Result<()> {
+    let release = fake_release()?;
+    let base = serve_directory(release.dir.path().to_path_buf())?;
+    let install_dir = TempDir::new()?;
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join(script);
+    let install = || -> Result<Output> {
+        Ok(Command::new(shell)
+            .args(shell_args)
+            .arg(&script)
+            .env("CODEMAP_RELEASE_BASE_URL", &base)
+            .env("CODEMAP_INSTALL_DIR", install_dir.path())
+            .env_remove("CODEMAP_VERSION")
+            .output()?)
+    };
+    let installed = install_dir.path().join(exe);
+    let ok = install()?;
+    if !ok.status.success() {
+        bail!(
+            "{} must install the release: {}",
+            script.display(),
+            String::from_utf8_lossy(&ok.stderr)
+        );
+    }
+    let version = Command::new(&installed).arg("--version").output()?;
+    let expected = format!("codemap {}", env!("CARGO_PKG_VERSION"));
+    if String::from_utf8_lossy(&version.stdout).trim() != expected {
+        bail!(
+            "the installed binary must print {expected}, got {}",
+            String::from_utf8_lossy(&version.stdout)
+        );
+    }
+    std::fs::remove_file(&installed)?;
+    std::fs::write(
+        release.dir.path().join("SHA256SUMS"),
+        format!("{}  {}\n", "0".repeat(64), release.archive),
+    )?;
+    let bad = install()?;
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    if bad.status.success() || !stderr.contains("SHA-256 verification failed") || installed.exists()
+    {
+        bail!(
+            "{} must refuse an archive whose SHA-256 differs and install nothing, got {}: {stderr}",
+            script.display(),
+            bad.status
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_installs_a_verified_release_and_refuses_a_bad_checksum() -> Result<()> {
+    installer_installs_a_verified_release_and_refuses_a_bad_checksum(
+        "sh",
+        &[],
+        "scripts/install.sh",
+        "codemap",
+    )
+}
+
+#[cfg(windows)]
+#[test]
+fn install_ps1_installs_a_verified_release_and_refuses_a_bad_checksum() -> Result<()> {
+    installer_installs_a_verified_release_and_refuses_a_bad_checksum(
+        "pwsh",
+        &["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"],
+        "scripts/install.ps1",
+        "codemap.exe",
+    )
 }
