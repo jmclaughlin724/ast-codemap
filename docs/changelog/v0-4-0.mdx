@@ -23,3 +23,4 @@ This release adds `codemap lsp`, gives each agent its own plugin folder, re-sync
 - **Query filters**: a path filter that names nothing in the work tree is an error instead of an answer for the whole repository.
 - **Claude Code network hosts**: `claude/ast-codemap/.claude-plugin/plugin.json` lists `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com`, the hosts the launcher downloads release binaries from.
 - **Concurrent history updates**: several processes that update the commit history at once count each commit once.
+- **Plugin evals**: `claude/ast-codemap/evals/` holds three `claude plugin eval` cases: an impact question, a rename across callers graded by the files edited, and a question that needs no codemap call.
