@@ -24,10 +24,12 @@ import { Octokit } from "@octokit/rest";
 import { format } from "oxfmt";
 import {
   REPO_ROOT,
+  readBenchReport,
   readGitHubRepository,
   readMarketingInputHashes,
   readPluginVersion,
 } from "./generated-inputs.mts";
+import { measuredAgents } from "./measurement-lookups.ts";
 import type { InputHashes, MarketingManifest, OgManifest, ReleaseStamp } from "./report-types.ts";
 import {
   ajv2020,
@@ -479,9 +481,80 @@ function verifySelfDiagnostics(): void {
  * Claude Code binary the Agent SDK pins: CI runs them as `check:repository`, and
  * `release:verify` runs them first.
  */
+/**
+ * The token sums of every stored agent run in the schema-validated benchmark report. A task that
+ * hit no quota holds both runs; every run's `total_tokens` counts its `fresh_tokens`; and a run
+ * that records the token breakdown adds up: `fresh_tokens = fresh_input_tokens + output_tokens`
+ * and `total_tokens = fresh_tokens + cached_input_tokens`. A run measured before the bench
+ * recorded the breakdown is named in the output, so the sums it cannot be checked for are visible.
+ */
+function verifyBenchTokenSums(): void {
+  const problems: string[] = [];
+  const withoutBreakdown: string[] = [];
+  let checked = 0;
+  for (const agent of measuredAgents(readBenchReport())) {
+    for (const [task, comparison] of Object.entries({ ...agent.tasks })) {
+      if (comparison === undefined) {
+        continue;
+      }
+      const where = `agents.${agent.id}.tasks.${task}`;
+      if (
+        comparison.quota_limited !== true &&
+        (comparison.default === null || comparison.codemap === null)
+      ) {
+        problems.push(`${where} hit no quota but lacks a run`);
+      }
+      for (const run of [comparison.default, comparison.codemap]) {
+        if (run === null) {
+          continue;
+        }
+        checked += 1;
+        const at = `${where}.${run.mode}`;
+        if (run.total_tokens < run.fresh_tokens) {
+          problems.push(
+            `${at}: total_tokens ${String(run.total_tokens)} < fresh_tokens ${String(run.fresh_tokens)}`,
+          );
+        }
+        if (
+          run.fresh_input_tokens === undefined &&
+          run.cached_input_tokens === undefined &&
+          run.output_tokens === undefined
+        ) {
+          withoutBreakdown.push(at);
+          continue;
+        }
+        if (
+          run.fresh_input_tokens === undefined ||
+          run.cached_input_tokens === undefined ||
+          run.output_tokens === undefined
+        ) {
+          problems.push(`${at} records only part of the token breakdown`);
+          continue;
+        }
+        if (run.fresh_tokens !== run.fresh_input_tokens + run.output_tokens) {
+          problems.push(`${at}: fresh_tokens != fresh_input_tokens + output_tokens`);
+        }
+        if (run.total_tokens !== run.fresh_tokens + run.cached_input_tokens) {
+          problems.push(`${at}: total_tokens != fresh_tokens + cached_input_tokens`);
+        }
+      }
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(`headless-agent-benchmarks.json token sums:\n${problems.join("\n")}`);
+  }
+  console.log(`✓ Token sums hold for ${String(checked)} agent runs`);
+  if (withoutBreakdown.length > 0) {
+    console.log(
+      `  ${String(withoutBreakdown.length)} runs record no token breakdown, so only total >= fresh was checked; rerun them to record it: ${withoutBreakdown.join(", ")}`,
+    );
+  }
+}
+
 function verifyRepositoryFiles(version: string): void {
   verifyNoJavaScriptFiles();
   validateChangelog(version);
+  verifyBenchTokenSums();
   const hashes = readMarketingInputHashes();
   verifyStampedManifest("public/og/manifest.json", "og", version, validateOgManifest, (og) =>
     sharedHashChecks(og, hashes),

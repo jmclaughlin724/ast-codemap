@@ -204,7 +204,7 @@ Authority and order are in [START-HERE.md](START-HERE.md). The evidence for each
 - Acceptance: for each repaired test, a temporary removal of the behavior makes it fail; each such run is listed in the commit message (`cargo test --test cli`).
 - Check: `cargo test`
 - Predecessors: N1 (copy-list owner) and the R tasks that add tests to `tests/cli.rs`.
-- Status (2026-12-10): pending; planned, not started.
+- Status (2026-12-10): completed; the `Check:` exits 0 (64 unit, 63 CLI passed), with clippy, `cargo fmt --check`, `format:check`, typecheck and `check:repository` at 0. Language names match as whole words (`contains_word`). The token sums moved to `check:repository` (`verifyBenchTokenSums` in `scripts/release.mts`), which reads the report through `readBenchReport` and its generated schema, so the hand-copied Rust structs are gone; a quota-limited task's stored run is now checked too, and the 5 Codex runs measured before the bench recorded the breakdown are named in the output (only `total >= fresh` is checkable for them; M4's Codex rerun records it). The concurrent session-start test asserts the briefing's "codemap indexed 8 source files" and that a later sync finds 8 files and extracts 0. Both `git status` calls run through `Fixture::isolate`. `docs_reference_is_current` fails on a file in `docs/_generated/tools/` that no tool writes and removes it in update mode. The two copy paths left in `plugin_manifests_and_versions_are_consistent` are gone; `check:plugin-copies` owns them. Each repaired check failed on a temporary break, recorded in the commit message.
 
 ## N1. One owner for each release gate and each copied fact
 

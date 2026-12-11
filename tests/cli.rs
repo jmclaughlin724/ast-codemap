@@ -3,7 +3,6 @@
 //! index lands in a temporary cache directory and no user or system git configuration applies.
 
 use std::{
-    collections::BTreeMap,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio},
@@ -557,8 +556,7 @@ fn an_unreadable_manifest_is_reported_on_its_own_entry() -> Result<()> {
 
 #[derive(Deserialize)]
 struct IndexOutput {
-    #[serde(rename = "index")]
-    _index: SyncReport,
+    index: SyncReport,
     #[serde(rename = "history")]
     _history: HistoryReport,
     #[serde(rename = "database")]
@@ -672,9 +670,9 @@ fn init_writes_the_config_once_and_keeps_the_index_out_of_git() -> Result<()> {
     if !f.repo.path().join(&index).is_file() {
         bail!("missing {index}");
     }
-    let status = Command::new("git")
+    let status = f
+        .isolate(&mut Command::new("git"))
         .args(["status", "--porcelain"])
-        .current_dir(f.repo.path())
         .output()?;
     if String::from_utf8_lossy(&status.stdout) != "?? .codemap.toml\n" {
         bail!(
@@ -741,11 +739,37 @@ fn concurrent_session_start_hooks_share_a_new_index() -> Result<()> {
                 .write_all(input.as_bytes())?;
             children.push(child);
         }
+        let mut outputs = Vec::new();
         for child in children {
             let out = child.wait_with_output()?;
             if !out.status.success() {
                 bail!("{}", String::from_utf8_lossy(&out.stderr));
             }
+            outputs.push(out.stdout);
+        }
+        // The session-start hook briefs on the whole index, whichever process created it.
+        let briefing: SyncHookJsonOutput = serde_json::from_slice(
+            outputs
+                .first()
+                .ok_or_else(|| anyhow!("no session-start output"))?,
+        )?;
+        let Some(SyncHookJsonOutputHookSpecificOutput::SessionStartHookSpecificOutput(s)) =
+            briefing.hook_specific_output
+        else {
+            bail!("expected SessionStartHookSpecificOutput, got {briefing:?}");
+        };
+        let context = s.additional_context.unwrap_or_default();
+        if !context.contains("codemap indexed 8 source files") {
+            bail!("the concurrent session start briefed on a partial index: {context}");
+        }
+        // Both writers left one complete index: a later sync finds every file and extracts none.
+        let after: IndexOutput = f.json(&["index"])?;
+        if (after.index.files, after.index.extracted) != (8, 0) {
+            bail!(
+                "after concurrent hooks the index holds {} files and re-extracted {}",
+                after.index.files,
+                after.index.extracted
+            );
         }
     }
     Ok(())
@@ -1211,9 +1235,9 @@ fn init_local_mode_and_partial_config_and_graceful_malformed_config_hooks() -> R
     if !f.repo.path().join(".codemap/config.toml").is_file() {
         bail!("missing .codemap/config.toml");
     }
-    let status = Command::new("git")
+    let status = f
+        .isolate(&mut Command::new("git"))
         .args(["status", "--porcelain"])
-        .current_dir(f.repo.path())
         .output()?;
     if !status.stdout.is_empty() {
         bail!(
@@ -3525,6 +3549,18 @@ fn docs_reference_is_current() -> Result<()> {
             }
         }
     }
+    // `tools/` holds only what the tool list above writes, so a file for a removed tool is stale.
+    for entry in std::fs::read_dir(dir.join("tools"))? {
+        let path = entry?.path();
+        if expected.iter().any(|g| g.path == path) {
+            continue;
+        }
+        if update {
+            std::fs::remove_file(&path)?;
+        } else {
+            stale.push(path.display().to_string());
+        }
+    }
     if !stale.is_empty() {
         bail!("stale docs reference files (rerun with CODEMAP_UPDATE_DOCS=1): {stale:?}");
     }
@@ -3673,20 +3709,18 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         "README.md",
         "assets/logo.svg",
         "assets/icon.png",
-        "claude/ast-codemap/.claude-plugin/icon.png",
         "scripts/codemap",
         "scripts/codemap.ps1",
         "skills/ast-codemap/SKILL.md",
         "antigravity/ast-codemap/plugin.json",
-        "antigravity/ast-codemap/mcp_config.json",
     ] {
         if !root.join(required).is_file() {
             bail!("missing required file {required}");
         }
     }
 
-    // The plugin-folder copies are checked by `npm run check:plugin-copies`, which reads the list
-    // `scripts/release.mts` copies from.
+    // The plugin-folder copies, the Antigravity `mcp_config.json` among them, are checked by
+    // `npm run check:plugin-copies`, which reads the list `scripts/release.mts` copies from.
 
     // Claude Code runs an npm or Bun install in a plugin whose root holds `package.json` and one of
     // these lockfiles, and the install cannot be turned off (code.claude.com/docs/en/plugins/
@@ -3706,10 +3740,8 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         }
     }
 
-    for icon in [
-        "claude/ast-codemap/.claude-plugin/icon.png",
-        "assets/icon.png",
-    ] {
+    {
+        let icon = "assets/icon.png";
         let bytes = std::fs::read(root.join(icon))?;
         if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
             bail!("{icon} must be a valid PNG");
@@ -3749,7 +3781,6 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         ".agents/plugins/marketplace.json",
         "claude/ast-codemap/hooks/hooks.json",
         "codex/ast-codemap/hooks/hooks.json",
-        "antigravity/ast-codemap/mcp_config.json",
     ] {
         let raw = std::fs::read_to_string(root.join(json_file))?;
         let _: serde_json::Value =
@@ -3818,33 +3849,6 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[derive(Deserialize)]
-struct AgentRunMetrics {
-    total_tokens: u64,
-    fresh_tokens: u64,
-    fresh_input_tokens: Option<u64>,
-    cached_input_tokens: Option<u64>,
-    output_tokens: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct AgentTaskBench {
-    #[serde(default)]
-    quota_limited: bool,
-    default: Option<AgentRunMetrics>,
-    codemap: Option<AgentRunMetrics>,
-}
-
-#[derive(Deserialize)]
-struct AgentBench {
-    tasks: BTreeMap<String, AgentTaskBench>,
-}
-
-#[derive(Deserialize)]
-struct HeadlessBenchmarks {
-    agents: BTreeMap<String, AgentBench>,
 }
 
 #[test]
@@ -3921,57 +3925,25 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
         let raw = std::fs::read_to_string(root.join(rel))?;
         for &lang in codemap::repo::Lang::ALL {
             let name = lang.display_name();
-            if !raw.contains(name) {
+            if !contains_word(&raw, name) {
                 bail!("{rel} is missing supported language `{name}` from codemap::repo::Lang::ALL");
             }
         }
     }
-
-    let bench_raw =
-        std::fs::read_to_string(root.join("docs/_generated/headless-agent-benchmarks.json"))?;
-    let bench: HeadlessBenchmarks = serde_json::from_str(&bench_raw)?;
-    // docs/benchmarks.mdx renders these figures from the same JSON, so only the data's own
-    // invariants are checked here.
-    for agent_id in ["claude", "codex", "antigravity", "hermes"] {
-        let ag = bench
-            .agents
-            .get(agent_id)
-            .ok_or_else(|| anyhow!("missing agents.{agent_id}"))?;
-        for (task_name, task) in &ag.tasks {
-            if task.quota_limited {
-                continue;
-            }
-            for (mode, run_opt) in [("default", &task.default), ("codemap", &task.codemap)] {
-                let run = run_opt
-                    .as_ref()
-                    .ok_or_else(|| anyhow!("missing agents.{agent_id}.{task_name}.{mode}"))?;
-                if run.total_tokens < run.fresh_tokens {
-                    bail!(
-                        "agents.{agent_id}.{task_name}.{mode}: total ({}) < fresh ({})",
-                        run.total_tokens,
-                        run.fresh_tokens
-                    );
-                }
-                if let (Some(fi), Some(ci), Some(out)) = (
-                    run.fresh_input_tokens,
-                    run.cached_input_tokens,
-                    run.output_tokens,
-                ) {
-                    if run.fresh_tokens != fi + out {
-                        bail!(
-                            "agents.{agent_id}.{task_name}.{mode}: fresh_tokens != fresh_input + output"
-                        );
-                    }
-                    if run.total_tokens != run.fresh_tokens + ci {
-                        bail!(
-                            "agents.{agent_id}.{task_name}.{mode}: total_tokens != fresh + cached_input"
-                        );
-                    }
-                }
-            }
-        }
-    }
+    // The token sums of `headless-agent-benchmarks.json` are checked by `npm run check:repository`,
+    // which reads the report through its generated schema.
     Ok(())
+}
+
+/// Whether `word` occurs in `text` with no letter, digit or `_` next to it, so `Go` does not
+/// match inside `Google` and `SQL` does not match inside `SQLite`.
+fn contains_word(text: &str, word: &str) -> bool {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(word).any(|(at, _)| {
+        let before = text.get(..at).and_then(|s| s.chars().next_back());
+        let after = text.get(at + word.len()..).and_then(|s| s.chars().next());
+        !before.is_some_and(is_word) && !after.is_some_and(is_word)
+    })
 }
 
 #[cfg(unix)]
