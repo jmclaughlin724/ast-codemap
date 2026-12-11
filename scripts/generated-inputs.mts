@@ -83,11 +83,11 @@ export function readAgentIcon(agent: AgentBenchSummary): Uint8Array {
   return readFileSync(join(REPO_ROOT, "public", agent.logo));
 }
 
-export function readCodemapConfig(): Config {
-  const config: unknown = parse(readFileSync(CONFIG_PATH, "utf8"));
+export function readCodemapConfig(path: string = CONFIG_PATH): Config {
+  const config: unknown = parse(readFileSync(path, "utf8"));
   if (!validateCodemapConfig(config)) {
     throw new Error(
-      `${CONFIG_PATH} fails its schema: ${ajv2020.errorsText(validateCodemapConfig.errors)}`,
+      `${path} fails its schema: ${ajv2020.errorsText(validateCodemapConfig.errors)}`,
     );
   }
   return config;

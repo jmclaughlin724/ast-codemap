@@ -1,0 +1,145 @@
+{
+  "generated_at": "2026-12-11T06:16:38.119Z",
+  "codemap_version": "codemap 0.4.0",
+  "corpora": [
+    {
+      "name": "requests",
+      "repo": "psf/requests",
+      "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+      "language": "python",
+      "tracked_files": 131,
+      "comparisons": [
+        {
+          "metric": "python.edges",
+          "oracle": "ruff 0.15.22 analyze graph --type-checking-imports",
+          "comparison": {
+            "candidate": "codemap context <file> --json: python and python_type imports",
+            "candidate_count": 106,
+            "oracle_count": 105,
+            "true_positives": 105,
+            "false_positives": 1,
+            "false_negatives": 0,
+            "precision": 0.9905660377358491,
+            "recall": 1,
+            "false_positive_items": ["docs/conf.py -> src/requests/__init__.py"],
+            "false_negative_items": []
+          }
+        },
+        {
+          "metric": "python.load_time_edges",
+          "oracle": "ruff 0.15.22 analyze graph --no-type-checking-imports",
+          "comparison": {
+            "candidate": "codemap context <file> --json: python imports",
+            "candidate_count": 93,
+            "oracle_count": 93,
+            "true_positives": 92,
+            "false_positives": 1,
+            "false_negatives": 1,
+            "precision": 0.989247311827957,
+            "recall": 0.989247311827957,
+            "false_positive_items": ["docs/conf.py -> src/requests/__init__.py"],
+            "false_negative_items": ["src/requests/adapters.py -> src/requests/_types.py"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "fzf",
+      "repo": "junegunn/fzf",
+      "commit": "75bf7e10a37a1083bad048e520b61214652773a8",
+      "language": "go",
+      "tracked_files": 164,
+      "comparisons": [
+        {
+          "metric": "go.package_edges",
+          "oracle": "go version go1.26.5 darwin/arm64 list -e -test -json: Imports, TestImports and XTestImports inside the module",
+          "comparison": {
+            "candidate": "codemap context <file> --json: go imports, as package directories",
+            "candidate_count": 7,
+            "oracle_count": 7,
+            "true_positives": 7,
+            "false_positives": 0,
+            "false_negatives": 0,
+            "precision": 1,
+            "recall": 1,
+            "false_positive_items": [],
+            "false_negative_items": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "ripgrep",
+      "repo": "BurntSushi/ripgrep",
+      "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+      "language": "rust",
+      "tracked_files": 232,
+      "comparisons": [
+        {
+          "metric": "rust.definitions",
+          "oracle": "rust-analyzer 1.100.1 (20ddd0171 2026-11-25) symbols: Function, Method, Struct, Enum, Union, TypeAlias, Trait, Module, Macro",
+          "comparison": {
+            "candidate": "codemap context <file> --json: symbols",
+            "candidate_count": 3619,
+            "oracle_count": 3636,
+            "true_positives": 3619,
+            "false_positives": 0,
+            "false_negatives": 17,
+            "precision": 1,
+            "recall": 0.9953245324532454,
+            "false_positive_items": [],
+            "false_negative_items": [
+              "crates/core/flags/mod.rs:133:doc_category",
+              "crates/core/flags/mod.rs:140:doc_short",
+              "crates/core/flags/mod.rs:144:doc_long",
+              "crates/core/flags/mod.rs:178:update",
+              "crates/core/flags/mod.rs:75:is_switch",
+              "crates/core/flags/mod.rs:90:name_long",
+              "crates/ignore/src/walk.rs:1399:build",
+              "crates/ignore/src/walk.rs:1418:visit",
+              "crates/matcher/src/lib.rs:382:len",
+              "crates/matcher/src/lib.rs:390:get",
+              "crates/matcher/src/lib.rs:551:Captures",
+              "crates/matcher/src/lib.rs:559:Error",
+              "crates/matcher/src/lib.rs:571:find_at",
+              "crates/matcher/src/lib.rs:583:new_captures",
+              "crates/searcher/src/sink.rs:109:Error",
+              "crates/searcher/src/sink.rs:124:matched",
+              "crates/searcher/src/sink.rs:21:error_message"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "gates": [
+    { "metric": "fzf.go.package_edges.precision", "measured": 1, "floor": 1, "passed": true },
+    { "metric": "fzf.go.package_edges.recall", "measured": 1, "floor": 1, "passed": true },
+    {
+      "metric": "requests.python.edges.precision",
+      "measured": 0.9905660377358491,
+      "floor": 0.99,
+      "passed": true
+    },
+    { "metric": "requests.python.edges.recall", "measured": 1, "floor": 1, "passed": true },
+    {
+      "metric": "requests.python.load_time_edges.precision",
+      "measured": 0.989247311827957,
+      "floor": 0.989,
+      "passed": true
+    },
+    {
+      "metric": "requests.python.load_time_edges.recall",
+      "measured": 0.989247311827957,
+      "floor": 0.989,
+      "passed": true
+    },
+    { "metric": "ripgrep.rust.definitions.precision", "measured": 1, "floor": 1, "passed": true },
+    {
+      "metric": "ripgrep.rust.definitions.recall",
+      "measured": 0.9953245324532454,
+      "floor": 0.995,
+      "passed": true
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "$ref": "#/definitions/RuffGraph",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "RuffGraph": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "type": "object"
+    }
+  }
+}

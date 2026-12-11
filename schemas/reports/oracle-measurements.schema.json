@@ -72,6 +72,56 @@
       "required": ["tsconfig", "code", "message"],
       "type": "object"
     },
+    "OracleDiagnostics": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_cycles": {
+          "type": "number"
+        },
+        "codemap_unresolved_other": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cycle_files": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "oracle_cycles": {
+          "type": "number"
+        },
+        "unresolved_relative_imports": {
+          "$ref": "#/definitions/OracleComparison"
+        }
+      },
+      "required": [
+        "oracle_cycles",
+        "codemap_cycles",
+        "cycle_files",
+        "unresolved_relative_imports",
+        "codemap_unresolved_other"
+      ],
+      "type": "object"
+    },
+    "OracleGate": {
+      "additionalProperties": false,
+      "properties": {
+        "floor": {
+          "type": ["number", "null"]
+        },
+        "measured": {
+          "type": "number"
+        },
+        "metric": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        }
+      },
+      "required": ["metric", "measured", "floor", "passed"],
+      "type": "object"
+    },
     "OracleGraph": {
       "additionalProperties": false,
       "properties": {
@@ -174,9 +224,100 @@
       "required": ["focus", "limit", "oracle_ranking", "codemap", "baselines", "rows"],
       "type": "object"
     },
+    "OraclePageRank": {
+      "additionalProperties": false,
+      "properties": {
+        "alpha": {
+          "type": "number"
+        },
+        "codemap": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "codemap_ranking": {
+          "items": {
+            "$ref": "#/definitions/OracleRankedFile"
+          },
+          "type": "array"
+        },
+        "focus": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "max_iter": {
+          "type": "number"
+        },
+        "networkx_version": {
+          "type": "string"
+        },
+        "oracle_ranking": {
+          "items": {
+            "$ref": "#/definitions/OracleRankedFile"
+          },
+          "type": "array"
+        },
+        "tol": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "focus",
+        "limit",
+        "networkx_version",
+        "alpha",
+        "max_iter",
+        "tol",
+        "oracle_ranking",
+        "codemap_ranking",
+        "codemap"
+      ],
+      "type": "object"
+    },
+    "OraclePooled": {
+      "additionalProperties": false,
+      "properties": {
+        "false_negatives": {
+          "type": "number"
+        },
+        "false_positives": {
+          "type": "number"
+        },
+        "precision": {
+          "type": ["number", "null"]
+        },
+        "recall": {
+          "type": ["number", "null"]
+        },
+        "true_positives": {
+          "type": "number"
+        }
+      },
+      "required": ["true_positives", "false_positives", "false_negatives", "precision", "recall"],
+      "type": "object"
+    },
+    "OracleRankedFile": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "score": {
+          "type": "number"
+        }
+      },
+      "required": ["path", "score"],
+      "type": "object"
+    },
     "OracleReport": {
       "additionalProperties": false,
       "properties": {
+        "codemap_unparsed_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "codemap_version": {
           "type": "string"
         },
@@ -195,8 +336,23 @@
         "covering_tests": {
           "$ref": "#/definitions/OracleTask"
         },
+        "diagnostics": {
+          "$ref": "#/definitions/OracleDiagnostics"
+        },
         "direct_importers": {
           "$ref": "#/definitions/OracleTask"
+        },
+        "edges": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "edges_parsed_importers": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "gates": {
+          "items": {
+            "$ref": "#/definitions/OracleGate"
+          },
+          "type": "array"
         },
         "generated_at": {
           "type": "string"
@@ -206,6 +362,12 @@
         },
         "hubs": {
           "$ref": "#/definitions/OracleHubs"
+        },
+        "pagerank": {
+          "$ref": "#/definitions/OraclePageRank"
+        },
+        "sampled_targets": {
+          "$ref": "#/definitions/OracleSampledTargets"
         },
         "symbols": {
           "items": {
@@ -243,7 +405,49 @@
         "test_packages",
         "covering_tests",
         "symbols",
-        "hubs"
+        "hubs",
+        "codemap_unparsed_files",
+        "edges",
+        "edges_parsed_importers",
+        "sampled_targets",
+        "pagerank",
+        "diagnostics",
+        "gates"
+      ],
+      "type": "object"
+    },
+    "OracleSampledTargets": {
+      "additionalProperties": false,
+      "properties": {
+        "covering_tests": {
+          "$ref": "#/definitions/OraclePooled"
+        },
+        "direct_importers": {
+          "$ref": "#/definitions/OraclePooled"
+        },
+        "selection": {
+          "type": "string"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/definitions/OracleTargetSample"
+          },
+          "type": "array"
+        },
+        "transitive_dependents": {
+          "$ref": "#/definitions/OraclePooled"
+        },
+        "transitive_dependents_parsed_importers": {
+          "$ref": "#/definitions/OraclePooled"
+        }
+      },
+      "required": [
+        "selection",
+        "targets",
+        "transitive_dependents",
+        "transitive_dependents_parsed_importers",
+        "direct_importers",
+        "covering_tests"
       ],
       "type": "object"
     },
@@ -259,6 +463,12 @@
         "declarations": {
           "$ref": "#/definitions/OracleTask"
         },
+        "false_negatives_in_unparsed_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "grep_lines": {
           "type": "number"
         },
@@ -266,7 +476,41 @@
           "type": "string"
         }
       },
-      "required": ["query", "declarations", "grep_lines", "codemap_outside_oracle_scope"],
+      "required": [
+        "query",
+        "declarations",
+        "grep_lines",
+        "codemap_outside_oracle_scope",
+        "false_negatives_in_unparsed_files"
+      ],
+      "type": "object"
+    },
+    "OracleTargetSample": {
+      "additionalProperties": false,
+      "properties": {
+        "covering_tests": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "direct_importers": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "target": {
+          "type": "string"
+        },
+        "transitive_dependents": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "transitive_dependents_parsed_importers": {
+          "$ref": "#/definitions/OracleComparison"
+        }
+      },
+      "required": [
+        "target",
+        "transitive_dependents",
+        "transitive_dependents_parsed_importers",
+        "direct_importers",
+        "covering_tests"
+      ],
       "type": "object"
     },
     "OracleTask": {

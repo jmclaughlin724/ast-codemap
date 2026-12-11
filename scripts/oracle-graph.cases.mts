@@ -1,0 +1,163 @@
+import { deepStrictEqual, strictEqual, throws } from "node:assert/strict";
+import { test } from "node:test";
+import { ScriptTarget, createSourceFile, forEachChild, isStringLiteralLike } from "typescript";
+import type { Node, StringLiteralLike } from "typescript";
+import {
+  compare,
+  edgeWeight,
+  gateMetrics,
+  mapPooled,
+  pooled,
+  referenceKind,
+  sampleBySha256,
+  scoreMetrics,
+  stronglyConnected,
+} from "./oracle-graph.mts";
+
+function specifiers(source: string): StringLiteralLike[] {
+  const found: StringLiteralLike[] = [];
+  const visit = (node: Node): void => {
+    if (isStringLiteralLike(node)) {
+      found.push(node);
+    }
+    forEachChild(node, visit);
+  };
+  visit(createSourceFile("case.ts", source, ScriptTarget.Latest, true));
+  return found;
+}
+
+function kindOf(source: string): string {
+  const [literal] = specifiers(source);
+  if (literal === undefined) {
+    throw new Error(`no string literal in ${source}`);
+  }
+  const { kind, symbols } = referenceKind(literal);
+  return `${kind}:${String(symbols)}`;
+}
+
+void test("referenceKind classifies each import form and counts its symbols", () => {
+  deepStrictEqual(
+    [
+      kindOf('import "./side";'),
+      kindOf('import a, { b, c } from "./x";'),
+      kindOf('import * as ns from "./x";'),
+      kindOf('import type { A, B } from "./x";'),
+      kindOf('export { a, b } from "./x";'),
+      kindOf('export * from "./x";'),
+      kindOf('export type { A } from "./x";'),
+      kindOf('import x = require("./x");'),
+      kindOf('const x = require("./x");'),
+      kindOf('const x = import("./x");'),
+      kindOf('type T = import("./x").T;'),
+      kindOf('declare module "./x" { }'),
+      kindOf('define(["./x"], function () {});'),
+    ],
+    [
+      "static:1",
+      "static:3",
+      "static:1",
+      "type:2",
+      "re_export:2",
+      "re_export:1",
+      "type:1",
+      "require:1",
+      "require:1",
+      "dynamic:1",
+      "type:1",
+      "type:1",
+      "require:1",
+    ],
+  );
+});
+
+void test("referenceKind refuses a specifier in an unknown position", () => {
+  const [literal] = specifiers('const x = "./x";');
+  if (literal === undefined) {
+    throw new Error("no string literal");
+  }
+  throws(() => referenceKind(literal), /no import kind/);
+});
+
+void test("edgeWeight halves type-only imports", () => {
+  strictEqual(edgeWeight({ kind: "type", symbols: 3 }), 1.5);
+  strictEqual(edgeWeight({ kind: "static", symbols: 3 }), 3);
+});
+
+void test("stronglyConnected returns only cycles, each sorted", () => {
+  const edges = new Map([
+    ["a", ["b"]],
+    ["b", ["c"]],
+    ["c", ["a", "d"]],
+    ["d", []],
+    ["e", ["e"]],
+  ]);
+  deepStrictEqual(
+    stronglyConnected(edges.keys(), (node) => edges.get(node) ?? []),
+    [["a", "b", "c"]],
+  );
+});
+
+void test("compare and pooled report precision and recall", () => {
+  const first = compare("x", new Set(["a", "b"]), new Set(["b", "c"]));
+  deepStrictEqual(
+    [first.true_positives, first.false_positive_items, first.false_negative_items],
+    [1, ["c"], ["a"]],
+  );
+  const second = compare("y", new Set(["d"]), new Set(["d"]));
+  deepStrictEqual(pooled([first, second]), {
+    true_positives: 2,
+    false_positives: 1,
+    false_negatives: 1,
+    precision: 2 / 3,
+    recall: 2 / 3,
+  });
+  strictEqual(compare("z", new Set(["a"]), new Set()).precision, null);
+});
+
+void test("scoreMetrics counts an empty side as a perfect score", () => {
+  deepStrictEqual(scoreMetrics("m", { precision: null, recall: 0.5 }), [
+    ["m.precision", 1],
+    ["m.recall", 0.5],
+  ]);
+});
+
+void test("gateMetrics fails a value below its floor or without one, and refuses a stale floor", () => {
+  const gates = gateMetrics(
+    [
+      { metric: "a", floor: 0.5 },
+      { metric: "b", floor: 0.9 },
+    ],
+    new Map([
+      ["a", 0.5],
+      ["b", 0.8],
+      ["c", 1],
+    ]),
+  );
+  deepStrictEqual(
+    gates.map((gate) => [gate.metric, gate.passed]),
+    [
+      ["a", true],
+      ["b", false],
+      ["c", false],
+    ],
+  );
+  throws(() => gateMetrics([{ metric: "gone", floor: 1 }], new Map()), /no longer measures: gone/);
+});
+
+void test("sampleBySha256 picks the same sample for the same input", () => {
+  const items = Array.from({ length: 50 }, (_, index) => `file-${String(index)}.ts`);
+  deepStrictEqual(sampleBySha256(items, 5), sampleBySha256(items.toReversed(), 5));
+  strictEqual(sampleBySha256(items, 5).length, 5);
+});
+
+void test("mapPooled keeps input order", async () => {
+  deepStrictEqual(
+    await mapPooled([3, 1, 2], 2, async (value) => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, value);
+      });
+      return value * 10;
+    }),
+    [30, 10, 20],
+  );
+});

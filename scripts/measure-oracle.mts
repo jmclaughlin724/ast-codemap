@@ -52,28 +52,48 @@ import type {
   CompilerOptions,
   Expression,
   Identifier,
+  ModuleResolutionHost,
   Node,
+  ParseConfigHost,
   SourceFile,
   StringLiteralLike,
 } from "typescript";
+import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
+import { contextOf, diagnosticsOf } from "./codemap-queries.mts";
 import {
   MAX_OUTPUT_BYTES,
   REACT_CORPUS,
   REPO_ROOT,
+  readCodemapConfig,
   readVisualWidgets,
 } from "./generated-inputs.mts";
-import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
+import { ORACLE_FLOORS } from "./oracle-floors.mts";
+import {
+  LOAD_TIME_KINDS,
+  compare,
+  edgeWeight,
+  gateMetrics,
+  mapPooled,
+  pooled,
+  referenceKind,
+  sampleBySha256,
+  scoreMetrics,
+  stronglyConnected,
+} from "./oracle-graph.mts";
+import type { OracleReference } from "./oracle-graph.mts";
 import type {
   OracleComparison,
   OracleConfigDiagnostic,
   OracleHub,
   OracleReport,
   OracleSymbolQuery,
+  OracleTargetSample,
   OracleTestPackage,
 } from "./report-types.ts";
 import {
   ajv2020,
   validateImpact,
+  validateNetworkxPageRank,
   validateOracleReport,
   validateRepoMap,
   validateSymbolSearch,
@@ -81,6 +101,15 @@ import {
 
 const CORPUS = realpathSync(REACT_CORPUS);
 const CODEMAP = join(REPO_ROOT, "scripts", "codemap");
+const MAX_CHARS = String(MAX_OUTPUT_BYTES);
+const CONTEXT_CONCURRENCY = 8;
+const SAMPLE_SIZE = 24;
+const PAGERANK_PYTHON = join(REPO_ROOT, "target", "bench", "venv", "bin", "python");
+if (!existsSync(PAGERANK_PYTHON)) {
+  throw new Error(
+    `${PAGERANK_PYTHON} is missing; run \`python3 -m venv target/bench/venv && target/bench/venv/bin/python -m pip install -r scripts/oracle-requirements.txt\``,
+  );
+}
 const OUT_FILE = join(REPO_ROOT, "docs", "_generated", "oracle-measurements.json");
 const WIDGETS = readVisualWidgets();
 const TARGET = WIDGETS.blast_radius.path;
@@ -109,6 +138,19 @@ function corpusPath(absolutePath: string): string | undefined {
   }
   return rel.split(sep).join("/");
 }
+
+const insideCorpus = (path: string): boolean => corpusPath(path) !== undefined;
+const corpusHost: ModuleResolutionHost & ParseConfigHost = {
+  useCaseSensitiveFileNames: sys.useCaseSensitiveFileNames,
+  fileExists: (path) => insideCorpus(path) && sys.fileExists(path),
+  readFile: (path) => (insideCorpus(path) ? sys.readFile(path) : undefined),
+  directoryExists: (path) => insideCorpus(path) && sys.directoryExists(path),
+  realpath: (path) => sys.realpath?.(path) ?? path,
+  getCurrentDirectory: () => CORPUS,
+  getDirectories: (path) => (insideCorpus(path) ? sys.getDirectories(path) : []),
+  readDirectory: (rootDir, extensions, excludes, includes, depth) =>
+    insideCorpus(rootDir) ? sys.readDirectory(rootDir, extensions, excludes, includes, depth) : [],
+};
 
 function literalAt(node: Node, pos: number, sourceFile: SourceFile): StringLiteralLike | undefined {
   if (isStringLiteralLike(node) && node.getStart(sourceFile) === pos) {
@@ -222,12 +264,15 @@ function importersOf(path: string): Set<string> {
   return direct;
 }
 
-function dependentsOf(start: string): Set<string> {
+function dependentsOf(
+  start: string,
+  follows: (importer: string) => boolean = () => true,
+): Set<string> {
   const reached = new Set<string>([start]);
   const queue = [start];
   for (const current of queue) {
     for (const importer of importersOf(current)) {
-      if (!reached.has(importer)) {
+      if (!reached.has(importer) && follows(importer)) {
         reached.add(importer);
         queue.push(importer);
       }
@@ -235,24 +280,6 @@ function dependentsOf(start: string): Set<string> {
   }
   reached.delete(start);
   return reached;
-}
-
-function compare(candidate: string, oracle: Set<string>, found: Set<string>): OracleComparison {
-  const truePositives = found.intersection(oracle).size;
-  const falsePositiveItems = [...found.difference(oracle)].toSorted();
-  const falseNegativeItems = [...oracle.difference(found)].toSorted();
-  return {
-    candidate,
-    candidate_count: found.size,
-    oracle_count: oracle.size,
-    true_positives: truePositives,
-    false_positives: falsePositiveItems.length,
-    false_negatives: falseNegativeItems.length,
-    precision: found.size === 0 ? null : truePositives / found.size,
-    recall: oracle.size === 0 ? null : truePositives / oracle.size,
-    false_positive_items: falsePositiveItems,
-    false_negative_items: falseNegativeItems,
-  };
 }
 
 function lineKeys(source: string, pairs: [string, string][]): Set<string> {
@@ -269,7 +296,7 @@ function lineKeys(source: string, pairs: [string, string][]): Set<string> {
 
 function impactOf(path: string): ImpactOutput {
   const impact: unknown = JSON.parse(
-    execFileSync(CODEMAP, ["impact", path, "--root", CORPUS, "--json"], {
+    execFileSync(CODEMAP, ["impact", path, "--root", CORPUS, "--json", "--max-chars", MAX_CHARS], {
       encoding: "utf8",
       maxBuffer: MAX_OUTPUT_BYTES,
     }),
@@ -280,6 +307,61 @@ function impactOf(path: string): ImpactOutput {
     );
   }
   return impact;
+}
+
+function packageDirOf(path: string): string {
+  const packageJson = findConfigFile(
+    dirname(join(CORPUS, path)),
+    corpusHost.fileExists,
+    "package.json",
+  );
+  const packageDir = packageJson === undefined ? undefined : corpusPath(dirname(packageJson));
+  if (packageDir === undefined) {
+    throw new Error(`${path} has no package.json inside ${CORPUS}`);
+  }
+  return packageDir;
+}
+
+interface JestListing {
+  version: string | null;
+  listed: Set<string>;
+}
+
+const jestListings = new Map<string, JestListing>();
+
+function jestListing(packageDir: string): JestListing {
+  const known = jestListings.get(packageDir);
+  if (known !== undefined) {
+    return known;
+  }
+  const cwd = join(CORPUS, packageDir);
+  const jest = join(cwd, "node_modules", ".bin", "jest");
+  const listing: JestListing = { version: null, listed: new Set<string>() };
+  if (existsSync(jest)) {
+    listing.version = execFileSync(jest, ["--version"], { cwd, encoding: "utf8" }).trim();
+    for (const line of execFileSync(jest, ["--listTests"], {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: MAX_OUTPUT_BYTES,
+    }).split("\n")) {
+      if (line === "") {
+        continue;
+      }
+      const listedPath = corpusPath(line);
+      if (listedPath === undefined) {
+        throw new Error(
+          `jest --listTests in ${packageDir} printed a path outside the corpus: ${line}`,
+        );
+      }
+      listing.listed.add(listedPath);
+    }
+  }
+  jestListings.set(packageDir, listing);
+  return listing;
+}
+
+function jestListedAmong(files: Iterable<string>): Set<string> {
+  return new Set([...files].filter((file) => jestListing(packageDirOf(file)).listed.has(file)));
 }
 
 const tracked = execFileSync("git", ["-C", CORPUS, "ls-files", "-z"], {
@@ -305,15 +387,15 @@ function optionsFor(directory: string): CompilerOptions {
   if (known !== undefined) {
     return known;
   }
-  const configPath = findConfigFile(directory, sys.fileExists.bind(sys));
+  const configPath = findConfigFile(directory, corpusHost.fileExists);
   const configRel = configPath === undefined ? undefined : corpusPath(configPath);
   let options = noConfigOptions;
   if (configPath !== undefined && configRel !== undefined) {
     const parsedBefore = optionsByConfig.get(configPath);
     if (parsedBefore === undefined) {
       const parsed = parseJsonSourceFileConfigFileContent(
-        readJsonConfigFile(configPath, sys.readFile.bind(sys)),
-        sys,
+        readJsonConfigFile(configPath, corpusHost.readFile),
+        corpusHost,
         dirname(configPath),
         undefined,
         configPath,
@@ -338,7 +420,7 @@ function optionsFor(directory: string): CompilerOptions {
 const scriptFiles = new Set<string>();
 const sourceFiles = new Set<string>();
 const declarations: [string, string][] = [];
-const resolvedTargets = new Map<string, (string | undefined)[]>();
+const references = new Map<string, OracleReference[]>();
 let importReferences = 0;
 let unresolvedReferences = 0;
 
@@ -354,7 +436,7 @@ for (const path of tracked) {
     text,
     {
       languageVersion: ScriptTarget.Latest,
-      impliedNodeFormat: getImpliedNodeFormatForFile(absolutePath, undefined, sys, options),
+      impliedNodeFormat: getImpliedNodeFormatForFile(absolutePath, undefined, corpusHost, options),
     },
     true,
   );
@@ -364,7 +446,7 @@ for (const path of tracked) {
     continue;
   }
   sourceFiles.add(path);
-  const targets: (string | undefined)[] = [];
+  const fileReferences: OracleReference[] = [];
   for (const reference of preProcessFile(text, true, true).importedFiles) {
     importReferences += 1;
     const usage = literalAt(sourceFile, reference.pos, sourceFile);
@@ -377,18 +459,23 @@ for (const path of tracked) {
       reference.fileName,
       absolutePath,
       options,
-      sys,
+      corpusHost,
       undefined,
       undefined,
       getModeForUsageLocation(sourceFile, usage, options),
     ).resolvedModule;
     if (resolved === undefined) {
       unresolvedReferences += 1;
-    } else {
-      targets.push(corpusPath(resolved.resolvedFileName));
     }
+    fileReferences.push({
+      ...referenceKind(usage),
+      specifier: reference.fileName,
+      line: sourceFile.getLineAndCharacterOfPosition(usage.getStart(sourceFile)).line + 1,
+      resolved: resolved !== undefined,
+      target: resolved === undefined ? undefined : corpusPath(resolved.resolvedFileName),
+    });
   }
-  resolvedTargets.set(path, targets);
+  references.set(path, fileReferences);
 }
 
 const importers = new Map<string, Set<string>>(
@@ -396,8 +483,11 @@ const importers = new Map<string, Set<string>>(
 );
 let externalReferences = 0;
 let internalEdges = 0;
-for (const [importer, targets] of resolvedTargets) {
-  for (const target of targets) {
+for (const [importer, fileReferences] of references) {
+  for (const { resolved, target } of fileReferences) {
+    if (!resolved) {
+      continue;
+    }
     if (target === undefined || !sourceFiles.has(target)) {
       externalReferences += 1;
     } else if (target !== importer) {
@@ -443,65 +533,21 @@ const dependentBaselines = (oracle: Set<string>): OracleComparison[] => [
   compare(`git ${grepScopedArgs.join(" ")}, the target left out`, oracle, grepScoped),
 ];
 
-const packageOf = new Map<string, string>();
-for (const dependent of oracleDependents) {
-  const packageJson = findConfigFile(
-    dirname(join(CORPUS, dependent)),
-    sys.fileExists.bind(sys),
-    "package.json",
-  );
-  const packageDir = packageJson === undefined ? undefined : corpusPath(dirname(packageJson));
-  if (packageDir === undefined) {
-    throw new Error(`${dependent} has no package.json inside ${CORPUS}`);
-  }
-  packageOf.set(dependent, packageDir);
-}
-const testPackages: OracleTestPackage[] = [];
-const oracleTests = new Set<string>();
-for (const packageDir of [...new Set(packageOf.values())].toSorted()) {
-  const dependents = [...packageOf]
-    .filter(([, dir]) => dir === packageDir)
-    .map(([dependent]) => dependent);
-  const cwd = join(CORPUS, packageDir);
-  const jest = join(cwd, "node_modules", ".bin", "jest");
-  if (!existsSync(jest)) {
-    testPackages.push({
+const packageOf = new Map<string, string>(
+  [...oracleDependents].map((dependent) => [dependent, packageDirOf(dependent)]),
+);
+const oracleTests = jestListedAmong(oracleDependents);
+const testPackages: OracleTestPackage[] = [...new Set(packageOf.values())]
+  .toSorted()
+  .map((packageDir) => {
+    const listing = jestListing(packageDir);
+    return {
       package_dir: packageDir,
-      jest_version: null,
-      listed_tests: 0,
-      oracle_dependents: dependents.length,
-    });
-    continue;
-  }
-  const listed = new Set<string>();
-  for (const line of execFileSync(jest, ["--listTests"], {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: MAX_OUTPUT_BYTES,
-  }).split("\n")) {
-    if (line === "") {
-      continue;
-    }
-    const listedPath = corpusPath(line);
-    if (listedPath === undefined) {
-      throw new Error(
-        `jest --listTests in ${packageDir} printed a path outside the corpus: ${line}`,
-      );
-    }
-    listed.add(listedPath);
-  }
-  for (const dependent of dependents) {
-    if (listed.has(dependent)) {
-      oracleTests.add(dependent);
-    }
-  }
-  testPackages.push({
-    package_dir: packageDir,
-    jest_version: execFileSync(jest, ["--version"], { cwd, encoding: "utf8" }).trim(),
-    listed_tests: listed.size,
-    oracle_dependents: dependents.length,
+      jest_version: listing.version,
+      listed_tests: listing.listed.size,
+      oracle_dependents: [...packageOf.values()].filter((dir) => dir === packageDir).length,
+    };
   });
-}
 const stemFolded = TARGET_STEM.toLowerCase();
 const testBaselines: OracleComparison[] = [
   compare(
@@ -596,6 +642,7 @@ for (const query of SYMBOL_QUERIES) {
       .filter((hit) => !scriptFiles.has(hit.path))
       .map((hit) => `${hit.path}:${hit.line}:${hit.name}`)
       .toSorted(),
+    false_negatives_in_unparsed_files: [],
   });
 }
 
@@ -642,6 +689,173 @@ if (oracleRanking.length !== HUB_LIMIT) {
   );
 }
 const rankedPaths = new Set(oracleRanking.map((hub) => hub.path));
+
+const edgeKey = (importer: string, target: string): string => `${importer} -> ${target}`;
+const oracleEdges = new Set(
+  [...importers].flatMap(([target, direct]) =>
+    [...direct].map((importer) => edgeKey(importer, target)),
+  ),
+);
+const contexts = await mapPooled([...sourceFiles].toSorted(), CONTEXT_CONCURRENCY, (path) =>
+  contextOf(CORPUS, path),
+);
+const unparsedSources = new Map(
+  contexts
+    .filter((context) => !context.parsed)
+    .map((context) => [context.path, context.unparsed_reason ?? "unknown"]),
+);
+for (const lookup of symbolQueries) {
+  lookup.false_negatives_in_unparsed_files =
+    lookup.declarations.codemap.false_negative_items.filter((item) =>
+      unparsedSources.has(item.slice(0, item.lastIndexOf(":"))),
+    );
+}
+const codemapEdges = new Set(
+  contexts.flatMap((context) =>
+    context.imports
+      .filter((dependency) => sourceFiles.has(dependency.path) && dependency.path !== context.path)
+      .map((dependency) => edgeKey(context.path, dependency.path)),
+  ),
+);
+
+const sampledTargets = sampleBySha256(
+  [...sourceFiles].filter((path) => importersOf(path).size > 0),
+  SAMPLE_SIZE,
+);
+const targetSamples: OracleTargetSample[] = sampledTargets.map((target) => {
+  const sampleImpact = impactOf(target);
+  if (sampleImpact.truncated) {
+    throw new Error(`codemap impact truncated its lists for ${target}`);
+  }
+  const dependents = dependentsOf(target);
+  const codemapDependents = new Set(sampleImpact.dependents.map((dependent) => dependent.path));
+  return {
+    target,
+    transitive_dependents: compare(
+      `codemap impact ${target} --json: dependents`,
+      dependents,
+      codemapDependents,
+    ),
+    transitive_dependents_parsed_importers: compare(
+      `codemap impact ${target} --json: dependents, against the oracle's dependents through importers codemap parsed`,
+      dependentsOf(target, (importer) => !unparsedSources.has(importer)),
+      codemapDependents,
+    ),
+    direct_importers: compare(
+      `codemap impact ${target} --json: dependents at depth 1`,
+      importersOf(target),
+      new Set(
+        sampleImpact.dependents
+          .filter((dependent) => dependent.depth === 1)
+          .map((dependent) => dependent.path),
+      ),
+    ),
+    covering_tests: compare(
+      `codemap impact ${target} --json: tests`,
+      jestListedAmong(dependents),
+      new Set(sampleImpact.tests),
+    ),
+  };
+});
+
+const pagerankConfig = readCodemapConfig(join(CORPUS, ".codemap.toml")).pagerank;
+if (
+  pagerankConfig?.alpha === undefined ||
+  pagerankConfig.max_iter === undefined ||
+  pagerankConfig.tol === undefined
+) {
+  throw new Error(
+    `${CORPUS}/.codemap.toml states no [pagerank] alpha, max_iter and tol; write it with codemap init`,
+  );
+}
+const pagerankAlpha = pagerankConfig.alpha;
+const pagerankMaxIter = pagerankConfig.max_iter;
+const pagerankTol = pagerankConfig.tol;
+const weightsFrom = new Map<string, Map<string, number>>();
+for (const [importer, fileReferences] of references) {
+  for (const reference of fileReferences) {
+    const target = reference.target;
+    if (target === undefined || target === importer || !scriptFiles.has(target)) {
+      continue;
+    }
+    const weights = weightsFrom.get(importer) ?? new Map<string, number>();
+    weights.set(target, (weights.get(target) ?? 0) + edgeWeight(reference));
+    weightsFrom.set(importer, weights);
+  }
+}
+const rankNodes = [...scriptFiles].toSorted();
+const networkx: unknown = JSON.parse(
+  execFileSync(PAGERANK_PYTHON, ["-I", join(REPO_ROOT, "scripts", "pagerank-oracle.py")], {
+    input: JSON.stringify({
+      nodes: rankNodes,
+      edges: [...weightsFrom].flatMap(([importer, weights]) =>
+        [...weights].map(([target, weight]) => [importer, target, weight]),
+      ),
+      personalization: rankNodes.filter((path) => path.startsWith(`${HUB_FOCUS}/`)),
+      alpha: pagerankAlpha,
+      max_iter: pagerankMaxIter,
+      tol: pagerankTol,
+    }),
+    encoding: "utf8",
+    maxBuffer: MAX_OUTPUT_BYTES,
+  }),
+);
+if (!validateNetworkxPageRank(networkx)) {
+  throw new Error(
+    `scripts/pagerank-oracle.py printed output that fails its schema: ${ajv2020.errorsText(validateNetworkxPageRank.errors)}`,
+  );
+}
+const networkxTop = networkx.ranks
+  .filter((ranked) => ranked.path.startsWith(`${HUB_FOCUS}/`))
+  .toSorted((a, b) => b.score - a.score || a.path.localeCompare(b.path))
+  .slice(0, HUB_LIMIT);
+const codemapTop = map.files.map((file) => ({ path: file.path, score: file.rank }));
+
+const diagnosticsOutput = diagnosticsOf(CORPUS);
+const loadTimeTargets = new Map<string, Set<string>>();
+for (const [importer, fileReferences] of references) {
+  for (const reference of fileReferences) {
+    const target = reference.target;
+    if (
+      target !== undefined &&
+      target !== importer &&
+      sourceFiles.has(target) &&
+      LOAD_TIME_KINDS.includes(reference.kind)
+    ) {
+      const targets = loadTimeTargets.get(importer) ?? new Set<string>();
+      targets.add(target);
+      loadTimeTargets.set(importer, targets);
+    }
+  }
+}
+const oracleCycles = stronglyConnected([...sourceFiles].toSorted(), (node) =>
+  [...(loadTimeTargets.get(node) ?? [])].toSorted(),
+);
+const codemapCycles = diagnosticsOutput.import_cycles.filter((cycle) =>
+  cycle.some((path) => sourceFiles.has(path)),
+);
+const trackedPaths = new Set(tracked);
+const isRelative = (specifier: string): boolean =>
+  specifier === "." ||
+  specifier === ".." ||
+  specifier.startsWith("./") ||
+  specifier.startsWith("../") ||
+  specifier.startsWith("/");
+const unresolvedKey = (path: string, specifier: string): string => `${path}: ${specifier}`;
+const oracleUnresolved = new Set(
+  [...references].flatMap(([importer, fileReferences]) =>
+    fileReferences
+      .filter(
+        (reference) =>
+          isRelative(reference.specifier) &&
+          (reference.target === undefined || !trackedPaths.has(reference.target)),
+      )
+      .map((reference) => unresolvedKey(importer, reference.specifier)),
+  ),
+);
+const codemapUnresolved = diagnosticsOutput.unresolved_imports.filter(
+  (unresolved) => sourceFiles.has(unresolved.path) && isRelative(unresolved.specifier),
+);
 
 const report: OracleReport = {
   generated_at: new Date().toISOString(),
@@ -718,7 +932,96 @@ const report: OracleReport = {
     ],
     rows: hubRows,
   },
+  codemap_unparsed_files: [...unparsedSources]
+    .map(([path, reason]) => `${path} (${reason})`)
+    .toSorted(),
+  edges: compare(
+    "codemap context <file> --json: imports between oracle source files",
+    oracleEdges,
+    codemapEdges,
+  ),
+  edges_parsed_importers: compare(
+    "codemap context <file> --json: imports between oracle source files, against the oracle's edges from importers codemap parsed",
+    new Set(
+      [...oracleEdges].filter((edge) => !unparsedSources.has(edge.slice(0, edge.indexOf(" -> ")))),
+    ),
+    codemapEdges,
+  ),
+  sampled_targets: {
+    selection: `the ${String(SAMPLE_SIZE)} oracle source files with at least one importer whose path has the lowest SHA-256`,
+    targets: targetSamples,
+    transitive_dependents: pooled(targetSamples.map((sample) => sample.transitive_dependents)),
+    transitive_dependents_parsed_importers: pooled(
+      targetSamples.map((sample) => sample.transitive_dependents_parsed_importers),
+    ),
+    direct_importers: pooled(targetSamples.map((sample) => sample.direct_importers)),
+    covering_tests: pooled(targetSamples.map((sample) => sample.covering_tests)),
+  },
+  pagerank: {
+    focus: HUB_FOCUS,
+    limit: HUB_LIMIT,
+    networkx_version: networkx.networkx_version,
+    alpha: pagerankAlpha,
+    max_iter: pagerankMaxIter,
+    tol: pagerankTol,
+    oracle_ranking: networkxTop,
+    codemap_ranking: codemapTop,
+    codemap: compare(
+      `codemap map --focus ${HUB_FOCUS} --limit ${String(HUB_LIMIT)} --json`,
+      new Set(networkxTop.map((ranked) => ranked.path)),
+      new Set(codemapTop.map((ranked) => ranked.path)),
+    ),
+  },
+  diagnostics: {
+    oracle_cycles: oracleCycles.length,
+    codemap_cycles: codemapCycles.length,
+    cycle_files: compare(
+      "codemap diagnostics --json: files in import_cycles",
+      new Set(oracleCycles.flat()),
+      new Set(codemapCycles.flat().filter((path) => sourceFiles.has(path))),
+    ),
+    unresolved_relative_imports: compare(
+      "codemap diagnostics --json: unresolved_imports with a relative specifier",
+      oracleUnresolved,
+      new Set(
+        codemapUnresolved.map((unresolved) => unresolvedKey(unresolved.path, unresolved.specifier)),
+      ),
+    ),
+    codemap_unresolved_other: diagnosticsOutput.unresolved_imports
+      .filter(
+        (unresolved) => !sourceFiles.has(unresolved.path) || !isRelative(unresolved.specifier),
+      )
+      .map((unresolved) => unresolvedKey(unresolved.path, unresolved.specifier))
+      .toSorted(),
+  },
+  gates: [],
 };
+report.gates = gateMetrics(
+  ORACLE_FLOORS,
+  new Map([
+    ...scoreMetrics("edges", report.edges),
+    ...scoreMetrics("edges_parsed_importers", report.edges_parsed_importers),
+    ...scoreMetrics(
+      "sampled.transitive_dependents_parsed_importers",
+      report.sampled_targets.transitive_dependents_parsed_importers,
+    ),
+    ...scoreMetrics("target.transitive_dependents", report.transitive_dependents.codemap),
+    ...scoreMetrics("target.direct_importers", report.direct_importers.codemap),
+    ...scoreMetrics("target.covering_tests", report.covering_tests.codemap),
+    ...scoreMetrics("sampled.transitive_dependents", report.sampled_targets.transitive_dependents),
+    ...scoreMetrics("sampled.direct_importers", report.sampled_targets.direct_importers),
+    ...scoreMetrics("sampled.covering_tests", report.sampled_targets.covering_tests),
+    ...report.symbols.flatMap((lookup) =>
+      scoreMetrics(`symbols.${lookup.query}`, lookup.declarations.codemap),
+    ),
+    ...scoreMetrics("pagerank.top", report.pagerank.codemap),
+    ...scoreMetrics("diagnostics.cycle_files", report.diagnostics.cycle_files),
+    ...scoreMetrics(
+      "diagnostics.unresolved_relative_imports",
+      report.diagnostics.unresolved_relative_imports,
+    ),
+  ]),
+);
 if (!validateOracleReport(report)) {
   throw new Error(
     `oracle report fails its schema: ${ajv2020.errorsText(validateOracleReport.errors)}`,
@@ -730,3 +1033,12 @@ if (formatted.errors.length > 0) {
 }
 writeFileSync(OUT_FILE, formatted.code);
 console.log(`wrote ${OUT_FILE}`);
+const failedGates = report.gates.filter((gate) => !gate.passed);
+for (const gate of failedGates) {
+  console.error(
+    `oracle gate ${gate.metric}: measured ${String(gate.measured)}, floor ${gate.floor === null ? "none recorded in scripts/oracle-floors.mts" : String(gate.floor)}`,
+  );
+}
+if (failedGates.length > 0) {
+  process.exitCode = 1;
+}

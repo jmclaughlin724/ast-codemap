@@ -380,6 +380,7 @@ export interface OracleSymbolQuery {
   declarations: OracleTask;
   grep_lines: number;
   codemap_outside_oracle_scope: string[];
+  false_negatives_in_unparsed_files: string[];
 }
 
 export interface OracleHub {
@@ -399,6 +400,119 @@ export interface OracleHubs {
   rows: OracleHub[];
 }
 
+export type OracleEdgeKind = "static" | "type" | "re_export" | "require" | "dynamic";
+
+export interface OraclePooled {
+  true_positives: number;
+  false_positives: number;
+  false_negatives: number;
+  precision: number | null;
+  recall: number | null;
+}
+
+export interface OracleTargetSample {
+  target: string;
+  transitive_dependents: OracleComparison;
+  transitive_dependents_parsed_importers: OracleComparison;
+  direct_importers: OracleComparison;
+  covering_tests: OracleComparison;
+}
+
+export interface OracleSampledTargets {
+  selection: string;
+  targets: OracleTargetSample[];
+  transitive_dependents: OraclePooled;
+  transitive_dependents_parsed_importers: OraclePooled;
+  direct_importers: OraclePooled;
+  covering_tests: OraclePooled;
+}
+
+export interface OracleRankedFile {
+  path: string;
+  score: number;
+}
+
+export interface NetworkxPageRank {
+  networkx_version: string;
+  ranks: OracleRankedFile[];
+}
+
+export interface OraclePageRank {
+  focus: string;
+  limit: number;
+  networkx_version: string;
+  alpha: number;
+  max_iter: number;
+  tol: number;
+  oracle_ranking: OracleRankedFile[];
+  codemap_ranking: OracleRankedFile[];
+  codemap: OracleComparison;
+}
+
+export interface OracleDiagnostics {
+  oracle_cycles: number;
+  codemap_cycles: number;
+  cycle_files: OracleComparison;
+  unresolved_relative_imports: OracleComparison;
+  codemap_unresolved_other: string[];
+}
+
+export interface OracleFloor {
+  metric: string;
+  floor: number;
+}
+
+export interface CorpusOracleComparison {
+  metric: string;
+  oracle: string;
+  comparison: OracleComparison;
+}
+
+export interface CorpusOracleCorpus {
+  name: string;
+  repo: string;
+  commit: string;
+  language: string;
+  tracked_files: number;
+  comparisons: CorpusOracleComparison[];
+}
+
+export interface RuffGraph {
+  [file: string]: string[];
+}
+
+export interface GoListModule {
+  Path: string;
+  Main?: boolean;
+  Dir?: string;
+  GoMod?: string;
+  GoVersion?: string;
+}
+
+export interface GoListPackage {
+  ImportPath: string;
+  Dir: string;
+  ForTest?: string;
+  Module?: GoListModule;
+  Imports?: string[];
+  TestImports?: string[];
+  XTestImports?: string[];
+}
+
+export interface CorpusOracleReport {
+  generated_at: string;
+  codemap_version: string;
+  corpora: CorpusOracleCorpus[];
+  gates: OracleGate[];
+}
+
+export interface OracleGate {
+  metric: string;
+  measured: number;
+  floor: number | null;
+  passed: boolean;
+}
+
 export interface OracleReport {
   generated_at: string;
   corpus_root: string;
@@ -414,4 +528,11 @@ export interface OracleReport {
   covering_tests: OracleTask;
   symbols: OracleSymbolQuery[];
   hubs: OracleHubs;
+  codemap_unparsed_files: string[];
+  edges: OracleComparison;
+  edges_parsed_importers: OracleComparison;
+  sampled_targets: OracleSampledTargets;
+  pagerank: OraclePageRank;
+  diagnostics: OracleDiagnostics;
+  gates: OracleGate[];
 }

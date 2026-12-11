@@ -1,0 +1,65 @@
+{
+  "$ref": "#/definitions/GoListPackage",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "GoListModule": {
+      "additionalProperties": false,
+      "properties": {
+        "Dir": {
+          "type": "string"
+        },
+        "GoMod": {
+          "type": "string"
+        },
+        "GoVersion": {
+          "type": "string"
+        },
+        "Main": {
+          "type": "boolean"
+        },
+        "Path": {
+          "type": "string"
+        }
+      },
+      "required": ["Path"],
+      "type": "object"
+    },
+    "GoListPackage": {
+      "additionalProperties": false,
+      "properties": {
+        "Dir": {
+          "type": "string"
+        },
+        "ForTest": {
+          "type": "string"
+        },
+        "ImportPath": {
+          "type": "string"
+        },
+        "Imports": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "Module": {
+          "$ref": "#/definitions/GoListModule"
+        },
+        "TestImports": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "XTestImports": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["ImportPath", "Dir"],
+      "type": "object"
+    }
+  }
+}

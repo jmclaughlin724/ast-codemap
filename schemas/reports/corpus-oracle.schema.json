@@ -1,0 +1,148 @@
+{
+  "$ref": "#/definitions/CorpusOracleReport",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "CorpusOracleComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "comparison": {
+          "$ref": "#/definitions/OracleComparison"
+        },
+        "metric": {
+          "type": "string"
+        },
+        "oracle": {
+          "type": "string"
+        }
+      },
+      "required": ["metric", "oracle", "comparison"],
+      "type": "object"
+    },
+    "CorpusOracleCorpus": {
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "comparisons": {
+          "items": {
+            "$ref": "#/definitions/CorpusOracleComparison"
+          },
+          "type": "array"
+        },
+        "language": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "tracked_files": {
+          "type": "number"
+        }
+      },
+      "required": ["name", "repo", "commit", "language", "tracked_files", "comparisons"],
+      "type": "object"
+    },
+    "CorpusOracleReport": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_version": {
+          "type": "string"
+        },
+        "corpora": {
+          "items": {
+            "$ref": "#/definitions/CorpusOracleCorpus"
+          },
+          "type": "array"
+        },
+        "gates": {
+          "items": {
+            "$ref": "#/definitions/OracleGate"
+          },
+          "type": "array"
+        },
+        "generated_at": {
+          "type": "string"
+        }
+      },
+      "required": ["generated_at", "codemap_version", "corpora", "gates"],
+      "type": "object"
+    },
+    "OracleComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "type": "string"
+        },
+        "candidate_count": {
+          "type": "number"
+        },
+        "false_negative_items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "false_negatives": {
+          "type": "number"
+        },
+        "false_positive_items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "false_positives": {
+          "type": "number"
+        },
+        "oracle_count": {
+          "type": "number"
+        },
+        "precision": {
+          "type": ["number", "null"]
+        },
+        "recall": {
+          "type": ["number", "null"]
+        },
+        "true_positives": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "candidate",
+        "candidate_count",
+        "oracle_count",
+        "true_positives",
+        "false_positives",
+        "false_negatives",
+        "precision",
+        "recall",
+        "false_positive_items",
+        "false_negative_items"
+      ],
+      "type": "object"
+    },
+    "OracleGate": {
+      "additionalProperties": false,
+      "properties": {
+        "floor": {
+          "type": ["number", "null"]
+        },
+        "measured": {
+          "type": "number"
+        },
+        "metric": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        }
+      },
+      "required": ["metric", "measured", "floor", "passed"],
+      "type": "object"
+    }
+  }
+}
