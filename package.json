@@ -49,6 +49,7 @@
     "@openai/codex-sdk": "^0.175.0",
     "@oxc-node/cli": "^1.0.4",
     "@oxc-node/core": "^1.0.4",
+    "@oxlint/plugins": "1.97.0",
     "@types/node": "^26.6.11",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
