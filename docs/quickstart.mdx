@@ -83,13 +83,15 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks sta
       </Tab>
       <Tab title="Antigravity">
         ```bash
-        agy plugin validate /path/to/ast-codemap/antigravity/ast-codemap --strict
-        agy plugin install /path/to/ast-codemap/antigravity/ast-codemap
+        git clone --depth 1 --branch v{{version}} {{repository}}.git
+        agy plugin validate ast-codemap/antigravity/ast-codemap --strict
+        agy plugin install ./ast-codemap/antigravity/ast-codemap
         ```
       </Tab>
       <Tab title="Hermes">
         ```bash
-        hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap
+        hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap \
+          --ref "$(git ls-remote {{repository}}.git 'refs/tags/v{{version}}^{}' | cut -f1)"
         hermes plugins enable ast-codemap
         ```
       </Tab>

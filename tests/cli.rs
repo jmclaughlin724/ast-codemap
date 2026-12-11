@@ -3560,6 +3560,109 @@ struct OgManifest {
     cards: Vec<OgCard>,
 }
 
+/// A plugin folder holds no source, so its launcher runs a release binary or stops with a message
+/// that names the release; it never runs `cargo`, even with `cargo` on `PATH`. Given a release,
+/// it downloads it, checks its SHA-256 and runs it.
+#[cfg(unix)]
+#[test]
+fn plugin_folder_launchers_run_a_release_binary_or_name_the_release() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let version = env!("CARGO_PKG_VERSION");
+    let tmp = TempDir::new()?;
+    // `PATH` holds `cargo` and the system tools, and no `codemap`.
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir(&bin)?;
+    let cargo = std::env::var_os("CARGO").context("cargo test sets CARGO")?;
+    std::os::unix::fs::symlink(&cargo, bin.join("cargo"))?;
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let launch = |folder: &str, extra: &[(&str, &str)]| -> Result<Output> {
+        let mut cmd = Command::new(root.join(folder).join("ast-codemap/scripts/codemap"));
+        cmd.arg("--version")
+            .env_clear()
+            .env("PATH", &path)
+            .env("HOME", tmp.path())
+            .env("PLUGIN_DATA", tmp.path().join("data").join(folder));
+        for (key, value) in extra {
+            cmd.env(key, value);
+        }
+        Ok(cmd.output()?)
+    };
+
+    for folder in ["claude", "codex", "antigravity", "hermes"] {
+        let out = launch(folder, &[("CODEMAP_NO_DOWNLOAD", "1")])?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let release =
+            format!("https://github.com/jmclaughlin724/ast-codemap/releases/tag/v{version}");
+        if out.status.code() != Some(1)
+            || !stderr.contains(&format!("no codemap {version} binary for this plugin"))
+            || !stderr.contains(&release)
+            || !out.stdout.is_empty()
+        {
+            bail!(
+                "{folder}: the launcher must stop with exit 1 and name {release}, got {}: {stderr}",
+                out.status
+            );
+        }
+    }
+
+    // A release served from a file URL, laid out as release.yml uploads it.
+    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        ("macos", "x86_64") => "x86_64-apple-darwin",
+        ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
+        ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
+        other => bail!("release.yml builds no archive for {other:?}"),
+    };
+    let stage = tmp.path().join("stage");
+    std::fs::create_dir_all(stage.join(format!("codemap-{target}")))?;
+    std::fs::copy(
+        env!("CARGO_BIN_EXE_codemap"),
+        stage.join(format!("codemap-{target}/codemap")),
+    )?;
+    let release = tmp.path().join("release");
+    std::fs::create_dir(&release)?;
+    let archive = format!("codemap-{target}.tar.gz");
+    let tar = Command::new("tar")
+        .arg("-czf")
+        .arg(release.join(&archive))
+        .arg("-C")
+        .arg(&stage)
+        .arg(format!("codemap-{target}"))
+        .status()?;
+    if !tar.success() {
+        bail!("tar exited {tar}");
+    }
+    let sums = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(&archive)
+        .current_dir(&release)
+        .output()
+        .or_else(|_| {
+            Command::new("sha256sum")
+                .arg(&archive)
+                .current_dir(&release)
+                .output()
+        })?;
+    if !sums.status.success() {
+        bail!(
+            "hashing {archive} failed: {}",
+            String::from_utf8_lossy(&sums.stderr)
+        );
+    }
+    std::fs::write(release.join("SHA256SUMS"), &sums.stdout)?;
+    let base = format!("file://{}", release.display());
+    let out = launch("claude", &[("CODEMAP_RELEASE_BASE_URL", &base)])?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() || stdout.trim() != format!("codemap {version}") {
+        bail!(
+            "the launcher must download, check and run the release: {}: {stdout} {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

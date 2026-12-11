@@ -21,6 +21,7 @@ import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { ValidateFunction } from "ajv";
 import { Octokit } from "@octokit/rest";
+import { format } from "oxfmt";
 import {
   REPO_ROOT,
   readGitHubRepository,
@@ -177,7 +178,6 @@ const PLUGIN_COPIES: readonly (readonly [original: string, copy: string])[] = [
   ["mcp.json", "codex/ast-codemap/mcp.json"],
   ["assets/icon.png", "codex/ast-codemap/assets/icon.png"],
   ["scripts/codemap", "antigravity/ast-codemap/scripts/codemap"],
-  ["scripts/codemap.ps1", "antigravity/ast-codemap/scripts/codemap.ps1"],
   ["skills/ast-codemap/SKILL.md", "antigravity/ast-codemap/skills/ast-codemap/SKILL.md"],
   ["assets/logo.svg", "antigravity/ast-codemap/assets/logo.svg"],
   ["plugin.json", "hermes/ast-codemap/plugin.json"],
@@ -234,6 +234,104 @@ function verifyPluginCopies(): void {
     );
   }
   console.log(`✓ ${String(PLUGIN_COPIES.length + 1)} plugin-folder copies match their originals`);
+}
+
+/** The newest release tag in HEAD's history, which the marketplaces pin. */
+function latestReleaseTag(): string {
+  const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+  });
+  if (tag.status !== 0) {
+    throw new Error(
+      `git describe found no release tag in HEAD's history (fetch the tags): ${tag.stderr.trim()}`,
+    );
+  }
+  return tag.stdout.trim();
+}
+
+/**
+ * Both marketplace manifests, each entry pinned to the commit release `tag` names, so a
+ * marketplace install serves a released version and never `master`. Claude Code and Codex take
+ * the same `url` and `git-subdir` sources with `ref` and `sha` (Claude Code
+ * `plugins/marketplace-reference.md`; Codex `core-plugins/src/marketplace.rs`,
+ * `RawMarketplaceManifestPluginSourceObject`). A release from before the plugin folders keeps the
+ * plugin at the repository root.
+ */
+function pinnedMarketplaces(tag: string): { file: string; manifest: object }[] {
+  const sha = execFileSync("git", ["rev-list", "-n", "1", tag], CAPTURE).trim();
+  const folders =
+    spawnSync(
+      "git",
+      ["cat-file", "-e", `${tag}:claude/ast-codemap/.claude-plugin/plugin.json`],
+      QUIET,
+    ).status === 0;
+  const url = `https://github.com/${GITHUB.owner}/${GITHUB.repo}.git`;
+  const source = (folder: string): object =>
+    folders
+      ? { source: "git-subdir", url, path: folder, ref: tag, sha }
+      : { source: "url", url, ref: tag, sha };
+  const description =
+    "Give AI coding agents instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.";
+  return [
+    {
+      file: ".claude-plugin/marketplace.json",
+      manifest: {
+        name: GITHUB.repo,
+        description,
+        owner: { name: GITHUB.owner },
+        plugins: [{ name: GITHUB.repo, description, source: source("claude/ast-codemap") }],
+      },
+    },
+    {
+      file: ".agents/plugins/marketplace.json",
+      manifest: {
+        name: GITHUB.repo,
+        interface: { displayName: GITHUB.repo },
+        plugins: [
+          {
+            name: GITHUB.repo,
+            source: source("codex/ast-codemap"),
+            policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+            category: "Developer Tools",
+          },
+        ],
+      },
+    },
+  ];
+}
+
+/** Writes both marketplaces pinned to `tag`, and checks the Claude Code one against its schema. */
+async function writeMarketplacePins(tag: string): Promise<void> {
+  const written = await Promise.all(
+    pinnedMarketplaces(tag).map(async ({ file, manifest }) => ({
+      file,
+      formatted: await format(file, JSON.stringify(manifest)),
+    })),
+  );
+  for (const { file, formatted } of written) {
+    if (formatted.errors.length > 0) {
+      throw new Error(`oxfmt could not format ${file}: ${JSON.stringify(formatted.errors)}`);
+    }
+    writeFileSync(join(REPO_ROOT, file), formatted.code, "utf8");
+  }
+  verifyUpstreamManifests();
+  console.log(`✓ Pinned both marketplaces to ${tag}`);
+}
+
+/** Fails when a marketplace entry pins anything but HEAD's newest release tag. */
+function verifyMarketplacePins(): void {
+  const tag = latestReleaseTag();
+  const differ = pinnedMarketplaces(tag).filter(
+    ({ file, manifest }) =>
+      !isDeepStrictEqual(JSON.parse(readFileSync(join(REPO_ROOT, file), "utf8")), manifest),
+  );
+  if (differ.length > 0) {
+    throw new Error(
+      `${differ.map(({ file }) => file).join(", ")} must pin ${tag}, HEAD's newest release (run \`npm run release:pin-marketplaces\`)`,
+    );
+  }
+  console.log(`✓ Both marketplaces pin ${tag}`);
 }
 
 function replaceVersionInFile(relPath: string, replacer: (before: string) => string): void {
@@ -389,6 +487,7 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   );
   verifyUpstreamManifests();
   verifyPluginCopies();
+  verifyMarketplacePins();
 
   execFileSync("cargo", ["fmt", "--all", "--", "--check"], INHERIT);
   execFileSync("cargo", ["clippy", "--all-targets", "--", "-D", "warnings"], INHERIT);
@@ -725,6 +824,23 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   console.log(
     `✓ GitHub Release ${tag} verified (${String(assetNames.length)} assets): ${ghRel.html_url}`,
   );
+
+  // The release's binaries exist now, so the marketplaces can serve it.
+  await writeMarketplacePins(tag);
+  const pinned = pinnedMarketplaces(tag).map(({ file }) => file);
+  execFileSync(
+    "git",
+    [
+      "commit",
+      "--only",
+      "-m",
+      `chore(release): pin the marketplaces to ${tag}\n\nAuthored by: John McLaughlin <31931302+jmclaughlin724@users.noreply.github.com>`,
+      "--",
+      ...pinned,
+    ],
+    INHERIT,
+  );
+  execFileSync("git", ["push", "origin", "master"], INHERIT);
   const publishedAt = ghRel.published_at;
   if (publishedAt === null) {
     throw new Error(
@@ -788,10 +904,14 @@ if (sub === "prepare") {
   writePluginCopies();
 } else if (sub === "diagnostics") {
   verifySelfDiagnostics();
+} else if (sub === "pin-marketplaces") {
+  await writeMarketplacePins(latestReleaseTag());
+} else if (sub === "check-marketplace-pins") {
+  verifyMarketplacePins();
 } else if (sub === "cut") {
   await cmdCut({ retagUnpublished: rest.includes("--retag-unpublished") });
 } else {
   throw new Error(
-    "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | cut [--retag-unpublished]>",
+    "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | pin-marketplaces | check-marketplace-pins | cut [--retag-unpublished]>",
   );
 }

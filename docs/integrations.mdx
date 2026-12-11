@@ -146,8 +146,10 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
 
     `ast-codemap` ships an isolated Antigravity plugin directory at `antigravity/ast-codemap/` (`plugin.json` targeting `https://antigravity.google/schemas/v1/plugin.json`, `mcp_config.json`, `hooks.json`, `assets/logo.svg`, `skills/ast-codemap/SKILL.md`, and `scripts/codemap`). Validate strictly and install directly with `agy`:
 
+    Clone the release tag, because `master` can name a version that has no release binary yet:
+
     ```bash
-    git clone {{repository}}.git
+    git clone --depth 1 --branch v{{version}} {{repository}}.git
     cd ast-codemap
     agy plugin validate antigravity/ast-codemap --strict
     agy plugin install ./antigravity/ast-codemap
@@ -180,8 +182,11 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
 
     `ast-codemap` ships a strict **Agent Plugins v1.0.0** plugin folder, `hermes/ast-codemap/` (`plugin.json` + `mcp.json` + `skills/ast-codemap/SKILL.md`), validated by `hermes plugins validate`. Hermes installs and scans only the folder that the `owner/repo/path` form names. Portable packages install disabled by default until you enable them:
 
+    `--ref` takes the 40-character commit of the release tag; without it, Hermes installs `master`, which can name a version that has no release binary yet:
+
     ```bash
-    hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap
+    hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap \
+      --ref "$(git ls-remote {{repository}}.git 'refs/tags/v{{version}}^{}' | cut -f1)"
     hermes plugins enable ast-codemap
     hermes plugins list
     ```
@@ -296,10 +301,10 @@ Every agent harness reads its own manifest paths in `ast-codemap` without collid
     - ast-codemap/
       - SKILL.md (Shared Agent Skills v1 instructions)
   - .claude-plugin/
-    - marketplace.json (Claude Code marketplace; its entry points at `./claude/ast-codemap`)
+    - marketplace.json (Claude Code marketplace; `release:cut` pins its entry to `claude/ast-codemap` at the newest release commit)
   - .agents/
     - plugins/
-      - marketplace.json (Codex repository marketplace; its entry points at `./codex/ast-codemap`)
+      - marketplace.json (Codex repository marketplace; `release:cut` pins its entry to `codex/ast-codemap` at the newest release commit)
   - claude/
     - ast-codemap/
       - .claude-plugin/
@@ -338,8 +343,7 @@ Every agent harness reads its own manifest paths in `ast-codemap` without collid
         - ast-codemap/
           - SKILL.md (Antigravity skill instructions)
       - scripts/
-        - codemap (Antigravity POSIX launcher)
-        - codemap.ps1 (Antigravity PowerShell launcher)
+        - codemap (copy of the POSIX launcher; Antigravity's hooks and MCP config run it)
   - hermes/
     - ast-codemap/
       - plugin.json (copy of the root Agent Plugins manifest)

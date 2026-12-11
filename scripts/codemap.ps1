@@ -1,4 +1,5 @@
 # Auto-bootstrapping Windows launcher for ast-codemap across Claude Code, Codex, Antigravity, and Hermes.
+# It resolves the binary in the order `scripts/codemap` documents.
 # All download/build output goes to stderr so MCP stdio and hook stdout stay pure JSON.
 $ErrorActionPreference = "Stop"
 
@@ -17,9 +18,17 @@ function Test-FreshBinary {
     return $false
   }
   $binTime = (Get-Item -LiteralPath $BinPath).LastWriteTimeUtc
-  foreach ($rel in @("Cargo.toml", "Cargo.lock", "build.rs")) {
+  foreach ($rel in @("Cargo.toml", "Cargo.lock", "build.rs", "schemas\package.json")) {
     $p = Join-Path $Root $rel
     if ((Test-Path -LiteralPath $p -PathType Leaf) -and ((Get-Item -LiteralPath $p).LastWriteTimeUtc -gt $binTime)) {
+      return $false
+    }
+  }
+  # build.rs reads the top-level schemas/*.schema.json.
+  $schemaDir = Join-Path $Root "schemas"
+  if (Test-Path -LiteralPath $schemaDir -PathType Container) {
+    $newer = Get-ChildItem -LiteralPath $schemaDir -File -Filter "*.schema.json" | Where-Object { $_.LastWriteTimeUtc -gt $binTime } | Select-Object -First 1
+    if ($null -ne $newer) {
       return $false
     }
   }
@@ -50,11 +59,18 @@ if ($env:PLUGIN_DATA) {
 }
 
 $PkgVer = ""
+$RepoUrl = ""
 $CargoToml = Join-Path $Root "Cargo.toml"
-# The Claude Code plugin folder keeps its manifest in .claude-plugin/; the other plugins keep it at the root.
+# The Claude Code plugin folder keeps its manifest in .claude-plugin/; the other plugins and the
+# source checkout keep it at the root.
 $PluginJson = Join-Path $Root "plugin.json"
 if (-not (Test-Path -LiteralPath $PluginJson -PathType Leaf)) {
   $PluginJson = Join-Path $Root ".claude-plugin/plugin.json"
+}
+$Manifest = $null
+if (Test-Path -LiteralPath $PluginJson -PathType Leaf) {
+  $Manifest = Get-Content -Raw -LiteralPath $PluginJson | ConvertFrom-Json
+  $RepoUrl = $Manifest.repository
 }
 if (Test-Path -LiteralPath $CargoToml -PathType Leaf) {
   foreach ($line in (Get-Content -LiteralPath $CargoToml)) {
@@ -64,8 +80,8 @@ if (Test-Path -LiteralPath $CargoToml -PathType Leaf) {
       break
     }
   }
-} elseif (Test-Path -LiteralPath $PluginJson -PathType Leaf) {
-  $PkgVer = (Get-Content -Raw -LiteralPath $PluginJson | ConvertFrom-Json).version
+} elseif ($null -ne $Manifest) {
+  $PkgVer = $Manifest.version
 }
 
 function Get-WindowsTarget {
@@ -111,13 +127,20 @@ function Get-RemoteFile {
 function Try-DownloadRelease {
   if (-not $PkgVer) { return $false }
   $target = Get-WindowsTarget
-  if (-not $target) { return $false }
+  if (-not $target) {
+    [Console]::Error.WriteLine("codemap: no release archive is built for this Windows architecture")
+    return $false
+  }
+  if (-not $env:CODEMAP_RELEASE_BASE_URL -and -not $RepoUrl) {
+    [Console]::Error.WriteLine("codemap: $PluginJson names no repository to download the release from")
+    return $false
+  }
 
   $archive = "codemap-$target.zip"
   $baseUrl = if ($env:CODEMAP_RELEASE_BASE_URL) {
     $env:CODEMAP_RELEASE_BASE_URL.TrimEnd("/")
   } else {
-    "https://github.com/jmclaughlin724/ast-codemap/releases/download/v$PkgVer"
+    "$RepoUrl/releases/download/v$PkgVer"
   }
   $releaseDir = Join-Path $DataDir "bin\v$PkgVer"
   $releaseBin = Join-Path $releaseDir "codemap.exe"
@@ -155,11 +178,13 @@ function Try-DownloadRelease {
     Expand-Archive -LiteralPath $archivePath -DestinationPath $tmpDir -Force
     $extracted = Join-Path $tmpDir "codemap-$target\codemap.exe"
     if (-not (Test-Path -LiteralPath $extracted -PathType Leaf)) {
+      [Console]::Error.WriteLine("codemap: $archive holds no codemap-$target\codemap.exe")
       return $false
     }
     Move-Item -LiteralPath $extracted -Destination $releaseBin -Force
     return $true
   } catch {
+    [Console]::Error.WriteLine("codemap: downloading the $PkgVer release from $baseUrl failed: $_")
     return $false
   } finally {
     if (Test-Path -LiteralPath $tmpDir) {
@@ -169,14 +194,15 @@ function Try-DownloadRelease {
 }
 
 $CargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
-$ActiveLocalBuild = $false
+# A source checkout with cargo builds from its source; everything else runs a released binary.
+$SourceBuild = $false
 if ($env:CODEMAP_BUILD_FROM_SOURCE) {
-  $ActiveLocalBuild = $true
-} elseif ((Test-Path -LiteralPath (Join-Path $Root "target") -PathType Container) -and ($null -ne $CargoCmd)) {
-  $ActiveLocalBuild = $true
+  $SourceBuild = $true
+} elseif ((Test-Path -LiteralPath $CargoToml -PathType Leaf) -and ($null -ne $CargoCmd)) {
+  $SourceBuild = $true
 }
 
-if (-not $ActiveLocalBuild) {
+if (-not $SourceBuild) {
   $ReleaseBin = Join-Path $DataDir "bin\v$PkgVer\codemap.exe"
   if ($PkgVer -and (Test-Path -LiteralPath $ReleaseBin -PathType Leaf)) {
     & $ReleaseBin @args
@@ -202,7 +228,7 @@ if (-not $ActiveLocalBuild) {
 
 # A plugin folder holds no source (no Cargo.toml), so only a source checkout builds the binary.
 if (-not (Test-Path -LiteralPath $CargoToml -PathType Leaf)) {
-  [Console]::Error.WriteLine("codemap: no codemap $PkgVer binary for this plugin: none is cached in $DataDir\bin, no ``codemap`` on PATH reports ``codemap $PkgVer``, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: https://github.com/jmclaughlin724/ast-codemap/releases/tag/v$PkgVer)")
+  [Console]::Error.WriteLine("codemap: no codemap $PkgVer binary for this plugin: none is cached in $DataDir\bin, no ``codemap`` on PATH reports ``codemap $PkgVer``, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: $RepoUrl/releases/tag/v$PkgVer)")
   exit 1
 }
 

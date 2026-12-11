@@ -1,19 +1,16 @@
 {
   "name": "ast-codemap",
-  "interface": {
-    "displayName": "ast-codemap"
-  },
+  "interface": { "displayName": "ast-codemap" },
   "plugins": [
     {
       "name": "ast-codemap",
       "source": {
-        "source": "local",
-        "path": "./codex/ast-codemap"
+        "source": "url",
+        "url": "https://github.com/jmclaughlin724/ast-codemap.git",
+        "ref": "v0.3.1",
+        "sha": "f2fe1f0adb4439ceabf0864c358a980e89143156"
       },
-      "policy": {
-        "installation": "AVAILABLE",
-        "authentication": "ON_INSTALL"
-      },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
       "category": "Developer Tools"
     }
   ]

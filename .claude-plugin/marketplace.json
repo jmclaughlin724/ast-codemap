@@ -1,14 +1,17 @@
 {
   "name": "ast-codemap",
-  "description": "Give Claude Code instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
-  "owner": {
-    "name": "jmclaughlin724"
-  },
+  "description": "Give AI coding agents instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
+  "owner": { "name": "jmclaughlin724" },
   "plugins": [
     {
       "name": "ast-codemap",
       "description": "Give AI coding agents instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
-      "source": "./claude/ast-codemap"
+      "source": {
+        "source": "url",
+        "url": "https://github.com/jmclaughlin724/ast-codemap.git",
+        "ref": "v0.3.1",
+        "sha": "f2fe1f0adb4439ceabf0864c358a980e89143156"
+      }
     }
   ]
 }

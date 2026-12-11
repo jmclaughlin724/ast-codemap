@@ -2,12 +2,12 @@
 set -eu
 
 # Auto-bootstrapping launcher for ast-codemap across Claude Code, Codex, Antigravity, and Hermes.
-# Resolution order:
+# `scripts/codemap.ps1` resolves the binary in the same order:
 #   1. Bundled prebuilt binary at scripts/codemap-bin
 #   2. In a source checkout (it holds Cargo.toml): up-to-date release build at target/release/codemap
-#   3. (When not an active local Cargo build tree) Cached checksum-verified release binary,
-#      version-matched `codemap` on PATH, or on-demand download from GitHub Releases
-#   4. In a source checkout: on-demand `cargo build --release`
+#   3. Outside a source checkout with cargo: cached checksum-verified release binary,
+#      version-matched `codemap` on PATH, or on-demand download from the manifest's repository
+#   4. In a source checkout with cargo: on-demand `cargo build --release`
 # A plugin folder holds no source, so it never builds; without a release binary it stops with an error.
 # All download/build output goes to stderr so MCP stdio and hook stdout stay pure JSON.
 
@@ -18,13 +18,18 @@ if [ -x "$SCRIPT_DIR/codemap-bin" ]; then
   exec "$SCRIPT_DIR/codemap-bin" "$@"
 fi
 
+# The inputs of a release build: the manifests, build.rs and what it reads (schemas/package.json
+# and the top-level schemas/*.schema.json), and src/.
 is_fresh() {
   bin="$1"
   [ -x "$bin" ] || return 1
-  if [ -f "$ROOT/Cargo.toml" ] && [ "$ROOT/Cargo.toml" -nt "$bin" ]; then return 1; fi
-  if [ -f "$ROOT/Cargo.lock" ] && [ "$ROOT/Cargo.lock" -nt "$bin" ]; then return 1; fi
-  if [ -f "$ROOT/build.rs" ] && [ "$ROOT/build.rs" -nt "$bin" ]; then return 1; fi
-  if [ -d "$ROOT/src" ] && [ -n "$(find "$ROOT/src" -type f -newer "$bin" 2>/dev/null | head -n 1)" ]; then
+  for input in Cargo.toml Cargo.lock build.rs schemas/package.json; do
+    if [ -f "$ROOT/$input" ] && [ "$ROOT/$input" -nt "$bin" ]; then return 1; fi
+  done
+  if [ -d "$ROOT/schemas" ] && [ -n "$(find "$ROOT/schemas" -maxdepth 1 -type f -name '*.schema.json' -newer "$bin" | head -n 1)" ]; then
+    return 1
+  fi
+  if [ -d "$ROOT/src" ] && [ -n "$(find "$ROOT/src" -type f -newer "$bin" | head -n 1)" ]; then
     return 1
   fi
   return 0
@@ -37,10 +42,26 @@ fi
 
 DATA_DIR="${PLUGIN_DATA:-${CLAUDE_PLUGIN_DATA:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/codemap}}"
 
-PKG_VER=""
-# The Claude Code plugin folder keeps its manifest in .claude-plugin/; the other plugins keep it at the root.
+# The Claude Code plugin folder keeps its manifest in .claude-plugin/; the other plugins and the
+# source checkout keep it at the root.
 MANIFEST="$ROOT/plugin.json"
 if [ ! -f "$MANIFEST" ]; then MANIFEST="$ROOT/.claude-plugin/plugin.json"; fi
+
+# The first line of $2 that holds `"$1": "`, as the string value that follows it.
+manifest_string() {
+  [ -f "$2" ] || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      *"\"$1\": \""*'"'*)
+        v=${line#*"\"$1\": \""}
+        printf '%s' "${v%%'"'*}"
+        return 0
+        ;;
+    esac
+  done < "$2"
+}
+
+PKG_VER=""
 if [ -f "$ROOT/Cargo.toml" ]; then
   while IFS= read -r line; do
     case "$line" in
@@ -51,17 +72,10 @@ if [ -f "$ROOT/Cargo.toml" ]; then
         ;;
     esac
   done < "$ROOT/Cargo.toml"
-elif [ -f "$MANIFEST" ]; then
-  while IFS= read -r line; do
-    case "$line" in
-      *'"version": "'*'"'*)
-        v=${line#*'"version": "'}
-        PKG_VER=${v%%'"'*}
-        break
-        ;;
-    esac
-  done < "$MANIFEST"
+else
+  PKG_VER=$(manifest_string version "$MANIFEST")
 fi
+REPO_URL=$(manifest_string repository "$MANIFEST")
 
 detect_target() {
   os=$(uname -s 2>/dev/null || true)
@@ -87,6 +101,7 @@ sha256_file() {
   fi
 }
 
+# Downloads $1 to $2; curl and wget print their own error to stderr.
 download_url() {
   url="$1"
   dest="$2"
@@ -95,46 +110,53 @@ download_url() {
     case "$url" in
       https://github.com/*)
         if [ -n "$token" ]; then
-          curl -fsSL --connect-timeout 5 --max-time 30 -H "Authorization: Bearer $token" -o "$dest" "$url"
+          curl -fsSL --connect-timeout 5 --max-time 30 -H "Authorization: Bearer $token" -o "$dest" "$url" >&2
           return $?
         fi
         ;;
     esac
-    curl -fsSL --connect-timeout 5 --max-time 30 -o "$dest" "$url"
+    curl -fsSL --connect-timeout 5 --max-time 30 -o "$dest" "$url" >&2
     return $?
   elif command -v wget >/dev/null 2>&1; then
     case "$url" in
       https://github.com/*)
         if [ -n "$token" ]; then
-          wget -q --timeout=30 --header="Authorization: Bearer $token" -O "$dest" "$url"
+          wget -q --timeout=30 --header="Authorization: Bearer $token" -O "$dest" "$url" >&2
           return $?
         fi
         ;;
     esac
-    wget -q --timeout=30 -O "$dest" "$url"
+    wget -q --timeout=30 -O "$dest" "$url" >&2
     return $?
   fi
+  echo "codemap: neither curl nor wget is on PATH, so the release cannot be downloaded" >&2
   return 1
 }
 
 try_download_release() {
   [ -n "$PKG_VER" ] || return 1
-  TARGET=$(detect_target) || return 1
+  if ! TARGET=$(detect_target); then
+    echo "codemap: no release archive is built for $(uname -s) $(uname -m)" >&2
+    return 1
+  fi
+  if [ -z "${CODEMAP_RELEASE_BASE_URL:-}" ] && [ -z "$REPO_URL" ]; then
+    echo "codemap: $MANIFEST names no repository to download the release from" >&2
+    return 1
+  fi
   ARCHIVE="codemap-${TARGET}.tar.gz"
-  BASE_URL="${CODEMAP_RELEASE_BASE_URL:-https://github.com/jmclaughlin724/ast-codemap/releases/download/v${PKG_VER}}"
+  BASE_URL="${CODEMAP_RELEASE_BASE_URL:-${REPO_URL}/releases/download/v${PKG_VER}}"
   RELEASE_DIR="$DATA_DIR/bin/v${PKG_VER}"
   RELEASE_BIN="$RELEASE_DIR/codemap"
   TMP_DIR="$DATA_DIR/tmp.$$"
 
   mkdir -p "$TMP_DIR" "$RELEASE_DIR"
-  if ! download_url "${BASE_URL}/${ARCHIVE}" "$TMP_DIR/$ARCHIVE" 2>/dev/null; then
-    rm -rf "$TMP_DIR"
-    return 1
-  fi
-  if ! download_url "${BASE_URL}/SHA256SUMS" "$TMP_DIR/SHA256SUMS" 2>/dev/null; then
-    rm -rf "$TMP_DIR"
-    return 1
-  fi
+  for asset in "$ARCHIVE" SHA256SUMS; do
+    if ! download_url "${BASE_URL}/${asset}" "$TMP_DIR/$asset"; then
+      echo "codemap: downloading ${BASE_URL}/${asset} failed" >&2
+      rm -rf "$TMP_DIR"
+      return 1
+    fi
+  done
 
   EXPECTED=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' "$TMP_DIR/SHA256SUMS")
   ACTUAL=$(sha256_file "$TMP_DIR/$ARCHIVE" || true)
@@ -148,11 +170,13 @@ try_download_release() {
   fi
 
   if ! tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR" >&2; then
+    echo "codemap: extracting $ARCHIVE failed" >&2
     rm -rf "$TMP_DIR"
     return 1
   fi
   EXTRACTED="$TMP_DIR/codemap-${TARGET}/codemap"
   if [ ! -f "$EXTRACTED" ]; then
+    echo "codemap: $ARCHIVE holds no codemap-${TARGET}/codemap" >&2
     rm -rf "$TMP_DIR"
     return 1
   fi
@@ -163,14 +187,15 @@ try_download_release() {
   return 0
 }
 
-ACTIVE_LOCAL_BUILD=0
+# A source checkout with cargo builds from its source; everything else runs a released binary.
+SOURCE_BUILD=0
 if [ -n "${CODEMAP_BUILD_FROM_SOURCE:-}" ]; then
-  ACTIVE_LOCAL_BUILD=1
-elif [ -d "$ROOT/target" ] && [ -w "$ROOT/target" ] && command -v cargo >/dev/null 2>&1; then
-  ACTIVE_LOCAL_BUILD=1
+  SOURCE_BUILD=1
+elif [ -f "$ROOT/Cargo.toml" ] && command -v cargo >/dev/null 2>&1; then
+  SOURCE_BUILD=1
 fi
 
-if [ "$ACTIVE_LOCAL_BUILD" -eq 0 ]; then
+if [ "$SOURCE_BUILD" -eq 0 ]; then
   RELEASE_BIN="$DATA_DIR/bin/v${PKG_VER}/codemap"
   if [ -n "$PKG_VER" ] && [ -x "$RELEASE_BIN" ]; then
     exec "$RELEASE_BIN" "$@"
@@ -192,7 +217,7 @@ fi
 
 # A plugin folder holds no source (no Cargo.toml), so only a source checkout builds the binary.
 if [ ! -f "$ROOT/Cargo.toml" ]; then
-  echo "codemap: no codemap ${PKG_VER} binary for this plugin: none is cached in $DATA_DIR/bin, no \`codemap\` on PATH reports \`codemap ${PKG_VER}\`, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: https://github.com/jmclaughlin724/ast-codemap/releases/tag/v${PKG_VER})" >&2
+  echo "codemap: no codemap ${PKG_VER} binary for this plugin: none is cached in $DATA_DIR/bin, no \`codemap\` on PATH reports \`codemap ${PKG_VER}\`, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: ${REPO_URL}/releases/tag/v${PKG_VER})" >&2
   exit 1
 fi
 
