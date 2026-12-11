@@ -477,6 +477,28 @@ export interface CorpusOracleCorpus {
   comparisons: CorpusOracleComparison[];
 }
 
+export interface DifferentialStep {
+  commit: string;
+  changed_files: number;
+  rows: number;
+  differences: number;
+  incremental_only: string[];
+  rebuild_only: string[];
+}
+
+export interface DifferentialCorpus {
+  name: string;
+  repo: string;
+  commits: number;
+  steps: DifferentialStep[];
+}
+
+export interface DifferentialReport {
+  generated_at: string;
+  codemap_version: string;
+  corpora: DifferentialCorpus[];
+}
+
 export interface RuffGraph {
   [file: string]: string[];
 }

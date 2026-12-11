@@ -1,0 +1,674 @@
+{
+  "generated_at": "2026-12-11T06:31:58.892Z",
+  "codemap_version": "codemap 0.4.0",
+  "corpora": [
+    {
+      "name": "react",
+      "repo": "facebook/react",
+      "commits": 21,
+      "steps": [
+        {
+          "commit": "976e87ce22e417ae87395d4d0a5488eba3b07b02",
+          "changed_files": 3,
+          "rows": 60512,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "1cd5eb8e0edb0b3a1ba33de9c886d91627f8b5ac",
+          "changed_files": 4,
+          "rows": 60516,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "a8342585c75bebaaca5d73e3724f4744e940ec09",
+          "changed_files": 9,
+          "rows": 60580,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "6ff257439b3919fc8dcc643b635e09d62fa74d0e",
+          "changed_files": 5,
+          "rows": 60595,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "452c22cae121f087fe3b428d9b841bdab0d8f9bd",
+          "changed_files": 11,
+          "rows": 60667,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "63d9c806be677e9c2394696ca4a91f52e01eec6d",
+          "changed_files": 1,
+          "rows": 60668,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "e04279e76e2703ceb0d99c3599f0b74f01770dd4",
+          "changed_files": 2,
+          "rows": 60671,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "7b22099e3cfde41ea2fa27ebfbfc34623b4d1a4b",
+          "changed_files": 2,
+          "rows": 60673,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "e1a76b49105d67da3b7ba82e1b4d82637c7715f9",
+          "changed_files": 1,
+          "rows": 60674,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "043ce5953cb1849280fc18edb8c20066896e4d83",
+          "changed_files": 9,
+          "rows": 60715,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "33e52451f2ab39e0a4d186256b2b4d55277e6041",
+          "changed_files": 9,
+          "rows": 60764,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "00269d9d9f0ecc79a329ee7df5ae1230930c40c6",
+          "changed_files": 1,
+          "rows": 60765,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "64e28797cdb008a2a20945f774063067d199db99",
+          "changed_files": 2,
+          "rows": 60768,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "89d7b2b4afda0e557dca094fa571779259e853db",
+          "changed_files": 6,
+          "rows": 60806,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "dddccc2696f9217a0552fbbb49e8296ef4a0a8cd",
+          "changed_files": 18,
+          "rows": 60918,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "00da90378b465dc9505f8b1a742b42d8cb1779e0",
+          "changed_files": 12,
+          "rows": 60994,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "92bb0678c52133a47b3095f6e54da883ea0d6cff",
+          "changed_files": 73,
+          "rows": 60959,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "15d2420f54f3c1bb2b213e7cf5a959f2a582ed67",
+          "changed_files": 9,
+          "rows": 60977,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "25d9ce24b26baa12974348b93dfb6a99c388b956",
+          "changed_files": 4,
+          "rows": 61009,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
+          "changed_files": 4,
+          "rows": 61035,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        }
+      ]
+    },
+    {
+      "name": "requests",
+      "repo": "psf/requests",
+      "commits": 21,
+      "steps": [
+        {
+          "commit": "74c56d5ffb0ad718dbd011b983d056c994355d7d",
+          "changed_files": 2,
+          "rows": 8218,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "d44b67eb55f3dea5a36024b8c4ae6a5c37bca617",
+          "changed_files": 1,
+          "rows": 8218,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "4ed3d1b3204caa6806a36125a39589044a02e807",
+          "changed_files": 6,
+          "rows": 8226,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "23953c0c875219a715f081cf3de7c149a7629ccf",
+          "changed_files": 1,
+          "rows": 8226,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "4c800e9aea2059660b8306b0fc8f9e9a4232cb3e",
+          "changed_files": 4,
+          "rows": 8226,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "d38495c90653496c3c81f31e8f9bef162b400b44",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "f361ead047be5cb873174218582f7d8b9fcd9f49",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "b17c61b618b1824f1f5d9edcacaf16801343a295",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "69f84847045bef7a849cc994a26fe7ba8a169e95",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "ded32878c0090f6b7b32a008176df6cecf36481f",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "414f0513c33883adf6f2b46901d4f0b38a455851",
+          "changed_files": 5,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "1f6589ec3a1ee910f9a65cc3ceac60b26677bc0e",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "8068356288978c4f54661ae6f95afe0e0831885e",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "8f8b212de8c2129d7954c6cd373762880375620a",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "6af0b94158bbe10c45e754e85f9701f401e6aa9c",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "5460f467b02e49471c0fd6cfc9ca0adab6351f98",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "dae7ef63b4df6eded86637f251fc4e3a06c3b479",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60",
+          "changed_files": 1,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "3c7baaa05ab4aa49cc819ce3a819d260de19c157",
+          "changed_files": 2,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+          "changed_files": 5,
+          "rows": 8227,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        }
+      ]
+    },
+    {
+      "name": "fzf",
+      "repo": "junegunn/fzf",
+      "commits": 21,
+      "steps": [
+        {
+          "commit": "c7bf2b8eea25952dd257a466c0afa72faae206fb",
+          "changed_files": 6,
+          "rows": 7280,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "4499615fe9c06c0651aa5650e5d0d0a5face99a8",
+          "changed_files": 3,
+          "rows": 7280,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "eea208185723826d55702572249de7d6296aa5ee",
+          "changed_files": 3,
+          "rows": 7283,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "bf4869b7fa7748d973eeb414da4dde0d7fe4cd3c",
+          "changed_files": 2,
+          "rows": 7283,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "ea69a9eb8c9dab12ca7e26b5168ae66b153ea509",
+          "changed_files": 1,
+          "rows": 7282,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "0029be819b146ea6ca7c261ec9e0331afc75a1fe",
+          "changed_files": 1,
+          "rows": 7282,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "9a0705815cc690552ac5e2c0a6b51fd4ed3e831a",
+          "changed_files": 1,
+          "rows": 7283,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "8541cc365dfa3670c0633d4355895073dae5ac2d",
+          "changed_files": 3,
+          "rows": 7286,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "1437066741b9d4522de2e5f3c7f642611cafccd0",
+          "changed_files": 2,
+          "rows": 7286,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "ed173e71e44b2a5fa6264ecf232a153dee6994d0",
+          "changed_files": 1,
+          "rows": 7286,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "4ed1e6e8ce1d92845c2639cd7a6c7d8246f46238",
+          "changed_files": 3,
+          "rows": 7310,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "58b62c208d4e01dc516558f89acb589e7524aa01",
+          "changed_files": 3,
+          "rows": 7310,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "2d269e1ccbe00e100151d9c2b19095c890782aee",
+          "changed_files": 2,
+          "rows": 7310,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "564d1197d21d01ad089107a13e6a571e7243e743",
+          "changed_files": 2,
+          "rows": 7310,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "dd60c504c44a98aa9b38b0e8136212af9315ec0c",
+          "changed_files": 2,
+          "rows": 7310,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "c45e0a20af6d4a7e6ea9056ff80f5cfec5b2d511",
+          "changed_files": 4,
+          "rows": 7312,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "2ee251aeaaca21ddedacea95730f4cf63ef43f82",
+          "changed_files": 2,
+          "rows": 7312,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "818c59a26275daf10c1d07ec3e3e8220dddbaa97",
+          "changed_files": 3,
+          "rows": 7314,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "216fe6607ef1cf245560ed87be28d4bf04caed94",
+          "changed_files": 3,
+          "rows": 7316,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "75bf7e10a37a1083bad048e520b61214652773a8",
+          "changed_files": 3,
+          "rows": 7316,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        }
+      ]
+    },
+    {
+      "name": "ripgrep",
+      "repo": "BurntSushi/ripgrep",
+      "commits": 21,
+      "steps": [
+        {
+          "commit": "4065a9e951fd820ef64818d77eb95de7163cbdf0",
+          "changed_files": 1,
+          "rows": 16355,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "96cc4fb8018301a75d2bae8dc14859cb12c67873",
+          "changed_files": 1,
+          "rows": 16356,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "13e024427a291fc90c1d7310d00b5f6218fe3aef",
+          "changed_files": 1,
+          "rows": 16356,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "109c400704e514fdc5cd951011b7354f3ef528a1",
+          "changed_files": 2,
+          "rows": 16361,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "b7ff405419b89bdac46ddaa1a5237287e4356266",
+          "changed_files": 1,
+          "rows": 16362,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "d225390134dcf45fbf8d928983aca7b4bd04eda5",
+          "changed_files": 1,
+          "rows": 16363,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "855d9d30b551261d82912556897d0df1fe33936e",
+          "changed_files": 4,
+          "rows": 16372,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "5302ffaeb2d8b582603f5c88bf352d4c631cf684",
+          "changed_files": 9,
+          "rows": 16432,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "f831189dc54701fe93dd8764de2c28723e744293",
+          "changed_files": 9,
+          "rows": 16570,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "6664fc5ac4b604b34b2617e82184e4a9a1cf0267",
+          "changed_files": 1,
+          "rows": 16573,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "d095d52d8850cf0ee2afd5ad8fcf23c0e139518c",
+          "changed_files": 1,
+          "rows": 16573,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "8493ee39ef5de51e8ecaddd1c1f26532b25111c4",
+          "changed_files": 1,
+          "rows": 16573,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "574b20493bcf6f20c1aea43d4b3b9952fc3ee17f",
+          "changed_files": 1,
+          "rows": 16573,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "9c49a258944543082630246983b373525bb9f851",
+          "changed_files": 2,
+          "rows": 16576,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "0856f3971e9f0bd987282dfec64494e9e03e860d",
+          "changed_files": 1,
+          "rows": 16576,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "b674410666d5aa3fd66c9d4683791ae811fe4fae",
+          "changed_files": 4,
+          "rows": 16591,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "c4fc789beded6b4ad1232e5b0a66c99ee06dd282",
+          "changed_files": 1,
+          "rows": 16591,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "669cb4c755db20b26c3af3d923c042ae224c7496",
+          "changed_files": 13,
+          "rows": 16604,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "4a51093f78bfbef86d89275f4916fd6b6039fe9e",
+          "changed_files": 1,
+          "rows": 16604,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        },
+        {
+          "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+          "changed_files": 2,
+          "rows": 16606,
+          "differences": 0,
+          "incremental_only": [],
+          "rebuild_only": []
+        }
+      ]
+    }
+  ]
+}

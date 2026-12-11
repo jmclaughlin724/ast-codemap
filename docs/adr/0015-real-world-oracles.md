@@ -33,6 +33,14 @@ The first oracle graded one target file of `facebook/react` and failed on nothin
 - Covering tests are graded against each package's own `jest --listTests`; codemap applies Jest's default `testMatch` and reads no Jest configuration (`docs/usage-guide.mdx`), so a helper under `__tests__` that a package's `testPathIgnorePatterns` excludes counts against codemap.
 - Coupling degrees differ by one where codemap follows renames (`git log --follow`) and code-maat does not; both compute `floor(200 * shared / (revs_a + revs_b))`.
 
+### Incremental sync
+
+- `npm run bench:differential` checks out 20 consecutive first-parent commits of each corpus in two clones, runs `codemap index` in one and `codemap index --full` in the other after each commit, and fails on any row that differs. Every row of every index table counts, duplicates included, except row ids (each clone numbers its own rows), `files.mtime_ns` (each checkout writes its own times), `meta` keys ending in `_fingerprint` (change-detection caches built from modification times), `hook_seen` (agent session state) and the full-text tables (derived from `symbols`). Absolute paths become `<root>`, because the clones live in different folders. `npm run check:oracles` proves that the snapshot reports a deleted row, a duplicated row, a stale hash and a changed history count.
+
+### Independent MCP client
+
+- `npm run check:mcp-inspector` lists the tools of `codemap mcp` through the MCP Inspector CLI and calls each one, validating every result against its published output schema, because codemap's own tests use the same `rmcp` crate as the server. The MCP conformance suite tests only HTTP servers, so it does not apply to a stdio server.
+
 ### Floors
 
 - `scripts/oracle-floors.mts` holds a floor for every metric each oracle measures, set to the measured value rounded down to three decimals. An oracle exits nonzero when a value falls below its floor, when a metric has no floor, and when a floor names a metric that is no longer measured. A fix that raises a value raises its floor in the same commit.

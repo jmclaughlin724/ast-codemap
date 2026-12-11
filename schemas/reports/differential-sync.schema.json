@@ -1,0 +1,85 @@
+{
+  "$ref": "#/definitions/DifferentialReport",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "DifferentialCorpus": {
+      "additionalProperties": false,
+      "properties": {
+        "commits": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/definitions/DifferentialStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["name", "repo", "commits", "steps"],
+      "type": "object"
+    },
+    "DifferentialReport": {
+      "additionalProperties": false,
+      "properties": {
+        "codemap_version": {
+          "type": "string"
+        },
+        "corpora": {
+          "items": {
+            "$ref": "#/definitions/DifferentialCorpus"
+          },
+          "type": "array"
+        },
+        "generated_at": {
+          "type": "string"
+        }
+      },
+      "required": ["generated_at", "codemap_version", "corpora"],
+      "type": "object"
+    },
+    "DifferentialStep": {
+      "additionalProperties": false,
+      "properties": {
+        "changed_files": {
+          "type": "number"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "differences": {
+          "type": "number"
+        },
+        "incremental_only": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rebuild_only": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "commit",
+        "changed_files",
+        "rows",
+        "differences",
+        "incremental_only",
+        "rebuild_only"
+      ],
+      "type": "object"
+    }
+  }
+}

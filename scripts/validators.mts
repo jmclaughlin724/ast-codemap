@@ -31,6 +31,7 @@ import claudeCodePluginSchema from "../schemas/claude-code/plugin.schema.json" w
 import claudeSyncHookOutputSchema from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
 import mcpRegistryServerSchema from "../schemas/manifests/mcp-registry-server.schema.json" with { type: "json" };
 import agyStreamEventSchema from "../schemas/reports/agy-stream-event.schema.json" with { type: "json" };
+import differentialReportSchema from "../schemas/reports/differential-sync.schema.json" with { type: "json" };
 import goListPackageSchema from "../schemas/reports/go-list-package.schema.json" with { type: "json" };
 import corpusOracleReportSchema from "../schemas/reports/corpus-oracle.schema.json" with { type: "json" };
 import ruffGraphSchema from "../schemas/reports/ruff-graph.schema.json" with { type: "json" };
@@ -45,6 +46,7 @@ import visualWidgetsSchema from "../schemas/reports/visual-widgets.schema.json" 
 import type {
   AgyStreamEvent,
   BenchReport,
+  DifferentialReport,
   GoListPackage,
   HermesUsage,
   CorpusOracleReport,
@@ -125,4 +127,6 @@ export const validateNetworkxPageRank =
 export const validateCorpusOracleReport =
   ajvDraft07.compile<CorpusOracleReport>(corpusOracleReportSchema);
 export const validateRuffGraph = ajvDraft07.compile<RuffGraph>(ruffGraphSchema);
+export const validateDifferentialReport =
+  ajvDraft07.compile<DifferentialReport>(differentialReportSchema);
 export const validateGoListPackage = ajvDraft07.compile<GoListPackage>(goListPackageSchema);

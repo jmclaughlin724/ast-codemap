@@ -1,0 +1,74 @@
+name: Oracles
+
+on:
+  schedule:
+    - cron: "37 5 * * 1"
+  workflow_dispatch:
+
+jobs:
+  oracles:
+    name: Real-repository oracles
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install Rust toolchain
+        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        with:
+          components: rust-analyzer
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26"
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install dependencies and oracle tools
+        run: |
+          npm ci
+          cargo build --release --locked
+          python -m venv target/bench/venv
+          target/bench/venv/bin/python -m pip install -r scripts/oracle-requirements.txt ruff==0.15.22
+          echo "$GITHUB_WORKSPACE/target/bench/venv/bin" >> "$GITHUB_PATH"
+          mkdir -p target/bench/tools
+          curl -fsSL -o target/bench/tools/code-maat-1.0.4-standalone.jar https://github.com/adamtornhill/code-maat/releases/download/v1.0.4/code-maat-1.0.4-standalone.jar
+          echo "4287ae2034901844450f769547bc4497a0da1a6d1c7fa6fadc858705e6743b5f  target/bench/tools/code-maat-1.0.4-standalone.jar" | sha256sum --check
+          GOBIN="$GITHUB_WORKSPACE/target/bench/tools" go install github.com/hmarr/codeowners/cmd/codeowners@v1.2.1
+      - name: Fetch the React corpus and install its workspaces
+        run: |
+          repo=$(node -p "require('./docs/_generated/visual-widgets.json').corpus.repo")
+          commit=$(node -p "require('./docs/_generated/visual-widgets.json').corpus.commit")
+          git init -q target/bench/react
+          git -C target/bench/react fetch -q --depth 1 "https://github.com/$repo" "$commit"
+          git -C target/bench/react -c advice.detachedHead=false checkout -q FETCH_HEAD
+          ./scripts/codemap init --root target/bench/react
+          (cd target/bench/react && npx yarn@1.22.22 install --frozen-lockfile --ignore-scripts --non-interactive)
+          (cd target/bench/react/compiler && npx yarn@1.22.22 install --frozen-lockfile --ignore-scripts --non-interactive)
+      - name: Oracle unit cases
+        run: npm run check:oracles
+      - name: TypeScript oracle on facebook/react
+        run: npm run bench:oracle
+      - name: Python, Go and Rust oracles
+        run: npm run bench:oracle:languages
+      - name: History and CODEOWNERS oracles
+        run: npm run bench:oracle:history
+      - name: Incremental sync against a full rebuild
+        run: npm run bench:differential
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oracle-reports
+          path: docs/_generated/*.json

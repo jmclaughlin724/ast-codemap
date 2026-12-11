@@ -1,0 +1,37 @@
+name: Schema drift
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  drift:
+    name: Hook and manifest schemas against the latest host releases
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Regenerate every schema from the latest Agent SDK and Codex release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm ci
+          cd schemas
+          npm ci
+          npm install --no-save @anthropic-ai/claude-agent-sdk@latest
+          CODEX_TAG=$(gh api repos/openai/codex/releases/latest --jq .tag_name)
+          export CODEX_TAG
+          echo "Agent SDK $(node -p "require('./node_modules/@anthropic-ai/claude-agent-sdk/package.json').version"), Codex $CODEX_TAG"
+          npm run generate
+      - name: Fail on drift
+        run: |
+          if ! git diff --exit-code -- schemas; then
+            echo "::error::A host release changed a schema; bump the pins in schemas/package.json and package.json, run npm --prefix schemas run generate, and fix what cargo test reports"
+            exit 1
+          fi

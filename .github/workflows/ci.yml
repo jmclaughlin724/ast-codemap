@@ -108,3 +108,9 @@ jobs:
         run: npm run doctor && npm run check && npm run validate && npm run build && npm run audit
       - name: Self-diagnostics
         run: npm run check:diagnostics
+      - name: Oracle unit cases
+        run: npm run check:oracles
+      - name: MCP tools through the MCP Inspector, an independent client
+        run: |
+          cargo build --release --locked
+          npm run check:mcp-inspector
