@@ -284,8 +284,11 @@ function hasWord(text: string, word: string): boolean {
   return false;
 }
 
-function verifyManifestMetadata(version: string): void {
-  const serverRaw: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "server.json"), "utf8"));
+export function verifyServerRegistryCargoOwnership(
+  version: string,
+  serverRaw: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "server.json"), "utf8")),
+  readmeText: string = readFileSync(join(REPO_ROOT, "README.md"), "utf8"),
+): void {
   if (!validateServerRegistry(serverRaw)) {
     throw new Error(
       `server.json fails its upstream schema: ${ajvDraft07.errorsText(validateServerRegistry.errors)}`,
@@ -299,6 +302,41 @@ function verifyManifestMetadata(version: string): void {
       throw new Error(`server.json icon src must reference /v${version}/, got: ${icon.src}`);
     }
   }
+  const packages = serverRaw.packages ?? [];
+  const cargoPackage = packages.find(
+    (pkg) => pkg.registryType === "cargo" && pkg.identifier === GITHUB.repo,
+  );
+  if (cargoPackage === undefined) {
+    throw new Error(
+      `server.json must declare a cargo package for ${GITHUB.repo} (https://crates.io)`,
+    );
+  }
+  if (
+    cargoPackage.registryBaseUrl !== undefined &&
+    cargoPackage.registryBaseUrl !== "https://crates.io"
+  ) {
+    throw new Error(
+      `server.json cargo package registryBaseUrl must be https://crates.io, got: ${cargoPackage.registryBaseUrl}`,
+    );
+  }
+  for (const pkg of packages) {
+    if (pkg.version !== version) {
+      throw new Error(
+        `server.json package ${pkg.registryType}:${pkg.identifier} version is ${pkg.version ?? "missing"}, expected ${version}`,
+      );
+    }
+  }
+  const expectedToken = `mcp-name: ${serverRaw.name}`;
+  const hasVisibleLine = readmeText.split("\n").some((line) => line.trim() === expectedToken);
+  if (!hasVisibleLine) {
+    throw new Error(
+      `README.md must contain a visible standalone line "${expectedToken}" for crates.io MCP Registry ValidateCargo`,
+    );
+  }
+}
+
+function verifyManifestMetadata(version: string): void {
+  verifyServerRegistryCargoOwnership(version);
   const manifestsToCheck = [
     "plugin.json",
     "codex/ast-codemap/plugin.json",
@@ -313,7 +351,9 @@ function verifyManifestMetadata(version: string): void {
       throw new Error(`${relPath} contains unmeasured "instant" claim`);
     }
   }
-  console.log(`✓ Verified release-pinned server.json icon and manifest wording (v${version})`);
+  console.log(
+    `✓ Verified release-pinned server.json icon, cargo package, README ownership token, and manifest wording (v${version})`,
+  );
 }
 
 function verifyDocsBenchParity(): void {
@@ -524,37 +564,50 @@ function replaceManifestVersion(
   });
 }
 
-function replaceServerRegistryVersion(relPath: string, version: string): void {
+export function stampServerRegistryJson(
+  raw: string,
+  version: string,
+  relPath = "server.json",
+): string {
   const rawPrefix = `https://raw.githubusercontent.com/${GITHUB.owner}/${GITHUB.repo}/`;
-  replaceVersionInFile(relPath, (raw) => {
-    const manifest: unknown = JSON.parse(raw);
-    if (!validateServerRegistry(manifest)) {
-      throw new Error(
-        `${relPath} fails its upstream schema: ${ajvDraft07.errorsText(validateServerRegistry.errors)}`,
-      );
+  const manifest: unknown = JSON.parse(raw);
+  if (!validateServerRegistry(manifest)) {
+    throw new Error(
+      `${relPath} fails its upstream schema: ${ajvDraft07.errorsText(validateServerRegistry.errors)}`,
+    );
+  }
+  const icons = manifest.icons?.map((icon) => {
+    if (!icon.src.startsWith(rawPrefix)) {
+      return icon;
     }
-    const icons = manifest.icons?.map((icon) => {
-      if (!icon.src.startsWith(rawPrefix)) {
-        return icon;
-      }
-      const nextSlash = icon.src.indexOf("/", rawPrefix.length);
-      if (nextSlash < 0) {
-        return icon;
-      }
-      return {
-        ...icon,
-        src: `${rawPrefix}v${version}${icon.src.slice(nextSlash)}`,
-      };
-    });
-    const updated =
-      icons === undefined ? { ...manifest, version } : { ...manifest, version, icons };
-    if (!validateServerRegistry(updated)) {
-      throw new Error(
-        `${relPath} fails its upstream schema after version update: ${ajvDraft07.errorsText(validateServerRegistry.errors)}`,
-      );
+    const nextSlash = icon.src.indexOf("/", rawPrefix.length);
+    if (nextSlash < 0) {
+      return icon;
     }
-    return `${JSON.stringify(updated, null, 2)}\n`;
+    return {
+      ...icon,
+      src: `${rawPrefix}v${version}${icon.src.slice(nextSlash)}`,
+    };
   });
+  const packages = manifest.packages?.map((pkg) =>
+    pkg.version === undefined ? pkg : { ...pkg, version },
+  );
+  const updated = {
+    ...manifest,
+    version,
+    ...(icons === undefined ? {} : { icons }),
+    ...(packages === undefined ? {} : { packages }),
+  };
+  if (!validateServerRegistry(updated)) {
+    throw new Error(
+      `${relPath} fails its upstream schema after version update: ${ajvDraft07.errorsText(validateServerRegistry.errors)}`,
+    );
+  }
+  return `${JSON.stringify(updated, null, 2)}\n`;
+}
+
+function replaceServerRegistryVersion(relPath: string, version: string): void {
+  replaceVersionInFile(relPath, (raw) => stampServerRegistryJson(raw, version, relPath));
 }
 
 function cmdPrepare(version: string | undefined): void {

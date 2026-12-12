@@ -272,3 +272,7 @@ codemap init --local  # writes gitignored .codemap/config.toml for local-only us
 ## Documentation
 
 Full guides, configuration schemas, benchmark methodology, and multi-agent integration details are in [docs/](docs/index.mdx) and live at <https://jmclaughlin724.github.io/ast-codemap>.
+
+---
+
+mcp-name: io.github.jmclaughlin724/ast-codemap

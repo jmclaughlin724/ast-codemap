@@ -8,8 +8,11 @@ import {
   VERIFY_NPM_SCRIPTS,
   cutWorkflowPlan,
   marketplacePinCommitMessage,
+  stampServerRegistryJson,
   verifyBenchmarks,
+  verifyServerRegistryCargoOwnership,
 } from "./release.mts";
+import { validateServerRegistry } from "./validators.mts";
 import type {
   AgentBenchSummary,
   AgentId,
@@ -329,4 +332,64 @@ void test("release:verify executes every npm run script gated in .github/workflo
       );
     }
   }
+});
+
+void test("stampServerRegistryJson updates top-level version, icon tag, and cargo package version", () => {
+  const currentRaw = readFileSync(join(REPO_ROOT, "server.json"), "utf8");
+  const bumpedRaw = stampServerRegistryJson(currentRaw, "0.6.0");
+  const bumped: unknown = JSON.parse(bumpedRaw);
+  assert.equal(validateServerRegistry(bumped), true);
+  if (!validateServerRegistry(bumped)) {
+    return;
+  }
+  assert.equal(bumped.version, "0.6.0");
+  assert.ok(bumped.icons?.[0]?.src.includes("/v0.6.0/"));
+  assert.equal(bumped.packages?.[0]?.registryType, "cargo");
+  assert.equal(bumped.packages?.[0]?.identifier, "ast-codemap");
+  assert.equal(bumped.packages?.[0]?.version, "0.6.0");
+});
+
+void test("verifyServerRegistryCargoOwnership enforces cargo package version and visible README token", () => {
+  const serverRaw: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "server.json"), "utf8"));
+  assert.equal(validateServerRegistry(serverRaw), true);
+  if (!validateServerRegistry(serverRaw)) {
+    return;
+  }
+  const readmeText = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
+
+  assert.doesNotThrow(() => {
+    verifyServerRegistryCargoOwnership(serverRaw.version, serverRaw, readmeText);
+  });
+
+  const withoutPackages = { ...serverRaw };
+  delete withoutPackages.packages;
+  assert.throws(
+    () => {
+      verifyServerRegistryCargoOwnership(serverRaw.version, withoutPackages, readmeText);
+    },
+    (err: unknown) => err instanceof Error && err.message.includes("must declare a cargo package"),
+  );
+
+  const driftedPackage = {
+    ...serverRaw,
+    packages: serverRaw.packages?.map((pkg) => ({ ...pkg, version: "0.4.0" })),
+  };
+  assert.throws(
+    () => {
+      verifyServerRegistryCargoOwnership(serverRaw.version, driftedPackage, readmeText);
+    },
+    (err: unknown) => err instanceof Error && err.message.includes("expected"),
+  );
+
+  assert.throws(
+    () => {
+      verifyServerRegistryCargoOwnership(
+        serverRaw.version,
+        serverRaw,
+        `# ast-codemap\n\n<!-- mcp-name: ${serverRaw.name} -->\n`,
+      );
+    },
+    (err: unknown) =>
+      err instanceof Error && err.message.includes("must contain a visible standalone line"),
+  );
 });

@@ -1,4 +1,4 @@
-# `ast-codemap` Tier 1 & Tier 2 Launch Kit (`v0.4.0`)
+# `ast-codemap` Tier 1 & Tier 2 Launch Kit (`v0.5.0`)
 
 Everything needed to publish `ast-codemap` across **Tier 1 (Ecosystem Registries & Directories)** and **Tier 2 (High-Velocity Launch Channels)**. The copy in this kit states each benchmark claim without its figure and links to the live [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks), which reads every `facebook/react` figure from the generated benchmark data.
 

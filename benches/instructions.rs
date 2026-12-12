@@ -135,7 +135,7 @@ fn hook_input(action: Action) -> (Index, Action, String) {
             Action::PreEdit => inputs.pre_edit(SESSION)?,
             Action::PostEdit => inputs.post_edit,
             Action::SessionEnd => inputs.session_end,
-            Action::History | Action::FileChanged => {
+            Action::History | Action::FileChanged | Action::PostInvocation => {
                 anyhow::bail!("no instruction benchmark measures the {action:?} hook")
             }
         };

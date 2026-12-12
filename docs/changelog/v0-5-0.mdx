@@ -1,0 +1,20 @@
+---
+title: 0.5.0
+description: Antigravity PostInvocation diagnostics, portable MCP schemas, pruned dead SymbolKind variants, hardened launchers, and new eval/a11y gates.
+type: changelog
+date: "2026-12-12T01:35:00Z"
+changelog:
+  version: 0.5.0
+  category: Features
+---
+
+This release completes Antigravity post-edit diagnostic delivery with `PostInvocation`, ships portable draft-2020-12 MCP tool schemas, prunes dead `SymbolKind` variants, hardens the plugin launchers, and adds end-to-end plugin eval, accessibility, and supply-chain verification gates.
+
+## Highlights
+
+- **Antigravity `PostInvocation` diagnostics & multi-edit `edit_file`**: Added `codemap hook --agent antigravity post-invocation` and registered `PostInvocation` in `antigravity/ast-codemap/hooks.json`. `PostToolUse` now extracts paths from both single-edit and multi-edit `Edits` `edit_file` payloads, queues newly introduced diagnostics per session, and `PostInvocation` drains them into the conversation via `injectSteps` `systemMessage`.
+- **Portable MCP schemas & pruned `SymbolKind` variants**: Added a `schemars` transform in `src/mcp.rs` that emits draft-2020-12 `anyOf` nullables and removes non-standard `uint*` formats while preserving `minimum: 0`, passing `@modelcontextprotocol/inspector --strict` with zero warnings. Removed the eleven dead `SymbolKind` variants (`const`, `static`, and the nine SQL kinds left unused after SQL parser removal in `0.4.0`), and added numeric validation bounds for `pagerank` and `coupling` in `config.schema.json`.
+- **Hardened plugin launchers (`scripts/codemap` & `scripts/codemap.ps1`)**: Enforced `--locked` on source builds, prioritized matching workspace `target/release` binaries over stale `PATH` installs, fixed minified JSON and `[package]`-scoped `Cargo.toml` version parsing, and kept POSIX and PowerShell resolution order in parity.
+- **Official MCP Registry Cargo package (`server.json` & `README.md`)**: Declared the crates.io `cargo` package (`ast-codemap`, stdio transport, `packageArguments: ["mcp"]`) in `server.json`, added the visible rendered `mcp-name: io.github.jmclaughlin724/ast-codemap` ownership token to `README.md` for upstream `ValidateCargo`, and updated `scripts/release.mts` to keep package versions and README ownership tokens in sync across releases.
+- **Expanded Claude Code plugin eval suite & MCP guidance**: Grew `claude/ast-codemap/evals/` from three to seven `claude plugin eval` cases covering all seven MCP tools, polyglot Rust/Python/Go workspaces, boundary diagnostics, and `codemap lsp`, writing outputs outside the plugin folder to `evals/claude-plugin/results/` and gating them with `npm run check:evals` alongside tightened `SessionStart` and `SKILL.md` tool-routing guidance.
+- **Docs, accessibility, and supply-chain verification gates**: Added Playwright accessibility and interactive docs tests (`npm run check:docs-a11y`), HTML validation (`npm run check:html`), native `oxc_parser` zero-comment and restricted-syntax Rust integration tests, schema and release script test suites (`check:schemas`, `check:scripts`), `cargo-deny`, `cargo-machete`, `knip`, `zizmor --persona pedantic` workflow hardening, normalized `rust-version = "1.98.0"`, and parallelized benchmark and eval runners.

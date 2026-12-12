@@ -8,7 +8,7 @@ More often, the culprit is how we make the model explore repositories.
 
 Out of the box, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** research codebases with three primitives: `Glob` (filename guesses), `Grep` (raw regex text search), and `Read` (loading entire files into context). On a toy project, regex search looks fine. On a modern monorepo with `index.ts` re-export barrels, `tsconfig.json` path aliases, workspace `package.json` exports, `import type` edges, and `.sql` migrations, raw text search silently drops the exact dependencies that matter most.
 
-To quantify that failure mode — and verify whether a deterministic local AST + git graph actually saves tokens and wall-clock time across real agent loops — we built [**ast-codemap**](https://github.com/jmclaughlin724/ast-codemap) (`v0.4.0`, MIT, pure Rust + SQLite) and benchmarked it head-to-head against default agent search on **`facebook/react`**.
+To quantify that failure mode — and verify whether a deterministic local AST + git graph actually saves tokens and wall-clock time across real agent loops — we built [**ast-codemap**](https://github.com/jmclaughlin724/ast-codemap) (`v0.5.0`, MIT, pure Rust + SQLite) and benchmarked it head-to-head against default agent search on **`facebook/react`**.
 
 ---
 
@@ -135,7 +135,7 @@ Native plugins ship out of the box for **Claude Code** (`SessionStart`, `PreTool
 To reproduce the `facebook/react` benchmarks on your own machine:
 
 ```bash
-git clone --depth 1 --branch v0.4.0 https://github.com/jmclaughlin724/ast-codemap.git && cd ast-codemap
+git clone --depth 1 --branch v0.5.0 https://github.com/jmclaughlin724/ast-codemap.git && cd ast-codemap
 cargo run --release --example agent_vs_codemap
 cargo bench --bench codemap
 ```

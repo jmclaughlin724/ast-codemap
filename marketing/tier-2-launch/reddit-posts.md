@@ -13,7 +13,7 @@
 ````markdown
 I got tired of watching Claude Code burn turn after turn of `Glob`/`Grep`/`Read` figuring out what breaks when editing a file — and still missing indirect callers behind `index.ts` barrels and many of the relevant test suites.
 
-So I built **ast-codemap** (`v0.4.0`, MIT, pure Rust + local SQLite WAL) as a native Claude Code marketplace plugin with **7 read-only MCP tools** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`, `FileChanged`, `SessionEnd`).
+So I built **ast-codemap** (`v0.5.0`, MIT, pure Rust + local SQLite WAL) as a native Claude Code marketplace plugin with **7 read-only MCP tools** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`, `FileChanged`, `SessionEnd`).
 
 ### What happens on a real monorepo (`facebook/react`)
 
@@ -58,11 +58,11 @@ Supports **TypeScript, JavaScript, Rust, Python, and Go** (plus `sqlx::query_fil
 ## 2. `r/rust`
 
 - **Best Media:** `marketing/assets/images/04-ecosystem-architecture.png`
-- **Title:** `ast-codemap v0.4.0: Building a fast polyglot AST, LSP diagnostics, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
+- **Title:** `ast-codemap v0.5.0: Building a fast polyglot AST, LSP diagnostics, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
 - **Body:**
 
 ```markdown
-I just tagged **v0.4.0** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), diagnostics LSP (`codemap lsp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, and Go repositories (plus `CODEOWNERS` and git co-changes for every tracked file) into a single local SQLite WAL database (`index-v6.sqlite3`) so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
+I just tagged **v0.5.0** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), diagnostics LSP (`codemap lsp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, and Go repositories (plus `CODEOWNERS` and git co-changes for every tracked file) into a single local SQLite WAL database (`index-v6.sqlite3`) so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
 
 I wanted to share the Rust architecture and a few fun crate/systems details from building it:
 

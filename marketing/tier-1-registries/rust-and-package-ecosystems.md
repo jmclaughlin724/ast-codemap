@@ -26,10 +26,10 @@ brew install jmclaughlin724/tap/ast-codemap
 # Alias also supported: brew install jmclaughlin724/tap/codemap
 ```
 
-### Generate Live SHA-256 Values from Release `v0.4.0`
+### Generate Live SHA-256 Values from Release `v0.5.0`
 
 ```bash
-curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.4.0/SHA256SUMS
+curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.0/SHA256SUMS
 ```
 
 ### `Formula/ast-codemap.rb` (`jmclaughlin724/homebrew-tap`)
@@ -38,26 +38,26 @@ curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.4.
 class AstCodemap < Formula
   desc "Local AST import graph, blast radius, tests, CODEOWNERS & git history for AI"
   homepage "https://jmclaughlin724.github.io/ast-codemap"
-  version "0.4.0"
+  version "0.5.0"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-apple-darwin.tar.gz"
-      sha256 "<SHA256 from v0.4.0 SHA256SUMS>"
+      sha256 "<SHA256 from v0.5.0 SHA256SUMS>"
     else
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-apple-darwin.tar.gz"
-      sha256 "<SHA256 from v0.4.0 SHA256SUMS>"
+      sha256 "<SHA256 from v0.5.0 SHA256SUMS>"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "<SHA256 from v0.4.0 SHA256SUMS>"
+      sha256 "<SHA256 from v0.5.0 SHA256SUMS>"
     else
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "<SHA256 from v0.4.0 SHA256SUMS>"
+      sha256 "<SHA256 from v0.5.0 SHA256SUMS>"
     end
   end
 
