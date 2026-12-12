@@ -430,3 +430,41 @@ void test("verifyServerRegistryCargoOwnership enforces cargo package version and
       err instanceof Error && err.message.includes("must contain a visible standalone line"),
   );
 });
+
+void test("release.yml guards checkout-free gh release, crates.io 302 redirect, and fast cross-platform builds", () => {
+  const releaseYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "release.yml"), "utf8");
+  assert.ok(
+    releaseYml.includes("GH_REPO: ${{ github.repository }}"),
+    "Publish GitHub Release job has no checkout and must pass GH_REPO",
+  );
+  assert.ok(
+    releaseYml.includes('--repo "$GH_REPO" --verify-tag'),
+    "Publish GitHub Release must pass --repo and --verify-tag to gh release create",
+  );
+  assert.ok(
+    releaseYml.includes("needs: [preflight, test, build, release]"),
+    "Irreversible crates.io publish must wait for GitHub Release publication to succeed",
+  );
+  assert.ok(
+    releaseYml.includes('curl -fsSL -H "User-Agent: ast-codemap-release-workflow" "$url"'),
+    "crates.io README check must follow 302 redirects with curl -L",
+  );
+  assert.ok(
+    releaseYml.includes("cargo publish --locked --no-verify"),
+    "crates-io publish should use --no-verify after preflight, test, and 6-target builds",
+  );
+  assert.ok(
+    releaseYml.includes("defaults:\n      run:\n        shell: bash"),
+    "Cross-OS build job must default run steps to bash",
+  );
+  assert.equal(
+    releaseYml.includes("cargo test --locked --release"),
+    false,
+    "Archive E2E tests must compile tests/cli.rs in test profile rather than --release",
+  );
+  assert.equal(
+    releaseYml.includes("macos-15-intel"),
+    false,
+    "release.yml must cross-compile x86_64-apple-darwin on macos-latest instead of legacy macos-15-intel",
+  );
+});

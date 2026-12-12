@@ -114,7 +114,7 @@ jobs:
             target: aarch64-apple-darwin
             archive: tar.gz
             smoke_test: true
-          - os: macos-15-intel
+          - os: macos-latest
             target: x86_64-apple-darwin
             archive: tar.gz
             smoke_test: true
@@ -135,6 +135,11 @@ jobs:
             archive: zip
             smoke_test: true
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     permissions:
       contents: read # Checkout release ref to compile target binary
     steps:
@@ -215,7 +220,7 @@ jobs:
           mkdir -p "$unpacked"
           tar -xzf "codemap-${TARGET}.tar.gz" -C "$unpacked"
           CODEMAP_TEST_BINARY="$unpacked/codemap-${TARGET}/codemap" \
-            cargo test --locked --release --target "$TARGET" --test cli
+            cargo test --locked --target "$TARGET" --test cli
       - name: End-to-end suite against the packaged archive (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
@@ -225,7 +230,7 @@ jobs:
           $unpacked = Join-Path $env:RUNNER_TEMP "unpacked"
           Expand-Archive -Path "codemap-$env:TARGET.zip" -DestinationPath $unpacked -Force
           $env:CODEMAP_TEST_BINARY = Join-Path $unpacked "codemap-$env:TARGET\codemap.exe"
-          cargo test --locked --release --target "$env:TARGET" --test cli
+          cargo test --locked --target "$env:TARGET" --test cli
           exit $LASTEXITCODE
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -261,17 +266,18 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.preflight.outputs.release_tag }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --clobber
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GH_REPO" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --clobber
           else
-            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --generate-notes
+            gh release create "$TAG" --repo "$GH_REPO" --verify-tag dist/*.tar.gz dist/*.zip dist/SHA256SUMS --generate-notes
           fi
 
   crates-io:
     name: Publish to crates.io
-    needs: [preflight, test, build]
+    needs: [preflight, test, build, release]
     if: needs.preflight.outputs.release_tag != ''
     runs-on: ubuntu-latest
     permissions:
@@ -312,7 +318,7 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --locked
+        run: cargo publish --locked --no-verify
 
   mcp-registry:
     name: Publish to Official MCP Registry
@@ -355,7 +361,7 @@ jobs:
           token="mcp-name: ${name}"
           url="https://crates.io/api/v1/crates/ast-codemap/${VERSION}/readme"
           for attempt in {1..18}; do
-            body=$(curl -sS -f -H "User-Agent: ast-codemap-release-workflow" "$url" || true)
+            body=$(curl -fsSL -H "User-Agent: ast-codemap-release-workflow" "$url" || true)
             if printf '%s' "$body" | grep -Fq "$token"; then
               echo "Verified crates.io rendered README exposes '${token}' on attempt ${attempt}."
               exit 0

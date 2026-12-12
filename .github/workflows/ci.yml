@@ -14,6 +14,49 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          if [ -z "$changed" ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          rust_hit="false"
+          while IFS= read -r path; do
+            case "$path" in
+              src/*|tests/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|scripts/codemap.ps1|Cargo.toml|Cargo.lock|build.rs|deny.toml|rust-toolchain.toml|.cargo/*|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|lint/*)
+                rust_hit="true"
+                break
+                ;;
+            esac
+          done <<< "$changed"
+          echo "rust=${rust_hit}" >> "$GITHUB_OUTPUT"
+
   workflows:
     name: Workflows (actionlint & zizmor)
     runs-on: ubuntu-latest
@@ -40,6 +83,8 @@ jobs:
 
   rust:
     name: Rust (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -104,6 +149,8 @@ jobs:
 
   msrv:
     name: Rust (rust-version)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -112,6 +159,8 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        with:
+          save-cache: ${{ github.ref_name == 'master' }}
       - name: Check with the rust-version Cargo.toml declares
         run: |
           msrv=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "ast-codemap") | .rust_version')
@@ -133,6 +182,8 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        with:
+          save-cache: ${{ github.ref_name == 'master' }}
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
