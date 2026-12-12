@@ -153,6 +153,7 @@ jobs:
           npm run lint
           npm run typecheck
           npm run check:deps
+          npm run check:oxcgen
       - name: Comment and restricted syntax AST gates
         run: |
           npm run check:comments

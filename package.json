@@ -33,6 +33,7 @@
     "format:check": "oxfmt --check",
     "check:comments": "cargo test --test cli rust_comments_stay_within_the_comment_budget && cargo test --test cli js_ts_comments_and_restricted_syntax",
     "check:restricted-syntax": "cargo test --test cli js_ts_comments_and_restricted_syntax",
+    "check:oxcgen": "oxcgen doctor && oxcgen verify blume.config.ts components.ts components/scripts/*.ts schemas/antigravity-hooks.ts scripts/*.mts scripts/*.ts .claude/hooks/*.mts .claude/hooks/*/*.mts",
     "check:deps": "knip",
     "check:schemas": "node --test ./scripts/check-schemas.cases.mts",
     "check:scripts": "node --test ./scripts/release.cases.mts ./scripts/bench-headless-agents.cases.mts ./scripts/repo-receipt.cases.mts ./scripts/check-evals.cases.mts",
@@ -48,10 +49,13 @@
     "check:diagnostics": "oxnode ./scripts/release.mts diagnostics",
     "check:marketplace-pins": "oxnode ./scripts/release.mts check-marketplace-pins",
     "check:repository": "oxnode ./scripts/release.mts check-repository",
+    "check:benchmarks:fresh": "oxnode ./scripts/release.mts check-benchmarks-fresh",
     "release:prepare": "oxnode ./scripts/release.mts prepare",
     "release:verify": "oxnode ./scripts/release.mts verify",
     "release:pin-marketplaces": "oxnode ./scripts/release.mts pin-marketplaces",
-    "release:cut": "oxnode ./scripts/release.mts cut"
+    "release:cut": "oxnode ./scripts/release.mts cut",
+    "release:ship": "oxnode ./scripts/release.mts ship",
+    "dogfood:sync": "oxnode ./scripts/release.mts dogfood-sync"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.111",
@@ -74,6 +78,7 @@
     "js-tiktoken": "^1.0.21",
     "json-schema-to-typescript": "^16.0.0",
     "knip": "^6.55.0",
+    "oxcgen": "^0.5.3",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
     "smol-toml": "^1.9.1",

@@ -1,0 +1,6 @@
+[mcp_servers.oxcgen]
+command = "/bin/sh"
+args = [
+  "-c",
+  "set -- mcp; if [ -n \"${OXCGEN_BIN:-}\" ] && [ -x \"${OXCGEN_BIN}\" ]; then exec \"${OXCGEN_BIN}\" \"$@\"; fi; for base in \"${CLAUDE_PROJECT_DIR:-}\" \"$PWD\"; do d=\"$base\"; while [ \"$d\" != \"/\" ] && [ \"${d%/}\" != \"$d\" ]; do d=\"${d%/}\"; done; while [ -n \"$d\" ] && [ \"$d\" != \"/\" ]; do if [ -x \"$d/node_modules/.bin/oxcgen\" ]; then exec \"$d/node_modules/.bin/oxcgen\" \"$@\"; fi; if [ -f \"$d/crates/oxcgen-cli/Cargo.toml\" ] && [ -x \"$d/bin/oxcgen\" ]; then exec \"$d/bin/oxcgen\" \"$@\"; fi; d=\"${d%/*}\"; done; done; for p in \"$(command -v oxcgen 2>/dev/null || true)\" \"${HOME:-}/.cargo/bin/oxcgen\" \"${HOME:-}/.local/bin/oxcgen\"; do if [ -n \"$p\" ] && [ -x \"$p\" ]; then exec \"$p\" \"$@\"; fi; done; exit 127",
+]

@@ -129,16 +129,11 @@ fn hook_input(action: Action) -> (Index, Action, String) {
     or_exit(support::react_corpus().and_then(|dir| {
         let index = synced(&dir)?;
         let inputs = HookInputs::new(&dir, SESSION)?;
-        run_hook(Action::SessionEnd, &inputs.session_end)?;
-        let input = match action {
-            Action::SessionStart => inputs.session_start,
-            Action::PreEdit => inputs.pre_edit(SESSION)?,
-            Action::PostEdit => inputs.post_edit,
-            Action::SessionEnd => inputs.session_end,
-            Action::History | Action::FileChanged | Action::PostInvocation => {
-                anyhow::bail!("no instruction benchmark measures the {action:?} hook")
-            }
-        };
+        run_hook(
+            Action::SessionEnd,
+            &inputs.payload(Action::SessionEnd, SESSION)?,
+        )?;
+        let input = inputs.payload(action, SESSION)?;
         Ok((index, action, input))
     }))
 }

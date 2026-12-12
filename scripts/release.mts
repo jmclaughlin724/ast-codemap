@@ -1,6 +1,6 @@
 #!/usr/bin/env oxnode
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type {
   ExecFileSyncOptions,
   ExecFileSyncOptionsWithStringEncoding,
@@ -12,10 +12,13 @@ import {
   existsSync,
   globSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -87,6 +90,124 @@ function isStrictSemver(value: string): boolean {
   return true;
 }
 
+function parseSemver(value: string): readonly [number, number, number] | null {
+  if (!isStrictSemver(value)) {
+    return null;
+  }
+  const parts = value.split(".");
+  const major = parts[0];
+  const minor = parts[1];
+  const patch = parts[2];
+  if (major === undefined || minor === undefined || patch === undefined) {
+    return null;
+  }
+  return [Number(major), Number(minor), Number(patch)];
+}
+
+function compareSemver(
+  left: readonly [number, number, number],
+  right: readonly [number, number, number],
+): number {
+  if (left[0] !== right[0]) return left[0] - right[0];
+  if (left[1] !== right[1]) return left[1] - right[1];
+  return left[2] - right[2];
+}
+
+function parseCodemapSemver(value: string | undefined): readonly [number, number, number] | null {
+  const prefix = "codemap ";
+  if (value === undefined || !value.startsWith(prefix)) {
+    return null;
+  }
+  return parseSemver(value.slice(prefix.length));
+}
+
+function runAsync(command: string, args: readonly string[]): Promise<void> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(command, args, { cwd: REPO_ROOT, stdio: "inherit" });
+    child.on("error", rejectPromise);
+    child.on("close", (code, signal) => {
+      if (code === 0) {
+        resolvePromise();
+      } else {
+        rejectPromise(
+          new Error(
+            `${command} ${args.join(" ")} exited with ${signal !== null ? `signal ${signal}` : `code ${String(code)}`}`,
+          ),
+        );
+      }
+    });
+  });
+}
+
+async function pollHttp200(request: Request, label: string, attempt: number): Promise<boolean> {
+  if (attempt > 6) return false;
+  const check = await fetch(request);
+  if (check.status === 200) {
+    return true;
+  }
+  console.log(
+    `… Waiting for ${label} (HTTP ${String(check.status)}, attempt ${String(attempt)}/6)`,
+  );
+  await setTimeout(5_000);
+  return pollHttp200(request, label, attempt + 1);
+}
+
+export function mcpRegistryVersionUrl(serverName: string, version: string): string {
+  return `https://registry.modelcontextprotocol.io/v0.1/servers/${encodeURIComponent(serverName)}/versions/${encodeURIComponent(version)}`;
+}
+
+function readServerRegistryName(): string {
+  const raw: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "server.json"), "utf8"));
+  if (!validateServerRegistry(raw)) {
+    throw new Error(
+      `server.json fails its upstream schema: ${ajvDraft07.errorsText(validateServerRegistry.errors)}`,
+    );
+  }
+  return raw.name;
+}
+
+export function syncMarketingDocsVersion(previousVersion: string, version: string): void {
+  if (previousVersion === version) {
+    return;
+  }
+  const marketingRoot = join(REPO_ROOT, "marketing");
+  const markdownFiles = globSync("**/*.md", { cwd: marketingRoot })
+    .map((rel) => rel.replaceAll("\\", "/"))
+    .filter((rel) => !rel.startsWith("assets/"))
+    .toSorted();
+  for (const rel of markdownFiles) {
+    replaceVersionInFile(`marketing/${rel}`, (raw) =>
+      raw
+        .replaceAll(`v${previousVersion}`, `v${version}`)
+        .replaceAll(`version "${previousVersion}"`, `version "${version}"`),
+    );
+  }
+}
+
+export function verifyMarketingDocs(version: string): void {
+  const requiredChecks: readonly (readonly [relPath: string, needle: string])[] = [
+    ["marketing/README.md", `v${version}`],
+    ["marketing/tier-1-registries/mcp-registries.md", `/v${version}/assets/icon.png`],
+    [
+      "marketing/tier-1-registries/rust-and-package-ecosystems.md",
+      `/releases/download/v${version}/SHA256SUMS`,
+    ],
+    ["marketing/tier-1-registries/rust-and-package-ecosystems.md", `version "${version}"`],
+    ["marketing/tier-1-registries/agent-ecosystems.md", `refs/tags/v${version}^{}`],
+    ["marketing/tier-1-registries/agent-ecosystems.md", `--branch v${version}`],
+    ["marketing/tier-2-launch/flagship-benchmark-article.md", `--branch v${version}`],
+  ];
+  const missing = requiredChecks
+    .filter(([relPath, needle]) => !readFileSync(join(REPO_ROOT, relPath), "utf8").includes(needle))
+    .map(([relPath, needle]) => `${relPath} missing "${needle}"`);
+  if (missing.length > 0) {
+    throw new Error(
+      `Marketing docs have stale version references (run \`npm run release:prepare -- ${version}\`):\n${missing.join("\n")}`,
+    );
+  }
+  console.log(`✓ Verified marketing launch-kit release references (v${version})`);
+}
+
 function verifyNoJavaScriptFiles(): void {
   const found = execFileSync(
     "git",
@@ -132,6 +253,7 @@ export const VERIFY_NPM_SCRIPTS: readonly string[] = [
   "lint",
   "typecheck",
   "check:deps",
+  "check:oxcgen",
   "check:comments",
   "check:restricted-syntax",
   "check:schemas",
@@ -610,11 +732,9 @@ function replaceServerRegistryVersion(relPath: string, version: string): void {
   replaceVersionInFile(relPath, (raw) => stampServerRegistryJson(raw, version, relPath));
 }
 
-function cmdPrepare(version: string | undefined): void {
-  if (!version || !isStrictSemver(version)) {
-    throw new Error("Usage: npm run release:prepare -- <X.Y.Z> (strict semver, e.g. 0.4.0)");
-  }
+function prepareReleaseFiles(version: string): void {
   validateChangelog(version);
+  const previousVersion = readPluginVersion();
 
   replaceVersionInFile("Cargo.toml", (raw) => {
     let inPackage = false;
@@ -651,7 +771,9 @@ function cmdPrepare(version: string | undefined): void {
   );
 
   writePluginCopies();
+  syncMarketingDocsVersion(previousVersion, version);
 
+  execFileSync("cargo", ["update", "--workspace"], INHERIT);
   execFileSync("cargo", ["update", "--manifest-path", "fuzz/Cargo.toml", "--workspace"], INHERIT);
   execFileSync("cargo", ["test", "--test", "cli", "docs_reference_is_current"], {
     ...INHERIT,
@@ -661,11 +783,53 @@ function cmdPrepare(version: string | undefined): void {
   execFileSync("npm", ["run", "og"], INHERIT);
   execFileSync("npm", ["run", "marketing:assets"], INHERIT);
   execFileSync("npx", ["oxfmt"], INHERIT);
+}
 
-  cmdVerify({ allowDirty: true });
+async function cmdPrepare(version: string | undefined): Promise<void> {
+  if (!version || !isStrictSemver(version)) {
+    throw new Error("Usage: npm run release:prepare -- <X.Y.Z> (strict semver, e.g. 0.4.0)");
+  }
+  prepareReleaseFiles(version);
+
+  await cmdVerify({ allowDirty: true });
   console.log(
     `✓ Release v${version} prepared and verified locally. Review \`git status\` and commit before running \`npm run release:cut\`.`,
   );
+}
+
+async function cmdShip(
+  version: string | undefined,
+  opts: { retagUnpublished?: boolean } = {},
+): Promise<void> {
+  if (!version || !isStrictSemver(version)) {
+    throw new Error(
+      "Usage: npm run release:ship -- <X.Y.Z> [--retag-unpublished] (strict semver, e.g. 0.5.0)",
+    );
+  }
+  const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], CAPTURE).trim();
+  if (branch !== "master") {
+    throw new Error(`Releases must be shipped from master (currently on ${branch}).`);
+  }
+  const changelogRel = `docs/changelog/v${version.replaceAll(".", "-")}.mdx`;
+  const preStatus = execFileSync("git", ["status", "--porcelain"], CAPTURE)
+    .split("\n")
+    .filter((line) => line.length > 0);
+  const unrelatedDirty = preStatus.filter((line) => line.slice(3).trim() !== changelogRel);
+  if (unrelatedDirty.length > 0) {
+    throw new Error(
+      `Working tree has uncommitted changes outside ${changelogRel}. Commit or stash them before running release:ship:\n${unrelatedDirty.join("\n")}`,
+    );
+  }
+
+  prepareReleaseFiles(version);
+
+  const postStatus = execFileSync("git", ["status", "--porcelain"], CAPTURE).trim();
+  if (postStatus.length > 0) {
+    execFileSync("git", ["add", "-A"], INHERIT);
+    execFileSync("git", ["commit", "-m", `chore(release): prepare v${version}`], INHERIT);
+  }
+
+  await cmdCut(opts);
 }
 
 function verifySelfDiagnostics(): void {
@@ -697,9 +861,18 @@ export function verifyBenchmarks(
   widgets: VisualWidgets = readVisualWidgets(),
 ): void {
   const problems: string[] = [];
-  if (report.codemap?.version !== `codemap ${version}`) {
+  const releaseSemver = parseSemver(version);
+  if (releaseSemver === null) {
+    problems.push(`release version "${version}" is not strict semver`);
+  }
+  const benchSemver = parseCodemapSemver(report.codemap?.version);
+  if (benchSemver === null) {
     problems.push(
-      `codemap.version is "${report.codemap?.version ?? "missing"}", expected "codemap ${version}"`,
+      `codemap.version is "${report.codemap?.version ?? "missing"}", expected "codemap <X.Y.Z>"`,
+    );
+  } else if (releaseSemver !== null && compareSemver(benchSemver, releaseSemver) > 0) {
+    problems.push(
+      `codemap.version "${report.codemap?.version ?? ""}" is newer than release v${version}`,
     );
   }
   if (
@@ -718,11 +891,115 @@ export function verifyBenchmarks(
       problems.push(`agents.${agentId} is missing`);
       continue;
     }
+    let completedTasks = 0;
     for (const task of EXPECTED_BENCH_TASKS) {
       const comparison = agent.tasks[task];
       const where = `agents.${agentId}.tasks.${task}`;
       if (comparison === undefined) {
         problems.push(`${where} is missing`);
+        continue;
+      }
+      if (comparison.quota_limited === true) {
+        if (comparison.default === null) {
+          problems.push(`${where} is marked quota_limited but lacks its default baseline run`);
+        }
+        if (agent.note === undefined || agent.note.trim().length === 0) {
+          problems.push(`agents.${agentId} has a quota_limited task without a disclosure note`);
+        }
+      } else if (comparison.default === null || comparison.codemap === null) {
+        problems.push(`${where} lacks a default or codemap run`);
+      } else {
+        completedTasks += 1;
+      }
+      for (const run of [comparison.default, comparison.codemap]) {
+        if (run === null) {
+          continue;
+        }
+        checked += 1;
+        const at = `${where}.${run.mode}`;
+        if (run.total_tokens <= 0 || run.fresh_tokens <= 0) {
+          problems.push(`${at}: token totals must be positive`);
+        }
+        if (run.total_tokens < run.fresh_tokens) {
+          problems.push(
+            `${at}: total_tokens ${String(run.total_tokens)} < fresh_tokens ${String(run.fresh_tokens)}`,
+          );
+        }
+        const breakdownCount = [
+          run.fresh_input_tokens,
+          run.cached_input_tokens,
+          run.output_tokens,
+        ].filter((field) => field !== undefined).length;
+        if (breakdownCount !== 0 && breakdownCount !== 3) {
+          problems.push(`${at} has partial token breakdown fields`);
+        } else if (
+          run.fresh_input_tokens !== undefined &&
+          run.cached_input_tokens !== undefined &&
+          run.output_tokens !== undefined
+        ) {
+          if (run.fresh_tokens !== run.fresh_input_tokens + run.output_tokens) {
+            problems.push(`${at}: fresh_tokens != fresh_input_tokens + output_tokens`);
+          }
+          if (run.total_tokens !== run.fresh_tokens + run.cached_input_tokens) {
+            problems.push(`${at}: total_tokens != fresh_tokens + cached_input_tokens`);
+          }
+        }
+        if (run.graded_against !== undefined) {
+          if (run.graded_against.length === 0) {
+            problems.push(`${at}: graded_against must not be empty`);
+          }
+          if (typeof run.recall_pct !== "number") {
+            problems.push(`${at} sets graded_against without numeric recall_pct`);
+          }
+        }
+        if (typeof run.recall_pct === "number" && (run.recall_pct < 0 || run.recall_pct > 100)) {
+          problems.push(`${at}: recall_pct ${String(run.recall_pct)} out of [0, 100]`);
+        }
+        if (run.codemap !== undefined) {
+          const runSemver = parseCodemapSemver(run.codemap.version);
+          if (runSemver === null) {
+            problems.push(`${at}: invalid codemap.version "${run.codemap.version}"`);
+          } else if (releaseSemver !== null && compareSemver(runSemver, releaseSemver) > 0) {
+            problems.push(`${at}: codemap.version "${run.codemap.version}" exceeds v${version}`);
+          }
+        }
+      }
+    }
+    if (agent.completed_task_count !== completedTasks) {
+      problems.push(
+        `agents.${agentId}.completed_task_count is ${String(agent.completed_task_count)}, expected ${String(completedTasks)}`,
+      );
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(`headless-agent-benchmarks.json verification failed:\n${problems.join("\n")}`);
+  }
+  console.log(
+    `✓ Benchmarks verified for ${String(checked)} runs across ${String(EXPECTED_BENCH_AGENTS.length)} agents (recorded on ${report.codemap?.version ?? "unknown"}, release v${version})`,
+  );
+}
+
+export function verifyFreshBenchmarks(
+  version: string,
+  report: BenchReport = readBenchReport(),
+  widgets: VisualWidgets = readVisualWidgets(),
+): void {
+  verifyBenchmarks(version, report, widgets);
+  const problems: string[] = [];
+  if (report.codemap?.version !== `codemap ${version}`) {
+    problems.push(
+      `codemap.version is "${report.codemap?.version ?? "missing"}", expected "codemap ${version}"`,
+    );
+  }
+  for (const agentId of EXPECTED_BENCH_AGENTS) {
+    const agent = report.agents[agentId];
+    if (agent === undefined) {
+      continue;
+    }
+    for (const task of EXPECTED_BENCH_TASKS) {
+      const comparison = agent.tasks[task];
+      const where = `agents.${agentId}.tasks.${task}`;
+      if (comparison === undefined) {
         continue;
       }
       if (comparison.quota_limited === true) {
@@ -735,26 +1012,13 @@ export function verifyBenchmarks(
         if (run === null) {
           continue;
         }
-        checked += 1;
         const at = `${where}.${run.mode}`;
-        if (run.total_tokens < run.fresh_tokens) {
-          problems.push(
-            `${at}: total_tokens ${String(run.total_tokens)} < fresh_tokens ${String(run.fresh_tokens)}`,
-          );
-        }
         if (
           run.fresh_input_tokens === undefined ||
           run.cached_input_tokens === undefined ||
           run.output_tokens === undefined
         ) {
           problems.push(`${at} is missing complete token breakdown fields`);
-        } else {
-          if (run.fresh_tokens !== run.fresh_input_tokens + run.output_tokens) {
-            problems.push(`${at}: fresh_tokens != fresh_input_tokens + output_tokens`);
-          }
-          if (run.total_tokens !== run.fresh_tokens + run.cached_input_tokens) {
-            problems.push(`${at}: total_tokens != fresh_tokens + cached_input_tokens`);
-          }
         }
         if (run.graded_against === undefined || run.graded_against.length === 0) {
           problems.push(`${at} is missing graded_against`);
@@ -766,10 +1030,12 @@ export function verifyBenchmarks(
     }
   }
   if (problems.length > 0) {
-    throw new Error(`headless-agent-benchmarks.json verification failed:\n${problems.join("\n")}`);
+    throw new Error(
+      `headless-agent-benchmarks.json fresh-capture verification failed:\n${problems.join("\n")}`,
+    );
   }
   console.log(
-    `✓ Benchmarks verified for ${String(checked)} runs across ${String(EXPECTED_BENCH_AGENTS.length)} agents (v${version})`,
+    `✓ Fresh release benchmarks verified for all ${String(EXPECTED_BENCH_AGENTS.length)} agents on codemap ${version}`,
   );
 }
 
@@ -808,6 +1074,7 @@ function verifyRepositoryFiles(version: string): void {
     ],
   );
   verifyMarketingAssetsComplete(marketingManifest);
+  verifyMarketingDocs(version);
   verifyUpstreamManifests();
   verifyManifestMetadata(version);
   verifyPluginCopies();
@@ -826,7 +1093,7 @@ function verifyRepositoryFiles(version: string): void {
   verifyBenchmarks(version);
 }
 
-function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
+async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
   const allowDirty = opts.allowDirty ?? false;
   const version = readPluginVersion();
   const dirty = execFileSync("git", ["status", "--porcelain"], CAPTURE).trim().length > 0;
@@ -835,32 +1102,6 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   );
 
   verifyRepositoryFiles(version);
-
-  execFileSync("cargo", ["fmt", "--all", "--", "--check"], INHERIT);
-  execFileSync("cargo", ["clippy", "--all-targets", "--", "-D", "warnings"], INHERIT);
-  execFileSync(
-    "cargo",
-    ["clippy", "--manifest-path", "fuzz/Cargo.toml", "--all-targets", "--", "-D", "warnings"],
-    INHERIT,
-  );
-  execFileSync("cargo", ["test", "--locked"], INHERIT);
-  const msrv = readPackageMsrv();
-  execFileSync("cargo", [`+${msrv}`, "check", "--all-targets", "--locked"], INHERIT);
-  execFileSync("cargo", ["machete"], INHERIT);
-  execFileSync("cargo", ["deny", "check", "bans", "advisories", "licenses", "sources"], INHERIT);
-  execFileSync("cargo", ["build", "--release", "--locked"], INHERIT);
-
-  const verOut = execFileSync(join(REPO_ROOT, "scripts", "codemap"), ["--version"], CAPTURE).trim();
-  if (verOut !== `codemap ${version}`) {
-    throw new Error(
-      `./scripts/codemap --version returned "${verOut}", expected "codemap ${version}"`,
-    );
-  }
-  console.log(`✓ ./scripts/codemap --version -> ${verOut}`);
-
-  const publishArgs = ["publish", "--dry-run", "--locked", "--target-dir", "target/publish-verify"];
-  if (allowDirty) publishArgs.push("--allow-dirty");
-  execFileSync("cargo", publishArgs, INHERIT);
 
   execFileSync("npm", ["run", "types"], INHERIT);
   const generatedDrift = execFileSync(
@@ -872,37 +1113,75 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
     throw new Error(`docs/_generated differs from its generators:\n${generatedDrift}`);
   }
 
-  for (const script of [
-    "format:check",
-    "lint",
-    "typecheck",
-    "check:deps",
-    "check:comments",
-    "check:restricted-syntax",
-    "check:schemas",
-    "check:hooks",
-    "check:oracles",
-    "check:scripts",
-    "check:evals",
-    "check:mcp-inspector",
-  ]) {
-    execFileSync("npm", ["run", script], INHERIT);
-  }
-  execFileSync("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"], INHERIT);
-  execFileSync("actionlint", [], INHERIT);
-  execFileSync("zizmor", ["--persona", "pedantic", ".github/workflows"], INHERIT);
+  const msrv = readPackageMsrv();
+  const publishArgs = ["publish", "--dry-run", "--locked", "--target-dir", "target/publish-verify"];
+  if (allowDirty) publishArgs.push("--allow-dirty");
 
-  for (const script of [
-    "doctor",
-    "check",
-    "validate",
-    "build",
-    "audit",
-    "check:html",
-    "check:docs-a11y",
-  ]) {
-    execFileSync("npm", ["run", script], INHERIT);
-  }
+  const rustTrack = (async (): Promise<void> => {
+    await runAsync("cargo", ["fmt", "--all", "--", "--check"]);
+    await runAsync("cargo", ["clippy", "--all-targets", "--", "-D", "warnings"]);
+    await runAsync("cargo", ["test", "--locked"]);
+    await runAsync("cargo", [`+${msrv}`, "check", "--all-targets", "--locked"]);
+    await runAsync("cargo", ["machete"]);
+    await runAsync("cargo", ["deny", "check", "bans", "advisories", "licenses", "sources"]);
+    await runAsync("cargo", ["build", "--release", "--locked"]);
+
+    const verOut = execFileSync(
+      join(REPO_ROOT, "scripts", "codemap"),
+      ["--version"],
+      CAPTURE,
+    ).trim();
+    if (verOut !== `codemap ${version}`) {
+      throw new Error(
+        `./scripts/codemap --version returned "${verOut}", expected "codemap ${version}"`,
+      );
+    }
+    console.log(`✓ ./scripts/codemap --version -> ${verOut}`);
+
+    await runAsync("npm", ["run", "check:comments"]);
+    await runAsync("npm", ["run", "check:restricted-syntax"]);
+    await runAsync("npm", ["run", "check:mcp-inspector"]);
+  })();
+
+  const isolatedCargoTrack = Promise.all([
+    runAsync("cargo", [
+      "clippy",
+      "--manifest-path",
+      "fuzz/Cargo.toml",
+      "--all-targets",
+      "--",
+      "-D",
+      "warnings",
+    ]),
+    runAsync("cargo", publishArgs),
+  ]);
+
+  const tsAndDocsTrack = (async (): Promise<void> => {
+    await Promise.all([
+      ...[
+        "format:check",
+        "lint",
+        "typecheck",
+        "check:deps",
+        "check:oxcgen",
+        "check:schemas",
+        "check:hooks",
+        "check:oracles",
+        "check:scripts",
+        "check:evals",
+      ].map((script) => runAsync("npm", ["run", script])),
+      runAsync("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"]),
+      runAsync("mcp-publisher", ["validate"]),
+      runAsync("actionlint", []),
+      runAsync("zizmor", ["--persona", "pedantic", ".github/workflows"]),
+    ]);
+    await ["doctor", "check", "validate", "build", "audit", "check:html", "check:docs-a11y"].reduce(
+      (chain, script) => chain.then(() => runAsync("npm", ["run", script])),
+      Promise.resolve(),
+    );
+  })();
+
+  await Promise.all([rustTrack, isolatedCargoTrack, tsAndDocsTrack]);
   verifySelfDiagnostics();
 
   mkdirSync(join(REPO_ROOT, ".blume"), { recursive: true });
@@ -1103,19 +1382,29 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
 
   const head = execFileSync("git", ["rev-parse", "HEAD"], CAPTURE).trim();
 
+  const serverName = readServerRegistryName();
   const crateRelease = new Request(`https://crates.io/api/v1/crates/ast-codemap/${version}`, {
     headers: { "User-Agent": "ast-codemap-release-script" },
   });
-  const crateCheck = await fetch(crateRelease);
-  const octokit = new Octokit({ auth: execFileSync("gh", ["auth", "token"], CAPTURE).trim() });
-  const releases = await octokit.paginate(octokit.rest.repos.listReleases, {
-    ...GITHUB,
-    per_page: 100,
+  const mcpRegistryRelease = new Request(mcpRegistryVersionUrl(serverName, version), {
+    headers: { "User-Agent": "ast-codemap-release-script" },
   });
+  const octokit = new Octokit({ auth: execFileSync("gh", ["auth", "token"], CAPTURE).trim() });
+  const [crateCheck, mcpRegistryCheck, releases] = await Promise.all([
+    fetch(crateRelease),
+    fetch(mcpRegistryRelease),
+    octokit.paginate(octokit.rest.repos.listReleases, {
+      ...GITHUB,
+      per_page: 100,
+    }),
+  ]);
   const ghReleaseExists = releases.some((release) => release.tag_name === tag);
 
-  if (crateCheck.status === 200 && ghReleaseExists) {
-    console.log(`✓ ${tag} is already live on both GitHub Releases and crates.io.`);
+  if (crateCheck.status === 200 && ghReleaseExists && mcpRegistryCheck.status === 200) {
+    console.log(
+      `✓ ${tag} is already live on GitHub Releases, crates.io, and the Official MCP Registry.`,
+    );
+    await syncDogfoodTools({ astCodemapVersion: version });
     return;
   }
 
@@ -1123,9 +1412,9 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     spawnSync("git", ["rev-parse", "-q", "--verify", `refs/tags/${tag}`], QUIET).status === 0;
 
   if (retagUnpublished) {
-    if (crateCheck.status === 200 || ghReleaseExists) {
+    if (crateCheck.status === 200 || ghReleaseExists || mcpRegistryCheck.status === 200) {
       throw new Error(
-        `Refusing --retag-unpublished because ${tag} is already partially published (crates.io=${String(crateCheck.status)}, ghRelease=${String(ghReleaseExists)}).`,
+        `Refusing --retag-unpublished because ${tag} is already partially published (crates.io=${String(crateCheck.status)}, ghRelease=${String(ghReleaseExists)}, mcpRegistry=${String(mcpRegistryCheck.status)}).`,
       );
     }
     console.log(
@@ -1177,7 +1466,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     }
   }
   if (!alreadyVerified) {
-    cmdVerify({ allowDirty: false });
+    await cmdVerify({ allowDirty: false });
   }
 
   const cutStartMs = Date.now();
@@ -1260,55 +1549,242 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     publishedAtMs: Date.parse(publishedAt),
   });
 
-  async function pollCratesIo(attempt: number): Promise<boolean> {
-    if (attempt > 6) return false;
-    const check = await fetch(crateRelease);
-    if (check.status === 200) {
-      return true;
-    }
-    console.log(
-      `… Waiting for crates.io index for ast-codemap ${version} (HTTP ${String(check.status)}, attempt ${String(attempt)}/6)`,
-    );
-    await setTimeout(5_000);
-    return pollCratesIo(attempt + 1);
-  }
-  const crateLive = await pollCratesIo(1);
+  const [crateLive, mcpLive] = await Promise.all([
+    pollHttp200(crateRelease, `crates.io index for ast-codemap ${version}`, 1),
+    pollHttp200(mcpRegistryRelease, `Official MCP Registry for ${serverName} ${version}`, 1),
+    waitForWorkflowRun({
+      octokit,
+      workflowFile: "docs.yml",
+      sha: workflowPlan.docs.sha,
+      dispatchRef: "master",
+      minCreatedAtMs: workflowPlan.docs.minCreatedAtMs,
+      timeoutMs: 10 * 60_000,
+    }),
+    waitForWorkflowRun({
+      octokit,
+      workflowFile: "ci.yml",
+      sha: workflowPlan.ci.sha,
+      dispatchRef: "master",
+      minCreatedAtMs: workflowPlan.ci.minCreatedAtMs,
+      timeoutMs: 15 * 60_000,
+    }),
+  ]);
   if (!crateLive) {
     throw new Error(
       `ast-codemap ${version} did not appear on crates.io after release.yml run ${String(releaseRun.id)}`,
     );
   }
   console.log(`✓ crates.io verified: https://crates.io/crates/ast-codemap/${version}`);
-
-  await waitForWorkflowRun({
-    octokit,
-    workflowFile: "docs.yml",
-    sha: workflowPlan.docs.sha,
-    dispatchRef: "master",
-    minCreatedAtMs: workflowPlan.docs.minCreatedAtMs,
-    timeoutMs: 10 * 60_000,
-  });
-
-  await waitForWorkflowRun({
-    octokit,
-    workflowFile: "ci.yml",
-    sha: workflowPlan.ci.sha,
-    dispatchRef: "master",
-    minCreatedAtMs: workflowPlan.ci.minCreatedAtMs,
-    timeoutMs: 15 * 60_000,
-  });
+  if (!mcpLive) {
+    throw new Error(
+      `${serverName} ${version} did not appear on Official MCP Registry after release.yml run ${String(releaseRun.id)}`,
+    );
+  }
+  console.log(`✓ Official MCP Registry verified: ${mcpRegistryRelease.url}`);
 
   console.log(
-    `✓ RELEASE ${tag} COMPLETE — GitHub Release assets, crates.io, CI, and GitHub Pages are all verified green.`,
+    `✓ RELEASE ${tag} COMPLETE — GitHub Release assets, crates.io, Official MCP Registry, CI, and GitHub Pages are all verified green.`,
+  );
+  await syncDogfoodTools({ astCodemapVersion: version });
+}
+
+function hasCommand(binary: string): boolean {
+  return spawnSync("which", [binary], QUIET).status === 0;
+}
+
+function resolveCodemapInstallDir(): string {
+  const located = spawnSync("which", ["codemap"], CAPTURE);
+  if (located.status === 0) {
+    const resolvedPath = located.stdout.trim();
+    if (resolvedPath.length > 0 && !resolvedPath.startsWith(REPO_ROOT)) {
+      return dirname(resolvedPath);
+    }
+  }
+  return join(homedir(), ".local", "bin");
+}
+
+function syncPublishedCodemapBinary(version: string): void {
+  const installDir = resolveCodemapInstallDir();
+  execFileSync("sh", [join(REPO_ROOT, "scripts", "install.sh")], {
+    cwd: REPO_ROOT,
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      CODEMAP_VERSION: `v${version}`,
+      CODEMAP_INSTALL_DIR: installDir,
+    },
+  });
+  const installedBin = join(installDir, "codemap");
+  const got = execFileSync(installedBin, ["--version"], CAPTURE).trim();
+  const expected = `codemap ${version}`;
+  if (got !== expected) {
+    throw new Error(`Installed ${installedBin} reported "${got}", expected "${expected}"`);
+  }
+  console.log(`✓ Global codemap binary updated: ${installedBin} -> ${got}`);
+}
+
+function syncAntigravityPlugins(astTag: string): void {
+  if (!hasCommand("agy")) {
+    return;
+  }
+  const tmpDir = mkdtempSync(join(tmpdir(), "ast-codemap-agy-"));
+  try {
+    const archivePath = join(tmpDir, "ast-codemap.tar");
+    execFileSync(
+      "git",
+      ["archive", "--format=tar", "--output", archivePath, astTag, "antigravity/ast-codemap"],
+      INHERIT,
+    );
+    execFileSync("tar", ["-xf", archivePath, "-C", tmpDir], INHERIT);
+    execFileSync("agy", ["plugin", "install", join(tmpDir, "antigravity", "ast-codemap")], INHERIT);
+    execFileSync("agy", ["plugin", "enable", "ast-codemap"], INHERIT);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+  const oxcgenAgyDir = join(REPO_ROOT, "node_modules", "oxcgen", "antigravity", "oxcgen");
+  if (existsSync(oxcgenAgyDir)) {
+    execFileSync("agy", ["plugin", "install", oxcgenAgyDir], INHERIT);
+    execFileSync("agy", ["plugin", "enable", "oxcgen"], INHERIT);
+  }
+  console.log("✓ Antigravity plugins synced (ast-codemap, oxcgen)");
+}
+
+function syncClaudePlugins(): void {
+  if (!hasCommand("claude")) {
+    return;
+  }
+  const marketplaces = execFileSync("claude", ["plugin", "marketplace", "list"], CAPTURE);
+  if (marketplaces.includes("ast-codemap")) {
+    execFileSync("claude", ["plugin", "marketplace", "update", "ast-codemap"], INHERIT);
+  } else {
+    execFileSync(
+      "claude",
+      ["plugin", "marketplace", "add", `${GITHUB.owner}/${GITHUB.repo}`],
+      INHERIT,
+    );
+  }
+  const oxcgenPkgDir = join(REPO_ROOT, "node_modules", "oxcgen");
+  if (existsSync(join(oxcgenPkgDir, ".claude-plugin", "marketplace.json"))) {
+    if (marketplaces.includes("oxcgen")) {
+      execFileSync("claude", ["plugin", "marketplace", "update", "oxcgen"], INHERIT);
+    } else {
+      execFileSync("claude", ["plugin", "marketplace", "add", oxcgenPkgDir], INHERIT);
+    }
+  }
+  const installed = execFileSync("claude", ["plugin", "list"], CAPTURE);
+  for (const pluginId of ["ast-codemap@ast-codemap", "oxcgen@oxcgen"]) {
+    if (installed.includes(pluginId)) {
+      execFileSync("claude", ["plugin", "update", pluginId, "--yes"], INHERIT);
+    } else {
+      execFileSync("claude", ["plugin", "install", pluginId], INHERIT);
+    }
+  }
+  console.log("✓ Claude Code plugins synced (ast-codemap@ast-codemap, oxcgen@oxcgen)");
+}
+
+function syncCodexPlugins(): void {
+  if (!hasCommand("codex")) {
+    return;
+  }
+  const marketplaces = execFileSync("codex", ["plugin", "marketplace", "list"], CAPTURE);
+  if (marketplaces.includes("ast-codemap")) {
+    execFileSync("codex", ["plugin", "marketplace", "upgrade", "ast-codemap"], INHERIT);
+  } else {
+    execFileSync(
+      "codex",
+      ["plugin", "marketplace", "add", `https://github.com/${GITHUB.owner}/${GITHUB.repo}.git`],
+      INHERIT,
+    );
+  }
+  execFileSync("codex", ["plugin", "add", "ast-codemap@ast-codemap"], INHERIT);
+  console.log("✓ Codex plugin synced (ast-codemap@ast-codemap; oxcgen wired via .codex/)");
+}
+
+function syncHermesPlugins(astCodemapSha: string, oxcgenSha: string): void {
+  if (!hasCommand("hermes")) {
+    return;
+  }
+  execFileSync(
+    "hermes",
+    [
+      "plugins",
+      "install",
+      `${GITHUB.owner}/${GITHUB.repo}/hermes/ast-codemap`,
+      "--ref",
+      astCodemapSha,
+      "--force",
+      "--enable",
+      "--yes-deps",
+    ],
+    INHERIT,
+  );
+  execFileSync(
+    "hermes",
+    [
+      "plugins",
+      "install",
+      `${GITHUB.owner}/oxcgen/hermes/oxcgen`,
+      "--ref",
+      oxcgenSha,
+      "--force",
+      "--enable",
+      "--yes-deps",
+    ],
+    INHERIT,
+  );
+  console.log("✓ Hermes plugins synced (ast-codemap, oxcgen)");
+}
+
+async function syncDogfoodTools(
+  opts: { astCodemapVersion?: string; updateNpm?: boolean } = {},
+): Promise<void> {
+  const octokit = new Octokit({ auth: execFileSync("gh", ["auth", "token"], CAPTURE).trim() });
+  const astVersion =
+    opts.astCodemapVersion ??
+    (await octokit.rest.repos.getLatestRelease({ ...GITHUB })).data.tag_name.replace("v", "");
+  const astTag = `v${astVersion}`;
+  execFileSync("git", ["fetch", "--tags", "origin"], INHERIT);
+  const astSha = execFileSync("git", ["rev-list", "-n", "1", astTag], CAPTURE).trim();
+
+  if (opts.updateNpm === true) {
+    execFileSync("npm", ["install", "--save-dev", "oxcgen@latest"], INHERIT);
+  }
+
+  const [oxcgenRelease, npmOxcgenVersion] = await Promise.all([
+    octokit.rest.repos.getLatestRelease({ owner: GITHUB.owner, repo: "oxcgen" }),
+    Promise.resolve(execFileSync("npm", ["view", "oxcgen", "version"], CAPTURE).trim()),
+  ]);
+  const oxcgenCommit = (
+    await octokit.rest.repos.getCommit({
+      owner: GITHUB.owner,
+      repo: "oxcgen",
+      ref: oxcgenRelease.data.tag_name,
+    })
+  ).data.sha;
+
+  const installedOxcgenSpec = packageJson.devDependencies.oxcgen;
+  if (!installedOxcgenSpec.includes(npmOxcgenVersion)) {
+    console.log(
+      `ℹ Newer published oxcgen@${npmOxcgenVersion} available on npm (package.json has ${installedOxcgenSpec}); run \`npm run dogfood:sync -- --update-npm\` to bump.`,
+    );
+  }
+
+  syncPublishedCodemapBinary(astVersion);
+  syncAntigravityPlugins(astTag);
+  syncClaudePlugins();
+  syncCodexPlugins();
+  syncHermesPlugins(astSha, oxcgenCommit);
+  console.log(
+    `✓ Dogfood sync complete (ast-codemap ${astTag} @ ${astSha.slice(0, 7)}, oxcgen ${oxcgenRelease.data.tag_name} @ ${oxcgenCommit.slice(0, 7)})`,
   );
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
   const [sub, ...rest] = process.argv.slice(2);
   if (sub === "prepare") {
-    cmdPrepare(rest[0]);
+    await cmdPrepare(rest[0]);
   } else if (sub === "verify") {
-    cmdVerify({ allowDirty: rest.includes("--allow-dirty") });
+    await cmdVerify({ allowDirty: rest.includes("--allow-dirty") });
   } else if (sub === "check-javascript") {
     verifyNoJavaScriptFiles();
   } else if (sub === "check-plugin-copies") {
@@ -1323,11 +1799,17 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     verifyMarketplacePins();
   } else if (sub === "check-repository") {
     verifyRepositoryFiles(readPluginVersion());
+  } else if (sub === "check-benchmarks-fresh") {
+    verifyFreshBenchmarks(readPluginVersion());
   } else if (sub === "cut") {
     await cmdCut({ retagUnpublished: rest.includes("--retag-unpublished") });
+  } else if (sub === "ship") {
+    await cmdShip(rest[0], { retagUnpublished: rest.includes("--retag-unpublished") });
+  } else if (sub === "dogfood-sync") {
+    await syncDogfoodTools({ updateNpm: rest.includes("--update-npm") });
   } else {
     throw new Error(
-      "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | pin-marketplaces | check-marketplace-pins | check-repository | cut [--retag-unpublished]>",
+      "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | pin-marketplaces | check-marketplace-pins | check-repository | check-benchmarks-fresh | cut [--retag-unpublished] | ship <X.Y.Z> [--retag-unpublished] | dogfood-sync [--update-npm]>",
     );
   }
 }

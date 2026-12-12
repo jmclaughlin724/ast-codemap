@@ -40,6 +40,12 @@ const agents = measuredAgents(report);
           </ul>
         </td>
       </tr>
+      {report.codemap !== undefined && (
+        <tr>
+          <td><strong>Headless benchmark binary</strong></td>
+          <td><code>{report.codemap.version}</code></td>
+        </tr>
+      )}
       <tr>
         <td><strong>Agent report written</strong></td>
         <td><code>{report.generated_at}</code></td>

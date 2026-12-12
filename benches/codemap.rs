@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail};
 use codemap::{
     graph::Graph,
     history,
+    hooks::Action,
     inventory::{self, Extractors},
     owners::CodeOwners,
     repo::Repo,
@@ -148,31 +149,34 @@ fn hook(action: &str, input: &str) -> Result<()> {
 
 fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
     let inputs = hook_inputs::HookInputs::new(corpus, "bench")?;
-    let pre_edit = inputs.pre_edit("bench")?;
+    let session_start = inputs.payload(Action::SessionStart, "bench")?;
+    let pre_edit = inputs.payload(Action::PreEdit, "bench")?;
+    let post_edit = inputs.payload(Action::PostEdit, "bench")?;
+    let session_end = inputs.payload(Action::SessionEnd, "bench")?;
     let run = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("the system clock is before 1970")?
         .as_nanos();
     let mut first_edits: u64 = 0;
-    hook("session-start", &inputs.session_start)?;
+    hook("session-start", &session_start)?;
     hook("pre-edit", &pre_edit)?;
     let mut group = c.benchmark_group("hooks");
     bench_steps(&mut group, "session_start", || {
-        timed(|| hook("session-start", &inputs.session_start))
+        timed(|| hook("session-start", &session_start))
     })?;
     bench_steps(&mut group, "pre_edit_first", || {
         first_edits += 1;
-        let input = inputs.pre_edit(&format!("bench-first-{run}-{first_edits}"))?;
+        let input = inputs.payload(Action::PreEdit, &format!("bench-first-{run}-{first_edits}"))?;
         timed(|| hook("pre-edit", &input))
     })?;
     bench_steps(&mut group, "pre_edit_repeat", || {
         timed(|| hook("pre-edit", &pre_edit))
     })?;
     bench_steps(&mut group, "post_edit_unchanged", || {
-        timed(|| hook("post-edit", &inputs.post_edit))
+        timed(|| hook("post-edit", &post_edit))
     })?;
     group.finish();
-    hook("session-end", &inputs.session_end)
+    hook("session-end", &session_end)
 }
 
 fn history_bench(c: &mut Criterion) -> Result<()> {

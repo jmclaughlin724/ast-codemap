@@ -10,8 +10,8 @@
   "project": ["components/scripts/**/*.ts", "scripts/**/*.{ts,mts}", ".claude/hooks/**/*.{ts,mts}"],
   "ignoreDependencies": ["@ast-grep/cli", "oxc-transform-react"],
   "ignoreBinaries": [
-    "actionlint",
     "agy",
+    "codex",
     "ffmpeg",
     "ffprobe",
     "go",
@@ -19,7 +19,6 @@
     "hyperfine",
     "java",
     "ruff",
-    "rust-analyzer",
-    "zizmor"
+    "rust-analyzer"
   ]
 }

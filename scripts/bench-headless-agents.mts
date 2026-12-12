@@ -22,9 +22,11 @@ import {
   REACT_CORPUS,
   REPO_ROOT,
   readOracleReport,
+  readPluginVersion,
   readVisualWidgets,
 } from "./generated-inputs.mts";
 import { namesFile } from "./path-grading.mts";
+import { verifyFreshBenchmarks } from "./release.mts";
 import {
   ajv2020,
   validateAgyPluginList,
@@ -1607,12 +1609,15 @@ async function main(): Promise<void> {
   }
 
   console.log("\n[4/4] Finalizing docs/_generated/headless-agent-benchmarks.json...");
-  await persistCheckpoint(progress);
+  const finalReport = await persistCheckpoint(progress);
   console.log(`Saved ${OUT_FILE}`);
   if (failures.length > 0) {
     console.error("\nSome agent pipelines had failures:");
     for (const f of failures) console.error(`  - ${f.agent}: ${f.error}`);
     process.exit(1);
+  }
+  if (opts.only === null && opts.tasks === null) {
+    verifyFreshBenchmarks(readPluginVersion(), finalReport, WIDGETS);
   }
 }
 

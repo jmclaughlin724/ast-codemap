@@ -1,22 +1,26 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
-use codemap::generated::{
-    claude_code_hooks::{
-        ExitReason, PostToolUseHookInput, PostToolUseHookInputHookEventName, PreToolUseHookInput,
-        PreToolUseHookInputHookEventName, SessionEndHookInput, SessionEndHookInputHookEventName,
-        SessionStartHookInput, SessionStartHookInputHookEventName, SessionStartHookInputSource,
+use anyhow::{Context, Result, bail};
+use codemap::{
+    generated::{
+        claude_code_hooks::{
+            ExitReason, PostToolUseHookInput, PostToolUseHookInputHookEventName,
+            PreToolUseHookInput, PreToolUseHookInputHookEventName, SessionEndHookInput,
+            SessionEndHookInputHookEventName, SessionStartHookInput,
+            SessionStartHookInputHookEventName, SessionStartHookInputSource,
+        },
+        claude_code_tools::FileEditInput,
     },
-    claude_code_tools::FileEditInput,
+    hooks::Action,
 };
 
 pub const EDITED_FILE: &str =
     "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts";
 
 pub struct HookInputs {
-    pub session_start: String,
-    pub post_edit: String,
-    pub session_end: String,
+    session_start: String,
+    post_edit: String,
+    session_end: String,
     cwd: String,
     edit: serde_json::Value,
 }
@@ -87,21 +91,29 @@ impl HookInputs {
         })
     }
 
-    pub fn pre_edit(&self, session_id: &str) -> Result<String> {
-        Ok(serde_json::to_string(&PreToolUseHookInput {
-            agent_id: None,
-            agent_type: None,
-            cwd: self.cwd.clone(),
-            effort: None,
-            hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
-            mcp_server: None,
-            permission_mode: None,
-            prompt_id: None,
-            session_id: session_id.to_string(),
-            tool_input: self.edit.clone(),
-            tool_name: "Edit".to_string(),
-            tool_use_id: "u".to_string(),
-            transcript_path: "/t".to_string(),
-        })?)
+    pub fn payload(&self, action: Action, session_id: &str) -> Result<String> {
+        match action {
+            Action::SessionStart => Ok(self.session_start.clone()),
+            Action::PreEdit => Ok(serde_json::to_string(&PreToolUseHookInput {
+                agent_id: None,
+                agent_type: None,
+                cwd: self.cwd.clone(),
+                effort: None,
+                hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
+                mcp_server: None,
+                permission_mode: None,
+                prompt_id: None,
+                session_id: session_id.to_string(),
+                tool_input: self.edit.clone(),
+                tool_name: "Edit".to_string(),
+                tool_use_id: "u".to_string(),
+                transcript_path: "/t".to_string(),
+            })?),
+            Action::PostEdit => Ok(self.post_edit.clone()),
+            Action::SessionEnd => Ok(self.session_end.clone()),
+            Action::History | Action::FileChanged | Action::PostInvocation => {
+                bail!("no benchmark measures the {action:?} hook")
+            }
+        }
     }
 }

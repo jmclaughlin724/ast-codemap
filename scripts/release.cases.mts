@@ -8,8 +8,12 @@ import {
   VERIFY_NPM_SCRIPTS,
   cutWorkflowPlan,
   marketplacePinCommitMessage,
+  mcpRegistryVersionUrl,
   stampServerRegistryJson,
+  syncMarketingDocsVersion,
   verifyBenchmarks,
+  verifyFreshBenchmarks,
+  verifyMarketingDocs,
   verifyServerRegistryCargoOwnership,
 } from "./release.mts";
 import { validateServerRegistry } from "./validators.mts";
@@ -213,11 +217,53 @@ void test("marketplacePinCommitMessage omits personal email and author trailer",
   assert.equal(message.includes("Authored by:"), false);
 });
 
-void test("verifyBenchmarks passes on complete data and rejects missing breakdown, grading, or quota skips", () => {
+void test("verifyBenchmarks validates committed snapshot invariants and verifyFreshBenchmarks enforces fresh-capture completeness", () => {
   const valid = sampleBenchReport();
   assert.doesNotThrow(() => {
     verifyBenchmarks("0.4.0", valid, SAMPLE_WIDGETS);
+    verifyBenchmarks("0.5.0", valid, SAMPLE_WIDGETS);
+    verifyFreshBenchmarks("0.4.0", valid, SAMPLE_WIDGETS);
   });
+
+  const historicalQuota = sampleBenchReport();
+  if (historicalQuota.agents.codex !== undefined) {
+    historicalQuota.agents.codex.completed_task_count = 2;
+    historicalQuota.agents.codex.note = "Quota cap reached on symbol_lookup.";
+    if (historicalQuota.agents.codex.tasks.symbol_lookup !== undefined) {
+      historicalQuota.agents.codex.tasks.symbol_lookup.quota_limited = true;
+      historicalQuota.agents.codex.tasks.symbol_lookup.codemap = null;
+    }
+  }
+  assert.doesNotThrow(() => {
+    verifyBenchmarks("0.5.0", historicalQuota, SAMPLE_WIDGETS);
+  });
+  assert.throws(
+    () => {
+      verifyFreshBenchmarks("0.5.0", historicalQuota, SAMPLE_WIDGETS);
+    },
+    (err: unknown) => err instanceof Error && err.message.includes("quota_limited"),
+  );
+
+  const partialBreakdown = sampleBenchReport();
+  const codexBlast = partialBreakdown.agents.codex?.tasks.blast_radius?.codemap;
+  if (codexBlast !== undefined && codexBlast !== null) {
+    delete codexBlast.fresh_input_tokens;
+  }
+  assert.throws(
+    () => {
+      verifyBenchmarks("0.4.0", partialBreakdown, SAMPLE_WIDGETS);
+    },
+    (err: unknown) => err instanceof Error && err.message.includes("partial token breakdown"),
+  );
+
+  const futureVersion = sampleBenchReport();
+  futureVersion.codemap = { version: "codemap 0.6.0", sha256: "0000" };
+  assert.throws(
+    () => {
+      verifyBenchmarks("0.5.0", futureVersion, SAMPLE_WIDGETS);
+    },
+    (err: unknown) => err instanceof Error && err.message.includes("newer than release"),
+  );
 
   const missingGrading = sampleBenchReport();
   const claudeBlast = missingGrading.agents.claude?.tasks.blast_radius?.default;
@@ -226,44 +272,35 @@ void test("verifyBenchmarks passes on complete data and rejects missing breakdow
   }
   assert.throws(
     () => {
-      verifyBenchmarks("0.4.0", missingGrading, SAMPLE_WIDGETS);
+      verifyFreshBenchmarks("0.4.0", missingGrading, SAMPLE_WIDGETS);
     },
     (err: unknown) => err instanceof Error && err.message.includes("missing graded_against"),
-  );
-
-  const missingBreakdown = sampleBenchReport();
-  const codexBlast = missingBreakdown.agents.codex?.tasks.blast_radius?.codemap;
-  if (codexBlast !== undefined && codexBlast !== null) {
-    delete codexBlast.fresh_input_tokens;
-  }
-  assert.throws(
-    () => {
-      verifyBenchmarks("0.4.0", missingBreakdown, SAMPLE_WIDGETS);
-    },
-    (err: unknown) =>
-      err instanceof Error && err.message.includes("missing complete token breakdown"),
-  );
-
-  const quotaSkipped = sampleBenchReport();
-  if (quotaSkipped.agents.codex?.tasks.symbol_lookup !== undefined) {
-    quotaSkipped.agents.codex.tasks.symbol_lookup.quota_limited = true;
-    quotaSkipped.agents.codex.tasks.symbol_lookup.codemap = null;
-  }
-  assert.throws(
-    () => {
-      verifyBenchmarks("0.4.0", quotaSkipped, SAMPLE_WIDGETS);
-    },
-    (err: unknown) => err instanceof Error && err.message.includes("quota_limited"),
   );
 
   const wrongVersion = sampleBenchReport();
   wrongVersion.codemap = { version: "codemap 0.3.9", sha256: "0000" };
   assert.throws(
     () => {
-      verifyBenchmarks("0.4.0", wrongVersion, SAMPLE_WIDGETS);
+      verifyFreshBenchmarks("0.4.0", wrongVersion, SAMPLE_WIDGETS);
     },
     (err: unknown) => err instanceof Error && err.message.includes("codemap.version"),
   );
+});
+
+void test("mcpRegistryVersionUrl encodes server name and verifyMarketingDocs validates current release pins", () => {
+  assert.equal(
+    mcpRegistryVersionUrl("io.github.jmclaughlin724/ast-codemap", "0.5.0"),
+    "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.jmclaughlin724%2Fast-codemap/versions/0.5.0",
+  );
+  assert.equal(typeof syncMarketingDocsVersion, "function");
+  const serverRaw: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "server.json"), "utf8"));
+  assert.equal(validateServerRegistry(serverRaw), true);
+  if (!validateServerRegistry(serverRaw)) {
+    return;
+  }
+  assert.doesNotThrow(() => {
+    verifyMarketingDocs(serverRaw.version);
+  });
 });
 
 function extractNpmRunScripts(workflowText: string): string[] {
