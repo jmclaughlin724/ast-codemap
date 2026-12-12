@@ -1,11 +1,24 @@
+import { extname } from "node:path";
 import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import type { Diagnostic } from "vscode-languageserver-types";
 import { runCommand } from "../commands/process.mts";
 import { editedFiles, finding } from "../protocol/event.mts";
 import type { Action } from "../protocol/event.mts";
 
+const LINT_EXTENSIONS = new Set([
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".jsx",
+  ".ts",
+  ".mts",
+  ".cts",
+  ".tsx",
+  ".astro",
+]);
+
 function findings(event: PostToolUseHookInput): Diagnostic[] {
-  const files = editedFiles(event);
+  const files = editedFiles(event).filter((file) => LINT_EXTENSIONS.has(extname(file)));
   if (files.length === 0) {
     return [];
   }
@@ -35,7 +48,7 @@ export const lint: Action<PostToolUseHookInput> = {
   tools: ["Bash", "Edit", "Write", "NotebookEdit"],
   runsAfter: [],
   decides:
-    "Runs the repository's `lint` script with `--fix` on the file an edit wrote, or on the files a Bash command changed as Claude Code lists them in `tool_response.bashEditDiff.changedFiles`, and reports what the fix left.",
+    "Runs the repository's `lint` script with `--fix` on edited JavaScript, TypeScript, JSX, TSX, and Astro files (or those listed in `tool_response.bashEditDiff.changedFiles`), skipping non-JS/TS files such as `.rs`, and reports what the fix left.",
   href: import.meta.url,
   findings,
 };

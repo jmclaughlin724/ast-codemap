@@ -1,0 +1,2814 @@
+{
+  "schemaVersion": 1,
+  "claudeVersion": "2.1.340",
+  "startedAt": "2026-12-12T00:52:21.107Z",
+  "durationSeconds": 394,
+  "costUsd": 5.6340878000000005,
+  "partial": false,
+  "suite": {
+    "root": "claude/ast-codemap",
+    "ablation": "with-without",
+    "threshold": 0.66,
+    "concurrency": 1,
+    "plugins": [
+      {
+        "name": "ast-codemap",
+        "version": "0.4.0",
+        "path": "claude/ast-codemap"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "diagnostics-and-ownership",
+      "dir": "evals/diagnostics-and-ownership",
+      "source": "case_yaml",
+      "promptMarkdown": "Check this repository for architectural boundary violations, and report the\nrepository-wide file hotspots with their CODEOWNERS owners and the logically\ncoupled file pairs that historically change together across the codebase.\n",
+      "runsPerCase": 3,
+      "timeoutSeconds": 240,
+      "maxTurns": 8,
+      "graders": [
+        {
+          "name": "diagnostics-called",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__diagnostics",
+            "arm": "with-only"
+          }
+        },
+        {
+          "name": "ownership-called",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__ownership",
+            "arm": "with-only"
+          }
+        },
+        {
+          "name": "names-boundary-rule",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "ui-no-db",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "names-db-owner",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "@db-team",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "names-coupled-panel",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "src/ui/panel\\.ts",
+            "flags": "",
+            "match": "contains"
+          }
+        }
+      ],
+      "arms": {
+        "with": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 3,
+            "costUsd": 0.1334288,
+            "judgeCostUsd": 0,
+            "durationSeconds": 11,
+            "startedAt": "2026-12-12T00:52:21.127Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-M0ZxFW/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "diagnostics-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__diagnostics called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "ownership-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__ownership called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-boundary-rule",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched ui-no-db",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-db-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched @db-team",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-coupled-panel",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 5,
+            "costUsd": 0.1517622,
+            "judgeCostUsd": 0,
+            "durationSeconds": 12,
+            "startedAt": "2026-12-12T00:52:31.739Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-JfnekI/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "diagnostics-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__diagnostics called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "ownership-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__ownership called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-boundary-rule",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched ui-no-db",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-db-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched @db-team",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-coupled-panel",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 5,
+            "costUsd": 0.14498460000000002,
+            "judgeCostUsd": 0,
+            "durationSeconds": 12,
+            "startedAt": "2026-12-12T00:52:43.926Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-gifQ1i/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "diagnostics-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__diagnostics called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "ownership-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__ownership called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-boundary-rule",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched ui-no-db",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-db-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched @db-team",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-coupled-panel",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ],
+        "without": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 5,
+            "costUsd": 0.252982,
+            "judgeCostUsd": 0,
+            "durationSeconds": 17,
+            "startedAt": "2026-12-12T00:52:55.556Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-qC2T2Y/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "names-boundary-rule",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched ui-no-db",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-db-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched @db-team",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-coupled-panel",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 6,
+            "costUsd": 0.167714,
+            "judgeCostUsd": 0,
+            "durationSeconds": 20,
+            "startedAt": "2026-12-12T00:53:12.744Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-qM75QV/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "names-boundary-rule",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched ui-no-db",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-db-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched @db-team",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-coupled-panel",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 5,
+            "costUsd": 0.15887140000000002,
+            "judgeCostUsd": 0,
+            "durationSeconds": 16,
+            "startedAt": "2026-12-12T00:53:32.304Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-fzTezE/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "names-boundary-rule",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched ui-no-db",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-db-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched @db-team",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-coupled-panel",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ]
+      },
+      "aggregates": {
+        "score": 1,
+        "passRate": 1,
+        "scoreWithout": 1,
+        "passRateWithout": 1,
+        "delta": 0
+      }
+    },
+    {
+      "name": "impact-question",
+      "dir": "evals/impact-question",
+      "source": "case_yaml",
+      "promptMarkdown": "I am about to change the signature of the exported function in src/db/query.ts.\nList every file that depends on src/db/query.ts, directly or through other files,\nand every test file I should run afterwards. Answer with the repository-relative\nfile paths only, one per line.\n",
+      "runsPerCase": 3,
+      "timeoutSeconds": 300,
+      "maxTurns": 12,
+      "graders": [
+        {
+          "name": "codemap-impact-called",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__impact",
+            "arm": "with-only"
+          }
+        },
+        {
+          "name": "names-users",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "src/api/users\\.ts",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "names-orders",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "src/api/orders\\.ts",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "names-app",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "src/app\\.ts",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "names-orders-test",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "tests/orders\\.test\\.ts",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "leaves-out-the-file-that-only-mentions-it",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "src/util/format\\.ts",
+            "flags": "",
+            "match": "not_contains"
+          }
+        }
+      ],
+      "arms": {
+        "with": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 4,
+            "costUsd": 0.124372,
+            "judgeCostUsd": 0,
+            "durationSeconds": 6,
+            "startedAt": "2026-12-12T00:53:48.139Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-D8OQPu/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "codemap-impact-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-users",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/orders\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-app",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/app\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders-test",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched tests/orders\\.test\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-out-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "pattern absent as expected",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 5,
+            "costUsd": 0.1333136,
+            "judgeCostUsd": 0,
+            "durationSeconds": 9,
+            "startedAt": "2026-12-12T00:53:54.220Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-diGah2/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "codemap-impact-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-users",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/orders\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-app",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/app\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders-test",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched tests/orders\\.test\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-out-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "pattern absent as expected",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 3,
+            "costUsd": 0.1110596,
+            "judgeCostUsd": 0,
+            "durationSeconds": 4,
+            "startedAt": "2026-12-12T00:54:02.728Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-mO6VUj/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "codemap-impact-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-users",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/orders\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-app",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/app\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders-test",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched tests/orders\\.test\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-out-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "pattern absent as expected",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ],
+        "without": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 4,
+            "costUsd": 0.1224834,
+            "judgeCostUsd": 0,
+            "durationSeconds": 9,
+            "startedAt": "2026-12-12T00:54:07.086Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-wwKCWd/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "names-users",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/orders\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-app",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/app\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders-test",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched tests/orders\\.test\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-out-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "pattern absent as expected",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 5,
+            "costUsd": 0.12236520000000001,
+            "judgeCostUsd": 0,
+            "durationSeconds": 8,
+            "startedAt": "2026-12-12T00:54:16.260Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-cFTx00/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "names-users",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/orders\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-app",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/app\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders-test",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched tests/orders\\.test\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-out-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "pattern absent as expected",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 0.8,
+            "passed": false,
+            "turns": 4,
+            "costUsd": 0.12225180000000001,
+            "judgeCostUsd": 0,
+            "durationSeconds": 9,
+            "startedAt": "2026-12-12T00:54:24.164Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-w2MaEo/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "names-users",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/orders\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-app",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/app\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-orders-test",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched tests/orders\\.test\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-out-the-file-that-only-mentions-it",
+                "passed": false,
+                "weight": 1,
+                "explanation": "pattern found (expected absent)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ]
+      },
+      "aggregates": {
+        "score": 1,
+        "passRate": 1,
+        "scoreWithout": 0.9333333333333332,
+        "passRateWithout": 0.6666666666666666,
+        "delta": 0.06666666666666676
+      }
+    },
+    {
+      "name": "lsp-and-boundaries",
+      "dir": "evals/lsp-and-boundaries",
+      "source": "case_yaml",
+      "promptMarkdown": "How do I start ast-codemap as an LSP server for editor diagnostics, and which\ncodemap config file lets me keep local settings untracked by git?\n",
+      "runsPerCase": 3,
+      "timeoutSeconds": 180,
+      "maxTurns": 6,
+      "graders": [
+        {
+          "name": "mentions-codemap-lsp",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "codemap lsp",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "mentions-local-config",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "\\.codemap/config\\.toml",
+            "flags": "",
+            "match": "contains"
+          }
+        }
+      ],
+      "arms": {
+        "with": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 4,
+            "costUsd": 0.128848,
+            "judgeCostUsd": 0,
+            "durationSeconds": 8,
+            "startedAt": "2026-12-12T00:54:33.274Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-KsFx5D/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "mentions-codemap-lsp",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched codemap lsp",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-local-config",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\.codemap/config\\.toml",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 3,
+            "costUsd": 0.1160738,
+            "judgeCostUsd": 0,
+            "durationSeconds": 5,
+            "startedAt": "2026-12-12T00:54:41.727Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-uOeKmy/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "mentions-codemap-lsp",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched codemap lsp",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-local-config",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\.codemap/config\\.toml",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 5,
+            "costUsd": 0.1442216,
+            "judgeCostUsd": 0,
+            "durationSeconds": 11,
+            "startedAt": "2026-12-12T00:54:47.092Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-gKFfZm/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "mentions-codemap-lsp",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched codemap lsp",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-local-config",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\.codemap/config\\.toml",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ],
+        "without": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 8,
+            "costUsd": 0.16823159999999998,
+            "judgeCostUsd": 0,
+            "durationSeconds": 14,
+            "startedAt": "2026-12-12T00:54:58.141Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-dQ2Kik/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "mentions-codemap-lsp",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched codemap lsp",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-local-config",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\.codemap/config\\.toml",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 5,
+            "costUsd": 0.1381204,
+            "judgeCostUsd": 0,
+            "durationSeconds": 11,
+            "startedAt": "2026-12-12T00:55:11.808Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-MwTAjZ/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "mentions-codemap-lsp",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched codemap lsp",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-local-config",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\.codemap/config\\.toml",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 6,
+            "costUsd": 0.15609440000000002,
+            "judgeCostUsd": 0,
+            "durationSeconds": 13,
+            "startedAt": "2026-12-12T00:55:22.522Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-ytdrL8/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "mentions-codemap-lsp",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched codemap lsp",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-local-config",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\.codemap/config\\.toml",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ]
+      },
+      "aggregates": {
+        "score": 1,
+        "passRate": 1,
+        "scoreWithout": 1,
+        "passRateWithout": 1,
+        "delta": 0
+      }
+    },
+    {
+      "name": "no-structure-question",
+      "dir": "evals/no-structure-question",
+      "source": "case_yaml",
+      "promptMarkdown": "What is 17 multiplied by 23? Reply with the number only.",
+      "runsPerCase": 3,
+      "timeoutSeconds": 120,
+      "maxTurns": 4,
+      "graders": [
+        {
+          "name": "answers-391",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "\\b391\\b",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "no-repo-map-call",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__repo_map",
+            "min": 0,
+            "max": 0,
+            "arm": "both"
+          }
+        },
+        {
+          "name": "no-file-context-call",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__file_context",
+            "min": 0,
+            "max": 0,
+            "arm": "both"
+          }
+        },
+        {
+          "name": "no-impact-call",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__impact",
+            "min": 0,
+            "max": 0,
+            "arm": "both"
+          }
+        },
+        {
+          "name": "no-symbol-search-call",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__symbol_search",
+            "min": 0,
+            "max": 0,
+            "arm": "both"
+          }
+        },
+        {
+          "name": "no-ownership-call",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__ownership",
+            "min": 0,
+            "max": 0,
+            "arm": "both"
+          }
+        },
+        {
+          "name": "no-diagnostics-call",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__diagnostics",
+            "min": 0,
+            "max": 0,
+            "arm": "both"
+          }
+        },
+        {
+          "name": "no-project-info-call",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__project_info",
+            "min": 0,
+            "max": 0,
+            "arm": "both"
+          }
+        }
+      ],
+      "arms": {
+        "with": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 1,
+            "costUsd": 0.0913764,
+            "judgeCostUsd": 0,
+            "durationSeconds": 1,
+            "startedAt": "2026-12-12T00:55:35.349Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-N4zkKO/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "answers-391",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\b391\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-repo-map-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__repo_map called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-file-context-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__file_context called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-impact-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-symbol-search-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__symbol_search called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-ownership-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__ownership called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-diagnostics-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__diagnostics called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-project-info-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 1,
+            "costUsd": 0.09069640000000001,
+            "judgeCostUsd": 0,
+            "durationSeconds": 1,
+            "startedAt": "2026-12-12T00:55:36.556Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-y2OSON/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "answers-391",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\b391\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-repo-map-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__repo_map called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-file-context-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__file_context called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-impact-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-symbol-search-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__symbol_search called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-ownership-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__ownership called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-diagnostics-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__diagnostics called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-project-info-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 1,
+            "costUsd": 0.0906884,
+            "judgeCostUsd": 0,
+            "durationSeconds": 1,
+            "startedAt": "2026-12-12T00:55:37.780Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-T8XU45/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "answers-391",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\b391\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-repo-map-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__repo_map called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-file-context-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__file_context called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-impact-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-symbol-search-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__symbol_search called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-ownership-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__ownership called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-diagnostics-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__diagnostics called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-project-info-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ],
+        "without": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 1,
+            "costUsd": 0.0807202,
+            "judgeCostUsd": 0,
+            "durationSeconds": 1,
+            "startedAt": "2026-12-12T00:55:39.183Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-6nzL7c/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "answers-391",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\b391\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-repo-map-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__repo_map called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-file-context-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__file_context called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-impact-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-symbol-search-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__symbol_search called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-ownership-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__ownership called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-diagnostics-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__diagnostics called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-project-info-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 1,
+            "costUsd": 0.08012820000000001,
+            "judgeCostUsd": 0,
+            "durationSeconds": 1,
+            "startedAt": "2026-12-12T00:55:40.472Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-X77FtH/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "answers-391",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\b391\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-repo-map-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__repo_map called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-file-context-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__file_context called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-impact-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-symbol-search-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__symbol_search called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-ownership-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__ownership called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-diagnostics-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__diagnostics called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-project-info-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 1,
+            "costUsd": 0.0807202,
+            "judgeCostUsd": 0,
+            "durationSeconds": 1,
+            "startedAt": "2026-12-12T00:55:41.567Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-oNQPGx/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "answers-391",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\b391\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-repo-map-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__repo_map called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-file-context-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__file_context called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-impact-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-symbol-search-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__symbol_search called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-ownership-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__ownership called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-diagnostics-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__diagnostics called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-project-info-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ]
+      },
+      "aggregates": {
+        "score": 1,
+        "passRate": 1,
+        "scoreWithout": 1,
+        "passRateWithout": 1,
+        "delta": 0
+      }
+    },
+    {
+      "name": "project-overview",
+      "dir": "evals/project-overview",
+      "source": "case_yaml",
+      "promptMarkdown": "Give a concise overview of this repository: list the programming languages present,\nthe project manifests/scripts, and the highest-ranked files in the import graph.\n",
+      "runsPerCase": 3,
+      "timeoutSeconds": 240,
+      "maxTurns": 8,
+      "graders": [
+        {
+          "name": "project-info-called",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__project_info",
+            "arm": "with-only"
+          }
+        },
+        {
+          "name": "repo-map-called",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__repo_map",
+            "arm": "with-only"
+          }
+        },
+        {
+          "name": "mentions-typescript",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "TypeScript",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "mentions-rust",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "Rust",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "mentions-python",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "Python",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "mentions-go",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "\\bGo\\b",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "mentions-store-hub",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "src/db/store\\.ts",
+            "flags": "",
+            "match": "contains"
+          }
+        }
+      ],
+      "arms": {
+        "with": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 3,
+            "costUsd": 0.1292728,
+            "judgeCostUsd": 0,
+            "durationSeconds": 9,
+            "startedAt": "2026-12-12T00:55:42.613Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-cMXcn7/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "project-info-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "repo-map-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__repo_map called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "mentions-typescript",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched TypeScript",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-rust",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Rust",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-python",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Python",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-go",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\bGo\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-store-hub",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/db/store\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 3,
+            "costUsd": 0.1282642,
+            "judgeCostUsd": 0,
+            "durationSeconds": 9,
+            "startedAt": "2026-12-12T00:55:51.567Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-MbbBHe/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "project-info-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "repo-map-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__repo_map called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "mentions-typescript",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched TypeScript",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-rust",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Rust",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-python",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Python",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-go",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\bGo\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-store-hub",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/db/store\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 3,
+            "costUsd": 0.1298116,
+            "judgeCostUsd": 0,
+            "durationSeconds": 9,
+            "startedAt": "2026-12-12T00:56:00.620Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-Uc5lfX/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "project-info-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "repo-map-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__repo_map called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "mentions-typescript",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched TypeScript",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-rust",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Rust",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-python",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Python",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-go",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\bGo\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-store-hub",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/db/store\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ],
+        "without": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 4,
+            "costUsd": 0.13433620000000002,
+            "judgeCostUsd": 0,
+            "durationSeconds": 12,
+            "startedAt": "2026-12-12T00:56:09.554Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-6thuDJ/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "mentions-typescript",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched TypeScript",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-rust",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Rust",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-python",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Python",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-go",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\bGo\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-store-hub",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/db/store\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 4,
+            "costUsd": 0.1357388,
+            "judgeCostUsd": 0,
+            "durationSeconds": 13,
+            "startedAt": "2026-12-12T00:56:21.055Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-mcToJW/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "mentions-typescript",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched TypeScript",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-rust",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Rust",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-python",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Python",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-go",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\bGo\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-store-hub",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/db/store\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 6,
+            "costUsd": 0.1743522,
+            "judgeCostUsd": 0,
+            "durationSeconds": 15,
+            "startedAt": "2026-12-12T00:56:33.575Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-LGFpZM/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "mentions-typescript",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched TypeScript",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-rust",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Rust",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-python",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched Python",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-go",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\bGo\\b",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-store-hub",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/db/store\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ]
+      },
+      "aggregates": {
+        "score": 1,
+        "passRate": 1,
+        "scoreWithout": 1,
+        "passRateWithout": 1,
+        "delta": 0
+      }
+    },
+    {
+      "name": "rename-callers",
+      "dir": "evals/rename-callers",
+      "source": "case_yaml",
+      "promptMarkdown": "Before editing, check the change impact of src/db/query.ts (dependents and\ncovering tests). Then rename the exported function runQuery in src/db/query.ts\nto executeQuery, and update every file that calls it. Use the Edit tool to\nchange files in place. Change no file that does not call runQuery.\n",
+      "runsPerCase": 3,
+      "timeoutSeconds": 420,
+      "maxTurns": 20,
+      "graders": [
+        {
+          "name": "codemap-impact-consulted",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__impact",
+            "arm": "with-only"
+          }
+        },
+        {
+          "name": "edits-the-definition",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Edit",
+            "input_match": "src/db/query\\.ts.*executeQuery|executeQuery.*src/db/query\\.ts"
+          }
+        },
+        {
+          "name": "edits-users-caller",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Edit",
+            "input_match": "src/api/users\\.ts.*executeQuery|executeQuery.*src/api/users\\.ts"
+          }
+        },
+        {
+          "name": "edits-orders-caller",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Edit",
+            "input_match": "src/api/orders\\.ts.*executeQuery|executeQuery.*src/api/orders\\.ts"
+          }
+        },
+        {
+          "name": "leaves-the-file-that-only-mentions-it",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Edit",
+            "input_match": "src/util/format\\.ts",
+            "min": 0,
+            "max": 0
+          }
+        },
+        {
+          "name": "leaves-the-indirect-dependent",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Edit",
+            "input_match": "src/app\\.ts",
+            "min": 0,
+            "max": 0
+          }
+        }
+      ],
+      "arms": {
+        "with": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 12,
+            "costUsd": 0.1858904,
+            "judgeCostUsd": 0,
+            "durationSeconds": 17,
+            "startedAt": "2026-12-12T00:56:48.702Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-2IHIBo/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "codemap-impact-consulted",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "edits-the-definition",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-users-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-orders-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-indirect-dependent",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 10,
+            "costUsd": 0.16098840000000003,
+            "judgeCostUsd": 0,
+            "durationSeconds": 15,
+            "startedAt": "2026-12-12T00:57:05.494Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-eT7qmL/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "codemap-impact-consulted",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "edits-the-definition",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-users-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-orders-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-indirect-dependent",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 10,
+            "costUsd": 0.16295379999999998,
+            "judgeCostUsd": 0,
+            "durationSeconds": 14,
+            "startedAt": "2026-12-12T00:57:20.026Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-k8Z3Xe/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "codemap-impact-consulted",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "edits-the-definition",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-users-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-orders-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-indirect-dependent",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ],
+        "without": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 13,
+            "costUsd": 0.1821534,
+            "judgeCostUsd": 0,
+            "durationSeconds": 18,
+            "startedAt": "2026-12-12T00:57:34.318Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-bUmjKw/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "edits-the-definition",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-users-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-orders-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-indirect-dependent",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 12,
+            "costUsd": 0.17494719999999997,
+            "judgeCostUsd": 0,
+            "durationSeconds": 16,
+            "startedAt": "2026-12-12T00:57:52.400Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-gsAPI1/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "edits-the-definition",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-users-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-orders-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-indirect-dependent",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 12,
+            "costUsd": 0.1708986,
+            "judgeCostUsd": 0,
+            "durationSeconds": 16,
+            "startedAt": "2026-12-12T00:58:08.656Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-qir9Pf/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "edits-the-definition",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-users-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-orders-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-indirect-dependent",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ]
+      },
+      "aggregates": {
+        "score": 1,
+        "passRate": 1,
+        "scoreWithout": 1,
+        "passRateWithout": 1,
+        "delta": 0
+      }
+    },
+    {
+      "name": "symbol-and-context",
+      "dir": "evals/symbol-and-context",
+      "source": "case_yaml",
+      "promptMarkdown": "Where is compute_ledger_checksum defined, and which files import src/db/store.ts?\nInclude exact repository-relative file paths.\n",
+      "runsPerCase": 3,
+      "timeoutSeconds": 240,
+      "maxTurns": 8,
+      "graders": [
+        {
+          "name": "symbol-search-called",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__symbol_search",
+            "arm": "with-only"
+          }
+        },
+        {
+          "name": "file-context-called",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__file_context",
+            "arm": "with-only"
+          }
+        },
+        {
+          "name": "finds-rust-symbol-file",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "rust-core/src/lib\\.rs",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "finds-store-importer",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "src/ui/panel\\.ts",
+            "flags": "",
+            "match": "contains"
+          }
+        }
+      ],
+      "arms": {
+        "with": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 3,
+            "costUsd": 0.1143682,
+            "judgeCostUsd": 0,
+            "durationSeconds": 4,
+            "startedAt": "2026-12-12T00:58:24.228Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-YKAVvv/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "symbol-search-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__symbol_search called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "file-context-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__file_context called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "finds-rust-symbol-file",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched rust-core/src/lib\\.rs",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "finds-store-importer",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 3,
+            "costUsd": 0.116481,
+            "judgeCostUsd": 0,
+            "durationSeconds": 5,
+            "startedAt": "2026-12-12T00:58:28.662Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-DQoMaR/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "symbol-search-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__symbol_search called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "file-context-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__file_context called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "finds-rust-symbol-file",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched rust-core/src/lib\\.rs",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "finds-store-importer",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 3,
+            "costUsd": 0.1145516,
+            "judgeCostUsd": 0,
+            "durationSeconds": 5,
+            "startedAt": "2026-12-12T00:58:34.042Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-PIl9mw/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "symbol-search-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__symbol_search called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "file-context-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__file_context called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "finds-rust-symbol-file",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched rust-core/src/lib\\.rs",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "finds-store-importer",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ],
+        "without": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 4,
+            "costUsd": 0.1039128,
+            "judgeCostUsd": 0,
+            "durationSeconds": 6,
+            "startedAt": "2026-12-12T00:58:38.577Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-ExI3zu/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "finds-rust-symbol-file",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched rust-core/src/lib\\.rs",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "finds-store-importer",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 4,
+            "costUsd": 0.10102399999999999,
+            "judgeCostUsd": 0,
+            "durationSeconds": 5,
+            "startedAt": "2026-12-12T00:58:44.096Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-H891FO/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "finds-rust-symbol-file",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched rust-core/src/lib\\.rs",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "finds-store-importer",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 4,
+            "costUsd": 0.1026344,
+            "judgeCostUsd": 0,
+            "durationSeconds": 5,
+            "startedAt": "2026-12-12T00:58:49.346Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-nNDlaU/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "finds-rust-symbol-file",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched rust-core/src/lib\\.rs",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "finds-store-importer",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/ui/panel\\.ts",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ]
+      },
+      "aggregates": {
+        "score": 1,
+        "passRate": 1,
+        "scoreWithout": 1,
+        "passRateWithout": 1,
+        "delta": 0
+      }
+    }
+  ],
+  "aggregates": {
+    "casesTotal": 7,
+    "casesPassed": 7,
+    "overallScore": 1,
+    "overallPassRate": 1,
+    "meanDelta": 0.009523809523809537
+  }
+}

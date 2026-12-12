@@ -37,11 +37,10 @@ onComponentPage("[data-cm-prompt-root]", (root) => {
   function resetCopyState(): void {
     window.clearTimeout(copyTimer);
     copyLabel.textContent = `Copy ${activeShortName} prompt`;
-    copyButton.setAttribute("aria-label", `Copy ${activeShortName} setup prompt`);
     copyIcon.classList.remove("hidden");
     checkIcon.classList.add("hidden");
     termCopyLabel.textContent = "Copy";
-    termCopyButton.setAttribute("aria-label", `Copy ${activeShortName} setup prompt`);
+    termCopyButton.setAttribute("aria-label", `Copy ${activeShortName} prompt`);
   }
 
   function selectAgent(tab: Element, focusTab: boolean): void {
@@ -72,7 +71,10 @@ onComponentPage("[data-cm-prompt-root]", (root) => {
       await navigator.clipboard.writeText(promptText(root, agentId));
     } catch (error: unknown) {
       copyLabel.textContent = "Copy failed";
+      termCopyLabel.textContent = "Copy failed";
       console.error("Setup prompt copy failed", error);
+      window.clearTimeout(copyTimer);
+      copyTimer = window.setTimeout(resetCopyState, COPIED_MS);
       return;
     }
     copyLabel.textContent = `Copied ${activeShortName} prompt`;

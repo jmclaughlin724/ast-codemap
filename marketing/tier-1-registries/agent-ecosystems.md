@@ -13,13 +13,13 @@ Copy-paste PR entries, Discord `#showcase` posts, and editor recipes tailored to
 - **Exact Entry:**
 
 ```markdown
-- [ast-codemap](https://github.com/jmclaughlin724/ast-codemap) - Native Claude Code marketplace plugin (`claude plugin marketplace add jmclaughlin724/ast-codemap`) shipping 7 read-only MCP tools and automatic lifecycle hooks (`SessionStart`, `PreToolUse`, `PostToolUse`) backed by a local Rust + SQLite v3 AST/git graph. Cuts Claude Code turns and tokens on `facebook/react` ([benchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks)).
+- [ast-codemap](https://github.com/jmclaughlin724/ast-codemap) - Native Claude Code marketplace plugin (`claude plugin marketplace add jmclaughlin724/ast-codemap`) shipping 7 read-only MCP tools and automatic lifecycle hooks (`SessionStart`, `PreToolUse`, `PostToolUse`) backed by a local Rust + SQLite AST/git graph. Cuts Claude Code turns and tokens on `facebook/react` ([benchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks)).
 ```
 
 ### Claude Developers Discord `#showcase` Post
 
 ````markdown
-Built **ast-codemap** (`v0.3.1`) — a local Rust + SQLite plugin for Claude Code (7 read-only MCP tools + automatic `SessionStart` / `PreToolUse` / `PostToolUse` lifecycle hooks) so Claude stops burning turns grepping blind across `index.ts` barrels and workspace packages.
+Built **ast-codemap** (`v0.4.0`) — a local Rust + SQLite plugin for Claude Code (7 read-only MCP tools + automatic `SessionStart` / `PreToolUse` / `PostToolUse` lifecycle hooks) so Claude stops burning turns grepping blind across `index.ts` barrels and workspace packages.
 
 **Headless A/B benchmark on `facebook/react` (Claude Code with Opus):**
 
@@ -35,93 +35,95 @@ Built **ast-codemap** (`v0.3.1`) — a local Rust + SQLite plugin for Claude Cod
 claude plugin marketplace add jmclaughlin724/ast-codemap
 claude plugin install --scope user ast-codemap@ast-codemap
 ```
-````
 
 Then run `codemap init --local` (zero repo footprint) or `codemap init` (team `.codemap.toml`) inside any TS/JS, Rust, Python, or Go repo. No Rust toolchain required — the plugin launcher auto-downloads and SHA-256-verifies the prebuilt binary.
 
 Repo: https://github.com/jmclaughlin724/ast-codemap
 Benchmarks & docs: https://jmclaughlin724.github.io/ast-codemap/benchmarks
-
 ````
 
 ---
 
 ## 2. Nous Hermes Agent (Nous Research Discord `#hermes` / `#showcase`)
 
-> **Why this converts well:** `ast-codemap` ships a native portable `Agent Plugins v1` bundle (`plugin.json` + `mcp.json` + `skills/ast-codemap/SKILL.md`) and showed its **largest total token reduction of the four harnesses** on Hermes in the stored runs ([agent table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks)).
+> **Why this converts well:** `ast-codemap` ships a native portable `Agent Plugins v1` bundle (`hermes/ast-codemap/` with `plugin.json` + `mcp.json` + `skills/ast-codemap/SKILL.md`) and showed its **largest total token reduction of the four harnesses** on Hermes in the stored runs ([agent table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks)).
 
-```markdown
-Shipped **ast-codemap v0.3.1** as a portable **Agent Plugins v1** package for **Nous Hermes Agent** (`hermes plugins install jmclaughlin724/ast-codemap`).
+````markdown
+Shipped **ast-codemap v0.4.0** as a portable **Agent Plugins v1** package for **Nous Hermes Agent** (`hermes/ast-codemap/`).
 
-It gives Hermes a fully local Rust + SQLite v3 AST import graph, PageRank architecture hubs, transitive blast radius, covering tests, `CODEOWNERS`, and rename-aware git co-change coupling across TypeScript, JavaScript, Rust, Python, Go, and SQL — zero cloud calls, zero daemon.
+It gives Hermes a fully local Rust + SQLite AST import graph, PageRank architecture hubs, transitive blast radius, covering tests, `CODEOWNERS`, and rename-aware git co-change coupling across TypeScript, JavaScript, Rust, Python, and Go (plus `.sql` and other tracked files via `sqlx::query_file*!`, `include_str!`, `//go:embed`, and git co-change history) — zero cloud calls, zero daemon.
 
 **Headless Hermes A/B results on `facebook/react`:**
+
 - Total tokens: **far fewer**
 - Fresh + output tokens: **far fewer**
 - Wall time: **shorter** (Symbol Lookup saw the largest token and wall-time savings)
 - Every figure, with the Hermes version and model: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
-**Install:**
+**Install (pinned to the newest release tag commit):**
+
 ```bash
-hermes plugins install jmclaughlin724/ast-codemap
+COMMIT=$(git ls-remote https://github.com/jmclaughlin724/ast-codemap.git 'refs/tags/v0.4.0^{}' | cut -f1)
+hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$COMMIT"
 hermes plugins enable ast-codemap
-````
+```
 
 Repo: https://github.com/jmclaughlin724/ast-codemap
 Full benchmark methodology & scripts: https://jmclaughlin724.github.io/ast-codemap/benchmarks
-
 ````
 
 ---
 
 ## 3. OpenAI Codex Community / Forum Showcase
 
-```markdown
-**ast-codemap v0.3.1 — Local Rust AST blast-radius, covering tests & git co-change plugin for OpenAI Codex**
+````markdown
+**ast-codemap v0.4.0 — Local Rust AST blast-radius, covering tests & git co-change plugin for OpenAI Codex**
 
 When Codex researches a large monorepo with read-only shell grep loops, indirect imports behind `index.ts` barrels and workspace packages force multi-turn scans that still miss most callers.
 
-`ast-codemap` parses TS/JS, Rust, Python, and Go plus git history for every tracked file into a local SQLite v3 index (fast incremental resync) and ships an **Agent Plugins v1.0.0** `plugin.json` (`extensions["com.openai"]`) + `.claude-plugin/marketplace.json` bundle plus a generated `--agent codex` hook wire contract.
+`ast-codemap` parses TS/JS, Rust, Python, and Go plus git history for every tracked file into a local SQLite WAL index (`index-v6.sqlite3`, fast incremental resync) and ships an **Agent Plugins v1.0.0** `codex/ast-codemap/plugin.json` (`extensions["com.openai"]`) + `.agents/plugins/marketplace.json` bundle plus a generated `--agent codex` hook wire contract (with Unix `command` and Windows `commandWindows`).
 
 **Headless `codex exec` A/B results on `facebook/react`:**
+
 - Blast Radius (`Pipeline.ts`): **far fewer tokens** and **faster**
 - Multi-task aggregate: **fewer tokens** and **faster**
 - Wire-size bonus: we tuned `codemap mcp` specifically after noticing Codex serializes both `content` and `structuredContent`, shrinking `repo_map` RPC payloads.
 - Every figure: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
 **Install:**
+
 ```bash
 codex plugin marketplace add jmclaughlin724/ast-codemap
 codex plugin add ast-codemap@ast-codemap
-````
+```
 
 Repo & docs: https://github.com/jmclaughlin724/ast-codemap · https://jmclaughlin724.github.io/ast-codemap/integrations
-
 ````
 
 ---
 
 ## 4. Google Antigravity Community Showcase
 
-```markdown
-**ast-codemap v0.3.1 — Native Antigravity plugin for instant AST blast radius, PageRank hubs & git co-changes**
+````markdown
+**ast-codemap v0.4.0 — Native Antigravity plugin for local AST blast radius, PageRank hubs & git co-changes**
 
-`ast-codemap` ships an isolated `antigravity/ast-codemap/plugin.json` bundle (passing `agy plugin validate --strict`), 7 read-only MCP tools, and the `/ast-codemap` skill backed by a single local Rust + SQLite v3 binary (`0` cloud bytes).
+`ast-codemap` ships an isolated `antigravity/ast-codemap/` bundle (`plugin.json`, `mcp_config.json`, `hooks.json`, and `skills/ast-codemap/SKILL.md`, passing `agy plugin validate --strict`), 7 read-only MCP tools, `SessionStart` / `PostToolUse` / `PostInvocation` lifecycle hooks, and the `/ast-codemap` skill backed by a single local Rust + SQLite binary (`0` cloud bytes).
 
 **Headless `agy` A/B results on `facebook/react`:**
+
 - Blast Radius (`Pipeline.ts`): **far fewer tokens**, **faster**, and no disk spillovers
 - 3-task aggregate: **fewer tokens** and **faster**
 - Every figure, with the `agy` version and model: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
-**Install:**
+**Install (pinned to the release tag):**
+
 ```bash
-git clone https://github.com/jmclaughlin724/ast-codemap.git ~/.local/share/ast-codemap
+git clone --depth 1 --branch v0.4.0 https://github.com/jmclaughlin724/ast-codemap.git ~/.local/share/ast-codemap
 agy plugin validate ~/.local/share/ast-codemap/antigravity/ast-codemap --strict
 agy plugin install ~/.local/share/ast-codemap/antigravity/ast-codemap
-````
+```
 
 Docs & reproducible benchmarks: https://jmclaughlin724.github.io/ast-codemap/benchmarks
-
 ````
 
 ---
@@ -129,20 +131,23 @@ Docs & reproducible benchmarks: https://jmclaughlin724.github.io/ast-codemap/ben
 ## 5. Cursor, Windsurf, Cline & Zed Community Forum Recipes
 
 ### Title
-`Give Cursor / Zed an instant local AST blast-radius, covering-test, and git co-change graph (single Rust binary, 0 cloud bytes)`
+
+`Give Cursor / Zed a local AST blast-radius, covering-test, and git co-change graph (single Rust binary, 0 cloud bytes)`
 
 ### Body
-```markdown
+
+````markdown
 If you work in a medium-to-large TypeScript, Rust, Python, or Go repo, you've probably seen your agent grep for a filename, miss everything imported through `index.ts` barrels or workspace packages, and skip half the relevant tests.
 
-I built **ast-codemap** (`MIT`, pure Rust + local SQLite v3, fast incremental sync) to give any MCP editor structural answers in one tool call:
+I built **ast-codemap** (`MIT`, pure Rust + local SQLite WAL, fast incremental sync) to give any MCP editor structural answers in one tool call:
 
 1. **Install the binary (no Rust toolchain needed):**
+
    ```bash
    brew install jmclaughlin724/tap/ast-codemap
    # or standalone installer:
    # curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
-````
+   ```
 
 2. **Initialize your repo locally (gitignored, zero repo footprint):**
 
@@ -180,7 +185,7 @@ I built **ast-codemap** (`MIT`, pure Rust + local SQLite v3, fast incremental sy
    }
    ```
 
-What it adds alongside your editor's LSP:
+What it adds alongside your editor's LSP (plus optional `codemap lsp` for live import & boundary diagnostics):
 
 - `repo_map` — PageRank-ranked architecture hubs with compact public signatures (a small fraction of the tokens of reading a package)
 - `impact` — Direct + transitive blast radius, covering tests, and `CODEOWNERS` reviewers
@@ -188,7 +193,4 @@ What it adds alongside your editor's LSP:
 - `diagnostics` — Load-time import cycles (ignores `import type`) and `.codemap.toml` `[[boundaries]]` checks
 
 Repo & reproducible `facebook/react` benchmarks: https://github.com/jmclaughlin724/ast-codemap
-
-```
-
-```
+````

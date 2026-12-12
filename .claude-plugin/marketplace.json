@@ -1,11 +1,11 @@
 {
   "name": "ast-codemap",
-  "description": "Give AI coding agents instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
+  "description": "Give AI coding agents AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
   "owner": { "name": "jmclaughlin724" },
   "plugins": [
     {
       "name": "ast-codemap",
-      "description": "Give AI coding agents instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
+      "description": "Give AI coding agents AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
       "source": {
         "source": "git-subdir",
         "url": "https://github.com/jmclaughlin724/ast-codemap.git",

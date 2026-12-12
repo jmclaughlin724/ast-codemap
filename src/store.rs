@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use rusqlite::{
-    Connection, OptionalExtension, Transaction, TransactionBehavior,
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
     types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef},
 };
 
@@ -35,6 +35,21 @@ impl Store {
             .pragma_update(None, "foreign_keys", "ON")
             .context("setting foreign_keys = ON")?;
         Ok(store)
+    }
+
+    pub fn open_readonly(path: &Path) -> Result<Option<Store>> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)
+            .with_context(|| format!("opening {} read-only", path.display()))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let store = Store { conn };
+        if store.user_version()? != SCHEMA_VERSION {
+            return Ok(None);
+        }
+        Ok(Some(store))
     }
 
     fn initialize(&mut self, path: &Path) -> Result<()> {
@@ -137,6 +152,10 @@ impl ImportKind {
                 | ImportKind::Go
                 | ImportKind::Include
         )
+    }
+
+    pub fn propagates(self) -> bool {
+        self != ImportKind::Mod
     }
 }
 

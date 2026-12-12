@@ -56,19 +56,16 @@
         "indexed_files": {
           "description": "AST-indexed source files after `inventory::sync` (`SyncReport::files`).",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "index_db_bytes": {
           "description": "Size of the SQLite index file on disk.",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "import_edges": {
           "description": "Resolved file-to-file import edges, one per importer and target pair (`graph::Graph`).",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         }
       },
@@ -85,13 +82,11 @@
         },
         "impact_ms": {
           "description": "Wall time of the one in-process `render::impact` call.",
-          "type": "number",
-          "format": "double"
+          "type": "number"
         },
         "impact_json_bytes": {
           "description": "Size of that call's result serialized as JSON.",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         }
       },
@@ -109,13 +104,11 @@
         "limit": {
           "description": "How many top-ranked files the map was asked for.",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "map_ms": {
           "description": "Wall time of the one in-process `render::repo_map` call.",
-          "type": "number",
-          "format": "double"
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -130,8 +123,7 @@
         },
         "search_ms": {
           "description": "Wall time of the one in-process `render::symbol_search` call.",
-          "type": "number",
-          "format": "double"
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -144,59 +136,49 @@
         "commits": {
           "description": "Commits the fixture holds.",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "pairs": {
           "description": "`.ts` and `.sql` pairs the fixture changes together.",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "found_pairs": {
           "description": "Fixture pairs codemap reported.",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "false_pairs": {
           "description": "Pairs codemap reported that the fixture does not hold.",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "recall_pct": {
           "description": "`found_pairs / pairs` in percent.",
-          "type": "number",
-          "format": "double"
+          "type": "number"
         },
         "git_log_pairs": {
           "description": "Fixture pairs that `git log --format= --name-only --full-diff -- <file>` listed, one call\nper `.ts` file of the fixture.",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "git_log_false_pairs": {
           "description": "Pairs those calls listed that the fixture does not hold.",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "git_log_recall_pct": {
           "description": "`git_log_pairs / pairs` in percent.",
-          "type": "number",
-          "format": "double"
+          "type": "number"
         },
         "git_log_calls": {
           "description": "`git log` calls the baseline made: one per `.ts` file of the fixture.",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "ownership_ms": {
           "description": "Wall time of the one in-process `render::ownership` call.",
-          "type": "number",
-          "format": "double"
+          "type": "number"
         },
         "strongest_pair": {
           "description": "The first pair of `Ownership::couplings`, which lists the strongest first.",
@@ -230,16 +212,13 @@
         },
         "degree": {
           "description": "Percent of the pair's average revisions in which both changed.",
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         },
         "shared_revisions": {
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         },
         "average_revisions": {
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         }
       },
       "required": ["a", "b", "degree", "shared_revisions", "average_revisions"]
@@ -253,12 +232,11 @@
         },
         "median_ms": {
           "description": "The median of `sample_measured_value / iteration_count` over the samples of\n`new/raw.csv`, in milliseconds.",
-          "type": "number",
-          "format": "double"
+          "type": "number"
         }
       },
-      "additionalProperties": false,
-      "required": ["name", "median_ms"]
+      "required": ["name", "median_ms"],
+      "additionalProperties": false
     }
   }
 }

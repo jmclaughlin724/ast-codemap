@@ -3,6 +3,12 @@
   "definitions": {
     "AntigravityEditFileArgs": {
       "properties": {
+        "Edits": {
+          "items": {
+            "$ref": "#/definitions/AntigravityEditFileEdit"
+          },
+          "type": "array"
+        },
         "Path": {
           "type": "string"
         },
@@ -13,7 +19,19 @@
           "type": "string"
         }
       },
-      "required": ["Path", "Target", "Replacement"],
+      "required": ["Path"],
+      "type": "object"
+    },
+    "AntigravityEditFileEdit": {
+      "properties": {
+        "Replacement": {
+          "type": "string"
+        },
+        "Target": {
+          "type": "string"
+        }
+      },
+      "required": ["Target", "Replacement"],
       "type": "object"
     },
     "AntigravityInjectStep": {
@@ -23,6 +41,61 @@
         }
       },
       "required": ["systemMessage"],
+      "type": "object"
+    },
+    "AntigravityPostInvocationInput": {
+      "properties": {
+        "artifactDirectoryPath": {
+          "type": "string"
+        },
+        "conversationId": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "PostInvocation",
+          "type": "string"
+        },
+        "initialNumSteps": {
+          "type": "number"
+        },
+        "invocationNum": {
+          "type": "number"
+        },
+        "lastUserInput": {
+          "type": "string"
+        },
+        "modelName": {
+          "type": "string"
+        },
+        "transcriptPath": {
+          "type": "string"
+        },
+        "workspacePaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["cwd", "hookEventName", "initialNumSteps", "invocationNum"],
+      "type": "object"
+    },
+    "AntigravityPostInvocationOutput": {
+      "properties": {
+        "injectSteps": {
+          "items": {
+            "$ref": "#/definitions/AntigravityInjectStep"
+          },
+          "type": "array"
+        },
+        "terminationBehavior": {
+          "enum": ["", "force_continue", "terminate"],
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "AntigravityPostToolUseInput": {

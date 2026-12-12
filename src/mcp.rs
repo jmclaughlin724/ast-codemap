@@ -8,7 +8,7 @@ use anyhow::{Context, Result, anyhow};
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::wrapper::{Json, Parameters},
-    model::{Implementation, ServerCapabilities, ServerConfig},
+    model::{Implementation, JsonObject, ServerCapabilities, ServerConfig},
     tool, tool_handler, tool_router,
     transport::stdio,
 };
@@ -19,7 +19,7 @@ use crate::{
     history,
     inventory::{Indexer, SymbolKind},
     render::{self, Ctx},
-    repo::Repo,
+    repo::{Repo, portable_schema_settings},
 };
 
 pub const MCP_REPO_MAP_DEFAULT_MAX_CHARS: usize = 10_000;
@@ -196,12 +196,36 @@ fn mcp_budget(requested: Option<usize>, default: usize) -> Option<usize> {
     Some(requested.unwrap_or(default).min(MCP_MAX_CHARS_CAP))
 }
 
+fn portable_mcp_schema<T: JsonSchema>(
+    settings: schemars::generate::SchemaSettings,
+) -> Arc<JsonObject> {
+    let mut schema = settings.into_generator().into_root_schema_for::<T>();
+    {
+        let obj = schema.ensure_object();
+        obj.remove("title");
+        obj.remove("description");
+    }
+    match serde_json::to_value(&schema) {
+        Ok(serde_json::Value::Object(map)) => Arc::new(map),
+        _ => Arc::new(std::mem::take(schema.ensure_object())),
+    }
+}
+
+pub fn portable_input_schema<T: JsonSchema>() -> Arc<JsonObject> {
+    portable_mcp_schema::<T>(portable_schema_settings())
+}
+
+pub fn portable_output_schema<T: JsonSchema>() -> Arc<JsonObject> {
+    portable_mcp_schema::<T>(portable_schema_settings().for_serialize())
+}
+
 #[tool_router]
 impl CodeMap {
     #[tool(
         description = "Files ranked by weighted importance in the import graph (PageRank, filtered to `focus` when given), each with direct/transitive dependent counts and a bounded declaration skeleton, plus scoped entry points and counts of import cycles, boundary violations, unresolved imports, and unparsed files.",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = rmcp::handler::server::tool::schema_for_output::<render::RepoMap>()
+        input_schema = portable_input_schema::<RepoMapArgs>(),
+        output_schema = portable_output_schema::<render::RepoMap>()
     )]
     async fn repo_map(
         &self,
@@ -218,7 +242,8 @@ impl CodeMap {
     #[tool(
         description = "One file's imports, external packages, unresolved imports, direct and transitive dependents, related tests, CODEOWNERS owners, main developer by commits, files that change in the same commits, and its definitions. Works on any non-ignored work-tree file (code, SQL, docs/glossaries, schemas, configs).",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = rmcp::handler::server::tool::schema_for_output::<render::FileContext>()
+        input_schema = portable_input_schema::<PathArgs>(),
+        output_schema = portable_output_schema::<render::FileContext>()
     )]
     async fn file_context(
         &self,
@@ -234,7 +259,8 @@ impl CodeMap {
     #[tool(
         description = "Pure AST definitions (functions, methods, classes, structs, enums, traits, interfaces, types, variables — excluding ESM imports and CommonJS require bindings) whose name contains `query`, with file, line, and compact signature. Supports `kind`, `path_prefix`, `exported_only`, and `limit`. For references to a symbol, use the LSP tool.",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = rmcp::handler::server::tool::schema_for_output::<render::SymbolHits>()
+        input_schema = portable_input_schema::<SymbolArgs>(),
+        output_schema = portable_output_schema::<render::SymbolHits>()
     )]
     async fn symbol_search(
         &self,
@@ -258,7 +284,8 @@ impl CodeMap {
     #[tool(
         description = "What a change affects: exact total and direct dependent counts, depth-grouped files that depend on the changed files at any depth, all covering test suites, and CODEOWNERS reviewers. Defaults to uncommitted changes; `base` adds changes since the merge base with that revision.",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = rmcp::handler::server::tool::schema_for_output::<render::Impact>()
+        input_schema = portable_input_schema::<ImpactArgs>(),
+        output_schema = portable_output_schema::<render::Impact>()
     )]
     async fn impact(
         &self,
@@ -274,7 +301,8 @@ impl CodeMap {
     #[tool(
         description = "Ownership and change history across all non-ignored work-tree files (code, SQL, docs/glossaries, configs): files by commit count (hotspots) with CODEOWNERS owners and main developer, and logically coupled file pairs (code-maat coupling).",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = rmcp::handler::server::tool::schema_for_output::<render::Ownership>()
+        input_schema = portable_input_schema::<PrefixArgs>(),
+        output_schema = portable_output_schema::<render::Ownership>()
     )]
     async fn ownership(
         &self,
@@ -288,9 +316,10 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Repository-level problems: load-time import cycles, .codemap.toml boundary-rule violations, internal imports that do not resolve, unparsed source files, CODEOWNERS syntax errors, and index limitations. Type and syntax errors come from the LSP tool.",
+        description = "Repository-level problems: load-time import cycles (`import_cycles`), .codemap.toml boundary-rule violations (`boundary_violations`), internal imports that do not resolve (`unresolved_imports`), unparsed source files (`unparsed_files`), recovered syntax errors (`parse_errors`), CODEOWNERS syntax errors (`codeowners_errors`), and index limitations (`index_notes`). Type errors come from the LSP tool.",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = rmcp::handler::server::tool::schema_for_output::<render::Diagnostics>()
+        input_schema = portable_input_schema::<PrefixArgs>(),
+        output_schema = portable_output_schema::<render::Diagnostics>()
     )]
     async fn diagnostics(
         &self,
@@ -304,9 +333,10 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Branch, HEAD, changed files, file counts per parsed language plus non-code tracked files, and every manifest (package.json, Cargo.toml, pyproject.toml, go.mod, go.work) with its runner, scripts, entry points, and workspace members.",
+        description = "Branch, HEAD, changed files, file counts per parsed language plus non-code tracked files, and every manifest (package.json, Cargo.toml, pyproject.toml, go.mod) with its runner, scripts, entry points, and workspace members.",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = rmcp::handler::server::tool::schema_for_output::<render::ProjectInfo>()
+        input_schema = portable_input_schema::<RepoArgs>(),
+        output_schema = portable_output_schema::<render::ProjectInfo>()
     )]
     async fn project_info(
         &self,

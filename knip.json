@@ -1,0 +1,25 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "blume.config.ts",
+    "components/scripts/**/*.ts",
+    "scripts/*.mts",
+    "scripts/report-types.ts",
+    ".claude/hooks/**/*.mts"
+  ],
+  "project": ["components/scripts/**/*.ts", "scripts/**/*.{ts,mts}", ".claude/hooks/**/*.{ts,mts}"],
+  "ignoreDependencies": ["@ast-grep/cli", "oxc-transform-react"],
+  "ignoreBinaries": [
+    "actionlint",
+    "agy",
+    "ffmpeg",
+    "ffprobe",
+    "go",
+    "hermes",
+    "hyperfine",
+    "java",
+    "ruff",
+    "rust-analyzer",
+    "zizmor"
+  ]
+}

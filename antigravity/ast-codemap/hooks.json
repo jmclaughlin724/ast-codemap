@@ -61,5 +61,14 @@
         ]
       }
     ]
+  },
+  "ast-codemap-post-invocation": {
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "./scripts/codemap hook --agent antigravity post-invocation",
+        "timeout": 15
+      }
+    ]
   }
 }

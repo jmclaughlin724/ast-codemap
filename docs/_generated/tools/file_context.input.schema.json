@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "required": ["path"],
   "type": "object",
   "properties": {
     "path": {
@@ -8,13 +7,27 @@
       "type": "string"
     },
     "repo": {
-      "type": ["string", "null"]
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "max_chars": {
       "description": "Upper bound on structured result size in characters (default 16000; omit unless truncated).",
-      "type": ["integer", "null"],
-      "format": "uint",
-      "minimum": 0
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
-  }
+  },
+  "required": ["path"]
 }

@@ -26,10 +26,10 @@ brew install jmclaughlin724/tap/ast-codemap
 # Alias also supported: brew install jmclaughlin724/tap/codemap
 ```
 
-### Generate Live SHA-256 Values from Release `v0.3.1`
+### Generate Live SHA-256 Values from Release `v0.4.0`
 
 ```bash
-curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.3.1/SHA256SUMS
+curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.4.0/SHA256SUMS
 ```
 
 ### `Formula/ast-codemap.rb` (`jmclaughlin724/homebrew-tap`)
@@ -38,26 +38,26 @@ curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.3.
 class AstCodemap < Formula
   desc "Local AST import graph, blast radius, tests, CODEOWNERS & git history for AI"
   homepage "https://jmclaughlin724.github.io/ast-codemap"
-  version "0.3.1"
+  version "0.4.0"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-apple-darwin.tar.gz"
-      sha256 "e615d61e35fc06619e27d9325706f736476f0ab0358e798ff8e853e7e63c7f30"
+      sha256 "<SHA256 from v0.4.0 SHA256SUMS>"
     else
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-apple-darwin.tar.gz"
-      sha256 "9967419115b36753c6b48d98bdfcfc661477b07ca4a86c53afa1c5ecf6d8d9bf"
+      sha256 "<SHA256 from v0.4.0 SHA256SUMS>"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "14402f902addc4fd5f83f898d4e78b80c30e074ca61408a92558e5766974592b"
+      sha256 "<SHA256 from v0.4.0 SHA256SUMS>"
     else
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "3b15fd7f4ec67507ab11b1d712c314b943e5e7409f062311c2244551edecc544"
+      sha256 "<SHA256 from v0.4.0 SHA256SUMS>"
     end
   end
 
@@ -80,7 +80,7 @@ Submit to Oxc's _"Who's using Oxc"_ GitHub Discussion / Discord `#showcase`:
 ```markdown
 **ast-codemap** — https://github.com/jmclaughlin724/ast-codemap
 
-A local Rust + SQLite v3 repository map, MCP server, and lifecycle hook engine for AI coding agents (Claude Code, Codex, Antigravity, Hermes).
+A local Rust + SQLite repository map, MCP server, diagnostics LSP, and lifecycle hook engine for AI coding agents (Claude Code, Codex, Antigravity, Hermes).
 
 **How we use Oxc (`oxc` + `oxc_resolver`):**
 

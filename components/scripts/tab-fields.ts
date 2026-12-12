@@ -21,8 +21,35 @@ export function markSelected(
   value: string,
 ): void {
   for (const tab of root.querySelectorAll(selector)) {
-    tab.setAttribute("aria-selected", String(tab.getAttribute(attribute) === value));
+    const selected = tab.getAttribute(attribute) === value;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.setAttribute("tabindex", selected ? "0" : "-1");
   }
+}
+
+export function nextTabForKey(
+  tabs: readonly Element[],
+  current: Element,
+  key: string,
+): Element | undefined {
+  const index = tabs.indexOf(current);
+  if (index < 0 || tabs.length === 0) {
+    return undefined;
+  }
+  const lastIndex = tabs.length - 1;
+  if (key === "ArrowRight") {
+    return tabs[index === lastIndex ? 0 : index + 1];
+  }
+  if (key === "ArrowLeft") {
+    return tabs[index === 0 ? lastIndex : index - 1];
+  }
+  if (key === "Home") {
+    return tabs[0];
+  }
+  if (key === "End") {
+    return tabs[lastIndex];
+  }
+  return undefined;
 }
 
 export function fillText(root: ParentNode, attribute: string, source: Element): void {

@@ -8,7 +8,7 @@ More often, the culprit is how we make the model explore repositories.
 
 Out of the box, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** research codebases with three primitives: `Glob` (filename guesses), `Grep` (raw regex text search), and `Read` (loading entire files into context). On a toy project, regex search looks fine. On a modern monorepo with `index.ts` re-export barrels, `tsconfig.json` path aliases, workspace `package.json` exports, `import type` edges, and `.sql` migrations, raw text search silently drops the exact dependencies that matter most.
 
-To quantify that failure mode — and verify whether a deterministic local AST + git graph actually saves tokens and wall-clock time across real agent loops — we built [**ast-codemap**](https://github.com/jmclaughlin724/ast-codemap) (`v0.3.1`, MIT, pure Rust + SQLite v3) and benchmarked it head-to-head against default agent search on **`facebook/react`**.
+To quantify that failure mode — and verify whether a deterministic local AST + git graph actually saves tokens and wall-clock time across real agent loops — we built [**ast-codemap**](https://github.com/jmclaughlin724/ast-codemap) (`v0.4.0`, MIT, pure Rust + SQLite) and benchmarked it head-to-head against default agent search on **`facebook/react`**.
 
 ---
 
@@ -101,13 +101,13 @@ Three edge cases separate a demo AST parser from one that survives production mo
 `ast-codemap` is written in `#![forbid(unsafe_code)]` Rust and compiles into a single local binary (`codemap`) with no background daemon, no network calls, and no telemetry:
 
 - **Parsers & resolvers (`rayon`-parallel):** `oxc` + `oxc_resolver` (TS/JS), `tree-sitter` (Rust, Python, Go, with `sqlx::query_file*!`, `include_str!`, and Go `//go:embed` edges to the files they load), plus `gix` for chronological, rename-aware git co-change history.
-- **Storage & graph:** Bundled `rusqlite` SQLite v3 WAL (`.codemap/index-v3.sqlite3`; the [corpus table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#corpus-anatomy-and-sqlite-footprint) lists its size on `facebook/react`), `petgraph` weighted PageRank, and Tarjan SCC.
+- **Storage & graph:** Bundled `rusqlite` SQLite WAL (`.codemap/index-v6.sqlite3`; the [corpus table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#corpus-anatomy-and-sqlite-footprint) lists its size on `facebook/react`), `petgraph` weighted PageRank, and Tarjan SCC.
 - **Criterion 0.8.2 medians on `facebook/react`** (listed under [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks), with the machine named in the [test environment](https://jmclaughlin724.github.io/ast-codemap/benchmarks#test-environment-isolation-flags-and-reproduction)):
   - Cold parallel sync (`index/first_sync`)
   - Incremental `mtime` stat sync (`index/resync_unchanged`)
   - Weighted PageRank load & rank (`graph/load_and_pagerank`)
   - `PreToolUse` hook fast-path (`hooks/pre_edit_repeat`)
-  - `PostToolUse` cycle + `.codemap.toml` `[[boundaries]]` check (`hooks/post_edit_unchanged`)
+  - `PostToolUse` broken-import + `.codemap.toml` `[[boundaries]]` check (`hooks/post_edit_unchanged`)
   - `CODEOWNERS` resolution across every tracked file (`codeowners/owners_of_every_tracked_file`)
 
 It complements — rather than replaces — your editor's LSP: use **LSP** for type errors and symbol references, **`Grep`/`Read`** for literal strings and implementation details, and **`ast-codemap`** for repo structure, blast radius, covering tests, `CODEOWNERS`, architectural boundaries, and git co-changes.
@@ -130,12 +130,12 @@ cargo install ast-codemap
 codemap init --local && codemap index --full && codemap map
 ```
 
-Native plugins (with automatic `SessionStart`, `PreToolUse`, and `PostToolUse` hooks) ship out of the box for **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**, plus standard stdio MCP (`codemap mcp`) for **Cursor, Windsurf, Cline, and Zed**.
+Native plugins ship out of the box for **Claude Code** (`SessionStart`, `PreToolUse`, `PostToolUse`, `FileChanged`, `SessionEnd`), **OpenAI Codex** (`SessionStart`, `PreToolUse`, `PostToolUse`, `SessionEnd`), **Google Antigravity** (`SessionStart`, `PostToolUse`, `PostInvocation`), and **Nous Hermes Agent** (portable Agent Plugins v1 MCP + skill), plus standard stdio MCP (`codemap mcp`) for **Cursor, Windsurf, Cline, and Zed** and `codemap lsp` for editor import/boundary diagnostics.
 
 To reproduce the `facebook/react` benchmarks on your own machine:
 
 ```bash
-git clone https://github.com/jmclaughlin724/ast-codemap.git && cd ast-codemap
+git clone --depth 1 --branch v0.4.0 https://github.com/jmclaughlin724/ast-codemap.git && cd ast-codemap
 cargo run --release --example agent_vs_codemap
 cargo bench --bench codemap
 ```

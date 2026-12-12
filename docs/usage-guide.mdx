@@ -149,7 +149,7 @@ max_changeset_size = 30
 ```
 
 - **Exclude automation bots**: Filter bot commits so automated lockfile or formatting sweeps do not skew `main_developer` or pollute co-change pairs.
-- **Shallow CI clones**: On `--depth 1` clones, `ast-codemap` detects `.git/shallow` and emits a `history_note` explaining sparse history; run `git fetch --unshallow` (or fetch sufficient depth) if CI needs coupling metrics.
+- **Shallow CI clones**: On `--depth 1` clones, `ast-codemap` detects `.git/shallow` and reports a note in `diagnostics.index_notes` (and `SessionStart`) explaining sparse history; run `git fetch --unshallow` (or fetch sufficient depth) if CI needs coupling metrics.
 - **CODEOWNERS**: Checked in priority order at `.github/CODEOWNERS`, `CODEOWNERS`, or `docs/CODEOWNERS` (under 3 MB). Invalid patterns or malformed owners appear in `diagnostics.codeowners_errors`.
 
 ## 6. Daily workflows (AI agents, CLI, and CI)
@@ -196,6 +196,9 @@ Because `codemap diagnostics --json` requires no language servers or test execut
 ```yaml .github/workflows/codemap-check.yml
 name: Architectural diagnostics
 on: [pull_request]
+
+permissions:
+  contents: read
 
 jobs:
   codemap:

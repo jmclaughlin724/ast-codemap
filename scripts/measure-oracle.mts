@@ -404,7 +404,9 @@ function optionsFor(directory: string): CompilerOptions {
         configDiagnostics.push({
           tsconfig: configRel,
           code: diagnostic.code,
-          message: flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+          message: flattenDiagnosticMessageText(diagnostic.messageText, "\n")
+            .replaceAll(`${CORPUS}/`, "")
+            .replaceAll(CORPUS, "."),
         });
       }
       optionsByConfig.set(configPath, parsed.options);

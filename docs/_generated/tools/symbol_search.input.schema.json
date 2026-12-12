@@ -1,50 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$defs": {
-    "SymbolKind": {
-      "description": "What a definition declares. Its text form is the `kind` column of `symbols` and the value that\nthe `kind` filter of `symbols` and `symbol_search` accepts.",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "class",
-            "function",
-            "method",
-            "interface",
-            "type",
-            "enum",
-            "namespace",
-            "variable",
-            "struct",
-            "union",
-            "trait",
-            "static",
-            "module",
-            "macro",
-            "table",
-            "view",
-            "materialized_view",
-            "procedure",
-            "index",
-            "trigger",
-            "sequence",
-            "schema",
-            "policy"
-          ]
-        },
-        {
-          "description": "A Rust `const` item.",
-          "type": "string",
-          "const": "const"
-        },
-        {
-          "description": "A Python module-level constant (tree-sitter-python `tags.scm`).",
-          "type": "string",
-          "const": "constant"
-        }
-      ]
-    }
-  },
   "type": "object",
   "properties": {
     "query": {
@@ -64,7 +19,14 @@
     },
     "path_prefix": {
       "description": "Only definitions in files under this directory (relative to the repository root).",
-      "type": ["string", "null"]
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "exported_only": {
       "description": "Only exported / public definitions.",
@@ -72,19 +34,68 @@
       "default": false
     },
     "limit": {
-      "type": ["integer", "null"],
-      "format": "uint",
-      "minimum": 0
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "repo": {
-      "type": ["string", "null"]
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "max_chars": {
       "description": "Upper bound on structured result size in characters (default 16000; omit unless truncated).",
-      "type": ["integer", "null"],
-      "format": "uint",
-      "minimum": 0
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
-  "required": ["query"]
+  "required": ["query"],
+  "$defs": {
+    "SymbolKind": {
+      "description": "What a definition declares. Its text form is the `kind` column of `symbols` and the value that\nthe `kind` filter of `symbols` and `symbol_search` accepts.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "class",
+            "function",
+            "method",
+            "interface",
+            "type",
+            "enum",
+            "namespace",
+            "variable",
+            "struct",
+            "union",
+            "trait",
+            "module",
+            "macro"
+          ]
+        },
+        {
+          "description": "A Python module-level constant (tree-sitter-python `tags.scm`).",
+          "type": "string",
+          "const": "constant"
+        }
+      ]
+    }
+  }
 }

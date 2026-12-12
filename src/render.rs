@@ -452,8 +452,8 @@ pub struct FileContext {
     pub direct_dependents: usize,
     /// Files that depend on this file at any depth (propagating dependency edges).
     pub transitive_dependents: usize,
-    /// Test files that depend on this file at any depth, sit beside it with the same stem, or
-    /// inline unit tests in this file.
+    /// Test files that depend on this file at any depth (propagating dependency edges), or this
+    /// file itself when it is a test file or contains inline tests.
     pub tests: Vec<String>,
     pub codeowners: Option<Owned>,
     pub main_developer: Option<Developer>,
@@ -603,11 +603,15 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         let mut seen = HashSet::new();
         let mut rows = stmt.query([&rel])?;
         while let Some(r) = rows.next()? {
+            let kind: ImportKind = r.get(1)?;
+            if !kind.propagates() {
+                continue;
+            }
             let p: String = r.get(0)?;
-            if seen.insert(p.clone()) {
+            if p != rel && seen.insert(p.clone()) {
                 dependents.push(Dep {
                     path: p,
-                    kind: r.get::<_, ImportKind>(1)?.to_string(),
+                    kind: kind.to_string(),
                     line: r.get(2)?,
                 });
             }

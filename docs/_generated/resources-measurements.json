@@ -20,7 +20,7 @@
       "source_files": 37,
       "index_bytes": 1490944,
       "full_index": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --full --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/requests'",
+        "command": "'./scripts/codemap' index --full --root './target/bench/requests'",
         "runs": 3,
         "wall_ms_median": 216.707084,
         "wall_ms_min": 211.103125,
@@ -28,7 +28,7 @@
         "peak_rss_bytes_max": 43843584
       },
       "resync_unchanged": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/requests'",
+        "command": "'./scripts/codemap' index --root './target/bench/requests'",
         "runs": 10,
         "wall_ms_median": 35.6746665,
         "wall_ms_min": 33.1895,
@@ -36,7 +36,7 @@
         "peak_rss_bytes_max": 18022400
       },
       "resync_one_changed_file": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/requests'",
+        "command": "'./scripts/codemap' index --root './target/bench/requests'",
         "runs": 10,
         "wall_ms_median": 39.831833499999995,
         "wall_ms_min": 37.965916,
@@ -44,7 +44,7 @@
         "peak_rss_bytes_max": 19480576
       },
       "post_edit_hook": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' hook post-edit",
+        "command": "'./scripts/codemap' hook post-edit",
         "runs": 10,
         "wall_ms_median": 45.624500000000005,
         "wall_ms_min": 37.300041,
@@ -111,7 +111,7 @@
       "source_files": 105,
       "index_bytes": 2039808,
       "full_index": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --full --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/ripgrep'",
+        "command": "'./scripts/codemap' index --full --root './target/bench/ripgrep'",
         "runs": 3,
         "wall_ms_median": 393.241,
         "wall_ms_min": 379.686458,
@@ -119,7 +119,7 @@
         "peak_rss_bytes_max": 79331328
       },
       "resync_unchanged": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/ripgrep'",
+        "command": "'./scripts/codemap' index --root './target/bench/ripgrep'",
         "runs": 10,
         "wall_ms_median": 37.950958500000006,
         "wall_ms_min": 35.76966600000001,
@@ -127,7 +127,7 @@
         "peak_rss_bytes_max": 18120704
       },
       "resync_one_changed_file": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/ripgrep'",
+        "command": "'./scripts/codemap' index --root './target/bench/ripgrep'",
         "runs": 10,
         "wall_ms_median": 50.484104,
         "wall_ms_min": 49.562167,
@@ -135,7 +135,7 @@
         "peak_rss_bytes_max": 21839872
       },
       "post_edit_hook": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' hook post-edit",
+        "command": "'./scripts/codemap' hook post-edit",
         "runs": 10,
         "wall_ms_median": 50.6274585,
         "wall_ms_min": 46.494417000000006,
@@ -202,7 +202,7 @@
       "source_files": 4588,
       "index_bytes": 15220736,
       "full_index": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --full --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/react'",
+        "command": "'./scripts/codemap' index --full --root './target/bench/react'",
         "runs": 3,
         "wall_ms_median": 1054.761375,
         "wall_ms_min": 1036.2476250000002,
@@ -210,7 +210,7 @@
         "peak_rss_bytes_max": 104038400
       },
       "resync_unchanged": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/react'",
+        "command": "'./scripts/codemap' index --root './target/bench/react'",
         "runs": 10,
         "wall_ms_median": 79.37183350000001,
         "wall_ms_min": 76.714584,
@@ -218,7 +218,7 @@
         "peak_rss_bytes_max": 26034176
       },
       "resync_one_changed_file": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' index --root '/Users/johnmclaughlin/projects/ast-codemap/target/bench/react'",
+        "command": "'./scripts/codemap' index --root './target/bench/react'",
         "runs": 10,
         "wall_ms_median": 91.719334,
         "wall_ms_min": 88.554708,
@@ -226,7 +226,7 @@
         "peak_rss_bytes_max": 32817152
       },
       "post_edit_hook": {
-        "command": "'/Users/johnmclaughlin/projects/ast-codemap/scripts/codemap' hook post-edit",
+        "command": "'./scripts/codemap' hook post-edit",
         "runs": 10,
         "wall_ms_median": 40.078458999999995,
         "wall_ms_min": 39.072416000000004,

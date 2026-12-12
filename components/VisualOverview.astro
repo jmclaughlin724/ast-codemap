@@ -118,16 +118,23 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
           </span>
         </div>
 
-        <div class="flex items-center gap-2.5 border-b border-terminal-line px-4 py-3">
-          <span aria-hidden="true" class="co-mono text-[14px] text-brand">&gt;</span>
-          <span class="co-mono min-w-0 flex-1 truncate text-[13px] text-terminal-foreground" id="cm-vo-cmd" data-vo-query-fill="command">{selectedQuery.command}</span>
-          <span aria-hidden="true" class="co-caret h-3.5 w-[6px] shrink-0 bg-brand"></span>
-        </div>
+        <div
+          id="cm-vo-query-panel"
+          role="tabpanel"
+          aria-labelledby={`cm-vo-query-tab-${selectedQuery.id}`}
+          class="flex flex-1 flex-col"
+        >
+          <div class="flex items-center gap-2.5 border-b border-terminal-line px-4 py-3">
+            <span aria-hidden="true" class="co-mono text-[14px] text-brand">&gt;</span>
+            <span class="co-mono min-w-0 flex-1 truncate text-[13px] text-terminal-foreground" id="cm-vo-cmd" data-vo-query-fill="command">{selectedQuery.command}</span>
+            <span aria-hidden="true" class="co-caret h-3.5 w-[6px] shrink-0 bg-brand"></span>
+          </div>
 
-        <div class="co-mono flex-1 space-y-1.5 px-4 py-4 text-[12.5px] leading-relaxed" id="cm-vo-out" aria-live="polite">
-          {selectedQuery.lines.map((line) => (
-            <p class:list={["m-0", lineClass[line.tone]]}>{linePrefix[line.tone]}{line.text}</p>
-          ))}
+          <div class="co-mono flex-1 space-y-1.5 px-4 py-4 text-[12.5px] leading-relaxed" id="cm-vo-out" aria-live="polite">
+            {selectedQuery.lines.map((line) => (
+              <p class:list={["m-0", lineClass[line.tone]]}>{linePrefix[line.tone]}{line.text}</p>
+            ))}
+          </div>
         </div>
         {queries.map((query) => (
           <template data-vo-query-lines={query.id}>
@@ -143,6 +150,9 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
               <button
                 type="button"
                 role="tab"
+                id={`cm-vo-query-tab-${query.id}`}
+                aria-controls="cm-vo-query-panel"
+                tabindex={query.id === selectedQuery.id ? 0 : -1}
                 data-vo-query={query.id}
                 data-command={query.command}
                 aria-selected={query.id === selectedQuery.id ? "true" : "false"}
@@ -157,51 +167,53 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
     </div>
   </section>
 
-  <dl class="co-hairgrid m-0 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" aria-label="Measured codemap metrics">
-    <div class="flex flex-col justify-between gap-2 p-5">
-      <dt class="co-label flex items-center justify-between">
-        <span>Blast Radius</span>
-        <span class="text-brand-ink">vs {COUNT.format(dependentsBaseline.true_positives)} / {COUNT.format(dependentsBaseline.oracle_count)} Grep</span>
-      </dt>
-      <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        {COUNT.format(dependents.codemap.true_positives)} / {COUNT.format(dependents.codemap.oracle_count)}
-      </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Dependents in the TypeScript {oracle.typescript_version} import graph; {COUNT.format(tests.true_positives)} / {COUNT.format(tests.oracle_count)} Jest test files; {COUNT.format(dependents.codemap.false_positives)} false hits</p>
-    </div>
+  <section aria-label="Measured codemap metrics">
+    <dl class="co-hairgrid m-0 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="flex flex-col justify-between gap-2 p-5">
+        <dt class="co-label flex items-center justify-between">
+          <span>Blast Radius</span>
+          <span class="text-brand-ink">vs {COUNT.format(dependentsBaseline.true_positives)} / {COUNT.format(dependentsBaseline.oracle_count)} Grep</span>
+        </dt>
+        <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
+          {COUNT.format(dependents.codemap.true_positives)} / {COUNT.format(dependents.codemap.oracle_count)}
+        </dd>
+        <dd class="m-0 text-[12.5px] text-muted-foreground">Dependents in the TypeScript {oracle.typescript_version} import graph; {COUNT.format(tests.true_positives)} / {COUNT.format(tests.oracle_count)} Jest test files; {COUNT.format(dependents.codemap.false_positives)} false hits</dd>
+      </div>
 
-    <div class="flex flex-col justify-between gap-2 p-5">
-      <dt class="co-label flex items-center justify-between">
-        <span>Context Footprint</span>
-        <span class="text-brand-ink">{hookTokens} tok &middot; {hookSize}</span>
-      </dt>
-      <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        {minTokenRatio}&times;&ndash;{maxTokenRatio}&times; fewer tokens
-      </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Compact MCP &amp; hook context vs raw grep/reads; {minReduction}%&ndash;{maxReduction}% lower agent session tokens</p>
-    </div>
+      <div class="flex flex-col justify-between gap-2 p-5">
+        <dt class="co-label flex items-center justify-between">
+          <span>Context Footprint</span>
+          <span class="text-brand-ink">{hookTokens} tok &middot; {hookSize}</span>
+        </dt>
+        <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
+          {minTokenRatio}&times;&ndash;{maxTokenRatio}&times; fewer tokens
+        </dd>
+        <dd class="m-0 text-[12.5px] text-muted-foreground">Compact MCP &amp; hook context vs raw grep/reads; {minReduction}%&ndash;{maxReduction}% lower agent session tokens</dd>
+      </div>
 
-    <div class="flex flex-col justify-between gap-2 p-5">
-      <dt class="co-label flex items-center justify-between">
-        <span>Incremental Sync</span>
-        <span>mtime stat</span>
-      </dt>
-      <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        {resyncLatency}
-      </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Stat check of the unchanged {corpus.repo} work tree (Criterion median)</p>
-    </div>
+      <div class="flex flex-col justify-between gap-2 p-5">
+        <dt class="co-label flex items-center justify-between">
+          <span>Incremental Sync</span>
+          <span>mtime stat</span>
+        </dt>
+        <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
+          {resyncLatency}
+        </dd>
+        <dd class="m-0 text-[12.5px] text-muted-foreground">Stat check of the unchanged {corpus.repo} work tree (Criterion median)</dd>
+      </div>
 
-    <div class="flex flex-col justify-between gap-2 p-5">
-      <dt class="co-label flex items-center justify-between">
-        <span>{agentCount}-Agent Savings</span>
-        <span class="text-brand-ink">{minSpeedup}&times;&ndash;{maxSpeedup}&times; faster</span>
-      </dt>
-      <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-        &minus;{minReduction}% to &minus;{maxReduction}%
-      </dd>
-      <p class="m-0 text-[12.5px] text-muted-foreground">Measured headless A/B session tokens across {agentCount} agents</p>
-    </div>
-  </dl>
+      <div class="flex flex-col justify-between gap-2 p-5">
+        <dt class="co-label flex items-center justify-between">
+          <span>{agentCount}-Agent Savings</span>
+          <span class="text-brand-ink">{minSpeedup}&times;&ndash;{maxSpeedup}&times; faster</span>
+        </dt>
+        <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
+          &minus;{minReduction}% to &minus;{maxReduction}%
+        </dd>
+        <dd class="m-0 text-[12.5px] text-muted-foreground">Measured headless A/B session tokens across {agentCount} agents</dd>
+      </div>
+    </dl>
+  </section>
 
   <section class="grid gap-3 lg:grid-cols-12" aria-label="Interactive agent turn comparison">
     <div class="co-card flex flex-col gap-4 p-5 sm:p-6 lg:col-span-8">
@@ -222,6 +234,9 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
             <button
               type="button"
               role="tab"
+              id={`cm-vo-stage-tab-${stage.id}`}
+              aria-controls="cm-vo-stage-panel"
+              tabindex={stage.id === selectedStage.id ? 0 : -1}
               data-vo-stage={stage.id}
               aria-selected={stage.id === selectedStage.id ? "true" : "false"}
               data-hot-node={stage.hotNode}
@@ -246,7 +261,13 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
         </div>
       </div>
 
-      <div class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
+      <div
+        id="cm-vo-stage-panel"
+        role="tabpanel"
+        aria-labelledby={`cm-vo-stage-tab-${selectedStage.id}`}
+        tabindex="0"
+        class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]"
+      >
         <svg viewBox="0 0 760 228" class="block h-auto w-full min-w-[580px]" role="img" aria-label="Agent turn trace comparing Glob/Grep detours against ast-codemap direct graph query">
           <text x="12" y="20" class="cm-svg-mono" fill="var(--dim)">WITHOUT CODEMAP · GLOB / GREP / READ</text>
           <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def" data-vo-stage-fill="default-title">{selectedStage.defaultTitle}</text>

@@ -153,7 +153,7 @@ function hyperfine(
   }
   const wall = result.summary.time_wall_clock;
   return {
-    command,
+    command: command.replaceAll(`${REPO_ROOT}/`, "./").replaceAll(REPO_ROOT, "."),
     runs: wall.count,
     wall_ms_median: wall.median * 1000,
     wall_ms_min: wall.min * 1000,

@@ -5,9 +5,13 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
-use schemars::JsonSchema;
+use schemars::{
+    JsonSchema, Schema,
+    generate::SchemaSettings,
+    transform::{RecursiveTransform, RestrictFormats},
+};
 use serde::{Deserialize, Serialize};
 
 pub const CONFIG_FILE: &str = ".codemap.toml";
@@ -141,6 +145,78 @@ pub fn ensure_config_schema(root: &Path) -> Result<()> {
     Ok(())
 }
 
+fn nullable_to_any_of(schema: &mut Schema) {
+    let Some(types) = schema.remove("type").and_then(|value| match value {
+        serde_json::Value::Array(types)
+            if types.len() > 1 && types.iter().any(|item| item == "null") =>
+        {
+            Some(types)
+        }
+        other => {
+            schema.insert("type".to_string(), other);
+            None
+        }
+    }) else {
+        return;
+    };
+    let non_null: Vec<serde_json::Value> = types.into_iter().filter(|t| t != "null").collect();
+    if non_null.is_empty() {
+        schema.insert(
+            "type".to_string(),
+            serde_json::Value::String("null".to_string()),
+        );
+        return;
+    }
+    let mut branch = serde_json::Map::new();
+    if non_null.len() == 1 {
+        if let Some(single) = non_null.into_iter().next() {
+            branch.insert("type".to_string(), single);
+        }
+    } else {
+        branch.insert("type".to_string(), serde_json::Value::Array(non_null));
+    }
+    if let Some(obj) = schema.as_object_mut() {
+        for key in [
+            "minimum",
+            "maximum",
+            "exclusiveMinimum",
+            "exclusiveMaximum",
+            "format",
+            "items",
+            "properties",
+            "required",
+            "additionalProperties",
+            "minLength",
+            "maxLength",
+            "pattern",
+            "minItems",
+            "maxItems",
+        ] {
+            if let Some(val) = obj.remove(key) {
+                branch.insert(key.to_string(), val);
+            }
+        }
+    }
+    let mut null_branch = serde_json::Map::new();
+    null_branch.insert(
+        "type".to_string(),
+        serde_json::Value::String("null".to_string()),
+    );
+    schema.insert(
+        "anyOf".to_string(),
+        serde_json::Value::Array(vec![
+            serde_json::Value::Object(branch),
+            serde_json::Value::Object(null_branch),
+        ]),
+    );
+}
+
+pub fn portable_schema_settings() -> SchemaSettings {
+    SchemaSettings::draft2020_12()
+        .with_transform(RestrictFormats::default())
+        .with_transform(RecursiveTransform(nullable_to_any_of))
+}
+
 fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
     let dir = root.join(STATE_DIR);
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -155,7 +231,11 @@ fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
     }
     let path = dir.join(CONFIG_SCHEMA_FILE);
     if write_schema || !path.is_file() {
-        let schema = serde_json::to_string_pretty(&schemars::schema_for!(Config))?;
+        let schema = serde_json::to_string_pretty(
+            &portable_schema_settings()
+                .into_generator()
+                .into_root_schema_for::<Config>(),
+        )?;
         if fs::read_to_string(&path).ok().as_deref() != Some(schema.as_str()) {
             fs::write(&path, schema).with_context(|| format!("writing {}", path.display()))?;
         }
@@ -281,8 +361,10 @@ pub struct Coupling {
     /// Minimum commits that changed both files.
     pub min_shared_revs: u32,
     /// Minimum coupling degree in percent.
+    #[schemars(range(min = 0, max = 100))]
     pub min_coupling: u32,
     /// Maximum coupling degree in percent.
+    #[schemars(range(min = 0, max = 100))]
     pub max_coupling: u32,
     /// Commits that change more files than this are left out of coupling.
     pub max_changeset_size: u32,
@@ -336,10 +418,13 @@ impl Default for SessionStartConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct PageRankConfig {
     /// Damping factor.
+    #[schemars(extend("exclusiveMinimum" = 0.0, "exclusiveMaximum" = 1.0))]
     pub alpha: f64,
     /// Iteration limit; ranking fails if it has not converged by then.
+    #[schemars(range(min = 1))]
     pub max_iter: usize,
     /// Convergence tolerance: iteration stops when the L1 change is below `tol` times the node count.
+    #[schemars(extend("exclusiveMinimum" = 0.0))]
     pub tol: f64,
 }
 
@@ -419,6 +504,48 @@ impl Config {
         };
         let mut config: Config =
             toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        if config.coupling.min_coupling > 100 {
+            bail!(
+                "{}: coupling.min_coupling must be <= 100, got {}",
+                path.display(),
+                config.coupling.min_coupling
+            );
+        }
+        if config.coupling.max_coupling > 100 {
+            bail!(
+                "{}: coupling.max_coupling must be <= 100, got {}",
+                path.display(),
+                config.coupling.max_coupling
+            );
+        }
+        if config.coupling.min_coupling > config.coupling.max_coupling {
+            bail!(
+                "{}: coupling.min_coupling ({}) must be <= coupling.max_coupling ({})",
+                path.display(),
+                config.coupling.min_coupling,
+                config.coupling.max_coupling
+            );
+        }
+        if !config.pagerank.alpha.is_finite()
+            || config.pagerank.alpha <= 0.0
+            || config.pagerank.alpha >= 1.0
+        {
+            bail!(
+                "{}: pagerank.alpha must be strictly between 0 and 1, got {}",
+                path.display(),
+                config.pagerank.alpha
+            );
+        }
+        if config.pagerank.max_iter == 0 {
+            bail!("{}: pagerank.max_iter must be >= 1", path.display());
+        }
+        if !config.pagerank.tol.is_finite() || config.pagerank.tol <= 0.0 {
+            bail!(
+                "{}: pagerank.tol must be a finite number > 0, got {}",
+                path.display(),
+                config.pagerank.tol
+            );
+        }
         config.compiled = config
             .boundaries
             .iter()
@@ -514,6 +641,33 @@ mod tests {
             .is_empty()
         {
             bail!("unexpected violation on api import");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn config_rejects_out_of_range_numeric_bounds() -> Result<()> {
+        let invalid_cases = [
+            "[pagerank]\nalpha = 0.0\n",
+            "[pagerank]\nalpha = 1.0\n",
+            "[pagerank]\nalpha = -0.5\n",
+            "[pagerank]\nalpha = 1.5\n",
+            "[pagerank]\nalpha = nan\n",
+            "[pagerank]\nalpha = inf\n",
+            "[pagerank]\nmax_iter = 0\n",
+            "[pagerank]\ntol = 0.0\n",
+            "[pagerank]\ntol = -1e-6\n",
+            "[pagerank]\ntol = nan\n",
+            "[coupling]\nmin_coupling = 101\n",
+            "[coupling]\nmax_coupling = 101\n",
+            "[coupling]\nmin_coupling = 80\nmax_coupling = 50\n",
+        ];
+        for raw in invalid_cases {
+            let dir = tempfile::tempdir()?;
+            std::fs::write(dir.path().join(CONFIG_FILE), raw)?;
+            if Config::load(dir.path()).is_ok() {
+                bail!("expected Config::load to reject:\n{raw}");
+            }
         }
         Ok(())
     }

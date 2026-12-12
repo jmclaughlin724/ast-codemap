@@ -14,7 +14,7 @@ Each indexed git work tree requires either a `.codemap.toml` at its root (`codem
 
 ## Defaults and strict validation
 
-Every configuration key is optional in your file — any omitted key falls back to its recommended value so existing configs stay valid across upgrades. Unknown keys are rejected with a clear error (`deny_unknown_fields`) to catch typos immediately.
+Every configuration key is optional in your file — any omitted key falls back to its recommended value so existing configs stay valid across upgrades. Unknown keys (`deny_unknown_fields`) and out-of-range numeric parameters (`0 < pagerank.alpha < 1`, `pagerank.max_iter >= 1`, `pagerank.tol > 0`, `coupling.min_coupling <= coupling.max_coupling <= 100`) are rejected with a clear error at load time and in `config.schema.json`.
 
 `codemap init` writes every key explicitly at its recommended value:
 
@@ -102,7 +102,10 @@ Parameters for weighted personalized PageRank over the import graph (`alpha`, `m
   - .gitignore (ignores `*`, preventing any cache file from being committed)
   - config.schema.json (JSON Schema referenced by `#:schema` for Taplo completion)
   - config.toml (only present when initialized with `codemap init --local`)
+  - index-v6.lock (advisory initialization lock created when bootstrapping a fresh index)
   - index-v6.sqlite3 (SQLite WAL database + FTS5 trigram symbol index)
+  - index-v6.sqlite3-wal (SQLite write-ahead log sidecar created during active writes)
+  - index-v6.sqlite3-shm (SQLite shared-memory WAL index sidecar created during active writes)
 
 </FileTree>
 

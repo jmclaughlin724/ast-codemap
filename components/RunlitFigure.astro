@@ -3,7 +3,6 @@ import pipelineLight from "../docs/images/architecture-pipeline.svg";
 import pipelineDark from "../docs/images/architecture-pipeline-dark.svg";
 
 interface Props {
-  name: "architecture-pipeline";
   alt: string;
   caption?: string;
 }
@@ -24,8 +23,7 @@ const { alt, caption } = Astro.props;
     />
     <img
       src={pipelineDark.src}
-      alt=""
-      aria-hidden="true"
+      alt={alt}
       width={pipelineDark.width}
       height={pipelineDark.height}
       loading="lazy"

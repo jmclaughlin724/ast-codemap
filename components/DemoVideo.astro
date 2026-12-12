@@ -16,7 +16,7 @@ const resolvedSrc = withBase(src);
   <div class={square ? "co-card mx-auto max-w-[540px] overflow-hidden p-2 sm:p-3" : "co-card overflow-hidden p-2 sm:p-3"}>
     <video
       src={resolvedSrc}
-      autoplay
+      data-cm-demo-video
       loop
       muted
       playsinline
@@ -32,3 +32,5 @@ const resolvedSrc = withBase(src);
     </figcaption>
   )}
 </figure>
+
+<script src="./scripts/demo-video.client.ts"></script>

@@ -1,7 +1,9 @@
 /target
 /claude/ast-codemap/evals/results/
-/scripts/codemap-bin
-/scripts/codemap-bin.exe
+/evals/claude-plugin/results/aggregate-result.json
+/evals/claude-plugin/results/report.html
+.claude/plans/
+**/scripts/codemap-bin*
 node_modules/
 .blume/
 dist/

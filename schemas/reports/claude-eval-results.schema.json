@@ -1,0 +1,237 @@
+{
+  "$ref": "#/definitions/ClaudeEvalResults",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ClaudeEvalArmRun": {
+      "properties": {
+        "costUsd": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "error": {
+          "type": ["string", "null"]
+        },
+        "graders": {
+          "items": {
+            "$ref": "#/definitions/ClaudeEvalGraderRunResult"
+          },
+          "type": "array"
+        },
+        "judgeCostUsd": {
+          "type": "number"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "score": {
+          "type": "number"
+        },
+        "skippedPaidGraders": {
+          "type": "boolean"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "tracePath": {
+          "type": "string"
+        },
+        "turns": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "score",
+        "passed",
+        "turns",
+        "costUsd",
+        "judgeCostUsd",
+        "durationSeconds",
+        "startedAt",
+        "error",
+        "graders"
+      ],
+      "type": "object"
+    },
+    "ClaudeEvalCaseResult": {
+      "properties": {
+        "aggregates": {
+          "properties": {
+            "delta": {
+              "type": "number"
+            },
+            "passRate": {
+              "type": "number"
+            },
+            "passRateWithout": {
+              "type": "number"
+            },
+            "score": {
+              "type": "number"
+            },
+            "scoreWithout": {
+              "type": "number"
+            }
+          },
+          "required": ["score", "passRate"],
+          "type": "object"
+        },
+        "arms": {
+          "properties": {
+            "with": {
+              "items": {
+                "$ref": "#/definitions/ClaudeEvalArmRun"
+              },
+              "type": "array"
+            },
+            "without": {
+              "items": {
+                "$ref": "#/definitions/ClaudeEvalArmRun"
+              },
+              "type": "array"
+            }
+          },
+          "required": ["with"],
+          "type": "object"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "maxTurns": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "promptMarkdown": {
+          "type": "string"
+        },
+        "runsPerCase": {
+          "type": "number"
+        },
+        "source": {
+          "type": "string"
+        },
+        "timeoutSeconds": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "dir",
+        "source",
+        "promptMarkdown",
+        "runsPerCase",
+        "timeoutSeconds",
+        "maxTurns",
+        "arms",
+        "aggregates"
+      ],
+      "type": "object"
+    },
+    "ClaudeEvalGraderRunResult": {
+      "properties": {
+        "explanation": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "scored": {
+          "type": "boolean"
+        },
+        "weight": {
+          "type": "number"
+        },
+        "withOnly": {
+          "type": "boolean"
+        }
+      },
+      "required": ["name", "passed", "weight", "explanation", "withOnly", "scored"],
+      "type": "object"
+    },
+    "ClaudeEvalResults": {
+      "properties": {
+        "aggregates": {
+          "properties": {
+            "casesPassed": {
+              "type": "number"
+            },
+            "casesTotal": {
+              "type": "number"
+            },
+            "meanDelta": {
+              "type": "number"
+            },
+            "overallPassRate": {
+              "type": "number"
+            },
+            "overallScore": {
+              "type": "number"
+            }
+          },
+          "required": ["casesTotal", "casesPassed", "overallScore", "overallPassRate"],
+          "type": "object"
+        },
+        "cases": {
+          "items": {
+            "$ref": "#/definitions/ClaudeEvalCaseResult"
+          },
+          "type": "array"
+        },
+        "claudeVersion": {
+          "type": "string"
+        },
+        "costUsd": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "schemaVersion": {
+          "type": "number"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "suite": {
+          "properties": {
+            "ablation": {
+              "type": "string"
+            },
+            "concurrency": {
+              "type": "number"
+            },
+            "root": {
+              "type": "string"
+            },
+            "threshold": {
+              "type": "number"
+            }
+          },
+          "required": ["root", "ablation", "threshold", "concurrency"],
+          "type": "object"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "claudeVersion",
+        "startedAt",
+        "durationSeconds",
+        "costUsd",
+        "partial",
+        "suite",
+        "cases",
+        "aggregates"
+      ],
+      "type": "object"
+    }
+  }
+}

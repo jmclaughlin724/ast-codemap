@@ -7,7 +7,7 @@ sidebar:
   label: Introduction
 ---
 
-`ast-codemap` (`codemap` CLI) indexes **TypeScript, JavaScript, Rust, Python, and Go**, plus `CODEOWNERS` and `.git` history for every other tracked file, into a local SQLite graph, delivering blast radius, covering tests, and architecture hubs via lifecycle hooks, read-only MCP tools, and a CLI.
+`ast-codemap` (`codemap` CLI) indexes **TypeScript, JavaScript, Rust, Python, and Go**, plus `CODEOWNERS` and `.git` history for every other tracked file, into a local SQLite graph, delivering blast radius, covering tests, and architecture hubs via lifecycle hooks, read-only MCP tools, a diagnostics LSP server (`codemap lsp`), and a CLI.
 
 <VisualOverview />
 
@@ -33,24 +33,24 @@ sidebar:
 
 ## Tool scope
 
-| Question                                                                  | Best tool                                      | Why                                                                                                                                                                              |
-| ------------------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where do I start in an unfamiliar repo or folder?                         | **ast-codemap** (`repo_map`)                   | Ranks core architectural hubs by import graph authority and shows compact declaration outlines.                                                                                  |
-| What breaks if I change this file or branch, and which tests cover it?    | **ast-codemap** (`file_context`, `impact`)     | Traces real direct and multi-hop imports, inline and external tests, `CODEOWNERS`, and git co-changes.                                                                           |
-| Are there import cycles, boundary violations, or broken internal imports? | **ast-codemap** (`diagnostics`, `PostToolUse`) | `diagnostics` checks load-time cycles, `.codemap.toml` layer rules and imports across the whole repo; `PostToolUse` reports the broken imports and rule violations an edit adds. |
-| Where is a symbol called, or are there compiler type errors?              | **LSP tool**                                   | Language servers hold full compiler type-checking and exact semantic references.                                                                                                 |
-| Where does a literal error message, string, or comment appear?            | **Grep / Read**                                | Direct text search and full file reads remain best for implementation details.                                                                                                   |
+| Question                                                                  | Best tool                                                     | Why                                                                                                                                                                                              |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Where do I start in an unfamiliar repo or folder?                         | **ast-codemap** (`repo_map`)                                  | Ranks core architectural hubs by import graph authority and shows compact declaration outlines.                                                                                                  |
+| What breaks if I change this file or branch, and which tests cover it?    | **ast-codemap** (`file_context`, `impact`)                    | Traces real direct and multi-hop imports, inline and external tests, `CODEOWNERS`, and git co-changes.                                                                                           |
+| Are there import cycles, boundary violations, or broken internal imports? | **ast-codemap** (`diagnostics`, `PostToolUse`, `codemap lsp`) | `diagnostics` checks load-time cycles, `.codemap.toml` layer rules and imports across the whole repo; `PostToolUse` and `codemap lsp` report broken imports and rule violations on edit or save. |
+| Where is a symbol called, or are there compiler type errors?              | **LSP tool**                                                  | Language servers hold full compiler type-checking and exact semantic references.                                                                                                                 |
+| Where does a literal error message, string, or comment appear?            | **Grep / Read**                                               | Direct text search and full file reads remain best for implementation details.                                                                                                                   |
 
 ## Supported languages
 
 Every supported ecosystem is indexed into the same local SQLite graph, including mixed-language monorepos. See [How it works](/how-it-works#language-extractors-and-module-resolvers) for AST parser and module-resolver internals.
 
-| Language                    | Workspaces & manifests                                                  | Test conventions                                                    | External tools required |
-| --------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------- |
-| **TypeScript / JavaScript** | `package.json` workspaces & `#imports`, `tsconfig.json` `paths`         | AST-detected `test`/`it`/`describe`/`suite` calls                   | None                    |
-| **Rust**                    | `Cargo.toml` workspaces & crate targets                                 | Cargo test targets, `#[test]` / `#[cfg(test)]`, `CARGO_BIN_EXE_`    | `cargo` on `PATH`       |
-| **Python**                  | `pyproject.toml` (the PEP 621 `[project]` table), `src/` & flat layouts | AST-detected `pytest` / `unittest` definitions                      | None                    |
-| **Go**                      | `go.mod` modules                                                        | AST-detected `Test*`/`Benchmark*`/`Example*`/`Fuzz*` in `*_test.go` | None                    |
+| Language                    | Workspaces & manifests                                                  | Test conventions                                                 | External tools required |
+| --------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------- |
+| **TypeScript / JavaScript** | `package.json` workspaces & `#imports`, `tsconfig.json` `paths`         | AST-detected `test`/`it`/`describe`/`suite` calls                | None                    |
+| **Rust**                    | `Cargo.toml` workspaces & crate targets                                 | Cargo test targets, `#[test]` / `#[cfg(test)]`, `CARGO_BIN_EXE_` | `cargo` on `PATH`       |
+| **Python**                  | `pyproject.toml` (the PEP 621 `[project]` table), `src/` & flat layouts | AST-detected `pytest` / `unittest` definitions                   | None                    |
+| **Go**                      | `go.mod` modules                                                        | `*_test.go` filename convention (as `go test` selects them)      | None                    |
 
 Every other tracked file, such as `.sql`, `.proto`, Markdown and config files, gets `CODEOWNERS`, history and co-change, and code that embeds it (`include_str!`, `sqlx::query_file*!`, `//go:embed`) links to it.
 

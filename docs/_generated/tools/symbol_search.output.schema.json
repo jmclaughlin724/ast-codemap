@@ -1,5 +1,26 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string"
+    },
+    "total_hits": {
+      "description": "Total matching declarations before `limit` or `max_chars` truncation.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "hits": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SymbolHit"
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": ["query", "total_hits", "hits", "truncated"],
   "$defs": {
     "SymbolHit": {
       "type": "object",
@@ -15,7 +36,6 @@
         },
         "line": {
           "type": "integer",
-          "format": "uint32",
           "minimum": 0
         },
         "exported": {
@@ -30,27 +50,5 @@
       },
       "required": ["path", "name", "kind", "line", "exported", "generated", "signature"]
     }
-  },
-  "type": "object",
-  "properties": {
-    "query": {
-      "type": "string"
-    },
-    "total_hits": {
-      "description": "Total matching declarations before `limit` or `max_chars` truncation.",
-      "type": "integer",
-      "format": "uint",
-      "minimum": 0
-    },
-    "hits": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/SymbolHit"
-      }
-    },
-    "truncated": {
-      "type": "boolean"
-    }
-  },
-  "required": ["query", "total_hits", "hits", "truncated"]
+  }
 }

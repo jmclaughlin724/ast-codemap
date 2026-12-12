@@ -12,13 +12,18 @@ on:
         type: string
         default: ""
 
-permissions:
-  contents: write
+permissions: {} # Granted per job below
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   preflight:
     name: Verify tag & version
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # Read Cargo.toml at the release ref
     outputs:
       checkout_ref: ${{ steps.resolve.outputs.checkout_ref }}
       release_tag: ${{ steps.resolve.outputs.release_tag }}
@@ -46,6 +51,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ steps.resolve.outputs.checkout_ref }}
+          persist-credentials: false
       - name: Verify Cargo.toml version matches release tag
         id: verify
         env:
@@ -67,17 +73,35 @@ jobs:
     name: Test the release ref
     needs: preflight
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # Checkout release ref to run Rust and repository checks
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.preflight.outputs.checkout_ref }}
+          fetch-depth: 0
+          persist-credentials: false
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
-      - name: Clippy and tests
+        with:
+          restore-cache: false
+          save-cache: false
+      - name: Format, Clippy, and tests
         run: |
+          cargo fmt --all -- --check
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: Verify repository manifests and release metadata
+        run: |
+          npm ci
+          sdk_claude=$(dirname "$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json')")")
+          PATH="$sdk_claude:$PATH" npm run check:repository
 
   build:
     name: Build (${{ matrix.target }})
@@ -111,24 +135,35 @@ jobs:
             archive: zip
             smoke_test: true
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read # Checkout release ref to compile target binary
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.preflight.outputs.checkout_ref }}
+          persist-credentials: false
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        with:
+          restore-cache: false
+          save-cache: false
       - name: Add the release target
-        run: rustup target add ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: rustup target add "$TARGET"
       - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET"
       - name: Smoke-test native binary version (Unix)
         if: matrix.archive == 'tar.gz' && matrix.smoke_test
         shell: bash
         env:
+          TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          got=$("./target/${{ matrix.target }}/release/codemap" --version)
+          got=$("./target/${TARGET}/release/codemap" --version)
           expected="codemap ${VERSION}"
           if [ "$got" != "$expected" ]; then
             echo "::error::Binary version mismatch: got '$got', expected '$expected'"
@@ -138,9 +173,10 @@ jobs:
         if: matrix.archive == 'zip' && matrix.smoke_test
         shell: pwsh
         env:
+          TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          $got = (& ".\target\${{ matrix.target }}\release\codemap.exe" --version).Trim()
+          $got = (& ".\target\$env:TARGET\release\codemap.exe" --version).Trim()
           $expected = "codemap $env:VERSION"
           if ($got -ne $expected) {
             throw "Binary version mismatch: got '$got', expected '$expected'"
@@ -148,38 +184,46 @@ jobs:
       - name: Package tar.gz archive
         if: matrix.archive == 'tar.gz'
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          stage="codemap-${{ matrix.target }}"
+          stage="codemap-${TARGET}"
           mkdir -p "$stage"
-          cp "target/${{ matrix.target }}/release/codemap" "$stage/codemap"
+          cp "target/${TARGET}/release/codemap" "$stage/codemap"
           cp LICENSE README.md "$stage/"
           tar -czf "${stage}.tar.gz" "$stage"
       - name: Package zip archive
         if: matrix.archive == 'zip'
         shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          $stage = "codemap-${{ matrix.target }}"
+          $stage = "codemap-$env:TARGET"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/codemap.exe" "$stage/codemap.exe"
+          Copy-Item "target/$env:TARGET/release/codemap.exe" "$stage/codemap.exe"
           Copy-Item LICENSE, README.md "$stage/"
           Compress-Archive -Path $stage -DestinationPath "${stage}.zip" -Force
       - name: End-to-end suite against the packaged archive (Unix)
         if: matrix.archive == 'tar.gz'
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           unpacked="$RUNNER_TEMP/unpacked"
           mkdir -p "$unpacked"
-          tar -xzf "codemap-${{ matrix.target }}.tar.gz" -C "$unpacked"
-          CODEMAP_TEST_BINARY="$unpacked/codemap-${{ matrix.target }}/codemap" \
-            cargo test --locked --release --target ${{ matrix.target }} --test cli
+          tar -xzf "codemap-${TARGET}.tar.gz" -C "$unpacked"
+          CODEMAP_TEST_BINARY="$unpacked/codemap-${TARGET}/codemap" \
+            cargo test --locked --release --target "$TARGET" --test cli
       - name: End-to-end suite against the packaged archive (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           $unpacked = Join-Path $env:RUNNER_TEMP "unpacked"
-          Expand-Archive -Path "codemap-${{ matrix.target }}.zip" -DestinationPath $unpacked -Force
-          $env:CODEMAP_TEST_BINARY = Join-Path $unpacked "codemap-${{ matrix.target }}\codemap.exe"
-          cargo test --locked --release --target ${{ matrix.target }} --test cli
+          Expand-Archive -Path "codemap-$env:TARGET.zip" -DestinationPath $unpacked -Force
+          $env:CODEMAP_TEST_BINARY = Join-Path $unpacked "codemap-$env:TARGET\codemap.exe"
+          cargo test --locked --release --target "$env:TARGET" --test cli
           exit $LASTEXITCODE
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -192,6 +236,8 @@ jobs:
     needs: [preflight, test, build]
     if: needs.preflight.outputs.release_tag != ''
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # Create GitHub Release and upload release assets
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -211,14 +257,15 @@ jobs:
           sha256sum codemap-*.tar.gz codemap-*.zip > SHA256SUMS
           cat SHA256SUMS
       - name: Publish release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
-        with:
-          tag_name: ${{ needs.preflight.outputs.release_tag }}
-          files: |
-            dist/*.tar.gz
-            dist/*.zip
-            dist/SHA256SUMS
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.preflight.outputs.release_tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --clobber
+          else
+            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --generate-notes
+          fi
 
   crates-io:
     name: Publish to crates.io
@@ -226,13 +273,14 @@ jobs:
     if: needs.preflight.outputs.release_tag != ''
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      id-token: write
+      contents: read # Checkout release ref for cargo publish
+      id-token: write # Mint OIDC token for crates.io Trusted Publishing
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.preflight.outputs.checkout_ref }}
+          persist-credentials: false
       - name: Check if version is already on crates.io
         id: check
         env:
@@ -251,6 +299,9 @@ jobs:
       - name: Install Rust toolchain
         if: steps.check.outputs.skip != 'true'
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        with:
+          restore-cache: false
+          save-cache: false
       - name: Authenticate with crates.io (Trusted Publishing OIDC)
         id: auth
         if: steps.check.outputs.skip != 'true'
@@ -267,8 +318,8 @@ jobs:
     if: always() && needs.preflight.outputs.release_tag != '' && needs.release.result == 'success' && (needs.crates-io.result == 'success' || needs.crates-io.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
-      actions: write
-      contents: read
+      actions: write # Dispatch docs.yml and installers.yml workflows
+      contents: read # Required alongside actions: write for workflow dispatch
     steps:
       - name: Trigger GitHub Pages deploy on master
         env:

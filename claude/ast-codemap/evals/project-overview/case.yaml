@@ -1,0 +1,37 @@
+schema_version: "1.1"
+name: project-overview
+description: Summarizes polyglot languages, packages, and top architectural hubs using project_info and repo_map.
+tags: [read, polyglot]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    Give a concise overview of this repository: list the programming languages present,
+    the project manifests/scripts, and the highest-ranked files in the import graph.
+  max_turns: 8
+  timeout_seconds: 240
+graders:
+  - name: project-info-called
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__project_info
+    arm: with-only
+  - name: repo-map-called
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__repo_map
+    arm: with-only
+  - name: mentions-typescript
+    type: regex
+    pattern: TypeScript
+  - name: mentions-rust
+    type: regex
+    pattern: Rust
+  - name: mentions-python
+    type: regex
+    pattern: Python
+  - name: mentions-go
+    type: regex
+    pattern: \bGo\b
+  - name: mentions-store-hub
+    type: regex
+    pattern: src/db/store\.ts

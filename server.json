@@ -7,7 +7,7 @@
   "websiteUrl": "https://jmclaughlin724.github.io/ast-codemap",
   "icons": [
     {
-      "src": "https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/assets/icon.png",
+      "src": "https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/v0.4.0/assets/icon.png",
       "mimeType": "image/png",
       "sizes": ["1024x1024"]
     }

@@ -1,0 +1,63 @@
+{
+  "$ref": "#/definitions/AgyPluginList",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "AgyPluginEntry": {
+      "properties": {
+        "agents": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "hooks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mcpServers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "rules": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": ["name", "enabled"],
+      "type": "object"
+    },
+    "AgyPluginList": {
+      "items": {
+        "$ref": "#/definitions/AgyPluginEntry"
+      },
+      "type": "array"
+    }
+  }
+}

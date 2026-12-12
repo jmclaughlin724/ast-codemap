@@ -34,8 +34,8 @@ export interface FileContextOutput {
    */
   transitive_dependents: number;
   /**
-   * Test files that depend on this file at any depth, sit beside it with the same stem, or
-   * inline unit tests in this file.
+   * Test files that depend on this file at any depth (propagating dependency edges), or this
+   * file itself when it is a test file or contains inline tests.
    */
   tests: string[];
   codeowners: Owned | null;

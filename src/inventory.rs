@@ -83,22 +83,10 @@ pub enum SymbolKind {
     Struct,
     Union,
     Trait,
-    /// A Rust `const` item.
-    Const,
-    Static,
     Module,
     Macro,
     /// A Python module-level constant (tree-sitter-python `tags.scm`).
     Constant,
-    Table,
-    View,
-    MaterializedView,
-    Procedure,
-    Index,
-    Trigger,
-    Sequence,
-    Schema,
-    Policy,
 }
 
 pub struct Symbol {
@@ -281,7 +269,7 @@ impl ManifestKind {
             "package.json" => ManifestKind::Npm,
             "Cargo.toml" => ManifestKind::Cargo,
             "pyproject.toml" => ManifestKind::Python,
-            "go.mod" | "go.work" => ManifestKind::Go,
+            "go.mod" => ManifestKind::Go,
             _ => return None,
         })
     }
@@ -509,7 +497,7 @@ fn npm_packages(root: &Path, manifests: &[Manifest]) -> NpmPackages {
 
 fn build_js_workspaces_from_db(root: &Path, conn: &Connection) -> Result<HashMap<String, PathBuf>> {
     let rels: Vec<String> = conn
-        .prepare("SELECT DISTINCT package FROM files WHERE package LIKE '%package.json'")?
+        .prepare("SELECT path FROM files WHERE path = 'package.json' OR path LIKE '%/package.json' ORDER BY path")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let refs: Vec<&str> = rels.iter().map(String::as_str).collect();
@@ -1366,9 +1354,6 @@ fn file_rows(conn: &Connection, only: Option<&str>) -> Result<Vec<FileRow>> {
 fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>) -> Result<()> {
     let mut by_dir: HashMap<ManifestKey, String> = HashMap::new();
     for m in manifests {
-        if m.rel.ends_with("go.work") {
-            continue;
-        }
         let dir = m
             .rel
             .rsplit_once('/')
@@ -1536,7 +1521,19 @@ pub fn sync_file(
         .query_row("SELECT id FROM files WHERE path = ?1", [&rel], |r| r.get(0))
         .optional()?;
     let before = file_problems(store.conn(), repo, &rel)?;
+    let file_name = abs.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let invalidates_graph = ManifestKind::from_name(file_name).is_some()
+        || is_ts_config_name(file_name)
+        || matches!(
+            file_name,
+            "pnpm-workspace.yaml" | ".codemap.toml" | "CODEOWNERS" | ".gitattributes"
+        )
+        || matches!(
+            rel.as_str(),
+            ".codemap/config.toml" | ".github/CODEOWNERS" | "docs/CODEOWNERS"
+        );
     let needs_walk = known.is_none()
+        || invalidates_graph
         || (lang == Some(Lang::Rust) && get_meta(store.conn(), "cargo_workspaces")?.is_none())
         || (lang == Some(Lang::Python) && get_meta(store.conn(), "python_fingerprint")?.is_none())
         || (lang == Some(Lang::Go) && get_meta(store.conn(), "go_fingerprint")?.is_none());

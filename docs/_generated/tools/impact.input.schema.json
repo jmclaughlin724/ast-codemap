@@ -1,27 +1,47 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
   "properties": {
     "paths": {
       "description": "Changed files; empty means the work tree's uncommitted changes (plus `base` changes).",
       "type": "array",
+      "default": [],
       "items": {
         "type": "string"
-      },
-      "default": []
+      }
     },
     "base": {
       "description": "Also include changes between the merge base of this revision and HEAD (e.g. `main`).",
-      "type": ["string", "null"]
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "repo": {
-      "type": ["string", "null"]
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "max_chars": {
       "description": "Upper bound on structured result size in characters (default 16000; omit unless truncated).",
-      "type": ["integer", "null"],
-      "format": "uint",
-      "minimum": 0
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
-  },
-  "type": "object"
+  }
 }

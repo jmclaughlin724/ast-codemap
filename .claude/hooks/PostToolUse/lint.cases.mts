@@ -1,5 +1,6 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { bashEvent, editEvent, feed } from "../feed/runner.mts";
@@ -14,12 +15,13 @@ function edited(
   text: string,
   event: (path: string) => PostToolUseHookInput,
   check: (status: number | null, stdout: string, stderr: string) => string | undefined,
+  env?: NodeJS.ProcessEnv,
 ): void {
   mkdirSync(DIR, { recursive: true });
   const path = join(DIR, file);
   writeFileSync(path, text, "utf8");
   try {
-    const out = feed("PostToolUse", JSON.stringify(event(path)));
+    const out = feed("PostToolUse", JSON.stringify(event(path)), env);
     const problem = check(out.status, out.stdout, out.stderr);
     if (problem !== undefined) {
       throw new Error(`${problem}; status ${String(out.status)}: ${out.stdout}${out.stderr}`);
@@ -71,6 +73,33 @@ export async function lintCases(): Promise<void> {
       (path) => editEvent(PROJECT_ROOT, path),
       (status, stdout) => (status === 0 && stdout === "" ? undefined : "expected no output"),
     );
+  });
+
+  await test("lint skips oxlint on edited Rust files", () => {
+    const shimDir = mkdtempSync(join(tmpdir(), "codemap-no-npm-"));
+    try {
+      const fakeNpm = join(shimDir, "npm");
+      writeFileSync(
+        fakeNpm,
+        "#!/bin/sh\necho 'npm must not run for .rs edits' >&2\nexit 99\n",
+        "utf8",
+      );
+      chmodSync(fakeNpm, 0o755);
+      const env = {
+        ...process.env,
+        PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
+      };
+      edited(
+        "skip.rs",
+        "pub fn clean() -> u8 {\n    1\n}\n",
+        (path) => editEvent(PROJECT_ROOT, path),
+        (status, stdout) =>
+          status === 0 && stdout === "" ? undefined : "expected .rs edit to skip npm/oxlint",
+        env,
+      );
+    } finally {
+      rmSync(shimDir, { recursive: true, force: true });
+    }
   });
 
   await test("a file outside the project is not the project's to check", () => {

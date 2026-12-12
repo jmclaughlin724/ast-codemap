@@ -5,6 +5,13 @@ on:
     - cron: "23 6 * * 1"
   workflow_dispatch:
 
+permissions:
+  contents: read # Checkout repository and compare generated schemas against upstream
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   drift:
     name: Hook and manifest schemas against the latest host releases
@@ -12,22 +19,33 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: package.json
           cache: npm
-      - name: Regenerate every schema from the latest Agent SDK and Codex release
+      - name: Regenerate every schema from the latest Agent SDK, Codex, and SchemaStore
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           npm ci
           cd schemas
           npm ci
-          npm install --no-save @anthropic-ai/claude-agent-sdk@latest
+          sdk_meta=$(curl -fsSL https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/latest)
+          sdk_tarball=$(printf '%s' "$sdk_meta" | jq -er '.dist.tarball')
+          sdk_shasum=$(printf '%s' "$sdk_meta" | jq -er '.dist.shasum')
+          curl -fsSL "$sdk_tarball" -o "$RUNNER_TEMP/claude-agent-sdk.tgz"
+          printf '%s  %s\n' "$sdk_shasum" "$RUNNER_TEMP/claude-agent-sdk.tgz" | sha1sum -c -
+          rm -rf node_modules/@anthropic-ai/claude-agent-sdk
+          mkdir -p node_modules/@anthropic-ai/claude-agent-sdk
+          tar -xzf "$RUNNER_TEMP/claude-agent-sdk.tgz" --strip-components=1 -C node_modules/@anthropic-ai/claude-agent-sdk
           CODEX_TAG=$(gh api repos/openai/codex/releases/latest --jq .tag_name)
+          SCHEMASTORE_SHA=$(gh api repos/SchemaStore/schemastore/commits/master --jq .sha)
           export CODEX_TAG
-          echo "Agent SDK $(node -p "require('./node_modules/@anthropic-ai/claude-agent-sdk/package.json').version"), Codex $CODEX_TAG"
+          export SCHEMASTORE_SHA
+          echo "Agent SDK $(node -p "require('./node_modules/@anthropic-ai/claude-agent-sdk/package.json').version"), Codex $CODEX_TAG, SchemaStore $SCHEMASTORE_SHA"
           npm run generate
       - name: Fail on drift
         run: |

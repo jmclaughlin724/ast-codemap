@@ -3,6 +3,7 @@ name = "ast-codemap-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
+rust-version = "1.98.0"
 
 [package.metadata]
 cargo-fuzz = true
@@ -10,7 +11,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 
-[dependencies.ast-codemap]
+[dependencies.codemap]
+package = "ast-codemap"
 path = ".."
 
 [[bin]]
@@ -54,3 +56,20 @@ path = "fuzz_targets/go_mod.rs"
 test = false
 doc = false
 bench = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+allow_attributes = "deny"
+as_conversions = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_precision_loss = "deny"
+cast_sign_loss = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unwrap_used = "deny"

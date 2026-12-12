@@ -1,5 +1,14 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { bashEvent, editEvent, feed } from "../feed/runner.mts";
@@ -17,7 +26,11 @@ interface CaseFile {
   text: string;
 }
 
-function formatted(files: CaseFile[], event: (paths: string[]) => PostToolUseHookInput): string[] {
+function formatted(
+  files: CaseFile[],
+  event: (paths: string[]) => PostToolUseHookInput,
+  env?: NodeJS.ProcessEnv,
+): string[] {
   mkdirSync(DIR, { recursive: true });
   const paths = files.map(({ name, text }) => {
     const path = join(DIR, name);
@@ -25,7 +38,7 @@ function formatted(files: CaseFile[], event: (paths: string[]) => PostToolUseHoo
     return path;
   });
   try {
-    const out = feed("PostToolUse", JSON.stringify(event(paths)));
+    const out = feed("PostToolUse", JSON.stringify(event(paths)), env);
     if (out.status !== 0 || out.stdout !== "") {
       throw new Error(
         `expected no output; status ${String(out.status)}: ${out.stdout}${out.stderr}`,
@@ -47,6 +60,20 @@ function editOf(paths: string[]): PostToolUseHookInput {
   return editEvent(PROJECT_ROOT, path);
 }
 
+function findOnPath(command: string): string {
+  const raw = process.env["PATH"] ?? "";
+  for (const dir of raw.split(delimiter)) {
+    if (dir === "") {
+      continue;
+    }
+    const candidate = join(dir, command);
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  throw new Error(`${command} not found on PATH`);
+}
+
 export async function formatCases(): Promise<void> {
   await test("format runs oxfmt on an edited TypeScript file", () => {
     const [text] = formatted([{ name: "spaced.mts", text: UNFORMATTED_TS }], editOf);
@@ -59,6 +86,32 @@ export async function formatCases(): Promise<void> {
     const [text] = formatted([{ name: "chain.rs", text: UNFORMATTED_RS }], editOf);
     if (text === undefined || !text.includes(FORMATTED_RS_CHAIN)) {
       throw new Error(`rustfmt did not format the file with edition 2024: ${JSON.stringify(text)}`);
+    }
+  });
+
+  await test("format parses cargo metadata stdout cleanly when cargo emits stderr warnings", () => {
+    const realCargo = findOnPath("cargo");
+    const shimDir = mkdtempSync(join(tmpdir(), "codemap-cargo-stderr-"));
+    try {
+      const shimCargo = join(shimDir, "cargo");
+      writeFileSync(
+        shimCargo,
+        `#!/bin/sh\necho "warning: updating crates.io index" >&2\nexec ${JSON.stringify(realCargo)} "$@"\n`,
+        "utf8",
+      );
+      chmodSync(shimCargo, 0o755);
+      const env = {
+        ...process.env,
+        PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
+      };
+      const [text] = formatted([{ name: "stderr-chain.rs", text: UNFORMATTED_RS }], editOf, env);
+      if (text === undefined || !text.includes(FORMATTED_RS_CHAIN)) {
+        throw new Error(
+          `rustfmt failed when cargo wrote to stderr before stdout JSON: ${JSON.stringify(text)}`,
+        );
+      }
+    } finally {
+      rmSync(shimDir, { recursive: true, force: true });
     }
   });
 

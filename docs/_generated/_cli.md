@@ -102,7 +102,7 @@ Definitions whose name contains QUERY
 
 - `--kind <KIND>` — Only definitions of this kind
 
-  Possible values: `class`, `function`, `method`, `interface`, `type`, `enum`, `namespace`, `variable`, `struct`, `union`, `trait`, `const`, `static`, `module`, `macro`, `constant`, `table`, `view`, `materialized_view`, `procedure`, `index`, `trigger`, `sequence`, `schema`, `policy`
+  Possible values: `class`, `function`, `method`, `interface`, `type`, `enum`, `namespace`, `variable`, `struct`, `union`, `trait`, `module`, `macro`, `constant`
 
 - `--path-prefix <PATH>` — Only definitions in files under this directory (relative to the repository root)
 - `--exported-only` — Only exported / public definitions
@@ -193,6 +193,8 @@ Handle an agent lifecycle hook event read from stdin
     PreToolUse (Write, Edit, NotebookEdit, apply_patch): once per file per session, note dependents, tests, owners, co-changes
   - `post-edit`:
     PostToolUse (Write, Edit, NotebookEdit, apply_patch, edit_file, write_file): re-index the file and report problems the edit introduced. After a tool that names no file (Bash, PowerShell, Monitor, run_command, an MCP tool): re-sync the index
+  - `post-invocation`:
+    PostInvocation (Antigravity): inject queued post-edit diagnostics as a system message
   - `file-changed`:
     FileChanged (async): re-sync after HEAD or a watched configuration file changes
   - `session-end`:
@@ -210,4 +212,4 @@ Handle an agent lifecycle hook event read from stdin
   - `codex`:
     OpenAI Codex CLI hook JSON wire format
   - `antigravity`:
-    Google Antigravity command hook JSON wire format (`session-start` and `post-edit`)
+    Google Antigravity command hook JSON wire format (`session-start`, `post-edit`, and `post-invocation`)

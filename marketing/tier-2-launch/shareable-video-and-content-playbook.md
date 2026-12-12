@@ -1,6 +1,6 @@
-# Shareable Video, GIF, Shorts & Recurring Content Playbook (`v0.3.1`)
+# Shareable Video, GIF, Shorts & Recurring Content Playbook (`v0.4.0`)
 
-Every shareable video, looping GIF, bookmark-worthy terminal shot, Repo X-Ray Receipt, and interactive demo in `marketing/assets/` — mapped to its highest-converting channels, ready-to-paste captions, voiceover scripts, and recurring weekly workflow.
+Every shareable video, looping GIF, bookmark-worthy terminal shot, Repo X-Ray Receipt, and carousel PDF in `marketing/assets/` — mapped to its highest-converting channels, ready-to-paste captions, voiceover scripts, and recurring weekly workflow.
 
 The videos and cards render their figures from the generated benchmark data. The captions and scripts below make each claim without a figure; the live [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks) holds every number.
 
@@ -23,7 +23,7 @@ The videos and cards render their figures from the generated benchmark data. The
 | `images/06-terminal-shot-sql-cross-lang.png`                                          | `1600×900` PNG                 | X, `r/rust`, `r/golang`, Postgres channels                           | Split Rust `sqlx` + Go `//go:embed` + `codemap impact` output                                                               |
 | `images/07-terminal-shot-boundaries-toml.png`                                         | `1600×900` PNG                 | X, LinkedIn, DevOps / Platform Eng groups                            | `.codemap.toml` `[[boundaries]]` + post-edit violation catch (type-only imports excluded from cycles)                       |
 | `receipts/xray-receipt-{facebook-react,ast-codemap}.{png,txt}`                        | `1200×675` PNG + ASCII         | X, HN replies, Reddit, OSS Maintainer threads                        | Shareable diagnostic "X-Ray Receipt" for any git repo (`npm run marketing:receipt`)                                         |
-| `interactive/codemap-interactive-demo.html`                                           | Standalone HTML                | Blog `<iframe>`, portfolio, Loom walkthroughs                        | Live A/B race replay + 4-agent explorer + interactive Team ROI Calculator with 1-click share                                |
+| `codemap-linkedin-carousel.pdf`                                                       | 4-page PDF (`1080×1350`)       | LinkedIn Document Carousel, slides                                   | 4-slide swipe deck generated directly from the portrait PNGs by `npm run marketing:assets`                                  |
 
 ---
 
@@ -59,7 +59,7 @@ The silent production bug Grep can never catch:
 
 You edit `db/002_active_users.sql`. Grep finds no code callers.
 
-ast-codemap v0.3.1 links Rust `sqlx::query_file!`, `include_str!`, Go `//go:embed`, AND rename-aware git co-changes into one local blast-radius graph:
+ast-codemap v0.4.0 links Rust `sqlx::query_file*!`, `include_str!`, Go `//go:embed`, AND rename-aware git co-changes into one local blast-radius graph:
 ```
 
 ### D. `pagerank-context-crush-square.mp4`

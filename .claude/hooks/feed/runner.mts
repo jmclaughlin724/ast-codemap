@@ -10,10 +10,15 @@ export interface RunnerResult {
   stderr: string;
 }
 
-export function feed(event: "PostToolUse" | "Stop", input: string): RunnerResult {
+export function feed(
+  event: "PostToolUse" | "Stop",
+  input: string,
+  env?: NodeJS.ProcessEnv,
+): RunnerResult {
   const result = spawnSync(process.execPath, [join(HOOKS_DIR, event, "index.mts")], {
     input,
     encoding: "utf8",
+    ...(env === undefined ? {} : { env }),
   });
   if (result.error !== undefined) {
     throw result.error;

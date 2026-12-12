@@ -1,5 +1,78 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "root": {
+      "type": "string"
+    },
+    "focus": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "indexed_files": {
+      "description": "Files in the map scope (parsed, non-generated source files).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "unparsed_files": {
+      "description": "Indexed source files in scope that failed to parse and are excluded from the map.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "unparsed_reasons": {
+      "description": "Counts of unparsed source files in scope grouped by failure reason (`flow`, `syntax error`, ...).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "entry_points": {
+      "description": "Manifest-declared entry-point files (bin/lib/main/exports) in scope.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MapFile"
+      }
+    },
+    "omitted_files": {
+      "description": "Ranked files left out to stay under `limit` or `max_chars`.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "import_cycles": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "boundary_violations": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unresolved_imports": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "root",
+    "focus",
+    "indexed_files",
+    "unparsed_files",
+    "unparsed_reasons",
+    "entry_points",
+    "files",
+    "omitted_files",
+    "import_cycles",
+    "boundary_violations",
+    "unresolved_imports"
+  ],
   "$defs": {
     "MapFile": {
       "type": "object",
@@ -9,19 +82,16 @@
         },
         "rank": {
           "description": "Weighted PageRank of the file in the import graph (personalized to `focus` when given).",
-          "type": "number",
-          "format": "double"
+          "type": "number"
         },
         "importers": {
           "description": "Files that directly depend on this file (propagating import edges).",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "transitive_dependents": {
           "description": "Files that depend on this file at any depth (propagating import edges).",
           "type": "integer",
-          "format": "uint",
           "minimum": 0
         },
         "lang": {
@@ -51,85 +121,5 @@
         "truncated"
       ]
     }
-  },
-  "type": "object",
-  "properties": {
-    "root": {
-      "type": "string"
-    },
-    "focus": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "indexed_files": {
-      "description": "Files in the map scope (parsed, non-generated source files).",
-      "type": "integer",
-      "format": "uint",
-      "minimum": 0
-    },
-    "unparsed_files": {
-      "description": "Indexed source files in scope that failed to parse and are excluded from the map.",
-      "type": "integer",
-      "format": "uint",
-      "minimum": 0
-    },
-    "unparsed_reasons": {
-      "description": "Counts of unparsed source files in scope grouped by failure reason (`flow`, `syntax error`, ...).",
-      "type": "object",
-      "additionalProperties": {
-        "type": "integer",
-        "format": "uint",
-        "minimum": 0
-      }
-    },
-    "entry_points": {
-      "description": "Manifest-declared entry-point files (bin/lib/main/exports) in scope.",
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "files": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/MapFile"
-      }
-    },
-    "omitted_files": {
-      "description": "Ranked files left out to stay under `limit` or `max_chars`.",
-      "type": "integer",
-      "format": "uint",
-      "minimum": 0
-    },
-    "import_cycles": {
-      "type": "integer",
-      "format": "uint",
-      "minimum": 0
-    },
-    "boundary_violations": {
-      "type": "integer",
-      "format": "uint",
-      "minimum": 0
-    },
-    "unresolved_imports": {
-      "type": "integer",
-      "format": "uint",
-      "minimum": 0
-    }
-  },
-  "required": [
-    "root",
-    "focus",
-    "indexed_files",
-    "unparsed_files",
-    "unparsed_reasons",
-    "entry_points",
-    "files",
-    "omitted_files",
-    "import_cycles",
-    "boundary_violations",
-    "unresolved_imports"
-  ]
+  }
 }

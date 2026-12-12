@@ -30,10 +30,22 @@ export interface AntigravityWriteFileArgs {
   Content: string;
 }
 
-export interface AntigravityEditFileArgs {
-  Path: string;
+export interface AntigravityEditFileEdit {
   Target: string;
   Replacement: string;
+}
+
+export interface AntigravityEditFileArgs {
+  Path: string;
+  Target?: string;
+  Replacement?: string;
+  Edits?: AntigravityEditFileEdit[];
+}
+
+export interface AntigravityPostInvocationInput extends AntigravityCommonInput {
+  hookEventName: "PostInvocation";
+  invocationNum: number;
+  initialNumSteps: number;
 }
 
 export interface AntigravitySystemMessage {
@@ -46,4 +58,9 @@ export interface AntigravityInjectStep {
 
 export interface AntigravitySessionStartOutput {
   injectSteps?: AntigravityInjectStep[];
+}
+
+export interface AntigravityPostInvocationOutput {
+  injectSteps?: AntigravityInjectStep[];
+  terminationBehavior?: "" | "force_continue" | "terminate";
 }

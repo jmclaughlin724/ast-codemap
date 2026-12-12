@@ -113,7 +113,7 @@ impl Graph {
                 ImportKind::Mod => 0.25,
                 _ => base,
             };
-            let propagates = kind != ImportKind::Mod;
+            let propagates = kind.propagates();
             edges.push(Edge {
                 from,
                 to,

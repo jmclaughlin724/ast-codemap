@@ -1,5 +1,46 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "path_prefix": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "codeowners_file": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "files": {
+      "description": "Files by revision count, most changed first (code-maat hotspots).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FileOwnership"
+      }
+    },
+    "couplings": {
+      "description": "Logically coupled file pairs (including non-code files), strongest first.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CoupledPair"
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": ["path_prefix", "codeowners_file", "files", "couplings", "truncated"],
   "$defs": {
     "FileOwnership": {
       "type": "object",
@@ -11,8 +52,7 @@
           "type": "boolean"
         },
         "revisions": {
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         },
         "codeowners": {
           "anyOf": [
@@ -62,18 +102,15 @@
         },
         "revisions": {
           "description": "Commits by this author touching the file.",
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         },
         "total_revisions": {
           "description": "All commits touching the file.",
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         },
         "ownership": {
           "description": "`revisions / total_revisions` in whole percent.",
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         }
       },
       "required": ["name", "revisions", "total_revisions", "ownership"]
@@ -90,46 +127,16 @@
         },
         "degree": {
           "description": "Percent of the pair's average revisions in which both changed.",
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         },
         "shared_revisions": {
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         },
         "average_revisions": {
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         }
       },
       "required": ["a", "b", "degree", "shared_revisions", "average_revisions"]
     }
-  },
-  "type": "object",
-  "properties": {
-    "path_prefix": {
-      "type": ["string", "null"]
-    },
-    "codeowners_file": {
-      "type": ["string", "null"]
-    },
-    "files": {
-      "description": "Files by revision count, most changed first (code-maat hotspots).",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/FileOwnership"
-      }
-    },
-    "couplings": {
-      "description": "Logically coupled file pairs (including non-code files), strongest first.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/CoupledPair"
-      }
-    },
-    "truncated": {
-      "type": "boolean"
-    }
-  },
-  "required": ["path_prefix", "codeowners_file", "files", "couplings", "truncated"]
+  }
 }

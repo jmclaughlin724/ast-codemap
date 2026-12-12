@@ -22,14 +22,14 @@
 ## Author's First Comment (Post Immediately After Submitting)
 
 ```text
-Hi HN — I built ast-codemap (MIT, Rust + bundled SQLite v3, `codemap` CLI) after watching Claude Code, Codex, and other coding agents burn turn after turn grepping around medium-to-large repos and still missing most downstream callers and tests.
+Hi HN — I built ast-codemap (MIT, Rust + bundled SQLite WAL, `codemap` CLI) after watching Claude Code, Codex, and other coding agents burn turn after turn grepping around medium-to-large repos and still missing most downstream callers and tests.
 
 The concrete failure mode that motivated it: take `Entrypoint/Pipeline.ts` inside `facebook/react`. If an agent runs `Grep "Pipeline"`, most of the text matches are docs, comments, or unrelated packages, and it finds only a small share of the actual dependents. The other callers import through `Entrypoint/index.ts` barrels or workspace package exports without ever mentioning `"Pipeline"` in their source text. Similarly, `Glob "*pipeline*test*"` finds none of the covering test suites.
 
 What ast-codemap does instead:
 - Parses TypeScript/JS (`oxc` + `oxc_resolver`), Rust, Python, and Go (`tree-sitter`) plus `CODEOWNERS` and rename-aware `.git` history (`gix`) for every tracked file into a local `.codemap/index-v6.sqlite3` file. Zero cloud calls, zero background daemon, `#![forbid(unsafe_code)]`.
 - Indexes `facebook/react` in one cold parallel pass; after that, a `stat`-based incremental resync skips every file whose `mtime` and size are unchanged.
-- Delivers context both via 7 read-only stdio MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`) and automatic lifecycle hooks (`SessionStart`, `PreToolUse`, `PostToolUse`) for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent — plus any MCP client (Cursor, Windsurf, Zed) and CI.
+- Delivers context via 7 read-only stdio MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`), a diagnostics LSP (`codemap lsp`), and automatic lifecycle hooks for Claude Code (`SessionStart`/`PreToolUse`/`PostToolUse`/`FileChanged`/`SessionEnd`), OpenAI Codex (`SessionStart`/`PreToolUse`/`PostToolUse`/`SessionEnd`), and Google Antigravity (`SessionStart`/`PostToolUse`/`PostInvocation`) — plus a portable Agent Plugins v1 MCP + skill bundle for Nous Hermes Agent, any MCP client (Cursor, Windsurf, Zed), and CI.
 
 We also wrote a reproducible headless A/B harness (`scripts/bench-headless-agents.mts`) that runs 4 coding agent CLIs against a pinned `facebook/react` commit with and without ast-codemap:
 - Claude Code: far fewer turns, fewer total tokens, and faster.
@@ -60,11 +60,11 @@ Happy to answer questions about the parser/resolver tradeoffs, barrel symbol fil
 
 ### Q2: "How does this differ from Aider's tree-sitter repo map?"
 
-> Aider pioneered the PageRank + stripped-skeleton repo map idea, and `codemap map` builds directly on that intuition. The main differences are: (1) real module resolution (`oxc_resolver` for `tsconfig` paths, ESM `.js`→`.ts` aliases, `package.json` `"exports"`/`#imports`, and pure barrel `index.ts` symbol filtering — even with no `node_modules`), rather than identifier-name co-occurrence; (2) persistent incremental SQLite v3 graph (fast `stat` sync on React); (3) automatic `PreToolUse` / `PostToolUse` lifecycle hooks and 7 read-only MCP tools; (4) `CODEOWNERS`, rename-aware `gix` co-changes, load-time vs. `import type` cycle separation, and native SQL + `sqlx`/`//go:embed` cross-language edges.
+> Aider pioneered the PageRank + stripped-skeleton repo map idea, and `codemap map` builds directly on that intuition. The main differences are: (1) real module resolution (`oxc_resolver` for `tsconfig` paths, ESM `.js`→`.ts` aliases, `package.json` `"exports"`/`#imports`, and pure barrel `index.ts` symbol filtering — even with no `node_modules`), rather than identifier-name co-occurrence; (2) persistent incremental SQLite WAL graph (`index-v6.sqlite3`, fast `stat` sync on React); (3) automatic lifecycle hooks, `codemap lsp`, and 7 read-only MCP tools; (4) `CODEOWNERS`, rename-aware `gix` co-changes, load-time vs. `import type` cycle separation, and `sqlx`/`include_str!`/`//go:embed` cross-language edges linking code to `.sql` and embedded assets.
 
 ### Q3: "What about dynamic imports, reflection, or metaprogramming?"
 
-> Static AST resolution can't see arbitrary runtime string concatenation or reflection — we're explicit about that. Two things help in practice: (1) `ast-codemap` also tracks git co-change coupling chronologically via `gix` (preserving history across `git mv`), so files that historically change together without a static import (migrations, DI registries, `.proto`, feature-flag configs) still surface automatically in `file_context` and `PreToolUse`; and (2) `diagnostics` reports any unresolved internal imports and unparsed files (with explicit reasons like `flow` or `templated sql`) instead of silently pretending coverage is complete.
+> Static AST resolution can't see arbitrary runtime string concatenation or reflection — we're explicit about that. Two things help in practice: (1) `ast-codemap` also tracks git co-change coupling chronologically via `gix` (preserving history across `git mv`), so files that historically change together without a static import (migrations, DI registries, `.proto`, feature-flag configs) still surface automatically in `file_context` and `PreToolUse`; and (2) `diagnostics` reports any unresolved internal imports, recovered `parse_errors`, and unparsed files (with explicit reasons like `flow`) instead of silently pretending coverage is complete.
 
 ### Q4: "Why not embeddings / vector RAG / Sourcegraph?"
 
@@ -72,7 +72,7 @@ Happy to answer questions about the parser/resolver tradeoffs, barrel symbol fil
 
 ### Q5: "Does indexing slow down every edit in huge monorepos?"
 
-> No. A single edited file re-indexes alone, a `stat` resync of an unchanged tree re-parses no file, repeat `PreToolUse` hooks short-circuit via `hook_seen`, and `PostToolUse` runs an incremental cycle + boundary check. The Criterion medians for each of these on `facebook/react` are in the engine microbenchmarks: https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks. Hooks also stay completely silent (zero disk/token overhead) in any repository without `.codemap.toml` or `.codemap/config.toml`.
+> No. A single edited file re-indexes alone, a `stat` resync of an unchanged tree re-parses no file, repeat `PreToolUse` hooks short-circuit via `hook_seen`, and `PostToolUse` runs an incremental broken-import + boundary check (with full load-time cycle checks in `codemap diagnostics`). The Criterion medians for each of these on `facebook/react` are in the engine microbenchmarks: https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks. Hooks also stay completely silent (zero disk/token overhead) in any repository without `.codemap.toml` or `.codemap/config.toml`.
 
 ### Q6: "Why does `ast-codemap` separate `import type` in cycle detection?"
 

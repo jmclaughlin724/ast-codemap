@@ -197,6 +197,12 @@ export interface MarketingGif {
   bytes: number;
 }
 
+export interface MarketingDocument {
+  file: string;
+  bytes: number;
+  sha256: string;
+}
+
 export interface MarketingInputHashes extends InputHashes {
   config_sha256: string;
 }
@@ -206,6 +212,7 @@ export interface MarketingManifest extends MarketingInputHashes {
   images: MarketingImage[];
   videos: MarketingVideo[];
   gifs: MarketingGif[];
+  documents: MarketingDocument[];
 }
 
 export interface ReleaseStamp {
@@ -284,6 +291,40 @@ export interface AgyStreamEvent {
   init?: AgyStreamInit;
   step_update?: AgyStepUpdate;
   result?: AgyPrintResult;
+}
+
+export interface AgyPluginEntry {
+  name: string;
+  enabled: boolean;
+  version?: string;
+  source?: string;
+  path?: string;
+  skills?: string[];
+  agents?: string[];
+  rules?: string[];
+  mcpServers?: string[];
+  hooks?: string[];
+}
+
+export type AgyPluginList = AgyPluginEntry[];
+
+export interface CargoMetadataPackage {
+  name: string;
+  manifest_path: string;
+  edition: string;
+  rust_version?: string | null;
+}
+
+export interface CargoMetadata {
+  packages: CargoMetadataPackage[];
+}
+
+export interface BashEditDiff {
+  changedFiles?: string[];
+}
+
+export interface BashToolResponse {
+  bashEditDiff?: BashEditDiff;
 }
 
 export interface HermesAuxiliaryByTask {
@@ -628,4 +669,102 @@ export interface OracleReport {
   pagerank: OraclePageRank;
   diagnostics: OracleDiagnostics;
   gates: OracleGate[];
+}
+
+export interface ClaudeEvalGraderSpec {
+  name: string;
+  type: "tool_used" | "tool_order" | "regex" | "file_exists" | "llm" | "baseline";
+  tool?: string;
+  input_match?: string;
+  pattern?: string;
+  match?: "contains" | "not_contains";
+  min?: number;
+  max?: number;
+  arm?: "with-only" | "both" | "without-only";
+  weight?: number;
+}
+
+export interface ClaudeEvalCase {
+  schema_version: string;
+  name: string;
+  description: string;
+  tags?: string[];
+  runs?: number;
+  context?: {
+    scaffold_script?: string;
+    history_file?: string;
+  };
+  execution: {
+    prompt: string;
+    max_turns?: number;
+    timeout_seconds?: number;
+  };
+  graders: ClaudeEvalGraderSpec[];
+}
+
+export interface ClaudeEvalGraderRunResult {
+  name: string;
+  passed: boolean;
+  weight: number;
+  explanation: string;
+  withOnly: boolean;
+  scored: boolean;
+}
+
+export interface ClaudeEvalArmRun {
+  score: number;
+  passed: boolean;
+  turns: number;
+  costUsd: number;
+  judgeCostUsd: number;
+  durationSeconds: number;
+  startedAt: string;
+  error: string | null;
+  tracePath?: string;
+  skippedPaidGraders?: boolean;
+  graders: ClaudeEvalGraderRunResult[];
+}
+
+export interface ClaudeEvalCaseResult {
+  name: string;
+  dir: string;
+  source: string;
+  promptMarkdown: string;
+  runsPerCase: number;
+  timeoutSeconds: number;
+  maxTurns: number;
+  arms: {
+    with: ClaudeEvalArmRun[];
+    without?: ClaudeEvalArmRun[];
+  };
+  aggregates: {
+    score: number;
+    passRate: number;
+    scoreWithout?: number;
+    passRateWithout?: number;
+    delta?: number;
+  };
+}
+
+export interface ClaudeEvalResults {
+  schemaVersion: number;
+  claudeVersion: string;
+  startedAt: string;
+  durationSeconds: number;
+  costUsd: number;
+  partial: boolean;
+  suite: {
+    root: string;
+    ablation: string;
+    threshold: number;
+    concurrency: number;
+  };
+  cases: ClaudeEvalCaseResult[];
+  aggregates: {
+    casesTotal: number;
+    casesPassed: number;
+    overallScore: number;
+    overallPassRate: number;
+    meanDelta?: number;
+  };
 }

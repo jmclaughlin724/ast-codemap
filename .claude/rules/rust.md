@@ -11,7 +11,7 @@ paths:
 
 # Rust source
 
-- `src/lang/**`, `src/resolve/**`, `src/store.rs` and `src/graph.rs` import nothing from `src/cli.rs`, `src/mcp.rs`, `src/hooks.rs` or `src/main.rs`, because the core serves every interface. Check: `./scripts/codemap diagnostics --json` reports no boundary violation.
+- `src/lang/**`, `src/resolve/**`, `src/store.rs` and `src/graph.rs` import nothing from `src/cli.rs`, `src/mcp.rs`, `src/lsp.rs`, `src/hooks.rs` or `src/main.rs`, because the core serves every interface. Check: `./scripts/codemap diagnostics --json` reports no boundary violation.
 - Several processes write one index at once (two `SessionStart` hooks, a `FileChanged` hook, the MCP server and the CLI). A write that adds to stored values re-reads, inside `Store::write`, the value it started from, because a read made before the transaction can be stale. Check: `cargo test --test cli concurrent_history_updates_count_each_commit_once`.
 - The index file name holds `SCHEMA_VERSION` (`src/store.rs`). Raise it when a table or column changes, because an older index is not migrated. An extractor change needs no raise: each `files` row records the size and modification time of the binary that extracted it (`files.extractor`), and a sync by any other binary extracts that row again. Check: `cargo test --test cli another_codemap_binary_extracts_every_file_again`.
 - A test returns `Result` and fails with `bail!`. `Cargo.toml` denies `as` conversions, `#[allow]`, `unwrap`, `expect` and the panicking macros, and forbids `unsafe`, in every target. The bench's `main` returns a `Result` instead of using `criterion_main!`, and `build.rs` reports a failure with `cargo::error`.

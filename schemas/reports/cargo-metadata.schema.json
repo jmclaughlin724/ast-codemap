@@ -1,0 +1,36 @@
+{
+  "$ref": "#/definitions/CargoMetadata",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "CargoMetadata": {
+      "properties": {
+        "packages": {
+          "items": {
+            "$ref": "#/definitions/CargoMetadataPackage"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["packages"],
+      "type": "object"
+    },
+    "CargoMetadataPackage": {
+      "properties": {
+        "edition": {
+          "type": "string"
+        },
+        "manifest_path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rust_version": {
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["name", "manifest_path", "edition"],
+      "type": "object"
+    }
+  }
+}

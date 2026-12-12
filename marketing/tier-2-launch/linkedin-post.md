@@ -2,22 +2,12 @@
 
 ## Carousel Asset Preparation
 
-LinkedIn document carousels get higher engagement than static link posts. You can upload the 4 portrait slides (`1080×1350`) directly as a multi-image post OR combine them into a single 4-page PDF using macOS Preview / `img2pdf` / ImageMagick:
+LinkedIn document carousels get higher engagement than static link posts. `npm run marketing:assets` generates the 4 portrait slides (`1080×1350`) AND packages them directly into `marketing/assets/codemap-linkedin-carousel.pdf` (hashed in `marketing/assets/manifest.json`):
 
 ```bash
-# Optional: combine into a 4-page LinkedIn Document Carousel PDF
-# (or select all 4 PNGs in macOS Preview -> Print -> Save as PDF)
-python3 -c '
-from PIL import Image
-slides = [
-  "marketing/assets/images/linkedin-slide-01-hook.png",
-  "marketing/assets/images/linkedin-slide-02-react-proof.png",
-  "marketing/assets/images/linkedin-slide-03-guardrails.png",
-  "marketing/assets/images/linkedin-slide-04-local-rollout.png",
-]
-imgs = [Image.open(p).convert("RGB") for p in slides]
-imgs[0].save("marketing/assets/codemap-linkedin-carousel.pdf", save_all=True, append_images=imgs[1:])
-'
+npm run marketing:assets
+# Writes marketing/assets/images/linkedin-slide-0{1..4}-*.png
+# and marketing/assets/codemap-linkedin-carousel.pdf
 ```
 
 Alternatively, pair the post with `marketing/assets/videos/agent-race-react-1080p.mp4` as a native video upload.
@@ -48,7 +38,7 @@ We headlessly A/B benchmarked 4 coding agents on `facebook/react`:
 
 What matters most for engineering teams:
 1. Push, not just pull: `PreToolUse` hooks warn agents of blast radius, covering tests, `CODEOWNERS`, and historically coupled `.sql`/config files *before* they edit.
-2. Live architectural gates: `PostToolUse` and GitHub Actions CI (`codemap diagnostics`) catch load-time import cycles and `.codemap.toml` `[[boundaries]]` violations while ignoring TypeScript's `import type` edges.
+2. Live architectural gates: `PostToolUse` and `codemap lsp` catch newly introduced broken imports and `.codemap.toml` `[[boundaries]]` violations right on edit/save, while GitHub Actions CI (`codemap diagnostics`) enforces zero load-time import cycles (ignoring TypeScript's `import type` edges), broken imports, and boundary violations.
 3. Enterprise-safe by design: fully local, zero cloud indexing, `#![forbid(unsafe_code)]`, SHA-256-verified binaries for macOS, Linux, and Windows.
 
 Swipe through the 4 slides for the benchmark breakdown — repo & full reproducible harness link in the first comment.

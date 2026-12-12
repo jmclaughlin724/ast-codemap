@@ -1,32 +1,11 @@
 import { existsSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
-import { Ajv } from "ajv";
-import type { JSONSchemaType } from "ajv";
 import type { Diagnostic } from "vscode-languageserver-types";
+import { validateCargoMetadata } from "../../../scripts/validators.mts";
 import { runCommand } from "../commands/process.mts";
 import { PROJECT_ROOT, editedFiles, finding } from "../protocol/event.mts";
 import type { Action } from "../protocol/event.mts";
-
-interface CargoMetadata {
-  packages: { manifest_path: string; edition: string }[];
-}
-
-const metadataSchema: JSONSchemaType<CargoMetadata> = {
-  type: "object",
-  required: ["packages"],
-  properties: {
-    packages: {
-      type: "array",
-      items: {
-        type: "object",
-        required: ["manifest_path", "edition"],
-        properties: { manifest_path: { type: "string" }, edition: { type: "string" } },
-      },
-    },
-  },
-};
-const decodeMetadata = new Ajv().compile(metadataSchema);
 
 function crateManifest(dir: string): string | undefined {
   const manifest = join(dir, "Cargo.toml");
@@ -50,8 +29,8 @@ function edition(manifest: string): string | undefined {
   if (result.status !== 0) {
     return undefined;
   }
-  const metadata: unknown = JSON.parse(result.output);
-  if (!decodeMetadata(metadata)) {
+  const metadata: unknown = JSON.parse(result.stdout);
+  if (!validateCargoMetadata(metadata)) {
     return undefined;
   }
   return metadata.packages.find((pkg) => pkg.manifest_path === manifest)?.edition;

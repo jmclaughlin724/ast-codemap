@@ -8,6 +8,11 @@ const selectedMode = modes.find((mode) => mode.id === "warm");
 if (selectedMode === undefined) {
   throw new Error('VisualPipelineChart: syncModes() has no "warm" mode');
 }
+const selectedStages = new Set(selectedMode.stages.split(" ").filter((item) => item !== ""));
+const selectedConnectors = new Set(selectedMode.connectors.split(" ").filter((item) => item !== ""));
+const stageClass = (step: string): string => (selectedStages.has(step) ? "is-on" : "is-skip");
+const connectorClass = (step: string): string =>
+  selectedConnectors.has(step) ? "is-on" : "is-skip";
 
 const graphModes = [
   {
@@ -16,7 +21,7 @@ const graphModes = [
     falsePositives: true,
     disjointBadge: "FALSE ALARM",
     typeBadge: "FALSE CYCLE",
-    note: "Without symbol-level barrel filtering and type-only edge separation, editing auth.ts falsely flags unrelated consumers (calc_view.ts) and triggers false cycle warnings on import type.",
+    note: "Without symbol-level barrel filtering and type-only cycle exclusion, editing auth.ts falsely flags unrelated consumers (calc_view.ts) and triggers false cycle warnings on import type.",
   },
   {
     id: "codemap",
@@ -24,13 +29,14 @@ const graphModes = [
     falsePositives: false,
     disjointBadge: "PRUNED · 0 NOISE",
     typeBadge: "NO CYCLE · SAFE",
-    note: "Symbol-aware barrel filtering intersects downstream imported symbols against auth.ts — flagging only app.tsx + auth.spec.ts while pruning calc_view.ts and excluding compile-time import type edges.",
+    note: "Symbol-aware barrel filtering intersects downstream imported symbols against auth.ts — flagging only app.tsx + auth.spec.ts while pruning calc_view.ts, and excluding compile-time import type edges from cycle detection.",
   },
 ];
 const selectedGraph = graphModes.find((mode) => mode.id === "codemap");
 if (selectedGraph === undefined) {
   throw new Error('VisualPipelineChart: graphModes has no "codemap" mode');
 }
+const graphPartClass = selectedGraph.falsePositives ? "is-fp" : "is-pruned";
 
 const packageMap = report.payloads.package_map;
 const blastRadius = report.payloads.blast_radius;
@@ -63,6 +69,7 @@ const hookWidth = (
       </div>
 
       <div
+        id="cm-vp-sync-tabs"
         class="inline-flex flex-wrap gap-1 rounded-lg bg-background p-1 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]"
         role="tablist"
         aria-label="Sync execution modes"
@@ -71,6 +78,9 @@ const hookWidth = (
           <button
             type="button"
             role="tab"
+            id={`cm-vp-sync-tab-${mode.id}`}
+            aria-controls="cm-vp-sync-panel"
+            tabindex={mode.id === selectedMode.id ? 0 : -1}
             data-vp-sync={mode.id}
             aria-selected={mode.id === selectedMode.id ? "true" : "false"}
             data-stages={mode.stages}
@@ -85,46 +95,51 @@ const hookWidth = (
       </div>
     </div>
 
-    <div class="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
-      <div class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
+    <div
+      id="cm-vp-sync-panel"
+      role="tabpanel"
+      aria-labelledby={`cm-vp-sync-tab-${selectedMode.id}`}
+      class="grid gap-4 lg:grid-cols-[1.35fr_1fr]"
+    >
+      <div tabindex="0" class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
         <svg viewBox="0 0 640 216" class="block h-auto w-full min-w-[500px]" role="img" aria-label="Six-stage incremental sync trace showing which stages execute or short-circuit">
-          <g id="cm-vp-s1" class="vp-stage" data-vp-stage="1">
+          <g id="cm-vp-s1" class={`vp-stage ${stageClass("1")}`} data-vp-stage="1">
             <rect x="14" y="20" width="132" height="68" rx="10" />
             <text x="80" y="49" text-anchor="middle" class="t">1. Walk Tree</text>
             <text x="80" y="68" text-anchor="middle" class="s">mtime + size</text>
           </g>
-          <path d="M146 54 H186" class="vp-conn" id="cm-vp-c1" data-vp-connector="1" />
+          <path d="M146 54 H186" class={`vp-conn ${connectorClass("1")}`} id="cm-vp-c1" data-vp-connector="1" />
 
-          <g id="cm-vp-s2" class="vp-stage" data-vp-stage="2">
+          <g id="cm-vp-s2" class={`vp-stage ${stageClass("2")}`} data-vp-stage="2">
             <rect x="186" y="20" width="132" height="68" rx="10" />
             <text x="252" y="49" text-anchor="middle" class="t">2. Stat Skip</text>
             <text x="252" y="68" text-anchor="middle" class="s" id="cm-vp-s2-sub" data-vp-sync-fill="stat-skip">{selectedMode.statSkip}</text>
           </g>
-          <path d="M318 54 H358" class="vp-conn" id="cm-vp-c2" data-vp-connector="2" />
+          <path d="M318 54 H358" class={`vp-conn ${connectorClass("2")}`} id="cm-vp-c2" data-vp-connector="2" />
 
-          <g id="cm-vp-s3" class="vp-stage" data-vp-stage="3">
+          <g id="cm-vp-s3" class={`vp-stage ${stageClass("3")}`} data-vp-stage="3">
             <rect x="358" y="20" width="124" height="68" rx="10" />
             <text x="420" y="49" text-anchor="middle" class="t">3. blake3</text>
             <text x="420" y="68" text-anchor="middle" class="s">hash changed</text>
           </g>
-          <path d="M482 54 H512" class="vp-conn" id="cm-vp-c3" data-vp-connector="3" />
+          <path d="M482 54 H512" class={`vp-conn ${connectorClass("3")}`} id="cm-vp-c3" data-vp-connector="3" />
 
-          <g id="cm-vp-s4" class="vp-stage" data-vp-stage="4">
+          <g id="cm-vp-s4" class={`vp-stage ${stageClass("4")}`} data-vp-stage="4">
             <rect x="512" y="20" width="114" height="68" rx="10" />
             <text x="569" y="49" text-anchor="middle" class="t">4. Rayon AST</text>
             <text x="569" y="68" text-anchor="middle" class="s">parse delta</text>
           </g>
 
-          <path d="M569 88 V116 H360 V132" class="vp-conn" id="cm-vp-c4" data-vp-connector="4" />
+          <path d="M569 88 V116 H360 V132" class={`vp-conn ${connectorClass("4")}`} id="cm-vp-c4" data-vp-connector="4" />
 
-          <g id="cm-vp-s5" class="vp-stage" data-vp-stage="5">
+          <g id="cm-vp-s5" class={`vp-stage ${stageClass("5")}`} data-vp-stage="5">
             <rect x="274" y="132" width="172" height="64" rx="10" />
             <text x="360" y="159" text-anchor="middle" class="t">5. Resolve Edges</text>
             <text x="360" y="178" text-anchor="middle" class="s">oxc · cargo · py · go</text>
           </g>
-          <path d="M274 164 H210" class="vp-conn" id="cm-vp-c5" data-vp-connector="5" />
+          <path d="M274 164 H210" class={`vp-conn ${connectorClass("5")}`} id="cm-vp-c5" data-vp-connector="5" />
 
-          <g id="cm-vp-s6" class="vp-stage" data-vp-stage="6">
+          <g id="cm-vp-s6" class={`vp-stage ${stageClass("6")}`} data-vp-stage="6">
             <rect x="14" y="132" width="196" height="64" rx="10" />
             <text x="112" y="159" text-anchor="middle" class="t">6. SQLite WAL Query</text>
             <text x="112" y="178" text-anchor="middle" class="s" id="cm-vp-s6-sub" data-vp-sync-fill="query">{selectedMode.query}</text>
@@ -190,6 +205,7 @@ const hookWidth = (
       </div>
 
       <div
+        id="cm-vp-graph-tabs"
         class="inline-flex flex-wrap gap-1 rounded-lg bg-background p-1 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]"
         role="tablist"
         aria-label="Graph walk strategies"
@@ -198,6 +214,9 @@ const hookWidth = (
           <button
             type="button"
             role="tab"
+            id={`cm-vp-graph-tab-${mode.id}`}
+            aria-controls="cm-vp-graph-panel"
+            tabindex={mode.id === selectedGraph.id ? 0 : -1}
             data-vp-graph={mode.id}
             aria-selected={mode.id === selectedGraph.id ? "true" : "false"}
             data-false-positives={mode.falsePositives ? "true" : "false"}
@@ -209,43 +228,50 @@ const hookWidth = (
       </div>
     </div>
 
-    <div class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
-      <svg viewBox="0 0 900 222" class="block h-auto w-full min-w-[600px]" role="img" aria-label="Graph comparing naive import walk against ast-codemap symbol-filtered barrel pruning and type-only cycle exclusion">
-        <rect x="16" y="72" width="156" height="76" rx="10" fill="var(--popover)" stroke="var(--foreground)" stroke-width="1.6" />
-        <text x="94" y="104" text-anchor="middle" class="gt">Edited: auth.ts</text>
-        <text x="94" y="124" text-anchor="middle" class="gs">export AuthBadge</text>
+    <div
+      id="cm-vp-graph-panel"
+      role="tabpanel"
+      aria-labelledby={`cm-vp-graph-tab-${selectedGraph.id}`}
+      class="grid gap-4"
+    >
+      <div tabindex="0" class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]">
+        <svg viewBox="0 0 900 222" class="block h-auto w-full min-w-[600px]" role="img" aria-label="Graph comparing naive import walk against ast-codemap symbol-filtered barrel pruning and type-only cycle exclusion">
+          <rect x="16" y="72" width="156" height="76" rx="10" fill="var(--popover)" stroke="var(--foreground)" stroke-width="1.6" />
+          <text x="94" y="104" text-anchor="middle" class="gt">Edited: auth.ts</text>
+          <text x="94" y="124" text-anchor="middle" class="gs">export AuthBadge</text>
 
-        <path d="M172 110 H264" fill="none" stroke="var(--brand)" stroke-width="1.8" />
-        <text x="218" y="99" text-anchor="middle" class="gl">re-export</text>
+          <path d="M172 110 H264" fill="none" stroke="var(--brand)" stroke-width="1.8" />
+          <text x="218" y="99" text-anchor="middle" class="gl">re-export</text>
 
-        <rect x="264" y="72" width="166" height="76" rx="10" fill="var(--popover)" stroke="var(--brand)" stroke-width="1.6" />
-        <text x="347" y="104" text-anchor="middle" class="gt">Barrel: index.ts</text>
-        <text x="347" y="124" text-anchor="middle" class="gs">AuthBadge · CalcBtn</text>
+          <rect x="264" y="72" width="166" height="76" rx="10" fill="var(--popover)" stroke="var(--brand)" stroke-width="1.6" />
+          <text x="347" y="104" text-anchor="middle" class="gt">Barrel: index.ts</text>
+          <text x="347" y="124" text-anchor="middle" class="gs">AuthBadge · CalcBtn</text>
 
-        <path d="M430 94 H496 V38 H560" fill="none" stroke="var(--brand)" stroke-width="1.8" />
-        <text x="496" y="30" text-anchor="middle" class="gl" fill="var(--brand-ink)">{"{ AuthBadge }"}</text>
-        <rect x="560" y="12" width="324" height="54" rx="10" fill="var(--popover)" stroke="var(--brand)" stroke-width="1.8" />
-        <text x="578" y="36" class="gt">app.tsx + auth.spec.ts</text>
-        <text x="868" y="42" text-anchor="end" class="gbadge" fill="var(--brand-ink)">IMPACTED · TRUE</text>
-        <text x="578" y="54" class="gs">Imports matching symbol AuthBadge</text>
+          <path d="M430 94 H496 V38 H560" fill="none" stroke="var(--brand)" stroke-width="1.8" />
+          <text x="496" y="30" text-anchor="middle" class="gl" fill="var(--brand-ink)">{"{ AuthBadge }"}</text>
+          <rect x="560" y="12" width="324" height="54" rx="10" fill="var(--popover)" stroke="var(--brand)" stroke-width="1.8" />
+          <text x="578" y="36" class="gt">app.tsx + auth.spec.ts</text>
+          <text x="868" y="42" text-anchor="end" class="gbadge" fill="var(--brand-ink)">IMPACTED · TRUE</text>
+          <text x="578" y="54" class="gs">Imports matching symbol AuthBadge</text>
 
-        <path d="M430 110 H560" class="vp-gedge" id="cm-vp-e-disjoint" data-vp-graph-part />
-        <text x="496" y="101" text-anchor="middle" class="gl">{"{ CalcBtn }"}</text>
-        <rect x="560" y="84" width="324" height="54" rx="10" class="vp-gnode" id="cm-vp-n-disjoint" data-vp-graph-part />
-        <text x="578" y="108" class="gt">calc_view.ts</text>
-        <text x="868" y="114" text-anchor="end" class="gbadge" id="cm-vp-b-disjoint" data-vp-graph-badge data-vp-graph-fill="disjoint-badge">{selectedGraph.disjointBadge}</text>
-        <text x="578" y="126" class="gs">Imports disjoint symbol CalcBtn</text>
+          <path d="M430 110 H560" class={`vp-gedge ${graphPartClass}`} id="cm-vp-e-disjoint" data-vp-graph-part />
+          <text x="496" y="101" text-anchor="middle" class="gl">{"{ CalcBtn }"}</text>
+          <rect x="560" y="84" width="324" height="54" rx="10" class={`vp-gnode ${graphPartClass}`} id="cm-vp-n-disjoint" data-vp-graph-part />
+          <text x="578" y="108" class="gt">calc_view.ts</text>
+          <text x="868" y="114" text-anchor="end" class:list={["gbadge", { "is-fp": selectedGraph.falsePositives }]} id="cm-vp-b-disjoint" data-vp-graph-badge data-vp-graph-fill="disjoint-badge">{selectedGraph.disjointBadge}</text>
+          <text x="578" y="126" class="gs">Imports disjoint symbol CalcBtn</text>
 
-        <path d="M430 126 H496 V184 H560" class="vp-gedge" id="cm-vp-e-type" data-vp-graph-part />
-        <text x="496" y="176" text-anchor="middle" class="gl">import type</text>
-        <rect x="560" y="156" width="324" height="54" rx="10" class="vp-gnode" id="cm-vp-n-type" data-vp-graph-part />
-        <text x="578" y="180" class="gt">types.ts</text>
-        <text x="868" y="186" text-anchor="end" class="gbadge" id="cm-vp-b-type" data-vp-graph-badge data-vp-graph-fill="type-badge">{selectedGraph.typeBadge}</text>
-        <text x="578" y="198" class="gs">Compile-time edge excluded from SCC</text>
-      </svg>
+          <path d="M430 126 H496 V184 H560" class={`vp-gedge ${graphPartClass}`} id="cm-vp-e-type" data-vp-graph-part />
+          <text x="496" y="176" text-anchor="middle" class="gl">import type</text>
+          <rect x="560" y="156" width="324" height="54" rx="10" class={`vp-gnode ${graphPartClass}`} id="cm-vp-n-type" data-vp-graph-part />
+          <text x="578" y="180" class="gt">types.ts</text>
+          <text x="868" y="186" text-anchor="end" class:list={["gbadge", { "is-fp": selectedGraph.falsePositives }]} id="cm-vp-b-type" data-vp-graph-badge data-vp-graph-fill="type-badge">{selectedGraph.typeBadge}</text>
+          <text x="578" y="198" class="gs">Compile-time edge excluded from SCC</text>
+        </svg>
+      </div>
+
+      <p class="co-body m-0 text-[13.5px]" id="cm-vp-graph-note" data-vp-graph-fill="note">{selectedGraph.note}</p>
     </div>
-
-    <p class="co-body m-0 text-[13.5px]" id="cm-vp-graph-note" data-vp-graph-fill="note">{selectedGraph.note}</p>
   </section>
 </div>
 

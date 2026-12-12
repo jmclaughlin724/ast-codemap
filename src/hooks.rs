@@ -10,7 +10,8 @@ use serde::de::DeserializeOwned;
 use crate::{
     generated::{
         antigravity_hooks::{
-            AntigravityEditFileArgs, AntigravityInjectStep, AntigravityPostToolUseInput,
+            AntigravityEditFileArgs, AntigravityInjectStep, AntigravityPostInvocationInput,
+            AntigravityPostInvocationOutput, AntigravityPostToolUseInput,
             AntigravitySessionStartInput, AntigravitySessionStartOutput, AntigravitySystemMessage,
             AntigravityToolCall, AntigravityWriteFileArgs,
         },
@@ -47,7 +48,7 @@ use crate::{
     project,
     render::{self, Ctx},
     repo::{CONFIG_FILE, LOCAL_CONFIG_FILE, MissingConfig, Repo},
-    store::{Store, get_meta},
+    store::{Store, delete_meta, get_meta, set_meta},
 };
 
 pub const CONTEXT_LIMIT: usize = 10_000;
@@ -63,7 +64,7 @@ pub enum HookAgent {
     Claude,
     /// OpenAI Codex CLI hook JSON wire format.
     Codex,
-    /// Google Antigravity command hook JSON wire format (`session-start` and `post-edit`).
+    /// Google Antigravity command hook JSON wire format (`session-start`, `post-edit`, and `post-invocation`).
     Antigravity,
 }
 
@@ -77,6 +78,8 @@ pub enum Action {
     PreEdit,
     /// PostToolUse (Write, Edit, NotebookEdit, apply_patch, edit_file, write_file): re-index the file and report problems the edit introduced. After a tool that names no file (Bash, PowerShell, Monitor, run_command, an MCP tool): re-sync the index.
     PostEdit,
+    /// PostInvocation (Antigravity): inject queued post-edit diagnostics as a system message.
+    PostInvocation,
     /// FileChanged (async): re-sync after HEAD or a watched configuration file changes.
     FileChanged,
     /// SessionEnd: forget the session's PreToolUse notes.
@@ -163,6 +166,11 @@ fn edited_file(tool_name: &str, tool_input: &serde_json::Value) -> Result<Option
     })
 }
 
+#[derive(serde::Deserialize)]
+struct CodexCommandToolInput {
+    command: String,
+}
+
 const PATCH_FILE_MARKERS: [&str; 4] = [
     "*** Add File: ",
     "*** Delete File: ",
@@ -170,26 +178,72 @@ const PATCH_FILE_MARKERS: [&str; 4] = [
     "*** Move to: ",
 ];
 
-fn patched_files(
-    cwd: &str,
-    tool_name: &str,
-    tool_input: &serde_json::Value,
-) -> Result<Vec<PathBuf>> {
+fn patched_relative_paths(tool_name: &str, tool_input: &serde_json::Value) -> Result<Vec<String>> {
     if tool_name != "apply_patch" {
         return Ok(Vec::new());
     }
-    let patch = tool_input
-        .get("command")
-        .and_then(serde_json::Value::as_str)
+    let decoded: CodexCommandToolInput = serde_json::from_value(tool_input.clone())
         .context("apply_patch tool_input has no string `command`")?;
-    Ok(patch
+    Ok(decoded
+        .command
         .lines()
         .filter_map(|line| {
             PATCH_FILE_MARKERS
                 .iter()
                 .find_map(|marker| line.strip_prefix(marker))
         })
+        .map(str::to_string)
+        .collect())
+}
+
+fn patched_files(
+    cwd: &str,
+    tool_name: &str,
+    tool_input: &serde_json::Value,
+) -> Result<Vec<PathBuf>> {
+    Ok(patched_relative_paths(tool_name, tool_input)?
+        .into_iter()
         .map(|path| Path::new(cwd).join(path))
+        .collect())
+}
+
+fn codex_configured(cwd: &str, workspace_cwd: Option<&str>) -> Result<Configured> {
+    if let Some(ws) = workspace_cwd
+        && !ws.is_empty()
+    {
+        match configured(ws)? {
+            Configured::None => {}
+            found => return Ok(found),
+        }
+    }
+    configured(cwd)
+}
+
+fn codex_patched_files(
+    repo: &Repo,
+    cwd: &str,
+    workspace_cwd: Option<&str>,
+    tool_name: &str,
+    tool_input: &serde_json::Value,
+) -> Result<Vec<PathBuf>> {
+    let raw_paths = patched_relative_paths(tool_name, tool_input)?;
+    Ok(raw_paths
+        .into_iter()
+        .map(|rel| {
+            let from_cwd = Path::new(cwd).join(&rel);
+            if repo.relative(&from_cwd).is_some() {
+                return from_cwd;
+            }
+            if let Some(ws) = workspace_cwd
+                && !ws.is_empty()
+            {
+                let from_ws = Path::new(ws).join(&rel);
+                if repo.relative(&from_ws).is_some() {
+                    return from_ws;
+                }
+            }
+            from_cwd
+        })
         .collect())
 }
 
@@ -257,16 +311,121 @@ fn run_antigravity(action: Action, raw: Result<&str>, stdout: &mut impl Write) -
             }
             serde_json::to_writer(&mut *stdout, &serde_json::Map::new())?;
         }
+        Action::PostInvocation => {
+            let text = raw
+                .and_then(antigravity_post_invocation)
+                .unwrap_or_else(|e| Some(format!("codemap hook failed: {e:#}")));
+            let output = AntigravityPostInvocationOutput {
+                inject_steps: text
+                    .into_iter()
+                    .map(|system_message| AntigravityInjectStep {
+                        system_message: AntigravitySystemMessage { system_message },
+                    })
+                    .collect(),
+                termination_behavior: None,
+            };
+            serde_json::to_writer(&mut *stdout, &output)?;
+        }
         Action::History | Action::PreEdit | Action::FileChanged | Action::SessionEnd => {
             writeln!(
                 std::io::stderr(),
-                "codemap hook --agent antigravity handles session-start and post-edit, not {action:?}"
+                "codemap hook --agent antigravity handles session-start, post-edit and post-invocation, not {action:?}"
             )?;
             serde_json::to_writer(&mut *stdout, &serde_json::Map::new())?;
         }
     }
     stdout.flush()?;
     Ok(())
+}
+
+fn antigravity_pending_file(artifact_dir: Option<&str>) -> Option<PathBuf> {
+    let dir = artifact_dir.filter(|s| !s.is_empty())?;
+    Some(Path::new(dir).join("scratch").join("codemap-post-edit.txt"))
+}
+
+fn antigravity_pending_meta_key(conversation_id: Option<&str>) -> String {
+    format!(
+        "antigravity_post_edit:{}",
+        conversation_id
+            .filter(|s| !s.is_empty())
+            .unwrap_or("default")
+    )
+}
+
+fn queue_antigravity_diagnostic(
+    artifact_dir: Option<&str>,
+    conversation_id: Option<&str>,
+    store: Option<&mut Store>,
+    text: &str,
+) -> Result<()> {
+    if let Some(path) = antigravity_pending_file(artifact_dir) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)?;
+        writeln!(file, "{text}")?;
+        return Ok(());
+    }
+    if let Some(store) = store {
+        let key = antigravity_pending_meta_key(conversation_id);
+        store.write(|tx| {
+            let existing = get_meta(tx, &key)?;
+            let combined = match existing {
+                Some(prev) if !prev.is_empty() => format!("{prev}\n{text}"),
+                _ => text.to_string(),
+            };
+            set_meta(tx, &key, &combined)
+        })?;
+    }
+    Ok(())
+}
+
+fn drain_antigravity_diagnostics(
+    cwd: &str,
+    artifact_dir: Option<&str>,
+    conversation_id: Option<&str>,
+) -> Result<Option<String>> {
+    let mut parts = Vec::new();
+    if let Some(path) = antigravity_pending_file(artifact_dir)
+        && path.is_file()
+    {
+        let content = std::fs::read_to_string(&path)?;
+        let _ = std::fs::remove_file(&path);
+        let trimmed = content.trim();
+        if !trimmed.is_empty() {
+            parts.push(trimmed.to_string());
+        }
+    }
+    if !cwd.is_empty()
+        && let Configured::Repo(repo) = configured(cwd)?
+        && repo.db_path.is_file()
+    {
+        let key = antigravity_pending_meta_key(conversation_id);
+        let mut store = Store::open(&repo.db_path)?;
+        let stored = store.write(|tx| {
+            let existing = get_meta(tx, &key)?;
+            if existing.is_some() {
+                delete_meta(tx, &key)?;
+            }
+            Ok(existing)
+        })?;
+        if let Some(text) = stored {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+        }
+    }
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(bounded(
+        parts.join("\n").lines().map(str::to_string),
+        CONTEXT_LIMIT,
+    )))
 }
 
 fn antigravity_session_start(raw: &str) -> Result<Option<String>> {
@@ -303,13 +462,44 @@ fn antigravity_post_edit(raw: &str) -> Result<Option<String>> {
         sync_after_unnamed_write(&input.cwd)?;
         return Ok(None);
     };
-    Ok(match configured(&input.cwd)? {
-        Configured::None => None,
+    match configured(&input.cwd)? {
+        Configured::None => Ok(None),
         Configured::InvalidConfig { message, .. } => {
-            is_config_file(&file).then(|| format!("codemap configuration error: {message}"))
+            let diag =
+                is_config_file(&file).then(|| format!("codemap configuration error: {message}"));
+            if let Some(ref text) = diag {
+                queue_antigravity_diagnostic(
+                    input.artifact_directory_path.as_deref(),
+                    input.conversation_id.as_deref(),
+                    None,
+                    text,
+                )?;
+            }
+            Ok(diag)
         }
-        Configured::Repo(repo) => post_edit_text(&repo, &mut Store::open(&repo.db_path)?, &file)?,
-    })
+        Configured::Repo(repo) => {
+            let mut store = Store::open(&repo.db_path)?;
+            let diag = post_edit_text(&repo, &mut store, &file)?;
+            if let Some(ref text) = diag {
+                queue_antigravity_diagnostic(
+                    input.artifact_directory_path.as_deref(),
+                    input.conversation_id.as_deref(),
+                    Some(&mut store),
+                    text,
+                )?;
+            }
+            Ok(diag)
+        }
+    }
+}
+
+fn antigravity_post_invocation(raw: &str) -> Result<Option<String>> {
+    let input: AntigravityPostInvocationInput = parse(raw)?;
+    drain_antigravity_diagnostics(
+        &input.cwd,
+        input.artifact_directory_path.as_deref(),
+        input.conversation_id.as_deref(),
+    )
 }
 
 fn run_claude(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
@@ -439,6 +629,9 @@ fn run_claude(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> 
                 }
             }
         }
+        Action::PostInvocation => anyhow::bail!(
+            "codemap hook --agent claude handles session-start, history, pre-edit, post-edit, file-changed and session-end, not post-invocation"
+        ),
         Action::FileChanged => {
             let input: FileChangedHookInput = parse(raw)?;
             let Configured::Repo(repo) = configured(&input.cwd)? else {
@@ -530,14 +723,30 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
             if input.tool_target_is_remote == Some(true) {
                 return Ok(());
             }
-            let Configured::Repo(repo) = configured(&input.cwd)? else {
+            let Configured::Repo(repo) =
+                codex_configured(&input.cwd, input.workspace_cwd.as_deref())?
+            else {
                 return Ok(());
             };
-            let files = patched_files(&input.cwd, &input.tool_name, &input.tool_input)?;
-            let mut store = Store::open(&repo.db_path)?;
+            let files = codex_patched_files(
+                &repo,
+                &input.cwd,
+                input.workspace_cwd.as_deref(),
+                &input.tool_name,
+                &input.tool_input,
+            )?;
             let mut notes = Vec::new();
-            for file in &files {
-                notes.extend(pre_edit_text(&repo, &mut store, &input.session_id, file)?);
+            if input.review_only == Some(true) {
+                if let Some(store) = Store::open_readonly(&repo.db_path)? {
+                    for file in &files {
+                        notes.extend(pre_edit_text_readonly(&repo, &store, file)?);
+                    }
+                }
+            } else {
+                let mut store = Store::open(&repo.db_path)?;
+                for file in &files {
+                    notes.extend(pre_edit_text(&repo, &mut store, &input.session_id, file)?);
+                }
             }
             if !notes.is_empty() {
                 let text = bounded(notes, CONTEXT_LIMIT);
@@ -561,18 +770,29 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
             if input.tool_target_is_remote == Some(true) {
                 return Ok(());
             }
-            let files = patched_files(&input.cwd, &input.tool_name, &input.tool_input)?;
-            let text = if files.is_empty() {
-                sync_after_unnamed_write(&input.cwd)?;
+            let raw_paths = patched_relative_paths(&input.tool_name, &input.tool_input)?;
+            let text = if raw_paths.is_empty() {
+                let root_cwd = input.workspace_cwd.as_deref().unwrap_or(&input.cwd);
+                sync_after_unnamed_write(root_cwd)?;
                 None
             } else {
-                match configured(&input.cwd)? {
+                match codex_configured(&input.cwd, input.workspace_cwd.as_deref())? {
                     Configured::None => None,
-                    Configured::InvalidConfig { message, .. } => files
-                        .iter()
-                        .any(|file| is_config_file(file))
-                        .then(|| format!("codemap configuration error: {message}")),
+                    Configured::InvalidConfig { message, .. } => {
+                        let files = patched_files(&input.cwd, &input.tool_name, &input.tool_input)?;
+                        files
+                            .iter()
+                            .any(|file| is_config_file(file))
+                            .then(|| format!("codemap configuration error: {message}"))
+                    }
                     Configured::Repo(repo) => {
+                        let files = codex_patched_files(
+                            &repo,
+                            &input.cwd,
+                            input.workspace_cwd.as_deref(),
+                            &input.tool_name,
+                            &input.tool_input,
+                        )?;
                         let mut store = Store::open(&repo.db_path)?;
                         let mut notes = Vec::new();
                         for file in &files {
@@ -597,6 +817,9 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
                 stdout.flush()?;
             }
         }
+        Action::PostInvocation => anyhow::bail!(
+            "codemap hook --agent codex handles session-start, history, pre-edit, post-edit and session-end, not post-invocation"
+        ),
         Action::FileChanged => anyhow::bail!(
             "codemap hook --agent codex handles session-start, history, pre-edit, post-edit and session-end, not file-changed: Codex has no FileChanged event"
         ),
@@ -708,7 +931,7 @@ fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<
     }
 
     lines.push(format!(
-        "The ast-codemap MCP tools (repo={:?}) answer structure, blast radius, tests, symbols, owners, co-changes, and project commands directly without broad grep sweeps: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}); use the LSP tool for references and type errors.",
+        "Prefer the ast-codemap MCP tools (repo={:?}) over Grep/Glob for repository structure, symbol definitions, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}); use the LSP tool for references and type errors.",
         repo.root.display().to_string()
     ));
 
@@ -767,56 +990,14 @@ fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<
     Ok((bounded(lines, SESSION_START_LIMIT), watch))
 }
 
-fn pre_edit_text(
+fn format_pre_edit_note(
     repo: &Repo,
-    store: &mut Store,
-    session_id: &str,
-    file: &Path,
+    store: &Store,
+    rel: &str,
+    history_only: bool,
 ) -> Result<Option<String>> {
-    let Some(rel) = repo.relative(file) else {
-        return Ok(None);
-    };
-    let history_ready = get_meta(store.conn(), "history_head")?.is_some();
-    let seen_with_history: Option<bool> = store
-        .conn()
-        .query_row(
-            "SELECT with_history FROM hook_seen WHERE session_id = ?1 AND path = ?2",
-            params![session_id, &rel],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let history_only = match seen_with_history {
-        Some(true) => return Ok(None),
-        Some(false) if !history_ready => return Ok(None),
-        Some(false) => true,
-        None => false,
-    };
-    inventory::sync(repo, store, &Extractors::new()?)?;
-    let indexed: bool =
-        store
-            .conn()
-            .query_row("SELECT count(*) FROM files WHERE path = ?1", [&rel], |r| {
-                r.get::<_, i64>(0)
-            })?
-            > 0;
-    if !indexed {
-        return Ok(None);
-    }
-    let history_ready = get_meta(store.conn(), "history_head")?.is_some();
-    store.write(|tx| {
-        tx.execute(
-            "INSERT INTO hook_seen(session_id, path, with_history) VALUES (?1, ?2, ?3)
-             ON CONFLICT(session_id, path) DO UPDATE SET with_history = excluded.with_history",
-            params![session_id, &rel, history_ready],
-        )?;
-        tx.execute(
-            "DELETE FROM hook_seen WHERE rowid <= (SELECT max(rowid) FROM hook_seen) - ?1",
-            [HOOK_SEEN_ROWS],
-        )?;
-        Ok(())
-    })?;
     let ctx = Ctx { repo, store };
-    let fc = render::file_context(&ctx, &rel, Some(usize::MAX))?;
+    let fc = render::file_context(&ctx, rel, Some(usize::MAX))?;
     let share = CONTEXT_LIMIT / 6;
     let mut facts = Vec::new();
     if !history_only {
@@ -867,6 +1048,74 @@ fn pre_edit_text(
         CONTEXT_LIMIT,
     );
     Ok(Some(text))
+}
+
+fn pre_edit_text_readonly(repo: &Repo, store: &Store, file: &Path) -> Result<Option<String>> {
+    let Some(rel) = repo.relative(file) else {
+        return Ok(None);
+    };
+    let indexed: bool =
+        store
+            .conn()
+            .query_row("SELECT count(*) FROM files WHERE path = ?1", [&rel], |r| {
+                r.get::<_, i64>(0)
+            })?
+            > 0;
+    if !indexed {
+        return Ok(None);
+    }
+    format_pre_edit_note(repo, store, &rel, false)
+}
+
+fn pre_edit_text(
+    repo: &Repo,
+    store: &mut Store,
+    session_id: &str,
+    file: &Path,
+) -> Result<Option<String>> {
+    let Some(rel) = repo.relative(file) else {
+        return Ok(None);
+    };
+    let history_ready = get_meta(store.conn(), "history_head")?.is_some();
+    let seen_with_history: Option<bool> = store
+        .conn()
+        .query_row(
+            "SELECT with_history FROM hook_seen WHERE session_id = ?1 AND path = ?2",
+            params![session_id, &rel],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let history_only = match seen_with_history {
+        Some(true) => return Ok(None),
+        Some(false) if !history_ready => return Ok(None),
+        Some(false) => true,
+        None => false,
+    };
+    inventory::sync(repo, store, &Extractors::new()?)?;
+    let indexed: bool =
+        store
+            .conn()
+            .query_row("SELECT count(*) FROM files WHERE path = ?1", [&rel], |r| {
+                r.get::<_, i64>(0)
+            })?
+            > 0;
+    if !indexed {
+        return Ok(None);
+    }
+    let history_ready = get_meta(store.conn(), "history_head")?.is_some();
+    store.write(|tx| {
+        tx.execute(
+            "INSERT INTO hook_seen(session_id, path, with_history) VALUES (?1, ?2, ?3)
+             ON CONFLICT(session_id, path) DO UPDATE SET with_history = excluded.with_history",
+            params![session_id, &rel, history_ready],
+        )?;
+        tx.execute(
+            "DELETE FROM hook_seen WHERE rowid <= (SELECT max(rowid) FROM hook_seen) - ?1",
+            [HOOK_SEEN_ROWS],
+        )?;
+        Ok(())
+    })?;
+    format_pre_edit_note(repo, store, &rel, history_only)
 }
 
 fn post_edit_text(repo: &Repo, store: &mut Store, file: &Path) -> Result<Option<String>> {
@@ -962,6 +1211,19 @@ mod tests {
         let edited = antigravity_edited_file(&edit.cwd, &edit.tool_call)?;
         if edited != Some(PathBuf::from("/workspace/project/src/a.ts")) {
             bail!("unexpected edit_file path: {edited:?}");
+        }
+        let multi_edit: AntigravityPostToolUseInput = parse(
+            r#"{"toolCall":{"id":"toolu_02","name":"edit_file","args":{"Path":"src/multi.ts","Edits":[{"Target":"a","Replacement":"b"},{"Target":"c","Replacement":"d"}]}},"stepIdx":6,"hookEventName":"PostToolUse","cwd":"/workspace/project","conversationId":"c"}"#,
+        )?;
+        let multi_edited = antigravity_edited_file(&multi_edit.cwd, &multi_edit.tool_call)?;
+        if multi_edited != Some(PathBuf::from("/workspace/project/src/multi.ts")) {
+            bail!("unexpected multi-edit edit_file path: {multi_edited:?}");
+        }
+        let post_inv: AntigravityPostInvocationInput = parse(
+            r#"{"hookEventName":"PostInvocation","invocationNum":1,"initialNumSteps":4,"cwd":"/workspace/project","conversationId":"c"}"#,
+        )?;
+        if post_inv.cwd != "/workspace/project" {
+            bail!("unexpected PostInvocation input: {post_inv:?}");
         }
         let write: AntigravityPostToolUseInput = parse(
             r#"{"toolCall":{"id":"t","name":"write_file","args":{"Path":"/abs/b.ts","Content":"z"}},"stepIdx":0,"hookEventName":"PostToolUse","cwd":"/workspace/project"}"#,

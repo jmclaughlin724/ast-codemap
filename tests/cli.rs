@@ -666,9 +666,11 @@ fn init_writes_the_config_once_and_keeps_the_index_out_of_git() -> Result<()> {
     let schema: schemars::Schema = serde_json::from_str(&std::fs::read_to_string(
         f.repo.path().join(".codemap/config.schema.json"),
     )?)?;
-    let expected = schemars::schema_for!(codemap::repo::Config);
+    let expected = codemap::repo::portable_schema_settings()
+        .into_generator()
+        .into_root_schema_for::<codemap::repo::Config>();
     if schema != expected {
-        bail!("config.schema.json does not match schemars::schema_for!(Config)");
+        bail!("config.schema.json does not match portable_schema_settings() Config schema");
     }
     let again = f.codemap(&["init"], "")?;
     if again.status.code() != Some(1) {
@@ -847,14 +849,11 @@ fn rust_inline_modules_place_their_file_modules_and_scope_super() -> Result<()> 
     f.init()?;
     f.commit_all("Ada", "initial")?;
     let js: FileContext = f.json(&["context", "src/lang/js.rs"])?;
-    if js.dependents
-        != vec![Dep {
-            path: "src/lib.rs".to_string(),
-            kind: "mod".to_string(),
-            line: 2,
-        }]
-    {
-        bail!("unexpected js dependents: {:?}", js.dependents);
+    if !js.dependents.is_empty() || js.direct_dependents != 0 {
+        bail!(
+            "mod-only declaration must not inflate propagating js dependents: {:?}",
+            js.dependents
+        );
     }
     if js.imports
         != vec![Dep {
@@ -866,6 +865,16 @@ fn rust_inline_modules_place_their_file_modules_and_scope_super() -> Result<()> 
         bail!("unexpected js imports: {:?}", js.imports);
     }
     let lib: FileContext = f.json(&["context", "src/lib.rs"])?;
+    if !lib
+        .imports
+        .iter()
+        .any(|d| d.path == "src/lang/js.rs" && d.kind == "mod" && d.line == 2)
+    {
+        bail!(
+            "expected lib.rs to declare mod src/lang/js.rs: {:?}",
+            lib.imports
+        );
+    }
     if !lib.dependents.is_empty() {
         bail!(
             "`use super::*` in store.rs inline tests must not target lib.rs: {:?}",
@@ -894,9 +903,20 @@ fn rust_module_tree_and_use_edges() -> Result<()> {
     if !util
         .dependents
         .iter()
-        .any(|d| d.path == "src/lib.rs" && d.kind == "mod")
+        .any(|d| d.path == "src/lib.rs" && d.kind == "use")
     {
-        bail!("missing mod dependent: {:?}", util.dependents);
+        bail!("missing propagating use dependent: {:?}", util.dependents);
+    }
+    let lib: FileContext = f.json(&["context", "src/lib.rs"])?;
+    if !lib
+        .imports
+        .iter()
+        .any(|d| d.path == "src/util.rs" && d.kind == "mod")
+    {
+        bail!(
+            "missing mod edge from src/lib.rs to src/util.rs: {:?}",
+            lib.imports
+        );
     }
     let main: FileContext = f.json(&["context", "src/main.rs"])?;
     let imports: Vec<&str> = main.imports.iter().map(|d| d.path.as_str()).collect();
@@ -2848,10 +2868,10 @@ fn mcp_server_lists_read_only_tools_and_returns_structured_content() -> Result<(
             bail!("{} missing outputSchema", t.name);
         };
         if t.name == "diagnostics" {
-            let expected = rmcp::handler::server::common::schema_for_output::<Diagnostics>();
+            let expected = codemap::mcp::portable_output_schema::<Diagnostics>();
             if output_schema != &expected {
                 bail!(
-                    "diagnostics outputSchema does not match rmcp::handler::server::common::schema_for_output::<Diagnostics>()"
+                    "diagnostics outputSchema does not match codemap::mcp::portable_output_schema::<Diagnostics>()"
                 );
             }
         }
@@ -3024,8 +3044,11 @@ fn queries_refuse_filters_they_cannot_apply() -> Result<()> {
     }
     let kind = f.codemap(&["symbols", "a", "--kind", "widget"], "")?;
     let stderr = String::from_utf8_lossy(&kind.stderr);
-    if kind.status.success() || !stderr.contains("materialized_view") {
-        bail!("--kind must refuse an unknown kind and list the kinds: {stderr}");
+    if kind.status.success()
+        || !stderr.contains("namespace")
+        || stderr.contains("materialized_view")
+    {
+        bail!("--kind must refuse an unknown kind and list live kinds only: {stderr}");
     }
     let functions: SymbolHits = f.json(&["symbols", "twice", "--kind", "function"])?;
     if functions.total_hits != 1 {
@@ -3366,6 +3389,94 @@ fn docs_reference_is_current() -> Result<()> {
     else {
         bail!("expected ListToolsResult, got {:?}", responses[1]);
     };
+    #[derive(Deserialize)]
+    struct ToolInputSchemaProps {
+        #[serde(default)]
+        properties: std::collections::BTreeMap<String, serde_json::Value>,
+    }
+
+    #[derive(Deserialize)]
+    struct HookCommandEntry {
+        #[serde(default)]
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(rename = "commandWindows")]
+        command_windows: Option<String>,
+        #[serde(rename = "async", default)]
+        is_async: bool,
+    }
+
+    #[derive(Deserialize)]
+    struct StandardHookGroup {
+        matcher: Option<String>,
+        hooks: Vec<HookCommandEntry>,
+    }
+
+    #[derive(Deserialize)]
+    struct StandardHooksFile {
+        hooks: std::collections::BTreeMap<String, Vec<StandardHookGroup>>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum AntigravityHookItem {
+        Matched {
+            matcher: String,
+            hooks: Vec<HookCommandEntry>,
+        },
+        Direct(HookCommandEntry),
+    }
+
+    let render_md_table = |headers: &[&str], rows: &[Vec<String>]| -> String {
+        let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count().max(3)).collect();
+        for row in rows {
+            for (idx, cell) in row.iter().enumerate() {
+                if let Some(w) = widths.get_mut(idx) {
+                    *w = (*w).max(cell.chars().count());
+                }
+            }
+        }
+        let mut out = String::new();
+        out.push('|');
+        for (idx, header) in headers.iter().enumerate() {
+            let w = widths.get(idx).copied().unwrap_or(3);
+            let pad = w.saturating_sub(header.chars().count());
+            out.push(' ');
+            out.push_str(header);
+            for _ in 0..pad {
+                out.push(' ');
+            }
+            out.push_str(" |");
+        }
+        out.push('\n');
+        out.push('|');
+        for w in &widths {
+            out.push(' ');
+            for _ in 0..*w {
+                out.push('-');
+            }
+            out.push_str(" |");
+        }
+        out.push('\n');
+        for row in rows {
+            out.push('|');
+            for (idx, cell) in row.iter().enumerate() {
+                let w = widths.get(idx).copied().unwrap_or(3);
+                let pad = w.saturating_sub(cell.chars().count());
+                out.push(' ');
+                out.push_str(cell);
+                for _ in 0..pad {
+                    out.push(' ');
+                }
+                out.push_str(" |");
+            }
+            out.push('\n');
+        }
+        out
+    };
+
+    let mut tool_rows: Vec<Vec<String>> = Vec::new();
     for tool in &list.tools {
         let name = tool.name.as_ref();
         let tools = dir.join("tools");
@@ -3381,11 +3492,124 @@ fn docs_reference_is_current() -> Result<()> {
             path: tools.join(format!("{name}.output.schema.json")),
             text: serde_json::to_string_pretty(output_schema)? + "\n",
         });
+        let desc = tool.description.as_deref().unwrap_or_default();
         expected.push(Generated {
             path: tools.join(format!("_{name}.md")),
-            text: tool.description.as_deref().unwrap_or_default().to_string() + "\n",
+            text: format!("{desc}\n"),
         });
+        let schema_props: ToolInputSchemaProps =
+            serde_json::from_value(serde_json::Value::Object((*tool.input_schema).clone()))?;
+        let inputs = schema_props
+            .properties
+            .keys()
+            .map(|k| format!("`{k}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let first_sentence = desc
+            .split_once(". ")
+            .map_or(desc.trim(), |(head, _)| head.trim());
+        let summary = if first_sentence.ends_with('.') {
+            first_sentence.to_string()
+        } else {
+            format!("{first_sentence}.")
+        };
+        tool_rows.push(vec![format!("[`{name}`](#{name})"), inputs, summary]);
     }
+    expected.push(Generated {
+        path: dir.join("_mcp_tools_summary.md"),
+        text: render_md_table(&["Tool", "Inputs", "Summary"], &tool_rows),
+    });
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut hook_rows: Vec<Vec<String>> = Vec::new();
+    let format_invocation = |entry: &HookCommandEntry| -> String {
+        if entry.args.is_empty() {
+            format!("`{}`", entry.command.replace('|', "\\|"))
+        } else {
+            let joined = format!("{} {}", entry.command, entry.args.join(" "));
+            format!("`{}`", joined.replace('|', "\\|"))
+        }
+    };
+    let format_notes = |entry: &HookCommandEntry| -> String {
+        let mut notes = Vec::new();
+        if entry.is_async {
+            notes.push("async");
+        }
+        if entry.command_windows.is_some() {
+            notes.push("has `commandWindows`");
+        }
+        if notes.is_empty() {
+            "—".to_string()
+        } else {
+            notes.join(", ")
+        }
+    };
+    for (agent, rel) in [
+        ("Claude Code", "claude/ast-codemap/hooks/hooks.json"),
+        ("OpenAI Codex", "codex/ast-codemap/hooks/hooks.json"),
+    ] {
+        let parsed: StandardHooksFile =
+            serde_json::from_str(&std::fs::read_to_string(root.join(rel))?)?;
+        for (event, groups) in &parsed.hooks {
+            for group in groups {
+                let matcher = group.matcher.as_deref().map_or_else(
+                    || "—".to_string(),
+                    |m| format!("`{}`", m.replace('|', "\\|")),
+                );
+                for entry in &group.hooks {
+                    hook_rows.push(vec![
+                        agent.to_string(),
+                        format!("`{event}`"),
+                        matcher.clone(),
+                        format_invocation(entry),
+                        format_notes(entry),
+                    ]);
+                }
+            }
+        }
+    }
+    let agy_hooks: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, Vec<AntigravityHookItem>>,
+    > = serde_json::from_str(&std::fs::read_to_string(
+        root.join("antigravity/ast-codemap/hooks.json"),
+    )?)?;
+    for events in agy_hooks.values() {
+        for (event, items) in events {
+            for item in items {
+                match item {
+                    AntigravityHookItem::Matched { matcher, hooks } => {
+                        let m = format!("`{}`", matcher.replace('|', "\\|"));
+                        for entry in hooks {
+                            hook_rows.push(vec![
+                                "Google Antigravity".to_string(),
+                                format!("`{event}`"),
+                                m.clone(),
+                                format_invocation(entry),
+                                format_notes(entry),
+                            ]);
+                        }
+                    }
+                    AntigravityHookItem::Direct(entry) => {
+                        hook_rows.push(vec![
+                            "Google Antigravity".to_string(),
+                            format!("`{event}`"),
+                            "—".to_string(),
+                            format_invocation(entry),
+                            format_notes(entry),
+                        ]);
+                    }
+                }
+            }
+        }
+    }
+    expected.push(Generated {
+        path: dir.join("_hooks_matrix.md"),
+        text: render_md_table(
+            &["Agent", "Event", "Matcher", "Invocation", "Notes"],
+            &hook_rows,
+        ),
+    });
     let mut cli = clap_markdown::help_markdown_custom::<codemap::cli::Cli>(
         &clap_markdown::MarkdownOptions::new()
             .title("codemap CLI reference".to_string())
@@ -3502,7 +3726,7 @@ fn rust_comments_stay_within_the_comment_budget() -> Result<()> {
     let mut budget: std::collections::BTreeMap<String, usize> =
         serde_json::from_str(&std::fs::read_to_string(&budget_path)?)?;
     let listed = Command::new("git")
-        .args(["ls-files", "-z"])
+        .args(["ls-files", "-co", "--exclude-standard", "-z"])
         .current_dir(root)
         .output()?;
     if !listed.status.success() {
@@ -3705,13 +3929,81 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         }
     }
 
-    for versioned in [
-        "plugin.json",
-        "server.json",
-        "claude/ast-codemap/.claude-plugin/plugin.json",
-        "codex/ast-codemap/plugin.json",
-        "antigravity/ast-codemap/plugin.json",
+    let mut versioned_manifests: Vec<String> = vec!["plugin.json".into(), "server.json".into()];
+    let mut json_manifests: Vec<String> = vec![
+        "mcp.json".into(),
+        "glama.json".into(),
+        ".claude-plugin/marketplace.json".into(),
+        ".agents/plugins/marketplace.json".into(),
+    ];
+    for plugin_folder in [
+        "claude/ast-codemap",
+        "codex/ast-codemap",
+        "antigravity/ast-codemap",
+        "hermes/ast-codemap",
     ] {
+        let mut stack = vec![root.join(plugin_folder)];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir)? {
+                let path = entry?.path();
+                let rel = path
+                    .strip_prefix(root)?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let file_name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default();
+                if path.is_dir() {
+                    if matches!(file_name, "results" | "target" | "node_modules") {
+                        bail!("dev or output directory must not live inside plugin folder: {rel}");
+                    }
+                    if file_name == "evals" && plugin_folder != "claude/ast-codemap" {
+                        bail!(
+                            "evals directory must not live inside non-Claude plugin folder: {rel}"
+                        );
+                    }
+                    stack.push(path);
+                    continue;
+                }
+                if matches!(
+                    file_name,
+                    "package.json"
+                        | "package-lock.json"
+                        | "npm-shrinkwrap.json"
+                        | "bun.lock"
+                        | "report.html"
+                        | "aggregate-result.json"
+                        | "latest.json"
+                ) || file_name.contains(".cases.")
+                {
+                    bail!("dev or output artifact must not live inside plugin folder: {rel}");
+                }
+                if file_name == "plugin.json" {
+                    versioned_manifests.push(rel);
+                } else if file_name.ends_with(".json") {
+                    json_manifests.push(rel);
+                }
+            }
+        }
+    }
+    versioned_manifests.sort();
+    json_manifests.sort();
+
+    if !versioned_manifests
+        .iter()
+        .any(|p| p == "hermes/ast-codemap/plugin.json")
+    {
+        bail!("hermes/ast-codemap/plugin.json must be discovered and version-checked");
+    }
+    if !json_manifests
+        .iter()
+        .any(|p| p == "antigravity/ast-codemap/hooks.json")
+    {
+        bail!("antigravity/ast-codemap/hooks.json must be discovered and JSON-checked");
+    }
+
+    for versioned in &versioned_manifests {
         let raw = std::fs::read_to_string(root.join(versioned))?;
         let val: VersionedManifest =
             serde_json::from_str(&raw).with_context(|| format!("invalid JSON in {versioned}"))?;
@@ -3723,14 +4015,7 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         }
     }
 
-    for json_file in [
-        "mcp.json",
-        "glama.json",
-        ".claude-plugin/marketplace.json",
-        ".agents/plugins/marketplace.json",
-        "claude/ast-codemap/hooks/hooks.json",
-        "codex/ast-codemap/hooks/hooks.json",
-    ] {
+    for json_file in &json_manifests {
         let raw = std::fs::read_to_string(root.join(json_file))?;
         let _: serde_json::Value =
             serde_json::from_str(&raw).with_context(|| format!("invalid JSON in {json_file}"))?;
@@ -3818,31 +4103,93 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
         }
     }
 
+    let current_changelog = format!(
+        "docs/changelog/v{}.mdx",
+        env!("CARGO_PKG_VERSION").replace('.', "-")
+    );
     let mut active_files: Vec<PathBuf> = [
         "README.md",
+        "antigravity/ast-codemap/README.md",
         "blume.config.ts",
+        "docs/changelog/index.mdx",
+        current_changelog.as_str(),
         "evals.yaml",
         "skills/ast-codemap/SKILL.md",
     ]
     .into_iter()
     .map(|p| root.join(p))
     .collect();
-    for (dir, ext) in [
-        ("components", "astro"),
-        ("docs", "mdx"),
-        ("docs/images", "svg"),
+    for (dir, exts) in [
+        ("components", &["astro", "ts"][..]),
+        ("docs", &["mdx"][..]),
+        ("docs/images", &["svg"][..]),
+        ("marketing", &["md", "txt"][..]),
     ] {
-        for entry in std::fs::read_dir(root.join(dir))? {
-            let path = entry?.path();
-            if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some(ext) {
-                active_files.push(path);
+        let mut stack = vec![root.join(dir)];
+        while let Some(cur) = stack.pop() {
+            if !cur.is_dir() {
+                continue;
+            }
+            for entry in std::fs::read_dir(&cur)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    let name = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default();
+                    if name != "_generated" && name != "adr" && name != "changelog" {
+                        stack.push(path);
+                    }
+                    continue;
+                }
+                if path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|e| exts.contains(&e))
+                {
+                    active_files.push(path);
+                }
             }
         }
     }
+    active_files.sort();
 
     for path in &active_files {
-        let rel = path.strip_prefix(root)?.display().to_string();
+        let rel = path
+            .strip_prefix(root)?
+            .to_string_lossy()
+            .replace('\\', "/");
         let raw = std::fs::read_to_string(path)?;
+        if rel.ends_with(".md") || rel.ends_with(".mdx") {
+            let mut open_fence: Option<(char, usize, usize)> = None;
+            for (idx, line) in raw.lines().enumerate() {
+                let trimmed = line.trim_start();
+                let first = trimmed.chars().next();
+                if matches!(first, Some('`' | '~')) {
+                    let ch = first.unwrap_or('`');
+                    let len = trimmed.chars().take_while(|&c| c == ch).count();
+                    if len >= 3 {
+                        let rest = trimmed.get(len..).unwrap_or_default().trim();
+                        match open_fence {
+                            None => open_fence = Some((ch, len, idx + 1)),
+                            Some((open_ch, open_len, _))
+                                if open_ch == ch && len >= open_len && rest.is_empty() =>
+                            {
+                                open_fence = None;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            if let Some((ch, len, line_no)) = open_fence {
+                bail!(
+                    "{rel}:{line_no} has an unclosed Markdown code fence ({})",
+                    std::iter::repeat_n(ch, len).collect::<String>()
+                );
+            }
+        }
+
         for (idx, line) in raw.lines().enumerate() {
             let line_no = idx + 1;
             for old_ver in 1..codemap::store::SCHEMA_VERSION {
@@ -3859,7 +4206,79 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
                     }
                 }
             }
+            if rel != "docs/integrations.mdx" && line.contains("sqlparser") {
+                bail!("{rel}:{line_no} references removed `sqlparser`: {line}");
+            }
+            if line.contains("AST-detected Test*") {
+                bail!("{rel}:{line_no} makes false Go AST test-detection claim: {line}");
+            }
+            if line.contains("out of blast radius and cycle") {
+                bail!(
+                    "{rel}:{line_no} falsely claims `import type` is excluded from blast radius: {line}"
+                );
+            }
+            if line.contains("codemap-interactive-demo.html") {
+                bail!("{rel}:{line_no} references retired `codemap-interactive-demo.html`: {line}");
+            }
+            if line.contains("PostToolUse` cycle") || line.contains("incremental cycle +") {
+                bail!("{rel}:{line_no} falsely claims `PostToolUse` checks import cycles: {line}");
+            }
+            if line.contains("hermes plugins install jmclaughlin724/ast-codemap")
+                && !line.contains(
+                    "hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap",
+                )
+            {
+                bail!("{rel}:{line_no} uses broken root Hermes install path: {line}");
+            }
+            if line.contains("git clone https://github.com/jmclaughlin724/ast-codemap") {
+                bail!("{rel}:{line_no} uses unpinned `git clone` (must pass `--branch`): {line}");
+            }
         }
+    }
+
+    for svg_rel in [
+        "docs/images/architecture-pipeline.svg",
+        "docs/images/architecture-pipeline-dark.svg",
+    ] {
+        let svg = std::fs::read_to_string(root.join(svg_rel))?;
+        if !contains_word(&svg, "LSP") {
+            bail!("{svg_rel} must include `LSP` (`codemap lsp`) in Stage 4 delivery");
+        }
+    }
+
+    let skill_raw = std::fs::read_to_string(root.join("skills/ast-codemap/SKILL.md"))?;
+    for required in ["parse_errors", ".codemap/config.toml", "codemap lsp"] {
+        if !skill_raw.contains(required) {
+            bail!("skills/ast-codemap/SKILL.md must mention `{required}`");
+        }
+    }
+
+    let config_doc = std::fs::read_to_string(root.join("docs/configuration.mdx"))?;
+    for required in [
+        "index-v6.lock",
+        "index-v6.sqlite3-wal",
+        "index-v6.sqlite3-shm",
+    ] {
+        if !config_doc.contains(required) {
+            bail!("docs/configuration.mdx must document `.codemap/{required}`");
+        }
+    }
+
+    let usage_doc = std::fs::read_to_string(root.join("docs/usage-guide.mdx"))?;
+    if usage_doc.contains("history_note") {
+        bail!(
+            "docs/usage-guide.mdx must reference `diagnostics.index_notes`, not internal `history_note`"
+        );
+    }
+
+    let evals_yaml = std::fs::read_to_string(root.join("evals.yaml"))?;
+    if !evals_yaml.contains("hooks.json") {
+        bail!("evals.yaml must include `hooks.json` in the Antigravity bundle files");
+    }
+
+    let integrations_doc = std::fs::read_to_string(root.join("docs/integrations.mdx"))?;
+    if !integrations_doc.contains("commandWindows") {
+        bail!("docs/integrations.mdx must document Windows plugin `commandWindows` parity");
     }
 
     for rel in [
@@ -3972,6 +4391,399 @@ fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
             "expected SHA-256 error on stderr, got: {}",
             String::from_utf8_lossy(&bad.stderr)
         );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn launcher_prefers_path_over_cached_plugin_data_binary() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let version = env!("CARGO_PKG_VERSION");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let plugin = TempDir::new()?;
+    let data = TempDir::new()?;
+    let path_dir = TempDir::new()?;
+    std::fs::create_dir_all(plugin.path().join("scripts"))?;
+    copy_in_child_process(
+        &root.join("scripts/codemap"),
+        &plugin.path().join("scripts/codemap"),
+    )?;
+    std::fs::set_permissions(
+        plugin.path().join("scripts/codemap"),
+        std::fs::Permissions::from_mode(0o755),
+    )?;
+    std::fs::copy(root.join("plugin.json"), plugin.path().join("plugin.json"))?;
+
+    let cached_dir = data.path().join(format!("bin/v{version}"));
+    std::fs::create_dir_all(&cached_dir)?;
+    let cached_bin = cached_dir.join("codemap");
+    let path_bin = path_dir.path().join("codemap");
+    for (dest, body) in [
+        (
+            &cached_bin,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codemap {version}'; else echo 'from-cache'; fi\n"
+            ),
+        ),
+        (
+            &path_bin,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codemap {version}'; else echo 'from-path'; fi\n"
+            ),
+        ),
+    ] {
+        let status = Command::new("sh")
+            .args([
+                "-c",
+                "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+                "sh",
+                dest.to_str().context("non-utf8 path")?,
+                &body,
+            ])
+            .status()?;
+        if !status.success() {
+            bail!("creating stub launcher binary failed");
+        }
+    }
+
+    let env_path = format!("{}:/usr/bin:/bin", path_dir.path().display());
+    let out = Command::new(plugin.path().join("scripts/codemap"))
+        .arg("probe")
+        .env_clear()
+        .env("PATH", &env_path)
+        .env("PLUGIN_DATA", data.path())
+        .env("CODEMAP_NO_DOWNLOAD", "1")
+        .output()?;
+    if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "from-path" {
+        bail!(
+            "launcher must prefer matching PATH binary over PLUGIN_DATA cache, got {} stdout={} stderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let stale_path = "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codemap 0.0.1'; else echo 'from-stale-path'; fi\n";
+    let status = Command::new("sh")
+        .args([
+            "-c",
+            "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+            "sh",
+            path_bin.to_str().context("non-utf8 path")?,
+            stale_path,
+        ])
+        .status()?;
+    if !status.success() {
+        bail!("updating stub path binary failed");
+    }
+    let fallback = Command::new(plugin.path().join("scripts/codemap"))
+        .arg("probe")
+        .env_clear()
+        .env("PATH", &env_path)
+        .env("PLUGIN_DATA", data.path())
+        .env("CODEMAP_NO_DOWNLOAD", "1")
+        .output()?;
+    if !fallback.status.success()
+        || String::from_utf8_lossy(&fallback.stdout).trim() != "from-cache"
+    {
+        bail!(
+            "launcher must fall back to PLUGIN_DATA cache when PATH version mismatches, got {} stdout={} stderr={}",
+            fallback.status,
+            String::from_utf8_lossy(&fallback.stdout),
+            String::from_utf8_lossy(&fallback.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn launcher_prefers_workspace_target_release_over_stale_same_semver_path_binary() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let version = env!("CARGO_PKG_VERSION");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = TempDir::new()?;
+    let path_dir = TempDir::new()?;
+    std::fs::create_dir_all(workspace.path().join("scripts"))?;
+    std::fs::create_dir_all(workspace.path().join("target/release"))?;
+    copy_in_child_process(
+        &root.join("scripts/codemap"),
+        &workspace.path().join("scripts/codemap"),
+    )?;
+    std::fs::set_permissions(
+        workspace.path().join("scripts/codemap"),
+        std::fs::Permissions::from_mode(0o755),
+    )?;
+    std::fs::copy(root.join("Cargo.toml"), workspace.path().join("Cargo.toml"))?;
+    std::fs::copy(
+        root.join("plugin.json"),
+        workspace.path().join("plugin.json"),
+    )?;
+
+    let local_bin = workspace.path().join("target/release/codemap");
+    let path_bin = path_dir.path().join("codemap");
+    let override_bin = path_dir.path().join("override-codemap");
+    for (dest, body) in [
+        (
+            &local_bin,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codemap {version}'; else echo 'from-workspace'; fi\n"
+            ),
+        ),
+        (
+            &path_bin,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codemap {version}'; else echo 'from-stale-path'; fi\n"
+            ),
+        ),
+        (
+            &override_bin,
+            "#!/bin/sh\necho 'from-codemap-bin'\n".to_string(),
+        ),
+    ] {
+        let status = Command::new("sh")
+            .args([
+                "-c",
+                "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+                "sh",
+                dest.to_str().context("non-utf8 path")?,
+                &body,
+            ])
+            .status()?;
+        if !status.success() {
+            bail!("creating stub binary failed");
+        }
+    }
+
+    let env_path = format!("{}:/usr/bin:/bin", path_dir.path().display());
+    let out = Command::new(workspace.path().join("scripts/codemap"))
+        .arg("probe")
+        .env_clear()
+        .env("PATH", &env_path)
+        .env("CODEMAP_NO_DOWNLOAD", "1")
+        .output()?;
+    if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "from-workspace" {
+        bail!(
+            "launcher must prefer fresh workspace target/release over stale same-semver PATH binary, got {} stdout={} stderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let env_override = Command::new(workspace.path().join("scripts/codemap"))
+        .arg("probe")
+        .env_clear()
+        .env("PATH", &env_path)
+        .env("CODEMAP_BIN", &override_bin)
+        .output()?;
+    if !env_override.status.success()
+        || String::from_utf8_lossy(&env_override.stdout).trim() != "from-codemap-bin"
+    {
+        bail!(
+            "launcher must honor CODEMAP_BIN override first, got {} stdout={} stderr={}",
+            env_override.status,
+            String::from_utf8_lossy(&env_override.stdout),
+            String::from_utf8_lossy(&env_override.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn launcher_parses_minified_json_and_object_repository() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let plugin = TempDir::new()?;
+    let data = TempDir::new()?;
+    std::fs::create_dir_all(plugin.path().join("scripts"))?;
+    copy_in_child_process(
+        &root.join("scripts/codemap"),
+        &plugin.path().join("scripts/codemap"),
+    )?;
+    std::fs::set_permissions(
+        plugin.path().join("scripts/codemap"),
+        std::fs::Permissions::from_mode(0o755),
+    )?;
+    std::fs::write(
+        plugin.path().join("plugin.json"),
+        r#"{"name":"ast-codemap","nested":{"version":"9.9.9","url":"https://wrong.example/repo"},"version":"7.8.9","repository":{"type":"git","url":"https://github.com/example/ast-codemap.git"}}"#,
+    )?;
+
+    let out = Command::new(plugin.path().join("scripts/codemap"))
+        .arg("--version")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("PLUGIN_DATA", data.path())
+        .env("CODEMAP_NO_DOWNLOAD", "1")
+        .output()?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if out.status.code() != Some(1)
+        || !stderr.contains("no codemap 7.8.9 binary for this plugin")
+        || !stderr.contains("https://github.com/example/ast-codemap/releases/tag/v7.8.9")
+    {
+        bail!(
+            "launcher failed to parse minified JSON + object repository: {} stderr={stderr}",
+            out.status
+        );
+    }
+
+    let minimal_bin = TempDir::new()?;
+    for tool in ["awk", "dirname", "pwd", "tr"] {
+        for dir in ["/usr/bin", "/bin"] {
+            let candidate = Path::new(dir).join(tool);
+            if candidate.is_file() {
+                std::os::unix::fs::symlink(&candidate, minimal_bin.path().join(tool))?;
+                break;
+            }
+        }
+    }
+    let awk_only = Command::new("/bin/sh")
+        .arg(plugin.path().join("scripts/codemap"))
+        .arg("--version")
+        .env_clear()
+        .env("PATH", minimal_bin.path())
+        .env("PLUGIN_DATA", data.path())
+        .env("CODEMAP_NO_DOWNLOAD", "1")
+        .output()?;
+    let awk_stderr = String::from_utf8_lossy(&awk_only.stderr);
+    if awk_only.status.code() != Some(1)
+        || !awk_stderr.contains("no codemap 7.8.9 binary for this plugin")
+        || !awk_stderr.contains("https://github.com/example/ast-codemap/releases/tag/v7.8.9")
+    {
+        bail!(
+            "launcher pure-awk JSON fallback failed on minified JSON + object repository: {} stderr={awk_stderr}",
+            awk_only.status
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn launcher_scopes_cargo_toml_version_to_package_section() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let plugin = TempDir::new()?;
+    let data = TempDir::new()?;
+    std::fs::create_dir_all(plugin.path().join("scripts"))?;
+    copy_in_child_process(
+        &root.join("scripts/codemap"),
+        &plugin.path().join("scripts/codemap"),
+    )?;
+    std::fs::set_permissions(
+        plugin.path().join("scripts/codemap"),
+        std::fs::Permissions::from_mode(0o755),
+    )?;
+    std::fs::write(
+        plugin.path().join("Cargo.toml"),
+        "[workspace.package]\nversion = \"9.9.9\"\n\n[dependencies]\nversion = \"8.8.8\"\n\n[package]\nname = \"ast-codemap\"\nversion_extra = \"7.7.7\"\nversion = \"1.2.3\" # crate version\n\n[dev-dependencies]\nversion = \"6.6.6\"\n",
+    )?;
+    std::fs::write(
+        plugin.path().join("plugin.json"),
+        r#"{"name":"ast-codemap","version":"0.0.1","repository":"https://github.com/example/ast-codemap"}"#,
+    )?;
+
+    let cached_dir = data.path().join("bin/v1.2.3");
+    std::fs::create_dir_all(&cached_dir)?;
+    let cached_bin = cached_dir.join("codemap");
+    let status = Command::new("sh")
+        .args([
+            "-c",
+            "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+            "sh",
+            cached_bin.to_str().context("non-utf8 path")?,
+            "#!/bin/sh\necho 'matched-1.2.3'\n",
+        ])
+        .status()?;
+    if !status.success() {
+        bail!("creating cached stub binary failed");
+    }
+
+    let out = Command::new(plugin.path().join("scripts/codemap"))
+        .arg("--version")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("PLUGIN_DATA", data.path())
+        .env("CODEMAP_NO_DOWNLOAD", "1")
+        .output()?;
+    if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "matched-1.2.3" {
+        bail!(
+            "launcher must extract [package].version = 1.2.3 and ignore other sections, got {} stdout={} stderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn launcher_source_build_passes_locked_flag() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = TempDir::new()?;
+    let bin_dir = TempDir::new()?;
+    std::fs::create_dir_all(workspace.path().join("scripts"))?;
+    copy_in_child_process(
+        &root.join("scripts/codemap"),
+        &workspace.path().join("scripts/codemap"),
+    )?;
+    std::fs::set_permissions(
+        workspace.path().join("scripts/codemap"),
+        std::fs::Permissions::from_mode(0o755),
+    )?;
+    std::fs::copy(root.join("Cargo.toml"), workspace.path().join("Cargo.toml"))?;
+
+    let args_log = workspace.path().join("cargo-args.txt");
+    let local_bin = workspace.path().join("target/release/codemap");
+    let fake_cargo = bin_dir.path().join("cargo");
+    let cargo_body = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nmkdir -p \"{}\"\nprintf '#!/bin/sh\\necho built-ok\\n' > \"{}\"\nchmod 755 \"{}\"\n",
+        args_log.display(),
+        workspace.path().join("target/release").display(),
+        local_bin.display(),
+        local_bin.display(),
+    );
+    let status = Command::new("sh")
+        .args([
+            "-c",
+            "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+            "sh",
+            fake_cargo.to_str().context("non-utf8 path")?,
+            &cargo_body,
+        ])
+        .status()?;
+    if !status.success() {
+        bail!("creating fake cargo stub failed");
+    }
+
+    let env_path = format!("{}:/usr/bin:/bin", bin_dir.path().display());
+    let out = Command::new(workspace.path().join("scripts/codemap"))
+        .arg("--version")
+        .env_clear()
+        .env("PATH", &env_path)
+        .output()?;
+    if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "built-ok" {
+        bail!(
+            "launcher source build failed: {} stdout={} stderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let recorded = std::fs::read_to_string(&args_log)?;
+    let args: Vec<&str> = recorded.lines().collect();
+    if !args.contains(&"build") || !args.contains(&"--release") || !args.contains(&"--locked") {
+        bail!("launcher source build must pass --locked to cargo build --release, got {args:?}");
     }
     Ok(())
 }
@@ -4419,4 +5231,1603 @@ fn install_ps1_installs_a_verified_release_and_refuses_a_bad_checksum() -> Resul
         "scripts/install.ps1",
         "codemap.exe",
     )
+}
+
+fn is_allowed_type_query(ty: &oxc::ast::ast::TSType<'_>) -> bool {
+    match ty {
+        oxc::ast::ast::TSType::TSTypeQuery(_) => true,
+        oxc::ast::ast::TSType::TSTypeReference(tr) => {
+            if let oxc::ast::ast::TSTypeName::IdentifierReference(id) = &tr.type_name
+                && matches!(id.name.as_str(), "ReturnType" | "Parameters" | "Awaited")
+                && let Some(args) = &tr.type_arguments
+                && let Some(first) = args.params.first()
+            {
+                is_allowed_type_query(first)
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+fn check_js_ts_source(
+    rel: &str,
+    src: &str,
+    source_type: oxc::span::SourceType,
+    is_astro: bool,
+) -> Result<Vec<(u32, String)>> {
+    use oxc::{
+        allocator::Allocator,
+        ast::{
+            AstKind,
+            ast::{Argument, Expression, ObjectPropertyKind, PropertyKey, TSType, TSTypeName},
+        },
+        parser::Parser,
+        semantic::SemanticBuilder,
+    };
+
+    let alloc = Allocator::default();
+    let ret = Parser::new(&alloc, src, source_type).parse();
+    if ret.fatal_error {
+        bail!("oxc failed to parse {rel}");
+    }
+    let lines = codemap::inventory::Lines::new(src);
+    let mut findings: Vec<(u32, String)> = Vec::new();
+    for comment in &ret.program.comments {
+        let line = lines.line_of(usize::try_from(comment.span.start)?);
+        findings.push((
+            line,
+            format!("{rel}:{line}: comment disallowed (zero comment budget)"),
+        ));
+    }
+    for entry in &ret.module_record.indirect_export_entries {
+        if entry.module_request.is_some() {
+            let line = lines.line_of(usize::try_from(entry.span.start)?);
+            findings.push((
+                line,
+                format!("{rel}:{line}: re-export `export {{ ... }} from` disallowed"),
+            ));
+        }
+    }
+    for entry in &ret.module_record.star_export_entries {
+        if entry.module_request.is_some() {
+            let line = lines.line_of(usize::try_from(entry.span.start)?);
+            findings.push((
+                line,
+                format!("{rel}:{line}: re-export `export * from` disallowed"),
+            ));
+        }
+    }
+    let semantic = SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(&ret.program)
+        .semantic;
+    for node in semantic.nodes().iter() {
+        match node.kind() {
+            AstKind::TSTypePredicate(pred) => {
+                let line = lines.line_of(usize::try_from(pred.span.start)?);
+                findings.push((line, format!("{rel}:{line}: restricted TSTypePredicate")));
+            }
+            AstKind::CallExpression(call) => {
+                if call.type_arguments.is_some()
+                    && let Expression::StaticMemberExpression(member) = &call.callee
+                    && member.property.name == "compile"
+                    && let Some(Argument::ObjectExpression(obj)) = call.arguments.first()
+                {
+                    let is_ref_only = obj.properties.len() == 1
+                        && matches!(
+                            obj.properties.first(),
+                            Some(ObjectPropertyKind::ObjectProperty(prop))
+                                if matches!(&prop.key, PropertyKey::StaticIdentifier(id) if id.name == "$ref")
+                        );
+                    if !is_ref_only {
+                        let line = lines.line_of(usize::try_from(call.span.start)?);
+                        findings.push((
+                            line,
+                            format!("{rel}:{line}: inline object schema passed to compile<T>()"),
+                        ));
+                    }
+                }
+                for arg in &call.arguments {
+                    if let Argument::TSAsExpression(as_expr) = arg
+                        && let TSType::TSTypeReference(tr) = &as_expr.type_annotation
+                        && let TSTypeName::IdentifierReference(id) = &tr.type_name
+                        && id.name == "const"
+                    {
+                        let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                        findings.push((
+                            line,
+                            format!("{rel}:{line}: inline `as const` in call argument"),
+                        ));
+                    }
+                }
+                if is_astro
+                    && let Expression::StaticMemberExpression(member) = &call.callee
+                    && let Expression::Identifier(id) = &member.object
+                    && id.name == "Math"
+                    && member.property.name == "random"
+                {
+                    let line = lines.line_of(usize::try_from(call.span.start)?);
+                    findings.push((
+                        line,
+                        format!("{rel}:{line}: Math.random() disallowed in Astro SSR frontmatter"),
+                    ));
+                }
+            }
+            AstKind::TSTypeReference(tr) => {
+                if let TSTypeName::IdentifierReference(id) = &tr.type_name
+                    && matches!(id.name.as_str(), "ReturnType" | "Parameters" | "Awaited")
+                    && let Some(args) = &tr.type_arguments
+                    && let Some(first) = args.params.first()
+                    && !is_allowed_type_query(first)
+                {
+                    let line = lines.line_of(usize::try_from(tr.span.start)?);
+                    findings.push((
+                        line,
+                        format!(
+                            "{rel}:{line}: {}<> must wrap typeof or another owner-reading type query",
+                            id.name
+                        ),
+                    ));
+                }
+            }
+            AstKind::NewExpression(ne) => {
+                if let Expression::Identifier(id) = &ne.callee
+                    && matches!(id.name.as_str(), "Ajv" | "Ajv2020")
+                    && rel != "scripts/validators.mts"
+                {
+                    let line = lines.line_of(usize::try_from(ne.span.start)?);
+                    findings.push((
+                        line,
+                        format!(
+                            "{rel}:{line}: new {}() only allowed in scripts/validators.mts",
+                            id.name
+                        ),
+                    ));
+                }
+            }
+            AstKind::RegExpLiteral(re) => {
+                let line = lines.line_of(usize::try_from(re.span.start)?);
+                findings.push((line, format!("{rel}:{line}: regex literal disallowed")));
+            }
+            _ => {}
+        }
+    }
+    findings.sort_by_key(|(line, _)| *line);
+    Ok(findings)
+}
+
+fn astro_frontmatter(src: &str) -> Option<&str> {
+    let rest = src
+        .strip_prefix("---\n")
+        .or_else(|| src.strip_prefix("---\r\n"))?;
+    let end = rest.find("\n---")?;
+    Some(&rest[..end])
+}
+
+#[test]
+fn js_ts_comments_and_restricted_syntax() -> Result<()> {
+    let refused = [
+        r#"export const isText = (value: unknown): value is string => typeof value === "string";"#,
+        "export function check(value: unknown): asserts value is number {",
+        r#"  if (typeof value !== "number") throw new Error("not a number");"#,
+        "}",
+        "export class Box { isEmpty(): this is { size: 0 } { return true; } }",
+        "declare const ajv: { compile<T>(schema: object): T };",
+        r#"export const unchecked = ajv.compile<{ count: number }>({ type: "object" });"#,
+        "declare function take(values: readonly string[]): void;",
+        r#"take(["a"] as const);"#,
+        "type Fn = () => number;",
+        "export type FromAlias = ReturnType<Fn>;",
+        "export type Wrapped = Awaited<Promise<number>>;",
+    ]
+    .join("\n");
+    let allowed = [
+        "#!/usr/bin/env oxnode",
+        "declare const ajv: { compile<T>(schema: object): T };",
+        "declare const generated: object;",
+        "declare const pending: Promise<number>;",
+        "declare function load(): Promise<{ id: string }>;",
+        r#"export const inferred = (value: unknown) => typeof value === "string";"#,
+        r#"export const viaRef = ajv.compile<{ count: number }>({ $ref: "defs#/definitions/Count" });"#,
+        "export const viaGenerated = ajv.compile<{ count: number }>(generated);",
+        r#"export const LEVELS = ["low", "high"] as const;"#,
+        "export type Loaded = Awaited<ReturnType<typeof load>>;",
+        "export type First = Parameters<typeof load>;",
+        "export type Value = Awaited<typeof pending>;",
+    ]
+    .join("\n");
+    let ts_type = oxc::span::SourceType::ts();
+    let refused_lines: Vec<u32> = check_js_ts_source("refused.mts", &refused, ts_type, false)?
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect();
+    if refused_lines != [1, 2, 5, 7, 9, 11, 12] {
+        bail!("expected refused lines [1, 2, 5, 7, 9, 11, 12], got {refused_lines:?}");
+    }
+    let allowed_findings = check_js_ts_source("allowed.mts", &allowed, ts_type, false)?;
+    if !allowed_findings.is_empty() {
+        bail!("allowed fixture must produce 0 findings, got {allowed_findings:?}");
+    }
+    let extra_bad = [
+        "// a comment",
+        "export const re = /abc/;",
+        "export const a = new Ajv();",
+        r#"export { x } from "./x.ts";"#,
+    ]
+    .join("\n");
+    let extra_lines: Vec<u32> = check_js_ts_source("extra.mts", &extra_bad, ts_type, false)?
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect();
+    if extra_lines != [1, 2, 3, 4] {
+        bail!("expected extra refused lines [1, 2, 3, 4], got {extra_lines:?}");
+    }
+    let astro_bad = check_js_ts_source(
+        "components/Bad.astro",
+        "const id = Math.random().toString(36);\n",
+        ts_type,
+        true,
+    )?;
+    if astro_bad.len() != 1 {
+        bail!("Astro Math.random() must fail, got {astro_bad:?}");
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let oxlintrc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join(".oxlintrc.json"))?)?;
+    if oxlintrc.get("jsPlugins").is_some() {
+        bail!(".oxlintrc.json must contain zero custom jsPlugins");
+    }
+    if oxlintrc.to_string().contains("comments/budget")
+        || oxlintrc.to_string().contains("eslint-js/")
+    {
+        bail!(".oxlintrc.json must not reference custom jsPlugin rules");
+    }
+
+    let listed = Command::new("git")
+        .args(["ls-files", "-co", "--exclude-standard", "-z"])
+        .current_dir(root)
+        .output()?;
+    if !listed.status.success() {
+        bail!(
+            "git ls-files failed: {}",
+            String::from_utf8_lossy(&listed.stderr)
+        );
+    }
+    let tracked: Vec<String> = String::from_utf8(listed.stdout)?
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
+    let mut violations = Vec::new();
+    for rel in &tracked {
+        if rel.starts_with("docs/_generated/") {
+            continue;
+        }
+        let abs = root.join(rel);
+        if !abs.is_file() {
+            continue;
+        }
+        if rel.ends_with(".astro") {
+            let content = std::fs::read_to_string(&abs)?;
+            if let Some(frontmatter) = astro_frontmatter(&content) {
+                for (_, msg) in check_js_ts_source(rel, frontmatter, ts_type, true)? {
+                    violations.push(msg);
+                }
+            }
+            continue;
+        }
+        let Ok(st) = oxc::span::SourceType::from_path(&abs) else {
+            continue;
+        };
+        let content = std::fs::read_to_string(&abs)?;
+        for (_, msg) in check_js_ts_source(rel, &content, st, false)? {
+            violations.push(msg);
+        }
+    }
+    if !violations.is_empty() {
+        bail!(
+            "JS/TS/Astro AST policy violations:\n{}",
+            violations.join("\n")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn antigravity_post_edit_accepts_single_and_multi_edit_file_payloads() -> Result<()> {
+    let f = Fixture::new()?;
+    let root = f.root()?;
+    f.write("src/a.ts", "export const a = 1;\n")?;
+    f.write("src/b.ts", "export const b = 2;\n")?;
+    f.init()?;
+    let idx = f.codemap(&["index"], "")?;
+    if !idx.status.success() {
+        bail!("index failed: {}", String::from_utf8_lossy(&idx.stderr));
+    }
+
+    f.write(
+        "src/a.ts",
+        "import { x } from './missing-single';\nexport const a = 1;\n",
+    )?;
+    let artifacts = TempDir::new()?;
+    let single_payload = serde_json::json!({
+        "hookEventName": "PostToolUse",
+        "cwd": root,
+        "conversationId": "conv-single",
+        "artifactDirectoryPath": artifacts.path(),
+        "stepIdx": 1,
+        "toolCall": {
+            "id": "call-1",
+            "name": "edit_file",
+            "args": { "Path": "src/a.ts", "Target": "1", "Replacement": "2" }
+        }
+    });
+    let out1 = f.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&single_payload)?,
+    )?;
+    if !out1.status.success() || String::from_utf8_lossy(&out1.stdout).trim() != "{}" {
+        bail!(
+            "single edit_file failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out1.stdout),
+            String::from_utf8_lossy(&out1.stderr)
+        );
+    }
+    if !String::from_utf8_lossy(&out1.stderr).contains("./missing-single") {
+        bail!(
+            "single edit_file missed diagnostic: {}",
+            String::from_utf8_lossy(&out1.stderr)
+        );
+    }
+
+    f.write(
+        "src/b.ts",
+        "import { y } from './missing-multi';\nexport const b = 2;\n",
+    )?;
+    let multi_payload = serde_json::json!({
+        "hookEventName": "PostToolUse",
+        "cwd": root,
+        "conversationId": "conv-single",
+        "artifactDirectoryPath": artifacts.path(),
+        "stepIdx": 2,
+        "toolCall": {
+            "id": "call-2",
+            "name": "edit_file",
+            "args": {
+                "Path": "src/b.ts",
+                "Edits": [
+                    { "Target": "export const b = 2;", "Replacement": "export const b = 3;" }
+                ]
+            }
+        }
+    });
+    let out2 = f.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&multi_payload)?,
+    )?;
+    if !out2.status.success() || String::from_utf8_lossy(&out2.stdout).trim() != "{}" {
+        bail!(
+            "multi edit_file failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out2.stdout),
+            String::from_utf8_lossy(&out2.stderr)
+        );
+    }
+    if !String::from_utf8_lossy(&out2.stderr).contains("./missing-multi") {
+        bail!(
+            "multi edit_file missed diagnostic: {}",
+            String::from_utf8_lossy(&out2.stderr)
+        );
+    }
+
+    let post_inv_payload = serde_json::json!({
+        "hookEventName": "PostInvocation",
+        "cwd": root,
+        "conversationId": "conv-single",
+        "artifactDirectoryPath": artifacts.path(),
+        "invocationNum": 1,
+        "initialNumSteps": 0
+    });
+    let inv_out = f.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&post_inv_payload)?,
+    )?;
+    if !inv_out.status.success() {
+        bail!(
+            "post-invocation failed: {}",
+            String::from_utf8_lossy(&inv_out.stderr)
+        );
+    }
+    let inv_json: serde_json::Value = serde_json::from_slice(&inv_out.stdout)?;
+    let msg = inv_json
+        .pointer("/injectSteps/0/systemMessage/systemMessage")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if !msg.contains("./missing-single") || !msg.contains("./missing-multi") {
+        bail!("post-invocation systemMessage missed queued diagnostics: {inv_json}");
+    }
+
+    let inv_again = f.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&post_inv_payload)?,
+    )?;
+    let again_json: serde_json::Value = serde_json::from_slice(&inv_again.stdout)?;
+    if again_json != serde_json::json!({}) {
+        bail!("second post-invocation must drain queue and return {{}}, got {again_json}");
+    }
+    Ok(())
+}
+
+#[test]
+fn codex_pre_tool_use_review_only_does_not_mutate_db_or_hook_seen() -> Result<()> {
+    let f = Fixture::new()?;
+    let root = f.root()?;
+    f.write("src/lib.ts", "export const v = 1;\n")?;
+    f.write(
+        "src/app.ts",
+        "import { v } from './lib';\nexport const x = v;\n",
+    )?;
+    f.init()?;
+    let idx = f.codemap(&["index"], "")?;
+    if !idx.status.success() {
+        bail!("index failed: {}", String::from_utf8_lossy(&idx.stderr));
+    }
+
+    let db_path = root.join(".codemap/index-v6.sqlite3");
+    let before_bytes = std::fs::read(&db_path)?;
+    let payload = serde_json::json!({
+        "session_id": "sess-review",
+        "turn_id": "t1",
+        "transcript_path": null,
+        "cwd": root,
+        "hook_event_name": "PreToolUse",
+        "model": "gpt-5",
+        "permission_mode": "default",
+        "review_only": true,
+        "tool_name": "apply_patch",
+        "tool_use_id": "tu-1",
+        "tool_input": {
+            "command": "*** Begin Patch\n*** Update File: src/lib.ts\n@@\n-export const v = 1;\n+export const v = 2;\n*** End Patch\n"
+        }
+    });
+    let out = f.codemap(
+        &["hook", "--agent", "codex", "pre-edit"],
+        &serde_json::to_string(&payload)?,
+    )?;
+    if !out.status.success() {
+        bail!(
+            "codex review_only pre-edit failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !stdout.contains("src/app.ts") {
+        bail!(
+            "review_only pre-edit should still report dependents from existing index, got {stdout}"
+        );
+    }
+    let after_bytes = std::fs::read(&db_path)?;
+    if before_bytes != after_bytes {
+        bail!("codex review_only pre-edit mutated SQLite index bytes");
+    }
+    let conn = rusqlite::Connection::open_with_flags(
+        &db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let seen_rows: i64 = conn.query_row("SELECT count(*) FROM hook_seen", [], |r| r.get(0))?;
+    if seen_rows != 0 {
+        bail!("codex review_only pre-edit wrote {seen_rows} rows to hook_seen");
+    }
+    Ok(())
+}
+
+#[test]
+fn codex_pre_tool_use_uses_workspace_cwd_over_cwd() -> Result<()> {
+    let f = Fixture::new()?;
+    let root = f.root()?;
+    f.write("src/lib.ts", "export const v = 1;\n")?;
+    f.write(
+        "src/app.ts",
+        "import { v } from './lib';\nexport const x = v;\n",
+    )?;
+    f.init()?;
+    let idx = f.codemap(&["index"], "")?;
+    if !idx.status.success() {
+        bail!("index failed: {}", String::from_utf8_lossy(&idx.stderr));
+    }
+
+    let outside = TempDir::new()?;
+    let payload = serde_json::json!({
+        "session_id": "sess-ws",
+        "turn_id": "t1",
+        "transcript_path": null,
+        "cwd": outside.path(),
+        "workspace_cwd": root,
+        "hook_event_name": "PreToolUse",
+        "model": "gpt-5",
+        "permission_mode": "default",
+        "tool_name": "apply_patch",
+        "tool_use_id": "tu-1",
+        "tool_input": {
+            "command": "*** Begin Patch\n*** Update File: src/lib.ts\n@@\n-export const v = 1;\n+export const v = 2;\n*** End Patch\n"
+        }
+    });
+    let out = f.codemap_in(
+        outside.path(),
+        &["hook", "--agent", "codex", "pre-edit"],
+        &serde_json::to_string(&payload)?,
+    )?;
+    if !out.status.success() {
+        bail!(
+            "codex workspace_cwd pre-edit failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !stdout.contains("src/app.ts") {
+        bail!("codex pre-edit with workspace_cwd must report src/app.ts, got {stdout}");
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_inline_mod_free_functions_are_functions_not_methods() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write(
+        "src/lib.rs",
+        "pub fn top_free() {}\npub mod inner {\n    pub fn mod_free() {}\n    pub struct Item;\n    impl Item {\n        pub fn impl_method(&self) {}\n    }\n    pub trait TraitItem {\n        fn trait_method(&self) {}\n    }\n}\n",
+    )?;
+    f.init()?;
+    let hits: SymbolHits = f.json(&["symbols", "_"])?;
+    for (name, want_kind) in [
+        ("top_free", "function"),
+        ("mod_free", "function"),
+        ("impl_method", "method"),
+        ("trait_method", "method"),
+    ] {
+        let found = hits
+            .hits
+            .iter()
+            .find(|h| h.name == name)
+            .ok_or_else(|| anyhow!("missing symbol {name} in {:?}", hits.hits))?;
+        if found.kind != want_kind {
+            bail!(
+                "{name} must be classified as {want_kind}, got {}",
+                found.kind
+            );
+        }
+    }
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let self_out = Command::new(codemap_bin())
+        .current_dir(repo_root)
+        .args(["symbols", "lines_map_offsets", "--json"])
+        .output()?;
+    if !self_out.status.success() {
+        bail!(
+            "self-repo symbol lookup failed: {}",
+            String::from_utf8_lossy(&self_out.stderr)
+        );
+    }
+    let self_hits: SymbolHits = serde_json::from_slice(&self_out.stdout)?;
+    let lmo = self_hits
+        .hits
+        .iter()
+        .find(|h| h.name == "lines_map_offsets")
+        .ok_or_else(|| anyhow!("lines_map_offsets missing from self repo"))?;
+    if lmo.kind != "function" {
+        bail!("lines_map_offsets must be a function, got {}", lmo.kind);
+    }
+    Ok(())
+}
+
+#[test]
+fn every_symbol_kind_variant_is_emitted_by_an_extractor() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write(
+        "src/lib.rs",
+        "pub struct SymStruct;\npub union SymUnion { a: u32, b: f32 }\npub enum SymEnum { A }\npub type SymType = u32;\npub trait SymTrait { fn sym_trait_m(&self) {} }\npub mod sym_mod { pub fn sym_free_fn() {} }\n#[macro_export]\nmacro_rules! sym_macro { () => {}; }\nimpl SymStruct { pub fn sym_impl_m(&self) {} }\n",
+    )?;
+    f.write(
+        "src/app.ts",
+        "export namespace SymNs { export const symV = 1; }\nexport interface SymIface { x: number }\nexport class SymClass { symRun() {} }\nexport enum SymTsEnum { X }\nexport type SymTsType = string;\nexport function symTsFn() {}\nexport const symVar = 42;\n",
+    )?;
+    f.write(
+        "src/mod.py",
+        "SYM_CONST = 1\nclass SymPyClass:\n    def sym_py_method(self):\n        pass\ndef sym_py_fn():\n    pass\n",
+    )?;
+    f.write("go.mod", "module example.com/demo\n\ngo 1.24\n")?;
+    f.write(
+        "main.go",
+        "package main\ntype SymGoStruct struct{}\ntype SymGoIface interface{}\ntype SymGoAlias int\nfunc (SymGoStruct) SymGoMethod() {}\nfunc SymGoFunc() {}\n",
+    )?;
+    f.init()?;
+    let idx = f.codemap(&["index"], "")?;
+    if !idx.status.success() {
+        bail!("index failed: {}", String::from_utf8_lossy(&idx.stderr));
+    }
+
+    let mut emitted = std::collections::BTreeSet::new();
+    for kind in <codemap::inventory::SymbolKind as strum::VariantNames>::VARIANTS {
+        let hits: SymbolHits = f.json(&["symbols", "sym", "--kind", kind])?;
+        if !hits.hits.is_empty() {
+            emitted.insert(*kind);
+        }
+    }
+    let missing: Vec<&str> = <codemap::inventory::SymbolKind as strum::VariantNames>::VARIANTS
+        .iter()
+        .copied()
+        .filter(|kind| !emitted.contains(kind))
+        .collect();
+    if !missing.is_empty() {
+        bail!("SymbolKind variants never emitted by any extractor: {missing:?}");
+    }
+
+    let schema_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("docs/_generated/tools/symbol_search.input.schema.json");
+    let schema_text = std::fs::read_to_string(&schema_path)?;
+    for kind in <codemap::inventory::SymbolKind as strum::VariantNames>::VARIANTS {
+        let needle = format!("\"{kind}\"");
+        if !schema_text.contains(&needle) {
+            bail!("symbol_search.input.schema.json missing SymbolKind variant {kind}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn sync_file_on_manifest_or_config_re_resolves_graph() -> Result<()> {
+    let f = Fixture::new()?;
+    let root = f.root()?;
+    f.write(
+        "tsconfig.json",
+        "{\"compilerOptions\":{\"baseUrl\":\".\",\"paths\":{\"@app/*\":[\"src/v1/*\"]}}}\n",
+    )?;
+    f.write("src/v1/lib.ts", "export const v = 1;\n")?;
+    f.write("src/v2/lib.ts", "export const v = 2;\n")?;
+    f.write(
+        "src/entry.ts",
+        "import { v } from '@app/lib';\nexport const out = v;\n",
+    )?;
+    f.init()?;
+    let ctx_before: FileContext = f.json(&["context", "src/entry.ts"])?;
+    if !ctx_before.imports.iter().any(|d| d.path == "src/v1/lib.ts") {
+        bail!(
+            "expected initial import to src/v1/lib.ts, got {:?}",
+            ctx_before.imports
+        );
+    }
+
+    f.write(
+        "tsconfig.json",
+        "{\"compilerOptions\":{\"baseUrl\":\".\",\"paths\":{\"@app/*\":[\"src/v2/*\"]}}}\n",
+    )?;
+    let post = serde_json::json!({
+        "hookEventName": "PostToolUse",
+        "cwd": root,
+        "stepIdx": 1,
+        "toolName": "edit_file",
+        "toolArgs": { "Path": root.join("tsconfig.json") },
+        "toolResult": "ok"
+    });
+    let out = f.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&post)?,
+    )?;
+    if !out.status.success() {
+        bail!(
+            "post-edit on tsconfig.json failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let ctx_after: FileContext = f.json(&["context", "src/entry.ts"])?;
+    if !ctx_after.imports.iter().any(|d| d.path == "src/v2/lib.ts") {
+        bail!(
+            "single-file sync on tsconfig.json did not re-resolve import to src/v2/lib.ts: {:?}",
+            ctx_after.imports
+        );
+    }
+
+    f.write(
+        ".codemap.toml",
+        "exclude = []\n\n[[boundaries]]\nname = \"no-v2\"\nfrom = [\"src/entry.ts\"]\ndeny = [\"src/v2/**\"]\n",
+    )?;
+    let post_cfg = serde_json::json!({
+        "hookEventName": "PostToolUse",
+        "cwd": root,
+        "stepIdx": 2,
+        "toolName": "write_file",
+        "toolArgs": { "Path": root.join(".codemap.toml") },
+        "toolResult": "ok"
+    });
+    let out_cfg = f.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&post_cfg)?,
+    )?;
+    if !out_cfg.status.success() {
+        bail!(
+            "post-edit on .codemap.toml failed: {}",
+            String::from_utf8_lossy(&out_cfg.stderr)
+        );
+    }
+    let diag: Diagnostics = f.json(&["diagnostics"])?;
+    if !diag
+        .boundary_violations
+        .iter()
+        .any(|b| b.rule == "no-v2" && b.from == "src/entry.ts" && b.to == "src/v2/lib.ts")
+    {
+        bail!(
+            "expected boundary violation after .codemap.toml edit, got {:?}",
+            diag.boundary_violations
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn js_workspace_with_empty_member_package_json_is_discovered() -> Result<()> {
+    let f = Fixture::new()?;
+    let root = f.root()?;
+    f.write(
+        "package.json",
+        "{\"name\":\"root\",\"workspaces\":[\"packages/*\"]}\n",
+    )?;
+    f.write(
+        "packages/shared/package.json",
+        "{\"name\":\"@demo/shared\",\"main\":\"./index.ts\"}\n",
+    )?;
+    f.write("packages/app/src/index.ts", "export const ready = true;\n")?;
+    f.init()?;
+    let idx = f.codemap(&["index"], "")?;
+    if !idx.status.success() {
+        bail!("index failed: {}", String::from_utf8_lossy(&idx.stderr));
+    }
+
+    f.write("packages/shared/index.ts", "export const token = 'ok';\n")?;
+    f.write(
+        "packages/app/src/index.ts",
+        "import { token } from '@demo/shared';\nexport const out = token;\n",
+    )?;
+    let post = serde_json::json!({
+        "hookEventName": "PostToolUse",
+        "cwd": root,
+        "stepIdx": 1,
+        "toolName": "write_file",
+        "toolArgs": { "Path": root.join("packages/shared/index.ts") },
+        "toolResult": "ok"
+    });
+    let out1 = f.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&post)?,
+    )?;
+    if !out1.status.success() {
+        bail!(
+            "post-edit shared failed: {}",
+            String::from_utf8_lossy(&out1.stderr)
+        );
+    }
+    let post2 = serde_json::json!({
+        "hookEventName": "PostToolUse",
+        "cwd": root,
+        "stepIdx": 2,
+        "toolName": "edit_file",
+        "toolArgs": { "Path": root.join("packages/app/src/index.ts") },
+        "toolResult": "ok"
+    });
+    let out2 = f.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&post2)?,
+    )?;
+    if !out2.status.success() {
+        bail!(
+            "post-edit app failed: {}",
+            String::from_utf8_lossy(&out2.stderr)
+        );
+    }
+    let ctx: FileContext = f.json(&["context", "packages/app/src/index.ts"])?;
+    if !ctx
+        .imports
+        .iter()
+        .any(|d| d.path == "packages/shared/index.ts")
+    {
+        bail!(
+            "workspace member @demo/shared not resolved via build_js_workspaces_from_db: {:?}",
+            ctx.imports
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn direct_dependents_matches_importers_and_never_exceeds_transitive() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write("src/lib.rs", "pub mod child;\npub mod consumer;\n")?;
+    f.write("src/child.rs", "pub fn answer() -> u32 { 42 }\n")?;
+    f.write(
+        "src/consumer.rs",
+        "use crate::child::answer;\npub fn run() -> u32 { answer() }\n",
+    )?;
+    f.init()?;
+
+    let map: RepoMap = f.json(&["map", "--limit", "50", "--max-chars", "100000"])?;
+    for mf in &map.files {
+        let ctx: FileContext = f.json(&["context", &mf.path])?;
+        let imp: Impact = f.json(&["impact", &mf.path])?;
+        if ctx.direct_dependents != mf.importers {
+            bail!(
+                "{}: file_context.direct_dependents ({}) != repo_map.importers ({})",
+                mf.path,
+                ctx.direct_dependents,
+                mf.importers
+            );
+        }
+        if ctx.direct_dependents > ctx.transitive_dependents {
+            bail!(
+                "{}: direct_dependents ({}) > transitive_dependents ({})",
+                mf.path,
+                ctx.direct_dependents,
+                ctx.transitive_dependents
+            );
+        }
+        if ctx.transitive_dependents != imp.total_dependents {
+            bail!(
+                "{}: file_context.transitive_dependents ({}) != impact.total_dependents ({})",
+                mf.path,
+                ctx.transitive_dependents,
+                imp.total_dependents
+            );
+        }
+    }
+
+    let child_ctx: FileContext = f.json(&["context", "src/child.rs"])?;
+    if child_ctx.direct_dependents != 1 || child_ctx.transitive_dependents != 1 {
+        bail!(
+            "src/child.rs must count only propagating consumer (not mod declaration): direct={}, transitive={}",
+            child_ctx.direct_dependents,
+            child_ctx.transitive_dependents
+        );
+    }
+
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let gen_out = Command::new(codemap_bin())
+        .current_dir(repo_root)
+        .args(["context", "src/generated.rs", "--json"])
+        .output()?;
+    if !gen_out.status.success() {
+        bail!(
+            "self-repo context failed: {}",
+            String::from_utf8_lossy(&gen_out.stderr)
+        );
+    }
+    let gen_ctx: FileContext = serde_json::from_slice(&gen_out.stdout)?;
+    if gen_ctx.direct_dependents > gen_ctx.transitive_dependents {
+        bail!(
+            "self-repo src/generated.rs direct_dependents ({}) > transitive_dependents ({})",
+            gen_ctx.direct_dependents,
+            gen_ctx.transitive_dependents
+        );
+    }
+    Ok(())
+}
+
+fn check_portable_schema_value(value: &serde_json::Value, path: &str, issues: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(serde_json::Value::Array(types)) = map.get("type") {
+                issues.push(format!("{path}: nullable/multi-type array {types:?}"));
+            }
+            if let Some(serde_json::Value::String(fmt)) = map.get("format")
+                && matches!(
+                    fmt.as_str(),
+                    "uint"
+                        | "uint8"
+                        | "uint16"
+                        | "uint32"
+                        | "uint64"
+                        | "int"
+                        | "int32"
+                        | "int64"
+                        | "double"
+                        | "float"
+                )
+            {
+                issues.push(format!("{path}: non-standard JSON Schema format {fmt:?}"));
+            }
+            for (k, v) in map {
+                check_portable_schema_value(v, &format!("{path}.{k}"), issues);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                check_portable_schema_value(item, &format!("{path}[{idx}]"), issues);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn mcp_tool_schemas_have_no_nullable_type_arrays_or_nonstandard_formats() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    let responses = mcp_exchange(
+        &f,
+        &[
+            mcp_init_request(1, "portable-schema-test"),
+            mcp_initialized_notification(),
+            mcp_list_tools_request(2),
+        ],
+    )?;
+    let ServerJsonRpcMessage::Response(JsonRpcResponse {
+        result: ServerResult::ListToolsResult(list),
+        ..
+    }) = &responses[1]
+    else {
+        bail!("expected ListToolsResult, got {:?}", responses[1]);
+    };
+    let mut issues = Vec::new();
+    for tool in &list.tools {
+        let name = tool.name.as_ref();
+        check_portable_schema_value(
+            &serde_json::Value::Object(tool.input_schema.as_ref().clone()),
+            &format!("{name}.inputSchema"),
+            &mut issues,
+        );
+        if let Some(output) = &tool.output_schema {
+            check_portable_schema_value(
+                &serde_json::Value::Object(output.as_ref().clone()),
+                &format!("{name}.outputSchema"),
+                &mut issues,
+            );
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for rel in [
+        "docs/_generated/config.schema.json",
+        "schemas/reports/visual-widgets.schema.json",
+    ] {
+        let val: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join(rel))?)?;
+        check_portable_schema_value(&val, rel, &mut issues);
+    }
+    if !issues.is_empty() {
+        bail!(
+            "non-portable JSON Schema constructs:\n{}",
+            issues.join("\n")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_macro_export_and_inline_mod_skeleton_match_spec() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write(
+        "src/lib.rs",
+        "#[macro_export]\nmacro_rules! pub_mac { () => {}; }\nmacro_rules! priv_mac { () => {}; }\npub mod inline_m {\n    pub fn nested_fn() {}\n}\n",
+    )?;
+    f.init()?;
+    let ctx: FileContext = f.json(&["context", "src/lib.rs"])?;
+    let pub_mac = ctx
+        .symbols
+        .iter()
+        .find(|s| s.name == "pub_mac")
+        .ok_or_else(|| anyhow!("missing pub_mac"))?;
+    let priv_mac = ctx
+        .symbols
+        .iter()
+        .find(|s| s.name == "priv_mac")
+        .ok_or_else(|| anyhow!("missing priv_mac"))?;
+    if !pub_mac.exported || priv_mac.exported {
+        bail!(
+            "unexpected macro export flags: pub_mac={}, priv_mac={}",
+            pub_mac.exported,
+            priv_mac.exported
+        );
+    }
+    let map: RepoMap = f.json(&["map"])?;
+    let lib = map
+        .files
+        .iter()
+        .find(|m| m.path == "src/lib.rs")
+        .ok_or_else(|| anyhow!("missing src/lib.rs in map"))?;
+    if !lib.skeleton.contains("pub_mac") || !lib.skeleton.contains("pub mod inline_m") {
+        bail!(
+            "expected exported macro and inline mod header in skeleton: {}",
+            lib.skeleton
+        );
+    }
+    if lib.skeleton.contains("nested_fn") {
+        bail!(
+            "nested inline mod items must stay excluded from top-level skeleton: {}",
+            lib.skeleton
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn go_work_behavior_matches_project_info_documentation() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("go.work", "go 1.24\n\nuse ./app\n")?;
+    f.write("app/go.mod", "module example.com/app\n\ngo 1.24\n")?;
+    f.write("app/main.go", "package main\nfunc main() {}\n")?;
+    f.init()?;
+    let info: ProjectInfo = f.json(&["project"])?;
+    if info.manifests.iter().any(|m| m.path.ends_with("go.work")) {
+        bail!(
+            "go.work must not be reported as an errored manifest when unsupported: {:?}",
+            info.manifests
+        );
+    }
+    if !info
+        .manifests
+        .iter()
+        .any(|m| m.path == "app/go.mod" && m.error.is_none())
+    {
+        bail!("expected app/go.mod to parse cleanly: {:?}", info.manifests);
+    }
+    let doc = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/_generated/tools/_project_info.md"),
+    )?;
+    if doc.contains("go.work") {
+        bail!("_project_info.md must not advertise unsupported go.work: {doc}");
+    }
+    Ok(())
+}
+
+#[test]
+fn file_context_tests_excludes_unimported_same_stem_test_and_schema_matches() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/foo.ts", "export const value = 1;\n")?;
+    f.write(
+        "src/foo.test.ts",
+        "import { test } from 'node:test';\ntest('unlinked', () => {});\n",
+    )?;
+    f.write(
+        "src/linked.test.ts",
+        "import { test } from 'node:test';\nimport { value } from './foo';\ntest('linked', () => { void value; });\n",
+    )?;
+    f.init()?;
+    let ctx: FileContext = f.json(&["context", "src/foo.ts"])?;
+    if ctx.tests.iter().any(|t| t == "src/foo.test.ts") {
+        bail!(
+            "unimported same-stem src/foo.test.ts must not appear in tests: {:?}",
+            ctx.tests
+        );
+    }
+    if !ctx.tests.iter().any(|t| t == "src/linked.test.ts") {
+        bail!(
+            "importing test src/linked.test.ts must appear in tests: {:?}",
+            ctx.tests
+        );
+    }
+    let schema = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("docs/_generated/tools/file_context.output.schema.json"),
+    )?;
+    if schema.contains("same stem") {
+        bail!("file_context.output.schema.json still claims same-stem test matching");
+    }
+    Ok(())
+}
+
+#[test]
+fn ts_import_type_propagates_to_impact_but_excluded_from_cycles() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "src/a.ts",
+        "import type { B } from './b';\nexport type A = { b?: B };\n",
+    )?;
+    f.write(
+        "src/b.ts",
+        "import { type A } from './a';\nexport type B = { a?: A };\n",
+    )?;
+    f.init()?;
+    let diag: Diagnostics = f.json(&["diagnostics"])?;
+    if !diag.import_cycles.is_empty() {
+        bail!(
+            "type-only imports must be excluded from cycles: {:?}",
+            diag.import_cycles
+        );
+    }
+    let imp: Impact = f.json(&["impact", "src/b.ts"])?;
+    if imp.total_dependents != 1 || !imp.dependents.iter().any(|d| d.path == "src/a.ts") {
+        bail!(
+            "type-only imports must still propagate into impact blast radius: {:?}",
+            imp
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn go_test_detection_uses_filename_suffix() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("go.mod", "module example.com/demo\n\ngo 1.24\n")?;
+    f.write(
+        "pkg/core/core.go",
+        "package core\nfunc Value() int { return 1 }\n",
+    )?;
+    f.write(
+        "pkg/prod/fake.go",
+        "package prod\nimport (\n    \"testing\"\n    \"example.com/demo/pkg/core\"\n)\nfunc TestNotATestFile(t *testing.T) { _ = core.Value() }\n",
+    )?;
+    f.write(
+        "pkg/real/real_test.go",
+        "package real\nimport (\n    \"testing\"\n    \"example.com/demo/pkg/core\"\n)\nfunc TestReal(t *testing.T) { _ = core.Value() }\n",
+    )?;
+    f.init()?;
+    let ctx: FileContext = f.json(&["context", "pkg/core/core.go"])?;
+    if ctx.tests != vec!["pkg/real/real_test.go".to_string()] {
+        bail!(
+            "Go test detection must rely on *_test.go filename suffix, got {:?}",
+            ctx.tests
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn diagnostics_schema_fields_are_documented() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let schema: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+        root.join("docs/_generated/tools/diagnostics.output.schema.json"),
+    )?)?;
+    let props = schema
+        .as_object()
+        .and_then(|o| o.get("properties"))
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| anyhow!("diagnostics.output.schema.json missing properties"))?;
+    let desc = std::fs::read_to_string(root.join("docs/_generated/tools/_diagnostics.md"))?;
+    let missing: Vec<&str> = props
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !matches!(*key, "path_prefix" | "truncated"))
+        .filter(|key| !desc.contains(key))
+        .collect();
+    if !missing.is_empty() {
+        bail!("_diagnostics.md omits Diagnostics output fields: {missing:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn no_untyped_json_get_in_src() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let listed = Command::new("git")
+        .args(["ls-files", "-z", "src/"])
+        .current_dir(root)
+        .output()?;
+    if !listed.status.success() {
+        bail!("git ls-files src/ failed");
+    }
+    let mut violations = Vec::new();
+    for rel in String::from_utf8(listed.stdout)?
+        .split('\0')
+        .filter(|p| p.ends_with(".rs"))
+    {
+        let text = std::fs::read_to_string(root.join(rel))?;
+        for (idx, line) in text.lines().enumerate() {
+            if line.contains(".get(\"") {
+                violations.push(format!("{rel}:{}: untyped .get(\"...\") lookup", idx + 1));
+            }
+        }
+    }
+    if !violations.is_empty() {
+        bail!(
+            "untyped JSON string-key .get(\"...\") found in src/:\n{}",
+            violations.join("\n")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn no_private_host_paths_or_local_plans_in_tracked_files() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let listed = Command::new("git")
+        .args(["ls-files", "-co", "--exclude-standard", "-z"])
+        .current_dir(root)
+        .output()?;
+    if !listed.status.success() {
+        bail!("git ls-files -z failed");
+    }
+    let needles = [
+        concat!("/", "Users/"),
+        concat!("/", "home/"),
+        concat!("C:\\", "Users\\"),
+    ];
+    let mut violations = Vec::new();
+    for rel in String::from_utf8(listed.stdout)?
+        .split('\0')
+        .filter(|p| !p.is_empty())
+    {
+        if rel.starts_with(".claude/plans/") {
+            violations.push(format!("{rel}: local plan file must not be tracked"));
+            continue;
+        }
+        let full = root.join(rel);
+        if !full.is_file() {
+            continue;
+        }
+        let bytes = std::fs::read(&full)?;
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        for (idx, line) in text.lines().enumerate() {
+            for needle in needles {
+                if line.contains(needle) {
+                    violations.push(format!(
+                        "{rel}:{}: private host path marker {needle:?}",
+                        idx + 1
+                    ));
+                }
+            }
+        }
+    }
+    if !violations.is_empty() {
+        bail!(
+            "private host paths or tracked local plans found:\n{}",
+            violations.join("\n")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn claude_rules_match_codemap_boundaries_and_settings() -> Result<()> {
+    #[derive(Deserialize)]
+    struct ClaudeSettings {
+        permissions: Option<serde_json::Value>,
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let config: codemap::repo::Config =
+        toml::from_str(&std::fs::read_to_string(root.join(".codemap.toml"))?)?;
+    let rust_rule = std::fs::read_to_string(root.join(".claude/rules/rust.md"))?;
+    let mut issues = Vec::new();
+    for boundary in &config.boundaries {
+        for path in boundary.from.iter().chain(boundary.deny.iter()) {
+            if !rust_rule.contains(path.as_str()) {
+                issues.push(format!(
+                    ".claude/rules/rust.md omits boundary path {path:?} from .codemap.toml rule {:?}",
+                    boundary.name
+                ));
+            }
+        }
+    }
+    let settings: ClaudeSettings = serde_json::from_str(&std::fs::read_to_string(
+        root.join(".claude/settings.json"),
+    )?)?;
+    let hooks_rule = std::fs::read_to_string(root.join(".claude/rules/hooks.md"))?;
+    let claims_no_permissions_deny = hooks_rule.contains("no `permissions.deny` block");
+    if settings.permissions.is_none() && !claims_no_permissions_deny {
+        issues.push(
+            ".claude/rules/hooks.md must reflect that .claude/settings.json declares no `permissions.deny` block".to_string(),
+        );
+    }
+    if settings.permissions.is_some() && claims_no_permissions_deny {
+        issues.push(
+            ".claude/rules/hooks.md claims no `permissions.deny` block, but .claude/settings.json has permissions".to_string(),
+        );
+    }
+    let agents_md = std::fs::read_to_string(root.join("AGENTS.md"))?;
+    if agents_md.contains(concat!("/", "delete-comment")) {
+        issues.push("AGENTS.md must not reference user-private slash command".to_string());
+    }
+    if !agents_md.contains("examples/") {
+        issues.push("AGENTS.md must document examples/ doc comments".to_string());
+    }
+    if !issues.is_empty() {
+        bail!("repo rule/config contradictions:\n{}", issues.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+fn git_hygiene_modes_attributes_and_ignores() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let listed = Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(root)
+        .output()?;
+    if !listed.status.success() {
+        bail!("git ls-files -z failed");
+    }
+    let tracked: Vec<String> = String::from_utf8(listed.stdout)?
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
+    let mut issues = Vec::new();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for rel in &tracked {
+            let full = root.join(rel);
+            if !full.is_file() {
+                continue;
+            }
+            let mode = std::fs::metadata(&full)?.permissions().mode() & 0o777;
+            if (mode & 0o044) != 0o044 {
+                issues.push(format!("{rel}: overly restrictive disk mode {mode:04o}"));
+            }
+        }
+    }
+
+    let stage = Command::new("git")
+        .args(["ls-files", "--stage"])
+        .current_dir(root)
+        .output()?;
+    if !stage.status.success() {
+        bail!("git ls-files --stage failed");
+    }
+    let mut launcher_count = 0usize;
+    for line in String::from_utf8(stage.stdout)?.lines() {
+        let Some((meta, path)) = line.split_once('\t') else {
+            continue;
+        };
+        let is_launcher =
+            path == "scripts/codemap" || path.ends_with("/ast-codemap/scripts/codemap");
+        if is_launcher {
+            launcher_count += 1;
+            let mode = meta.split_whitespace().next().unwrap_or("");
+            if mode != "100755" {
+                issues.push(format!("{path}: expected git mode 100755, got {mode:?}"));
+            }
+        }
+    }
+    if launcher_count == 0 {
+        issues.push("found no tracked scripts/codemap launcher files".to_string());
+    }
+
+    let schema_paths: Vec<&str> = tracked
+        .iter()
+        .map(String::as_str)
+        .filter(|p| p.starts_with("schemas/") && p.ends_with(".schema.json"))
+        .collect();
+    if schema_paths.is_empty() {
+        issues.push("found no tracked schemas/**/*.schema.json files".to_string());
+    } else {
+        let mut attr_cmd = Command::new("git");
+        attr_cmd
+            .args(["check-attr", "linguist-generated", "--"])
+            .args(&schema_paths)
+            .current_dir(root);
+        let attr_out = attr_cmd.output()?;
+        if !attr_out.status.success() {
+            bail!("git check-attr failed");
+        }
+        for line in String::from_utf8(attr_out.stdout)?.lines() {
+            if !line.ends_with(": true") && !line.ends_with(": set") {
+                issues.push(format!("missing linguist-generated attr: {line}"));
+            }
+        }
+    }
+
+    let attrs_text = std::fs::read_to_string(root.join(".gitattributes"))?;
+    for line in attrs_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some(pattern) = trimmed.split_whitespace().next() else {
+            continue;
+        };
+        let matched = if pattern == "*" {
+            !tracked.is_empty()
+        } else if pattern.contains('/') {
+            let matcher = globset::GlobBuilder::new(pattern)
+                .literal_separator(true)
+                .build()?
+                .compile_matcher();
+            tracked.iter().any(|p| matcher.is_match(p))
+        } else {
+            let matcher = globset::GlobBuilder::new(pattern)
+                .literal_separator(false)
+                .build()?
+                .compile_matcher();
+            tracked.iter().any(|p| {
+                matcher.is_match(p)
+                    || Path::new(p)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| matcher.is_match(n))
+            })
+        };
+        if !matched {
+            issues.push(format!(
+                ".gitattributes pattern {pattern:?} matches zero tracked files"
+            ));
+        }
+    }
+
+    let gitignore = std::fs::read_to_string(root.join(".gitignore"))?;
+    for required in [".claude/plans/", "**/scripts/codemap-bin*"] {
+        if !gitignore.lines().any(|line| line.trim() == required) {
+            issues.push(format!(".gitignore missing required entry {required:?}"));
+        }
+    }
+
+    if !issues.is_empty() {
+        bail!("git hygiene issues:\n{}", issues.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+fn cargo_and_fuzz_metadata_and_pins_are_consistent() -> Result<()> {
+    #[derive(Deserialize)]
+    struct CargoManifest {
+        package: CargoPackage,
+        #[serde(default)]
+        dependencies: std::collections::BTreeMap<String, DepSpec>,
+        lints: Option<toml::Value>,
+    }
+    #[derive(Deserialize)]
+    struct CargoPackage {
+        version: String,
+        #[serde(rename = "rust-version")]
+        rust_version: Option<String>,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum DepSpec {
+        Version(String),
+        Table {
+            version: Option<String>,
+            #[serde(default)]
+            features: Vec<String>,
+        },
+    }
+    #[derive(Deserialize)]
+    struct CargoLock {
+        package: Vec<CargoLockPackage>,
+    }
+    #[derive(Deserialize)]
+    struct CargoLockPackage {
+        name: String,
+        version: String,
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root_manifest: CargoManifest =
+        toml::from_str(&std::fs::read_to_string(root.join("Cargo.toml"))?)?;
+    let fuzz_manifest: CargoManifest =
+        toml::from_str(&std::fs::read_to_string(root.join("fuzz/Cargo.toml"))?)?;
+    let fuzz_lock: CargoLock =
+        toml::from_str(&std::fs::read_to_string(root.join("fuzz/Cargo.lock"))?)?;
+    let mut issues = Vec::new();
+
+    match &root_manifest.package.rust_version {
+        Some(rv) => {
+            let parts: Vec<&str> = rv.split('.').collect();
+            let exact = parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+            if !exact {
+                issues.push(format!(
+                    "Cargo.toml rust-version must be exact X.Y.Z, got {rv:?}"
+                ));
+            }
+        }
+        None => issues.push("Cargo.toml missing package.rust-version".to_string()),
+    }
+
+    if fuzz_manifest.package.rust_version != root_manifest.package.rust_version {
+        issues.push(format!(
+            "fuzz/Cargo.toml rust-version {:?} != root {:?}",
+            fuzz_manifest.package.rust_version, root_manifest.package.rust_version
+        ));
+    }
+    if fuzz_manifest.lints.is_none() || fuzz_manifest.lints != root_manifest.lints {
+        issues.push("fuzz/Cargo.toml [lints] must match root Cargo.toml [lints]".to_string());
+    }
+
+    let fuzz_self_version = fuzz_lock
+        .package
+        .iter()
+        .find(|p| p.name == "ast-codemap")
+        .map(|p| p.version.as_str());
+    if fuzz_self_version != Some(root_manifest.package.version.as_str()) {
+        issues.push(format!(
+            "fuzz/Cargo.lock ast-codemap version {fuzz_self_version:?} != root {:?}",
+            root_manifest.package.version
+        ));
+    }
+
+    let prerelease_waivers = [("tower-lsp-server", "0.24.0-rc.1")];
+    for (name, spec) in &root_manifest.dependencies {
+        if name == "tokio"
+            && let DepSpec::Table { features, .. } = spec
+            && features.iter().any(|f| f == "macros")
+        {
+            issues.push(
+                "Cargo.toml tokio dependency must not enable unused \"macros\" feature".to_string(),
+            );
+        }
+        let version = match spec {
+            DepSpec::Version(v) => Some(v.as_str()),
+            DepSpec::Table { version, .. } => version.as_deref(),
+        };
+        if let Some(ver) = version
+            && (ver.contains("-rc") || ver.contains("-alpha") || ver.contains("-beta"))
+            && !prerelease_waivers.contains(&(name.as_str(), ver))
+        {
+            issues.push(format!(
+                "Cargo.toml dependency {name} = {ver:?} is an untracked prerelease"
+            ));
+        }
+    }
+
+    let fuzz_yml = std::fs::read_to_string(root.join(".github/workflows/fuzz.yml"))?;
+    if fuzz_yml.contains("install nightly ") {
+        issues.push(".github/workflows/fuzz.yml must not install unpinned nightly".to_string());
+    }
+    let nightly_pin = fuzz_yml
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("NIGHTLY: nightly-"));
+    let valid_pin = nightly_pin.is_some_and(|date| {
+        let parts: Vec<&str> = date.trim().split('-').collect();
+        parts.len() == 3
+            && parts[0].len() == 4
+            && parts[1].len() == 2
+            && parts[2].len() == 2
+            && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()))
+    });
+    if !valid_pin {
+        issues.push(format!(
+            ".github/workflows/fuzz.yml must pin NIGHTLY: nightly-YYYY-MM-DD, found {nightly_pin:?}"
+        ));
+    }
+
+    let workflows_dir = root.join(".github/workflows");
+    for entry in std::fs::read_dir(&workflows_dir)? {
+        let path = entry?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("yml") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)?;
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let has_permissions = text.starts_with("permissions:") || text.contains("\npermissions:");
+        let has_concurrency = text.starts_with("concurrency:") || text.contains("\nconcurrency:");
+        if !has_permissions {
+            issues.push(format!("{rel}: missing top-level permissions:"));
+        }
+        if !has_concurrency {
+            issues.push(format!("{rel}: missing top-level concurrency:"));
+        }
+    }
+
+    if !issues.is_empty() {
+        bail!(
+            "Cargo/fuzz/workflow metadata consistency failures:\n{}",
+            issues.join("\n")
+        );
+    }
+    Ok(())
 }

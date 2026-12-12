@@ -6,30 +6,53 @@ import type {
   ExecFileSyncOptionsWithStringEncoding,
   SpawnSyncOptions,
 } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  globSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { ValidateFunction } from "ajv";
 import { Octokit } from "@octokit/rest";
 import { format } from "oxfmt";
+import packageJson from "../package.json" with { type: "json" };
+import schemasPackageJson from "../schemas/package.json" with { type: "json" };
+import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import {
   REPO_ROOT,
   readBenchReport,
   readGitHubRepository,
   readMarketingInputHashes,
   readPluginVersion,
+  readVisualWidgets,
 } from "./generated-inputs.mts";
-import { measuredAgents } from "./measurement-lookups.ts";
-import type { InputHashes, MarketingManifest, OgManifest, ReleaseStamp } from "./report-types.ts";
+import type {
+  AgentId,
+  BenchReport,
+  InputHashes,
+  MarketingManifest,
+  OgManifest,
+  ReleaseStamp,
+  TaskId,
+} from "./report-types.ts";
 import {
   ajv2020,
+  ajvDraft07,
   validateAgentPlugin,
   validateAgentPluginsMcp,
   validateAntigravityPlugin,
+  validateCargoMetadata,
   validateClaudeCodeMarketplace,
   validateClaudeCodePlugin,
   validateDiagnostics,
+  validateGlamaServer,
   validateMarketingManifest,
   validateOgManifest,
   validateReleaseStamp,
@@ -99,13 +122,42 @@ function sharedHashChecks(recorded: InputHashes, current: InputHashes): HashChec
   ];
 }
 
+const WORD_SEGMENTER = new Intl.Segmenter("en", { granularity: "word" });
+const EXPECTED_BENCH_AGENTS: readonly AgentId[] = ["claude", "codex", "antigravity", "hermes"];
+const EXPECTED_BENCH_TASKS: readonly TaskId[] = ["blast_radius", "package_map", "symbol_lookup"];
+
+export const VERIFY_NPM_SCRIPTS: readonly string[] = [
+  "types",
+  "format:check",
+  "lint",
+  "typecheck",
+  "check:deps",
+  "check:comments",
+  "check:restricted-syntax",
+  "check:schemas",
+  "check:hooks",
+  "check:oracles",
+  "check:scripts",
+  "check:evals",
+  "check:mcp-inspector",
+  "check:repository",
+  "check:diagnostics",
+  "doctor",
+  "check",
+  "validate",
+  "build",
+  "audit",
+  "check:html",
+  "check:docs-a11y",
+];
+
 function verifyStampedManifest<T extends OgManifest | MarketingManifest>(
   relPath: string,
   npmScript: string,
   version: string,
   validate: ValidateFunction<T>,
   hashChecks: (manifest: T) => HashCheck[],
-): void {
+): T {
   const manifestPath = join(REPO_ROOT, relPath);
   if (!existsSync(manifestPath)) {
     throw new Error(`Missing ${relPath} — run \`npm run ${npmScript}\`.`);
@@ -128,6 +180,55 @@ function verifyStampedManifest<T extends OgManifest | MarketingManifest>(
     );
   }
   console.log(`✓ Verified ${relPath} (v${version}, input hashes match)`);
+  return manifest;
+}
+
+function verifyMarketingAssetsComplete(manifest: MarketingManifest): void {
+  const assetsRoot = join(REPO_ROOT, "marketing", "assets");
+  const diskFiles = new Set(
+    globSync("**/*", { cwd: assetsRoot })
+      .map((rel) => rel.replaceAll("\\", "/"))
+      .filter((rel) => rel !== "manifest.json" && statSync(join(assetsRoot, rel)).isFile()),
+  );
+  const declaredFiles = new Set<string>([
+    ...manifest.images.map((entry) => entry.file),
+    ...manifest.videos.map((entry) => entry.file),
+    ...manifest.gifs.map((entry) => entry.file),
+    ...manifest.documents.map((entry) => entry.file),
+  ]);
+  const untracked = [...diskFiles].filter((file) => !declaredFiles.has(file)).toSorted();
+  const missing = [...declaredFiles].filter((file) => !diskFiles.has(file)).toSorted();
+  const problems: string[] = [];
+  if (untracked.length > 0) {
+    problems.push(`untracked files under marketing/assets/: ${untracked.join(", ")}`);
+  }
+  if (missing.length > 0) {
+    problems.push(`manifest entries missing on disk: ${missing.join(", ")}`);
+  }
+  for (const doc of manifest.documents) {
+    const fullPath = join(assetsRoot, doc.file);
+    if (!existsSync(fullPath)) {
+      continue;
+    }
+    const bytes = readFileSync(fullPath);
+    if (bytes.byteLength !== doc.bytes) {
+      problems.push(
+        `marketing/assets/${doc.file}: bytes ${String(bytes.byteLength)} != manifest ${String(doc.bytes)}`,
+      );
+    }
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    if (sha !== doc.sha256) {
+      problems.push(`marketing/assets/${doc.file}: sha256 ${sha} != manifest ${doc.sha256}`);
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `marketing/assets/manifest.json completeness check failed:\n${problems.join("\n")}`,
+    );
+  }
+  console.log(
+    `✓ marketing/assets/manifest.json accounts for all ${String(diskFiles.size)} asset files`,
+  );
 }
 
 function verifyUpstreamManifests(): void {
@@ -135,8 +236,10 @@ function verifyUpstreamManifests(): void {
     { relPath: "plugin.json", validate: validateAgentPlugin },
     { relPath: "mcp.json", validate: validateAgentPluginsMcp },
     { relPath: "codex/ast-codemap/plugin.json", validate: validateAgentPlugin },
+    { relPath: "hermes/ast-codemap/plugin.json", validate: validateAgentPlugin },
     { relPath: "antigravity/ast-codemap/plugin.json", validate: validateAntigravityPlugin },
     { relPath: "server.json", validate: validateServerRegistry },
+    { relPath: "glama.json", validate: validateGlamaServer },
     {
       relPath: "claude/ast-codemap/.claude-plugin/plugin.json",
       validate: validateClaudeCodePlugin,
@@ -152,6 +255,93 @@ function verifyUpstreamManifests(): void {
     }
     console.log(`✓ ${check.relPath} matches its upstream schema`);
   }
+  for (const relPath of [
+    ".agents/plugins/marketplace.json",
+    "claude/ast-codemap/hooks/hooks.json",
+    "codex/ast-codemap/hooks/hooks.json",
+    "antigravity/ast-codemap/hooks.json",
+  ]) {
+    const parsed: unknown = JSON.parse(readFileSync(join(REPO_ROOT, relPath), "utf8"));
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed) ||
+      Object.keys(parsed).length === 0
+    ) {
+      throw new Error(`${relPath} must parse as a non-empty JSON object`);
+    }
+    console.log(`✓ ${relPath} parsed as non-empty JSON manifest`);
+  }
+}
+
+function hasWord(text: string, word: string): boolean {
+  const target = word.toLowerCase();
+  for (const segment of WORD_SEGMENTER.segment(text)) {
+    if (segment.isWordLike === true && segment.segment.toLowerCase() === target) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function verifyManifestMetadata(version: string): void {
+  const serverRaw: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "server.json"), "utf8"));
+  if (!validateServerRegistry(serverRaw)) {
+    throw new Error(
+      `server.json fails its upstream schema: ${ajvDraft07.errorsText(validateServerRegistry.errors)}`,
+    );
+  }
+  for (const icon of serverRaw.icons ?? []) {
+    if (icon.src.includes("/master/") || icon.src.includes("/main/")) {
+      throw new Error(`server.json icon src must pin a release tag, not a branch: ${icon.src}`);
+    }
+    if (!icon.src.includes(`/v${version}/`)) {
+      throw new Error(`server.json icon src must reference /v${version}/, got: ${icon.src}`);
+    }
+  }
+  const manifestsToCheck = [
+    "plugin.json",
+    "codex/ast-codemap/plugin.json",
+    "antigravity/ast-codemap/plugin.json",
+    "claude/ast-codemap/.claude-plugin/plugin.json",
+    "hermes/ast-codemap/plugin.json",
+    ".claude-plugin/marketplace.json",
+  ];
+  for (const relPath of manifestsToCheck) {
+    const content = readFileSync(join(REPO_ROOT, relPath), "utf8");
+    if (hasWord(content, "instant")) {
+      throw new Error(`${relPath} contains unmeasured "instant" claim`);
+    }
+  }
+  console.log(`✓ Verified release-pinned server.json icon and manifest wording (v${version})`);
+}
+
+function verifyDocsBenchParity(): void {
+  const benchDoc = readFileSync(join(REPO_ROOT, "docs", "benchmarks.mdx"), "utf8");
+  for (const scriptName of Object.keys(packageJson.scripts)) {
+    if (scriptName.startsWith("bench:") && !benchDoc.includes(scriptName)) {
+      throw new Error(`docs/benchmarks.mdx does not document npm script "${scriptName}"`);
+    }
+  }
+  if (!benchDoc.includes("--output-format stream-json")) {
+    throw new Error('docs/benchmarks.mdx must reference "--output-format stream-json"');
+  }
+  const integrationsDoc = readFileSync(join(REPO_ROOT, "docs", "integrations.mdx"), "utf8");
+  const claudeSdkRoot = packageJson.devDependencies["@anthropic-ai/claude-agent-sdk"];
+  const claudeSdkSchemas = schemasPackageJson.devDependencies["@anthropic-ai/claude-agent-sdk"];
+  if (claudeSdkRoot !== claudeSdkSchemas) {
+    throw new Error(
+      `@anthropic-ai/claude-agent-sdk drift: package.json=${claudeSdkRoot}, schemas/package.json=${claudeSdkSchemas}`,
+    );
+  }
+  const codexSdk = packageJson.devDependencies["@openai/codex-sdk"].replace("^", "");
+  if (!integrationsDoc.includes(claudeSdkRoot)) {
+    throw new Error(`docs/integrations.mdx does not match pinned Claude SDK ${claudeSdkRoot}`);
+  }
+  if (!integrationsDoc.includes(codexSdk)) {
+    throw new Error(`docs/integrations.mdx does not match pinned Codex SDK ${codexSdk}`);
+  }
+  console.log("✓ Verified docs/benchmarks.mdx and docs/integrations.mdx command/version parity");
 }
 
 const PLUGIN_COPIES: readonly (readonly [original: string, copy: string])[] = [
@@ -241,7 +431,7 @@ function pinnedMarketplaces(tag: string): { file: string; manifest: object }[] {
       ? { source: "git-subdir", url, path: folder, ref: tag, sha }
       : { source: "url", url, ref: tag, sha };
   const description =
-    "Give AI coding agents instant, AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.";
+    "Give AI coding agents AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.";
   return [
     {
       file: ".claude-plugin/marketplace.json",
@@ -313,19 +503,57 @@ function replaceVersionInFile(relPath: string, replacer: (before: string) => str
   console.log(`✓ Updated ${relPath}`);
 }
 
-function replaceManifestVersion<T extends object>(
+function replaceManifestVersion(
   relPath: string,
-  validate: ValidateFunction<T>,
+  validate: ValidateFunction,
   version: string,
 ): void {
   replaceVersionInFile(relPath, (raw) => {
     const manifest: unknown = JSON.parse(raw);
-    if (!validate(manifest)) {
+    if (
+      !validate(manifest) ||
+      typeof manifest !== "object" ||
+      manifest === null ||
+      Array.isArray(manifest)
+    ) {
       throw new Error(
         `${relPath} fails its upstream schema: ${ajv2020.errorsText(validate.errors)}`,
       );
     }
     return `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
+  });
+}
+
+function replaceServerRegistryVersion(relPath: string, version: string): void {
+  const rawPrefix = `https://raw.githubusercontent.com/${GITHUB.owner}/${GITHUB.repo}/`;
+  replaceVersionInFile(relPath, (raw) => {
+    const manifest: unknown = JSON.parse(raw);
+    if (!validateServerRegistry(manifest)) {
+      throw new Error(
+        `${relPath} fails its upstream schema: ${ajvDraft07.errorsText(validateServerRegistry.errors)}`,
+      );
+    }
+    const icons = manifest.icons?.map((icon) => {
+      if (!icon.src.startsWith(rawPrefix)) {
+        return icon;
+      }
+      const nextSlash = icon.src.indexOf("/", rawPrefix.length);
+      if (nextSlash < 0) {
+        return icon;
+      }
+      return {
+        ...icon,
+        src: `${rawPrefix}v${version}${icon.src.slice(nextSlash)}`,
+      };
+    });
+    const updated =
+      icons === undefined ? { ...manifest, version } : { ...manifest, version, icons };
+    if (!validateServerRegistry(updated)) {
+      throw new Error(
+        `${relPath} fails its upstream schema after version update: ${ajvDraft07.errorsText(validateServerRegistry.errors)}`,
+      );
+    }
+    return `${JSON.stringify(updated, null, 2)}\n`;
   });
 }
 
@@ -361,33 +589,22 @@ function cmdPrepare(version: string | undefined): void {
 
   replaceManifestVersion("plugin.json", validateAgentPlugin, version);
   replaceManifestVersion("codex/ast-codemap/plugin.json", validateAgentPlugin, version);
-  replaceManifestVersion("server.json", validateServerRegistry, version);
+  replaceServerRegistryVersion("server.json", version);
   replaceManifestVersion("antigravity/ast-codemap/plugin.json", validateAntigravityPlugin, version);
-
-  for (const relPath of ["claude/ast-codemap/.claude-plugin/plugin.json"]) {
-    replaceVersionInFile(relPath, (raw) => {
-      let replaced = false;
-      const lines = raw.split("\n").map((line) => {
-        const trimmed = line.trim();
-        if (!replaced && trimmed.startsWith('"version": "') && trimmed.endsWith('",')) {
-          replaced = true;
-          return `${line.slice(0, line.indexOf('"version"'))}"version": "${version}",`;
-        }
-        return line;
-      });
-      if (!replaced) {
-        throw new Error(`${relPath} missing a \`"version": "…",\` line`);
-      }
-      return lines.join("\n");
-    });
-  }
+  replaceManifestVersion(
+    "claude/ast-codemap/.claude-plugin/plugin.json",
+    validateClaudeCodePlugin,
+    version,
+  );
 
   writePluginCopies();
 
+  execFileSync("cargo", ["update", "--manifest-path", "fuzz/Cargo.toml", "--workspace"], INHERIT);
   execFileSync("cargo", ["test", "--test", "cli", "docs_reference_is_current"], {
     ...INHERIT,
     env: { ...process.env, CODEMAP_UPDATE_DOCS: "1" },
   });
+  execFileSync("npm", ["run", "types"], INHERIT);
   execFileSync("npm", ["run", "og"], INHERIT);
   execFileSync("npm", ["run", "marketing:assets"], INHERIT);
   execFileSync("npx", ["oxfmt"], INHERIT);
@@ -400,7 +617,7 @@ function cmdPrepare(version: string | undefined): void {
 
 function verifySelfDiagnostics(): void {
   const diag: unknown = JSON.parse(
-    execFileSync("./scripts/codemap", ["diagnostics", "--json"], CAPTURE),
+    execFileSync(join(REPO_ROOT, "scripts", "codemap"), ["diagnostics", "--json"], CAPTURE),
   );
   if (!validateDiagnostics(diag)) {
     throw new Error(
@@ -421,21 +638,45 @@ function verifySelfDiagnostics(): void {
   console.log("✓ ./scripts/codemap diagnostics --json -> every finding list is empty");
 }
 
-function verifyBenchTokenSums(): void {
+export function verifyBenchmarks(
+  version: string,
+  report: BenchReport = readBenchReport(),
+  widgets: VisualWidgets = readVisualWidgets(),
+): void {
   const problems: string[] = [];
-  const withoutBreakdown: string[] = [];
+  if (report.codemap?.version !== `codemap ${version}`) {
+    problems.push(
+      `codemap.version is "${report.codemap?.version ?? "missing"}", expected "codemap ${version}"`,
+    );
+  }
+  if (
+    report.corpus.repo !== widgets.corpus.repo ||
+    report.corpus.commit !== widgets.corpus.commit ||
+    report.corpus.indexed_files !== widgets.corpus.indexed_files
+  ) {
+    problems.push(
+      `corpus (${report.corpus.repo}@${report.corpus.commit}, ${String(report.corpus.indexed_files)} files) differs from visual-widgets.json (${widgets.corpus.repo}@${widgets.corpus.commit}, ${String(widgets.corpus.indexed_files)} files)`,
+    );
+  }
   let checked = 0;
-  for (const agent of measuredAgents(readBenchReport())) {
-    for (const [task, comparison] of Object.entries({ ...agent.tasks })) {
+  for (const agentId of EXPECTED_BENCH_AGENTS) {
+    const agent = report.agents[agentId];
+    if (agent === undefined) {
+      problems.push(`agents.${agentId} is missing`);
+      continue;
+    }
+    for (const task of EXPECTED_BENCH_TASKS) {
+      const comparison = agent.tasks[task];
+      const where = `agents.${agentId}.tasks.${task}`;
       if (comparison === undefined) {
+        problems.push(`${where} is missing`);
         continue;
       }
-      const where = `agents.${agent.id}.tasks.${task}`;
-      if (
-        comparison.quota_limited !== true &&
-        (comparison.default === null || comparison.codemap === null)
-      ) {
-        problems.push(`${where} hit no quota but lacks a run`);
+      if (comparison.quota_limited === true) {
+        problems.push(`${where} is marked quota_limited`);
+      }
+      if (comparison.default === null || comparison.codemap === null) {
+        problems.push(`${where} lacks a default or codemap run`);
       }
       for (const run of [comparison.default, comparison.codemap]) {
         if (run === null) {
@@ -449,50 +690,61 @@ function verifyBenchTokenSums(): void {
           );
         }
         if (
-          run.fresh_input_tokens === undefined &&
-          run.cached_input_tokens === undefined &&
-          run.output_tokens === undefined
-        ) {
-          withoutBreakdown.push(at);
-          continue;
-        }
-        if (
           run.fresh_input_tokens === undefined ||
           run.cached_input_tokens === undefined ||
           run.output_tokens === undefined
         ) {
-          problems.push(`${at} records only part of the token breakdown`);
-          continue;
+          problems.push(`${at} is missing complete token breakdown fields`);
+        } else {
+          if (run.fresh_tokens !== run.fresh_input_tokens + run.output_tokens) {
+            problems.push(`${at}: fresh_tokens != fresh_input_tokens + output_tokens`);
+          }
+          if (run.total_tokens !== run.fresh_tokens + run.cached_input_tokens) {
+            problems.push(`${at}: total_tokens != fresh_tokens + cached_input_tokens`);
+          }
         }
-        if (run.fresh_tokens !== run.fresh_input_tokens + run.output_tokens) {
-          problems.push(`${at}: fresh_tokens != fresh_input_tokens + output_tokens`);
+        if (run.graded_against === undefined || run.graded_against.length === 0) {
+          problems.push(`${at} is missing graded_against`);
         }
-        if (run.total_tokens !== run.fresh_tokens + run.cached_input_tokens) {
-          problems.push(`${at}: total_tokens != fresh_tokens + cached_input_tokens`);
+        if (typeof run.recall_pct !== "number") {
+          problems.push(`${at} is missing numeric recall_pct`);
         }
       }
     }
   }
   if (problems.length > 0) {
-    throw new Error(`headless-agent-benchmarks.json token sums:\n${problems.join("\n")}`);
+    throw new Error(`headless-agent-benchmarks.json verification failed:\n${problems.join("\n")}`);
   }
-  console.log(`✓ Token sums hold for ${String(checked)} agent runs`);
-  if (withoutBreakdown.length > 0) {
-    console.log(
-      `  ${String(withoutBreakdown.length)} runs record no token breakdown, so only total >= fresh was checked; rerun them to record it: ${withoutBreakdown.join(", ")}`,
+  console.log(
+    `✓ Benchmarks verified for ${String(checked)} runs across ${String(EXPECTED_BENCH_AGENTS.length)} agents (v${version})`,
+  );
+}
+
+function readPackageMsrv(): string {
+  const raw: unknown = JSON.parse(
+    execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], CAPTURE),
+  );
+  if (!validateCargoMetadata(raw)) {
+    throw new Error(
+      `cargo metadata fails its schema: ${ajvDraft07.errorsText(validateCargoMetadata.errors)}`,
     );
   }
+  const pkg = raw.packages.find((entry) => entry.name === "ast-codemap");
+  const msrv = pkg?.rust_version;
+  if (typeof msrv !== "string" || msrv.length === 0) {
+    throw new Error("Cargo.toml declares no rust-version for ast-codemap");
+  }
+  return msrv;
 }
 
 function verifyRepositoryFiles(version: string): void {
   verifyNoJavaScriptFiles();
   validateChangelog(version);
-  verifyBenchTokenSums();
   const hashes = readMarketingInputHashes();
   verifyStampedManifest("public/og/manifest.json", "og", version, validateOgManifest, (og) =>
     sharedHashChecks(og, hashes),
   );
-  verifyStampedManifest(
+  const marketingManifest = verifyStampedManifest(
     "marketing/assets/manifest.json",
     "marketing:assets",
     version,
@@ -502,9 +754,12 @@ function verifyRepositoryFiles(version: string): void {
       ["config_sha256", marketing.config_sha256, hashes.config_sha256],
     ],
   );
+  verifyMarketingAssetsComplete(marketingManifest);
   verifyUpstreamManifests();
+  verifyManifestMetadata(version);
   verifyPluginCopies();
   verifyMarketplacePins();
+  verifyDocsBenchParity();
   execFileSync(
     "claude",
     ["plugin", "validate", "--strict", "--profile", "directory", "claude/ast-codemap"],
@@ -515,6 +770,7 @@ function verifyRepositoryFiles(version: string): void {
     ["plugin", "validate", "--strict", ".claude-plugin/marketplace.json"],
     INHERIT,
   );
+  verifyBenchmarks(version);
 }
 
 function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
@@ -529,10 +785,19 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
 
   execFileSync("cargo", ["fmt", "--all", "--", "--check"], INHERIT);
   execFileSync("cargo", ["clippy", "--all-targets", "--", "-D", "warnings"], INHERIT);
-  execFileSync("cargo", ["test"], INHERIT);
+  execFileSync(
+    "cargo",
+    ["clippy", "--manifest-path", "fuzz/Cargo.toml", "--all-targets", "--", "-D", "warnings"],
+    INHERIT,
+  );
+  execFileSync("cargo", ["test", "--locked"], INHERIT);
+  const msrv = readPackageMsrv();
+  execFileSync("cargo", [`+${msrv}`, "check", "--all-targets", "--locked"], INHERIT);
+  execFileSync("cargo", ["machete"], INHERIT);
+  execFileSync("cargo", ["deny", "check", "bans", "advisories", "licenses", "sources"], INHERIT);
   execFileSync("cargo", ["build", "--release", "--locked"], INHERIT);
 
-  const verOut = execFileSync("./scripts/codemap", ["--version"], CAPTURE).trim();
+  const verOut = execFileSync(join(REPO_ROOT, "scripts", "codemap"), ["--version"], CAPTURE).trim();
   if (verOut !== `codemap ${version}`) {
     throw new Error(
       `./scripts/codemap --version returned "${verOut}", expected "codemap ${version}"`,
@@ -544,17 +809,47 @@ function cmdVerify(opts: { allowDirty?: boolean } = {}): void {
   if (allowDirty) publishArgs.push("--allow-dirty");
   execFileSync("cargo", publishArgs, INHERIT);
 
-  execFileSync("npm", ["run", "format:check"], INHERIT);
-  execFileSync("npm", ["run", "lint"], INHERIT);
-  execFileSync("npm", ["run", "check:comments"], INHERIT);
-  execFileSync("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"], INHERIT);
+  execFileSync("npm", ["run", "types"], INHERIT);
+  const generatedDrift = execFileSync(
+    "git",
+    ["status", "--porcelain", "--", "docs/_generated"],
+    CAPTURE,
+  ).trim();
+  if (!allowDirty && generatedDrift.length > 0) {
+    throw new Error(`docs/_generated differs from its generators:\n${generatedDrift}`);
+  }
 
-  execFileSync("npm", ["run", "doctor"], INHERIT);
-  execFileSync("npm", ["run", "check"], INHERIT);
-  execFileSync("npm", ["run", "validate"], INHERIT);
-  execFileSync("npm", ["run", "build"], INHERIT);
-  execFileSync("npm", ["run", "audit"], INHERIT);
-  execFileSync("npm", ["run", "typecheck"], INHERIT);
+  for (const script of [
+    "format:check",
+    "lint",
+    "typecheck",
+    "check:deps",
+    "check:comments",
+    "check:restricted-syntax",
+    "check:schemas",
+    "check:hooks",
+    "check:oracles",
+    "check:scripts",
+    "check:evals",
+    "check:mcp-inspector",
+  ]) {
+    execFileSync("npm", ["run", script], INHERIT);
+  }
+  execFileSync("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"], INHERIT);
+  execFileSync("actionlint", [], INHERIT);
+  execFileSync("zizmor", ["--persona", "pedantic", ".github/workflows"], INHERIT);
+
+  for (const script of [
+    "doctor",
+    "check",
+    "validate",
+    "build",
+    "audit",
+    "check:html",
+    "check:docs-a11y",
+  ]) {
+    execFileSync("npm", ["run", script], INHERIT);
+  }
   verifySelfDiagnostics();
 
   mkdirSync(join(REPO_ROOT, ".blume"), { recursive: true });
@@ -696,6 +991,45 @@ async function waitForWorkflowRun({
   }
 
   return poll();
+}
+
+export interface CutWorkflowInputs {
+  prePinHead: string;
+  pinnedHead: string;
+  cutStartMs: number;
+  pinPushMs: number;
+  publishedAtMs: number;
+}
+
+export interface CutWorkflowTarget {
+  sha: string;
+  minCreatedAtMs: number;
+}
+
+export interface CutWorkflowTargets {
+  release: CutWorkflowTarget;
+  docs: CutWorkflowTarget;
+  ci: CutWorkflowTarget;
+}
+
+export function cutWorkflowPlan(inputs: CutWorkflowInputs): CutWorkflowTargets {
+  if (inputs.pinnedHead === inputs.prePinHead) {
+    throw new Error(
+      `Marketplace pin commit did not advance HEAD (${inputs.pinnedHead}); refusing to wait on pre-pin SHA`,
+    );
+  }
+  return {
+    release: { sha: inputs.prePinHead, minCreatedAtMs: inputs.cutStartMs },
+    docs: {
+      sha: inputs.pinnedHead,
+      minCreatedAtMs: Math.max(inputs.publishedAtMs, inputs.pinPushMs),
+    },
+    ci: { sha: inputs.pinnedHead, minCreatedAtMs: inputs.pinPushMs },
+  };
+}
+
+export function marketplacePinCommitMessage(tag: string): string {
+  return `chore(release): pin the marketplaces to ${tag}`;
 }
 
 async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> {
@@ -853,23 +1187,25 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   const pinned = pinnedMarketplaces(tag).map(({ file }) => file);
   execFileSync(
     "git",
-    [
-      "commit",
-      "--only",
-      "-m",
-      `chore(release): pin the marketplaces to ${tag}\n\nAuthored by: John McLaughlin <31931302+jmclaughlin724@users.noreply.github.com>`,
-      "--",
-      ...pinned,
-    ],
+    ["commit", "--only", "-m", marketplacePinCommitMessage(tag), "--", ...pinned],
     INHERIT,
   );
   execFileSync("git", ["push", "origin", "master"], INHERIT);
+  const pinnedHead = execFileSync("git", ["rev-parse", "HEAD"], CAPTURE).trim();
+  const pinPushMs = Date.now();
   const publishedAt = ghRel.published_at;
   if (publishedAt === null) {
     throw new Error(
       `GitHub Release ${tag} has no published_at; it is still a draft: ${ghRel.html_url}`,
     );
   }
+  const workflowPlan = cutWorkflowPlan({
+    prePinHead: head,
+    pinnedHead,
+    cutStartMs,
+    pinPushMs,
+    publishedAtMs: Date.parse(publishedAt),
+  });
 
   async function pollCratesIo(attempt: number): Promise<boolean> {
     if (attempt > 6) return false;
@@ -894,18 +1230,18 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   await waitForWorkflowRun({
     octokit,
     workflowFile: "docs.yml",
-    sha: head,
+    sha: workflowPlan.docs.sha,
     dispatchRef: "master",
-    minCreatedAtMs: Date.parse(publishedAt),
+    minCreatedAtMs: workflowPlan.docs.minCreatedAtMs,
     timeoutMs: 10 * 60_000,
   });
 
   await waitForWorkflowRun({
     octokit,
     workflowFile: "ci.yml",
-    sha: head,
+    sha: workflowPlan.ci.sha,
     dispatchRef: "master",
-    minCreatedAtMs: cutStartMs,
+    minCreatedAtMs: workflowPlan.ci.minCreatedAtMs,
     timeoutMs: 15 * 60_000,
   });
 
@@ -914,29 +1250,31 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   );
 }
 
-const [sub, ...rest] = process.argv.slice(2);
-if (sub === "prepare") {
-  cmdPrepare(rest[0]);
-} else if (sub === "verify") {
-  cmdVerify({ allowDirty: rest.includes("--allow-dirty") });
-} else if (sub === "check-javascript") {
-  verifyNoJavaScriptFiles();
-} else if (sub === "check-plugin-copies") {
-  verifyPluginCopies();
-} else if (sub === "write-plugin-copies") {
-  writePluginCopies();
-} else if (sub === "diagnostics") {
-  verifySelfDiagnostics();
-} else if (sub === "pin-marketplaces") {
-  await writeMarketplacePins(latestReleaseTag("HEAD"));
-} else if (sub === "check-marketplace-pins") {
-  verifyMarketplacePins();
-} else if (sub === "check-repository") {
-  verifyRepositoryFiles(readPluginVersion());
-} else if (sub === "cut") {
-  await cmdCut({ retagUnpublished: rest.includes("--retag-unpublished") });
-} else {
-  throw new Error(
-    "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | pin-marketplaces | check-marketplace-pins | check-repository | cut [--retag-unpublished]>",
-  );
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
+  const [sub, ...rest] = process.argv.slice(2);
+  if (sub === "prepare") {
+    cmdPrepare(rest[0]);
+  } else if (sub === "verify") {
+    cmdVerify({ allowDirty: rest.includes("--allow-dirty") });
+  } else if (sub === "check-javascript") {
+    verifyNoJavaScriptFiles();
+  } else if (sub === "check-plugin-copies") {
+    verifyPluginCopies();
+  } else if (sub === "write-plugin-copies") {
+    writePluginCopies();
+  } else if (sub === "diagnostics") {
+    verifySelfDiagnostics();
+  } else if (sub === "pin-marketplaces") {
+    await writeMarketplacePins(latestReleaseTag("HEAD"));
+  } else if (sub === "check-marketplace-pins") {
+    verifyMarketplacePins();
+  } else if (sub === "check-repository") {
+    verifyRepositoryFiles(readPluginVersion());
+  } else if (sub === "cut") {
+    await cmdCut({ retagUnpublished: rest.includes("--retag-unpublished") });
+  } else {
+    throw new Error(
+      "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | pin-marketplaces | check-marketplace-pins | check-repository | cut [--retag-unpublished]>",
+    );
+  }
 }

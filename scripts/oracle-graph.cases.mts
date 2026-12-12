@@ -75,7 +75,10 @@ void test("referenceKind refuses a specifier in an unknown position", () => {
   if (literal === undefined) {
     throw new Error("no string literal");
   }
-  throws(() => referenceKind(literal), /no import kind/);
+  throws(
+    () => referenceKind(literal),
+    (err: unknown) => err instanceof Error && err.message.includes("no import kind"),
+  );
 });
 
 void test("edgeWeight halves type-only imports", () => {
@@ -141,7 +144,10 @@ void test("gateMetrics fails a value below its floor or without one, and refuses
       ["c", false],
     ],
   );
-  throws(() => gateMetrics([{ metric: "gone", floor: 1 }], new Map()), /no longer measures: gone/);
+  throws(
+    () => gateMetrics([{ metric: "gone", floor: 1 }], new Map()),
+    (err: unknown) => err instanceof Error && err.message.includes("no longer measures: gone"),
+  );
 });
 
 void test("sampleBySha256 picks the same sample for the same input", () => {

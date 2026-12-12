@@ -15,20 +15,9 @@ export type SymbolKind =
       | "struct"
       | "union"
       | "trait"
-      | "static"
       | "module"
       | "macro"
-      | "table"
-      | "view"
-      | "materialized_view"
-      | "procedure"
-      | "index"
-      | "trigger"
-      | "sequence"
-      | "schema"
-      | "policy"
     )
-  | "const"
   | "constant";
 
 export interface SymbolSearchInput {

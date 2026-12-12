@@ -7,18 +7,18 @@
     "exclude": {
       "description": "Glob patterns (gitignore-style, relative to the root) to leave out of the index.",
       "type": "array",
+      "default": [],
       "items": {
         "type": "string"
-      },
-      "default": []
+      }
     },
     "boundaries": {
       "description": "Import rules: files matching `from` must not import files matching `deny`.",
       "type": "array",
+      "default": [],
       "items": {
         "$ref": "#/$defs/BoundaryRule"
-      },
-      "default": []
+      }
     },
     "coupling": {
       "$ref": "#/$defs/Coupling",
@@ -75,8 +75,8 @@
           }
         }
       },
-      "additionalProperties": false,
-      "required": ["name", "from", "deny"]
+      "required": ["name", "from", "deny"],
+      "additionalProperties": false
     },
     "Coupling": {
       "description": "Logical-coupling thresholds, as code-maat's `coupling` analysis defines them.",
@@ -85,37 +85,34 @@
         "min_revs": {
           "description": "Minimum average revisions of the pair.",
           "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "default": 5
+          "default": 5,
+          "minimum": 0
         },
         "min_shared_revs": {
           "description": "Minimum commits that changed both files.",
           "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "default": 5
+          "default": 5,
+          "minimum": 0
         },
         "min_coupling": {
           "description": "Minimum coupling degree in percent.",
           "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "default": 30
+          "maximum": 100,
+          "default": 30,
+          "minimum": 0
         },
         "max_coupling": {
           "description": "Maximum coupling degree in percent.",
           "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "default": 100
+          "maximum": 100,
+          "default": 100,
+          "minimum": 0
         },
         "max_changeset_size": {
           "description": "Commits that change more files than this are left out of coupling.",
           "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "default": 30
+          "default": 30,
+          "minimum": 0
         }
       },
       "additionalProperties": false
@@ -126,17 +123,16 @@
         "exclude_authors": {
           "description": "Glob patterns matched against `Name <email>` (after .mailmap) for commits to leave out.",
           "type": "array",
+          "default": [],
           "items": {
             "type": "string"
-          },
-          "default": []
+          }
         },
         "max_commits": {
           "description": "Maximum non-merge commits to walk on initial history build (0 means unlimited).",
           "type": "integer",
-          "format": "uint",
-          "minimum": 0,
-          "default": 10000
+          "default": 10000,
+          "minimum": 0
         }
       },
       "additionalProperties": false
@@ -147,9 +143,8 @@
         "hubs": {
           "description": "How many most-depended-on files the SessionStart context lists.",
           "type": "integer",
-          "format": "uint",
-          "minimum": 0,
-          "default": 10
+          "default": 10,
+          "minimum": 0
         }
       },
       "additionalProperties": false
@@ -161,21 +156,21 @@
         "alpha": {
           "description": "Damping factor.",
           "type": "number",
-          "format": "double",
+          "exclusiveMinimum": 0.0,
+          "exclusiveMaximum": 1.0,
           "default": 0.85
         },
         "max_iter": {
           "description": "Iteration limit; ranking fails if it has not converged by then.",
           "type": "integer",
-          "format": "uint",
-          "minimum": 0,
-          "default": 100
+          "default": 100,
+          "minimum": 1
         },
         "tol": {
           "description": "Convergence tolerance: iteration stops when the L1 change is below `tol` times the node count.",
           "type": "number",
-          "format": "double",
-          "default": 1e-6
+          "default": 1e-6,
+          "exclusiveMinimum": 0.0
         }
       },
       "additionalProperties": false

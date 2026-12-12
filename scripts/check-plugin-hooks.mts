@@ -4,8 +4,9 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
-import { MAX_OUTPUT_BYTES, REPO_ROOT } from "./generated-inputs.mts";
-import { validateClaudeHookResponse, validateClaudeResult } from "./validators.mts";
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKHookResponseMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
+import { REPO_ROOT } from "./generated-inputs.mts";
 
 const PLUGIN_DIR = join(REPO_ROOT, "claude", "ast-codemap");
 const FIXTURE = join(PLUGIN_DIR, "evals", "shared", "fixture.sh");
@@ -26,40 +27,38 @@ try {
     Object.entries(process.env).filter(([key]) => !AGENT_ENV_KEYS.has(key)),
   );
   env["PATH"] = `${join(REPO_ROOT, "target", "release")}:${process.env["PATH"] ?? ""}`;
-  const stream = execFileSync(
-    "claude",
-    [
-      "-p",
-      PROMPT,
-      "--plugin-dir",
-      PLUGIN_DIR,
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--include-hook-events",
-      "--permission-mode",
-      "acceptEdits",
-      "--max-turns",
-      "6",
-      "--model",
-      MODEL,
-    ],
-    { cwd: workspace, env, encoding: "utf8", maxBuffer: MAX_OUTPUT_BYTES },
-  );
-  const messages: unknown[] = stream
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .map((line): unknown => JSON.parse(line));
-  const responses = messages.filter((message) => validateClaudeHookResponse(message));
-  const result = messages.find((message) => validateClaudeResult(message));
-  if (result === undefined || !validateClaudeResult(result) || result.is_error) {
+
+  const responses: SDKHookResponseMessage[] = [];
+  let result: SDKResultMessage | undefined;
+
+  for await (const message of query({
+    prompt: PROMPT,
+    options: {
+      cwd: workspace,
+      env,
+      model: MODEL,
+      maxTurns: 6,
+      permissionMode: "acceptEdits",
+      includeHookEvents: true,
+      settingSources: [],
+      persistSession: false,
+      plugins: [{ type: "local", path: PLUGIN_DIR }],
+    },
+  })) {
+    if (message.type === "system" && message.subtype === "hook_response") {
+      responses.push(message);
+    } else if (message.type === "result") {
+      result = message;
+    }
+  }
+
+  if (result === undefined || result.subtype !== "success" || result.is_error) {
     throw new Error("the headless session ended without a successful result");
   }
   const missing = EXPECTED.filter(
     ({ event, name, output }) =>
       !responses.some(
         (response) =>
-          validateClaudeHookResponse(response) &&
           response.hook_event === event &&
           response.hook_name === name &&
           response.outcome === "success" &&

@@ -11,55 +11,38 @@ import type {
   FileWriteInput,
   NotebookEditInput,
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
-import { Ajv } from "ajv";
-import type { JSONSchemaType, ValidateFunction } from "ajv";
+import type { ValidateFunction } from "ajv";
 import { Diagnostic, DiagnosticSeverity, Range } from "vscode-languageserver-types";
 import hookSchema from "../../../schemas/claude-code-hooks.schema.json" with { type: "json" };
 import toolSchema from "../../../schemas/claude-code-tools.schema.json" with { type: "json" };
+import { ajvDraft07, validateBashToolResponse } from "../../../scripts/validators.mts";
 
 export const PROJECT_ROOT = resolve(import.meta.dirname, "../../..");
 
 const REASON_LIMIT = 10_000;
 
-const ajv = new Ajv({ allErrors: true, keywords: ["example"] });
-ajv.addSchema(hookSchema, "hooks");
-ajv.addSchema(toolSchema, "tools");
+if (ajvDraft07.getSchema("hooks") === undefined) {
+  ajvDraft07.addSchema(hookSchema, "hooks");
+}
+if (ajvDraft07.getSchema("tools") === undefined) {
+  ajvDraft07.addSchema(toolSchema, "tools");
+}
 
 export const CODECS = {
-  PostToolUse: ajv.compile<PostToolUseHookInput>({
+  PostToolUse: ajvDraft07.compile<PostToolUseHookInput>({
     $ref: "hooks#/definitions/PostToolUseHookInput",
   }),
-  Stop: ajv.compile<StopHookInput>({ $ref: "hooks#/definitions/StopHookInput" }),
+  Stop: ajvDraft07.compile<StopHookInput>({ $ref: "hooks#/definitions/StopHookInput" }),
 };
-const decodeEditInput = ajv.compile<FileEditInput>({ $ref: "tools#/definitions/FileEditInput" });
-const decodeWriteInput = ajv.compile<FileWriteInput>({ $ref: "tools#/definitions/FileWriteInput" });
-const decodeNotebookInput = ajv.compile<NotebookEditInput>({
+const decodeEditInput = ajvDraft07.compile<FileEditInput>({
+  $ref: "tools#/definitions/FileEditInput",
+});
+const decodeWriteInput = ajvDraft07.compile<FileWriteInput>({
+  $ref: "tools#/definitions/FileWriteInput",
+});
+const decodeNotebookInput = ajvDraft07.compile<NotebookEditInput>({
   $ref: "tools#/definitions/NotebookEditInput",
 });
-
-interface BashEditDiff {
-  changedFiles?: string[];
-}
-
-interface BashToolResponse {
-  bashEditDiff?: BashEditDiff;
-}
-
-const bashResponseSchema: JSONSchemaType<BashToolResponse> = {
-  type: "object",
-  required: [],
-  properties: {
-    bashEditDiff: {
-      type: "object",
-      nullable: true,
-      required: [],
-      properties: {
-        changedFiles: { type: "array", items: { type: "string" }, nullable: true },
-      },
-    },
-  },
-};
-const decodeBashResponse = ajv.compile(bashResponseSchema);
 
 function toolPaths(event: PostToolUseHookInput): string[] {
   const input = event.tool_input;
@@ -76,9 +59,9 @@ function toolPaths(event: PostToolUseHookInput): string[] {
     return [];
   }
   const response = event.tool_response;
-  if (!decodeBashResponse(response)) {
+  if (!validateBashToolResponse(response)) {
     throw new Error(
-      `the Bash tool_response fails the documented bashEditDiff shape: ${ajv.errorsText(decodeBashResponse.errors)}`,
+      `the Bash tool_response fails the documented bashEditDiff shape: ${ajvDraft07.errorsText(validateBashToolResponse.errors)}`,
     );
   }
   return response.bashEditDiff?.changedFiles ?? [];
@@ -101,7 +84,7 @@ export function editedFiles(event: PostToolUseHookInput): string[] {
 export function readEvent<T>(validate: ValidateFunction<T>): T {
   const input: unknown = JSON.parse(readFileSync(0, "utf8"));
   if (!validate(input)) {
-    throw new Error(`the hook input fails its schema: ${ajv.errorsText(validate.errors)}`);
+    throw new Error(`the hook input fails its schema: ${ajvDraft07.errorsText(validate.errors)}`);
   }
   return input;
 }

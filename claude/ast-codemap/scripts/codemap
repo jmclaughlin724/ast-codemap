@@ -4,6 +4,14 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 
+if [ -n "${CODEMAP_BIN:-}" ] && [ "$CODEMAP_BIN" != "$SCRIPT_DIR/codemap" ]; then
+  if [ ! -x "$CODEMAP_BIN" ]; then
+    echo "codemap: CODEMAP_BIN is not executable: $CODEMAP_BIN" >&2
+    exit 1
+  fi
+  exec "$CODEMAP_BIN" "$@"
+fi
+
 if [ -x "$SCRIPT_DIR/codemap-bin" ]; then
   exec "$SCRIPT_DIR/codemap-bin" "$@"
 fi
@@ -34,33 +42,194 @@ MANIFEST="$ROOT/plugin.json"
 if [ ! -f "$MANIFEST" ]; then MANIFEST="$ROOT/.claude-plugin/plugin.json"; fi
 
 manifest_string() {
-  [ -f "$2" ] || return 0
-  while IFS= read -r line; do
+  key="$1"
+  file="$2"
+  [ -f "$file" ] || return 0
+  if command -v jq >/dev/null 2>&1; then
+    jq -r --arg k "$key" '
+      .[$k] as $v |
+      if ($v | type) == "string" then $v
+      elif ($v | type) == "object" and (($v.url | type) == "string") then $v.url
+      else empty
+      end
+    ' "$file" 2>/dev/null || true
+    return 0
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import json,sys
+with open(sys.argv[2], encoding="utf-8") as fh:
+    data = json.load(fh)
+val = data.get(sys.argv[1])
+if isinstance(val, str):
+    sys.stdout.write(val)
+elif isinstance(val, dict) and isinstance(val.get("url"), str):
+    sys.stdout.write(val["url"])
+' "$key" "$file" 2>/dev/null || true
+    return 0
+  fi
+  if command -v node >/dev/null 2>&1; then
+    node -e 'const fs = require("node:fs");
+const data = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const val = data[process.argv[1]];
+if (typeof val === "string") process.stdout.write(val);
+else if (val && typeof val === "object" && typeof val.url === "string") process.stdout.write(val.url);
+' "$key" "$file" 2>/dev/null || true
+    return 0
+  fi
+  awk -v key="$key" '
+    BEGIN { buf = "" }
+    { buf = buf $0 "\n" }
+    END {
+      n = length(buf)
+      i = 1
+      depth = 0
+      in_target_obj = 0
+      expect_val = 0
+      last_key = ""
+      while (i <= n) {
+        c = substr(buf, i, 1)
+        if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue }
+        if (c == "\"") {
+          s = ""
+          i++
+          while (i <= n) {
+            ch = substr(buf, i, 1)
+            if (ch == "\\") {
+              i++
+              esc = substr(buf, i, 1)
+              if (esc == "\"" || esc == "\\" || esc == "/") s = s esc
+              else if (esc == "n") s = s "\n"
+              else if (esc == "t") s = s "\t"
+              else if (esc == "r") s = s "\r"
+              else s = s esc
+              i++
+              continue
+            }
+            if (ch == "\"") { i++; break }
+            s = s ch
+            i++
+          }
+          j = i
+          while (j <= n) {
+            ws = substr(buf, j, 1)
+            if (ws == " " || ws == "\t" || ws == "\n" || ws == "\r") { j++; continue }
+            break
+          }
+          if (substr(buf, j, 1) == ":") {
+            last_key = s
+            expect_val = 1
+            i = j + 1
+            continue
+          }
+          if (expect_val) {
+            if (depth == 1 && last_key == key) { printf "%s", s; exit }
+            if (in_target_obj && depth == 2 && last_key == "url") { printf "%s", s; exit }
+            expect_val = 0
+          }
+          continue
+        }
+        if (c == "{") {
+          if (expect_val && depth == 1 && last_key == key) {
+            in_target_obj = 1
+          }
+          depth++
+          expect_val = 0
+          i++
+          continue
+        }
+        if (c == "}") {
+          if (in_target_obj && depth == 2) in_target_obj = 0
+          depth--
+          expect_val = 0
+          i++
+          continue
+        }
+        if (c == "[") { depth++; expect_val = 0; i++; continue }
+        if (c == "]") { depth--; expect_val = 0; i++; continue }
+        if (c == "," || c == ":") { expect_val = 0; i++; continue }
+        expect_val = 0
+        i++
+      }
+    }
+  ' "$file"
+}
+
+cargo_package_version() {
+  [ -f "$1" ] || return 0
+  in_pkg=0
+  while IFS= read -r raw || [ -n "$raw" ]; do
+    line=$(printf '%s' "$raw" | tr -d '\r')
+    while :; do
+      case "$line" in
+        ' '*|'	'*) line=${line#?} ;;
+        *) break ;;
+      esac
+    done
     case "$line" in
-      *"\"$1\": \""*'"'*)
-        v=${line#*"\"$1\": \""}
-        printf '%s' "${v%%'"'*}"
-        return 0
+      ''|'#'*) continue ;;
+      '['*)
+        header=${line%%'#'*}
+        while :; do
+          case "$header" in
+            *' '|*'	') header=${header%?} ;;
+            *) break ;;
+          esac
+        done
+        if [ "$header" = "[package]" ]; then
+          in_pkg=1
+        else
+          in_pkg=0
+        fi
+        continue
         ;;
     esac
-  done < "$2"
+    if [ "$in_pkg" -eq 1 ]; then
+      case "$line" in
+        version*)
+          rest=${line#version}
+          case "$rest" in
+            ''|' '*|'	'*|'='*)
+              while :; do
+                case "$rest" in
+                  ' '*|'	'*) rest=${rest#?} ;;
+                  *) break ;;
+                esac
+              done
+              case "$rest" in
+                '='*)
+                  rest=${rest#=}
+                  while :; do
+                    case "$rest" in
+                      ' '*|'	'*) rest=${rest#?} ;;
+                      *) break ;;
+                    esac
+                  done
+                  case "$rest" in
+                    '"'*'"'*)
+                      v=${rest#'"'}
+                      printf '%s' "${v%%'"'*}"
+                      return 0
+                      ;;
+                  esac
+                  ;;
+              esac
+              ;;
+          esac
+          ;;
+      esac
+    fi
+  done < "$1"
 }
 
 PKG_VER=""
 if [ -f "$ROOT/Cargo.toml" ]; then
-  while IFS= read -r line; do
-    case "$line" in
-      'version = "'*'"')
-        v=${line#'version = "'}
-        PKG_VER=${v%'"'}
-        break
-        ;;
-    esac
-  done < "$ROOT/Cargo.toml"
+  PKG_VER=$(cargo_package_version "$ROOT/Cargo.toml")
 else
   PKG_VER=$(manifest_string version "$MANIFEST")
 fi
 REPO_URL=$(manifest_string repository "$MANIFEST")
+REPO_URL="${REPO_URL%/}"
+REPO_URL="${REPO_URL%.git}"
 
 detect_target() {
   os=$(uname -s 2>/dev/null || true)
@@ -179,16 +348,16 @@ elif [ -f "$ROOT/Cargo.toml" ] && command -v cargo >/dev/null 2>&1; then
 fi
 
 if [ "$SOURCE_BUILD" -eq 0 ]; then
-  RELEASE_BIN="$DATA_DIR/bin/v${PKG_VER}/codemap"
-  if [ -n "$PKG_VER" ] && [ -x "$RELEASE_BIN" ]; then
-    exec "$RELEASE_BIN" "$@"
-  fi
-
   FOUND=$(command -v codemap 2>/dev/null || true)
   if [ -n "$FOUND" ] && [ "$FOUND" != "$SCRIPT_DIR/codemap" ] && [ -x "$FOUND" ]; then
     if [ -z "$PKG_VER" ] || [ "$("$FOUND" --version 2>/dev/null || true)" = "codemap $PKG_VER" ]; then
       exec "$FOUND" "$@"
     fi
+  fi
+
+  RELEASE_BIN="$DATA_DIR/bin/v${PKG_VER}/codemap"
+  if [ -n "$PKG_VER" ] && [ -x "$RELEASE_BIN" ]; then
+    exec "$RELEASE_BIN" "$@"
   fi
 
   if [ -z "${CODEMAP_NO_DOWNLOAD:-}" ]; then
@@ -199,7 +368,7 @@ if [ "$SOURCE_BUILD" -eq 0 ]; then
 fi
 
 if [ ! -f "$ROOT/Cargo.toml" ]; then
-  echo "codemap: no codemap ${PKG_VER} binary for this plugin: none is cached in $DATA_DIR/bin, no \`codemap\` on PATH reports \`codemap ${PKG_VER}\`, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: ${REPO_URL}/releases/tag/v${PKG_VER})" >&2
+  echo "codemap: no codemap ${PKG_VER} binary for this plugin: no \`codemap\` on PATH reports \`codemap ${PKG_VER}\`, none is cached in $DATA_DIR/bin, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: ${REPO_URL}/releases/tag/v${PKG_VER})" >&2
   exit 1
 fi
 
@@ -208,5 +377,5 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
-cargo build --release --quiet --manifest-path "$ROOT/Cargo.toml" >&2
+cargo build --release --locked --quiet --manifest-path "$ROOT/Cargo.toml" >&2
 exec "$LOCAL_BIN" "$@"

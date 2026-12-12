@@ -242,6 +242,23 @@ fn rust_in_test_mod(mut node: Node<'_>, src: &str) -> bool {
     false
 }
 
+fn rust_macro_is_exported(node: Node<'_>, src: &str) -> bool {
+    let mut prev = node.prev_named_sibling();
+    while let Some(sib) = prev {
+        match sib.kind() {
+            "attribute_item" => {
+                if let Some((_, "macro_export")) = rust_attribute(sib, src) {
+                    return true;
+                }
+            }
+            "line_comment" | "block_comment" => {}
+            _ => return false,
+        }
+        prev = sib.prev_named_sibling();
+    }
+    false
+}
+
 fn rust_node_kind(node: Node<'_>) -> Option<SymbolKind> {
     Some(match node.kind() {
         "struct_item" => SymbolKind::Struct,
@@ -249,10 +266,21 @@ fn rust_node_kind(node: Node<'_>) -> Option<SymbolKind> {
         "union_item" => SymbolKind::Union,
         "type_item" => SymbolKind::Type,
         "trait_item" => SymbolKind::Trait,
-        "const_item" => SymbolKind::Const,
-        "static_item" => SymbolKind::Static,
         "mod_item" => SymbolKind::Module,
         "macro_definition" => SymbolKind::Macro,
+        "function_item" => {
+            let is_method = node.parent().is_some_and(|parent| {
+                parent.kind() == "declaration_list"
+                    && parent
+                        .parent()
+                        .is_some_and(|gp| matches!(gp.kind(), "impl_item" | "trait_item"))
+            });
+            if is_method {
+                SymbolKind::Method
+            } else {
+                SymbolKind::Function
+            }
+        }
         _ => return None,
     })
 }
@@ -383,7 +411,7 @@ pub fn extract(
         let exported = match lang {
             Lang::Rust => {
                 if node.kind() == "macro_definition" {
-                    false
+                    rust_macro_is_exported(node, src)
                 } else if kind == SymbolKind::Method {
                     let trait_impl = node.parent().and_then(|p| p.parent()).is_some_and(|gp| {
                         gp.kind() == "impl_item" && gp.child_by_field_name("trait").is_some()
@@ -1347,6 +1375,71 @@ mod tests {
         .has_tests
         {
             bail!("db/conn_test.go is a test file");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rust_inline_mod_free_functions_are_functions_not_methods() -> Result<()> {
+        let src = "\
+pub fn top() {}
+pub mod inner {
+    pub fn helper() {}
+    pub struct S;
+    impl S {
+        pub fn on_impl(&self) {}
+    }
+    pub trait T {
+        fn on_trait(&self) {}
+    }
+}
+";
+        let x = extract(
+            Lang::Rust,
+            Path::new("src/lib.rs"),
+            src,
+            &Configs::new()?,
+            &mut Worker::default(),
+        )?;
+        let syms = symbols(&x);
+        for want in [
+            "top function true",
+            "inner module true",
+            "helper function true",
+            "on_impl method true",
+            "on_trait method false",
+        ] {
+            if !syms.iter().any(|s| s == want) {
+                bail!("missing {want} in {syms:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rust_macro_export_is_marked_exported() -> Result<()> {
+        let src = "\
+#[macro_export]
+macro_rules! exported_mac {
+    () => {};
+}
+
+macro_rules! private_mac {
+    () => {};
+}
+";
+        let x = extract(
+            Lang::Rust,
+            Path::new("src/lib.rs"),
+            src,
+            &Configs::new()?,
+            &mut Worker::default(),
+        )?;
+        let syms = symbols(&x);
+        for want in ["exported_mac macro true", "private_mac macro false"] {
+            if !syms.iter().any(|s| s == want) {
+                bail!("missing {want} in {syms:?}");
+            }
         }
         Ok(())
     }

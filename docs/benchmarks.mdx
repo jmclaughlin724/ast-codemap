@@ -33,7 +33,7 @@ Each default search and each `codemap` query, graded by `scripts/measure-oracle.
 ### Key structural takeaways
 
 1. **Multi-hop indirection beats text matching**: Downstream callers and covering tests frequently import through re-export barrels (`index.ts`) or shared harnesses without ever containing the edited file's name.
-2. **Type-only and barrel awareness prevent false alarms**: Separating `import type` statements from load-time edges and pruning disjoint barrel consumers keeps type-only and disjoint barrel consumers out of blast radius and cycle checks — see [How it works](/how-it-works#import-graph-edge-weights-and-transitive-precision).
+2. **Type-only and barrel awareness prevent false alarms**: Separating `import type` statements from load-time edges prevents false import cycles (while type-only edges still propagate in blast radius), and pruning disjoint barrel consumers keeps unrelated callers behind `index.ts` barrels out of blast radius — see [How it works](/how-it-works#import-graph-edge-weights-and-transitive-precision).
 3. **Import authority beats filename heuristics**: Weighted PageRank ranks the modules code actually depends on rather than files that happen to contain `index` or `Entrypoint` in their path.
 4. **Git history catches non-code coupling**: SQL migrations, `.proto` schemas, and configs share commit history with source files even when they share zero code identifiers.
 
@@ -116,7 +116,7 @@ On `facebook/react`, ast-codemap parses TypeScript, Rust (including inline `#[cf
 
 - **Claude Code (`@anthropic-ai/claude-agent-sdk` `query()`)**: `settingSources: []`, `persistSession: false`, `permissionMode: "plan"`, `disallowedTools`, `--disable-slash-commands`, and `ENABLE_CLAUDEAI_MCP_SERVERS=false` so account connectors stay out of both runs. The baseline run sets `strictMcpConfig`; the codemap run sets `ENABLE_TOOL_SEARCH=false` and loads the unmodified `claude/ast-codemap` plugin through `plugins: [{ type: "local" }]` (the MCP server in its `plugin.json` and `hooks/hooks.json`), with the measured binary first on `PATH`. Token usage comes from the SDK's typed `SDKResultMessage`, and tool calls are counted from `tool_use` blocks.
 - **OpenAI Codex (`@openai/codex-sdk` `Thread.runStreamed`, which runs `codex exec --experimental-json`)**: `sandboxMode: "read-only"`, comparing vanilla read-only search against a `mcp_servers.codemap` config override + `.codex/skills/ast-codemap/SKILL.md`. The stored Codex numbers were measured with `codex exec --json --ephemeral --ignore-user-config`; the SDK exposes neither flag, so a rerun loads the user's `config.toml` in both modes.
-- **Google Antigravity (`agy -p --sandbox --output-format json`)**: comparing baseline workspace search against the unmodified `antigravity/ast-codemap` plugin staged at `.gemini/plugins/ast-codemap/`. Tokens come from the `usage` object the command prints (`input_tokens`, `cache_read_tokens`, `output_tokens`); model steps, tool calls and spillover notices come from `~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`. Both shapes are pinned to a captured run and a run fails when either differs.
+- **Google Antigravity (`agy -p --sandbox --output-format stream-json`)**: comparing baseline workspace search (with an isolated `HOME` / config directory so user-global plugins do not leak into baseline runs, verified beforehand via `agy plugin list --json`) against the unmodified `antigravity/ast-codemap` plugin staged at `.agents/plugins/ast-codemap/`. Tokens come from the `result` event's `usage` object (`input_tokens`, `cache_read_tokens`, `output_tokens`); model steps, tool calls and spillover notices come from the stream events and `~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`. Both shapes are pinned to a captured run and a run fails when either differs.
 - **Nous Hermes Agent (`hermes -z --usage-file`)**: the codemap run uses the enabled portable **Agent Plugins v1** `ast-codemap` plugin; the baseline run adds `--safe-mode` (plugins and MCP disabled) with the `--provider` and `--model` the codemap run reported, because `--safe-mode` reads no profile default. Tokens come from the usage file's `input_tokens` (uncached), `cache_write_tokens`, `cache_read_tokens` and `output_tokens`.
 
 ### Verbatim task prompts (the current harness)
@@ -129,15 +129,24 @@ Two token views are reported from each harness's native API telemetry: **Total S
 
 </Expandable>
 
-All three benchmark suites reproduce these results on demand:
+All benchmark, oracle, differential, and resource suites reproduce these results on demand:
 
 ```bash
 # 1. Head-to-head Default Agent Search vs. ast-codemap accuracy & payload benchmark
 cargo run --release --example agent_vs_codemap
 
-# 2. Headless multi-agent token consumption + tiktoken payload BPE benchmark
-npx oxnode ./scripts/bench-headless-agents.mts
+# 2. Oracle accuracy suites (TypeScript/Jest on React, polyglot languages, git history)
+npm run bench:oracle
+npm run bench:oracle:languages
+npm run bench:oracle:history
 
-# 3. Criterion microbenchmarks (cold sync, resync, PageRank, CODEOWNERS, hooks, history)
+# 3. Differential full-vs-incremental sync and peak resource / hyperfine measurements
+npm run bench:differential
+npm run bench:resources
+
+# 4. Headless multi-agent token consumption + tiktoken payload BPE benchmark
+npm run bench:agents
+
+# 5. Criterion microbenchmarks (cold sync, resync, PageRank, CODEOWNERS, hooks, history)
 cargo bench --bench codemap -- --save-baseline before
 ```

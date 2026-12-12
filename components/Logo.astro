@@ -1,21 +1,16 @@
 ---
 import { withBase } from "blume/components/islands/base-path.ts";
+import type { BlumeLogo } from "blume/core/data.ts";
 import { pluginVersion } from "./scripts/measurements.ts";
 
 interface Props {
   site: { title: string };
-  logo?: {
-    svg?: string;
-    light?: string;
-    dark?: string;
-    alt?: string;
-    href?: string;
-    text?: string;
-  } | null;
+  logo?: BlumeLogo | null;
   locale?: string;
+  showVersion?: boolean;
 }
 
-const { site, logo } = Astro.props;
+const { site, logo, showVersion = true } = Astro.props;
 const href = withBase(logo?.href ?? "/");
 const brandText = logo?.text ?? site.title ?? "ast-codemap";
 ---
@@ -23,7 +18,6 @@ const brandText = logo?.text ?? site.title ?? "ast-codemap";
 <a
   href={href}
   class="group inline-flex min-w-0 items-center gap-2.5 text-foreground no-underline"
-  aria-label={`${brandText} home`}
 >
   <svg
     viewBox="0 0 32 32"
@@ -69,11 +63,13 @@ const brandText = logo?.text ?? site.title ?? "ast-codemap";
     />
   </svg>
   <span class="truncate font-display text-[17px] font-[600] tracking-[-0.03em] text-foreground">
-    {brandText}
+    {brandText}<span class="sr-only"> home</span>
   </span>
-  <span class="co-mono hidden rounded-[5px] bg-[rgb(from_var(--co-ink)_r_g_b/0.06)] px-1.5 py-0.5 text-[10.5px] text-dim sm:inline-block">
-    v{pluginVersion}
-  </span>
+  {showVersion && (
+    <span class="co-mono hidden rounded-[5px] bg-[rgb(from_var(--co-ink)_r_g_b/0.06)] px-1.5 py-0.5 text-[10.5px] text-dim sm:inline-block">
+      v{pluginVersion}
+    </span>
+  )}
 </a>
 
 <style>

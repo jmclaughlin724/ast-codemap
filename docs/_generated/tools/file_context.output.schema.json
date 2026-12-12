@@ -1,5 +1,161 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string"
+    },
+    "lang": {
+      "description": "Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`), or `None` for tracked\nnon-AST work-tree files (SQL, docs, glossaries, configs, schemas, assets).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "package": {
+      "description": "Nearest manifest of the file's ecosystem.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "generated": {
+      "description": "Marked `linguist-generated` or `linguist-vendored` in .gitattributes.",
+      "type": "boolean"
+    },
+    "parsed": {
+      "type": "boolean"
+    },
+    "unparsed_reason": {
+      "description": "Why parsing failed when `parsed` is false (`flow`, `syntax error`, `non-utf8`).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "imports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Dep"
+      }
+    },
+    "external_imports": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "unresolved_imports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UnresolvedImport"
+      }
+    },
+    "dependents": {
+      "description": "Files that import this file directly (may be truncated to fit `max_chars`).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Dep"
+      }
+    },
+    "direct_dependents": {
+      "description": "Total direct importers before truncation.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "transitive_dependents": {
+      "description": "Files that depend on this file at any depth (propagating dependency edges).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "tests": {
+      "description": "Test files that depend on this file at any depth (propagating dependency edges), or this\nfile itself when it is a test file or contains inline tests.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "codeowners": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Owned"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "main_developer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Developer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "revisions": {
+      "description": "Non-merge commits touching the file.",
+      "type": "integer"
+    },
+    "co_changes": {
+      "description": "Files that change in the same commits (code-maat logical coupling, including non-code files).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Coupled"
+      }
+    },
+    "symbols": {
+      "description": "Definitions in this file (may be truncated to fit `max_chars`).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SymbolOut"
+      }
+    },
+    "total_symbols": {
+      "description": "Total definitions in this file before truncation.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "path",
+    "lang",
+    "package",
+    "generated",
+    "parsed",
+    "unparsed_reason",
+    "imports",
+    "external_imports",
+    "unresolved_imports",
+    "dependents",
+    "direct_dependents",
+    "transitive_dependents",
+    "tests",
+    "codeowners",
+    "main_developer",
+    "revisions",
+    "co_changes",
+    "symbols",
+    "total_symbols",
+    "truncated"
+  ],
   "$defs": {
     "Dep": {
       "type": "object",
@@ -12,7 +168,6 @@
         },
         "line": {
           "type": "integer",
-          "format": "uint32",
           "minimum": 0
         }
       },
@@ -29,7 +184,6 @@
         },
         "line": {
           "type": "integer",
-          "format": "uint32",
           "minimum": 0
         }
       },
@@ -60,18 +214,15 @@
         },
         "revisions": {
           "description": "Commits by this author touching the file.",
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         },
         "total_revisions": {
           "description": "All commits touching the file.",
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         },
         "ownership": {
           "description": "`revisions / total_revisions` in whole percent.",
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         }
       },
       "required": ["name", "revisions", "total_revisions", "ownership"]
@@ -85,16 +236,13 @@
         },
         "degree": {
           "description": "Percent of the pair's average revisions in which both changed.",
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         },
         "shared_revisions": {
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         },
         "average_revisions": {
-          "type": "integer",
-          "format": "int64"
+          "type": "integer"
         }
       },
       "required": ["path", "degree", "shared_revisions", "average_revisions"]
@@ -110,7 +258,6 @@
         },
         "line": {
           "type": "integer",
-          "format": "uint32",
           "minimum": 0
         },
         "exported": {
@@ -122,144 +269,5 @@
       },
       "required": ["name", "kind", "line", "exported", "signature"]
     }
-  },
-  "type": "object",
-  "properties": {
-    "path": {
-      "type": "string"
-    },
-    "lang": {
-      "description": "Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`), or `None` for tracked\nnon-AST work-tree files (SQL, docs, glossaries, configs, schemas, assets).",
-      "type": ["string", "null"]
-    },
-    "package": {
-      "description": "Nearest manifest of the file's ecosystem.",
-      "type": ["string", "null"]
-    },
-    "generated": {
-      "description": "Marked `linguist-generated` or `linguist-vendored` in .gitattributes.",
-      "type": "boolean"
-    },
-    "parsed": {
-      "type": "boolean"
-    },
-    "unparsed_reason": {
-      "description": "Why parsing failed when `parsed` is false (`flow`, `syntax error`, `non-utf8`).",
-      "type": ["string", "null"]
-    },
-    "imports": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/Dep"
-      }
-    },
-    "external_imports": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "unresolved_imports": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/UnresolvedImport"
-      }
-    },
-    "dependents": {
-      "description": "Files that import this file directly (may be truncated to fit `max_chars`).",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/Dep"
-      }
-    },
-    "direct_dependents": {
-      "description": "Total direct importers before truncation.",
-      "type": "integer",
-      "format": "uint",
-      "minimum": 0
-    },
-    "transitive_dependents": {
-      "description": "Files that depend on this file at any depth (propagating dependency edges).",
-      "type": "integer",
-      "format": "uint",
-      "minimum": 0
-    },
-    "tests": {
-      "description": "Test files that depend on this file at any depth, sit beside it with the same stem, or\ninline unit tests in this file.",
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "codeowners": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Owned"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "main_developer": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Developer"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "revisions": {
-      "description": "Non-merge commits touching the file.",
-      "type": "integer",
-      "format": "int64"
-    },
-    "co_changes": {
-      "description": "Files that change in the same commits (code-maat logical coupling, including non-code files).",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/Coupled"
-      }
-    },
-    "symbols": {
-      "description": "Definitions in this file (may be truncated to fit `max_chars`).",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/SymbolOut"
-      }
-    },
-    "total_symbols": {
-      "description": "Total definitions in this file before truncation.",
-      "type": "integer",
-      "format": "uint",
-      "minimum": 0
-    },
-    "truncated": {
-      "type": "boolean"
-    }
-  },
-  "required": [
-    "path",
-    "lang",
-    "package",
-    "generated",
-    "parsed",
-    "unparsed_reason",
-    "imports",
-    "external_imports",
-    "unresolved_imports",
-    "dependents",
-    "direct_dependents",
-    "transitive_dependents",
-    "tests",
-    "codeowners",
-    "main_developer",
-    "revisions",
-    "co_changes",
-    "symbols",
-    "total_symbols",
-    "truncated"
-  ]
+  }
 }

@@ -1,97 +1,16 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$defs": {
-    "BoundaryViolation": {
-      "type": "object",
-      "properties": {
-        "rule": {
-          "type": "string"
-        },
-        "from": {
-          "type": "string"
-        },
-        "to": {
-          "type": "string"
-        },
-        "line": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        }
-      },
-      "required": ["rule", "from", "to", "line"]
-    },
-    "UnresolvedImport": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string"
-        },
-        "specifier": {
-          "type": "string"
-        },
-        "line": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        }
-      },
-      "required": ["path", "specifier", "line"]
-    },
-    "UnparsedFile": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string"
-        },
-        "reason": {
-          "type": "string"
-        }
-      },
-      "required": ["path", "reason"]
-    },
-    "ParseErrorOut": {
-      "description": "A syntax error the parser recovered from in a file that was otherwise indexed.",
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string"
-        },
-        "line": {
-          "description": "1-based line of the error.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "reason": {
-          "description": "The parser's error message.",
-          "type": "string"
-        }
-      },
-      "required": ["path", "line", "reason"]
-    },
-    "OwnersError": {
-      "type": "object",
-      "properties": {
-        "file": {
-          "type": "string"
-        },
-        "line": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "message": {
-          "type": "string"
-        }
-      },
-      "required": ["file", "line", "message"]
-    }
-  },
   "type": "object",
   "properties": {
     "path_prefix": {
-      "type": ["string", "null"]
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "import_cycles": {
       "description": "Load-time import cycles (type-only imports, `import()`, and Rust `mod` edges excluded).",
@@ -157,5 +76,89 @@
     "codeowners_errors",
     "index_notes",
     "truncated"
-  ]
+  ],
+  "$defs": {
+    "BoundaryViolation": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["rule", "from", "to", "line"]
+    },
+    "UnresolvedImport": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "specifier": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["path", "specifier", "line"]
+    },
+    "UnparsedFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["path", "reason"]
+    },
+    "ParseErrorOut": {
+      "description": "A syntax error the parser recovered from in a file that was otherwise indexed.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "line": {
+          "description": "1-based line of the error.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "description": "The parser's error message.",
+          "type": "string"
+        }
+      },
+      "required": ["path", "line", "reason"]
+    },
+    "OwnersError": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": ["file", "line", "message"]
+    }
+  }
 }

@@ -1,27 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$defs": {
-    "Dependent": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string"
-        },
-        "depth": {
-          "description": "Import distance from the nearest changed file.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        }
-      },
-      "required": ["path", "depth"]
-    }
-  },
   "type": "object",
   "properties": {
     "base": {
       "description": "Revision the change set was compared with, if any.",
-      "type": ["string", "null"]
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "changed": {
       "type": "array",
@@ -39,13 +29,11 @@
     "total_dependents": {
       "description": "Total files depending on `changed` at any depth (before truncation).",
       "type": "integer",
-      "format": "uint",
       "minimum": 0
     },
     "direct_dependents": {
       "description": "Files directly importing `changed` (depth == 1, before truncation).",
       "type": "integer",
-      "format": "uint",
       "minimum": 0
     },
     "dependents": {
@@ -57,7 +45,6 @@
     "total_tests": {
       "description": "Total covering test files (before truncation).",
       "type": "integer",
-      "format": "uint",
       "minimum": 0
     },
     "tests": {
@@ -89,5 +76,21 @@
     "tests",
     "reviewers",
     "truncated"
-  ]
+  ],
+  "$defs": {
+    "Dependent": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "depth": {
+          "description": "Import distance from the nearest changed file.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["path", "depth"]
+    }
+  }
 }

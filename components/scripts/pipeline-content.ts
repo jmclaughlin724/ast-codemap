@@ -53,15 +53,15 @@ export function syncModes(): SyncMode[] {
     },
     {
       id: "edit",
-      tab: `1-File Edit · ${MILLISECONDS.format(postEdit)}`,
-      stages: "3 4 5 6",
-      connectors: "3 4 5",
+      tab: `1-File Hook · ${MILLISECONDS.format(postEdit)}`,
+      stages: "3 6",
+      connectors: "",
       statSkip: "no tree walk",
-      query: `1 file updated · ${MILLISECONDS.format(postEdit)}`,
+      query: `blake3 match · ${MILLISECONDS.format(postEdit)}`,
       latency: MILLISECONDS.format(postEdit),
       barWidth: share(postEdit),
       description:
-        "The post-edit hook hashes, parses and re-links only the edited file; the median is the whole hook process for an edit that left the file's content unchanged.",
+        "The post-edit hook skips the tree walk and hashes only the edited file with blake3; when content is unchanged it short-circuits AST parsing and edge resolution before checking SQLite diagnostics.",
     },
   ];
 }

@@ -127,15 +127,16 @@ questions:
     expected:
       - Claude Code supports --plugin-dir or claude plugin marketplace add jmclaughlin724/ast-codemap && claude plugin install ast-codemap@ast-codemap
       - OpenAI Codex supports codex plugin marketplace add jmclaughlin724/ast-codemap && codex plugin add ast-codemap@ast-codemap or codex mcp add
-      - Google Antigravity supports agy plugin validate --strict and agy plugin install on antigravity/ast-codemap (plugin.json, mcp_config.json, and skills/ast-codemap/SKILL.md)
-      - Hermes Agent supports hermes plugins install jmclaughlin724/ast-codemap && hermes plugins enable ast-codemap using Agent Plugins v1 plugin.json and mcp.json
+      - Google Antigravity supports agy plugin validate --strict and agy plugin install on antigravity/ast-codemap (plugin.json, mcp_config.json, hooks.json, and skills/ast-codemap/SKILL.md)
+      - Hermes Agent supports hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref <commit> && hermes plugins enable ast-codemap using Agent Plugins v1 plugin.json and mcp.json
     routes:
       - /integrations
       - /quickstart
   - id: type-errors
     question: Does ast-codemap report type errors?
     expected:
-      - no, type and syntax errors come from Claude Code's LSP tool
+      - no, compiler type errors come from the language's LSP tool; ast-codemap reports recovered syntax errors in diagnostics.parse_errors and unresolved imports / boundary violations via diagnostics, hooks, and codemap lsp
     routes:
       - /mcp-tools
+      - /lsp
       - /

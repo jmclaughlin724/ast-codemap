@@ -1,0 +1,32 @@
+schema_version: "1.1"
+name: diagnostics-and-ownership
+description: Reports boundary violations via diagnostics and CODEOWNERS/co-change ownership via ownership.
+tags: [read, diagnostics]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    Check this repository for architectural boundary violations, and report the
+    repository-wide file hotspots with their CODEOWNERS owners and the logically
+    coupled file pairs that historically change together across the codebase.
+  max_turns: 8
+  timeout_seconds: 240
+graders:
+  - name: diagnostics-called
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__diagnostics
+    arm: with-only
+  - name: ownership-called
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__ownership
+    arm: with-only
+  - name: names-boundary-rule
+    type: regex
+    pattern: ui-no-db
+  - name: names-db-owner
+    type: regex
+    pattern: "@db-team"
+  - name: names-coupled-panel
+    type: regex
+    pattern: src/ui/panel\.ts

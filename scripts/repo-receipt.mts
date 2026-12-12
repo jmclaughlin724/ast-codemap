@@ -2,7 +2,7 @@
 
 import { execFileSync } from "node:child_process";
 import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join, posix, resolve } from "node:path";
 import { render } from "takumi-js";
 import type { FontLoader } from "takumi-js";
@@ -38,19 +38,19 @@ const CODEMAP_BIN = join(REPO_ROOT, "scripts", "codemap");
 
 const LOGO = readBrandIcons().logo;
 
-interface ReceiptStat {
+export interface ReceiptStat {
   label: string;
   value: string;
 }
 
-interface ReceiptHub {
+export interface ReceiptHub {
   rank: number;
   path: string;
   importers: number;
   transitive: number;
 }
 
-interface ReceiptData {
+export interface ReceiptData {
   slug: string;
   repoLabel: string;
   subtitle: string;
@@ -75,18 +75,58 @@ interface ReceiptData {
   };
 }
 
-function compactPath(p: string | undefined, maxLen: number): string {
+export function compactPath(p: string | undefined, maxLen: number): string {
   if (!p) return "N/A";
+  if (maxLen < 2) {
+    throw new Error(`compactPath maxLen must be >= 2, got ${String(maxLen)}`);
+  }
   if (p.length <= maxLen) return p;
-  const tail = p.split("/").slice(-2).join("/");
-  if (tail.length <= maxLen) return tail;
+  const parts = p.split("/");
+  for (let start = 1; start < parts.length; start += 1) {
+    const candidate = parts.slice(start).join("/");
+    if (candidate.length <= maxLen) {
+      return candidate;
+    }
+  }
   const base = posix.basename(p);
   return base.length <= maxLen ? base : `${base.slice(0, maxLen - 1)}…`;
 }
 
+export function validateReceiptRepo(repoDir: string): string {
+  const resolvedDir = realpathSync(resolve(repoDir));
+  const topLevel = realpathSync(
+    execFileSync("git", ["-C", resolvedDir, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim(),
+  );
+  if (topLevel !== resolvedDir) {
+    throw new Error(
+      `Receipt target ${resolvedDir} is not a git repository root (git toplevel is ${topLevel})`,
+    );
+  }
+  return resolvedDir;
+}
+
+export function assertReceiptCounts(
+  indexedFiles: number,
+  trackedFiles: number,
+  repoLabel: string,
+): void {
+  if (trackedFiles <= 0) {
+    throw new Error(`${repoLabel}: git ls-files returned ${String(trackedFiles)} tracked files`);
+  }
+  if (indexedFiles > trackedFiles) {
+    throw new Error(
+      `${repoLabel}: AST indexed_files (${String(indexedFiles)}) exceeds git tracked files (${String(trackedFiles)})`,
+    );
+  }
+}
+
 function collectLiveReceipt(repoDir: string): ReceiptData {
+  const resolvedDir = validateReceiptRepo(repoDir);
   const codemap: ExecFileSyncOptionsWithStringEncoding = {
-    cwd: repoDir,
+    cwd: resolvedDir,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   };
@@ -131,7 +171,7 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
   if (langs.length === 0) {
     throw new Error(`codemap project found no indexed source files in ${repoDir}`);
   }
-  const tracked = execFileSync("git", ["-C", repoDir, "ls-files", "-z"], {
+  const tracked = execFileSync("git", ["-C", resolvedDir, "ls-files", "-z"], {
     encoding: "utf8",
     maxBuffer: MAX_OUTPUT_BYTES,
   })
@@ -146,17 +186,17 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
   }));
 
   const topCoupling = owners.couplings[0] ?? null;
-  const resolvedDir = resolve(repoDir);
   const repoName = basename(resolvedDir);
   let slug = repoName;
   let repoLabel = repoName;
-  if (resolvedDir === REPO_ROOT || repoName === GITHUB.repo) {
+  if (resolvedDir === realpathSync(REPO_ROOT) || repoName === GITHUB.repo) {
     slug = GITHUB.repo;
     repoLabel = `${GITHUB.owner}/${GITHUB.repo}`;
-  } else if (resolvedDir === REACT_CORPUS) {
+  } else if (existsSync(REACT_CORPUS) && resolvedDir === realpathSync(REACT_CORPUS)) {
     repoLabel = readVisualWidgets().corpus.repo;
     slug = repoLabel.replaceAll("/", "-");
   }
+  assertReceiptCounts(map.indexed_files, tracked, repoLabel);
 
   return {
     slug,
@@ -194,10 +234,17 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
   };
 }
 
-function formatAsciiReceipt(r: ReceiptData): string {
+export function formatAsciiReceipt(r: ReceiptData): string {
   const inner = 72;
   const hr = "─".repeat(inner + 2);
-  const row = (s: string): string => `│ ${s.slice(0, inner).padEnd(inner)} │`;
+  const row = (s: string): string => {
+    if (s.length > inner) {
+      throw new Error(`Receipt row exceeds ${String(inner)} chars (${String(s.length)}): ${s}`);
+    }
+    return `│ ${s.padEnd(inner)} │`;
+  };
+  const headerPrefix = "AST-CODEMAP REPO X-RAY RECEIPT · ";
+  const headerLabel = compactPath(r.repoLabel, inner - headerPrefix.length);
   const statRow1 = r.stats
     .slice(0, 2)
     .map((s) => `${s.label}: ${s.value}`)
@@ -208,30 +255,34 @@ function formatAsciiReceipt(r: ReceiptData): string {
     .join("   |   ");
   const lines = [
     `┌${hr}┐`,
-    row(`AST-CODEMAP REPO X-RAY RECEIPT · ${r.repoLabel}`),
+    row(`${headerPrefix}${headerLabel}`),
     `├${hr}┤`,
     row(statRow1),
     row(statRow2),
     `├${hr}┤`,
     row("TOP 5 PAGERANK ARCHITECTURAL HUBS"),
-    ...r.hubs.map((h) =>
-      row(
-        `  #${String(h.rank)} ${h.path} (${String(h.importers)} direct · ${String(h.transitive)} reach)`,
-      ),
-    ),
+    ...r.hubs.map((h) => {
+      const prefix = `  #${String(h.rank)} `;
+      const suffix = ` (${String(h.importers)} direct · ${String(h.transitive)} reach)`;
+      const path = compactPath(h.path, inner - prefix.length - suffix.length);
+      return row(`${prefix}${path}${suffix}`);
+    }),
     `├${hr}┤`,
   ];
   if (r.hotspot) {
-    lines.push(
-      row(
-        `HOTSPOT: ${r.hotspot.path} -> ${String(r.hotspot.dependents)} deps · ${String(r.hotspot.tests)} tests`,
-      ),
-    );
+    const prefix = "HOTSPOT: ";
+    const suffix = ` -> ${String(r.hotspot.dependents)} deps · ${String(r.hotspot.tests)} tests`;
+    const path = compactPath(r.hotspot.path, inner - prefix.length - suffix.length);
+    lines.push(row(`${prefix}${path}${suffix}`));
   }
   if (r.coupling) {
-    lines.push(
-      row(`CO-CHANGE: ${r.coupling.a} <-> ${r.coupling.b} (${String(r.coupling.degree)}%)`),
-    );
+    const prefix = "CO-CHANGE: ";
+    const mid = " <-> ";
+    const suffix = ` (${String(r.coupling.degree)}%)`;
+    const budget = inner - prefix.length - mid.length - suffix.length;
+    const pathA = compactPath(r.coupling.a, Math.floor(budget / 2));
+    const pathB = compactPath(r.coupling.b, budget - pathA.length);
+    lines.push(row(`${prefix}${pathA}${mid}${pathB}${suffix}`));
   }
   lines.push(`├${hr}┤`);
   lines.push(
@@ -570,4 +621,6 @@ async function main(): Promise<void> {
   await emitReceipt(fonts, collectLiveReceipt(targetDir));
 }
 
-await main();
+if (resolve(process.argv[1] ?? "") === import.meta.filename) {
+  await main();
+}

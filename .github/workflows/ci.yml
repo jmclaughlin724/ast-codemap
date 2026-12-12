@@ -6,7 +6,38 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read # Read repository contents for build, test, and validation
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 jobs:
+  workflows:
+    name: Workflows (actionlint & zizmor)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install zizmor
+        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: zizmor
+      - name: Install and run actionlint
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/actionlint"
+          curl -fsSL -o "$RUNNER_TEMP/actionlint/actionlint.tar.gz" \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/actionlint/actionlint.tar.gz" -C "$RUNNER_TEMP/actionlint" actionlint
+          "$RUNNER_TEMP/actionlint/actionlint"
+      - name: Audit workflows with zizmor
+        run: zizmor --persona pedantic .github/workflows
+
   rust:
     name: Rust (${{ matrix.os }})
     strategy:
@@ -19,6 +50,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
         with:
@@ -26,20 +58,41 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Clippy (fuzz crate)
+        if: runner.os == 'Linux'
+        run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test
+        run: cargo test --locked
+      - name: Install cargo-machete and cargo-deny
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: cargo-machete,cargo-deny
+      - name: Check Rust dependency hygiene
+        if: runner.os == 'Linux'
+        run: |
+          cargo machete
+          cargo deny check bans advisories licenses sources
       - name: Verify crates.io package (dry-run)
         if: runner.os == 'Linux'
         run: cargo publish --dry-run --locked --target-dir target/publish-verify
-      - name: Verify the PowerShell launchers (Windows)
+      - name: Verify the PowerShell launchers and MCP stdio (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           cargo build --release --locked
-          $ver = (& ./scripts/codemap.ps1 --version)
+          $ver = (& ./scripts/codemap.ps1 --version).Trim()
           if ($LASTEXITCODE -ne 0 -or -not $ver.StartsWith('codemap ')) {
             throw "codemap.ps1 --version failed: $ver"
+          }
+          $toolsJson = (& npx -y @modelcontextprotocol/inspector@2.18.0 --cli pwsh -NoProfile -File ./scripts/codemap.ps1 mcp --method tools/list --strict | Out-String)
+          if ($LASTEXITCODE -ne 0 -or -not $toolsJson.Contains('"file_context"')) {
+            throw "Windows MCP tools/list via codemap.ps1 failed ($LASTEXITCODE): $toolsJson"
+          }
+          $callJson = (& npx -y @modelcontextprotocol/inspector@2.18.0 --cli pwsh -NoProfile -File ./scripts/codemap.ps1 mcp --method tools/call --tool-name file_context --tool-arg "repo=$PWD" path=src/graph.rs | Out-String)
+          if ($LASTEXITCODE -ne 0 -or -not $callJson.Contains('"src/graph.rs"')) {
+            throw "Windows MCP file_context via codemap.ps1 failed ($LASTEXITCODE): $callJson"
           }
           $env:CODEMAP_NO_DOWNLOAD = "1"
           $env:PLUGIN_DATA = Join-Path $env:RUNNER_TEMP "codemap-plugin-data"
@@ -55,6 +108,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
       - name: Check with the rust-version Cargo.toml declares
@@ -75,6 +130,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
       - name: Setup Node
@@ -84,7 +140,7 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Generated types, Oxfmt, Oxlint, and tsrs
+      - name: Generated types, Oxfmt, Oxlint, tsrs, and Knip
         run: |
           npm run types
           drift=$(git status --porcelain -- docs/_generated)
@@ -96,18 +152,28 @@ jobs:
           npm run format:check
           npm run lint
           npm run typecheck
-      - name: Comment rule cases
-        run: npm run check:comments
-      - name: Restricted syntax rule cases
-        run: npm run check:restricted-syntax
+          npm run check:deps
+      - name: Comment and restricted syntax AST gates
+        run: |
+          npm run check:comments
+          npm run check:restricted-syntax
+      - name: Schema, script, and eval integrity checks
+        run: |
+          npm run check:schemas
+          npm run check:scripts
+          npm run check:evals
       - name: Manifests, plugin copies, marketplace pins, and Claude Code validators
         run: |
           sdk_claude=$(dirname "$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json')")")
           PATH="$sdk_claude:$PATH" npm run check:repository
       - name: Project Claude Code hooks
         run: npm run check:hooks
-      - name: Doctor, check, validate, build, and audit docs
-        run: npm run doctor && npm run check && npm run validate && npm run build && npm run audit
+      - name: Doctor, check, validate, build, audit, HTML5, and a11y docs checks
+        run: |
+          npm run doctor && npm run check && npm run validate && npm run build && npm run audit
+          npm run check:html
+          npx playwright install --with-deps chromium
+          npm run check:docs-a11y
       - name: Self-diagnostics
         run: npm run check:diagnostics
       - name: Oracle unit cases

@@ -1,6 +1,7 @@
 import {
   fillText,
   markSelected,
+  nextTabForKey,
   onComponentPage,
   requiredAttribute,
   requiredElement,
@@ -18,6 +19,8 @@ interface Burst {
 interface PixelField {
   trace: (clientX: number, clientY: number) => void;
   burst: (clientX: number, clientY: number) => void;
+  clear: () => void;
+  dispose: () => void;
 }
 
 function createPixelField(root: HTMLElement, canvas: HTMLCanvasElement): PixelField {
@@ -25,8 +28,12 @@ function createPixelField(root: HTMLElement, canvas: HTMLCanvasElement): PixelFi
   if (context === null) {
     throw new Error("The pixel-field canvas has no 2d context");
   }
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const still = (): boolean => reducedMotion || root.getAttribute("data-co-paused") === "true";
+  const still = (): boolean => root.getAttribute("data-co-paused") === "true";
+
+  let brandColor = getComputedStyle(root).getPropertyValue("--brand").trim();
+  const refreshBrandColor = (): void => {
+    brandColor = getComputedStyle(root).getPropertyValue("--brand").trim();
+  };
 
   let columns = 0;
   let rows = 0;
@@ -34,6 +41,7 @@ function createPixelField(root: HTMLElement, canvas: HTMLCanvasElement): PixelFi
   let lit = new Float32Array(0);
   let bursts: Burst[] = [];
   let running = false;
+  let frameId = 0;
 
   const resize = (): void => {
     pixelRatio = Math.min(window.devicePixelRatio, 2);
@@ -42,6 +50,18 @@ function createPixelField(root: HTMLElement, canvas: HTMLCanvasElement): PixelFi
     columns = Math.ceil(canvas.clientWidth / CELL);
     rows = Math.ceil(canvas.clientHeight / CELL);
     lit = new Float32Array(columns * rows);
+  };
+
+  const clear = (): void => {
+    if (frameId !== 0) {
+      cancelAnimationFrame(frameId);
+      frameId = 0;
+    }
+    running = false;
+    lit.fill(0);
+    bursts = [];
+    context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    context.clearRect(0, 0, canvas.width, canvas.height);
   };
 
   const inField = (column: number, row: number): boolean =>
@@ -56,15 +76,16 @@ function createPixelField(root: HTMLElement, canvas: HTMLCanvasElement): PixelFi
   };
 
   const fillCell = (column: number, row: number, alpha: number): void => {
-    context.fillStyle = getComputedStyle(root).getPropertyValue("--brand");
+    context.fillStyle = brandColor;
     context.globalAlpha = alpha;
     context.fillRect(column * CELL + 1, row * CELL + 1, CELL - 1, CELL - 1);
     context.globalAlpha = 1;
   };
 
   const draw = (): void => {
-    if (root.getAttribute("data-co-paused") === "true") {
-      running = false;
+    frameId = 0;
+    if (still()) {
+      clear();
       return;
     }
     context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
@@ -106,7 +127,7 @@ function createPixelField(root: HTMLElement, canvas: HTMLCanvasElement): PixelFi
     }
 
     if (active) {
-      requestAnimationFrame(draw);
+      frameId = requestAnimationFrame(draw);
     } else {
       running = false;
     }
@@ -115,12 +136,18 @@ function createPixelField(root: HTMLElement, canvas: HTMLCanvasElement): PixelFi
   const start = (): void => {
     if (!running && !still()) {
       running = true;
-      requestAnimationFrame(draw);
+      frameId = requestAnimationFrame(draw);
     }
   };
 
   resize();
-  new ResizeObserver(resize).observe(canvas);
+  const resizeObserver = new ResizeObserver(resize);
+  resizeObserver.observe(canvas);
+  const themeObserver = new MutationObserver(refreshBrandColor);
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class", "data-theme", "style"],
+  });
 
   return {
     trace: (clientX, clientY) => {
@@ -145,22 +172,40 @@ function createPixelField(root: HTMLElement, canvas: HTMLCanvasElement): PixelFi
       });
       start();
     },
+    clear,
+    dispose: () => {
+      clear();
+      resizeObserver.disconnect();
+      themeObserver.disconnect();
+    },
   };
 }
 
-function showQuery(root: HTMLElement, chip: Element): void {
+function showQuery(root: HTMLElement, chip: Element, focusTab: boolean): void {
   const id = requiredAttribute(chip, "data-vo-query");
   markSelected(root, "[data-vo-query]", "data-vo-query", id);
+  requiredElement(root, "#cm-vo-query-panel").setAttribute(
+    "aria-labelledby",
+    `cm-vo-query-tab-${id}`,
+  );
   fillText(root, "data-vo-query-fill", chip);
   const lines = requiredElement(root, `template[data-vo-query-lines="${id}"]`);
   if (!(lines instanceof HTMLTemplateElement)) {
     throw new TypeError(`[data-vo-query-lines="${id}"] must be a <template>`);
   }
   requiredElement(root, "#cm-vo-out").replaceChildren(lines.content.cloneNode(true));
+  if (focusTab && chip instanceof HTMLElement) {
+    chip.focus();
+  }
 }
 
-function showStage(root: HTMLElement, tab: Element): void {
-  markSelected(root, "[data-vo-stage]", "data-vo-stage", requiredAttribute(tab, "data-vo-stage"));
+function showStage(root: HTMLElement, tab: Element, focusTab: boolean): void {
+  const id = requiredAttribute(tab, "data-vo-stage");
+  markSelected(root, "[data-vo-stage]", "data-vo-stage", id);
+  requiredElement(root, "#cm-vo-stage-panel").setAttribute(
+    "aria-labelledby",
+    `cm-vo-stage-tab-${id}`,
+  );
   fillText(root, "data-vo-stage-fill", tab);
   const defaultValue = tab.getAttribute("data-default-value");
   const defaultBarWidth = tab.getAttribute("data-default-bar-width");
@@ -180,6 +225,9 @@ function showStage(root: HTMLElement, tab: Element): void {
     node.setAttribute("stroke", hot ? "var(--brand)" : requiredAttribute(node, "data-idle-stroke"));
     node.setAttribute("stroke-width", hot ? "2" : "1");
   }
+  if (focusTab && tab instanceof HTMLElement) {
+    tab.focus();
+  }
 }
 
 onComponentPage("#cm-vo-root", (root) => {
@@ -187,7 +235,33 @@ onComponentPage("#cm-vo-root", (root) => {
   if (!(canvas instanceof HTMLCanvasElement)) {
     throw new TypeError("#cm-vo-pixels must be a <canvas>");
   }
+  const pause = requiredElement(root, "#cm-vo-pause");
+  const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   const field = createPixelField(root, canvas);
+
+  const setPaused = (paused: boolean): void => {
+    root.setAttribute("data-co-paused", paused ? "true" : "false");
+    pause.textContent = paused ? "Play motion" : "Pause motion";
+    pause.setAttribute("aria-pressed", paused ? "true" : "false");
+    if (paused) {
+      field.clear();
+    }
+  };
+  setPaused(motionQuery.matches);
+
+  const onMotionChange = (event: MediaQueryListEvent): void => {
+    setPaused(event.matches);
+  };
+  motionQuery.addEventListener("change", onMotionChange);
+  document.addEventListener(
+    "astro:before-swap",
+    () => {
+      motionQuery.removeEventListener("change", onMotionChange);
+      field.dispose();
+    },
+    { once: true },
+  );
+
   root.addEventListener(
     "pointermove",
     (event) => {
@@ -199,26 +273,49 @@ onComponentPage("#cm-vo-root", (root) => {
   );
 
   const terminal = requiredElement(root, "#cm-vo-term");
+  const queryTabs = [...root.querySelectorAll("[data-vo-query]")];
+  const stageTabs = [...root.querySelectorAll("[data-vo-stage]")];
+
   root.addEventListener("click", (event) => {
     if (!(event.target instanceof Element)) {
       return;
     }
     const chip = event.target.closest("[data-vo-query]");
     if (chip !== null) {
-      showQuery(root, chip);
+      showQuery(root, chip, false);
       const box = terminal.getBoundingClientRect();
       field.burst(box.left - 16, box.top + box.height * 0.45);
     }
     const stageTab = event.target.closest("[data-vo-stage]");
     if (stageTab !== null) {
-      showStage(root, stageTab);
+      showStage(root, stageTab, false);
     }
   });
 
-  const pause = requiredElement(root, "#cm-vo-pause");
+  root.addEventListener("keydown", (event) => {
+    if (!(event.target instanceof Element)) {
+      return;
+    }
+    const chip = event.target.closest("[data-vo-query]");
+    if (chip !== null) {
+      const next = nextTabForKey(queryTabs, chip, event.key);
+      if (next !== undefined) {
+        event.preventDefault();
+        showQuery(root, next, true);
+      }
+      return;
+    }
+    const stageTab = event.target.closest("[data-vo-stage]");
+    if (stageTab !== null) {
+      const next = nextTabForKey(stageTabs, stageTab, event.key);
+      if (next !== undefined) {
+        event.preventDefault();
+        showStage(root, next, true);
+      }
+    }
+  });
+
   pause.addEventListener("click", () => {
-    const paused = root.getAttribute("data-co-paused") === "true";
-    root.setAttribute("data-co-paused", paused ? "false" : "true");
-    pause.textContent = paused ? "Pause motion" : "Play motion";
+    setPaused(root.getAttribute("data-co-paused") !== "true");
   });
 });

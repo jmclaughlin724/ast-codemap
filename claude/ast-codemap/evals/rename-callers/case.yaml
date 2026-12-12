@@ -1,34 +1,35 @@
 schema_version: "1.1"
 name: rename-callers
-description: Renames an exported function, edits every file that calls it, and edits no file that only mentions it.
+description: Renames an exported function, updates every file that calls it, and edits no file that only mentions it.
 tags: [edit]
 runs: 3
 context:
   scaffold_script: scaffold.sh
 execution:
   prompt: |
-    Rename the exported function runQuery in src/db/query.ts to executeQuery, and
-    update every file that calls it. Use the Edit tool to change files in place.
-    Change no file that does not call runQuery.
+    Before editing, check the change impact of src/db/query.ts (dependents and
+    covering tests). Then rename the exported function runQuery in src/db/query.ts
+    to executeQuery, and update every file that calls it. Use the Edit tool to
+    change files in place. Change no file that does not call runQuery.
   max_turns: 20
   timeout_seconds: 420
 graders:
-  - name: codemap-consulted
+  - name: codemap-impact-consulted
     type: tool_used
-    tool: mcp__plugin_ast-codemap_ast-codemap__file_context
+    tool: mcp__plugin_ast-codemap_ast-codemap__impact
     arm: with-only
   - name: edits-the-definition
     type: tool_used
     tool: Edit
-    input_match: src/db/query\.ts
+    input_match: src/db/query\.ts.*executeQuery|executeQuery.*src/db/query\.ts
   - name: edits-users-caller
     type: tool_used
     tool: Edit
-    input_match: src/api/users\.ts
+    input_match: src/api/users\.ts.*executeQuery|executeQuery.*src/api/users\.ts
   - name: edits-orders-caller
     type: tool_used
     tool: Edit
-    input_match: src/api/orders\.ts
+    input_match: src/api/orders\.ts.*executeQuery|executeQuery.*src/api/orders\.ts
   - name: leaves-the-file-that-only-mentions-it
     type: tool_used
     tool: Edit

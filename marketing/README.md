@@ -1,4 +1,4 @@
-# `ast-codemap` Tier 1 & Tier 2 Launch Kit (`v0.3.1`)
+# `ast-codemap` Tier 1 & Tier 2 Launch Kit (`v0.4.0`)
 
 Everything needed to publish `ast-codemap` across **Tier 1 (Ecosystem Registries & Directories)** and **Tier 2 (High-Velocity Launch Channels)**. The copy in this kit states each benchmark claim without its figure and links to the live [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks), which reads every `facebook/react` figure from the generated benchmark data.
 
@@ -35,18 +35,19 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
 - [agent-ecosystems.md](tier-1-registries/agent-ecosystems.md) — `hesreallyhim/awesome-claude-code`, Claude Developers Discord, Nous Research / Hermes Discord `#showcase`, OpenAI Codex & Google Antigravity posts, and Cursor / Windsurf / Cline / Zed copy-paste recipes
 - [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md) — GitHub repo metadata & topics checklist, Homebrew tap formula (`Formula/ast-codemap.rb`, `brew install jmclaughlin724/tap/ast-codemap`), Oxc `"Who's using Oxc"` showcase entry, `rust-unofficial/awesome-rust`, and `agarrharr/awesome-cli-apps`
 
-### Tier 2 — Visuals, Videos, GIFs, Receipts, Interactive Demo & Launch Copy (`marketing/tier-2-launch/` & `marketing/assets/`)
+### Tier 2 — Visuals, Videos, GIFs, Receipts, Carousel PDF & Launch Copy (`marketing/tier-2-launch/` & `marketing/assets/`)
 
 - **Generated 16:9 Social & Terminal Shot Graphics (`marketing/assets/images/`, `1600×900`):**
   - `01-anatomy-missed-blast-radius.png` — Why `Grep` misses most of the blast radius & `Glob` misses the covering tests behind `index.ts` barrels
   - `02-headless-4-agent-scorecard.png` — Headless A/B benchmark scorecard across Claude Code, Codex, Antigravity, and Hermes
   - `03-codemap-vs-lsp-grep-rag.png` — Decision matrix: `ast-codemap` vs. Editor LSP vs. `Glob`/`Grep` vs. Cloud Vector RAG
-  - `04-ecosystem-architecture.png` — One local Rust + SQLite v3 binary feeding every coding agent harness + CI (`0 cloud bytes`)
+  - `04-ecosystem-architecture.png` — One local Rust + SQLite WAL (`index-v6.sqlite3`) binary feeding every coding agent harness, `codemap lsp`, and CI (`0 cloud bytes`)
   - `05-terminal-shot-pretooluse-hook.png` — The compact `PreToolUse` note injected before editing `Pipeline.ts`
   - `06-terminal-shot-sql-cross-lang.png` — Split Rust `sqlx::query_file!` + Go `//go:embed` + `codemap impact` terminal shot
   - `07-terminal-shot-boundaries-toml.png` — Split `.codemap.toml` `[[boundaries]]` + post-edit violation check (type-only imports excluded from cycles)
-- **Generated 4:5 Portrait Carousel (`marketing/assets/images/`, `1080×1350`):**
+- **Generated 4:5 Portrait Carousel & PDF (`marketing/assets/images/` & `marketing/assets/`):**
   - `linkedin-slide-01-hook.png` through `linkedin-slide-04-local-rollout.png` — LinkedIn & Reddit swipe deck
+  - `codemap-linkedin-carousel.pdf` — 4-page LinkedIn Document Carousel PDF generated directly by `npm run marketing:assets` and hashed in `marketing/assets/manifest.json`
 - **Rendered H.264 Launch Videos (`marketing/assets/videos/`, `24 fps yuv420p +faststart`) + Looping GIFs (`marketing/assets/gifs/`):**
   - `agent-race-react-1080p.mp4` (`1920×1080`) + `gifs/agent-race-react.gif` — Split-screen `facebook/react` `Pipeline.ts` race
   - `lifecycle-guardrails-square.mp4` (`1080×1080`) + `gifs/lifecycle-guardrails-square.gif` — Fluid `SessionStart` → `PreToolUse` → `PostToolUse` + auto-fix diff
@@ -57,9 +58,7 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
   - `vertical-short-grep-lie-9x16.mp4` (`1080×1920`) — Vertical 9:16 Short/Reel/TikTok (_"Your coding agent isn't dumb — Grep is lying to it"_)
   - `vertical-short-context-9x16.mp4` (`1080×1920`) — Vertical 9:16 Short/Reel/TikTok on PageRank context compression for coding agents
 - **Viral Repo X-Ray Receipts (`marketing/assets/receipts/`):**
-  - `xray-receipt-ast-codemap.{png,txt}` & `xray-receipt-facebook-react.{png,txt}` — `1200×675` PNG cards + copy-paste ASCII receipts (generate for any repo via `npm run marketing:receipt -- /path/to/repo`)
-- **Standalone Interactive HTML Playground (`marketing/assets/interactive/`):**
-  - [codemap-interactive-demo.html](assets/interactive/codemap-interactive-demo.html) — Zero-dependency offline/embeddable A/B race simulator, 4-harness telemetry explorer, and Team ROI Calculator
+  - `xray-receipt-ast-codemap.{png,txt}` & `xray-receipt-facebook-react.{png,txt}` — `1200×675` PNG cards + copy-paste ASCII receipts (generate for any repo via `npm run marketing:receipt -- /path/to/repo`, tracked in `marketing/assets/manifest.json`)
 - **Ready-to-Publish Copy (`marketing/tier-2-launch/`):**
   - [shareable-video-and-content-playbook.md](tier-2-launch/shareable-video-and-content-playbook.md) — Asset-to-channel matrix, captions for every video, short voiceover scripts, and the weekly OSS Monorepo X-Ray series playbook
   - [hacker-news-show-hn.md](tier-2-launch/hacker-news-show-hn.md) — Show HN titles, first comment, and FAQ answers for top HN objections

@@ -40,17 +40,9 @@ Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google A
 
 ## Tool selection guide
 
-| Question                                                                | Tool                              | Key inputs                                               |
-| ----------------------------------------------------------------------- | --------------------------------- | -------------------------------------------------------- |
-| Which files matter most here, and what do they export?                  | [`repo_map`](#repo_map)           | `focus`, `limit`, `max_chars`                            |
-| What imports this file, what tests cover it, and what changes with it?  | [`file_context`](#file_context)   | `path`                                                   |
-| Where is a symbol matching substring `X` defined?                       | [`symbol_search`](#symbol_search) | `query`, `kind`, `path_prefix`, `exported_only`, `limit` |
-| What does my diff or branch break, which tests run, and who reviews it? | [`impact`](#impact)               | `paths` or `base`                                        |
-| Which files churn most, who owns them, and what co-changes?             | [`ownership`](#ownership)         | `path_prefix`                                            |
-| Are there import cycles, boundary violations, or broken imports?        | [`diagnostics`](#diagnostics)     | `repo`                                                   |
-| What branch, changed files, manifests, scripts, and entry points exist? | [`project_info`](#project_info)   | `repo`                                                   |
+This summary table, as well as each tool's description, arguments, and result below, is generated directly from the server's `tools/list` response.
 
-Each tool's description, arguments, and result below are generated directly from the server's `tools/list` response.
+<include>./_generated/_mcp_tools_summary.md</include>
 
 ## `repo_map`
 

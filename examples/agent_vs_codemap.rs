@@ -13,7 +13,7 @@ use codemap::{
     history,
     inventory::{self, Extractors},
     render::{self, CoupledPair, Ctx},
-    repo::{Lang, Repo},
+    repo::{Lang, Repo, portable_schema_settings},
     store::Store,
 };
 use schemars::JsonSchema;
@@ -91,7 +91,25 @@ impl Retrieval {
     }
 }
 
+fn write_visual_widgets_schema() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let schema = portable_schema_settings()
+        .into_generator()
+        .into_root_schema_for::<VisualWidgets>();
+    let path = root.join(WIDGETS_SCHEMA);
+    std::fs::write(
+        &path,
+        format!("{}\n", serde_json::to_string_pretty(&schema)?),
+    )
+    .with_context(|| format!("writing {}", path.display()))?;
+    println!("Wrote {}", path.display());
+    Ok(())
+}
+
 fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--schema-only") {
+        return write_visual_widgets_schema();
+    }
     let react_dir = support::react_corpus()?;
     let hist_dir = support::history_fixture()?;
     let ex = Extractors::new()?;
@@ -468,15 +486,12 @@ fn criterion_medians() -> Result<Vec<MicroBench>> {
 
 fn write_visual_widgets(widgets: &VisualWidgets) -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let schema = schemars::schema_for!(VisualWidgets);
-    for (rel, json) in [
-        (WIDGETS_JSON, serde_json::to_string_pretty(widgets)?),
-        (WIDGETS_SCHEMA, serde_json::to_string_pretty(&schema)?),
-    ] {
-        let path = root.join(rel);
-        std::fs::write(&path, format!("{json}\n"))
-            .with_context(|| format!("writing {}", path.display()))?;
-        println!("Wrote {}", path.display());
-    }
-    Ok(())
+    let path = root.join(WIDGETS_JSON);
+    std::fs::write(
+        &path,
+        format!("{}\n", serde_json::to_string_pretty(widgets)?),
+    )
+    .with_context(|| format!("writing {}", path.display()))?;
+    println!("Wrote {}", path.display());
+    write_visual_widgets_schema()
 }

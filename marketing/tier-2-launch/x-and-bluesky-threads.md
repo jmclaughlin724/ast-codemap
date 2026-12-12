@@ -61,14 +61,14 @@ ast-codemap handles what neither gives you deterministically:
 
 ### Post 5 — Attach `marketing/assets/images/04-ecosystem-architecture.png`
 
-_(258 chars)_
+_(256 chars)_
 
 ```text
 One local Rust binary (#![forbid(unsafe_code)], 0 cloud bytes):
 
-• Languages: TS/JS (oxc), Rust, Python, Go + git history (gix) for every file
-• Delivery: 7 MCP tools + SessionStart / PreToolUse / PostToolUse hooks
-• Works in Claude, Codex, Antigravity, Hermes & CI
+• TS/JS (oxc), Rust, Python, Go + git history (gix) for all files
+• 7 MCP tools, codemap lsp & hooks (Claude, Codex, Antigravity)
+• Native plugins for Claude, Codex, Antigravity & Hermes + CI
 ```
 
 ### Post 6 — Links & Install CTA _(no attachment needed — lets OG card unfurl or stay crisp)_

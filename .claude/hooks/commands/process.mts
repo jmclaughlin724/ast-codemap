@@ -3,6 +3,8 @@ import { PROJECT_ROOT } from "../protocol/event.mts";
 
 export interface CommandResult {
   status: number | null;
+  stdout: string;
+  stderr: string;
   output: string;
 }
 
@@ -12,5 +14,12 @@ export function runCommand(argv: [string, ...string[]]): CommandResult {
   if (result.error !== undefined) {
     throw result.error;
   }
-  return { status: result.status, output: `${result.stdout}${result.stderr}`.trim() };
+  const stdout = result.stdout;
+  const stderr = result.stderr;
+  return {
+    status: result.status,
+    stdout,
+    stderr,
+    output: `${stdout}${stderr}`.trim(),
+  };
 }

@@ -1,0 +1,101 @@
+{
+  "$ref": "#/definitions/ClaudeEvalCase",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ClaudeEvalCase": {
+      "properties": {
+        "context": {
+          "properties": {
+            "history_file": {
+              "type": "string"
+            },
+            "scaffold_script": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "description": {
+          "type": "string"
+        },
+        "execution": {
+          "properties": {
+            "max_turns": {
+              "type": "number"
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "timeout_seconds": {
+              "type": "number"
+            }
+          },
+          "required": ["prompt"],
+          "type": "object"
+        },
+        "graders": {
+          "items": {
+            "$ref": "#/definitions/ClaudeEvalGraderSpec"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "number"
+        },
+        "schema_version": {
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["schema_version", "name", "description", "execution", "graders"],
+      "type": "object"
+    },
+    "ClaudeEvalGraderSpec": {
+      "properties": {
+        "arm": {
+          "enum": ["with-only", "both", "without-only"],
+          "type": "string"
+        },
+        "input_match": {
+          "type": "string"
+        },
+        "match": {
+          "enum": ["contains", "not_contains"],
+          "type": "string"
+        },
+        "max": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "type": {
+          "enum": ["tool_used", "tool_order", "regex", "file_exists", "llm", "baseline"],
+          "type": "string"
+        },
+        "weight": {
+          "type": "number"
+        }
+      },
+      "required": ["name", "type"],
+      "type": "object"
+    }
+  }
+}

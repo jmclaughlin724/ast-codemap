@@ -16,6 +16,7 @@ import type { ClaudeSyncHookOutput } from "../docs/_generated/types/claude-sync-
 import type { Config } from "../docs/_generated/types/config.schema.ts";
 import type { DiagnosticsOutput } from "../docs/_generated/types/diagnostics.output.schema.ts";
 import type { FileContextOutput } from "../docs/_generated/types/file_context.output.schema.ts";
+import type { HttpsGlamaAiMcpSchemasServerJson } from "../docs/_generated/types/glama-server.schema.ts";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import type { ServerJsonDefiningAModelContextProtocolMCPServer } from "../docs/_generated/types/mcp-registry-server.schema.ts";
 import type { OwnershipOutput } from "../docs/_generated/types/ownership.output.schema.ts";
@@ -24,21 +25,25 @@ import type { RepoMapOutput } from "../docs/_generated/types/repo_map.output.sch
 import type { SymbolSearchOutput } from "../docs/_generated/types/symbol_search.output.schema.ts";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import agentPluginSchema from "../schemas/manifests/agent-plugin.schema.json" with { type: "json" };
+import antigravityHooksSchema from "../schemas/antigravity-hooks.schema.json" with { type: "json" };
 import agentPluginsMcpSchema from "../schemas/manifests/agent-plugins-mcp.schema.json" with { type: "json" };
 import antigravityPluginSchema from "../schemas/manifests/antigravity-plugin.schema.json" with { type: "json" };
 import claudeCodeMarketplaceSchema from "../schemas/claude-code/marketplace.schema.json" with { type: "json" };
 import claudeCodePluginSchema from "../schemas/claude-code/plugin.schema.json" with { type: "json" };
 import claudeSyncHookOutputSchema from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
+import glamaServerSchema from "../schemas/manifests/glama-server.schema.json" with { type: "json" };
 import mcpRegistryServerSchema from "../schemas/manifests/mcp-registry-server.schema.json" with { type: "json" };
+import agyPluginListSchema from "../schemas/reports/agy-plugin-list.schema.json" with { type: "json" };
 import agyStreamEventSchema from "../schemas/reports/agy-stream-event.schema.json" with { type: "json" };
+import cargoMetadataSchema from "../schemas/reports/cargo-metadata.schema.json" with { type: "json" };
+import claudeBashResponseSchema from "../schemas/reports/claude-bash-response.schema.json" with { type: "json" };
+import claudeEvalCaseSchema from "../schemas/reports/claude-eval-case.schema.json" with { type: "json" };
+import claudeEvalResultsSchema from "../schemas/reports/claude-eval-results.schema.json" with { type: "json" };
 import differentialReportSchema from "../schemas/reports/differential-sync.schema.json" with { type: "json" };
 import goListPackageSchema from "../schemas/reports/go-list-package.schema.json" with { type: "json" };
 import corpusOracleReportSchema from "../schemas/reports/corpus-oracle.schema.json" with { type: "json" };
 import ruffGraphSchema from "../schemas/reports/ruff-graph.schema.json" with { type: "json" };
 import hermesUsageSchema from "../schemas/reports/hermes-usage.schema.json" with { type: "json" };
-import type { SDKHookResponseMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
-import claudeHookResponseSchema from "../schemas/reports/claude-hook-response.schema.json" with { type: "json" };
-import claudeResultSchema from "../schemas/reports/claude-result.schema.json" with { type: "json" };
 import hyperfineExportSchema from "../schemas/reports/hyperfine-export.schema.json" with { type: "json" };
 import resourcesReportSchema from "../schemas/reports/resources.schema.json" with { type: "json" };
 import benchReportSchema from "../schemas/reports/headless-agent-benchmarks.schema.json" with { type: "json" };
@@ -49,8 +54,13 @@ import oracleReportSchema from "../schemas/reports/oracle-measurements.schema.js
 import releaseStampSchema from "../schemas/reports/release-stamp.schema.json" with { type: "json" };
 import visualWidgetsSchema from "../schemas/reports/visual-widgets.schema.json" with { type: "json" };
 import type {
+  AgyPluginList,
   AgyStreamEvent,
+  BashToolResponse,
   BenchReport,
+  CargoMetadata,
+  ClaudeEvalCase,
+  ClaudeEvalResults,
   DifferentialReport,
   GoListPackage,
   HermesUsage,
@@ -65,10 +75,11 @@ import type {
   RuffGraph,
 } from "./report-types.ts";
 
-export const ajv2020 = new Ajv2020({ allErrors: true, formats: { uint: true, uint32: true } });
+export const ajv2020 = new Ajv2020({ allErrors: true });
 addFormats(ajv2020);
-const ajvDraft07 = new Ajv({ allErrors: true, keywords: ["example"] });
+export const ajvDraft07 = new Ajv({ allErrors: true, keywords: ["example"] });
 addFormats(ajvDraft07);
+ajvDraft07.addSchema(antigravityHooksSchema, "antigravity-hooks");
 
 export const validateRepoMap = ajv2020.compile<RepoMapOutput>(repoMapOutputSchema);
 export const validateDiagnostics = ajv2020.compile<DiagnosticsOutput>(diagnosticsOutputSchema);
@@ -80,10 +91,24 @@ export const validateSymbolSearch = ajv2020.compile<SymbolSearchOutput>(symbolSe
 export const validateAgentPlugin = ajv2020.compile<AgentPluginsManifest>(agentPluginSchema);
 export const validateAgentPluginsMcp =
   ajv2020.compile<AgentPluginsMCPConfiguration>(agentPluginsMcpSchema);
+export const validateAntigravityEditFileArgs = ajvDraft07.compile({
+  $ref: "antigravity-hooks#/definitions/AntigravityEditFileArgs",
+});
+export const validateAntigravityPostToolUseInput = ajvDraft07.compile({
+  $ref: "antigravity-hooks#/definitions/AntigravityPostToolUseInput",
+});
+export const validateAntigravityPostInvocationInput = ajvDraft07.compile({
+  $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationInput",
+});
+export const validateAntigravityPostInvocationOutput = ajvDraft07.compile({
+  $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationOutput",
+});
 export const validateAntigravityPlugin =
   ajv2020.compile<AntigravityPluginManifest>(antigravityPluginSchema);
 export const validateServerRegistry =
   ajvDraft07.compile<ServerJsonDefiningAModelContextProtocolMCPServer>(mcpRegistryServerSchema);
+export const validateGlamaServer =
+  ajvDraft07.compile<HttpsGlamaAiMcpSchemasServerJson>(glamaServerSchema);
 export const validateClaudeCodePlugin = ajvDraft07.compile(claudeCodePluginSchema);
 export const validateClaudeCodeMarketplace = ajvDraft07.compile(claudeCodeMarketplaceSchema);
 export const validateSyncHookOutput = ajvDraft07.compile<ClaudeSyncHookOutput>(
@@ -95,6 +120,13 @@ export const validateOgManifest = ajvDraft07.compile<OgManifest>(ogManifestSchem
 export const validateMarketingManifest =
   ajvDraft07.compile<MarketingManifest>(marketingManifestSchema);
 export const validateAgyStreamEvent = ajvDraft07.compile<AgyStreamEvent>(agyStreamEventSchema);
+export const validateAgyPluginList = ajvDraft07.compile<AgyPluginList>(agyPluginListSchema);
+export const validateCargoMetadata = ajvDraft07.compile<CargoMetadata>(cargoMetadataSchema);
+export const validateBashToolResponse =
+  ajvDraft07.compile<BashToolResponse>(claudeBashResponseSchema);
+export const validateClaudeEvalCase = ajvDraft07.compile<ClaudeEvalCase>(claudeEvalCaseSchema);
+export const validateClaudeEvalResults =
+  ajvDraft07.compile<ClaudeEvalResults>(claudeEvalResultsSchema);
 export const validateHermesUsage = ajvDraft07.compile<HermesUsage>(hermesUsageSchema);
 export const validateReleaseStamp = ajvDraft07.compile<ReleaseStamp>(releaseStampSchema);
 export const validateVisualWidgets = ajv2020.compile<VisualWidgets>(visualWidgetsSchema);
@@ -135,9 +167,6 @@ export const validateCorpusOracleReport =
   ajvDraft07.compile<CorpusOracleReport>(corpusOracleReportSchema);
 export const validateRuffGraph = ajvDraft07.compile<RuffGraph>(ruffGraphSchema);
 export const validateHyperfineExport = ajvDraft07.compile<HyperfineExport>(hyperfineExportSchema);
-export const validateClaudeHookResponse =
-  ajvDraft07.compile<SDKHookResponseMessage>(claudeHookResponseSchema);
-export const validateClaudeResult = ajvDraft07.compile<SDKResultMessage>(claudeResultSchema);
 export const validateResourcesReport = ajvDraft07.compile<ResourcesReport>(resourcesReportSchema);
 export const validateDifferentialReport =
   ajvDraft07.compile<DifferentialReport>(differentialReportSchema);

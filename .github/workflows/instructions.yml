@@ -22,6 +22,13 @@ on:
       - ".github/workflows/instructions.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read # Checkout base and head commits for instruction count benchmarks
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 jobs:
   instructions:
     name: Callgrind instruction counts against the base commit
@@ -32,6 +39,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
       - name: Install Valgrind and gungraun-runner

@@ -42,7 +42,7 @@ const sections: Section[] = [
   },
   ...oracle.symbols.map((lookup) => ({
     task: `04 Symbol Lookup (${lookup.query})`,
-    truth: `${COUNT.format(lookup.declarations.oracle_items.length)} JS/TS declarations named ${lookup.query} in the ${tsc} AST`,
+    truth: `${COUNT.format(lookup.declarations.oracle_items.length)} JS/TS declarations matching ${lookup.query} in the ${tsc} AST`,
     codemapTime: `${MILLISECONDS.format(symbolLookup(widgets, lookup.query).search_ms)} (render::symbol_search)`,
     comparisons: [...lookup.declarations.baselines, lookup.declarations.codemap],
   })),

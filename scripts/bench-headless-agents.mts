@@ -3,7 +3,8 @@
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -26,6 +27,7 @@ import {
 import { namesFile } from "./path-grading.mts";
 import {
   ajv2020,
+  validateAgyPluginList,
   validateAgyStreamEvent,
   validateBenchReport,
   validateHermesUsage,
@@ -36,6 +38,7 @@ import {
 import type {
   AgentBenchSummary,
   AgentId,
+  AgyPluginList,
   AgyPrintResult,
   AgentTasks,
   BenchAgents,
@@ -520,6 +523,81 @@ function gradeAnswer(
   };
 }
 
+export const EXTRA_GIT_EXCLUDES = [".codex/", ".agents/"] as const;
+
+export function antigravityPluginDir(repoDir: string): string {
+  return join(repoDir, ".agents", "plugins", "ast-codemap");
+}
+
+export function stageAntigravityPlugin(
+  targetRepoDir: string,
+  pluginSrcDir: string,
+  codemapBin: string,
+): string {
+  const agyPluginDir = antigravityPluginDir(targetRepoDir);
+  mkdirSync(agyPluginDir, { recursive: true });
+  cpSync(pluginSrcDir, agyPluginDir, { recursive: true });
+  cpSync(codemapBin, join(agyPluginDir, "scripts", "codemap-bin"));
+  return agyPluginDir;
+}
+
+export function cleanupBenchPluginDirs(repoDir: string): void {
+  rmSync(join(repoDir, ".codex"), { recursive: true, force: true });
+  rmSync(join(repoDir, ".agents"), { recursive: true, force: true });
+}
+
+export function assertAntigravityPluginState(plugins: AgyPluginList, mode: RunMode): void {
+  const globalCodemap = plugins.find((entry) => entry.name === "ast-codemap");
+  if (mode === "default" && globalCodemap?.enabled === true) {
+    throw new Error(
+      `Antigravity default baseline is contaminated: user-global ast-codemap plugin is enabled (${globalCodemap.path ?? "global"}). Disable it before running default baseline because agy CLI exposes no --no-user-plugins isolation flag.`,
+    );
+  }
+  if (mode === "codemap" && globalCodemap?.enabled === false) {
+    throw new Error(
+      `Antigravity codemap run cannot proceed while ast-codemap is explicitly disabled (${globalCodemap.path ?? "global"}). Re-enable or remove the conflicting global override first.`,
+    );
+  }
+}
+
+export function assertAntigravityInitTools(tools: readonly string[], mode: RunMode): void {
+  const codemapTools = tools.filter((tool) => tool.toLowerCase().includes("codemap"));
+  if (mode === "default" && codemapTools.length > 0) {
+    throw new Error(
+      `Antigravity default baseline exposed codemap tools in init.tools: ${codemapTools.join(", ")}`,
+    );
+  }
+  if (mode === "codemap" && codemapTools.length === 0) {
+    throw new Error(
+      "Antigravity codemap run exposed zero codemap tools in init.tools; staged .agents/plugins/ast-codemap plugin did not load.",
+    );
+  }
+}
+
+export function sanitizeHostPaths(
+  text: string,
+  roots: readonly { prefix: string; replacement: string }[] = [
+    { prefix: `file://${BASELINE_DIR}/`, replacement: "" },
+    { prefix: `file://${CODEMAP_DIR}/`, replacement: "" },
+    { prefix: `file://${REPO_ROOT}/`, replacement: "" },
+    { prefix: `${BASELINE_DIR}/`, replacement: "" },
+    { prefix: `${CODEMAP_DIR}/`, replacement: "" },
+    { prefix: `${REPO_ROOT}/`, replacement: "" },
+    { prefix: BASELINE_DIR, replacement: "." },
+    { prefix: CODEMAP_DIR, replacement: "." },
+    { prefix: REPO_ROOT, replacement: "." },
+    { prefix: homedir(), replacement: "~" },
+  ],
+): string {
+  let clean = text;
+  for (const { prefix, replacement } of roots) {
+    if (prefix.length > 0) {
+      clean = clean.replaceAll(prefix, replacement);
+    }
+  }
+  return clean;
+}
+
 function setupWorktrees(): void {
   console.log("\n[2/4] Setting up isolated baseline worktree...");
   cleanupWorktrees();
@@ -536,9 +614,7 @@ function setupWorktrees(): void {
 
   const excludePath = join(REACT_CORPUS, ".git", "info", "exclude");
   savedGitExclude = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "";
-  const extraExcludes = [".codex/", ".gemini/"].filter(
-    (entry) => !savedGitExclude?.includes(entry),
-  );
+  const extraExcludes = EXTRA_GIT_EXCLUDES.filter((entry) => !savedGitExclude?.includes(entry));
   if (extraExcludes.length > 0) {
     writeFileSync(excludePath, `${savedGitExclude.trimEnd()}\n${extraExcludes.join("\n")}\n`);
   }
@@ -551,10 +627,7 @@ function setupWorktrees(): void {
   mkdirSync(codexSkillDir, { recursive: true });
   cpSync(join(REPO_ROOT, "skills", "ast-codemap", "SKILL.md"), join(codexSkillDir, "SKILL.md"));
 
-  const agyPluginDir = join(CODEMAP_DIR, ".gemini", "plugins", "ast-codemap");
-  mkdirSync(agyPluginDir, { recursive: true });
-  cpSync(join(REPO_ROOT, "antigravity", "ast-codemap"), agyPluginDir, { recursive: true });
-  cpSync(CODEMAP_BIN, join(agyPluginDir, "scripts", "codemap-bin"));
+  stageAntigravityPlugin(CODEMAP_DIR, join(REPO_ROOT, "antigravity", "ast-codemap"), CODEMAP_BIN);
 
   console.log(`   Baseline worktree: ${BASELINE_DIR}`);
   console.log(`   Codemap corpus:    ${CODEMAP_DIR}`);
@@ -568,8 +641,7 @@ function cleanupWorktrees(): void {
   }
   execFileSync("git", ["-C", REACT_CORPUS, "worktree", "prune"], { stdio: "pipe" });
   rmSync(BENCH_TMP, { recursive: true, force: true });
-  rmSync(join(REACT_CORPUS, ".codex"), { recursive: true, force: true });
-  rmSync(join(REACT_CORPUS, ".gemini"), { recursive: true, force: true });
+  cleanupBenchPluginDirs(REACT_CORPUS);
   if (savedGitExclude !== null) {
     writeFileSync(join(REACT_CORPUS, ".git", "info", "exclude"), savedGitExclude);
     savedGitExclude = null;
@@ -678,7 +750,7 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
   const outputTokens = sum((usage) => usage.outputTokens);
   const totalTokens = freshInput + cacheRead + outputTokens;
   const freshTokens = freshInput + outputTokens;
-  const fullAnswer = result.result;
+  const fullAnswer = sanitizeHostPaths(result.result);
   const grade = gradeAnswer(task.id, fullAnswer);
 
   return {
@@ -772,7 +844,8 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
   const freshInput = totalInputAll - cachedInput;
   const totalTokens = totalInputAll + outputTokens;
   const freshTokens = freshInput + outputTokens;
-  const grade = gradeAnswer(task.id, lastMessage);
+  const cleanAnswer = sanitizeHostPaths(lastMessage);
+  const grade = gradeAnswer(task.id, cleanAnswer);
 
   return {
     agent: "codex",
@@ -788,9 +861,25 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
     codemap_tool_calls: codemapCalls,
     duration_ms: durationMs,
     ...grade,
-    answer: lastMessage,
-    answer_preview: lastMessage.slice(0, 260),
+    answer: cleanAnswer,
+    answer_preview: cleanAnswer.slice(0, 260),
   };
+}
+
+function listAntigravityPlugins(cwd: string, env: NodeJS.ProcessEnv): AgyPluginList {
+  const pluginListRaw = execFileSync("agy", ["plugin", "list", "--json"], {
+    cwd,
+    env,
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  const pluginList: unknown = JSON.parse(pluginListRaw);
+  if (!validateAgyPluginList(pluginList)) {
+    throw new Error(
+      `agy plugin list --json fails its schema: ${ajv2020.errorsText(validateAgyPluginList.errors)}`,
+    );
+  }
+  return pluginList;
 }
 
 async function runAntigravity(
@@ -801,7 +890,34 @@ async function runAntigravity(
   const cwd = mode === "codemap" ? CODEMAP_DIR : BASELINE_DIR;
 
   const env: NodeJS.ProcessEnv = { ...process.env };
+  let pluginList = listAntigravityPlugins(cwd, env);
+  const existingCodemap = pluginList.find((entry) => entry.name === "ast-codemap");
+  if (mode === "default" && existingCodemap?.enabled === true) {
+    execFileSync("agy", ["plugin", "disable", "ast-codemap"], {
+      cwd,
+      env,
+      stdio: "pipe",
+      timeout: 15_000,
+    });
+    pluginList = listAntigravityPlugins(cwd, env);
+  } else if (mode === "codemap" && existingCodemap?.enabled === false) {
+    execFileSync("agy", ["plugin", "enable", "ast-codemap"], {
+      cwd,
+      env,
+      stdio: "pipe",
+      timeout: 15_000,
+    });
+    pluginList = listAntigravityPlugins(cwd, env);
+  }
+  assertAntigravityPluginState(pluginList, mode);
+
   if (mode === "codemap") {
+    execFileSync("agy", ["plugin", "validate", antigravityPluginDir(cwd), "--strict"], {
+      cwd,
+      env,
+      encoding: "utf8",
+      timeout: 15_000,
+    });
     env["CODEMAP_PROJECT_DIR"] = CODEMAP_DIR;
   }
   const startedAt = performance.now();
@@ -822,6 +938,7 @@ async function runAntigravity(
 
   let result: AgyPrintResult | undefined;
   let model: string | undefined;
+  let initTools: string[] | undefined;
   let turns = 0;
   let toolCalls = 0;
   let codemapCalls = 0;
@@ -836,6 +953,7 @@ async function runAntigravity(
       }
       if (event.init !== undefined) {
         model = event.init.model;
+        initTools = event.init.tools;
       }
       const step = event.step_update;
       if (step !== undefined && step.state === "DONE") {
@@ -857,6 +975,10 @@ async function runAntigravity(
       }
     }
   }
+  if (initTools === undefined) {
+    throw new Error(`agy [${mode}/${task.id}] stream emitted no init event`);
+  }
+  assertAntigravityInitTools(initTools, mode);
   if (result === undefined) {
     throw new Error(`agy [${mode}/${task.id}] stream ended without a result event`);
   }
@@ -864,7 +986,7 @@ async function runAntigravity(
     throw new Error(`agy [${mode}/${task.id}] ended ${result.status}: ${result.error ?? ""}`);
   }
   const convId = result.conversation_id;
-  const fullAnswer = result.response;
+  const fullAnswer = sanitizeHostPaths(result.response);
   const usage = result.usage;
   if (
     usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
@@ -975,7 +1097,7 @@ async function runHermes(
   const totalTokens = freshInput + cachedInput + outputTokens;
   const freshTokens = freshInput + outputTokens;
   const costUsd = report.total_including_auxiliary?.estimated_cost_usd ?? report.estimated_cost_usd;
-  const fullAnswer = stdout.trim();
+  const fullAnswer = sanitizeHostPaths(stdout.trim());
   const grade = gradeAnswer(task.id, fullAnswer);
 
   return {
@@ -1027,17 +1149,6 @@ async function runWithRetry(
   }
 }
 
-async function runSequential<T>(
-  items: T[],
-  fn: (item: T) => Promise<void>,
-  idx = 0,
-): Promise<void> {
-  const item = items[idx];
-  if (item === undefined) return;
-  await fn(item);
-  return runSequential(items, fn, idx + 1);
-}
-
 function runOnce(
   agent: AgentId,
   task: BenchTask,
@@ -1052,31 +1163,92 @@ function runOnce(
   throw new Error(`No runner for agent ${String(agent)}`);
 }
 
-async function runAgentTask(
+async function recordRun(
   agent: AgentId,
   task: BenchTask,
+  mode: RunMode,
+  timeoutMs: number,
+  pinned: HermesModel | null,
+  progress: BenchProgress,
+): Promise<RunMetrics> {
+  const run = await runWithRetry(
+    () => runOnce(agent, task, mode, timeoutMs, pinned),
+    `${agent} / ${mode} / ${task.id}`,
+  );
+  agentRuns(progress.results, agent)[mode].set(
+    task.id,
+    mode === "codemap" ? { ...run, codemap: progress.codemap } : run,
+  );
+  await persistCheckpoint(progress);
+  return run;
+}
+
+async function runAntigravityMode(
+  mode: RunMode,
+  tasks: BenchTask[],
   timeoutMs: number,
   progress: BenchProgress,
 ): Promise<void> {
-  const modes: RunMode[] = agent === "hermes" ? ["codemap", "default"] : ["default", "codemap"];
-  let pinned: HermesModel | null = null;
-  await runSequential(modes, async (mode) => {
-    const run = await runWithRetry(
-      () => runOnce(agent, task, mode, timeoutMs, pinned),
-      `${agent} / ${mode} / ${task.id}`,
+  const targetCwd = mode === "codemap" ? CODEMAP_DIR : BASELINE_DIR;
+  let pluginList = listAntigravityPlugins(targetCwd, process.env);
+  const existing = pluginList.find((entry) => entry.name === "ast-codemap");
+  if (mode === "default" && existing?.enabled === true) {
+    execFileSync("agy", ["plugin", "disable", "ast-codemap"], {
+      cwd: targetCwd,
+      stdio: "pipe",
+      timeout: 15_000,
+    });
+    pluginList = listAntigravityPlugins(targetCwd, process.env);
+  } else if (mode === "codemap" && existing?.enabled === false) {
+    execFileSync("agy", ["plugin", "enable", "ast-codemap"], {
+      cwd: targetCwd,
+      stdio: "pipe",
+      timeout: 15_000,
+    });
+    pluginList = listAntigravityPlugins(targetCwd, process.env);
+  }
+  assertAntigravityPluginState(pluginList, mode);
+  await Promise.all(
+    tasks.map((task) => recordRun("antigravity", task, mode, timeoutMs, null, progress)),
+  );
+}
+
+async function runAgentTasks(
+  agent: AgentId,
+  tasks: BenchTask[],
+  timeoutMs: number,
+  progress: BenchProgress,
+): Promise<void> {
+  if (agent === "antigravity") {
+    await runAntigravityMode("default", tasks, timeoutMs, progress);
+    await runAntigravityMode("codemap", tasks, timeoutMs, progress);
+    return;
+  }
+  if (agent === "hermes") {
+    await Promise.all(
+      tasks.map(async (task) => {
+        const cmRun = await recordRun(agent, task, "codemap", timeoutMs, null, progress);
+        if (cmRun.provider === undefined || cmRun.model === undefined) {
+          throw new Error(`hermes / codemap / ${task.id} reported no provider or model`);
+        }
+        await recordRun(
+          agent,
+          task,
+          "default",
+          timeoutMs,
+          { provider: cmRun.provider, model: cmRun.model },
+          progress,
+        );
+      }),
     );
-    agentRuns(progress.results, agent)[mode].set(
-      task.id,
-      mode === "codemap" ? { ...run, codemap: progress.codemap } : run,
-    );
-    await persistCheckpoint(progress);
-    if (agent === "hermes" && mode === "codemap") {
-      if (run.provider === undefined || run.model === undefined) {
-        throw new Error(`hermes / codemap / ${task.id} reported no provider or model`);
-      }
-      pinned = { provider: run.provider, model: run.model };
-    }
-  });
+    return;
+  }
+  await Promise.all(
+    tasks.flatMap((task) => [
+      recordRun(agent, task, "default", timeoutMs, null, progress),
+      recordRun(agent, task, "codemap", timeoutMs, null, progress),
+    ]),
+  );
 }
 
 function summarizeAgent(
@@ -1204,7 +1376,18 @@ interface BenchProgress {
   selectedAgents: AgentId[];
 }
 
-async function persistCheckpoint({
+let checkpointChain: Promise<void> = Promise.resolve();
+
+function persistCheckpoint(progress: BenchProgress): Promise<BenchReport> {
+  const next = checkpointChain.then(() => writeCheckpoint(progress));
+  checkpointChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+async function writeCheckpoint({
   existingAgents,
   payloads,
   indexedFiles,
@@ -1339,6 +1522,14 @@ async function main(): Promise<void> {
   };
 
   let hermesInstalled = false;
+  let initialAgyCodemapEnabled: boolean | null = null;
+  if (selectedAgents.includes("antigravity")) {
+    const initialPlugins = listAntigravityPlugins(REPO_ROOT, process.env);
+    const entry = initialPlugins.find((plugin) => plugin.name === "ast-codemap");
+    if (entry !== undefined) {
+      initialAgyCodemapEnabled = entry.enabled;
+    }
+  }
   setupWorktrees();
   const failures: { agent: AgentId; error: string }[] = [];
   try {
@@ -1346,36 +1537,72 @@ async function main(): Promise<void> {
       `\n[3/4] Running headless benchmarks across [${selectedAgents.join(", ")}] on ${String(selectedTasks.length)} tasks...`,
     );
 
-    await runSequential(selectedAgents, async (agent) => {
-      try {
-        if (agent === "hermes") {
-          execFileSync("hermes", ["gateway", "ensure"], { stdio: "pipe", timeout: 30_000 });
-          execFileSync(
-            "hermes",
-            ["plugins", "install", "--enable", `file://${REPO_ROOT}#hermes/ast-codemap`],
-            { stdio: "pipe", timeout: 60_000 },
-          );
-          hermesInstalled = true;
-          execFileSync("hermes", ["gateway", "restart"], { stdio: "pipe", timeout: 30_000 });
+    await Promise.all(
+      selectedAgents.map(async (agent) => {
+        try {
+          if (agent === "hermes") {
+            execFileSync("hermes", ["gateway", "ensure"], { stdio: "pipe", timeout: 30_000 });
+            const installed = execFileSync(
+              "hermes",
+              ["plugins", "list", "--plain", "--no-bundled"],
+              {
+                encoding: "utf8",
+                timeout: 30_000,
+              },
+            );
+            if (
+              installed
+                .split("\n")
+                .some(
+                  (line) => line.trim().endsWith(" ast-codemap") || line.trim() === "ast-codemap",
+                )
+            ) {
+              execFileSync("hermes", ["plugins", "remove", "ast-codemap"], {
+                stdio: "pipe",
+                timeout: 30_000,
+              });
+            }
+            execFileSync(
+              "hermes",
+              ["plugins", "install", "--enable", `file://${REPO_ROOT}#hermes/ast-codemap`],
+              { stdio: "pipe", timeout: 60_000 },
+            );
+            hermesInstalled = true;
+            execFileSync("hermes", ["gateway", "restart", "-y", "--detach"], {
+              stdio: "pipe",
+              timeout: 30_000,
+            });
+          }
+          await runAgentTasks(agent, selectedTasks, opts.timeoutMs, progress);
+        } catch (err: unknown) {
+          failures.push({ agent, error: err instanceof Error ? err.message : String(err) });
         }
-        await runSequential(selectedTasks, (task) =>
-          runAgentTask(agent, task, opts.timeoutMs, progress),
-        );
-      } catch (err: unknown) {
-        failures.push({ agent, error: err instanceof Error ? err.message : String(err) });
-      }
-    });
+      }),
+    );
   } finally {
     try {
-      if (hermesInstalled) {
-        execFileSync("hermes", ["plugins", "remove", "ast-codemap"], {
-          stdio: "pipe",
-          timeout: 30_000,
-        });
-        execFileSync("hermes", ["gateway", "restart"], { stdio: "pipe", timeout: 30_000 });
+      if (initialAgyCodemapEnabled !== null) {
+        execFileSync(
+          "agy",
+          ["plugin", initialAgyCodemapEnabled ? "enable" : "disable", "ast-codemap"],
+          { stdio: "pipe", timeout: 15_000 },
+        );
       }
     } finally {
-      cleanupWorktrees();
+      try {
+        if (hermesInstalled) {
+          execFileSync("hermes", ["plugins", "remove", "ast-codemap"], {
+            stdio: "pipe",
+            timeout: 30_000,
+          });
+          execFileSync("hermes", ["gateway", "restart", "-y", "--detach"], {
+            stdio: "pipe",
+            timeout: 30_000,
+          });
+        }
+      } finally {
+        cleanupWorktrees();
+      }
     }
   }
 
@@ -1389,7 +1616,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error("\nBenchmark failed:", err);
-  process.exit(1);
-});
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
+  main().catch((err: unknown) => {
+    console.error("\nBenchmark failed:", err);
+    process.exit(1);
+  });
+}

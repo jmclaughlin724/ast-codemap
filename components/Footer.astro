@@ -2,12 +2,12 @@
 import { withBase } from "blume/components/islands/base-path.ts";
 import type { FooterConfig } from "blume/core/config-input.ts";
 import { resolveLocalizable } from "blume/core/localizable.ts";
+import Logo from "./Logo.astro";
 import { pluginRepository, pluginVersion } from "./scripts/measurements.ts";
 
 interface Props {
   footer?: FooterConfig | null;
   locale?: string;
-  site?: { title: string };
   navigation?: { repoUrl?: string };
   ui?: unknown;
 }
@@ -27,10 +27,11 @@ const columns = [
   {
     title: "Reference",
     links: [
+      { label: "Configuration", href: withBase("/configuration") },
       { label: "MCP Server Tools", href: withBase("/mcp-tools") },
       { label: "Lifecycle Hooks", href: withBase("/hooks") },
+      { label: "LSP Server", href: withBase("/lsp") },
       { label: "CLI Reference", href: withBase("/cli") },
-      { label: "Configuration", href: withBase("/configuration") },
     ],
   },
   {
@@ -68,17 +69,7 @@ const platforms = [
   <div class="grid gap-3 md:grid-cols-6 lg:grid-cols-12">
     <div class="co-card flex flex-col justify-between gap-8 p-6 md:col-span-3 lg:col-span-4">
       <div>
-        <a href={withBase("/")} class="inline-flex items-center gap-2.5 text-foreground no-underline">
-          <svg viewBox="0 0 32 32" width="28" height="28" fill="none" aria-hidden="true" class="size-7 shrink-0">
-            <rect width="32" height="32" rx="8" fill="var(--mark)" />
-            <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" stroke="#FFFFFF" stroke-opacity="0.14" />
-            <path d="M8.5 10.5 L14.5 16 L8.5 21.5" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M14.5 16 L20.5 11.5" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1.6" stroke-linecap="round" />
-            <circle cx="21.5" cy="11" r="2" fill="#FFFFFF" />
-            <rect x="17.5" y="18.2" width="7" height="4" rx="1.2" fill="var(--brand)" />
-          </svg>
-          <span class="font-display text-[18px] font-[600] tracking-[-0.03em]">ast-codemap</span>
-        </a>
+        <Logo site={{ title: "ast-codemap" }} showVersion={false} />
         <p class="co-body mt-3 max-w-[300px]">
           Local Rust AST import graph, blast radius, covering tests, CODEOWNERS, and git co-changes for AI coding agents.
         </p>

@@ -66,6 +66,9 @@ const micro = microRows();
           <button
             type="button"
             role="tab"
+            id={`cm-bd-task-tab-${task.id}`}
+            aria-controls="cm-bd-task-panel"
+            tabindex={task.id === selectedTask.id ? 0 : -1}
             data-bd-task={task.id}
             aria-selected={task.id === selectedTask.id ? "true" : "false"}
             data-default-score={task.withoutCodemap.score}
@@ -84,7 +87,7 @@ const micro = microRows();
         class="block h-auto w-full min-w-[600px]"
         id="cm-bd-acc-svg"
         viewBox="0 0 900 228"
-        role="img"
+        role="group"
         aria-label={`Grouped bar chart comparing finding accuracy of Default Glob/Grep search versus ast-codemap across ${tasks.length} engineering tasks`}
       >
         {gridLines.map((line) => (
@@ -99,20 +102,25 @@ const micro = microRows();
             data-bd-task={bar.task.id}
             role="button"
             tabindex="0"
-            aria-label={`Select ${bar.task.short}`}
+            aria-pressed={bar.task.id === selectedTask.id ? "true" : "false"}
           >
             <rect x={bar.x} y="10" width="150" height="208" rx="10" class="bar-bg" />
+            <text x={bar.x + 75} y="204" text-anchor="middle" class="cat-t">{bar.task.short}</text>
             <rect x={bar.x + 22} y={chartBaseY - bar.defaultHeight} width="42" height={bar.defaultHeight} rx="4" fill="var(--muted-foreground)" fill-opacity="0.55" />
             <text x={bar.x + 43} y={chartBaseY - bar.defaultHeight - 6} text-anchor="middle" class="val-def">{PERCENT.format(bar.task.withoutCodemap.pct)}</text>
             <rect x={bar.x + 82} y={chartBaseY - bar.codemapHeight} width="42" height={bar.codemapHeight} rx="4" fill="var(--brand)" />
             <text x={bar.x + 103} y={chartBaseY - bar.codemapHeight - 6} text-anchor="middle" class="val-cm">{PERCENT.format(bar.task.withCodemap.pct)}</text>
-            <text x={bar.x + 75} y="204" text-anchor="middle" class="cat-t">{bar.task.short}</text>
           </g>
         ))}
       </svg>
     </div>
 
-    <div class="co-hairgrid grid-cols-1 md:grid-cols-2">
+    <div
+      id="cm-bd-task-panel"
+      role="tabpanel"
+      aria-labelledby={`cm-bd-task-tab-${selectedTask.id}`}
+      class="co-hairgrid grid-cols-1 md:grid-cols-2"
+    >
       <article class="flex flex-col justify-between gap-4 p-5">
         <div class="flex items-baseline justify-between gap-3">
           <span class="co-label">Default Agent &middot; Glob / Grep / Read</span>
@@ -211,7 +219,15 @@ const micro = microRows();
               aria-label="Headless benchmark task filter"
             >
               {taskTabs.map((tab) => (
-                <button type="button" role="tab" data-bd-htask={tab.id} aria-selected={tab.id === selectedTaskTab.id ? "true" : "false"}>{tab.label}</button>
+                <button
+                  type="button"
+                  role="tab"
+                  id={`cm-bd-htask-tab-${tab.id}`}
+                  aria-controls="cm-bd-headless-panel"
+                  tabindex={tab.id === selectedTaskTab.id ? 0 : -1}
+                  data-bd-htask={tab.id}
+                  aria-selected={tab.id === selectedTaskTab.id ? "true" : "false"}
+                >{tab.label}</button>
               ))}
             </div>
             <div
@@ -221,12 +237,25 @@ const micro = microRows();
               aria-label="Token accounting mode"
             >
               {HEADLESS_METRIC_TABS.map((tab) => (
-                <button type="button" role="tab" data-bd-hmetric={tab.id} aria-selected={tab.id === selectedMetricTab.id ? "true" : "false"}>{tab.label}</button>
+                <button
+                  type="button"
+                  role="tab"
+                  id={`cm-bd-hmetric-tab-${tab.id}`}
+                  aria-controls="cm-bd-headless-panel"
+                  tabindex={tab.id === selectedMetricTab.id ? 0 : -1}
+                  data-bd-hmetric={tab.id}
+                  aria-selected={tab.id === selectedMetricTab.id ? "true" : "false"}
+                >{tab.label}</button>
               ))}
             </div>
           </div>
         </div>
 
+        <div
+          id="cm-bd-headless-panel"
+          role="tabpanel"
+          aria-labelledby={`cm-bd-htask-tab-${selectedTaskTab.id} cm-bd-hmetric-tab-${selectedMetricTab.id}`}
+        >
         {panels.map((panel) => (
           <div
             data-bd-hpanel-task={panel.task}
@@ -295,6 +324,7 @@ const micro = microRows();
             </div>
           </div>
         ))}
+        </div>
       </div>
     </div>
   </section>
@@ -370,7 +400,7 @@ const micro = microRows();
   .cm-rl-bd .cat-t { font: 600 12px/1 var(--blume-font-display); fill: var(--foreground); }
   .cm-rl-bd .val-def { font: 500 11px/1 var(--blume-font-mono); fill: var(--muted-foreground); }
   .cm-rl-bd .val-cm { font: 600 11px/1 var(--blume-font-mono); fill: var(--brand-ink); }
-  .cm-rl-bd dl dt { font: 500 10px/1.2 var(--blume-font-mono); text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.65; }
+  .cm-rl-bd dl dt { font: 500 10px/1.2 var(--blume-font-mono); text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.78; }
   .cm-rl-bd dl dd { margin: 4px 0 0; font: 600 13.5px/1.2 var(--blume-font-mono); }
 </style>
 

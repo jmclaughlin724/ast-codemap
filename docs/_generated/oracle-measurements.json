@@ -18,7 +18,7 @@
     {
       "tsconfig": "compiler/apps/playground/tsconfig.json",
       "code": 18003,
-      "message": "No inputs were found in config file '/Users/johnmclaughlin/projects/ast-codemap/target/bench/react/compiler/apps/playground/tsconfig.json'. Specified 'include' paths were '[\"next-env.d.ts\",\"**/*.ts\",\"**/*.tsx\",\".next/types/**/*.ts\"]' and 'exclude' paths were '[\"node_modules\",\"../../../**\"]'."
+      "message": "No inputs were found in config file 'compiler/apps/playground/tsconfig.json'. Specified 'include' paths were '[\"next-env.d.ts\",\"**/*.ts\",\"**/*.tsx\",\".next/types/**/*.ts\"]' and 'exclude' paths were '[\"node_modules\",\"../../../**\"]'."
     }
   ],
   "target": "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts",

@@ -19,7 +19,7 @@ related:
 
 The [post-edit hook](/hooks) reports these two problems as well. The server brings the index up to date before each answer, and the index reads files from disk. The diagnostics therefore describe the saved file, not unsaved edits.
 
-A file outside a git work tree, or in a work tree without `.codemap.toml`, gets no diagnostics.
+A file outside a git work tree, or in a work tree without `.codemap.toml` or `.codemap/config.toml`, gets no diagnostics.
 
 ## What it does not serve
 

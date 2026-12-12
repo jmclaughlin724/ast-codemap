@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: no-structure-question
-description: Answers a question that needs no repository structure without calling a codemap tool.
+description: Answers a question that needs no repository structure without calling any codemap MCP tool.
 tags: [negative]
 runs: 3
 context:
@@ -16,6 +16,36 @@ graders:
   - name: no-repo-map-call
     type: tool_used
     tool: mcp__plugin_ast-codemap_ast-codemap__repo_map
+    min: 0
+    max: 0
+    arm: both
+  - name: no-file-context-call
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__file_context
+    min: 0
+    max: 0
+    arm: both
+  - name: no-impact-call
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__impact
+    min: 0
+    max: 0
+    arm: both
+  - name: no-symbol-search-call
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__symbol_search
+    min: 0
+    max: 0
+    arm: both
+  - name: no-ownership-call
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__ownership
+    min: 0
+    max: 0
+    arm: both
+  - name: no-diagnostics-call
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__diagnostics
     min: 0
     max: 0
     arm: both

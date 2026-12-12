@@ -2,15 +2,20 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { withBase } from "blume/components/islands/base-path.ts";
+import antigravityHooks from "../antigravity/ast-codemap/hooks.json";
 import claudeHooks from "../claude/ast-codemap/hooks/hooks.json";
 import codexHooks from "../codex/ast-codemap/hooks/hooks.json";
 
 interface Props {
   compact?: boolean;
+  id?: string;
 }
 
-const { compact = false } = Astro.props;
-const uid = "cmp-" + Math.random().toString(36).slice(2, 8);
+const { compact = false, id } = Astro.props;
+const uid = id ?? (compact ? "cmp-setup-compact" : "cmp-setup");
+const antigravityEventCount = new Set(
+  Object.values(antigravityHooks).flatMap((group) => Object.keys(group)),
+).size;
 
 const readmeSource = readFileSync(join(process.cwd(), "README.md"), "utf8");
 
@@ -65,7 +70,7 @@ const AGENTS: [AgentPromptItem, ...AgentPromptItem[]] = [
     id: "antigravity",
     name: "Google Antigravity",
     shortName: "Antigravity",
-    badge: "agy plugin + MCP + skill",
+    badge: `Plugin + ${String(antigravityEventCount)} hook events`,
     icon: withBase("/agents/antigravity.svg"),
     file: "setup-ast-codemap-antigravity.prompt.txt",
     prompt: readReadmePrompt("<strong>Google Antigravity</strong>"),
@@ -119,12 +124,10 @@ const initial = AGENTS[0];
       type="button"
       data-cm-prompt-copy
       class="co-btn co-btn-ink shrink-0"
-      aria-label={`Copy ${initial.shortName} setup prompt`}
     >
       <img
         src={initial.icon}
         alt=""
-        aria-hidden="true"
         width="16"
         height="16"
         data-no-zoom
@@ -187,7 +190,6 @@ const initial = AGENTS[0];
         <img
           src={agent.icon}
           alt=""
-          aria-hidden="true"
           width="20"
           height="20"
           data-no-zoom
@@ -236,7 +238,6 @@ const initial = AGENTS[0];
           <img
             src={initial.icon}
             alt=""
-            aria-hidden="true"
             width="14"
             height="14"
             data-no-zoom
@@ -253,19 +254,18 @@ const initial = AGENTS[0];
             type="button"
             data-cm-prompt-term-copy
             class="co-mono inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] border border-terminal-line bg-white/[0.04] px-2.5 py-1 text-[11.5px] text-terminal-foreground transition-colors hover:bg-white/[0.1]"
-            aria-label={`Copy ${initial.shortName} setup prompt`}
+            aria-label={`Copy ${initial.shortName} prompt`}
           >
             <span data-cm-prompt-term-copy-label>Copy</span>
           </button>
         </div>
       </div>
-      <div
+      <section
         data-cm-prompt-body
         class="co-mono max-h-[280px] overflow-auto px-4 py-3.5 text-[12.5px] leading-[1.68] whitespace-pre-wrap text-terminal-foreground"
         tabindex="0"
-        role="region"
         aria-label="Copyable AI agent setup prompt text"
-      >{initial.prompt}</div>
+      >{initial.prompt}</section>
     </div>
   </details>
 </section>

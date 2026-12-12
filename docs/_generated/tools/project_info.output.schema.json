@@ -1,16 +1,59 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "root": {
+      "type": "string"
+    },
+    "git": {
+      "$ref": "#/$defs/GitState"
+    },
+    "languages": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      }
+    },
+    "other_files": {
+      "description": "Non-ignored work-tree files without an AST extractor (docs, glossaries, configs, assets),\ntracked for `file_context`, `ownership`, `impact`, and `PreEdit`.",
+      "type": "integer"
+    },
+    "manifests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ManifestInfo"
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": ["root", "git", "languages", "other_files", "manifests", "truncated"],
   "$defs": {
     "GitState": {
       "type": "object",
       "properties": {
         "branch": {
           "description": "Current branch, or `None` when HEAD is detached or unborn.",
-          "type": ["string", "null"]
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "head": {
           "description": "Abbreviated HEAD commit.",
-          "type": ["string", "null"]
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "changed_files": {
           "description": "Files with staged, unstaged, or untracked changes.",
@@ -33,11 +76,25 @@
           "type": "string"
         },
         "name": {
-          "type": ["string", "null"]
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "runner": {
           "description": "Package manager or runner declared by the manifest (`pnpm`, `cargo`, `go`, ...).",
-          "type": ["string", "null"]
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "scripts": {
           "type": "array",
@@ -59,7 +116,14 @@
         },
         "error": {
           "description": "Why the manifest could not be read; the fields above are then empty.",
-          "type": ["string", "null"]
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -85,36 +149,5 @@
       },
       "required": ["name", "command"]
     }
-  },
-  "type": "object",
-  "properties": {
-    "root": {
-      "type": "string"
-    },
-    "git": {
-      "$ref": "#/$defs/GitState"
-    },
-    "languages": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "integer",
-        "format": "int64"
-      }
-    },
-    "other_files": {
-      "description": "Non-ignored work-tree files without an AST extractor (docs, glossaries, configs, assets),\ntracked for `file_context`, `ownership`, `impact`, and `PreEdit`.",
-      "type": "integer",
-      "format": "int64"
-    },
-    "manifests": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ManifestInfo"
-      }
-    },
-    "truncated": {
-      "type": "boolean"
-    }
-  },
-  "required": ["root", "git", "languages", "other_files", "manifests", "truncated"]
+  }
 }

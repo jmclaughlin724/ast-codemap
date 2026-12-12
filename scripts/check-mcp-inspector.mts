@@ -1,6 +1,6 @@
 #!/usr/bin/env oxnode
 
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -23,15 +23,25 @@ if (!existsSync(CODEMAP)) {
   throw new Error(`${CODEMAP} is missing; run cargo build --release --locked`);
 }
 
-function inspector(args: string[]): unknown {
-  return JSON.parse(
-    execFileSync("npx", ["-y", INSPECTOR, "--cli", CODEMAP, "mcp", ...args], {
-      cwd: REPO_ROOT,
-      encoding: "utf8",
-      maxBuffer: MAX_OUTPUT_BYTES,
-      stdio: ["ignore", "pipe", "inherit"],
-    }),
-  );
+function inspector(args: string[]): { json: unknown; stderr: string } {
+  const result = spawnSync("npx", ["-y", INSPECTOR, "--cli", CODEMAP, "mcp", ...args], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    maxBuffer: MAX_OUTPUT_BYTES,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (result.error !== undefined) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `${INSPECTOR} ${args.join(" ")} exited ${String(result.status)}:\n${result.stderr}`,
+    );
+  }
+  return {
+    json: JSON.parse(result.stdout),
+    stderr: result.stderr,
+  };
 }
 
 const published = readdirSync(TOOLS_DIR)
@@ -39,7 +49,19 @@ const published = readdirSync(TOOLS_DIR)
   .map((name) => name.slice(0, -".input.schema.json".length))
   .toSorted();
 
-const listed = ListToolsResultSchema.safeParse(inspector(["--method", "tools/list"]));
+const listResult = inspector(["--method", "tools/list", "--strict"]);
+if (listResult.stderr.trim() !== "") {
+  const hasStrictFailure =
+    listResult.stderr.includes("Warning:") ||
+    listResult.stderr.includes("Error:") ||
+    !listResult.stderr.includes("0 errors, 0 warnings");
+  if (hasStrictFailure) {
+    throw new Error(
+      `${INSPECTOR} --strict reported schema errors or warnings:\n${listResult.stderr.trim()}`,
+    );
+  }
+}
+const listed = ListToolsResultSchema.safeParse(listResult.json);
 if (!listed.success) {
   throw new Error(`tools/list returned no MCP tool list: ${listed.error.message}`);
 }
@@ -73,9 +95,15 @@ for (const name of published) {
     }
     toolArgs.push(`${key}=${value}`);
   }
-  const call = CallToolResultSchema.safeParse(
-    inspector(["--method", "tools/call", "--tool-name", name, "--tool-arg", ...toolArgs]),
-  );
+  const callResult = inspector([
+    "--method",
+    "tools/call",
+    "--tool-name",
+    name,
+    "--tool-arg",
+    ...toolArgs,
+  ]);
+  const call = CallToolResultSchema.safeParse(callResult.json);
   if (!call.success) {
     failures.push(`${name}: the result is no MCP tool result: ${call.error.message}`);
     continue;

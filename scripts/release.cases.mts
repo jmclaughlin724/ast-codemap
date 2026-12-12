@@ -1,0 +1,332 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
+import { REPO_ROOT } from "./generated-inputs.mts";
+import {
+  VERIFY_NPM_SCRIPTS,
+  cutWorkflowPlan,
+  marketplacePinCommitMessage,
+  verifyBenchmarks,
+} from "./release.mts";
+import type {
+  AgentBenchSummary,
+  AgentId,
+  BenchReport,
+  RunMetrics,
+  TaskComparison,
+  TaskId,
+} from "./report-types.ts";
+
+function sampleRun(agent: AgentId, mode: "default" | "codemap", task: TaskId): RunMetrics {
+  return {
+    agent,
+    mode,
+    task,
+    total_tokens: 150,
+    fresh_tokens: 50,
+    fresh_input_tokens: 30,
+    cached_input_tokens: 100,
+    output_tokens: 20,
+    turns: 2,
+    duration_ms: 1000,
+    recall_pct: 100,
+    graded_against: "oracle-v1",
+  };
+}
+
+function sampleComparison(agent: AgentId, task: TaskId): TaskComparison {
+  return {
+    default: sampleRun(agent, "default", task),
+    codemap: sampleRun(agent, "codemap", task),
+  };
+}
+
+function sampleAgent(id: AgentId): AgentBenchSummary {
+  return {
+    id,
+    name: id,
+    logo: `/agents/${id}.svg`,
+    cli: id,
+    cli_version: "1.0.0",
+    completed_task_count: 3,
+    aggregate: {
+      default_total_tokens: 450,
+      codemap_total_tokens: 450,
+      total_reduction_pct: 0,
+      total_ratio: 1,
+      default_fresh_tokens: 150,
+      codemap_fresh_tokens: 150,
+      fresh_reduction_pct: 0,
+      fresh_ratio: 1,
+      default_turns: 6,
+      codemap_turns: 6,
+      default_duration_ms: 3000,
+      codemap_duration_ms: 3000,
+    },
+    tasks: {
+      blast_radius: sampleComparison(id, "blast_radius"),
+      package_map: sampleComparison(id, "package_map"),
+      symbol_lookup: sampleComparison(id, "symbol_lookup"),
+    },
+  };
+}
+
+function sampleBenchReport(): BenchReport {
+  return {
+    generated_at: "2026-12-11T00:00:00Z",
+    corpus: {
+      repo: "facebook/react",
+      commit: "abc123",
+      indexed_files: 100,
+    },
+    codemap: {
+      version: "codemap 0.4.0",
+      sha256: "0000",
+    },
+    tasks: [
+      { id: "blast_radius", label: "Blast Radius", short: "01" },
+      { id: "package_map", label: "Package Map", short: "02" },
+      { id: "symbol_lookup", label: "Symbol Lookup", short: "03" },
+    ],
+    payloads: {
+      tokenizer: "o200k_base",
+      blast_radius: {
+        default_bytes: 10,
+        default_tokens_o200k: 5,
+        default_tokens_cl100k: 5,
+        codemap_bytes: 5,
+        codemap_tokens_o200k: 2,
+        codemap_tokens_cl100k: 2,
+        codemap_impact_bytes: 5,
+        codemap_impact_tokens_o200k: 2,
+        codemap_impact_tokens_cl100k: 2,
+      },
+      package_map: {
+        file_count: 10,
+        default_bytes: 10,
+        default_tokens_o200k: 5,
+        default_tokens_cl100k: 5,
+        codemap_bytes: 5,
+        codemap_tokens_o200k: 2,
+        codemap_tokens_cl100k: 2,
+      },
+      symbol_lookup: {
+        default_lines: 10,
+        default_bytes: 10,
+        default_tokens_o200k: 5,
+        default_tokens_cl100k: 5,
+        codemap_decls: 2,
+        codemap_bytes: 5,
+        codemap_tokens_o200k: 2,
+        codemap_tokens_cl100k: 2,
+      },
+    },
+    agents: {
+      claude: sampleAgent("claude"),
+      codex: sampleAgent("codex"),
+      antigravity: sampleAgent("antigravity"),
+      hermes: sampleAgent("hermes"),
+    },
+  };
+}
+
+const SAMPLE_WIDGETS: VisualWidgets = {
+  corpus: {
+    repo: "facebook/react",
+    commit: "abc123",
+    indexed_files: 100,
+    index_db_bytes: 1024,
+    import_edges: 200,
+  },
+  blast_radius: {
+    path: "a.ts",
+    impact_ms: 1,
+    impact_json_bytes: 100,
+  },
+  hubs: {
+    focus: "src",
+    limit: 5,
+    map_ms: 1,
+  },
+  symbols: [],
+  coupling: {
+    commits: 1,
+    pairs: 1,
+    found_pairs: 1,
+    false_pairs: 0,
+    recall_pct: 100,
+    git_log_pairs: 1,
+    git_log_false_pairs: 0,
+    git_log_recall_pct: 100,
+    git_log_calls: 1,
+    ownership_ms: 1,
+    strongest_pair: {
+      a: "a.ts",
+      b: "b.ts",
+      degree: 100,
+      shared_revisions: 1,
+      average_revisions: 1,
+    },
+  },
+  languages: ["TypeScript"],
+  micro: [],
+};
+
+void test("cutWorkflowPlan waits on tag SHA for release.yml and post-pin SHA for ci.yml and docs.yml", () => {
+  const plan = cutWorkflowPlan({
+    prePinHead: "aaaa1111",
+    pinnedHead: "bbbb2222",
+    cutStartMs: 1000,
+    pinPushMs: 3000,
+    publishedAtMs: 2500,
+  });
+  assert.equal(plan.release.sha, "aaaa1111");
+  assert.equal(plan.release.minCreatedAtMs, 1000);
+  assert.equal(plan.docs.sha, "bbbb2222");
+  assert.equal(plan.docs.minCreatedAtMs, 3000);
+  assert.equal(plan.ci.sha, "bbbb2222");
+  assert.equal(plan.ci.minCreatedAtMs, 3000);
+
+  assert.throws(
+    () => {
+      cutWorkflowPlan({
+        prePinHead: "aaaa1111",
+        pinnedHead: "aaaa1111",
+        cutStartMs: 1000,
+        pinPushMs: 2000,
+        publishedAtMs: 1500,
+      });
+    },
+    (err: unknown) => err instanceof Error && err.message.includes("did not advance HEAD"),
+  );
+});
+
+void test("marketplacePinCommitMessage omits personal email and author trailer", () => {
+  const message = marketplacePinCommitMessage("v0.4.0");
+  assert.equal(message, "chore(release): pin the marketplaces to v0.4.0");
+  assert.equal(message.includes("@"), false);
+  assert.equal(message.includes("Authored by:"), false);
+});
+
+void test("verifyBenchmarks passes on complete data and rejects missing breakdown, grading, or quota skips", () => {
+  const valid = sampleBenchReport();
+  assert.doesNotThrow(() => {
+    verifyBenchmarks("0.4.0", valid, SAMPLE_WIDGETS);
+  });
+
+  const missingGrading = sampleBenchReport();
+  const claudeBlast = missingGrading.agents.claude?.tasks.blast_radius?.default;
+  if (claudeBlast !== undefined && claudeBlast !== null) {
+    delete claudeBlast.graded_against;
+  }
+  assert.throws(
+    () => {
+      verifyBenchmarks("0.4.0", missingGrading, SAMPLE_WIDGETS);
+    },
+    (err: unknown) => err instanceof Error && err.message.includes("missing graded_against"),
+  );
+
+  const missingBreakdown = sampleBenchReport();
+  const codexBlast = missingBreakdown.agents.codex?.tasks.blast_radius?.codemap;
+  if (codexBlast !== undefined && codexBlast !== null) {
+    delete codexBlast.fresh_input_tokens;
+  }
+  assert.throws(
+    () => {
+      verifyBenchmarks("0.4.0", missingBreakdown, SAMPLE_WIDGETS);
+    },
+    (err: unknown) =>
+      err instanceof Error && err.message.includes("missing complete token breakdown"),
+  );
+
+  const quotaSkipped = sampleBenchReport();
+  if (quotaSkipped.agents.codex?.tasks.symbol_lookup !== undefined) {
+    quotaSkipped.agents.codex.tasks.symbol_lookup.quota_limited = true;
+    quotaSkipped.agents.codex.tasks.symbol_lookup.codemap = null;
+  }
+  assert.throws(
+    () => {
+      verifyBenchmarks("0.4.0", quotaSkipped, SAMPLE_WIDGETS);
+    },
+    (err: unknown) => err instanceof Error && err.message.includes("quota_limited"),
+  );
+
+  const wrongVersion = sampleBenchReport();
+  wrongVersion.codemap = { version: "codemap 0.3.9", sha256: "0000" };
+  assert.throws(
+    () => {
+      verifyBenchmarks("0.4.0", wrongVersion, SAMPLE_WIDGETS);
+    },
+    (err: unknown) => err instanceof Error && err.message.includes("codemap.version"),
+  );
+});
+
+function extractNpmRunScripts(workflowText: string): string[] {
+  const found = new Set<string>();
+  const marker = "npm run ";
+  let cursor = workflowText.indexOf(marker);
+  while (cursor >= 0) {
+    const start = cursor + marker.length;
+    let end = start;
+    while (end < workflowText.length) {
+      const ch = workflowText.charAt(end);
+      const isNameChar =
+        (ch >= "a" && ch <= "z") ||
+        (ch >= "A" && ch <= "Z") ||
+        (ch >= "0" && ch <= "9") ||
+        ch === ":" ||
+        ch === "-" ||
+        ch === "_";
+      if (!isNameChar) {
+        break;
+      }
+      end += 1;
+    }
+    const name = workflowText.slice(start, end);
+    if (name.length > 0) {
+      found.add(name);
+    }
+    cursor = workflowText.indexOf(marker, end);
+  }
+  return [...found].toSorted();
+}
+
+void test("release:verify executes every npm run script gated in .github/workflows/ci.yml", () => {
+  const ciYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8");
+  const ciScripts = extractNpmRunScripts(ciYml);
+  assert.ok(ciScripts.length > 0, "Expected npm run commands in .github/workflows/ci.yml");
+
+  const missingFromList = ciScripts.filter((script) => !VERIFY_NPM_SCRIPTS.includes(script));
+  assert.deepEqual(
+    missingFromList,
+    [],
+    `ci.yml runs npm scripts missing from VERIFY_NPM_SCRIPTS: ${missingFromList.join(", ")}`,
+  );
+
+  const releaseSource = readFileSync(join(REPO_ROOT, "scripts", "release.mts"), "utf8");
+  const cmdVerifyStart = releaseSource.indexOf("function cmdVerify(");
+  const cmdVerifyEnd = releaseSource.indexOf("interface WaitWorkflowArgs", cmdVerifyStart);
+  assert.ok(cmdVerifyStart >= 0 && cmdVerifyEnd > cmdVerifyStart);
+  const cmdVerifyBody = releaseSource.substring(cmdVerifyStart, cmdVerifyEnd);
+
+  for (const script of ciScripts) {
+    if (script === "check:repository") {
+      assert.ok(
+        cmdVerifyBody.includes("verifyRepositoryFiles("),
+        "cmdVerify must call verifyRepositoryFiles()",
+      );
+    } else if (script === "check:diagnostics") {
+      assert.ok(
+        cmdVerifyBody.includes("verifySelfDiagnostics("),
+        "cmdVerify must call verifySelfDiagnostics()",
+      );
+    } else {
+      assert.ok(
+        cmdVerifyBody.includes(`"${script}"`),
+        `cmdVerify must invoke npm script "${script}"`,
+      );
+    }
+  }
+});

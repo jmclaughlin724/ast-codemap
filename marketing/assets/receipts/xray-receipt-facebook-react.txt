@@ -1,18 +1,18 @@
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ AST-CODEMAP REPO X-RAY RECEIPT · facebook/react                          │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ AST FILES: 3674   |   TRACKED: 236                                       │
-│ QUERY TIME: 543 ms   |   LANGUAGES: TYPESCRIPT · JAVASCRIPT · RUST       │
+│ AST FILES: 3674   |   TRACKED: 7280                                      │
+│ 4 CLI CALLS: 487 ms   |   LANGUAGES: JAVASCRIPT · TYPESCRIPT · RUST      │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ TOP 5 PAGERANK ARCHITECTURAL HUBS                                        │
-│   #1 compiler/packages/snap/src/sprout/shared-runtime.ts (546 direct · 5 │
+│   #1 packages/snap/src/sprout/shared-runtime.ts (546 direct · 549 reach) │
 │   #2 packages/internal-test-utils/index.js (242 direct · 259 reach)      │
-│   #3 compiler/crates/react_compiler_hir/src/lib.rs (84 direct · 98 reach │
-│   #4 compiler/packages/babel-plugin-react-compiler/src/HIR/HIR.ts (51 di │
-│   #5 compiler/crates/react_compiler_diagnostics/src/lib.rs (59 direct ·  │
+│   #3 crates/react_compiler_hir/src/lib.rs (84 direct · 98 reach)         │
+│   #4 babel-plugin-react-compiler/src/HIR/HIR.ts (51 direct · 160 reach)  │
+│   #5 react_compiler_diagnostics/src/lib.rs (59 direct · 112 reach)       │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ HOTSPOT: compiler/packages/snap/src/sprout/shared-runtime.ts -> 549 deps │
+│ HOTSPOT: snap/src/sprout/shared-runtime.ts -> 549 deps · 201 tests       │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ HEALTH: 1 cycles · 0 boundary errs · 157 unresolved                      │
+│ HEALTH: 1 cycles · 0 boundary errs · 153 unresolved                      │
 │ Generate yours: codemap init --local && codemap map                      │
 └──────────────────────────────────────────────────────────────────────────┘

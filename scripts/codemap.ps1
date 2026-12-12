@@ -3,6 +3,15 @@ $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Root = Split-Path -Parent $ScriptDir
 
+if ($env:CODEMAP_BIN -and $env:CODEMAP_BIN -ne $MyInvocation.MyCommand.Path) {
+  if (-not (Test-Path -LiteralPath $env:CODEMAP_BIN -PathType Leaf)) {
+    [Console]::Error.WriteLine("codemap: CODEMAP_BIN does not exist: $($env:CODEMAP_BIN)")
+    exit 1
+  }
+  & $env:CODEMAP_BIN @args
+  exit $LASTEXITCODE
+}
+
 $BundledBin = Join-Path $ScriptDir "codemap-bin.exe"
 if (Test-Path -LiteralPath $BundledBin -PathType Leaf) {
   & $BundledBin @args
@@ -64,14 +73,46 @@ if (-not (Test-Path -LiteralPath $PluginJson -PathType Leaf)) {
 $Manifest = $null
 if (Test-Path -LiteralPath $PluginJson -PathType Leaf) {
   $Manifest = Get-Content -Raw -LiteralPath $PluginJson | ConvertFrom-Json
-  $RepoUrl = $Manifest.repository
+  if ($Manifest.repository -is [string]) {
+    $RepoUrl = $Manifest.repository
+  } elseif ($null -ne $Manifest.repository -and $null -ne $Manifest.repository.url) {
+    $RepoUrl = [string]$Manifest.repository.url
+  }
+  if ($RepoUrl) {
+    $RepoUrl = $RepoUrl.TrimEnd("/")
+    if ($RepoUrl.EndsWith(".git")) {
+      $RepoUrl = $RepoUrl.Substring(0, $RepoUrl.Length - 4)
+    }
+  }
 }
 if (Test-Path -LiteralPath $CargoToml -PathType Leaf) {
+  $inPackage = $false
   foreach ($line in (Get-Content -LiteralPath $CargoToml)) {
     $trimmed = $line.Trim()
-    if ($trimmed.StartsWith('version = "') -and $trimmed.EndsWith('"')) {
-      $PkgVer = $trimmed.Substring(11, $trimmed.Length - 12)
-      break
+    if (-not $trimmed -or $trimmed.StartsWith("#")) {
+      continue
+    }
+    if ($trimmed.StartsWith("[")) {
+      $hashIdx = $trimmed.IndexOf("#")
+      $header = if ($hashIdx -ge 0) { $trimmed.Substring(0, $hashIdx).Trim() } else { $trimmed }
+      $inPackage = ($header -eq "[package]")
+      continue
+    }
+    if ($inPackage -and $trimmed.StartsWith("version")) {
+      $rest = $trimmed.Substring(7)
+      if ($rest.Length -gt 0 -and ($rest[0] -eq '=' -or [char]::IsWhiteSpace($rest[0]))) {
+        $rest = $rest.TrimStart()
+        if ($rest.StartsWith("=")) {
+          $rest = $rest.Substring(1).TrimStart()
+          if ($rest.StartsWith('"')) {
+            $endQuote = $rest.IndexOf('"', 1)
+            if ($endQuote -gt 1) {
+              $PkgVer = $rest.Substring(1, $endQuote - 1)
+              break
+            }
+          }
+        }
+      }
     }
   }
 } elseif ($null -ne $Manifest) {
@@ -196,19 +237,19 @@ if ($env:CODEMAP_BUILD_FROM_SOURCE) {
 }
 
 if (-not $SourceBuild) {
-  $ReleaseBin = Join-Path $DataDir "bin\v$PkgVer\codemap.exe"
-  if ($PkgVer -and (Test-Path -LiteralPath $ReleaseBin -PathType Leaf)) {
-    & $ReleaseBin @args
-    exit $LASTEXITCODE
-  }
-
   $FoundCmd = Get-Command codemap.exe -ErrorAction SilentlyContinue
-  if ($null -ne $FoundCmd -and $FoundCmd.Source -ne $BundledBin) {
+  if ($null -ne $FoundCmd -and $FoundCmd.Source -ne $BundledBin -and $FoundCmd.Source -ne $MyInvocation.MyCommand.Path) {
     $verOut = (& $FoundCmd.Source --version 2>$null)
     if (-not $PkgVer -or ($verOut -eq "codemap $PkgVer")) {
       & $FoundCmd.Source @args
       exit $LASTEXITCODE
     }
+  }
+
+  $ReleaseBin = Join-Path $DataDir "bin\v$PkgVer\codemap.exe"
+  if ($PkgVer -and (Test-Path -LiteralPath $ReleaseBin -PathType Leaf)) {
+    & $ReleaseBin @args
+    exit $LASTEXITCODE
   }
 
   if (-not $env:CODEMAP_NO_DOWNLOAD) {
@@ -220,7 +261,7 @@ if (-not $SourceBuild) {
 }
 
 if (-not (Test-Path -LiteralPath $CargoToml -PathType Leaf)) {
-  [Console]::Error.WriteLine("codemap: no codemap $PkgVer binary for this plugin: none is cached in $DataDir\bin, no ``codemap`` on PATH reports ``codemap $PkgVer``, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: $RepoUrl/releases/tag/v$PkgVer)")
+  [Console]::Error.WriteLine("codemap: no codemap $PkgVer binary for this plugin: no ``codemap`` on PATH reports ``codemap $PkgVer``, none is cached in $DataDir\bin, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: $RepoUrl/releases/tag/v$PkgVer)")
   exit 1
 }
 
@@ -229,7 +270,11 @@ if ($null -eq $CargoCmd) {
   exit 1
 }
 
-& cmd.exe /c "cargo build --release --quiet --manifest-path `"$CargoToml`" 1>&2"
+if ($env:OS -eq "Windows_NT") {
+  & cmd.exe /c "cargo build --release --locked --quiet --manifest-path `"$CargoToml`" 1>&2"
+} else {
+  & cargo build --release --locked --quiet --manifest-path $CargoToml | ForEach-Object { [Console]::Error.WriteLine($_) }
+}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $LocalBin @args
 exit $LASTEXITCODE

@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, path::Path};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use cargo_metadata::Metadata;
 use deno_package_json::PackageJsonBins;
 use nodejs_package_json::{ImportExportField, PackageJson, WorkspacesField};
@@ -73,30 +73,32 @@ fn npm(root: &Path, rel: &str) -> Result<ManifestInfo> {
             .map(|(name, command)| Script { name, command })
             .collect();
     }
-    let bins = deno_package_json::PackageJson::load_from_string(abs.clone(), &raw)
-        .map_err(anyhow::Error::from)
-        .and_then(|deno_pkg| Ok(deno_pkg.resolve_bins()?));
-    let pkg_dir = abs.parent().unwrap_or(root);
-    match bins {
-        Ok(PackageJsonBins::Directory(d)) => {
-            let display = d
-                .strip_prefix(pkg_dir)
-                .ok()
-                .and_then(rel_string)
-                .unwrap_or_else(|| d.display().to_string());
-            info.entry_points.push(format!("bin: {display}"));
-        }
-        Ok(PackageJsonBins::Bins(m)) => {
-            for (k, p) in m {
-                let display = p
+    if raw.contains("\"bin\"") {
+        let bins = deno_package_json::PackageJson::load_from_string(abs.clone(), &raw)
+            .map_err(anyhow::Error::from)
+            .and_then(|deno_pkg| Ok(deno_pkg.resolve_bins()?));
+        let pkg_dir = abs.parent().unwrap_or(root);
+        match bins {
+            Ok(PackageJsonBins::Directory(d)) => {
+                let display = d
                     .strip_prefix(pkg_dir)
                     .ok()
                     .and_then(rel_string)
-                    .unwrap_or_else(|| p.display().to_string());
-                info.entry_points.push(format!("bin {k}: {display}"));
+                    .unwrap_or_else(|| d.display().to_string());
+                info.entry_points.push(format!("bin: {display}"));
             }
+            Ok(PackageJsonBins::Bins(m)) => {
+                for (k, p) in m {
+                    let display = p
+                        .strip_prefix(pkg_dir)
+                        .ok()
+                        .and_then(rel_string)
+                        .unwrap_or_else(|| p.display().to_string());
+                    info.entry_points.push(format!("bin {k}: {display}"));
+                }
+            }
+            Err(e) => info.error = Some(format!("reading the bin field of {rel}: {e:#}")),
         }
-        Err(e) => info.error = Some(format!("reading the bin field of {rel}: {e:#}")),
     }
     if let Some(m) = v.main {
         info.entry_points.push(format!("main: {}", m.display()));
@@ -181,11 +183,6 @@ fn golang(root: &Path, rel: &str, go_files: &[(String, bool)]) -> Result<Manifes
     let mut info = manifest(rel, ManifestKind::Go);
     info.runner = Some("go".into());
     let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
-    if rel.ends_with("go.work") {
-        return Err(anyhow!(
-            "go.work has no upstream Rust parser crate on crates.io (gomod-parser parses go.mod only)"
-        ));
-    }
     let parsed = go::parse_go_mod(dir, &text).with_context(|| format!("parsing {rel}"))?;
     info.name = parsed.module;
     info.entry_points = go::main_packages(root, go_files, dir)
@@ -295,9 +292,9 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
             }
         }
     }
-    let mut pkg_stmt = store
-        .conn()
-        .prepare("SELECT DISTINCT package FROM files WHERE package LIKE '%package.json'")?;
+    let mut pkg_stmt = store.conn().prepare(
+        "SELECT path FROM files WHERE path = 'package.json' OR path LIKE '%/package.json' ORDER BY path",
+    )?;
     let pkg_paths: Vec<String> = pkg_stmt
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
@@ -314,7 +311,9 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
         if let Some(m) = v.main {
             raw_paths.push(m.to_string_lossy().into_owned());
         }
-        if let Ok(deno_pkg) = deno_package_json::PackageJson::load_from_string(abs.clone(), &text)
+        if text.contains("\"bin\"")
+            && let Ok(deno_pkg) =
+                deno_package_json::PackageJson::load_from_string(abs.clone(), &text)
             && let Ok(PackageJsonBins::Bins(m)) = deno_pkg.resolve_bins()
         {
             for p in m.into_values() {
