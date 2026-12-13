@@ -145,7 +145,6 @@ dependencies = [
  "rayon",
  "rmcp",
  "rusqlite",
- "schemars 0.8.22",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -1533,7 +1532,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23347fa4a29a440eebf045d0bc21da465c0dc70434c2a4bcdfcc658f16c9e27e"
 dependencies = [
  "bstr",
- "hashbrown 0.17.2",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]
