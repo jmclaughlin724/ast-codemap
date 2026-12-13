@@ -3,20 +3,30 @@ import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { strictEqual } from "node:assert/strict";
+import { BUILTIN_TOOL_NAMES, HOOK_EVENTS } from "@anthropic-ai/claude-agent-sdk";
 import YAML from "yaml";
 import { REPO_ROOT } from "./generated-inputs.mts";
+import {
+  buildAntigravityHooksManifest,
+  buildClaudeHooksManifest,
+  buildCodexHooksManifest,
+} from "./generate-plugin-hooks.mts";
 import {
   validateAgyPluginList,
   validateAgyStreamEvent,
   validateAntigravityEditFileArgs,
+  validateAntigravityHooksManifest,
   validateAntigravityPostInvocationInput,
   validateAntigravityPostInvocationOutput,
   validateAntigravityPostToolUseInput,
+  validateAntigravityPostToolUseOutput,
   validateBashToolResponse,
   validateCargoMetadata,
   validateClaudeEvalCase,
   validateClaudeEvalResults,
+  validateClaudePluginHooks,
   validateCodemapConfig,
+  validateCodexPluginHooks,
   validateGlamaServer,
   validateGoListPackage,
   validateHermesUsage,
@@ -125,6 +135,163 @@ await test("Antigravity edit_file schema accepts both single-edit and multi-edit
       injectSteps: [{ systemMessage: { systemMessage: "codemap diagnostic" } }],
     }),
     true,
+  );
+  strictEqual(validateAntigravityPostToolUseOutput({}), true);
+  strictEqual(validateAntigravityPostToolUseOutput({ overwriteResult: "ok" }), true);
+  strictEqual(
+    validateAntigravityPostToolUseOutput({ additionalContext: "rejected by protojson" }),
+    false,
+  );
+});
+
+await test("shipped plugin hooks.json manifests validate against upstream schemas and semantic policies", () => {
+  const claudeRaw: unknown = JSON.parse(
+    readFileSync(join(REPO_ROOT, "claude/ast-codemap/hooks/hooks.json"), "utf8"),
+  );
+  strictEqual(validateClaudePluginHooks(claudeRaw), true);
+  strictEqual(JSON.stringify(claudeRaw), JSON.stringify(buildClaudeHooksManifest()));
+  if (validateClaudePluginHooks(claudeRaw)) {
+    const disallowedClaudeBlock = new Set([
+      "PreToolUse",
+      "SessionStart",
+      "FileChanged",
+      "SessionEnd",
+      "Stop",
+      "SubagentStop",
+      "TaskCompleted",
+      "TeammateIdle",
+    ]);
+    for (const [event, groups] of Object.entries(claudeRaw.hooks)) {
+      strictEqual(
+        HOOK_EVENTS.some((known) => known === event),
+        true,
+        `unknown Claude hook event ${event}`,
+      );
+      for (const group of groups) {
+        if (group.matcher !== undefined && !group.matcher.startsWith("^mcp__")) {
+          for (const tool of group.matcher.split("|")) {
+            strictEqual(
+              BUILTIN_TOOL_NAMES.some((known) => known === tool),
+              true,
+              `unknown Claude builtin tool ${tool}`,
+            );
+          }
+        }
+        for (const entry of group.hooks) {
+          strictEqual(entry.type, "command");
+          if (entry.type === "command") {
+            if (event === "PostToolUse") {
+              strictEqual(entry.onFailure, "block");
+            }
+            if (
+              disallowedClaudeBlock.has(event) ||
+              entry.async === true ||
+              entry.asyncRewake === true
+            ) {
+              strictEqual(entry.onFailure, undefined);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  strictEqual(
+    validateClaudePluginHooks({
+      hooks: {
+        PostToolUse: [{ hooks: [{ type: "command", command: "x", onFailure: "bogus" }] }],
+      },
+    }),
+    false,
+  );
+  strictEqual(
+    validateClaudePluginHooks({
+      hooks: {
+        PostToolUse: [{ hooks: [{ type: "command", command: "x", unknownKey: 1 }] }],
+      },
+    }),
+    false,
+  );
+
+  const codexRaw: unknown = JSON.parse(
+    readFileSync(join(REPO_ROOT, "codex/ast-codemap/hooks/hooks.json"), "utf8"),
+  );
+  strictEqual(validateCodexPluginHooks(codexRaw), true);
+  strictEqual(JSON.stringify(codexRaw), JSON.stringify(buildCodexHooksManifest()));
+  if (validateCodexPluginHooks(codexRaw)) {
+    for (const group of codexRaw.hooks.PostToolUse ?? []) {
+      strictEqual(
+        group.matcher !== undefined && group.matcher.startsWith("^") && group.matcher.endsWith("$"),
+        true,
+      );
+      for (const entry of group.hooks ?? []) {
+        strictEqual(entry.type, "command");
+        if (entry.type === "command") {
+          strictEqual(entry.onFailure, "block");
+          strictEqual(entry.async ?? false, false);
+        }
+      }
+    }
+    for (const groups of [
+      codexRaw.hooks.SessionStart,
+      codexRaw.hooks.PreToolUse,
+      codexRaw.hooks.SessionEnd,
+      codexRaw.hooks.PreModelRequest,
+      codexRaw.hooks.PostModelRequest,
+    ]) {
+      for (const group of groups ?? []) {
+        for (const entry of group.hooks ?? []) {
+          if (entry.type === "command") {
+            strictEqual(entry.onFailure, undefined);
+          }
+        }
+      }
+    }
+  }
+
+  strictEqual(
+    validateCodexPluginHooks({
+      hooks: {
+        PostToolUse: [{ hooks: [{ type: "command", command: "x", onFailure: "bogus" }] }],
+      },
+    }),
+    false,
+  );
+  strictEqual(
+    validateCodexPluginHooks({
+      hooks: {
+        PostToolUse: [{ hooks: [{ type: "command", command: "x", timeout: -5 }] }],
+      },
+    }),
+    false,
+  );
+
+  const agyText = readFileSync(join(REPO_ROOT, "antigravity/ast-codemap/hooks.json"), "utf8");
+  const agyRaw: unknown = JSON.parse(agyText);
+  strictEqual(validateAntigravityHooksManifest(agyRaw), true);
+  strictEqual(JSON.stringify(agyRaw), JSON.stringify(buildAntigravityHooksManifest()));
+  for (const deprecated of [
+    "view_file",
+    "write_to_file",
+    "replace_file_content",
+    "ephemeralMessage",
+    "display_name",
+    "suggested_prompts",
+    "onFailure",
+  ]) {
+    strictEqual(
+      agyText.includes(`"${deprecated}"`),
+      false,
+      `forbidden Antigravity key ${deprecated}`,
+    );
+  }
+  strictEqual(
+    validateAntigravityHooksManifest({
+      bad: {
+        PostInvocation: [{ type: "command", command: "./x", onFailure: "block" }],
+      },
+    }),
+    false,
   );
 });
 

@@ -50,10 +50,13 @@ import {
   ajvDraft07,
   validateAgentPlugin,
   validateAgentPluginsMcp,
+  validateAntigravityHooksManifest,
   validateAntigravityPlugin,
   validateCargoMetadata,
   validateClaudeCodeMarketplace,
   validateClaudeCodePlugin,
+  validateClaudePluginHooks,
+  validateCodexPluginHooks,
   validateDiagnostics,
   validateGlamaServer,
   validateMarketingManifest,
@@ -366,6 +369,18 @@ function verifyUpstreamManifests(): void {
       relPath: "claude/ast-codemap/.claude-plugin/plugin.json",
       validate: validateClaudeCodePlugin,
     },
+    {
+      relPath: "claude/ast-codemap/hooks/hooks.json",
+      validate: validateClaudePluginHooks,
+    },
+    {
+      relPath: "codex/ast-codemap/hooks/hooks.json",
+      validate: validateCodexPluginHooks,
+    },
+    {
+      relPath: "antigravity/ast-codemap/hooks.json",
+      validate: validateAntigravityHooksManifest,
+    },
     { relPath: ".claude-plugin/marketplace.json", validate: validateClaudeCodeMarketplace },
   ];
   for (const check of checks) {
@@ -377,12 +392,7 @@ function verifyUpstreamManifests(): void {
     }
     console.log(`✓ ${check.relPath} matches its upstream schema`);
   }
-  for (const relPath of [
-    ".agents/plugins/marketplace.json",
-    "claude/ast-codemap/hooks/hooks.json",
-    "codex/ast-codemap/hooks/hooks.json",
-    "antigravity/ast-codemap/hooks.json",
-  ]) {
+  for (const relPath of [".agents/plugins/marketplace.json"]) {
     const parsed: unknown = JSON.parse(readFileSync(join(REPO_ROOT, relPath), "utf8"));
     if (
       typeof parsed !== "object" ||
@@ -1076,6 +1086,7 @@ function verifyRepositoryFiles(version: string): void {
   verifyMarketingAssetsComplete(marketingManifest);
   verifyMarketingDocs(version);
   verifyUpstreamManifests();
+  execFileSync("npm", ["run", "check:plugin-hooks:manifests"], INHERIT);
   verifyManifestMetadata(version);
   verifyPluginCopies();
   verifyMarketplacePins();

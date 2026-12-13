@@ -5,6 +5,12 @@ use typify::{TypeSpace, TypeSpaceSettings};
 
 const SCHEMA_SUFFIX: &str = ".schema.json";
 
+const MANIFEST_HOOK_SCHEMAS: [&str; 3] = [
+    "antigravity-hooks-manifest.schema.json",
+    "claude-plugin-hooks.schema.json",
+    "codex-plugin-hooks.schema.json",
+];
+
 fn main() {
     println!("cargo::rerun-if-changed=schemas/package.json");
     if let Err(message) = generate() {
@@ -37,6 +43,14 @@ fn schema_files() -> Result<Vec<(String, String)>, String> {
         if let Some(stem) = name.strip_suffix(SCHEMA_SUFFIX) {
             schemas.push((
                 format!("schemas/{name}"),
+                format!("{}.rs", stem.replace('-', "_")),
+            ));
+        }
+    }
+    for name in MANIFEST_HOOK_SCHEMAS {
+        if let Some(stem) = name.strip_suffix(SCHEMA_SUFFIX) {
+            schemas.push((
+                format!("schemas/manifests/{name}"),
                 format!("{}.rs", stem.replace('-', "_")),
             ));
         }

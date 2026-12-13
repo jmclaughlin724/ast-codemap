@@ -1,0 +1,90 @@
+{
+  "$ref": "#/definitions/AntigravityHooksManifest",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "AntigravityCommandHook": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "number"
+        },
+        "type": {
+          "const": "command",
+          "type": "string"
+        }
+      },
+      "required": ["command"],
+      "type": "object"
+    },
+    "AntigravityHooksManifest": {
+      "additionalProperties": {
+        "$ref": "#/definitions/AntigravityNamedHookSpec"
+      },
+      "type": "object"
+    },
+    "AntigravityNamedHookSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "PostInvocation": {
+          "items": {
+            "$ref": "#/definitions/AntigravityCommandHook"
+          },
+          "type": "array"
+        },
+        "PostToolUse": {
+          "items": {
+            "$ref": "#/definitions/AntigravityToolMatcherGroup"
+          },
+          "type": "array"
+        },
+        "PreInvocation": {
+          "items": {
+            "$ref": "#/definitions/AntigravityCommandHook"
+          },
+          "type": "array"
+        },
+        "PreToolUse": {
+          "items": {
+            "$ref": "#/definitions/AntigravityToolMatcherGroup"
+          },
+          "type": "array"
+        },
+        "SessionStart": {
+          "items": {
+            "$ref": "#/definitions/AntigravityCommandHook"
+          },
+          "type": "array"
+        },
+        "Stop": {
+          "items": {
+            "$ref": "#/definitions/AntigravityCommandHook"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "AntigravityToolMatcherGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "hooks": {
+          "items": {
+            "$ref": "#/definitions/AntigravityCommandHook"
+          },
+          "type": "array"
+        },
+        "matcher": {
+          "type": "string"
+        }
+      },
+      "required": ["matcher", "hooks"],
+      "type": "object"
+    }
+  }
+}

@@ -11,8 +11,11 @@ import repoMapOutputSchema from "../docs/_generated/tools/repo_map.output.schema
 import symbolSearchOutputSchema from "../docs/_generated/tools/symbol_search.output.schema.json" with { type: "json" };
 import type { AgentPluginsManifest } from "../docs/_generated/types/agent-plugin.schema.ts";
 import type { AgentPluginsMCPConfiguration } from "../docs/_generated/types/agent-plugins-mcp.schema.ts";
+import type { AntigravityHooksManifest } from "../docs/_generated/types/antigravity-hooks-manifest.schema.ts";
 import type { AntigravityPluginManifest } from "../docs/_generated/types/antigravity-plugin.schema.ts";
+import type { ClaudePluginHooksManifest } from "../docs/_generated/types/claude-plugin-hooks.schema.ts";
 import type { ClaudeSyncHookOutput } from "../docs/_generated/types/claude-sync-hook-output.schema.ts";
+import type { CodexPluginHooksManifest } from "../docs/_generated/types/codex-plugin-hooks.schema.ts";
 import type { Config } from "../docs/_generated/types/config.schema.ts";
 import type { DiagnosticsOutput } from "../docs/_generated/types/diagnostics.output.schema.ts";
 import type { FileContextOutput } from "../docs/_generated/types/file_context.output.schema.ts";
@@ -26,11 +29,14 @@ import type { SymbolSearchOutput } from "../docs/_generated/types/symbol_search.
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import agentPluginSchema from "../schemas/manifests/agent-plugin.schema.json" with { type: "json" };
 import antigravityHooksSchema from "../schemas/antigravity-hooks.schema.json" with { type: "json" };
+import antigravityHooksManifestSchema from "../schemas/manifests/antigravity-hooks-manifest.schema.json" with { type: "json" };
 import agentPluginsMcpSchema from "../schemas/manifests/agent-plugins-mcp.schema.json" with { type: "json" };
 import antigravityPluginSchema from "../schemas/manifests/antigravity-plugin.schema.json" with { type: "json" };
 import claudeCodeMarketplaceSchema from "../schemas/claude-code/marketplace.schema.json" with { type: "json" };
 import claudeCodePluginSchema from "../schemas/claude-code/plugin.schema.json" with { type: "json" };
+import claudePluginHooksSchema from "../schemas/manifests/claude-plugin-hooks.schema.json" with { type: "json" };
 import claudeSyncHookOutputSchema from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
+import codexPluginHooksSchema from "../schemas/manifests/codex-plugin-hooks.schema.json" with { type: "json" };
 import glamaServerSchema from "../schemas/manifests/glama-server.schema.json" with { type: "json" };
 import mcpRegistryServerSchema from "../schemas/manifests/mcp-registry-server.schema.json" with { type: "json" };
 import agyPluginListSchema from "../schemas/reports/agy-plugin-list.schema.json" with { type: "json" };
@@ -79,6 +85,9 @@ export const ajv2020 = new Ajv2020({ allErrors: true });
 addFormats(ajv2020);
 export const ajvDraft07 = new Ajv({ allErrors: true, keywords: ["example"] });
 addFormats(ajvDraft07);
+const isUnsignedInt = (value: number): boolean => Number.isInteger(value) && value >= 0;
+ajvDraft07.addFormat("uint", { type: "number", validate: isUnsignedInt });
+ajvDraft07.addFormat("uint64", { type: "number", validate: isUnsignedInt });
 ajvDraft07.addSchema(antigravityHooksSchema, "antigravity-hooks");
 
 export const validateRepoMap = ajv2020.compile<RepoMapOutput>(repoMapOutputSchema);
@@ -97,12 +106,22 @@ export const validateAntigravityEditFileArgs = ajvDraft07.compile({
 export const validateAntigravityPostToolUseInput = ajvDraft07.compile({
   $ref: "antigravity-hooks#/definitions/AntigravityPostToolUseInput",
 });
+export const validateAntigravityPostToolUseOutput = ajvDraft07.compile({
+  $ref: "antigravity-hooks#/definitions/AntigravityPostToolUseOutput",
+});
 export const validateAntigravityPostInvocationInput = ajvDraft07.compile({
   $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationInput",
 });
 export const validateAntigravityPostInvocationOutput = ajvDraft07.compile({
   $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationOutput",
 });
+export const validateAntigravityHooksManifest = ajvDraft07.compile<AntigravityHooksManifest>(
+  antigravityHooksManifestSchema,
+);
+export const validateClaudePluginHooks =
+  ajvDraft07.compile<ClaudePluginHooksManifest>(claudePluginHooksSchema);
+export const validateCodexPluginHooks =
+  ajvDraft07.compile<CodexPluginHooksManifest>(codexPluginHooksSchema);
 export const validateAntigravityPlugin =
   ajv2020.compile<AntigravityPluginManifest>(antigravityPluginSchema);
 export const validateServerRegistry =

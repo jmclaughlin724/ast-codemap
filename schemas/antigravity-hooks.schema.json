@@ -41,7 +41,8 @@
         }
       },
       "required": ["systemMessage"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "AntigravityPostInvocationInput": {
       "properties": {
@@ -96,7 +97,8 @@
           "type": "string"
         }
       },
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "AntigravityPostToolUseInput": {
       "properties": {
@@ -141,6 +143,15 @@
       "required": ["cwd", "hookEventName", "stepIdx", "toolCall"],
       "type": "object"
     },
+    "AntigravityPostToolUseOutput": {
+      "properties": {
+        "overwriteResult": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "additionalProperties": false
+    },
     "AntigravitySessionStartInput": {
       "properties": {
         "artifactDirectoryPath": {
@@ -184,7 +195,8 @@
           "type": "array"
         }
       },
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "AntigravitySystemMessage": {
       "properties": {
@@ -193,7 +205,8 @@
         }
       },
       "required": ["systemMessage"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "AntigravityToolCall": {
       "properties": {

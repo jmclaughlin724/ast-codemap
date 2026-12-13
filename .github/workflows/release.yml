@@ -138,8 +138,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     permissions:
       contents: read # Checkout release ref to compile target binary
     steps:

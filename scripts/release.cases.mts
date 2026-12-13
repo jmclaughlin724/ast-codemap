@@ -467,4 +467,14 @@ void test("release.yml guards checkout-free gh release, crates.io 302 redirect, 
     false,
     "release.yml must cross-compile x86_64-apple-darwin on macos-latest instead of legacy macos-15-intel",
   );
+  assert.equal(
+    releaseYml.includes("CARGO_PROFILE_RELEASE_CODEGEN_UNITS"),
+    false,
+    "release.yml must not override [profile.release] codegen-units",
+  );
+  const cargoToml = readFileSync(join(REPO_ROOT, "Cargo.toml"), "utf8");
+  assert.ok(
+    cargoToml.includes('[profile.release]\nlto = "thin"\ncodegen-units = 1'),
+    "Cargo.toml [profile.release] must set codegen-units = 1 so Callgrind instruction counts stay within budget",
+  );
 });

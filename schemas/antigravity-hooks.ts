@@ -60,7 +60,36 @@ export interface AntigravitySessionStartOutput {
   injectSteps?: AntigravityInjectStep[];
 }
 
+export interface AntigravityPostToolUseOutput {
+  overwriteResult?: string;
+}
+
 export interface AntigravityPostInvocationOutput {
   injectSteps?: AntigravityInjectStep[];
   terminationBehavior?: "" | "force_continue" | "terminate";
+}
+
+export interface AntigravityCommandHook {
+  type?: "command";
+  command: string;
+  timeout?: number;
+}
+
+export interface AntigravityToolMatcherGroup {
+  matcher: string;
+  hooks: AntigravityCommandHook[];
+}
+
+export interface AntigravityNamedHookSpec {
+  enabled?: boolean;
+  SessionStart?: AntigravityCommandHook[];
+  PreToolUse?: AntigravityToolMatcherGroup[];
+  PostToolUse?: AntigravityToolMatcherGroup[];
+  PreInvocation?: AntigravityCommandHook[];
+  PostInvocation?: AntigravityCommandHook[];
+  Stop?: AntigravityCommandHook[];
+}
+
+export interface AntigravityHooksManifest {
+  [hookName: string]: AntigravityNamedHookSpec;
 }

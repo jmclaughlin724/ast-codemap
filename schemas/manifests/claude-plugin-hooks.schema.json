@@ -1,0 +1,221 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ClaudePluginHooksManifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["hooks"],
+  "properties": {
+    "description": {
+      "type": "string"
+    },
+    "hooks": {
+      "additionalProperties": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "hooks": {
+              "items": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "args": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "async": {
+                        "type": "boolean"
+                      },
+                      "asyncRewake": {
+                        "type": "boolean"
+                      },
+                      "command": {
+                        "type": "string"
+                      },
+                      "if": {
+                        "type": "string"
+                      },
+                      "onFailure": {
+                        "enum": ["continue", "block"],
+                        "type": "string"
+                      },
+                      "once": {
+                        "type": "boolean"
+                      },
+                      "shell": {
+                        "enum": ["bash", "powershell"],
+                        "type": "string"
+                      },
+                      "statusMessage": {
+                        "type": "string"
+                      },
+                      "timeout": {
+                        "type": "number"
+                      },
+                      "type": {
+                        "const": "command",
+                        "type": "string"
+                      }
+                    },
+                    "required": ["type", "command"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "continueOnBlock": {
+                        "type": "boolean"
+                      },
+                      "if": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      },
+                      "once": {
+                        "type": "boolean"
+                      },
+                      "prompt": {
+                        "type": "string"
+                      },
+                      "statusMessage": {
+                        "type": "string"
+                      },
+                      "timeout": {
+                        "type": "number"
+                      },
+                      "type": {
+                        "const": "prompt",
+                        "type": "string"
+                      }
+                    },
+                    "required": ["type", "prompt"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "if": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      },
+                      "once": {
+                        "type": "boolean"
+                      },
+                      "prompt": {
+                        "type": "string"
+                      },
+                      "statusMessage": {
+                        "type": "string"
+                      },
+                      "timeout": {
+                        "type": "number"
+                      },
+                      "type": {
+                        "const": "agent",
+                        "type": "string"
+                      }
+                    },
+                    "required": ["type", "prompt"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "allowedEnvVars": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "headers": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "if": {
+                        "type": "string"
+                      },
+                      "onFailure": {
+                        "enum": ["continue", "block"],
+                        "type": "string"
+                      },
+                      "once": {
+                        "type": "boolean"
+                      },
+                      "statusMessage": {
+                        "type": "string"
+                      },
+                      "timeout": {
+                        "type": "number"
+                      },
+                      "type": {
+                        "const": "http",
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["type", "url"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "if": {
+                        "type": "string"
+                      },
+                      "input": {
+                        "additionalProperties": {},
+                        "type": "object"
+                      },
+                      "onFailure": {
+                        "enum": ["continue", "block"],
+                        "type": "string"
+                      },
+                      "once": {
+                        "type": "boolean"
+                      },
+                      "server": {
+                        "type": "string"
+                      },
+                      "statusMessage": {
+                        "type": "string"
+                      },
+                      "timeout": {
+                        "type": "number"
+                      },
+                      "tool": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "const": "mcp_tool",
+                        "type": "string"
+                      }
+                    },
+                    "required": ["type", "server", "tool"],
+                    "type": "object"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "matcher": {
+              "type": "string"
+            }
+          },
+          "required": ["hooks"],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "type": "object"
+    }
+  }
+}

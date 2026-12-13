@@ -10,8 +10,8 @@
         "source": "git-subdir",
         "url": "https://github.com/jmclaughlin724/ast-codemap.git",
         "path": "claude/ast-codemap",
-        "ref": "v0.4.0",
-        "sha": "84c0a2b2aa4ee23588a6b64b4d400fb0a1347434"
+        "ref": "v0.5.0",
+        "sha": "762ca78da423d0f33d802322425ae97472a2f574"
       }
     }
   ]

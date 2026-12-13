@@ -12,8 +12,9 @@ use crate::{
         antigravity_hooks::{
             AntigravityEditFileArgs, AntigravityInjectStep, AntigravityPostInvocationInput,
             AntigravityPostInvocationOutput, AntigravityPostToolUseInput,
-            AntigravitySessionStartInput, AntigravitySessionStartOutput, AntigravitySystemMessage,
-            AntigravityToolCall, AntigravityWriteFileArgs,
+            AntigravityPostToolUseOutput, AntigravitySessionStartInput,
+            AntigravitySessionStartOutput, AntigravitySystemMessage, AntigravityToolCall,
+            AntigravityWriteFileArgs,
         },
         claude_code_hooks::{
             FileChangedHookInput, PostToolUseHookInput, PostToolUseHookSpecificOutput,
@@ -304,12 +305,41 @@ fn run_antigravity(action: Action, raw: Result<&str>, stdout: &mut impl Write) -
             serde_json::to_writer(&mut *stdout, &output)?;
         }
         Action::PostEdit => {
+            let raw_ok = raw.as_ref().ok().copied();
             match raw.and_then(antigravity_post_edit) {
                 Ok(None) => {}
                 Ok(Some(text)) => writeln!(std::io::stderr(), "{text}")?,
-                Err(e) => writeln!(std::io::stderr(), "codemap hook failed: {e:#}")?,
+                Err(e) => {
+                    let msg = format!("codemap hook failed: {e:#}");
+                    writeln!(std::io::stderr(), "{msg}")?;
+                    if let Some(input) =
+                        raw_ok.and_then(|s| parse::<AntigravityPostToolUseInput>(s).ok())
+                    {
+                        let mut store = (!input.cwd.is_empty())
+                            .then(|| configured(&input.cwd).ok())
+                            .flatten()
+                            .and_then(|cfg| match cfg {
+                                Configured::Repo(repo) => Store::open(&repo.db_path).ok(),
+                                Configured::None | Configured::InvalidConfig { .. } => None,
+                            });
+                        if let Err(q_err) = queue_antigravity_diagnostic(
+                            input.artifact_directory_path.as_deref(),
+                            input.conversation_id.as_deref(),
+                            store.as_mut(),
+                            &msg,
+                        ) {
+                            writeln!(
+                                std::io::stderr(),
+                                "codemap could not queue post-edit error: {q_err:#}"
+                            )?;
+                        }
+                    }
+                }
             }
-            serde_json::to_writer(&mut *stdout, &serde_json::Map::new())?;
+            let output = AntigravityPostToolUseOutput {
+                overwrite_result: None,
+            };
+            serde_json::to_writer(&mut *stdout, &output)?;
         }
         Action::PostInvocation => {
             let text = raw
@@ -331,7 +361,10 @@ fn run_antigravity(action: Action, raw: Result<&str>, stdout: &mut impl Write) -
                 std::io::stderr(),
                 "codemap hook --agent antigravity handles session-start, post-edit and post-invocation, not {action:?}"
             )?;
-            serde_json::to_writer(&mut *stdout, &serde_json::Map::new())?;
+            let output = AntigravityPostToolUseOutput {
+                overwrite_result: None,
+            };
+            serde_json::to_writer(&mut *stdout, &output)?;
         }
     }
     stdout.flush()?;
@@ -440,7 +473,8 @@ fn antigravity_session_start(raw: &str) -> Result<Option<String>> {
         }
         Configured::Repo(repo) => {
             let mut store = Store::open(&repo.db_path)?;
-            let (mut text, _watch) = session_start_summary(&repo, &mut store)?;
+            let (mut text, _watch) =
+                session_start_summary(&repo, &mut store, HookAgent::Antigravity)?;
             if get_meta(store.conn(), "history_head")?.is_some()
                 && let Err(e) = history::update(&repo, &mut store)
             {
@@ -503,59 +537,56 @@ fn antigravity_post_invocation(raw: &str) -> Result<Option<String>> {
 }
 
 fn run_claude(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
-    let output = match action {
-        Action::SessionStart | Action::History => {
+    match action {
+        Action::SessionStart => {
             let input: SessionStartHookInput = parse(raw)?;
-            match configured(&input.cwd)? {
+            let specific = match configured(&input.cwd)? {
                 Configured::None => return Ok(()),
                 Configured::InvalidConfig { config, message } => {
-                    if action == Action::SessionStart {
-                        let watch = config
-                            .iter()
-                            .map(|path| path.display().to_string())
-                            .collect();
-                        Some(
-                            SyncHookJsonOutputHookSpecificOutput::SessionStartHookSpecificOutput(
-                                SessionStartHookSpecificOutput {
-                                    additional_context: Some(bounded(
-                                        [format!("codemap configuration error: {message}")],
-                                        CONTEXT_LIMIT,
-                                    )),
-                                    hook_event_name:
-                                        SessionStartHookSpecificOutputHookEventName::SessionStart,
-                                    initial_user_message: None,
-                                    reload_skills: None,
-                                    session_title: None,
-                                    watch_paths: watch,
-                                },
-                            ),
-                        )
-                    } else {
-                        None
+                    let watch = config
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect();
+                    SessionStartHookSpecificOutput {
+                        additional_context: Some(bounded(
+                            [format!("codemap configuration error: {message}")],
+                            CONTEXT_LIMIT,
+                        )),
+                        hook_event_name: SessionStartHookSpecificOutputHookEventName::SessionStart,
+                        initial_user_message: None,
+                        reload_skills: None,
+                        session_title: None,
+                        watch_paths: watch,
                     }
                 }
                 Configured::Repo(repo) => {
                     let mut store = Store::open(&repo.db_path)?;
-                    if action == Action::History {
-                        history::update(&repo, &mut store)?;
-                        None
-                    } else {
-                        let (text, watch) = session_start_summary(&repo, &mut store)?;
-                        Some(
-                            SyncHookJsonOutputHookSpecificOutput::SessionStartHookSpecificOutput(
-                                SessionStartHookSpecificOutput {
-                                    additional_context: Some(text),
-                                    hook_event_name:
-                                        SessionStartHookSpecificOutputHookEventName::SessionStart,
-                                    initial_user_message: None,
-                                    reload_skills: None,
-                                    session_title: None,
-                                    watch_paths: watch,
-                                },
-                            ),
-                        )
+                    let (text, watch) =
+                        session_start_summary(&repo, &mut store, HookAgent::Claude)?;
+                    SessionStartHookSpecificOutput {
+                        additional_context: Some(text),
+                        hook_event_name: SessionStartHookSpecificOutputHookEventName::SessionStart,
+                        initial_user_message: None,
+                        reload_skills: None,
+                        session_title: None,
+                        watch_paths: watch,
                     }
                 }
+            };
+            let o = SyncHookJsonOutput {
+                hook_specific_output: Some(
+                    SyncHookJsonOutputHookSpecificOutput::SessionStartHookSpecificOutput(specific),
+                ),
+                ..Default::default()
+            };
+            serde_json::to_writer(&mut *stdout, &o)?;
+            stdout.flush()?;
+        }
+        Action::History => {
+            let input: SessionStartHookInput = parse(raw)?;
+            if let Configured::Repo(repo) = configured(&input.cwd)? {
+                let mut store = Store::open(&repo.db_path)?;
+                history::update(&repo, &mut store)?;
             }
         }
         Action::PreEdit => {
@@ -566,23 +597,30 @@ fn run_claude(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> 
             let Some(file) = edited_file(&input.tool_name, &input.tool_input)? else {
                 return Ok(());
             };
-            pre_edit_text(
+            if let Some(text) = pre_edit_text(
                 &repo,
                 &mut Store::open(&repo.db_path)?,
                 &input.session_id,
                 &file,
-            )?
-            .map(|text| {
-                SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(
-                    PreToolUseHookSpecificOutput {
-                        additional_context: Some(text),
-                        hook_event_name: PreToolUseHookSpecificOutputHookEventName::PreToolUse,
-                        permission_decision: None,
-                        permission_decision_reason: None,
-                        updated_input: serde_json::Map::new(),
-                    },
-                )
-            })
+            )? {
+                let o = SyncHookJsonOutput {
+                    hook_specific_output: Some(
+                        SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(
+                            PreToolUseHookSpecificOutput {
+                                additional_context: Some(text),
+                                hook_event_name:
+                                    PreToolUseHookSpecificOutputHookEventName::PreToolUse,
+                                permission_decision: None,
+                                permission_decision_reason: None,
+                                updated_input: serde_json::Map::new(),
+                            },
+                        ),
+                    ),
+                    ..Default::default()
+                };
+                serde_json::to_writer(&mut *stdout, &o)?;
+                stdout.flush()?;
+            }
         }
         Action::PostEdit => {
             let input: PostToolUseHookInput = parse(raw)?;
@@ -590,43 +628,42 @@ fn run_claude(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> 
                 sync_after_unnamed_write(&input.cwd)?;
                 return Ok(());
             };
-            match configured(&input.cwd)? {
+            let specific = match configured(&input.cwd)? {
                 Configured::None => return Ok(()),
                 Configured::InvalidConfig { message, .. } => {
-                    if is_config_file(&file) {
-                        Some(
-                            SyncHookJsonOutputHookSpecificOutput::PostToolUseHookSpecificOutput(
-                                PostToolUseHookSpecificOutput {
-                                    additional_context: Some(bounded(
-                                        [format!("codemap configuration error: {message}")],
-                                        CONTEXT_LIMIT,
-                                    )),
-                                    classifier_context: None,
-                                    hook_event_name:
-                                        PostToolUseHookSpecificOutputHookEventName::PostToolUse,
-                                    updated_mcp_tool_output: None,
-                                    updated_tool_output: None,
-                                },
-                            ),
-                        )
-                    } else {
-                        None
-                    }
+                    is_config_file(&file).then(|| PostToolUseHookSpecificOutput {
+                        additional_context: Some(bounded(
+                            [format!("codemap configuration error: {message}")],
+                            CONTEXT_LIMIT,
+                        )),
+                        classifier_context: None,
+                        hook_event_name: PostToolUseHookSpecificOutputHookEventName::PostToolUse,
+                        updated_mcp_tool_output: None,
+                        updated_tool_output: None,
+                    })
                 }
                 Configured::Repo(repo) => {
                     post_edit_text(&repo, &mut Store::open(&repo.db_path)?, &file)?.map(|text| {
-                        SyncHookJsonOutputHookSpecificOutput::PostToolUseHookSpecificOutput(
-                            PostToolUseHookSpecificOutput {
-                                additional_context: Some(text),
-                                classifier_context: None,
-                                hook_event_name:
-                                    PostToolUseHookSpecificOutputHookEventName::PostToolUse,
-                                updated_mcp_tool_output: None,
-                                updated_tool_output: None,
-                            },
-                        )
+                        PostToolUseHookSpecificOutput {
+                            additional_context: Some(text),
+                            classifier_context: None,
+                            hook_event_name:
+                                PostToolUseHookSpecificOutputHookEventName::PostToolUse,
+                            updated_mcp_tool_output: None,
+                            updated_tool_output: None,
+                        }
                     })
                 }
+            };
+            if let Some(post) = specific {
+                let o = SyncHookJsonOutput {
+                    hook_specific_output: Some(
+                        SyncHookJsonOutputHookSpecificOutput::PostToolUseHookSpecificOutput(post),
+                    ),
+                    ..Default::default()
+                };
+                serde_json::to_writer(&mut *stdout, &o)?;
+                stdout.flush()?;
             }
         }
         Action::PostInvocation => anyhow::bail!(
@@ -634,35 +671,23 @@ fn run_claude(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> 
         ),
         Action::FileChanged => {
             let input: FileChangedHookInput = parse(raw)?;
-            let Configured::Repo(repo) = configured(&input.cwd)? else {
-                return Ok(());
-            };
-            let mut store = Store::open(&repo.db_path)?;
-            inventory::sync(&repo, &mut store, &Extractors::new()?)?;
-            history::update(&repo, &mut store)?;
-            None
+            if let Configured::Repo(repo) = configured(&input.cwd)? {
+                let mut store = Store::open(&repo.db_path)?;
+                inventory::sync(&repo, &mut store, &Extractors::new()?)?;
+                history::update(&repo, &mut store)?;
+            }
         }
         Action::SessionEnd => {
             let input: SessionEndHookInput = parse(raw)?;
-            let Configured::Repo(repo) = configured(&input.cwd)? else {
-                return Ok(());
-            };
-            Store::open(&repo.db_path)?.write(|tx| {
-                Ok(tx.execute(
-                    "DELETE FROM hook_seen WHERE session_id = ?1",
-                    [&input.session_id],
-                )?)
-            })?;
-            None
+            if let Configured::Repo(repo) = configured(&input.cwd)? {
+                Store::open(&repo.db_path)?.write(|tx| {
+                    Ok(tx.execute(
+                        "DELETE FROM hook_seen WHERE session_id = ?1",
+                        [&input.session_id],
+                    )?)
+                })?;
+            }
         }
-    };
-    if let Some(specific) = output {
-        let o = SyncHookJsonOutput {
-            hook_specific_output: Some(specific),
-            ..Default::default()
-        };
-        serde_json::to_writer(&mut *stdout, &o)?;
-        stdout.flush()?;
     }
     Ok(())
 }
@@ -687,7 +712,8 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
                 }),
                 Configured::Repo(repo) => {
                     let mut store = Store::open(&repo.db_path)?;
-                    let (mut text, _watch) = session_start_summary(&repo, &mut store)?;
+                    let (mut text, _watch) =
+                        session_start_summary(&repo, &mut store, HookAgent::Codex)?;
                     if get_meta(store.conn(), "history_head")?.is_some()
                         && let Err(e) = history::update(&repo, &mut store)
                     {
@@ -838,7 +864,11 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<String>)> {
+fn session_start_summary(
+    repo: &Repo,
+    store: &mut Store,
+    agent: HookAgent,
+) -> Result<(String, Vec<String>)> {
     let (report, scan) = inventory::sync(repo, store, &Extractors::new()?)?;
     let ctx = Ctx { repo, store };
     let git = project::git_state(repo)?;
@@ -885,9 +915,14 @@ fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<
         _ => {}
     }
     if !git.changed_files.is_empty() {
+        let changed = git.changed_files.len();
         lines.push(format!(
-            "{} files have uncommitted changes: {}.",
-            git.changed_files.len(),
+            "{changed} {} uncommitted changes: {}.",
+            if changed == 1 {
+                "file has"
+            } else {
+                "files have"
+            },
             joined(&git.changed_files, 200)
         ));
     }
@@ -898,15 +933,23 @@ fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<
         let mut order: Vec<usize> = (0..graph.len())
             .filter(|&i| !graph.generated[i] && !graph.propagating_dependents_of(i).is_empty())
             .collect();
-        order.sort_by(|a, b| ranks[*b].total_cmp(&ranks[*a]).then(a.cmp(b)));
+        order.sort_by(|a, b| {
+            graph
+                .propagating_dependents_of(*b)
+                .len()
+                .cmp(&graph.propagating_dependents_of(*a).len())
+                .then_with(|| ranks[*b].total_cmp(&ranks[*a]))
+                .then(a.cmp(b))
+        });
         let hubs: Vec<String> = order
             .iter()
             .take(repo.config.session_start.hubs)
             .map(|&i| {
+                let n = graph.propagating_dependents_of(i).len();
                 format!(
-                    "{} ({} importers)",
+                    "{} ({n} {})",
                     graph.paths[i],
-                    graph.propagating_dependents_of(i).len()
+                    if n == 1 { "importer" } else { "importers" }
                 )
             })
             .collect();
@@ -930,8 +973,22 @@ fn session_start_summary(repo: &Repo, store: &mut Store) -> Result<(String, Vec<
         lines.push(format!("{note}."));
     }
 
+    let (search_fallback, type_fallback) = match agent {
+        HookAgent::Claude => (
+            "over Grep/Glob",
+            "use the LSP tool for references and type errors",
+        ),
+        HookAgent::Codex => (
+            "over shell grep/find",
+            "use compiler checks or language servers for references and type errors",
+        ),
+        HookAgent::Antigravity => (
+            "over ad-hoc file search or shell grep",
+            "use an MCP language server or compiler checks for references and type errors",
+        ),
+    };
     lines.push(format!(
-        "Prefer the ast-codemap MCP tools (repo={:?}) over Grep/Glob for repository structure, symbol definitions, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}); use the LSP tool for references and type errors.",
+        "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol definitions, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}); {type_fallback}.",
         repo.root.display().to_string()
     ));
 
@@ -1003,9 +1060,14 @@ fn format_pre_edit_note(
     if !history_only {
         if !fc.dependents.is_empty() {
             let paths: Vec<String> = fc.dependents.iter().map(|d| d.path.clone()).collect();
+            let direct = paths.len();
             facts.push(format!(
-                "{} files import it directly ({} at any depth): {}",
-                paths.len(),
+                "{direct} {} it directly ({} at any depth): {}",
+                if direct == 1 {
+                    "file imports"
+                } else {
+                    "files import"
+                },
                 fc.transitive_dependents,
                 joined(&paths, share)
             ));

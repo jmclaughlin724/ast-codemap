@@ -15,6 +15,9 @@ include = [
   "/benches/**",
   "/build.rs",
   "/schemas/*.schema.json",
+  "/schemas/manifests/antigravity-hooks-manifest.schema.json",
+  "/schemas/manifests/claude-plugin-hooks.schema.json",
+  "/schemas/manifests/codex-plugin-hooks.schema.json",
   "/Cargo.toml",
   "/Cargo.lock",
   "/LICENSE",
@@ -117,6 +120,7 @@ unwrap_used = "deny"
 
 [profile.release]
 lto = "thin"
+codegen-units = 1
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/codemap-{ target }.{ archive-format }"

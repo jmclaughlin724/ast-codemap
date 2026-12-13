@@ -2,12 +2,24 @@ pub mod antigravity_hooks {
     include!(concat!(env!("OUT_DIR"), "/antigravity_hooks.rs"));
 }
 
+pub mod antigravity_hooks_manifest {
+    include!(concat!(env!("OUT_DIR"), "/antigravity_hooks_manifest.rs"));
+}
+
 pub mod claude_code_hooks {
     include!(concat!(env!("OUT_DIR"), "/claude_code_hooks.rs"));
 }
 
+pub mod claude_plugin_hooks {
+    include!(concat!(env!("OUT_DIR"), "/claude_plugin_hooks.rs"));
+}
+
 pub mod claude_code_tools {
     include!(concat!(env!("OUT_DIR"), "/claude_code_tools.rs"));
+}
+
+pub mod codex_plugin_hooks {
+    include!(concat!(env!("OUT_DIR"), "/codex_plugin_hooks.rs"));
 }
 
 pub mod codex_session_start_input {
