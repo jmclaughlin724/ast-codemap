@@ -1,7 +1,8 @@
 import { deepStrictEqual, strictEqual, throws } from "node:assert/strict";
-import { test } from "node:test";
-import { ScriptTarget, createSourceFile, forEachChild, isStringLiteralLike } from "typescript";
-import type { Node, StringLiteralLike } from "typescript";
+import { after, test } from "node:test";
+import { isStringLiteralLikeNode } from "tsrs/ast";
+import type { Node, StringLiteralLikeNode } from "tsrs/ast";
+import { API } from "tsrs/sync";
 import {
   compare,
   edgeWeight,
@@ -14,15 +15,26 @@ import {
   stronglyConnected,
 } from "./oracle-graph.mts";
 
-function specifiers(source: string): StringLiteralLike[] {
-  const found: StringLiteralLike[] = [];
+const tsrsApi = new API();
+
+after(() => {
+  tsrsApi.close();
+});
+
+function specifiers(source: string): StringLiteralLikeNode[] {
+  const found: StringLiteralLikeNode[] = [];
   const visit = (node: Node): void => {
-    if (isStringLiteralLike(node)) {
+    if (isStringLiteralLikeNode(node)) {
       found.push(node);
     }
-    forEachChild(node, visit);
+    node.forEachChild(visit);
   };
-  visit(createSourceFile("case.ts", source, ScriptTarget.Latest, true));
+  const retained = tsrsApi.createSourceFile("/case.ts", source);
+  try {
+    visit(retained.sourceFile);
+  } finally {
+    retained.dispose();
+  }
   return found;
 }
 

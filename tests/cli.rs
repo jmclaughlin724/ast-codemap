@@ -4475,10 +4475,19 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct PackageJsonDeps {
+        #[serde(default)]
+        dependencies: std::collections::BTreeMap<String, String>,
         dev_dependencies: std::collections::BTreeMap<String, String>,
     }
     let pkg_json: PackageJsonDeps =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json"))?)?;
+    for forbidden in ["typescript", "knip"] {
+        if pkg_json.dependencies.contains_key(forbidden)
+            || pkg_json.dev_dependencies.contains_key(forbidden)
+        {
+            bail!("package.json must not declare `{forbidden}`; use `tsrs` and `oxcgen` directly");
+        }
+    }
     for (dep_name, expected_prefix) in [
         (
             "@anthropic-ai/claude-agent-sdk",

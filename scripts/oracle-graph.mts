@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   SyntaxKind,
+  formatSyntaxKind,
   isArrayLiteralExpression,
   isCallExpression,
   isExportDeclaration,
@@ -12,8 +13,8 @@ import {
   isModuleDeclaration,
   isNamedExports,
   isNamespaceImport,
-} from "typescript";
-import type { StringLiteralLike } from "typescript";
+} from "tsrs/ast";
+import type { StringLiteralLikeNode } from "tsrs/ast";
 import type {
   OracleComparison,
   OracleEdgeKind,
@@ -36,7 +37,7 @@ export interface OracleReference extends OracleReferenceKind {
 
 export const LOAD_TIME_KINDS: OracleEdgeKind[] = ["static", "re_export", "require"];
 
-export function referenceKind(literal: StringLiteralLike): OracleReferenceKind {
+export function referenceKind(literal: StringLiteralLikeNode): OracleReferenceKind {
   const parent = literal.parent;
   if (isImportDeclaration(parent)) {
     const clause = parent.importClause;
@@ -76,7 +77,7 @@ export function referenceKind(literal: StringLiteralLike): OracleReferenceKind {
     return { kind: "type", symbols: 1 };
   }
   throw new Error(
-    `no import kind for the module specifier "${literal.text}" under a ${SyntaxKind[parent.kind]} node`,
+    `no import kind for the module specifier "${literal.text}" under a ${formatSyntaxKind(parent.kind)} node`,
   );
 }
 

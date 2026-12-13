@@ -10,7 +10,7 @@ Accepted, 2026-12-11 (updated 2026-12-11 to move restricted-syntax enforcement f
 
 ## Context
 
-Some forms type-check but tell the compiler something it never checks. A type predicate or assertion signature is trusted, not checked: `(value: unknown): value is string => true` and an empty-bodied `asserts value is number` both pass TypeScript 6.0.3 and `tsrs`. Ajv's `compile<T>()` does not check `T` against a schema written beside it: `compile<{ count: number }>` over a schema that types `count` as a string type-checks, accepts `"seven"`, and `count * 2` is `NaN` (probe, 2026-12-11).
+Some forms type-check but tell the compiler something it never checks. A type predicate or assertion signature is trusted, not checked: `(value: unknown): value is string => true` and an empty-bodied `asserts value is number` both pass `tsrs` (TypeScript 7.1). Ajv's `compile<T>()` does not check `T` against a schema written beside it: `compile<{ count: number }>` over a schema that types `count` as a string type-checks, accepts `"seven"`, and `count * 2` is `NaN` (probe, 2026-12-11).
 
 Oxlint 1.97.0 has no native `no-restricted-syntax` (`oxlint --rules`), no blanket `export { x } from` ban (`oxc/no-barrel-file` flags `export *` only), and no regex-literal ban, and Oxc declined to add `no-restricted-syntax` natively ([oxc-project/oxc#26171](https://github.com/oxc-project/oxc/issues/26171)). Worse, pure-Rust `oxlint` silently ignores `jsPlugins` (`crates/oxc_linter/src/config/rules.rs`).
 

@@ -1,22 +1,13 @@
 #!/usr/bin/env oxnode
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { format } from "oxfmt";
+import { typescriptVersion, version } from "tsrs";
 import {
-  Extension,
   ModifierFlags,
-  NodeFlags,
-  ScriptTarget,
-  createSourceFile,
-  findConfigFile,
-  flattenDiagnosticMessageText,
-  forEachChild,
   getCombinedModifierFlags,
-  getDefaultCompilerOptions,
-  getImpliedNodeFormatForFile,
-  getModeForUsageLocation,
   isArrowFunction,
   isCallExpression,
   isClassDeclaration,
@@ -35,29 +26,25 @@ import {
   isPropertyDeclaration,
   isSetAccessorDeclaration,
   isStringLiteral,
-  isStringLiteralLike,
+  isStringLiteralLikeNode,
   isTypeAliasDeclaration,
   isVariableStatement,
-  parseJsonSourceFileConfigFileContent,
-  preProcessFile,
-  readJsonConfigFile,
-  resolveModuleName,
-  sys,
-  version,
-} from "typescript";
+  skipTrivia,
+} from "tsrs/ast";
 import type {
   ArrayBindingElement,
   BindingName,
   ClassDeclaration,
-  CompilerOptions,
   Expression,
   Identifier,
-  ModuleResolutionHost,
+  ModuleDeclaration,
   Node,
-  ParseConfigHost,
   SourceFile,
-  StringLiteralLike,
-} from "typescript";
+  StringLiteralLikeNode,
+} from "tsrs/ast";
+import { serverFS } from "tsrs/fs";
+import { API, ModuleKind, flattenDiagnosticMessage } from "tsrs/sync";
+import type { CompilerOptions } from "tsrs/sync";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import { codemapVersion, contextOf, diagnosticsOf, indexFull } from "./codemap-queries.mts";
 import {
@@ -140,25 +127,55 @@ function corpusPath(absolutePath: string): string | undefined {
 }
 
 const insideCorpus = (path: string): boolean => corpusPath(path) !== undefined;
-const corpusHost: ModuleResolutionHost & ParseConfigHost = {
-  useCaseSensitiveFileNames: sys.useCaseSensitiveFileNames,
-  fileExists: (path) => insideCorpus(path) && sys.fileExists(path),
-  readFile: (path) => (insideCorpus(path) ? sys.readFile(path) : undefined),
-  directoryExists: (path) => insideCorpus(path) && sys.directoryExists(path),
-  realpath: (path) => sys.realpath?.(path) ?? path,
-  getCurrentDirectory: () => CORPUS,
-  getDirectories: (path) => (insideCorpus(path) ? sys.getDirectories(path) : []),
-  readDirectory: (rootDir, extensions, excludes, includes, depth) =>
-    insideCorpus(rootDir) ? sys.readDirectory(rootDir, extensions, excludes, includes, depth) : [],
-};
 
-function literalAt(node: Node, pos: number, sourceFile: SourceFile): StringLiteralLike | undefined {
-  if (isStringLiteralLike(node) && node.getStart(sourceFile) === pos) {
-    return node;
+function findUpInCorpus(directory: string, fileName: string): string | undefined {
+  let current = directory;
+  while (insideCorpus(current)) {
+    const candidate = join(current, fileName);
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
   }
-  return forEachChild(node, (child) =>
-    child.pos <= pos && pos < child.end ? literalAt(child, pos, sourceFile) : undefined,
-  );
+  return undefined;
+}
+
+function isGlobalAugmentation(statement: ModuleDeclaration, sourceFile: SourceFile): boolean {
+  const lastModifier = statement.modifiers?.at(-1);
+  const afterModifiers =
+    lastModifier === undefined ? statement.getStart(sourceFile) : lastModifier.end;
+  return skipTrivia(sourceFile.text, afterModifiers) === statement.name.getStart(sourceFile);
+}
+
+function extraRequireSpecifiers(
+  sourceFile: SourceFile,
+  seenStarts: Set<number>,
+): StringLiteralLikeNode[] {
+  const found: StringLiteralLikeNode[] = [];
+  const visit = (node: Node): void => {
+    if (
+      isCallExpression(node) &&
+      isIdentifier(node.expression) &&
+      node.expression.text === "require" &&
+      node.arguments.length === 1
+    ) {
+      const argument = node.arguments[0];
+      if (
+        argument !== undefined &&
+        isStringLiteralLikeNode(argument) &&
+        !seenStarts.has(argument.getStart(sourceFile))
+      ) {
+        found.push(argument);
+      }
+    }
+    node.forEachChild(visit);
+  };
+  sourceFile.forEachChild(visit);
+  return found;
 }
 
 function isRequireInitializer(initializer: Expression): boolean {
@@ -174,7 +191,7 @@ function isRequireInitializer(initializer: Expression): boolean {
     isIdentifier(initializer.expression) &&
     initializer.expression.text === "require" &&
     initializer.arguments.length === 1 &&
-    initializer.arguments.every((argument) => isStringLiteralLike(argument))
+    initializer.arguments.every((argument) => isStringLiteralLikeNode(argument))
   );
 }
 
@@ -184,7 +201,9 @@ function bindingIdentifiers(name: BindingName): Identifier[] {
   }
   const elements: readonly ArrayBindingElement[] = name.elements;
   return elements.flatMap((element) =>
-    isOmittedExpression(element) ? [] : bindingIdentifiers(element.name),
+    isOmittedExpression(element) || element.name === undefined
+      ? []
+      : bindingIdentifiers(element.name),
   );
 }
 
@@ -206,7 +225,7 @@ function declarationsOf(path: string, sourceFile: SourceFile): [string, string][
     } else if (
       isModuleDeclaration(statement) &&
       isIdentifier(statement.name) &&
-      (statement.flags & NodeFlags.GlobalAugmentation) === 0
+      !isGlobalAugmentation(statement, sourceFile)
     ) {
       names.push(statement.name);
     } else if (isVariableStatement(statement)) {
@@ -310,11 +329,7 @@ function impactOf(path: string): ImpactOutput {
 }
 
 function packageDirOf(path: string): string {
-  const packageJson = findConfigFile(
-    dirname(join(CORPUS, path)),
-    corpusHost.fileExists,
-    "package.json",
-  );
+  const packageJson = findUpInCorpus(dirname(join(CORPUS, path)), "package.json");
   const packageDir = packageJson === undefined ? undefined : corpusPath(dirname(packageJson));
   if (packageDir === undefined) {
     throw new Error(`${path} has no package.json inside ${CORPUS}`);
@@ -374,110 +389,196 @@ const corpusCommit = execFileSync("git", ["-C", CORPUS, "rev-parse", "HEAD"], {
   encoding: "utf8",
 }).trim();
 
-const scriptExtensions = Object.values(Extension).filter(
-  (extension) => extension !== Extension.Json && extension !== Extension.TsBuildInfo,
+const PROBE_DIR = "/__tsrs_ext_probe__";
+const uniqueCorpusExtensions = [
+  ...new Set(tracked.map((path) => extname(path)).filter((extension) => extension !== "")),
+].toSorted();
+const probeFileNames = uniqueCorpusExtensions.map(
+  (extension, index) => `f${String(index)}${extension}`,
 );
-const noConfigOptions: CompilerOptions = { ...getDefaultCompilerOptions(), allowJs: true };
+const extensionByProbePath = new Map<string, string>(
+  probeFileNames.map((fileName, index) => [
+    `${PROBE_DIR}/${fileName}`,
+    uniqueCorpusExtensions[index] ?? "",
+  ]),
+);
+
 const optionsByConfig = new Map<string, CompilerOptions>();
-const optionsByDirectory = new Map<string, CompilerOptions>();
 const configDiagnostics: OracleConfigDiagnostic[] = [];
-
-function optionsFor(directory: string): CompilerOptions {
-  const known = optionsByDirectory.get(directory);
-  if (known !== undefined) {
-    return known;
-  }
-  const configPath = findConfigFile(directory, corpusHost.fileExists);
-  const configRel = configPath === undefined ? undefined : corpusPath(configPath);
-  let options = noConfigOptions;
-  if (configPath !== undefined && configRel !== undefined) {
-    const parsedBefore = optionsByConfig.get(configPath);
-    if (parsedBefore === undefined) {
-      const parsed = parseJsonSourceFileConfigFileContent(
-        readJsonConfigFile(configPath, corpusHost.readFile),
-        corpusHost,
-        dirname(configPath),
-        undefined,
-        configPath,
-      );
-      for (const diagnostic of parsed.errors) {
-        configDiagnostics.push({
-          tsconfig: configRel,
-          code: diagnostic.code,
-          message: flattenDiagnosticMessageText(diagnostic.messageText, "\n")
-            .replaceAll(`${CORPUS}/`, "")
-            .replaceAll(CORPUS, "."),
-        });
-      }
-      optionsByConfig.set(configPath, parsed.options);
-      options = parsed.options;
-    } else {
-      options = parsedBefore;
-    }
-  }
-  optionsByDirectory.set(directory, options);
-  return options;
-}
-
 const scriptFiles = new Set<string>();
 const sourceFiles = new Set<string>();
 const declarations: [string, string][] = [];
 const references = new Map<string, OracleReference[]>();
+let scriptExtensions: string[] = [];
 let importReferences = 0;
 let unresolvedReferences = 0;
 
-for (const path of tracked) {
-  if (!scriptExtensions.some((extension) => path.endsWith(extension))) {
-    continue;
-  }
-  const absolutePath = join(CORPUS, path);
-  const text = readFileSync(absolutePath, "utf8");
-  const options = optionsFor(dirname(absolutePath));
-  const sourceFile = createSourceFile(
-    absolutePath,
-    text,
-    {
-      languageVersion: ScriptTarget.Latest,
-      impliedNodeFormat: getImpliedNodeFormatForFile(absolutePath, undefined, corpusHost, options),
-    },
-    true,
+const tsrsApi = new API({
+  cwd: CORPUS,
+  fs: {
+    directoryExists: (directory) =>
+      directory === PROBE_DIR ? true : insideCorpus(directory) ? serverFS.useOS : false,
+    fileExists: (file) =>
+      extensionByProbePath.has(file) ? true : insideCorpus(file) ? serverFS.useOS : false,
+    getAccessibleEntries: (directory) =>
+      directory === PROBE_DIR
+        ? { files: probeFileNames, directories: [], symlinks: undefined }
+        : insideCorpus(directory)
+          ? serverFS.useOS
+          : { files: [], directories: [], symlinks: undefined },
+    readFile: (file) => (insideCorpus(file) ? serverFS.useOS : undefined),
+    realpath: (path) => (path.startsWith(PROBE_DIR) ? serverFS.identity : serverFS.useOS),
+    stat: (path) => (insideCorpus(path) ? serverFS.useOS : undefined),
+    writeFile: () => serverFS.noop,
+    removeFile: () => serverFS.noop,
+  },
+});
+
+try {
+  const probeParsed = tsrsApi.parseJsonConfigFileContent(
+    { compilerOptions: { allowJs: true }, include: ["*"] },
+    { configDirectory: PROBE_DIR },
   );
-  scriptFiles.add(path);
-  declarations.push(...declarationsOf(path, sourceFile));
-  if (sourceFile.isDeclarationFile) {
-    continue;
-  }
-  sourceFiles.add(path);
-  const fileReferences: OracleReference[] = [];
-  for (const reference of preProcessFile(text, true, true).importedFiles) {
-    importReferences += 1;
-    const usage = literalAt(sourceFile, reference.pos, sourceFile);
-    if (usage === undefined) {
-      throw new Error(
-        `${path}: TypeScript's parser has no string literal at offset ${reference.pos}, where preProcessFile found "${reference.fileName}"`,
-      );
+  scriptExtensions = probeParsed.fileNames
+    .flatMap((fileName) => {
+      const extension = extensionByProbePath.get(fileName);
+      return extension === undefined || extension === "" ? [] : [extension];
+    })
+    .toSorted();
+  const scriptExtensionSet = new Set(scriptExtensions);
+
+  const filesByConfig = new Map<string, string[]>();
+  const configByDirectory = new Map<string, string | undefined>();
+  const NO_CONFIG_KEY = "";
+  for (const path of tracked) {
+    if (!scriptExtensionSet.has(extname(path))) {
+      continue;
     }
-    const resolved = resolveModuleName(
-      reference.fileName,
-      absolutePath,
-      options,
-      corpusHost,
-      undefined,
-      undefined,
-      getModeForUsageLocation(sourceFile, usage, options),
-    ).resolvedModule;
-    if (resolved === undefined) {
-      unresolvedReferences += 1;
+    const absolutePath = join(CORPUS, path);
+    const dir = dirname(absolutePath);
+    let configPath: string | undefined;
+    if (configByDirectory.has(dir)) {
+      configPath = configByDirectory.get(dir);
+    } else {
+      configPath = findUpInCorpus(dir, "tsconfig.json");
+      configByDirectory.set(dir, configPath);
     }
-    fileReferences.push({
-      ...referenceKind(usage),
-      specifier: reference.fileName,
-      line: sourceFile.getLineAndCharacterOfPosition(usage.getStart(sourceFile)).line + 1,
-      resolved: resolved !== undefined,
-      target: resolved === undefined ? undefined : corpusPath(resolved.resolvedFileName),
-    });
+    const groupKey = configPath ?? NO_CONFIG_KEY;
+    const group = filesByConfig.get(groupKey) ?? [];
+    group.push(absolutePath);
+    filesByConfig.set(groupKey, group);
   }
-  references.set(path, fileReferences);
+
+  const groupEntries = [...filesByConfig.entries()];
+  for (const [configKey] of groupEntries) {
+    if (configKey === NO_CONFIG_KEY) {
+      continue;
+    }
+    const configRel = corpusPath(configKey);
+    if (configRel === undefined) {
+      continue;
+    }
+    const parsed = tsrsApi.parseConfigFile(configKey);
+    for (const diagnostic of parsed.errors) {
+      configDiagnostics.push({
+        tsconfig: configRel,
+        code: diagnostic.code,
+        message: flattenDiagnosticMessage(diagnostic, "\n")
+          .replaceAll(`${CORPUS}/`, "")
+          .replaceAll(CORPUS, "."),
+      });
+    }
+    optionsByConfig.set(configKey, parsed.options);
+  }
+
+  const snapshot = tsrsApi.createSnapshot({
+    createPrograms: groupEntries.map(([configKey, groupFiles]) => ({
+      rootFiles: groupFiles,
+      compilerOptions: {
+        ...optionsByConfig.get(configKey),
+        allowJs: true,
+        noEmit: true,
+      },
+    })),
+  });
+
+  try {
+    for (let index = 0; index < groupEntries.length; index += 1) {
+      const entry = groupEntries[index];
+      const program = snapshot.operation.createdPrograms[index];
+      if (entry === undefined || program === undefined) {
+        continue;
+      }
+      const [configKey, groupFiles] = entry;
+      const resolver = tsrsApi.createModuleResolver({
+        ...optionsByConfig.get(configKey),
+        allowJs: true,
+      });
+      try {
+        for (const absolutePath of groupFiles) {
+          const path = corpusPath(absolutePath);
+          if (path === undefined) {
+            continue;
+          }
+          const sourceFile = program.getSourceFile(absolutePath);
+          if (sourceFile === undefined) {
+            throw new Error(`tsrs program did not load ${path}`);
+          }
+          scriptFiles.add(path);
+          declarations.push(...declarationsOf(path, sourceFile));
+          if (sourceFile.isDeclarationFile) {
+            continue;
+          }
+          sourceFiles.add(path);
+          const fileReferences: OracleReference[] = [];
+          const seenStarts = new Set<number>();
+          for (const usage of sourceFile.imports) {
+            if (!isStringLiteralLikeNode(usage)) {
+              continue;
+            }
+            seenStarts.add(usage.getStart(sourceFile));
+            importReferences += 1;
+            const resolved = program.getResolvedModuleFromModuleSpecifier(usage, absolutePath);
+            if (resolved === undefined) {
+              unresolvedReferences += 1;
+            }
+            fileReferences.push({
+              ...referenceKind(usage),
+              specifier: usage.text,
+              line: sourceFile.getLineAndCharacterOfPosition(usage.getStart(sourceFile)).line + 1,
+              resolved: resolved !== undefined,
+              target: resolved === undefined ? undefined : corpusPath(resolved.resolvedFileName),
+            });
+          }
+          for (const usage of extraRequireSpecifiers(sourceFile, seenStarts)) {
+            importReferences += 1;
+            const resolved = resolver.resolveModuleName(
+              usage.text,
+              dirname(absolutePath),
+              ModuleKind.CommonJS,
+            ).resolvedModule;
+            if (resolved === undefined) {
+              unresolvedReferences += 1;
+            }
+            fileReferences.push({
+              ...referenceKind(usage),
+              specifier: usage.text,
+              line: sourceFile.getLineAndCharacterOfPosition(usage.getStart(sourceFile)).line + 1,
+              resolved: resolved !== undefined,
+              target: resolved === undefined ? undefined : corpusPath(resolved.resolvedFileName),
+            });
+          }
+          references.set(path, fileReferences);
+        }
+      } finally {
+        resolver.dispose();
+      }
+    }
+  } finally {
+    snapshot.dispose();
+  }
+} finally {
+  tsrsApi.close();
 }
 
 const importers = new Map<string, Set<string>>(
@@ -868,7 +969,7 @@ const report: OracleReport = {
   generated_at: new Date().toISOString(),
   corpus_root: relative(REPO_ROOT, CORPUS).split(sep).join("/"),
   corpus_commit: corpusCommit,
-  typescript_version: version,
+  typescript_version: `${typescriptVersion} (tsrs ${version})`,
   codemap_version: codemapVersion(),
   graph: {
     tracked_files: tracked.length,
@@ -922,7 +1023,7 @@ const report: OracleReport = {
     ),
     baselines: [
       compare(
-        `git ls-files -- ${HUB_FOCUS}: ${Extension.Ts} and ${Extension.Js} files outside __tests__ whose path contains "index" or "entrypoint", case-insensitive`,
+        `git ls-files -- ${HUB_FOCUS}: .ts and .js files outside __tests__ whose path contains "index" or "entrypoint", case-insensitive`,
         rankedPaths,
         new Set(
           tracked.filter((path) => {
@@ -930,7 +1031,7 @@ const report: OracleReport = {
             return (
               path.startsWith(`${HUB_FOCUS}/`) &&
               !path.includes("/__tests__/") &&
-              (path.endsWith(Extension.Ts) || path.endsWith(Extension.Js)) &&
+              (path.endsWith(".ts") || path.endsWith(".js")) &&
               (folded.includes("index") || folded.includes("entrypoint"))
             );
           }),
