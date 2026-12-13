@@ -1,6 +1,6 @@
 {
   "name": "ast-codemap",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Give Claude Code AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
   "author": {
     "name": "jmclaughlin724"

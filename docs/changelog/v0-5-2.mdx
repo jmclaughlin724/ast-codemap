@@ -1,0 +1,17 @@
+---
+title: 0.5.2
+description: Native TS7/tsrs oracle and schema generation, scoped skipLibCheck:false enforcement, Oxc-native dependency audits, and automated doc versions.
+type: changelog
+date: "2026-12-13T21:40:00Z"
+changelog:
+  version: 0.5.2
+  category: Improvements
+---
+
+A patch release completing the migration from TypeScript 6 and `knip` onto native `tsrs` and `oxcgen` tooling, partitioning `tsconfig` checking to enforce `skipLibCheck: false` across clean files, deriving all pinned dependency versions automatically in docs, and hardening CI, release, and hook regression gates.
+
+## Highlights
+
+- **Native TS7 (`tsrs`) oracle & schema generation**: Migrated the TypeScript accuracy oracle (`scripts/measure-oracle.mts` and `scripts/oracle-graph.mts`) directly onto `tsrs/sync`, `tsrs/ast`, and `tsrs/fs`, upgraded `schemas/package.json` to native `ts-json-schema-generator@3.0.0-native.6`, removed all direct `typescript@6` dependencies from root and `schemas/`, dropped deprecated `esModuleInterop`, and removed all `as const` assertions across TypeScript and Rust.
+- **Scoped `skipLibCheck: false` & Oxc-native dependency hygiene**: Replaced `knip` with `oxcgen inspect` and `oxc_parser` unused-runtime-export verification in `scripts/check-deps.mts` (including optional-peer and `schemas/package.json` audits), added `tsconfig.strict.json` (`skipLibCheck: false` across 78 of 81 TS/MTS files) and `tsconfig.browser.json` (DOM-only, `types: []`), and validated all three `tsconfig` files against `tsrs/schemas/tsconfig.schema.json`.
+- **Automated doc version derivation & CI/release hardening**: Derived all pinned npm, SDK, and `Cargo.lock` dependency versions automatically in `blume.config.ts` via Blume `variables` (`scripts/generated-inputs.mts`, backed by `schemas/reports/cargo-lock.schema.json`) with fail-closed anti-hardcoding tests, eliminated double release compilation, path-gated CI and docs deploys, upgraded the `Stop` hooks to run `cargo clippy` and policy checks, added 14 negative AST regression fixtures, and added weekly upstream capability-shift probes to `.github/workflows/schema-drift.yml`.
