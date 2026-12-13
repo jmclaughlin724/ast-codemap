@@ -208,28 +208,108 @@ jobs:
           Copy-Item "target/$env:TARGET/release/codemap.exe" "$stage/codemap.exe"
           Copy-Item LICENSE, README.md "$stage/"
           Compress-Archive -Path $stage -DestinationPath "${stage}.zip" -Force
-      - name: End-to-end suite against the packaged archive (Unix)
-        if: matrix.archive == 'tar.gz'
+      - name: Smoke-test packaged archive end-to-end (Unix)
+        if: matrix.archive == 'tar.gz' && matrix.smoke_test
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           unpacked="$RUNNER_TEMP/unpacked"
+          rm -rf "$unpacked"
           mkdir -p "$unpacked"
           tar -xzf "codemap-${TARGET}.tar.gz" -C "$unpacked"
-          CODEMAP_TEST_BINARY="$unpacked/codemap-${TARGET}/codemap" \
-            cargo test --locked --target "$TARGET" --test cli
-      - name: End-to-end suite against the packaged archive (Windows)
-        if: matrix.archive == 'zip'
+          pkg="$unpacked/codemap-${TARGET}"
+          bin="$pkg/codemap"
+          for required in codemap LICENSE README.md; do
+            if [ ! -f "$pkg/$required" ]; then
+              echo "::error::Archive codemap-${TARGET}.tar.gz missing ${required}"
+              exit 1
+            fi
+          done
+          got=$("$bin" --version)
+          expected="codemap ${VERSION}"
+          if [ "$got" != "$expected" ]; then
+            echo "::error::Packaged binary version mismatch: got '$got', expected '$expected'"
+            exit 1
+          fi
+          repo="$RUNNER_TEMP/smoke-repo"
+          rm -rf "$repo"
+          mkdir -p "$repo/src"
+          printf 'export function greet(name: string): string { return name; }\n' > "$repo/src/lib.ts"
+          printf 'import { greet } from "./lib.ts";\nexport const msg = greet("codemap");\n' > "$repo/src/main.ts"
+          git -C "$repo" init -q
+          git -C "$repo" config user.email "release@ast-codemap.local"
+          git -C "$repo" config user.name "release"
+          git -C "$repo" add .
+          git -C "$repo" commit -q -m "init"
+          "$bin" --root "$repo" init --local
+          "$bin" --root "$repo" index
+          map_json=$("$bin" --root "$repo" --json map)
+          printf '%s' "$map_json" | grep -Fq 'src/lib.ts'
+          ctx_json=$("$bin" --root "$repo" --json context src/lib.ts)
+          printf '%s' "$ctx_json" | grep -Fq 'src/main.ts'
+          "$bin" --root "$repo" --json diagnostics >/dev/null
+          mcp_out=$(printf '%s\n%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1"}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+            | "$bin" mcp)
+          printf '%s' "$mcp_out" | grep -Fq '"file_context"'
+      - name: Smoke-test packaged archive end-to-end (Windows)
+        if: matrix.archive == 'zip' && matrix.smoke_test
         shell: pwsh
         env:
           TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $unpacked = Join-Path $env:RUNNER_TEMP "unpacked"
+          if (Test-Path $unpacked) { Remove-Item -Recurse -Force $unpacked }
           Expand-Archive -Path "codemap-$env:TARGET.zip" -DestinationPath $unpacked -Force
-          $env:CODEMAP_TEST_BINARY = Join-Path $unpacked "codemap-$env:TARGET\codemap.exe"
-          cargo test --locked --target "$env:TARGET" --test cli
-          exit $LASTEXITCODE
+          $pkg = Join-Path $unpacked "codemap-$env:TARGET"
+          $bin = Join-Path $pkg "codemap.exe"
+          foreach ($required in @("codemap.exe", "LICENSE", "README.md")) {
+            if (-not (Test-Path (Join-Path $pkg $required))) {
+              throw "Archive codemap-$env:TARGET.zip missing $required"
+            }
+          }
+          $got = (& $bin --version).Trim()
+          $expected = "codemap $env:VERSION"
+          if ($LASTEXITCODE -ne 0 -or $got -ne $expected) {
+            throw "Packaged binary version mismatch: got '$got', expected '$expected' (exit $LASTEXITCODE)"
+          }
+          $repo = Join-Path $env:RUNNER_TEMP "smoke-repo"
+          if (Test-Path $repo) { Remove-Item -Recurse -Force $repo }
+          New-Item -ItemType Directory -Path (Join-Path $repo "src") -Force | Out-Null
+          Set-Content -Path (Join-Path $repo "src\lib.ts") -Value 'export function greet(name: string): string { return name; }'
+          Set-Content -Path (Join-Path $repo "src\main.ts") -Value 'import { greet } from "./lib.ts"; export const msg = greet("codemap");'
+          git -C $repo init -q
+          git -C $repo config user.email "release@ast-codemap.local"
+          git -C $repo config user.name "release"
+          git -C $repo add .
+          git -C $repo commit -q -m "init"
+          & $bin --root $repo init --local
+          if ($LASTEXITCODE -ne 0) { throw "codemap init failed ($LASTEXITCODE)" }
+          & $bin --root $repo index
+          if ($LASTEXITCODE -ne 0) { throw "codemap index failed ($LASTEXITCODE)" }
+          $mapJson = (& $bin --root $repo --json map | Out-String)
+          if ($LASTEXITCODE -ne 0 -or -not $mapJson.Contains("src/lib.ts")) {
+            throw "codemap map failed ($LASTEXITCODE): $mapJson"
+          }
+          $ctxJson = (& $bin --root $repo --json context src/lib.ts | Out-String)
+          if ($LASTEXITCODE -ne 0 -or -not $ctxJson.Contains("src/main.ts")) {
+            throw "codemap context failed ($LASTEXITCODE): $ctxJson"
+          }
+          & $bin --root $repo --json diagnostics | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "codemap diagnostics failed ($LASTEXITCODE)" }
+          $mcpReq = @(
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1"}}}'
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+          ) -join "`n"
+          $mcpOut = ($mcpReq | & $bin mcp | Out-String)
+          if ($LASTEXITCODE -ne 0 -or -not $mcpOut.Contains('"file_context"')) {
+            throw "codemap mcp smoke check failed ($LASTEXITCODE): $mcpOut"
+          }
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

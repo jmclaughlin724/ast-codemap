@@ -183,7 +183,7 @@ const SAMPLE_WIDGETS: VisualWidgets = {
   micro: [],
 };
 
-void test("cutWorkflowPlan waits on tag SHA for release.yml and post-pin SHA for ci.yml and docs.yml", () => {
+void test("cutWorkflowPlan waits on tag SHA for release.yml and docs.yml and post-pin SHA for ci.yml", () => {
   const plan = cutWorkflowPlan({
     prePinHead: "aaaa1111",
     pinnedHead: "bbbb2222",
@@ -193,8 +193,8 @@ void test("cutWorkflowPlan waits on tag SHA for release.yml and post-pin SHA for
   });
   assert.equal(plan.release.sha, "aaaa1111");
   assert.equal(plan.release.minCreatedAtMs, 1000);
-  assert.equal(plan.docs.sha, "bbbb2222");
-  assert.equal(plan.docs.minCreatedAtMs, 3000);
+  assert.equal(plan.docs.sha, "aaaa1111");
+  assert.equal(plan.docs.minCreatedAtMs, 2500);
   assert.equal(plan.ci.sha, "bbbb2222");
   assert.equal(plan.ci.minCreatedAtMs, 3000);
 
@@ -460,24 +460,38 @@ void test("release.yml guards checkout-free gh release, crates.io 302 redirect, 
     "Cross-OS build job must default run steps to bash",
   );
   assert.equal(
-    releaseYml.includes("cargo test --locked --release"),
+    releaseYml.includes("cargo test --locked --target"),
     false,
-    "Archive E2E tests must compile tests/cli.rs in test profile rather than --release",
+    "Build matrix jobs must smoke-test unpacked archives directly without recompiling tests/cli.rs in test profile",
+  );
+  assert.ok(
+    releaseYml.includes("restore-cache: false"),
+    "release.yml must disable cache restoration per ADR-0003 supply-chain hardening",
   );
   assert.equal(
     releaseYml.includes("macos-15-intel"),
     false,
     "release.yml must cross-compile x86_64-apple-darwin on macos-latest instead of legacy macos-15-intel",
   );
-  assert.equal(
-    releaseYml.includes("CARGO_PROFILE_RELEASE_CODEGEN_UNITS"),
-    false,
-    "release.yml must not override [profile.release] codegen-units",
-  );
   const cargoToml = readFileSync(join(REPO_ROOT, "Cargo.toml"), "utf8");
+  assert.equal(
+    cargoToml.includes("codegen-units = 1"),
+    false,
+    "Cargo.toml [profile.release] must not pin codegen-units = 1 now that Callgrind resets SQLite DBs cleanly",
+  );
+  const ciYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8");
   assert.ok(
-    cargoToml.includes('[profile.release]\nlto = "thin"\ncodegen-units = 1'),
-    "Cargo.toml [profile.release] must set codegen-units = 1 so Callgrind instruction counts stay within budget",
+    ciYml.includes("needs.changes.outputs.docs_site == 'true'"),
+    "ci.yml must gate docs build and Playwright a11y checks on changed docs paths",
+  );
+  assert.ok(
+    ciYml.includes("needs.changes.outputs.rust_ast == 'true'"),
+    "ci.yml must gate Rust toolchain installation and AST comment checks on changed Rust/JS/TS paths",
+  );
+  const docsYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "docs.yml"), "utf8");
+  assert.ok(
+    docsYml.includes('      - "docs/**"'),
+    "docs.yml push trigger must filter on docs-relevant paths to avoid redundant deploys on non-docs commits",
   );
 });
 

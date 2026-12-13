@@ -286,6 +286,62 @@ async function verifyTablistsOnPage(page: Page, route: string): Promise<number> 
   return tablistCount;
 }
 
+function attachErrorListeners(
+  target: Page,
+  consoleErrors: string[],
+  pageErrors: string[],
+  ignoreSimulatedClipboard: boolean,
+): void {
+  target.on("console", (message) => {
+    if (
+      message.type() === "error" &&
+      (!ignoreSimulatedClipboard || !message.text().includes("Simulated clipboard failure"))
+    ) {
+      consoleErrors.push(`${target.url()}: ${message.text()}`);
+    }
+  });
+  target.on("pageerror", (error) => {
+    pageErrors.push(`${target.url()}: ${error.message}`);
+  });
+}
+
+async function auditSingleThemeRoute(
+  page: Page,
+  origin: string,
+  route: string,
+  theme: "dark" | "light",
+): Promise<void> {
+  await page.goto(pageUrl(origin, route), { waitUntil: "load" });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+
+  const axe = await new AxeBuilder({ page }).analyze();
+  if (axe.violations.length > 0) {
+    const summary = axe.violations
+      .map((v) => `${v.id} (${String(v.nodes.length)}): ${v.help}`)
+      .join("\n");
+    throw new Error(`Axe violations on ${route} [${theme}]:\n${summary}`);
+  }
+
+  const snapshot = await auditPageMarkup(page);
+  assert.deepEqual(
+    snapshot.missingFigureAlts,
+    [],
+    `Visible figure image missing alt on ${route} [${theme}]`,
+  );
+  assert.deepEqual(
+    snapshot.brokenParagraphs,
+    [],
+    `Collapsed markdown or raw MDX tag on ${route} [${theme}]`,
+  );
+  assert.deepEqual(
+    snapshot.linksWithoutHref,
+    [],
+    `Anchor with rel/target missing href after hydration on ${route} [${theme}]`,
+  );
+}
+
 async function auditThemeRoutes(
   browser: Browser,
   origin: string,
@@ -297,68 +353,58 @@ async function auditThemeRoutes(
   await themeContext.addInitScript((nextTheme: "dark" | "light") => {
     window.localStorage.setItem("blume-theme", nextTheme);
   }, theme);
-  const themePage = await themeContext.newPage();
-  themePage.on("console", (message) => {
-    if (message.type() === "error") {
-      consoleErrors.push(`${themePage.url()}: ${message.text()}`);
-    }
-  });
-  themePage.on("pageerror", (error) => {
-    pageErrors.push(`${themePage.url()}: ${error.message}`);
-  });
+  const queue = [...ROUTES];
+  const workerCount = Math.min(4, queue.length);
 
-  const auditRouteAt = async (index: number): Promise<void> => {
-    const route = ROUTES[index];
-    if (route === undefined) {
-      return;
+  const runWorker = async (): Promise<void> => {
+    const themePage = await themeContext.newPage();
+    attachErrorListeners(themePage, consoleErrors, pageErrors, false);
+    const next = async (): Promise<void> => {
+      const route = queue.shift();
+      if (route === undefined) {
+        return;
+      }
+      await auditSingleThemeRoute(themePage, origin, route, theme);
+      await next();
+    };
+    try {
+      await next();
+    } finally {
+      await themePage.close();
     }
-    await themePage.goto(pageUrl(origin, route), { waitUntil: "networkidle" });
-
-    const axe = await new AxeBuilder({ page: themePage }).analyze();
-    if (axe.violations.length > 0) {
-      const summary = axe.violations
-        .map((v) => `${v.id} (${String(v.nodes.length)}): ${v.help}`)
-        .join("\n");
-      throw new Error(`Axe violations on ${route} [${theme}]:\n${summary}`);
-    }
-
-    const snapshot = await auditPageMarkup(themePage);
-    assert.deepEqual(
-      snapshot.missingFigureAlts,
-      [],
-      `Visible figure image missing alt on ${route} [${theme}]`,
-    );
-    assert.deepEqual(
-      snapshot.brokenParagraphs,
-      [],
-      `Collapsed markdown or raw MDX tag on ${route} [${theme}]`,
-    );
-    assert.deepEqual(
-      snapshot.linksWithoutHref,
-      [],
-      `Anchor with rel/target missing href after hydration on ${route} [${theme}]`,
-    );
-    await auditRouteAt(index + 1);
   };
 
   try {
-    await auditRouteAt(0);
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
   } finally {
     await themeContext.close();
   }
 }
 
-async function verifyTablistRoutes(page: Page, origin: string): Promise<number> {
-  const checkAt = async (index: number, total: number): Promise<number> => {
-    const route = TABLIST_ROUTES[index];
-    if (route === undefined) {
-      return total;
-    }
-    await page.goto(pageUrl(origin, route), { waitUntil: "networkidle" });
-    const count = await verifyTablistsOnPage(page, route);
-    return checkAt(index + 1, total + count);
-  };
-  return checkAt(0, 0);
+async function verifyTablistRoutes(
+  browser: Browser,
+  origin: string,
+  consoleErrors: string[],
+  pageErrors: string[],
+): Promise<number> {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const counts = await Promise.all(
+      TABLIST_ROUTES.map(async (route) => {
+        const page = await context.newPage();
+        attachErrorListeners(page, consoleErrors, pageErrors, false);
+        try {
+          await page.goto(pageUrl(origin, route), { waitUntil: "load" });
+          return await verifyTablistsOnPage(page, route);
+        } finally {
+          await page.close();
+        }
+      }),
+    );
+    return counts.reduce((sum, count) => sum + count, 0);
+  } finally {
+    await context.close();
+  }
 }
 
 async function verifyCopyButtonRecovery(
@@ -408,127 +454,128 @@ async function verifyCopyButtonRecovery(
   );
 }
 
-async function main(): Promise<void> {
-  const server = await startServer();
-  const browser = await chromium.launch({ headless: true });
-
+async function runInteractiveSuite(
+  browser: Browser,
+  origin: string,
+  consoleErrors: string[],
+  pageErrors: string[],
+): Promise<void> {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-    const page = await context.newPage();
-    const consoleErrors: string[] = [];
-    const pageErrors: string[] = [];
-    page.on("console", (message) => {
-      if (message.type() === "error" && !message.text().includes("Simulated clipboard failure")) {
-        consoleErrors.push(`${page.url()}: ${message.text()}`);
-      }
-    });
-    page.on("pageerror", (error) => {
-      pageErrors.push(`${page.url()}: ${error.message}`);
-    });
+    const [benchmarksPage, homePage, quickstartPage] = await Promise.all([
+      context.newPage(),
+      context.newPage(),
+      context.newPage(),
+    ]);
+    attachErrorListeners(benchmarksPage, consoleErrors, pageErrors, true);
+    attachErrorListeners(homePage, consoleErrors, pageErrors, true);
+    attachErrorListeners(quickstartPage, consoleErrors, pageErrors, true);
 
-    await auditThemeRoutes(browser, server.origin, "dark", consoleErrors, pageErrors);
-    await auditThemeRoutes(browser, server.origin, "light", consoleErrors, pageErrors);
-
-    const totalTablists = await verifyTablistRoutes(page, server.origin);
-    assert.ok(
-      totalTablists >= 8,
-      `Expected at least 8 WAI-ARIA tablists, found ${String(totalTablists)}`,
-    );
-
-    await page.goto(pageUrl(server.origin, "/benchmarks/"), { waitUntil: "networkidle" });
-    const nestedInteractiveInSvgImg = await page.evaluate(() => {
-      let bad = 0;
-      for (const svg of document.querySelectorAll('svg[role="img"]')) {
-        if (svg.querySelector('button, [role="button"], a, input, [tabindex="0"]') !== null) {
-          bad += 1;
-        }
-      }
-      return bad;
-    });
-    assert.equal(
-      nestedInteractiveInSvgImg,
-      0,
-      'svg[role="img"] must not contain interactive children',
-    );
-    const barButtons = page.locator('.bar-group[role="button"]');
-    assert.ok(
-      (await barButtons.count()) >= 1,
-      "BenchmarkDeck must render interactive .bar-group buttons",
-    );
-    const firstPressed = await barButtons.first().getAttribute("aria-pressed");
-    assert.ok(
-      firstPressed === "true" || firstPressed === "false",
-      ".bar-group button must expose aria-pressed",
-    );
-
-    await page.goto(pageUrl(server.origin, "/"), { waitUntil: "networkidle" });
-    const footerHrefs = await page.evaluate(() =>
-      [...document.querySelectorAll("footer a[href]")].map((el) => el.getAttribute("href") ?? ""),
-    );
-    for (const expectedRef of REFERENCE_ROUTES) {
-      assert.ok(
-        footerHrefs.some((href) => href === expectedRef || href === `${expectedRef}/`),
-        `Footer missing Reference route ${expectedRef}`,
-      );
-    }
-
-    await verifyCopyButtonRecovery(page, "[data-co-footer-copy]", null);
-
-    await page.goto(pageUrl(server.origin, "/quickstart/"), { waitUntil: "networkidle" });
-    await verifyCopyButtonRecovery(page, "[data-cm-prompt-copy]", "[data-cm-prompt-label]");
-
-    await page.goto(pageUrl(server.origin, "/"), { waitUntil: "networkidle" });
-    const getComputedStyleCallsDuringRaf = await page.evaluate(
-      () =>
-        new Promise<number>((resolveCount) => {
-          let calls = 0;
-          const original = window.getComputedStyle;
-          window.getComputedStyle = (...args: Parameters<typeof window.getComputedStyle>) => {
-            calls += 1;
-            return original.apply(window, args);
-          };
-          const root = document.querySelector("#cm-vo-root");
-          const canvas = document.querySelector("#cm-vo-pixels");
-          if (root !== null && canvas !== null) {
-            const box = canvas.getBoundingClientRect();
-            root.dispatchEvent(
-              new PointerEvent("pointermove", {
-                pointerType: "mouse",
-                clientX: box.left + 40,
-                clientY: box.top + 40,
-                bubbles: true,
-              }),
-            );
-          }
-          let frames = 0;
-          const step = (): void => {
-            frames += 1;
-            if (frames >= 4) {
-              window.getComputedStyle = original;
-              resolveCount(calls);
-              return;
+    await Promise.all([
+      (async (): Promise<void> => {
+        await benchmarksPage.goto(pageUrl(origin, "/benchmarks/"), { waitUntil: "load" });
+        const nestedInteractiveInSvgImg = await benchmarksPage.evaluate(() => {
+          let bad = 0;
+          for (const svg of document.querySelectorAll('svg[role="img"]')) {
+            if (svg.querySelector('button, [role="button"], a, input, [tabindex="0"]') !== null) {
+              bad += 1;
             }
-            window.requestAnimationFrame(step);
-          };
-          window.requestAnimationFrame(step);
-        }),
-    );
-    assert.equal(
-      getComputedStyleCallsDuringRaf,
-      0,
-      "overview.client.ts must not call getComputedStyle inside requestAnimationFrame",
-    );
-
-    assert.deepEqual(pageErrors, [], `Unhandled page errors:\n${pageErrors.join("\n")}`);
-    assert.deepEqual(consoleErrors, [], `Console errors:\n${consoleErrors.join("\n")}`);
+          }
+          return bad;
+        });
+        assert.equal(
+          nestedInteractiveInSvgImg,
+          0,
+          'svg[role="img"] must not contain interactive children',
+        );
+        const barButtons = benchmarksPage.locator('.bar-group[role="button"]');
+        assert.ok(
+          (await barButtons.count()) >= 1,
+          "BenchmarkDeck must render interactive .bar-group buttons",
+        );
+        const firstPressed = await barButtons.first().getAttribute("aria-pressed");
+        assert.ok(
+          firstPressed === "true" || firstPressed === "false",
+          ".bar-group button must expose aria-pressed",
+        );
+      })(),
+      (async (): Promise<void> => {
+        await homePage.goto(pageUrl(origin, "/"), { waitUntil: "load" });
+        const footerHrefs = await homePage.evaluate(() =>
+          [...document.querySelectorAll("footer a[href]")].map(
+            (el) => el.getAttribute("href") ?? "",
+          ),
+        );
+        for (const expectedRef of REFERENCE_ROUTES) {
+          assert.ok(
+            footerHrefs.some((href) => href === expectedRef || href === `${expectedRef}/`),
+            `Footer missing Reference route ${expectedRef}`,
+          );
+        }
+        const getComputedStyleCallsDuringRaf = await homePage.evaluate(
+          () =>
+            new Promise<number>((resolveCount) => {
+              let calls = 0;
+              const original = window.getComputedStyle;
+              window.getComputedStyle = (...args: Parameters<typeof window.getComputedStyle>) => {
+                calls += 1;
+                return original.apply(window, args);
+              };
+              const root = document.querySelector("#cm-vo-root");
+              const canvas = document.querySelector("#cm-vo-pixels");
+              if (root !== null && canvas !== null) {
+                const box = canvas.getBoundingClientRect();
+                root.dispatchEvent(
+                  new PointerEvent("pointermove", {
+                    pointerType: "mouse",
+                    clientX: box.left + 40,
+                    clientY: box.top + 40,
+                    bubbles: true,
+                  }),
+                );
+              }
+              let frames = 0;
+              const step = (): void => {
+                frames += 1;
+                if (frames >= 4) {
+                  window.getComputedStyle = original;
+                  resolveCount(calls);
+                  return;
+                }
+                window.requestAnimationFrame(step);
+              };
+              window.requestAnimationFrame(step);
+            }),
+        );
+        assert.equal(
+          getComputedStyleCallsDuringRaf,
+          0,
+          "overview.client.ts must not call getComputedStyle inside requestAnimationFrame",
+        );
+        await verifyCopyButtonRecovery(homePage, "[data-co-footer-copy]", null);
+      })(),
+      (async (): Promise<void> => {
+        await quickstartPage.goto(pageUrl(origin, "/quickstart/"), { waitUntil: "load" });
+        await verifyCopyButtonRecovery(
+          quickstartPage,
+          "[data-cm-prompt-copy]",
+          "[data-cm-prompt-label]",
+        );
+      })(),
+    ]);
+  } finally {
     await context.close();
+  }
+}
 
-    const reducedContext = await browser.newContext({
-      viewport: { width: 1280, height: 900 },
-      reducedMotion: "reduce",
-    });
+async function runReducedMotionSuite(browser: Browser, origin: string): Promise<void> {
+  const reducedContext = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    reducedMotion: "reduce",
+  });
+  try {
     const reducedPage = await reducedContext.newPage();
-    await reducedPage.goto(pageUrl(server.origin, "/"), { waitUntil: "networkidle" });
+    await reducedPage.goto(pageUrl(origin, "/"), { waitUntil: "load" });
 
     assert.equal(
       await reducedPage.locator("#cm-vo-root").getAttribute("data-co-paused"),
@@ -560,14 +607,19 @@ async function main(): Promise<void> {
       true,
       "DemoVideo must remain paused under prefers-reduced-motion",
     );
+  } finally {
     await reducedContext.close();
+  }
+}
 
-    const noJsContext = await browser.newContext({
-      viewport: { width: 1280, height: 900 },
-      javaScriptEnabled: false,
-    });
+async function runNoJsSuite(browser: Browser, origin: string): Promise<void> {
+  const noJsContext = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    javaScriptEnabled: false,
+  });
+  try {
     const noJsPage = await noJsContext.newPage();
-    await noJsPage.goto(pageUrl(server.origin, "/how-it-works/"), {
+    await noJsPage.goto(pageUrl(origin, "/how-it-works/"), {
       waitUntil: "domcontentloaded",
     });
     const ssrState = await noJsPage.evaluate(() => ({
@@ -589,7 +641,34 @@ async function main(): Promise<void> {
       ssrState.prunedParts >= 1,
       "VisualPipelineChart must render SSR .is-pruned graph parts without JS",
     );
+  } finally {
     await noJsContext.close();
+  }
+}
+
+async function main(): Promise<void> {
+  const server = await startServer();
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    const [, , totalTablists] = await Promise.all([
+      auditThemeRoutes(browser, server.origin, "dark", consoleErrors, pageErrors),
+      auditThemeRoutes(browser, server.origin, "light", consoleErrors, pageErrors),
+      verifyTablistRoutes(browser, server.origin, consoleErrors, pageErrors),
+      runInteractiveSuite(browser, server.origin, consoleErrors, pageErrors),
+      runReducedMotionSuite(browser, server.origin),
+      runNoJsSuite(browser, server.origin),
+    ]);
+
+    assert.ok(
+      totalTablists >= 8,
+      `Expected at least 8 WAI-ARIA tablists, found ${String(totalTablists)}`,
+    );
+    assert.deepEqual(pageErrors, [], `Unhandled page errors:\n${pageErrors.join("\n")}`);
+    assert.deepEqual(consoleErrors, [], `Console errors:\n${consoleErrors.join("\n")}`);
 
     process.stdout.write(
       `✓ Docs a11y & interaction suite passed (${String(ROUTES.length)} routes × 2 themes, ${String(totalTablists)} tablists, reduced-motion, no-JS SSR)\n`,

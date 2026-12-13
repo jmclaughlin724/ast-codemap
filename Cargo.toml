@@ -120,7 +120,6 @@ unwrap_used = "deny"
 
 [profile.release]
 lto = "thin"
-codegen-units = 1
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/codemap-{ target }.{ archive-format }"

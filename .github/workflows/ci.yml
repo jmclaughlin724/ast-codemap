@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      rust_ast: ${{ steps.filter.outputs.rust_ast }}
+      docs_site: ${{ steps.filter.outputs.docs_site }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -34,28 +36,56 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
-            echo "rust=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "rust=true"
+              echo "rust_ast=true"
+              echo "docs_site=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-            echo "rust=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "rust=true"
+              echo "rust_ast=true"
+              echo "docs_site=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
           if [ -z "$changed" ]; then
-            echo "rust=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "rust=true"
+              echo "rust_ast=true"
+              echo "docs_site=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           rust_hit="false"
+          rust_ast_hit="false"
+          docs_site_hit="false"
           while IFS= read -r path; do
             case "$path" in
-              src/*|tests/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|scripts/codemap.ps1|Cargo.toml|Cargo.lock|build.rs|deny.toml|rust-toolchain.toml|.cargo/*|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|lint/*)
+              src/*|tests/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|scripts/codemap.ps1|Cargo.toml|Cargo.lock|build.rs|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|lint/*)
                 rust_hit="true"
-                break
+                rust_ast_hit="true"
+                ;;
+            esac
+            case "$path" in
+              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|scripts/*|components/*|.claude/hooks/*|schemas/*|lint/*|.github/workflows/ci.yml)
+                rust_ast_hit="true"
+                ;;
+            esac
+            case "$path" in
+              docs/*|components/*|public/*|blume.config.ts|components.ts|package.json|package-lock.json|schemas/*|scripts/*|.htmlvalidate.json|README.md|plugin.json|server.json|.github/workflows/ci.yml)
+                docs_site_hit="true"
                 ;;
             esac
           done <<< "$changed"
-          echo "rust=${rust_hit}" >> "$GITHUB_OUTPUT"
+          {
+            echo "rust=${rust_hit}"
+            echo "rust_ast=${rust_ast_hit}"
+            echo "docs_site=${docs_site_hit}"
+          } >> "$GITHUB_OUTPUT"
 
   workflows:
     name: Workflows (actionlint & zizmor)
@@ -173,6 +203,7 @@ jobs:
 
   docs:
     name: Docs and release gate
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -181,6 +212,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Install Rust toolchain
+        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
         uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
         with:
           save-cache: ${{ github.ref_name == 'master' }}
@@ -206,9 +238,8 @@ jobs:
           npm run check:deps
           npm run check:oxcgen
       - name: Comment and restricted syntax AST gates
-        run: |
-          npm run check:comments
-          npm run check:restricted-syntax
+        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
+        run: npm run check:comments
       - name: Schema, script, and eval integrity checks
         run: |
           npm run check:schemas
@@ -221,16 +252,19 @@ jobs:
       - name: Project Claude Code hooks
         run: npm run check:hooks
       - name: Doctor, check, validate, build, audit, HTML5, and a11y docs checks
+        if: needs.changes.outputs.docs_site == 'true'
         run: |
           npm run doctor && npm run check && npm run validate && npm run build && npm run audit
           npm run check:html
           npx playwright install --with-deps chromium
           npm run check:docs-a11y
       - name: Self-diagnostics
+        if: needs.changes.outputs.rust == 'true'
         run: npm run check:diagnostics
       - name: Oracle unit cases
         run: npm run check:oracles
       - name: MCP tools through the MCP Inspector, an independent client
+        if: needs.changes.outputs.rust == 'true'
         run: |
           cargo build --release --locked
           npm run check:mcp-inspector

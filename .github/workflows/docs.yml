@@ -3,6 +3,17 @@ name: Deploy docs to Pages
 on:
   push:
     branches: [master]
+    paths:
+      - "docs/**"
+      - "components/**"
+      - "public/**"
+      - "blume.config.ts"
+      - "components.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "plugin.json"
+      - "README.md"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions: {} # Granted per job below

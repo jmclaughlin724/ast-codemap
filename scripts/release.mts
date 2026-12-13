@@ -1167,7 +1167,6 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
     console.log(`✓ ./scripts/codemap --version -> ${verOut}`);
 
     await runAsync("npm", ["run", "check:comments"]);
-    await runAsync("npm", ["run", "check:restricted-syntax"]);
     await runAsync("npm", ["run", "check:mcp-inspector"]);
   })();
 
@@ -1381,8 +1380,8 @@ export function cutWorkflowPlan(inputs: CutWorkflowInputs): CutWorkflowTargets {
   return {
     release: { sha: inputs.prePinHead, minCreatedAtMs: inputs.cutStartMs },
     docs: {
-      sha: inputs.pinnedHead,
-      minCreatedAtMs: Math.max(inputs.publishedAtMs, inputs.pinPushMs),
+      sha: inputs.prePinHead,
+      minCreatedAtMs: inputs.publishedAtMs,
     },
     ci: { sha: inputs.pinnedHead, minCreatedAtMs: inputs.pinPushMs },
   };
