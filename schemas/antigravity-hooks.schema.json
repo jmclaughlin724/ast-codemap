@@ -1,8 +1,45 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
+    "AntigravityCommonInput": {
+      "properties": {
+        "artifactDirectoryPath": {
+          "type": "string"
+        },
+        "conversationId": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "lastUserInput": {
+          "type": "string"
+        },
+        "modelName": {
+          "type": "string"
+        },
+        "rootConversationId": {
+          "type": "string"
+        },
+        "transcriptPath": {
+          "type": "string"
+        },
+        "workspacePaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["cwd"],
+      "type": "object"
+    },
     "AntigravityEditFileArgs": {
       "properties": {
+        "ArtifactMetadata": {
+          "additionalProperties": {},
+          "type": "object"
+        },
         "Edits": {
           "items": {
             "$ref": "#/definitions/AntigravityEditFileEdit"
@@ -34,15 +71,49 @@
       "required": ["Target", "Replacement"],
       "type": "object"
     },
-    "AntigravityInjectStep": {
+    "AntigravityErrorMessage": {
       "properties": {
-        "systemMessage": {
-          "$ref": "#/definitions/AntigravitySystemMessage"
+        "userMessage": {
+          "type": "string"
         }
       },
-      "required": ["systemMessage"],
+      "required": ["userMessage"],
       "type": "object",
       "additionalProperties": false
+    },
+    "AntigravityInjectStep": {
+      "anyOf": [
+        {
+          "properties": {
+            "systemMessage": {
+              "$ref": "#/definitions/AntigravitySystemMessage"
+            }
+          },
+          "required": ["systemMessage"],
+          "type": "object",
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "userMessage": {
+              "type": "string"
+            }
+          },
+          "required": ["userMessage"],
+          "type": "object",
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "errorMessage": {
+              "$ref": "#/definitions/AntigravityErrorMessage"
+            }
+          },
+          "required": ["errorMessage"],
+          "type": "object",
+          "additionalProperties": false
+        }
+      ]
     },
     "AntigravityPostInvocationInput": {
       "properties": {
@@ -69,6 +140,9 @@
           "type": "string"
         },
         "modelName": {
+          "type": "string"
+        },
+        "rootConversationId": {
           "type": "string"
         },
         "transcriptPath": {
@@ -124,6 +198,12 @@
         "modelName": {
           "type": "string"
         },
+        "result": {
+          "type": "string"
+        },
+        "rootConversationId": {
+          "type": "string"
+        },
         "stepIdx": {
           "type": "number"
         },
@@ -173,6 +253,9 @@
         "modelName": {
           "type": "string"
         },
+        "rootConversationId": {
+          "type": "string"
+        },
         "transcriptPath": {
           "type": "string"
         },
@@ -200,6 +283,10 @@
     },
     "AntigravitySystemMessage": {
       "properties": {
+        "metadata": {
+          "additionalProperties": {},
+          "type": "object"
+        },
         "systemMessage": {
           "type": "string"
         }
@@ -226,8 +313,18 @@
     },
     "AntigravityWriteFileArgs": {
       "properties": {
+        "Append": {
+          "type": "boolean"
+        },
+        "ArtifactMetadata": {
+          "additionalProperties": {},
+          "type": "object"
+        },
         "Content": {
           "type": "string"
+        },
+        "Overwrite": {
+          "type": "boolean"
         },
         "Path": {
           "type": "string"

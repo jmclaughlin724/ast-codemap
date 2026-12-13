@@ -10,7 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use codemap::{
     generated::{
         antigravity_hooks::{
-            AntigravityPostInvocationOutput, AntigravityPostToolUseOutput,
+            AntigravityInjectStep, AntigravityPostInvocationOutput, AntigravityPostToolUseOutput,
             AntigravitySessionStartOutput,
         },
         antigravity_hooks_manifest::{AntigravityCommandHook, AntigravityHooksManifest},
@@ -215,6 +215,7 @@ fn claude_session_start(cwd: &Path, session_id: &str) -> SessionStartHookInput {
         agent_id: None,
         agent_type: None,
         context_tokens: None,
+        context_window: None,
         cwd: cwd.display().to_string(),
         effort: None,
         estimated_cache_write_usd: None,
@@ -235,10 +236,12 @@ fn claude_pre_edit(cwd: &Path, session_id: &str, file_path: &Path) -> Result<Pre
     Ok(PreToolUseHookInput {
         agent_id: None,
         agent_type: None,
+        context_window: None,
         cwd: cwd.display().to_string(),
         effort: None,
         hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
         mcp_server: None,
+        model: None,
         permission_mode: None,
         prompt_id: None,
         session_id: session_id.to_string(),
@@ -642,11 +645,13 @@ fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
     let edit = PostToolUseHookInput {
         agent_id: None,
         agent_type: None,
+        context_window: None,
         cwd: root.display().to_string(),
         duration_ms: None,
         effort: None,
         hook_event_name: PostToolUseHookInputHookEventName::PostToolUse,
         mcp_server: None,
+        model: None,
         permission_mode: None,
         prompt_id: None,
         session_id: "s1".to_string(),
@@ -1898,9 +1903,11 @@ fn pre_edit_hook_notes_each_file_once_per_session() -> Result<()> {
     let end_input = SessionEndHookInput {
         agent_id: None,
         agent_type: None,
+        context_window: None,
         cwd: root.display().to_string(),
         effort: None,
         hook_event_name: SessionEndHookInputHookEventName::SessionEnd,
+        model: None,
         permission_mode: None,
         prompt_id: None,
         reason: ExitReason::Clear,
@@ -1926,11 +1933,13 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
     let input = PostToolUseHookInput {
         agent_id: None,
         agent_type: None,
+        context_window: None,
         cwd: root.display().to_string(),
         duration_ms: None,
         effort: None,
         hook_event_name: PostToolUseHookInputHookEventName::PostToolUse,
         mcp_server: None,
+        model: None,
         permission_mode: None,
         prompt_id: None,
         session_id: "s1".to_string(),
@@ -2038,14 +2047,25 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
     let codex: CodexPluginHooksManifest = serde_json::from_str(&std::fs::read_to_string(
         root.join("codex/ast-codemap/hooks/hooks.json"),
     )?)?;
+    let codex_pre_matchers: Vec<&str> = codex
+        .hooks
+        .pre_tool_use
+        .iter()
+        .filter_map(|group| group.matcher.as_deref())
+        .collect();
+    if codex_pre_matchers != ["apply_patch"] {
+        bail!("Codex pre-edit must match literal apply_patch: {codex_pre_matchers:?}");
+    }
     let codex_post_matchers: Vec<&str> = codex
         .hooks
         .post_tool_use
         .iter()
         .filter_map(|group| group.matcher.as_deref())
         .collect();
-    if !codex_post_matchers.contains(&"^mcp__.*$") {
-        bail!("Codex post-edit must match MCP tools: {codex_post_matchers:?}");
+    for want in ["apply_patch", "Bash", "^mcp__.*$"] {
+        if !codex_post_matchers.contains(&want) {
+            bail!("Codex post-edit must match {want}: {codex_post_matchers:?}");
+        }
     }
     for group in &codex.hooks.post_tool_use {
         for entry in &group.hooks {
@@ -3593,16 +3613,23 @@ fn docs_reference_is_current() -> Result<()> {
             format!("`{}`", joined.replace('|', "\\|"))
         }
     };
-    let format_notes = |is_async: bool, has_windows: bool, blocks_on_failure: bool| -> String {
-        let mut notes = Vec::new();
+    let format_notes = |is_async: bool,
+                        has_windows: bool,
+                        blocks_on_failure: bool,
+                        timeout_label: Option<String>|
+     -> String {
+        let mut notes: Vec<String> = Vec::new();
         if is_async {
-            notes.push("async");
+            notes.push("async".to_string());
         }
         if has_windows {
-            notes.push("has `commandWindows`");
+            notes.push("has `commandWindows`".to_string());
         }
         if blocks_on_failure {
-            notes.push("`onFailure: block`");
+            notes.push("`onFailure: block`".to_string());
+        }
+        if let Some(timeout) = timeout_label {
+            notes.push(format!("`timeout: {timeout}`"));
         }
         if notes.is_empty() {
             "—".to_string()
@@ -3628,6 +3655,7 @@ fn docs_reference_is_current() -> Result<()> {
                     args,
                     async_,
                     on_failure,
+                    timeout,
                     ..
                 } = entry
                 {
@@ -3643,6 +3671,7 @@ fn docs_reference_is_current() -> Result<()> {
                                 == Some(
                                     ClaudePluginHooksManifestHooksValueItemHooksItemOnFailure::Block,
                                 ),
+                            timeout.map(|t| format!("{t}s")),
                         ),
                     ]);
                 }
@@ -3671,6 +3700,7 @@ fn docs_reference_is_current() -> Result<()> {
                     command_windows,
                     async_,
                     on_failure,
+                    timeout,
                     ..
                 } = entry
                 {
@@ -3683,6 +3713,7 @@ fn docs_reference_is_current() -> Result<()> {
                             *async_,
                             command_windows.is_some(),
                             *on_failure == Some(HookFailurePolicy::Block),
+                            timeout.map(|t| format!("{t}s")),
                         ),
                     ]);
                 }
@@ -3703,7 +3734,7 @@ fn docs_reference_is_current() -> Result<()> {
                     format!("`{event}`"),
                     "—".to_string(),
                     format_invocation(&entry.command, &[]),
-                    format_notes(false, false, false),
+                    format_notes(false, false, false, entry.timeout.map(|t| format!("{t}s"))),
                 ]);
             }
         };
@@ -3716,7 +3747,7 @@ fn docs_reference_is_current() -> Result<()> {
                     "`PostToolUse`".to_string(),
                     m.clone(),
                     format_invocation(&entry.command, &[]),
-                    format_notes(false, false, false),
+                    format_notes(false, false, false, entry.timeout.map(|t| format!("{t}s"))),
                 ]);
             }
         }
@@ -7049,7 +7080,10 @@ fn session_start_tailors_guidance_per_agent_and_formats_hubs() -> Result<()> {
     let agy_ctx = agy_out
         .inject_steps
         .first()
-        .map(|s| s.system_message.system_message.as_str())
+        .and_then(|s| match s {
+            AntigravityInjectStep::SystemMessage(msg) => Some(msg.system_message.as_str()),
+            AntigravityInjectStep::UserMessage(_) | AntigravityInjectStep::ErrorMessage(_) => None,
+        })
         .unwrap_or_default();
     if agy_ctx.contains("Grep/Glob") || agy_ctx.contains("use the LSP tool") {
         bail!("Antigravity SessionStart must not reference Claude-only tools: {agy_ctx}");
@@ -7074,8 +7108,10 @@ fn antigravity_post_edit_errors_queue_for_post_invocation_with_typed_output() ->
         "hookEventName": "PostToolUse",
         "cwd": root,
         "conversationId": "conv-err",
+        "rootConversationId": "conv-err",
         "artifactDirectoryPath": artifacts.path(),
         "stepIdx": 1,
+        "result": "edited",
         "toolCall": {
             "id": "call-bad",
             "name": "edit_file",
@@ -7107,6 +7143,7 @@ fn antigravity_post_edit_errors_queue_for_post_invocation_with_typed_output() ->
             "hookEventName": "PostInvocation",
             "cwd": root,
             "conversationId": "conv-err",
+            "rootConversationId": "conv-err",
             "artifactDirectoryPath": artifacts.path(),
             "invocationNum": 1,
             "initialNumSteps": 0
@@ -7122,10 +7159,59 @@ fn antigravity_post_edit_errors_queue_for_post_invocation_with_typed_output() ->
     let msg = inv_parsed
         .inject_steps
         .first()
-        .map(|s| s.system_message.system_message.as_str())
+        .and_then(|s| match s {
+            AntigravityInjectStep::SystemMessage(m) => Some(m.system_message.as_str()),
+            AntigravityInjectStep::UserMessage(_) | AntigravityInjectStep::ErrorMessage(_) => None,
+        })
         .unwrap_or_default();
     if !msg.contains("codemap hook failed:") {
         bail!("PostInvocation must deliver queued PostEdit failure to agent, got: {inv_parsed:?}");
+    }
+
+    let malformed_tool_call = serde_json::json!({
+        "hookEventName": "PostToolUse",
+        "cwd": root,
+        "conversationId": "conv-fallback",
+        "rootConversationId": "conv-fallback",
+        "artifactDirectoryPath": artifacts.path(),
+        "stepIdx": 2,
+        "toolCall": "schema-drift"
+    });
+    let fallback_out = f.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&malformed_tool_call)?,
+    )?;
+    if !fallback_out.status.success() || String::from_utf8(fallback_out.stdout)?.trim() != "{}" {
+        bail!("Antigravity post-edit fallback must still exit 0 with {{}}");
+    }
+    let fallback_inv = f.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": root,
+            "conversationId": "conv-fallback",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 2,
+            "initialNumSteps": 1
+        }))?,
+    )?;
+    if !fallback_inv.status.success() {
+        bail!("Antigravity fallback post-invocation failed");
+    }
+    let fallback_parsed: AntigravityPostInvocationOutput =
+        serde_json::from_slice(&fallback_inv.stdout)?;
+    let fallback_msg = fallback_parsed
+        .inject_steps
+        .first()
+        .and_then(|s| match s {
+            AntigravityInjectStep::SystemMessage(m) => Some(m.system_message.as_str()),
+            AntigravityInjectStep::UserMessage(_) | AntigravityInjectStep::ErrorMessage(_) => None,
+        })
+        .unwrap_or_default();
+    if !fallback_msg.contains("codemap hook failed:") {
+        bail!(
+            "AntigravityCommonInput fallback must queue toolCall parse errors, got: {fallback_parsed:?}"
+        );
     }
     Ok(())
 }
@@ -7138,11 +7224,13 @@ fn claude_non_context_hooks_emit_empty_stdout_and_post_edit_fails_nonzero() -> R
     let fc_in = FileChangedHookInput {
         agent_id: None,
         agent_type: None,
+        context_window: None,
         cwd: root.display().to_string(),
         effort: None,
         event: FileChangedHookInputEvent::Change,
         file_path: root.join(".codemap.toml").display().to_string(),
         hook_event_name: FileChangedHookInputHookEventName::FileChanged,
+        model: None,
         permission_mode: None,
         prompt_id: None,
         session_id: "s-empty".to_string(),
@@ -7172,9 +7260,11 @@ fn claude_non_context_hooks_emit_empty_stdout_and_post_edit_fails_nonzero() -> R
     let end_in = SessionEndHookInput {
         agent_id: None,
         agent_type: None,
+        context_window: None,
         cwd: root.display().to_string(),
         effort: None,
         hook_event_name: SessionEndHookInputHookEventName::SessionEnd,
+        model: None,
         permission_mode: None,
         prompt_id: None,
         reason: ExitReason::Other,
@@ -7197,6 +7287,221 @@ fn claude_non_context_hooks_emit_empty_stdout_and_post_edit_fails_nonzero() -> R
     let bad_codex_post = f.codemap(&["hook", "--agent", "codex", "post-edit"], "{not json")?;
     if bad_codex_post.status.success() {
         bail!("Codex post-edit must exit nonzero on invalid input so onFailure: block triggers");
+    }
+    Ok(())
+}
+
+#[test]
+fn shipped_hook_manifest_commands_execute_offline_end_to_end() -> Result<()> {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let parse_codemap_args = |cmd: &str| -> Result<Vec<String>> {
+        let tokens: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
+        if tokens.len() < 2 {
+            bail!("expected codemap invocation with args, got: {cmd}");
+        }
+        Ok(tokens[1..].to_vec())
+    };
+
+    let f = typescript()?;
+    let root = f.root()?;
+    let artifacts = TempDir::new()?;
+
+    let claude: ClaudePluginHooksManifest = serde_json::from_str(&std::fs::read_to_string(
+        repo_root.join("claude/ast-codemap/hooks/hooks.json"),
+    )?)?;
+    let claude_args = |event: &str, matcher: Option<&str>| -> Result<Vec<String>> {
+        let groups = claude
+            .hooks
+            .get(event)
+            .ok_or_else(|| anyhow!("missing Claude event {event}"))?;
+        let group = groups
+            .iter()
+            .find(|g| g.matcher.as_deref() == matcher)
+            .ok_or_else(|| anyhow!("missing Claude {event} matcher {matcher:?}"))?;
+        let entry = group
+            .hooks
+            .first()
+            .ok_or_else(|| anyhow!("empty Claude {event} hooks"))?;
+        let ClaudePluginHooksManifestHooksValueItemHooksItem::Command { args, .. } = entry else {
+            bail!("expected command handler for Claude {event}");
+        };
+        Ok(args.clone())
+    };
+    let claude_ss_args = claude_args("SessionStart", None)?;
+    let claude_ss_refs: Vec<&str> = claude_ss_args.iter().map(String::as_str).collect();
+    let claude_ss = f.codemap(
+        &claude_ss_refs,
+        &serde_json::to_string(&claude_session_start(&root, "s-pipe"))?,
+    )?;
+    if !claude_ss.status.success() {
+        bail!(
+            "Claude manifest SessionStart failed: {}",
+            String::from_utf8_lossy(&claude_ss.stderr)
+        );
+    }
+    let _: SyncHookJsonOutput = serde_json::from_slice(&claude_ss.stdout)?;
+
+    let claude_post_args = claude_args(
+        "PostToolUse",
+        Some("Edit|Write|NotebookEdit|Bash|PowerShell|Monitor"),
+    )?;
+    let claude_post_refs: Vec<&str> = claude_post_args.iter().map(String::as_str).collect();
+    let claude_bad = f.codemap(&claude_post_refs, "{invalid")?;
+    if claude_bad.status.success() {
+        bail!("Claude manifest PostToolUse must fail nonzero on invalid input");
+    }
+
+    let codex: CodexPluginHooksManifest = serde_json::from_str(&std::fs::read_to_string(
+        repo_root.join("codex/ast-codemap/hooks/hooks.json"),
+    )?)?;
+    let codex_args = |groups: &[MatcherGroup], matcher: Option<&str>| -> Result<Vec<String>> {
+        let group = groups
+            .iter()
+            .find(|g| g.matcher.as_deref() == matcher)
+            .ok_or_else(|| anyhow!("missing Codex matcher {matcher:?}"))?;
+        let entry = group
+            .hooks
+            .first()
+            .ok_or_else(|| anyhow!("empty Codex hooks for {matcher:?}"))?;
+        let HookHandlerConfig::Command { command, .. } = entry else {
+            bail!("expected command handler for Codex {matcher:?}");
+        };
+        parse_codemap_args(command)
+    };
+    let codex_ss_args = codex_args(&codex.hooks.session_start, None)?;
+    let codex_ss_refs: Vec<&str> = codex_ss_args.iter().map(String::as_str).collect();
+    let codex_ss_in = SessionStartCommandInput {
+        cwd: root.display().to_string(),
+        hook_event_name: SessionStartCommandInputHookEventName::SessionStart,
+        model: "gpt-5.4".to_string(),
+        permission_mode: SessionStartCommandInputPermissionMode::Default,
+        session_id: "thr-pipe".to_string(),
+        source: SessionStartCommandInputSource::Startup,
+        transcript_path: codex_session_start_input::NullableString(None),
+    };
+    let codex_ss = f.codemap(&codex_ss_refs, &serde_json::to_string(&codex_ss_in)?)?;
+    if !codex_ss.status.success() {
+        bail!("Codex manifest SessionStart failed");
+    }
+    let _: SessionStartCommandOutput = serde_json::from_slice(&codex_ss.stdout)?;
+
+    f.write(
+        "src/ui/view.ts",
+        "import { query } from \"../db/query\";\nimport { broken } from \"./never-existed\";\nexport const view = [query, broken];\n",
+    )?;
+    let codex_post_args = codex_args(&codex.hooks.post_tool_use, Some("apply_patch"))?;
+    let codex_post_refs: Vec<&str> = codex_post_args.iter().map(String::as_str).collect();
+    let codex_post_in = PostToolUseCommandInput {
+        agent_id: None,
+        agent_type: None,
+        cwd: root.display().to_string(),
+        hook_event_name: PostToolUseCommandInputHookEventName::PostToolUse,
+        model: "gpt-5.4".to_string(),
+        parent_tool_use_id: None,
+        permission_mode: PostToolUseCommandInputPermissionMode::Default,
+        session_id: "thr-pipe".to_string(),
+        tool_input: serde_json::json!({
+            "command": "*** Begin Patch\n*** Update File: src/ui/view.ts\n*** End Patch\n"
+        }),
+        tool_name: "apply_patch".to_string(),
+        tool_response: serde_json::json!({"ok": true}),
+        tool_target_is_remote: Some(false),
+        tool_use_id: "call-pipe".to_string(),
+        transcript_path: codex_post_tool_use_input::NullableString(None),
+        turn_id: "turn-pipe".to_string(),
+        workspace_cwd: Some(root.display().to_string()),
+    };
+    let codex_post = f.codemap(&codex_post_refs, &serde_json::to_string(&codex_post_in)?)?;
+    if !codex_post.status.success() {
+        bail!("Codex manifest PostToolUse failed");
+    }
+    let codex_post_parsed: PostToolUseCommandOutput = serde_json::from_slice(&codex_post.stdout)?;
+    let codex_post_ctx = codex_post_parsed
+        .hook_specific_output
+        .and_then(|h| h.additional_context)
+        .unwrap_or_default();
+    if !codex_post_ctx.contains("./never-existed") {
+        bail!("Codex manifest PostToolUse missed broken import: {codex_post_ctx}");
+    }
+    let codex_bad = f.codemap(&codex_post_refs, "{invalid")?;
+    if codex_bad.status.success() {
+        bail!("Codex manifest PostToolUse must fail nonzero on invalid input");
+    }
+
+    let agy: AntigravityHooksManifest = serde_json::from_str(&std::fs::read_to_string(
+        repo_root.join("antigravity/ast-codemap/hooks.json"),
+    )?)?;
+    let agy_post_cmd = agy
+        .0
+        .values()
+        .flat_map(|spec| &spec.post_tool_use)
+        .find(|g| g.matcher == "edit_file")
+        .and_then(|g| g.hooks.first())
+        .map(|h| h.command.as_str())
+        .ok_or_else(|| anyhow!("missing Antigravity edit_file PostToolUse hook"))?;
+    let agy_inv_cmd = agy
+        .0
+        .values()
+        .flat_map(|spec| &spec.post_invocation)
+        .next()
+        .map(|h| h.command.as_str())
+        .ok_or_else(|| anyhow!("missing Antigravity PostInvocation hook"))?;
+    let agy_post_args = parse_codemap_args(agy_post_cmd)?;
+    let agy_post_refs: Vec<&str> = agy_post_args.iter().map(String::as_str).collect();
+    let agy_inv_args = parse_codemap_args(agy_inv_cmd)?;
+    let agy_inv_refs: Vec<&str> = agy_inv_args.iter().map(String::as_str).collect();
+
+    f.write(
+        "src/ui/view.ts",
+        "import { query } from \"../db/query\";\nimport { broken } from \"./never-existed\";\nimport { agyBroken } from \"./agy-missing\";\nexport const view = [query, broken, agyBroken];\n",
+    )?;
+    let agy_post = f.codemap(
+        &agy_post_refs,
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostToolUse",
+            "cwd": root,
+            "conversationId": "conv-pipe",
+            "rootConversationId": "conv-pipe",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 1,
+            "result": "ok",
+            "toolCall": {
+                "id": "call-agy",
+                "name": "edit_file",
+                "args": { "Path": "src/ui/view.ts", "Target": "a", "Replacement": "b" }
+            }
+        }))?,
+    )?;
+    if !agy_post.status.success() {
+        bail!("Antigravity manifest PostToolUse failed");
+    }
+    let _: AntigravityPostToolUseOutput = serde_json::from_slice(&agy_post.stdout)?;
+    let agy_inv = f.codemap(
+        &agy_inv_refs,
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": root,
+            "conversationId": "conv-pipe",
+            "rootConversationId": "conv-pipe",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 1,
+            "initialNumSteps": 1
+        }))?,
+    )?;
+    if !agy_inv.status.success() {
+        bail!("Antigravity manifest PostInvocation failed");
+    }
+    let agy_inv_parsed: AntigravityPostInvocationOutput = serde_json::from_slice(&agy_inv.stdout)?;
+    let agy_inv_msg = agy_inv_parsed
+        .inject_steps
+        .first()
+        .and_then(|s| match s {
+            AntigravityInjectStep::SystemMessage(m) => Some(m.system_message.as_str()),
+            AntigravityInjectStep::UserMessage(_) | AntigravityInjectStep::ErrorMessage(_) => None,
+        })
+        .unwrap_or_default();
+    if !agy_inv_msg.contains("./agy-missing") {
+        bail!("Antigravity manifest PostInvocation missed queued diagnostic: {agy_inv_parsed:?}");
     }
     Ok(())
 }

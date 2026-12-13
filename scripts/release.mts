@@ -357,37 +357,53 @@ function verifyMarketingAssetsComplete(manifest: MarketingManifest): void {
 }
 
 function verifyUpstreamManifests(): void {
-  const checks: { relPath: string; validate: ValidateFunction }[] = [
-    { relPath: "plugin.json", validate: validateAgentPlugin },
-    { relPath: "mcp.json", validate: validateAgentPluginsMcp },
-    { relPath: "codex/ast-codemap/plugin.json", validate: validateAgentPlugin },
-    { relPath: "hermes/ast-codemap/plugin.json", validate: validateAgentPlugin },
-    { relPath: "antigravity/ast-codemap/plugin.json", validate: validateAntigravityPlugin },
-    { relPath: "server.json", validate: validateServerRegistry },
-    { relPath: "glama.json", validate: validateGlamaServer },
+  const checks: {
+    relPath: string;
+    validate: ValidateFunction;
+    ajv: typeof ajv2020 | typeof ajvDraft07;
+  }[] = [
+    { relPath: "plugin.json", validate: validateAgentPlugin, ajv: ajv2020 },
+    { relPath: "mcp.json", validate: validateAgentPluginsMcp, ajv: ajv2020 },
+    { relPath: "codex/ast-codemap/plugin.json", validate: validateAgentPlugin, ajv: ajv2020 },
+    { relPath: "hermes/ast-codemap/plugin.json", validate: validateAgentPlugin, ajv: ajv2020 },
+    {
+      relPath: "antigravity/ast-codemap/plugin.json",
+      validate: validateAntigravityPlugin,
+      ajv: ajv2020,
+    },
+    { relPath: "server.json", validate: validateServerRegistry, ajv: ajvDraft07 },
+    { relPath: "glama.json", validate: validateGlamaServer, ajv: ajvDraft07 },
     {
       relPath: "claude/ast-codemap/.claude-plugin/plugin.json",
       validate: validateClaudeCodePlugin,
+      ajv: ajvDraft07,
     },
     {
       relPath: "claude/ast-codemap/hooks/hooks.json",
       validate: validateClaudePluginHooks,
+      ajv: ajvDraft07,
     },
     {
       relPath: "codex/ast-codemap/hooks/hooks.json",
       validate: validateCodexPluginHooks,
+      ajv: ajvDraft07,
     },
     {
       relPath: "antigravity/ast-codemap/hooks.json",
       validate: validateAntigravityHooksManifest,
+      ajv: ajvDraft07,
     },
-    { relPath: ".claude-plugin/marketplace.json", validate: validateClaudeCodeMarketplace },
+    {
+      relPath: ".claude-plugin/marketplace.json",
+      validate: validateClaudeCodeMarketplace,
+      ajv: ajvDraft07,
+    },
   ];
   for (const check of checks) {
     const manifest: unknown = JSON.parse(readFileSync(join(REPO_ROOT, check.relPath), "utf8"));
     if (!check.validate(manifest)) {
       throw new Error(
-        `${check.relPath} fails its upstream schema: ${ajv2020.errorsText(check.validate.errors)}`,
+        `${check.relPath} fails its upstream schema: ${check.ajv.errorsText(check.validate.errors)}`,
       );
     }
     console.log(`✓ ${check.relPath} matches its upstream schema`);

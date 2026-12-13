@@ -4,7 +4,7 @@ mod hook_inputs;
 mod support;
 
 #[cfg(target_os = "linux")]
-use std::{hint::black_box, path::Path};
+use std::{ffi::OsString, hint::black_box, io::ErrorKind, path::Path};
 
 #[cfg(target_os = "linux")]
 use anyhow::{Context, Result};
@@ -74,12 +74,33 @@ fn synced(dir: &Path) -> Result<Index> {
 }
 
 #[cfg(target_os = "linux")]
+fn remove_sqlite_files(db_path: &Path) -> Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut raw = OsString::from(db_path.as_os_str());
+        raw.push(suffix);
+        let path = Path::new(&raw);
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(err).with_context(|| format!("removing {}", path.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn open_fresh(dir: &Path) -> Result<Index> {
+    let repo = Repo::discover(dir)?
+        .with_context(|| format!("{} is not a git work tree", dir.display()))?;
+    remove_sqlite_files(&repo.db_path)?;
+    open(dir)
+}
+
+#[cfg(target_os = "linux")]
 fn empty_react() -> Index {
-    or_exit(support::react_corpus().and_then(|dir| {
-        let mut index = open(&dir)?;
-        inventory::reset(&mut index.store)?;
-        Ok(index)
-    }))
+    or_exit(support::react_corpus().and_then(|dir| open_fresh(&dir)))
 }
 
 #[cfg(target_os = "linux")]
@@ -110,11 +131,7 @@ fn restore_edited_file(_: (Index, SyncReport, Scan)) {
 
 #[cfg(target_os = "linux")]
 fn empty_history() -> Index {
-    or_exit(support::history_fixture().and_then(|dir| {
-        let mut index = open(&dir)?;
-        inventory::reset(&mut index.store)?;
-        Ok(index)
-    }))
+    or_exit(support::history_fixture().and_then(|dir| open_fresh(&dir)))
 }
 
 #[cfg(target_os = "linux")]

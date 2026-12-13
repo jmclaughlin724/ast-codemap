@@ -32,6 +32,7 @@ import {
   validateHermesUsage,
   validateHyperfineExport,
   validateRuffGraph,
+  validateSyncHookOutput,
 } from "./validators.mts";
 
 function objectEntries(value: unknown): Map<string, unknown> | undefined {
@@ -111,7 +112,10 @@ await test("Antigravity edit_file schema accepts both single-edit and multi-edit
     validateAntigravityPostToolUseInput({
       hookEventName: "PostToolUse",
       cwd: "/repo",
+      conversationId: "conv-1",
+      rootConversationId: "conv-1",
       stepIdx: 3,
+      result: "ok",
       toolCall: {
         id: "call_1",
         name: "edit_file",
@@ -127,19 +131,38 @@ await test("Antigravity edit_file schema accepts both single-edit and multi-edit
       invocationNum: 1,
       initialNumSteps: 2,
       conversationId: "conv-1",
+      rootConversationId: "conv-1",
     }),
     true,
   );
   strictEqual(
     validateAntigravityPostInvocationOutput({
-      injectSteps: [{ systemMessage: { systemMessage: "codemap diagnostic" } }],
+      injectSteps: [
+        { systemMessage: { systemMessage: "codemap diagnostic", metadata: { source: "codemap" } } },
+        { userMessage: "note" },
+        { errorMessage: { userMessage: "blocked" } },
+      ],
     }),
     true,
   );
+  strictEqual(validateAntigravityPostInvocationOutput({ injectSteps: [{}] }), false);
   strictEqual(validateAntigravityPostToolUseOutput({}), true);
   strictEqual(validateAntigravityPostToolUseOutput({ overwriteResult: "ok" }), true);
   strictEqual(
     validateAntigravityPostToolUseOutput({ additionalContext: "rejected by protojson" }),
+    false,
+  );
+  strictEqual(
+    validateSyncHookOutput({
+      hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "ok" },
+    }),
+    true,
+  );
+  strictEqual(validateSyncHookOutput({ unknownKey: 1 }), false);
+  strictEqual(
+    validateSyncHookOutput({
+      hookSpecificOutput: { hookEventName: "PostToolUse", unknownKey: 1 },
+    }),
     false,
   );
 });
@@ -196,6 +219,15 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
     }
   }
 
+  strictEqual(validateClaudePluginHooks({}), false);
+  strictEqual(
+    validateClaudePluginHooks({
+      hooks: {
+        PostToolUse: [{ hooks: [{ type: "command" }] }],
+      },
+    }),
+    false,
+  );
   strictEqual(
     validateClaudePluginHooks({
       hooks: {
@@ -219,10 +251,16 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
   strictEqual(validateCodexPluginHooks(codexRaw), true);
   strictEqual(JSON.stringify(codexRaw), JSON.stringify(buildCodexHooksManifest()));
   if (validateCodexPluginHooks(codexRaw)) {
+    const codexExactTools = new Set(["apply_patch", "Bash"]);
+    for (const group of codexRaw.hooks.PreToolUse ?? []) {
+      strictEqual(group.matcher, "apply_patch");
+    }
     for (const group of codexRaw.hooks.PostToolUse ?? []) {
+      const matcher = group.matcher ?? "";
       strictEqual(
-        group.matcher !== undefined && group.matcher.startsWith("^") && group.matcher.endsWith("$"),
+        codexExactTools.has(matcher) || (matcher.startsWith("^") && matcher.endsWith("$")),
         true,
+        `Codex matcher must be an exact tool literal or anchored regex, got ${matcher}`,
       );
       for (const entry of group.hooks ?? []) {
         strictEqual(entry.type, "command");
@@ -249,6 +287,15 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
     }
   }
 
+  strictEqual(validateCodexPluginHooks({}), false);
+  strictEqual(
+    validateCodexPluginHooks({
+      hooks: {
+        PostToolUse: [{ hooks: [{ type: "command" }] }],
+      },
+    }),
+    false,
+  );
   strictEqual(
     validateCodexPluginHooks({
       hooks: {
@@ -270,6 +317,21 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
   const agyRaw: unknown = JSON.parse(agyText);
   strictEqual(validateAntigravityHooksManifest(agyRaw), true);
   strictEqual(JSON.stringify(agyRaw), JSON.stringify(buildAntigravityHooksManifest()));
+  if (validateAntigravityHooksManifest(agyRaw)) {
+    const specs = Object.values(agyRaw);
+    strictEqual(
+      specs.some((spec) => (spec.SessionStart?.length ?? 0) > 0),
+      true,
+    );
+    strictEqual(
+      specs.some((spec) => (spec.PostToolUse?.length ?? 0) > 0),
+      true,
+    );
+    strictEqual(
+      specs.some((spec) => (spec.PostInvocation?.length ?? 0) > 0),
+      true,
+    );
+  }
   for (const deprecated of [
     "view_file",
     "write_to_file",
@@ -285,6 +347,22 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
       `forbidden Antigravity key ${deprecated}`,
     );
   }
+  strictEqual(
+    validateAntigravityHooksManifest({
+      bad: {
+        SessionStart: [{ type: "command" }],
+      },
+    }),
+    false,
+  );
+  strictEqual(
+    validateAntigravityHooksManifest({
+      bad: {
+        PostInvocation: [{ type: "command", command: "./x", unknownKey: 1 }],
+      },
+    }),
+    false,
+  );
   strictEqual(
     validateAntigravityHooksManifest({
       bad: {

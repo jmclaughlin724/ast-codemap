@@ -64,6 +64,7 @@ jobs:
             echo "compare=false" >> "$GITHUB_OUTPUT"
           fi
           git -c advice.detachedHead=false checkout -q "$head"
+          rm -f target/bench/react/.codemap/index-v*.sqlite3* target/bench/history-fixture/.codemap/index-v*.sqlite3*
       - name: Compare this commit's counts (a regression past the soft limit exits 3)
         env:
           COMPARE: ${{ steps.base.outputs.compare }}

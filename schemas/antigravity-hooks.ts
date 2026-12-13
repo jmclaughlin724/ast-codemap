@@ -1,5 +1,6 @@
-interface AntigravityCommonInput {
+export interface AntigravityCommonInput {
   conversationId?: string;
+  rootConversationId?: string;
   workspacePaths?: string[];
   transcriptPath?: string;
   artifactDirectoryPath?: string;
@@ -22,12 +23,16 @@ export interface AntigravityPostToolUseInput extends AntigravityCommonInput {
   hookEventName: "PostToolUse";
   toolCall: AntigravityToolCall;
   stepIdx: number;
+  result?: string;
   error?: string;
 }
 
 export interface AntigravityWriteFileArgs {
   Path: string;
   Content: string;
+  Overwrite?: boolean;
+  Append?: boolean;
+  ArtifactMetadata?: { [key: string]: unknown };
 }
 
 export interface AntigravityEditFileEdit {
@@ -40,6 +45,7 @@ export interface AntigravityEditFileArgs {
   Target?: string;
   Replacement?: string;
   Edits?: AntigravityEditFileEdit[];
+  ArtifactMetadata?: { [key: string]: unknown };
 }
 
 export interface AntigravityPostInvocationInput extends AntigravityCommonInput {
@@ -50,11 +56,17 @@ export interface AntigravityPostInvocationInput extends AntigravityCommonInput {
 
 export interface AntigravitySystemMessage {
   systemMessage: string;
+  metadata?: { [key: string]: unknown };
 }
 
-export interface AntigravityInjectStep {
-  systemMessage: AntigravitySystemMessage;
+export interface AntigravityErrorMessage {
+  userMessage: string;
 }
+
+export type AntigravityInjectStep =
+  | { systemMessage: AntigravitySystemMessage }
+  | { userMessage: string }
+  | { errorMessage: AntigravityErrorMessage };
 
 export interface AntigravitySessionStartOutput {
   injectSteps?: AntigravityInjectStep[];

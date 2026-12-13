@@ -33,7 +33,7 @@ const CLAUDE_POST_EDIT_TOOLS = [
 ] as const;
 const CLAUDE_MCP_MATCHER = "^mcp__(?!plugin_ast-codemap_ast-codemap__).*$";
 
-const CODEX_POST_EDIT_MATCHERS = ["^apply_patch$", "^Bash$", "^mcp__.*$"] as const;
+const CODEX_POST_EDIT_MATCHERS = ["apply_patch", "Bash", "^mcp__.*$"] as const;
 const ANTIGRAVITY_POST_EDIT_MATCHERS = [
   "edit_file",
   "write_file",
@@ -174,7 +174,7 @@ export function buildCodexHooksManifest(): CodexPluginHooksManifest {
   const manifest: CodexPluginHooksManifest = {
     hooks: {
       SessionStart: [{ hooks: [codexCommand("session-start", 30)] }],
-      PreToolUse: [{ matcher: "^apply_patch$", hooks: [codexCommand("pre-edit", 15)] }],
+      PreToolUse: [{ matcher: "apply_patch", hooks: [codexCommand("pre-edit", 15)] }],
       PostToolUse: CODEX_POST_EDIT_MATCHERS.map((matcher) => ({
         matcher,
         hooks: [codexCommand("post-edit", 15, "block")],

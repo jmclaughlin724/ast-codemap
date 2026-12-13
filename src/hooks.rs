@@ -10,11 +10,11 @@ use serde::de::DeserializeOwned;
 use crate::{
     generated::{
         antigravity_hooks::{
-            AntigravityEditFileArgs, AntigravityInjectStep, AntigravityPostInvocationInput,
-            AntigravityPostInvocationOutput, AntigravityPostToolUseInput,
-            AntigravityPostToolUseOutput, AntigravitySessionStartInput,
-            AntigravitySessionStartOutput, AntigravitySystemMessage, AntigravityToolCall,
-            AntigravityWriteFileArgs,
+            AntigravityCommonInput, AntigravityEditFileArgs, AntigravityInjectStep,
+            AntigravityPostInvocationInput, AntigravityPostInvocationOutput,
+            AntigravityPostToolUseInput, AntigravityPostToolUseOutput,
+            AntigravitySessionStartInput, AntigravitySessionStartOutput, AntigravitySystemMessage,
+            AntigravityToolCall, AntigravityWriteFileArgs,
         },
         claude_code_hooks::{
             FileChangedHookInput, PostToolUseHookInput, PostToolUseHookSpecificOutput,
@@ -297,8 +297,11 @@ fn run_antigravity(action: Action, raw: Result<&str>, stdout: &mut impl Write) -
             let output = AntigravitySessionStartOutput {
                 inject_steps: text
                     .into_iter()
-                    .map(|system_message| AntigravityInjectStep {
-                        system_message: AntigravitySystemMessage { system_message },
+                    .map(|system_message| {
+                        AntigravityInjectStep::SystemMessage(AntigravitySystemMessage {
+                            metadata: serde_json::Map::new(),
+                            system_message,
+                        })
                     })
                     .collect(),
             };
@@ -312,19 +315,37 @@ fn run_antigravity(action: Action, raw: Result<&str>, stdout: &mut impl Write) -
                 Err(e) => {
                     let msg = format!("codemap hook failed: {e:#}");
                     writeln!(std::io::stderr(), "{msg}")?;
-                    if let Some(input) =
-                        raw_ok.and_then(|s| parse::<AntigravityPostToolUseInput>(s).ok())
-                    {
-                        let mut store = (!input.cwd.is_empty())
-                            .then(|| configured(&input.cwd).ok())
+                    let target = raw_ok.and_then(|s| {
+                        parse::<AntigravityPostToolUseInput>(s)
+                            .map(|input| {
+                                (
+                                    input.cwd,
+                                    input.artifact_directory_path,
+                                    input.conversation_id,
+                                )
+                            })
+                            .or_else(|_| {
+                                parse::<AntigravityCommonInput>(s).map(|common| {
+                                    (
+                                        common.cwd,
+                                        common.artifact_directory_path,
+                                        common.conversation_id,
+                                    )
+                                })
+                            })
+                            .ok()
+                    });
+                    if let Some((cwd, artifact_directory_path, conversation_id)) = target {
+                        let mut store = (!cwd.is_empty())
+                            .then(|| configured(&cwd).ok())
                             .flatten()
                             .and_then(|cfg| match cfg {
                                 Configured::Repo(repo) => Store::open(&repo.db_path).ok(),
                                 Configured::None | Configured::InvalidConfig { .. } => None,
                             });
                         if let Err(q_err) = queue_antigravity_diagnostic(
-                            input.artifact_directory_path.as_deref(),
-                            input.conversation_id.as_deref(),
+                            artifact_directory_path.as_deref(),
+                            conversation_id.as_deref(),
                             store.as_mut(),
                             &msg,
                         ) {
@@ -348,8 +369,11 @@ fn run_antigravity(action: Action, raw: Result<&str>, stdout: &mut impl Write) -
             let output = AntigravityPostInvocationOutput {
                 inject_steps: text
                     .into_iter()
-                    .map(|system_message| AntigravityInjectStep {
-                        system_message: AntigravitySystemMessage { system_message },
+                    .map(|system_message| {
+                        AntigravityInjectStep::SystemMessage(AntigravitySystemMessage {
+                            metadata: serde_json::Map::new(),
+                            system_message,
+                        })
                     })
                     .collect(),
                 termination_behavior: None,

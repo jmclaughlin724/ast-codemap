@@ -48,7 +48,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "ElicitationHookSpecificOutput": {
       "properties": {
@@ -66,7 +67,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "ElicitationResultHookSpecificOutput": {
       "properties": {
@@ -84,7 +86,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "ExitReason": {
       "enum": ["clear", "resume", "logout", "prompt_input_exit", "other"],
@@ -97,6 +100,15 @@
         },
         "agent_type": {
           "type": "string"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
         },
         "cwd": {
           "type": "string"
@@ -119,6 +131,9 @@
         },
         "hook_event_name": {
           "const": "FileChanged",
+          "type": "string"
+        },
+        "model": {
           "type": "string"
         },
         "permission_mode": {
@@ -151,7 +166,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "HookPermissionDecision": {
       "enum": ["allow", "deny", "ask", "defer"],
@@ -184,7 +200,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "NotificationHookSpecificOutput": {
       "properties": {
@@ -197,7 +214,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "PermissionBehavior": {
       "enum": ["allow", "deny", "ask"],
@@ -214,7 +232,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "PermissionMode": {
       "enum": ["default", "acceptEdits", "bypassPermissions", "plan", "dontAsk", "auto"],
@@ -268,7 +287,8 @@
         }
       },
       "required": ["hookEventName", "decision"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "PermissionRuleValue": {
       "properties": {
@@ -421,7 +441,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "PostToolBatchHookSpecificOutput": {
       "properties": {
@@ -434,7 +455,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "PostToolUseFailureHookSpecificOutput": {
       "properties": {
@@ -447,7 +469,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "PostToolUseHookInput": {
       "properties": {
@@ -456,6 +479,15 @@
         },
         "agent_type": {
           "type": "string"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
         },
         "cwd": {
           "type": "string"
@@ -478,6 +510,9 @@
         },
         "mcp_server": {
           "$ref": "#/definitions/McpServerProvenance"
+        },
+        "model": {
+          "type": "string"
         },
         "permission_mode": {
           "type": "string"
@@ -528,7 +563,8 @@
         "updatedToolOutput": {}
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "PreModelSwitchHookSpecificOutput": {
       "properties": {
@@ -545,7 +581,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "PreSkillShellCommandHookSpecificOutput": {
       "properties": {
@@ -565,7 +602,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "PreToolUseHookInput": {
       "properties": {
@@ -574,6 +612,15 @@
         },
         "agent_type": {
           "type": "string"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
         },
         "cwd": {
           "type": "string"
@@ -593,6 +640,9 @@
         },
         "mcp_server": {
           "$ref": "#/definitions/McpServerProvenance"
+        },
+        "model": {
+          "type": "string"
         },
         "permission_mode": {
           "type": "string"
@@ -646,7 +696,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "SessionCronSummary": {
       "properties": {
@@ -674,6 +725,15 @@
         "agent_type": {
           "type": "string"
         },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
+        },
         "cwd": {
           "type": "string"
         },
@@ -688,6 +748,9 @@
         },
         "hook_event_name": {
           "const": "SessionEnd",
+          "type": "string"
+        },
+        "model": {
           "type": "string"
         },
         "permission_mode": {
@@ -719,6 +782,15 @@
         },
         "context_tokens": {
           "type": "number"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
         },
         "cwd": {
           "type": "string"
@@ -797,7 +869,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "SetupHookSpecificOutput": {
       "properties": {
@@ -810,7 +883,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "StopHookInput": {
       "properties": {
@@ -825,6 +899,15 @@
             "$ref": "#/definitions/BackgroundTaskSummary"
           },
           "type": "array"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
         },
         "cwd": {
           "type": "string"
@@ -843,6 +926,9 @@
           "type": "string"
         },
         "last_assistant_message": {
+          "type": "string"
+        },
+        "model": {
           "type": "string"
         },
         "permission_mode": {
@@ -881,7 +967,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "SubagentStartHookSpecificOutput": {
       "properties": {
@@ -894,7 +981,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "SubagentStopHookSpecificOutput": {
       "properties": {
@@ -907,7 +995,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "SyncHookJSONOutput": {
       "properties": {
@@ -1007,7 +1096,8 @@
           "type": "string"
         }
       },
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "UserPromptExpansionHookSpecificOutput": {
       "properties": {
@@ -1023,7 +1113,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "UserPromptSubmitHookSpecificOutput": {
       "properties": {
@@ -1042,7 +1133,8 @@
         }
       },
       "required": ["hookEventName"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     },
     "WorktreeCreateHookSpecificOutput": {
       "properties": {
@@ -1055,7 +1147,8 @@
         }
       },
       "required": ["hookEventName", "worktreePath"],
-      "type": "object"
+      "type": "object",
+      "additionalProperties": false
     }
   }
 }
