@@ -6,6 +6,8 @@ import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.sche
 import { REPO_ROOT } from "./generated-inputs.mts";
 import {
   VERIFY_NPM_SCRIPTS,
+  assertClaudePluginVersions,
+  assertInstalledAgyVersions,
   cutWorkflowPlan,
   marketplacePinCommitMessage,
   mcpRegistryVersionUrl,
@@ -476,5 +478,66 @@ void test("release.yml guards checkout-free gh release, crates.io 302 redirect, 
   assert.ok(
     cargoToml.includes('[profile.release]\nlto = "thin"\ncodegen-units = 1'),
     "Cargo.toml [profile.release] must set codegen-units = 1 so Callgrind instruction counts stay within budget",
+  );
+});
+
+void test("dogfood:sync enforces fail-closed version checks across hosts and never installs stale node_modules plugins", () => {
+  assertInstalledAgyVersions(
+    [
+      { name: "ast-codemap", enabled: true, version: "0.5.1" },
+      { name: "oxcgen", enabled: true, version: "0.6.0" },
+    ],
+    [
+      { name: "ast-codemap", version: "0.5.1" },
+      { name: "oxcgen", version: "0.6.0" },
+    ],
+  );
+  assert.throws(
+    () =>
+      assertInstalledAgyVersions(
+        [
+          { name: "ast-codemap", enabled: true, version: "0.5.1" },
+          { name: "oxcgen", enabled: true, version: "0.5.0" },
+        ],
+        [
+          { name: "ast-codemap", version: "0.5.1" },
+          { name: "oxcgen", version: "0.6.0" },
+        ],
+      ),
+    (err: unknown) =>
+      err instanceof Error && err.message.includes("installed version is 0.5.0, expected 0.6.0"),
+  );
+  assert.throws(
+    () =>
+      assertInstalledAgyVersions(
+        [{ name: "oxcgen", enabled: false, version: "0.6.0" }],
+        [{ name: "oxcgen", version: "0.6.0" }],
+      ),
+    (err: unknown) => err instanceof Error && err.message.includes("is disabled after sync"),
+  );
+
+  const claudeList = [
+    "  ❯ ast-codemap@ast-codemap\n    Version: 0.5.1\n    Scope: user\n    Status: ✔ enabled",
+    "  ❯ oxcgen@oxcgen\n    Version: 0.6.0\n    Scope: user\n    Status: ✔ enabled",
+  ].join("\n\n");
+  assertClaudePluginVersions(claudeList, [
+    { id: "ast-codemap@ast-codemap", version: "0.5.1" },
+    { id: "oxcgen@oxcgen", version: "0.6.0" },
+  ]);
+  assert.throws(
+    () => assertClaudePluginVersions(claudeList, [{ id: "oxcgen@oxcgen", version: "0.7.0" }]),
+    (err: unknown) =>
+      err instanceof Error && err.message.includes("did not update to Version: 0.7.0"),
+  );
+
+  const releaseScript = readFileSync(join(REPO_ROOT, "scripts", "release.mts"), "utf8");
+  assert.equal(
+    releaseScript.includes('"node_modules", "oxcgen"'),
+    false,
+    "dogfood:sync must install oxcgen plugins from published GitHub releases, not stale node_modules/oxcgen",
+  );
+  assert.ok(
+    releaseScript.includes('"oxcgen@oxcgen"'),
+    "dogfood:sync must sync oxcgen@oxcgen in Codex and Claude Code",
   );
 });

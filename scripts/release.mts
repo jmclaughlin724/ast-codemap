@@ -50,6 +50,7 @@ import {
   ajvDraft07,
   validateAgentPlugin,
   validateAgentPluginsMcp,
+  validateAgyPluginList,
   validateAntigravityHooksManifest,
   validateAntigravityPlugin,
   validateCargoMetadata,
@@ -1650,52 +1651,125 @@ function syncPublishedCodemapBinary(version: string): void {
   console.log(`✓ Global codemap binary updated: ${installedBin} -> ${got}`);
 }
 
-function syncAntigravityPlugins(astTag: string): void {
+export function assertInstalledAgyVersions(
+  rawPlugins: unknown,
+  expected: readonly { name: string; version: string }[],
+): void {
+  if (!validateAgyPluginList(rawPlugins)) {
+    throw new Error(
+      `agy plugin list --json failed schema validation: ${ajvDraft07.errorsText(validateAgyPluginList.errors)}`,
+    );
+  }
+  for (const target of expected) {
+    const found = rawPlugins.find((plugin) => plugin.name === target.name);
+    if (found === undefined) {
+      throw new Error(`Antigravity plugin "${target.name}" is not installed after sync`);
+    }
+    if (!found.enabled) {
+      throw new Error(`Antigravity plugin "${target.name}" is disabled after sync`);
+    }
+    if (found.version !== target.version) {
+      throw new Error(
+        `Antigravity plugin "${target.name}" installed version is ${String(found.version)}, expected ${target.version}`,
+      );
+    }
+  }
+}
+
+export function assertClaudePluginVersions(
+  listOutput: string,
+  expected: readonly { id: string; version: string }[],
+): void {
+  const blocks = listOutput.split("❯");
+  for (const target of expected) {
+    const block = blocks.find((part) => part.includes(target.id));
+    if (block === undefined) {
+      throw new Error(`Claude Code plugin "${target.id}" is not listed after sync`);
+    }
+    if (!block.includes(`Version: ${target.version}`)) {
+      throw new Error(
+        `Claude Code plugin "${target.id}" did not update to Version: ${target.version}:\n${block.trim()}`,
+      );
+    }
+    if (!block.includes("enabled")) {
+      throw new Error(
+        `Claude Code plugin "${target.id}" is not enabled after sync:\n${block.trim()}`,
+      );
+    }
+  }
+}
+
+async function syncAntigravityPlugins(
+  octokit: Octokit,
+  astTag: string,
+  astVersion: string,
+  oxcgenTag: string,
+  oxcgenVersion: string,
+): Promise<void> {
   if (!hasCommand("agy")) {
     return;
   }
   const tmpDir = mkdtempSync(join(tmpdir(), "ast-codemap-agy-"));
   try {
-    const archivePath = join(tmpDir, "ast-codemap.tar");
+    const astArchivePath = join(tmpDir, "ast-codemap.tar");
     execFileSync(
       "git",
-      ["archive", "--format=tar", "--output", archivePath, astTag, "antigravity/ast-codemap"],
+      ["archive", "--format=tar", "--output", astArchivePath, astTag, "antigravity/ast-codemap"],
       INHERIT,
     );
-    execFileSync("tar", ["-xf", archivePath, "-C", tmpDir], INHERIT);
-    execFileSync("agy", ["plugin", "install", join(tmpDir, "antigravity", "ast-codemap")], INHERIT);
+    execFileSync("tar", ["-xf", astArchivePath, "-C", tmpDir], INHERIT);
+    const astAgyDir = join(tmpDir, "antigravity", "ast-codemap");
+    execFileSync("agy", ["plugin", "validate", astAgyDir, "--strict"], INHERIT);
+    execFileSync("agy", ["plugin", "install", astAgyDir], INHERIT);
     execFileSync("agy", ["plugin", "enable", "ast-codemap"], INHERIT);
+
+    const oxcgenTarball = await octokit.rest.repos.downloadTarballArchive({
+      owner: GITHUB.owner,
+      repo: "oxcgen",
+      ref: oxcgenTag,
+    });
+    if (!(oxcgenTarball.data instanceof ArrayBuffer)) {
+      throw new Error(`Expected ArrayBuffer for oxcgen ${oxcgenTag} tarball archive`);
+    }
+    const oxcgenArchivePath = join(tmpDir, "oxcgen.tar.gz");
+    writeFileSync(oxcgenArchivePath, Buffer.from(oxcgenTarball.data));
+    const oxcgenExtractDir = join(tmpDir, "oxcgen-src");
+    mkdirSync(oxcgenExtractDir, { recursive: true });
+    execFileSync(
+      "tar",
+      ["-xzf", oxcgenArchivePath, "-C", oxcgenExtractDir, "--strip-components=1"],
+      INHERIT,
+    );
+    const oxcgenAgyDir = join(oxcgenExtractDir, "antigravity", "oxcgen");
+    execFileSync("agy", ["plugin", "validate", oxcgenAgyDir, "--strict"], INHERIT);
+    execFileSync("agy", ["plugin", "install", oxcgenAgyDir], INHERIT);
+    execFileSync("agy", ["plugin", "enable", "oxcgen"], INHERIT);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
-  const oxcgenAgyDir = join(REPO_ROOT, "node_modules", "oxcgen", "antigravity", "oxcgen");
-  if (existsSync(oxcgenAgyDir)) {
-    execFileSync("agy", ["plugin", "install", oxcgenAgyDir], INHERIT);
-    execFileSync("agy", ["plugin", "enable", "oxcgen"], INHERIT);
-  }
-  console.log("✓ Antigravity plugins synced (ast-codemap, oxcgen)");
+  const listed: unknown = JSON.parse(execFileSync("agy", ["plugin", "list", "--json"], CAPTURE));
+  assertInstalledAgyVersions(listed, [
+    { name: "ast-codemap", version: astVersion },
+    { name: "oxcgen", version: oxcgenVersion },
+  ]);
+  console.log(
+    `✓ Antigravity plugins synced & verified (ast-codemap ${astVersion}, oxcgen ${oxcgenVersion})`,
+  );
 }
 
-function syncClaudePlugins(): void {
+function syncClaudePlugins(astVersion: string, oxcgenVersion: string): void {
   if (!hasCommand("claude")) {
     return;
   }
   const marketplaces = execFileSync("claude", ["plugin", "marketplace", "list"], CAPTURE);
-  if (marketplaces.includes("ast-codemap")) {
-    execFileSync("claude", ["plugin", "marketplace", "update", "ast-codemap"], INHERIT);
-  } else {
-    execFileSync(
-      "claude",
-      ["plugin", "marketplace", "add", `${GITHUB.owner}/${GITHUB.repo}`],
-      INHERIT,
-    );
-  }
-  const oxcgenPkgDir = join(REPO_ROOT, "node_modules", "oxcgen");
-  if (existsSync(join(oxcgenPkgDir, ".claude-plugin", "marketplace.json"))) {
-    if (marketplaces.includes("oxcgen")) {
-      execFileSync("claude", ["plugin", "marketplace", "update", "oxcgen"], INHERIT);
+  for (const [name, repoRef] of [
+    ["ast-codemap", `${GITHUB.owner}/${GITHUB.repo}`],
+    ["oxcgen", `${GITHUB.owner}/oxcgen`],
+  ] as const) {
+    if (marketplaces.includes(name)) {
+      execFileSync("claude", ["plugin", "marketplace", "update", name], INHERIT);
     } else {
-      execFileSync("claude", ["plugin", "marketplace", "add", oxcgenPkgDir], INHERIT);
+      execFileSync("claude", ["plugin", "marketplace", "add", repoRef], INHERIT);
     }
   }
   const installed = execFileSync("claude", ["plugin", "list"], CAPTURE);
@@ -1706,25 +1780,46 @@ function syncClaudePlugins(): void {
       execFileSync("claude", ["plugin", "install", pluginId], INHERIT);
     }
   }
-  console.log("✓ Claude Code plugins synced (ast-codemap@ast-codemap, oxcgen@oxcgen)");
+  const verifiedList = execFileSync("claude", ["plugin", "list"], CAPTURE);
+  assertClaudePluginVersions(verifiedList, [
+    { id: "ast-codemap@ast-codemap", version: astVersion },
+    { id: "oxcgen@oxcgen", version: oxcgenVersion },
+  ]);
+  console.log(
+    `✓ Claude Code plugins synced & verified (ast-codemap ${astVersion}, oxcgen ${oxcgenVersion})`,
+  );
 }
 
-function syncCodexPlugins(): void {
+function syncCodexPlugins(astVersion: string, oxcgenVersion: string): void {
   if (!hasCommand("codex")) {
     return;
   }
   const marketplaces = execFileSync("codex", ["plugin", "marketplace", "list"], CAPTURE);
-  if (marketplaces.includes("ast-codemap")) {
-    execFileSync("codex", ["plugin", "marketplace", "upgrade", "ast-codemap"], INHERIT);
-  } else {
-    execFileSync(
-      "codex",
-      ["plugin", "marketplace", "add", `https://github.com/${GITHUB.owner}/${GITHUB.repo}.git`],
-      INHERIT,
-    );
+  for (const [name, gitUrl, pluginId, expectedVersion] of [
+    [
+      "ast-codemap",
+      `https://github.com/${GITHUB.owner}/${GITHUB.repo}.git`,
+      "ast-codemap@ast-codemap",
+      astVersion,
+    ],
+    ["oxcgen", `https://github.com/${GITHUB.owner}/oxcgen.git`, "oxcgen@oxcgen", oxcgenVersion],
+  ] as const) {
+    if (marketplaces.includes(name)) {
+      execFileSync("codex", ["plugin", "marketplace", "upgrade", name], INHERIT);
+    } else {
+      execFileSync("codex", ["plugin", "marketplace", "add", gitUrl], INHERIT);
+    }
+    execFileSync("codex", ["plugin", "add", pluginId], INHERIT);
+    const cacheDir = join(homedir(), ".codex", "plugins", "cache", name, name, expectedVersion);
+    if (!existsSync(cacheDir)) {
+      throw new Error(
+        `Codex plugin "${pluginId}" expected cache dir ${cacheDir} was not created after sync`,
+      );
+    }
   }
-  execFileSync("codex", ["plugin", "add", "ast-codemap@ast-codemap"], INHERIT);
-  console.log("✓ Codex plugin synced (ast-codemap@ast-codemap; oxcgen wired via .codex/)");
+  console.log(
+    `✓ Codex plugins synced & verified (ast-codemap ${astVersion}, oxcgen ${oxcgenVersion})`,
+  );
 }
 
 function syncHermesPlugins(astCodemapSha: string, oxcgenSha: string): void {
@@ -1781,15 +1876,22 @@ async function syncDogfoodTools(
     octokit.rest.repos.getLatestRelease({ owner: GITHUB.owner, repo: "oxcgen" }),
     Promise.resolve(execFileSync("npm", ["view", "oxcgen", "version"], CAPTURE).trim()),
   ]);
+  const oxcgenTag = oxcgenRelease.data.tag_name;
+  const oxcgenVersion = oxcgenTag.startsWith("v") ? oxcgenTag.slice(1) : oxcgenTag;
   const oxcgenCommit = (
     await octokit.rest.repos.getCommit({
       owner: GITHUB.owner,
       repo: "oxcgen",
-      ref: oxcgenRelease.data.tag_name,
+      ref: oxcgenTag,
     })
   ).data.sha;
 
-  const installedOxcgenSpec = packageJson.devDependencies.oxcgen;
+  const pkgDiskRaw = readFileSync(join(REPO_ROOT, "package.json"), "utf8");
+  const installedOxcgenSpec = pkgDiskRaw.includes(`"oxcgen": "^${npmOxcgenVersion}"`)
+    ? `^${npmOxcgenVersion}`
+    : pkgDiskRaw.includes(`"oxcgen": "${npmOxcgenVersion}"`)
+      ? npmOxcgenVersion
+      : packageJson.devDependencies.oxcgen;
   if (!installedOxcgenSpec.includes(npmOxcgenVersion)) {
     console.log(
       `ℹ Newer published oxcgen@${npmOxcgenVersion} available on npm (package.json has ${installedOxcgenSpec}); run \`npm run dogfood:sync -- --update-npm\` to bump.`,
@@ -1797,12 +1899,12 @@ async function syncDogfoodTools(
   }
 
   syncPublishedCodemapBinary(astVersion);
-  syncAntigravityPlugins(astTag);
-  syncClaudePlugins();
-  syncCodexPlugins();
+  await syncAntigravityPlugins(octokit, astTag, astVersion, oxcgenTag, oxcgenVersion);
+  syncClaudePlugins(astVersion, oxcgenVersion);
+  syncCodexPlugins(astVersion, oxcgenVersion);
   syncHermesPlugins(astSha, oxcgenCommit);
   console.log(
-    `✓ Dogfood sync complete (ast-codemap ${astTag} @ ${astSha.slice(0, 7)}, oxcgen ${oxcgenRelease.data.tag_name} @ ${oxcgenCommit.slice(0, 7)})`,
+    `✓ Dogfood sync complete (ast-codemap ${astTag} @ ${astSha.slice(0, 7)}, oxcgen ${oxcgenTag} @ ${oxcgenCommit.slice(0, 7)})`,
   );
 }
 

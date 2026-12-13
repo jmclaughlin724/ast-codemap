@@ -80,7 +80,7 @@
     "js-tiktoken": "^1.0.21",
     "json-schema-to-typescript": "^16.0.0",
     "knip": "^6.55.0",
-    "oxcgen": "^0.5.3",
+    "oxcgen": "^0.6.0",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
     "smol-toml": "^1.9.1",
