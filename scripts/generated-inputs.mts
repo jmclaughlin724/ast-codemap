@@ -10,13 +10,17 @@ import type {
   BenchReport,
   InputHashes,
   MarketingInputHashes,
+  NpmPackageManifest,
   OracleReport,
 } from "./report-types.ts";
 import {
   ajv2020,
+  ajvDraft07,
   pluginIdentity,
   validateBenchReport,
+  validateCargoLock,
   validateCodemapConfig,
+  validateNpmPackageManifest,
   validateOracleReport,
   validateVisualWidgets,
 } from "./validators.mts";
@@ -38,6 +42,139 @@ export const MONO = '"IBM Plex Mono"';
 
 export function readPluginVersion(): string {
   return pluginIdentity(JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8"))).version;
+}
+
+export interface DocVariables {
+  [key: string]: string;
+  version: string;
+  repository: string;
+  claude_code_version: string;
+  claude_sdk_version: string;
+  codex_sdk_version: string;
+  blume_version: string;
+  ajv_version: string;
+  oxlint_version: string;
+  oxcgen_version: string;
+  tsrs_version: string;
+  ts_json_schema_generator_version: string;
+  rmcp_version: string;
+  schemars_version: string;
+  nodejs_package_json_version: string;
+  deno_package_json_version: string;
+  criterion_version: string;
+  typify_version: string;
+}
+
+function stripVersionPrefix(raw: string): string {
+  if (raw.startsWith("^") || raw.startsWith("~")) {
+    return raw.slice(1);
+  }
+  return raw;
+}
+
+function compareSemverParts(left: string, right: string): number {
+  const leftParts = left.split("-")[0]?.split(".").map(Number) ?? [];
+  const rightParts = right.split("-")[0]?.split(".").map(Number) ?? [];
+  const length = Math.max(leftParts.length, rightParts.length);
+  for (let index = 0; index < length; index += 1) {
+    const delta = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
+    if (delta !== 0) {
+      return delta;
+    }
+  }
+  return left.localeCompare(right);
+}
+
+function readValidatedManifest(relPath: string): NpmPackageManifest {
+  const fullPath = join(REPO_ROOT, relPath);
+  const parsed: unknown = JSON.parse(readFileSync(fullPath, "utf8"));
+  if (!validateNpmPackageManifest(parsed)) {
+    throw new Error(
+      `${relPath} fails NpmPackageManifest schema: ${ajvDraft07.errorsText(validateNpmPackageManifest.errors)}`,
+    );
+  }
+  return parsed;
+}
+
+function requireManifestDep(
+  manifest: NpmPackageManifest,
+  relPath: string,
+  section: "dependencies" | "devDependencies",
+  depName: string,
+): string {
+  const raw = manifest[section]?.[depName];
+  if (raw === undefined || raw.length === 0) {
+    throw new Error(`${relPath} missing ${section}.${depName}`);
+  }
+  return stripVersionPrefix(raw);
+}
+
+export function readDocVariables(): DocVariables {
+  const { version, repository } = pluginIdentity(
+    JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8")),
+  );
+  const rootPkg = readValidatedManifest("package.json");
+  const schemasPkg = readValidatedManifest("schemas/package.json");
+  const claudeSdkPkg = readValidatedManifest(
+    "node_modules/@anthropic-ai/claude-agent-sdk/package.json",
+  );
+  const claudeCodeVersion = claudeSdkPkg.claudeCodeVersion;
+  if (claudeCodeVersion === undefined || claudeCodeVersion.length === 0) {
+    throw new Error(
+      "node_modules/@anthropic-ai/claude-agent-sdk/package.json missing claudeCodeVersion",
+    );
+  }
+  const cargoLockRaw: unknown = parse(readFileSync(join(REPO_ROOT, "Cargo.lock"), "utf8"));
+  if (!validateCargoLock(cargoLockRaw)) {
+    throw new Error(
+      `Cargo.lock fails CargoLock schema: ${ajvDraft07.errorsText(validateCargoLock.errors)}`,
+    );
+  }
+  const crateVersion = (name: string): string => {
+    const versions = cargoLockRaw.package
+      .filter((pkg) => pkg.name === name)
+      .map((pkg) => pkg.version)
+      .toSorted(compareSemverParts);
+    const highest = versions.at(-1);
+    if (highest === undefined) {
+      throw new Error(`Cargo.lock missing crate ${name}`);
+    }
+    return highest;
+  };
+  return {
+    version,
+    repository,
+    claude_code_version: claudeCodeVersion,
+    claude_sdk_version: requireManifestDep(
+      rootPkg,
+      "package.json",
+      "devDependencies",
+      "@anthropic-ai/claude-agent-sdk",
+    ),
+    codex_sdk_version: requireManifestDep(
+      rootPkg,
+      "package.json",
+      "devDependencies",
+      "@openai/codex-sdk",
+    ),
+    blume_version: requireManifestDep(rootPkg, "package.json", "dependencies", "blume"),
+    ajv_version: requireManifestDep(rootPkg, "package.json", "devDependencies", "ajv"),
+    oxlint_version: requireManifestDep(rootPkg, "package.json", "devDependencies", "oxlint"),
+    oxcgen_version: requireManifestDep(rootPkg, "package.json", "devDependencies", "oxcgen"),
+    tsrs_version: requireManifestDep(rootPkg, "package.json", "devDependencies", "tsrs"),
+    ts_json_schema_generator_version: requireManifestDep(
+      schemasPkg,
+      "schemas/package.json",
+      "devDependencies",
+      "ts-json-schema-generator",
+    ),
+    rmcp_version: crateVersion("rmcp"),
+    schemars_version: crateVersion("schemars"),
+    nodejs_package_json_version: crateVersion("nodejs_package_json"),
+    deno_package_json_version: crateVersion("deno_package_json"),
+    criterion_version: crateVersion("criterion"),
+    typify_version: crateVersion("typify"),
+  };
 }
 
 export interface ProductLinks {

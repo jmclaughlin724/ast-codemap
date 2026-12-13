@@ -1,0 +1,30 @@
+{
+  "$ref": "#/definitions/CargoLock",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "CargoLock": {
+      "properties": {
+        "package": {
+          "items": {
+            "$ref": "#/definitions/CargoLockPackage"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["package"],
+      "type": "object"
+    },
+    "CargoLockPackage": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": ["name", "version"],
+      "type": "object"
+    }
+  }
+}

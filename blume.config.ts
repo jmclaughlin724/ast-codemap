@@ -1,14 +1,14 @@
 import { defineConfig } from "blume";
 import { anthropic } from "blume/ai";
 import { node } from "blume/deploy";
-import pluginManifest from "./plugin.json" with { type: "json" };
-import { pluginIdentity } from "./scripts/validators.mts";
+import { readDocVariables } from "./scripts/generated-inputs.mts";
 
 const server = process.env["DOCS_SERVER"] === "1";
 const site = "https://jmclaughlin724.github.io";
 const base = "/ast-codemap";
 
-const { version, repository } = pluginIdentity(pluginManifest);
+const variables = readDocVariables();
+const { repository } = variables;
 
 export default defineConfig({
   title: "ast-codemap",
@@ -21,7 +21,7 @@ export default defineConfig({
   },
   github: { owner: "jmclaughlin724", repo: "ast-codemap", branch: "master" },
   lastModified: "git",
-  variables: { version, repository },
+  variables,
   theme: {
     mode: "dark",
     toggle: true,

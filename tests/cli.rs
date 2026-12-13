@@ -4456,20 +4456,37 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
             }
         }
     }
-    for (crate_name, expected_prefix) in [
-        ("rmcp", "rmcp@"),
-        ("schemars", "schemars@"),
-        ("nodejs_package_json", "`nodejs_package_json` `"),
-        ("deno_package_json", "`deno_package_json` `"),
+    for (crate_name, expected_prefix, var_token) in [
+        ("rmcp", "rmcp@", "{{rmcp_version}}"),
+        ("schemars", "schemars@", "{{schemars_version}}"),
+        (
+            "nodejs_package_json",
+            "`nodejs_package_json` `",
+            "{{nodejs_package_json_version}}",
+        ),
+        (
+            "deno_package_json",
+            "`deno_package_json` `",
+            "{{deno_package_json_version}}",
+        ),
+        ("criterion", "`criterion` `", "{{criterion_version}}"),
+        ("typify", "`typify` `", "{{typify_version}}"),
     ] {
         let versions = lock_versions(crate_name);
-        if !versions
-            .iter()
-            .any(|ver| integrations_doc.contains(&format!("{expected_prefix}{ver}")))
-        {
+        if versions.is_empty() {
+            bail!("Cargo.lock missing crate `{crate_name}`");
+        }
+        if !integrations_doc.contains(&format!("{expected_prefix}{var_token}")) {
             bail!(
-                "docs/integrations.mdx must cite pinned `{crate_name}` version ({versions:?}) from Cargo.lock"
+                "docs/integrations.mdx must derive `{crate_name}` via `{expected_prefix}{var_token}` instead of hand-rolling its version"
             );
+        }
+        for ver in &versions {
+            if integrations_doc.contains(&format!("{expected_prefix}{ver}")) {
+                bail!(
+                    "docs/integrations.mdx must not hand-roll `{expected_prefix}{ver}`; use `{expected_prefix}{var_token}`"
+                );
+            }
         }
     }
     #[derive(Deserialize)]
@@ -4477,10 +4494,13 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
     struct PackageJsonDeps {
         #[serde(default)]
         dependencies: std::collections::BTreeMap<String, String>,
+        #[serde(default)]
         dev_dependencies: std::collections::BTreeMap<String, String>,
     }
     let pkg_json: PackageJsonDeps =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json"))?)?;
+    let schemas_pkg_json: PackageJsonDeps =
+        serde_json::from_str(&std::fs::read_to_string(root.join("schemas/package.json"))?)?;
     for forbidden in ["typescript", "knip"] {
         if pkg_json.dependencies.contains_key(forbidden)
             || pkg_json.dev_dependencies.contains_key(forbidden)
@@ -4488,23 +4508,72 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
             bail!("package.json must not declare `{forbidden}`; use `tsrs` and `oxcgen` directly");
         }
     }
-    for (dep_name, expected_prefix) in [
+    for (dep_name, expected_prefix, var_token, raw_ver) in [
         (
             "@anthropic-ai/claude-agent-sdk",
             "@anthropic-ai/claude-agent-sdk@",
+            "{{claude_sdk_version}}",
+            pkg_json
+                .dev_dependencies
+                .get("@anthropic-ai/claude-agent-sdk"),
         ),
-        ("@openai/codex-sdk", "@openai/codex-sdk@"),
-        ("ajv", "ajv@"),
-        ("oxlint", "oxlint `"),
-        ("tsrs", "tsrs `"),
+        (
+            "@openai/codex-sdk",
+            "@openai/codex-sdk@",
+            "{{codex_sdk_version}}",
+            pkg_json.dev_dependencies.get("@openai/codex-sdk"),
+        ),
+        (
+            "ajv",
+            "ajv@",
+            "{{ajv_version}}",
+            pkg_json.dev_dependencies.get("ajv"),
+        ),
+        (
+            "oxlint",
+            "oxlint `",
+            "{{oxlint_version}}",
+            pkg_json.dev_dependencies.get("oxlint"),
+        ),
+        (
+            "oxcgen",
+            "oxcgen ",
+            "{{oxcgen_version}}",
+            pkg_json.dev_dependencies.get("oxcgen"),
+        ),
+        (
+            "tsrs",
+            "tsrs `",
+            "{{tsrs_version}}",
+            pkg_json.dev_dependencies.get("tsrs"),
+        ),
+        (
+            "blume",
+            "blume@",
+            "{{blume_version}}",
+            pkg_json.dependencies.get("blume"),
+        ),
+        (
+            "ts-json-schema-generator",
+            "ts-json-schema-generator@",
+            "{{ts_json_schema_generator_version}}",
+            schemas_pkg_json
+                .dev_dependencies
+                .get("ts-json-schema-generator"),
+        ),
     ] {
-        let raw_ver = pkg_json
-            .dev_dependencies
-            .get(dep_name)
-            .ok_or_else(|| anyhow!("package.json missing devDependency {dep_name}"))?;
-        let ver = raw_ver.trim_start_matches(['^', '~']);
-        if !integrations_doc.contains(&format!("{expected_prefix}{ver}")) {
-            bail!("docs/integrations.mdx must cite pinned `{dep_name}` `{ver}` from package.json");
+        let ver = raw_ver
+            .ok_or_else(|| anyhow!("manifest missing dependency {dep_name}"))?
+            .trim_start_matches(['^', '~']);
+        if !integrations_doc.contains(&format!("{expected_prefix}{var_token}")) {
+            bail!(
+                "docs/integrations.mdx must derive `{dep_name}` via `{expected_prefix}{var_token}` instead of hand-rolling its version"
+            );
+        }
+        if integrations_doc.contains(&format!("{expected_prefix}{ver}")) {
+            bail!(
+                "docs/integrations.mdx must not hand-roll `{expected_prefix}{ver}`; use `{expected_prefix}{var_token}`"
+            );
         }
     }
 

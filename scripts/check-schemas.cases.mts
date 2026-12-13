@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { strictEqual } from "node:assert/strict";
 import { BUILTIN_TOOL_NAMES, HOOK_EVENTS } from "@anthropic-ai/claude-agent-sdk";
+import { parse } from "smol-toml";
 import YAML from "yaml";
-import { REPO_ROOT } from "./generated-inputs.mts";
+import { REPO_ROOT, readDocVariables } from "./generated-inputs.mts";
 import {
   buildAntigravityHooksManifest,
   buildClaudeHooksManifest,
@@ -22,6 +23,7 @@ import {
   validateAntigravityPostToolUseInput,
   validateAntigravityPostToolUseOutput,
   validateBashToolResponse,
+  validateCargoLock,
   validateCargoMetadata,
   validateClaudeEvalCase,
   validateClaudeEvalResults,
@@ -514,6 +516,12 @@ await test("recorded third-party tool payloads validate against generated report
   strictEqual(validateGlamaServer(glama), true);
   const pkgManifest: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
   strictEqual(validateNpmPackageManifest(pkgManifest), true);
+  const cargoLock: unknown = parse(readFileSync(join(REPO_ROOT, "Cargo.lock"), "utf8"));
+  strictEqual(validateCargoLock(cargoLock), true);
+  const docVars = readDocVariables();
+  strictEqual(docVars.claude_sdk_version.length > 0, true);
+  strictEqual(docVars.ts_json_schema_generator_version.length > 0, true);
+  strictEqual(docVars.rmcp_version.length > 0, true);
   const oxcgenOut = execFileSync("npx", ["oxcgen", "inspect", "scripts/measurement-lookups.ts"], {
     cwd: REPO_ROOT,
     encoding: "utf8",
@@ -570,6 +578,7 @@ await test("every non-upstream third-party schema in schemas/reports/ is documen
   const thirdPartySchemas = new Set([
     "agy-plugin-list.schema.json",
     "agy-stream-event.schema.json",
+    "cargo-lock.schema.json",
     "cargo-metadata.schema.json",
     "claude-bash-response.schema.json",
     "claude-eval-case.schema.json",

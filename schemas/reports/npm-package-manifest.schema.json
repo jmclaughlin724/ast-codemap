@@ -17,6 +17,9 @@
             }
           ]
         },
+        "claudeCodeVersion": {
+          "type": "string"
+        },
         "dependencies": {
           "additionalProperties": {
             "type": "string"

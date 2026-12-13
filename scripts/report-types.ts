@@ -810,10 +810,20 @@ export interface OxcgenInspectReport {
 export interface NpmPackageManifest {
   name?: string;
   version?: string;
+  claudeCodeVersion?: string;
   bin?: string | { [name: string]: string };
   scripts?: { [name: string]: string };
   dependencies?: { [name: string]: string };
   devDependencies?: { [name: string]: string };
   peerDependencies?: { [name: string]: string };
   peerDependenciesMeta?: { [name: string]: { optional?: boolean } };
+}
+
+export interface CargoLockPackage {
+  name: string;
+  version: string;
+}
+
+export interface CargoLock {
+  package: CargoLockPackage[];
 }

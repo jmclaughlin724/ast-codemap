@@ -50,6 +50,7 @@ import glamaServerSchema from "../schemas/manifests/glama-server.schema.json" wi
 import mcpRegistryServerSchema from "../schemas/manifests/mcp-registry-server.schema.json" with { type: "json" };
 import agyPluginListSchema from "../schemas/reports/agy-plugin-list.schema.json" with { type: "json" };
 import agyStreamEventSchema from "../schemas/reports/agy-stream-event.schema.json" with { type: "json" };
+import cargoLockSchema from "../schemas/reports/cargo-lock.schema.json" with { type: "json" };
 import cargoMetadataSchema from "../schemas/reports/cargo-metadata.schema.json" with { type: "json" };
 import claudeBashResponseSchema from "../schemas/reports/claude-bash-response.schema.json" with { type: "json" };
 import claudeEvalCaseSchema from "../schemas/reports/claude-eval-case.schema.json" with { type: "json" };
@@ -76,6 +77,7 @@ import type {
   AgyStreamEvent,
   BashToolResponse,
   BenchReport,
+  CargoLock,
   CargoMetadata,
   ClaudeEvalCase,
   ClaudeEvalResults,
@@ -164,6 +166,7 @@ export const validateMarketingManifest =
   ajvDraft07.compile<MarketingManifest>(marketingManifestSchema);
 export const validateAgyStreamEvent = ajvDraft07.compile<AgyStreamEvent>(agyStreamEventSchema);
 export const validateAgyPluginList = ajvDraft07.compile<AgyPluginList>(agyPluginListSchema);
+export const validateCargoLock = ajvDraft07.compile<CargoLock>(cargoLockSchema);
 export const validateCargoMetadata = ajvDraft07.compile<CargoMetadata>(cargoMetadataSchema);
 export const validateBashToolResponse =
   ajvDraft07.compile<BashToolResponse>(claudeBashResponseSchema);

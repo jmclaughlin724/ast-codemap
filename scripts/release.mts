@@ -31,6 +31,7 @@ import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.sche
 import {
   REPO_ROOT,
   readBenchReport,
+  readDocVariables,
   readGitHubRepository,
   readMarketingInputHashes,
   readPluginVersion,
@@ -533,12 +534,41 @@ function verifyDocsBenchParity(): void {
       `@anthropic-ai/claude-agent-sdk drift: package.json=${claudeSdkRoot}, schemas/package.json=${claudeSdkSchemas}`,
     );
   }
+  const docVars = readDocVariables();
   const codexSdk = packageJson.devDependencies["@openai/codex-sdk"].replace("^", "");
-  if (!integrationsDoc.includes(claudeSdkRoot)) {
-    throw new Error(`docs/integrations.mdx does not match pinned Claude SDK ${claudeSdkRoot}`);
+  if (docVars.claude_sdk_version !== claudeSdkRoot) {
+    throw new Error(
+      `readDocVariables().claude_sdk_version=${docVars.claude_sdk_version} does not match package.json ${claudeSdkRoot}`,
+    );
   }
-  if (!integrationsDoc.includes(codexSdk)) {
-    throw new Error(`docs/integrations.mdx does not match pinned Codex SDK ${codexSdk}`);
+  if (docVars.codex_sdk_version !== codexSdk) {
+    throw new Error(
+      `readDocVariables().codex_sdk_version=${docVars.codex_sdk_version} does not match package.json ${codexSdk}`,
+    );
+  }
+  if (
+    !integrationsDoc.includes("{{claude_sdk_version}}") ||
+    !integrationsDoc.includes("{{codex_sdk_version}}") ||
+    !integrationsDoc.includes("{{ts_json_schema_generator_version}}")
+  ) {
+    throw new Error(
+      "docs/integrations.mdx must derive pinned SDK/generator versions via Blume {{...}} variables",
+    );
+  }
+  const forbiddenLiterals: readonly (readonly [string, string])[] = [
+    ["Claude SDK", `@anthropic-ai/claude-agent-sdk@${claudeSdkRoot}`],
+    ["Codex SDK", `@openai/codex-sdk@${codexSdk}`],
+    [
+      "ts-json-schema-generator",
+      `ts-json-schema-generator@${docVars.ts_json_schema_generator_version}`,
+    ],
+  ];
+  for (const [label, literal] of forbiddenLiterals) {
+    if (integrationsDoc.includes(literal)) {
+      throw new Error(
+        `docs/integrations.mdx hand-rolls ${label} (${literal}); use Blume {{...}} variables instead`,
+      );
+    }
   }
   console.log("✓ Verified docs/benchmarks.mdx and docs/integrations.mdx command/version parity");
 }
