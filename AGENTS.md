@@ -15,7 +15,7 @@
 
 ## Before you touch a file
 
-- The rules in `.claude/rules/` (`rust.md`, `hooks.md`, `release.md`, `docs.md`) load when you read a file in their area; read the file before you edit it.
+- Read the matching rule in `.claude/rules/` (`rust.md`, `hooks.md`, `release.md`, `docs.md`) before editing files in its area: Claude Code auto-loads `.claude/rules/` on Read, whereas Antigravity and Codex do not discover `.claude/rules/` automatically and must open the rule explicitly.
 - Make the same change in several files with one `npx ast-grep` rewrite (`ast-grep run -p <pattern> -r <rewrite> -l rust|ts`): preview it without `-U`, apply it once with `-U`, then run the checks. Use the Edit tool where each site needs its own decision.
 - Write no comment. Put a reason the code cannot show in a decision record in `docs/adr/`, and a workaround in a GitHub issue, because the comment budget only falls. The Rust doc comments that remain are `clap` help text, `schemars` schema descriptions, and `examples/` doc comments, and `cargo test --test cli docs_` fails when a CLI or MCP schema doc comment changes.
 - The Claude Code plugin declares its MCP server in `mcpServers` of `claude/ast-codemap/.claude-plugin/plugin.json`. Add no root `.mcp.json`, because Claude Code also reads that file as this repository's project configuration, where `${CLAUDE_PLUGIN_ROOT}` is unset and the server fails to start. Check: `claude mcp list` in this repository lists no failed `ast-codemap` server.
