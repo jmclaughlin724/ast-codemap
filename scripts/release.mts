@@ -252,7 +252,7 @@ const WORD_SEGMENTER = new Intl.Segmenter("en", { granularity: "word" });
 const EXPECTED_BENCH_AGENTS: readonly AgentId[] = ["claude", "codex", "antigravity", "hermes"];
 const EXPECTED_BENCH_TASKS: readonly TaskId[] = ["blast_radius", "package_map", "symbol_lookup"];
 
-const VERIFY_PARALLEL_TS_SCRIPTS = [
+const VERIFY_PARALLEL_TS_SCRIPTS: readonly string[] = [
   "format:check",
   "lint",
   "typecheck",
@@ -262,7 +262,7 @@ const VERIFY_PARALLEL_TS_SCRIPTS = [
   "check:oracles",
   "check:scripts",
   "check:evals",
-] as const;
+];
 
 const VERIFY_DOCS_COMMANDS: readonly (readonly [script: string, args: readonly string[]])[] = [
   ["doctor", ["blume", "doctor"]],
@@ -1800,10 +1800,11 @@ function syncClaudePlugins(astVersion: string, oxcgenVersion: string): void {
     return;
   }
   const marketplaces = execFileSync("claude", ["plugin", "marketplace", "list"], CAPTURE);
-  for (const [name, repoRef] of [
-    ["ast-codemap", `${GITHUB.owner}/${GITHUB.repo}`],
-    ["oxcgen", `${GITHUB.owner}/oxcgen`],
-  ] as const) {
+  const claudeMarketplaces: readonly { name: string; repoRef: string }[] = [
+    { name: "ast-codemap", repoRef: `${GITHUB.owner}/${GITHUB.repo}` },
+    { name: "oxcgen", repoRef: `${GITHUB.owner}/oxcgen` },
+  ];
+  for (const { name, repoRef } of claudeMarketplaces) {
     if (lineListHasToken(marketplaces, name)) {
       execFileSync("claude", ["plugin", "marketplace", "update", name], INHERIT);
     } else {
@@ -1842,15 +1843,26 @@ function syncCodexPlugins(astVersion: string, oxcgenVersion: string): void {
     return;
   }
   const marketplaces = execFileSync("codex", ["plugin", "marketplace", "list"], CAPTURE);
-  for (const [name, gitUrl, pluginId, expectedVersion] of [
-    [
-      "ast-codemap",
-      `https://github.com/${GITHUB.owner}/${GITHUB.repo}.git`,
-      "ast-codemap@ast-codemap",
-      astVersion,
-    ],
-    ["oxcgen", `https://github.com/${GITHUB.owner}/oxcgen.git`, "oxcgen@oxcgen", oxcgenVersion],
-  ] as const) {
+  const codexMarketplaces: readonly {
+    name: string;
+    gitUrl: string;
+    pluginId: string;
+    expectedVersion: string;
+  }[] = [
+    {
+      name: "ast-codemap",
+      gitUrl: `https://github.com/${GITHUB.owner}/${GITHUB.repo}.git`,
+      pluginId: "ast-codemap@ast-codemap",
+      expectedVersion: astVersion,
+    },
+    {
+      name: "oxcgen",
+      gitUrl: `https://github.com/${GITHUB.owner}/oxcgen.git`,
+      pluginId: "oxcgen@oxcgen",
+      expectedVersion: oxcgenVersion,
+    },
+  ];
+  for (const { name, gitUrl, pluginId, expectedVersion } of codexMarketplaces) {
     if (lineListHasToken(marketplaces, name)) {
       execFileSync("codex", ["plugin", "marketplace", "upgrade", name], INHERIT);
     } else {

@@ -7,7 +7,10 @@ import { BUILTIN_TOOL_NAMES, HOOK_EVENTS } from "@anthropic-ai/claude-agent-sdk"
 import { format } from "oxfmt";
 import type { AntigravityHooksManifest } from "../docs/_generated/types/antigravity-hooks-manifest.schema.ts";
 import type { ClaudePluginHooksManifest } from "../docs/_generated/types/claude-plugin-hooks.schema.ts";
-import type { CodexPluginHooksManifest } from "../docs/_generated/types/codex-plugin-hooks.schema.ts";
+import type {
+  CodexPluginHooksManifest,
+  HookHandlerConfig,
+} from "../docs/_generated/types/codex-plugin-hooks.schema.ts";
 import { REPO_ROOT } from "./generated-inputs.mts";
 import {
   ajvDraft07,
@@ -22,25 +25,25 @@ if (!import.meta.filename.endsWith(".mts")) {
   );
 }
 
-const CLAUDE_PRE_EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"] as const;
-const CLAUDE_POST_EDIT_TOOLS = [
+const CLAUDE_PRE_EDIT_TOOLS: readonly string[] = ["Edit", "Write", "NotebookEdit"];
+const CLAUDE_POST_EDIT_TOOLS: readonly string[] = [
   "Edit",
   "Write",
   "NotebookEdit",
   "Bash",
   "PowerShell",
   "Monitor",
-] as const;
+];
 const CLAUDE_MCP_MATCHER = "^mcp__(?!plugin_ast-codemap_ast-codemap__).*$";
 
-const CODEX_POST_EDIT_MATCHERS = ["apply_patch", "Bash", "^mcp__.*$"] as const;
-const ANTIGRAVITY_POST_EDIT_MATCHERS = [
+const CODEX_POST_EDIT_MATCHERS: readonly string[] = ["apply_patch", "Bash", "^mcp__.*$"];
+const ANTIGRAVITY_POST_EDIT_MATCHERS: readonly string[] = [
   "edit_file",
   "write_file",
   "run_command",
   "call_mcp_tool",
   "^mcp_.*$",
-] as const;
+];
 
 function assertClaudeBuiltinTools(tools: readonly string[]): string {
   for (const tool of tools) {
@@ -63,9 +66,9 @@ function codexCommand(
   action: "session-start" | "pre-edit" | "post-edit" | "session-end",
   timeout: number,
   onFailure?: "block",
-) {
+): HookHandlerConfig {
   return {
-    type: "command" as const,
+    type: "command",
     command: `"$PLUGIN_ROOT/scripts/codemap" hook --agent codex ${action}`,
     commandWindows: `pwsh -NoProfile -File "%PLUGIN_ROOT%\\scripts\\codemap.ps1" hook --agent codex ${action}`,
     timeout,

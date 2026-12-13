@@ -5516,6 +5516,21 @@ fn check_js_ts_source(
         ));
     }
     for entry in &ret.module_record.local_export_entries {
+        if let (
+            oxc::syntax::module_record::ExportExportName::Name(exported),
+            oxc::syntax::module_record::ExportLocalName::Name(local),
+        ) = (&entry.export_name, &entry.local_name)
+            && exported.name != local.name
+        {
+            let line = lines.line_of(usize::try_from(entry.span.start)?);
+            findings.push((
+                line,
+                format!(
+                    "{rel}:{line}: export rename alias `{} as {}` disallowed",
+                    local.name, exported.name
+                ),
+            ));
+        }
         if !entry.is_type {
             let name = match &entry.export_name {
                 oxc::syntax::module_record::ExportExportName::Name(ns) => Some(ns.name.as_str()),
@@ -5529,6 +5544,18 @@ fn check_js_ts_source(
         }
     }
     for entry in &ret.module_record.import_entries {
+        if let oxc::syntax::module_record::ImportImportName::Name(imported) = &entry.import_name
+            && imported.name != entry.local_name.name
+        {
+            let line = lines.line_of(usize::try_from(entry.local_name.span.start)?);
+            findings.push((
+                line,
+                format!(
+                    "{rel}:{line}: import rename alias `{} as {}` disallowed",
+                    imported.name, entry.local_name.name
+                ),
+            ));
+        }
         let spec = entry.module_request.name.as_str();
         if spec.starts_with('.') {
             let sym = match &entry.import_name {
@@ -5684,6 +5711,11 @@ fn verify_oxlintrc_native_rules(path: &Path) -> Result<()> {
         "oxc/no-barrel-file",
         "eslint/no-restricted-globals",
         "eslint/no-restricted-properties",
+        "typescript/consistent-type-assertions",
+        "typescript/no-non-null-assertion",
+        "typescript/no-explicit-any",
+        "typescript/ban-ts-comment",
+        "typescript/no-restricted-types",
     ] {
         if !cfg.rules.contains_key(required) {
             bail!(".oxlintrc.json must declare native top-level rule {required}");
@@ -8433,6 +8465,18 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
                     idx + 1
                 ));
             }
+            if trimmed.starts_with("pub use ") {
+                violations.push(format!(
+                    "{rel}:{}: Rust pub use re-export disallowed",
+                    idx + 1
+                ));
+            }
+            if trimmed.starts_with("use ") && trimmed.contains(" as ") {
+                violations.push(format!(
+                    "{rel}:{}: Rust use rename alias disallowed",
+                    idx + 1
+                ));
+            }
             if rel.starts_with("src/") && trimmed.contains("let _ = std::fs::") {
                 violations.push(format!(
                     "{rel}:{}: silent std::fs error discard disallowed",
@@ -8480,6 +8524,76 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             "components/PayloadTable.astro: must read widgets.hubs.limit instead of hardcoding --limit 15"
                 .to_string(),
         );
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct TsConfigFile {
+        compiler_options: std::collections::BTreeMap<String, serde_json::Value>,
+    }
+    let tsconfig: TsConfigFile =
+        serde_json::from_str(&std::fs::read_to_string(root.join("tsconfig.json"))?)?;
+    for (flag, expected) in [
+        ("strict", true),
+        ("noImplicitAny", true),
+        ("allowJs", false),
+        ("checkJs", false),
+        ("verbatimModuleSyntax", true),
+        ("erasableSyntaxOnly", true),
+        ("noPropertyAccessFromIndexSignature", true),
+        ("noUncheckedIndexedAccess", true),
+        ("exactOptionalPropertyTypes", true),
+        ("allowImportingTsExtensions", true),
+        ("noUnusedLocals", true),
+        ("noUnusedParameters", true),
+    ] {
+        if tsconfig.compiler_options.get(flag) != Some(&serde_json::Value::Bool(expected)) {
+            violations.push(format!(
+                "tsconfig.json: compilerOptions.{flag} must be {expected}"
+            ));
+        }
+    }
+    for forbidden in ["paths", "baseUrl", "esModuleInterop"] {
+        if tsconfig.compiler_options.contains_key(forbidden) {
+            violations.push(format!(
+                "tsconfig.json: forbidden or deprecated compilerOptions.{forbidden}"
+            ));
+        }
+    }
+    let tsrs_schema_path = root.join("node_modules/tsrs/schemas/tsconfig.schema.json");
+    if tsrs_schema_path.exists() {
+        #[derive(Deserialize)]
+        struct TsrsOptionMeta {
+            #[serde(default)]
+            deprecated: bool,
+        }
+        #[derive(Deserialize)]
+        struct TsrsCompilerOptionsSchema {
+            properties: std::collections::BTreeMap<String, TsrsOptionMeta>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct TsrsSchemaDefinitions {
+            compiler_options: TsrsCompilerOptionsSchema,
+        }
+        #[derive(Deserialize)]
+        struct TsrsTsconfigSchema {
+            definitions: TsrsSchemaDefinitions,
+        }
+        let tsrs_schema: TsrsTsconfigSchema =
+            serde_json::from_str(&std::fs::read_to_string(&tsrs_schema_path)?)?;
+        for option in tsconfig.compiler_options.keys() {
+            if tsrs_schema
+                .definitions
+                .compiler_options
+                .properties
+                .get(option)
+                .is_some_and(|meta| meta.deprecated)
+            {
+                violations.push(format!(
+                    "tsconfig.json: compilerOptions.{option} is marked deprecated in tsrs tsconfig.schema.json"
+                ));
+            }
+        }
     }
     if !violations.is_empty() {
         bail!("policy invariant violations:\n{}", violations.join("\n"));

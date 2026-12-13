@@ -533,7 +533,7 @@ function gradeAnswer(
   };
 }
 
-export const EXTRA_GIT_EXCLUDES = [".codex/", ".agents/"] as const;
+export const EXTRA_GIT_EXCLUDES: readonly string[] = [".codex/", ".agents/"];
 
 export function antigravityPluginDir(repoDir: string): string {
   return join(repoDir, ".agents", "plugins", "ast-codemap");
