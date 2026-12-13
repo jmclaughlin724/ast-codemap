@@ -5,13 +5,21 @@ import { finding } from "../protocol/event.mts";
 import type { Action } from "../protocol/event.mts";
 
 function findings(_event: StopHookInput): Diagnostic[] {
-  const result = runCommand(["cargo", "check", "--all-targets", "--locked"]);
+  const result = runCommand([
+    "cargo",
+    "clippy",
+    "--all-targets",
+    "--locked",
+    "--",
+    "-D",
+    "warnings",
+  ]);
   return result.status === 0
     ? []
     : [
         finding(
-          "cargo-check",
-          `\`cargo check --all-targets --locked\` reported errors:\n${result.output}`,
+          "cargo-clippy",
+          `\`cargo clippy --all-targets --locked -- -D warnings\` reported errors:\n${result.output}`,
         ),
       ];
 }
@@ -21,7 +29,7 @@ export const cargoCheck: Action<StopHookInput> = {
   tools: [],
   runsAfter: [],
   decides:
-    "Runs `cargo check --all-targets --locked` when the turn ends, and reports any Rust compiler errors it prints.",
+    "Runs `cargo clippy --all-targets --locked -- -D warnings` when the turn ends, and reports any Rust compiler or clippy errors it prints.",
   href: import.meta.url,
   findings,
 };

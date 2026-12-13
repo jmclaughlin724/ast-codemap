@@ -5,17 +5,7 @@ import { runCommand } from "../commands/process.mts";
 import { editedFiles, finding } from "../protocol/event.mts";
 import type { Action } from "../protocol/event.mts";
 
-const LINT_EXTENSIONS = new Set([
-  ".js",
-  ".mjs",
-  ".cjs",
-  ".jsx",
-  ".ts",
-  ".mts",
-  ".cts",
-  ".tsx",
-  ".astro",
-]);
+const LINT_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".tsx", ".astro"]);
 
 function findings(event: PostToolUseHookInput): Diagnostic[] {
   const files = editedFiles(event).filter((file) => LINT_EXTENSIONS.has(extname(file)));

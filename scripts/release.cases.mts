@@ -371,7 +371,7 @@ void test("release:verify executes every npm run script gated in .github/workflo
     cmdVerifyBody.includes("VERIFY_DOCS_COMMANDS.reduce("),
     "cmdVerify must execute every docs command in VERIFY_DOCS_COMMANDS",
   );
-  for (const directScript of ["types", "check:comments", "check:hooks", "check:mcp-inspector"]) {
+  for (const directScript of ["types", "check:policy", "check:hooks", "check:mcp-inspector"]) {
     assert.ok(
       cmdVerifyBody.includes(`"${directScript}"`),
       `cmdVerify must invoke npm script "${directScript}"`,

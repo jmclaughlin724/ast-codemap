@@ -815,4 +815,5 @@ export interface NpmPackageManifest {
   dependencies?: { [name: string]: string };
   devDependencies?: { [name: string]: string };
   peerDependencies?: { [name: string]: string };
+  peerDependenciesMeta?: { [name: string]: { optional?: boolean } };
 }

@@ -1,12 +1,15 @@
 import { deepStrictEqual, strictEqual, throws } from "node:assert/strict";
 import { after, test } from "node:test";
-import { isStringLiteralLikeNode } from "tsrs/ast";
+import { isModuleDeclaration, isStringLiteralLikeNode } from "tsrs/ast";
 import type { Node, StringLiteralLikeNode } from "tsrs/ast";
 import { API } from "tsrs/sync";
 import {
   compare,
+  discoverScriptExtensions,
   edgeWeight,
+  extraRequireSpecifiers,
   gateMetrics,
+  isGlobalAugmentation,
   mapPooled,
   pooled,
   referenceKind,
@@ -177,5 +180,70 @@ void test("mapPooled keeps input order", async () => {
       return value * 10;
     }),
     [30, 10, 20],
+  );
+});
+
+function isGlobalModuleDecl(source: string): boolean {
+  const retained = tsrsApi.createSourceFile("/mod.ts", source);
+  try {
+    const first = retained.sourceFile.statements[0];
+    if (first === undefined || !isModuleDeclaration(first)) {
+      throw new Error(`expected ModuleDeclaration in ${source}`);
+    }
+    return isGlobalAugmentation(first, retained.sourceFile);
+  } finally {
+    retained.dispose();
+  }
+}
+
+void test("isGlobalAugmentation distinguishes declare global from module and namespace declarations", () => {
+  strictEqual(isGlobalModuleDecl("declare global { let x: number; }"), true);
+  strictEqual(isGlobalModuleDecl("declare module global {}"), false);
+  strictEqual(isGlobalModuleDecl("declare namespace global {}"), false);
+  strictEqual(isGlobalModuleDecl("namespace Foo {}"), false);
+});
+
+void test("extraRequireSpecifiers extracts only unseen string-literal require calls", () => {
+  const retained = tsrsApi.createSourceFile(
+    "/req.ts",
+    'import a from "./a";\nconst b = require("./b");\nconst c = require(dyn);\n',
+  );
+  try {
+    const seen = new Set<number>(
+      retained.sourceFile.imports.map((node) => node.getStart(retained.sourceFile)),
+    );
+    const extras = extraRequireSpecifiers(retained.sourceFile, seen);
+    deepStrictEqual(
+      extras.map((node) => node.text),
+      ["./b"],
+    );
+    const allSeen = new Set<number>([
+      ...seen,
+      ...extras.map((node) => node.getStart(retained.sourceFile)),
+    ]);
+    deepStrictEqual(extraRequireSpecifiers(retained.sourceFile, allSeen), []);
+  } finally {
+    retained.dispose();
+  }
+});
+
+void test("discoverScriptExtensions delegates supported JS/TS extensions to tsrs", () => {
+  deepStrictEqual(
+    discoverScriptExtensions([
+      "src/a.ts",
+      "src/b.tsx",
+      "src/c.d.ts",
+      "src/d.mts",
+      "src/e.cts",
+      "src/f.js",
+      "src/g.jsx",
+      "src/h.mjs",
+      "src/i.cjs",
+      "package.json",
+      "tsconfig.tsbuildinfo",
+      "README.md",
+      "src/lib.rs",
+    ]),
+    [".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"],
   );
 });

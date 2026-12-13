@@ -7,6 +7,7 @@ import type {
 import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import tsrsTsconfigSchema from "tsrs/schemas/tsconfig.schema.json" with { type: "json" };
 import codemapConfigSchema from "../docs/_generated/config.schema.json" with { type: "json" };
 import diagnosticsOutputSchema from "../docs/_generated/tools/diagnostics.output.schema.json" with { type: "json" };
 import fileContextOutputSchema from "../docs/_generated/tools/file_context.output.schema.json" with { type: "json" };
@@ -97,7 +98,17 @@ import type {
 
 export const ajv2020 = new Ajv2020({ allErrors: true });
 addFormats(ajv2020);
-export const ajvDraft07 = new Ajv({ allErrors: true, keywords: ["example"] });
+export const ajvDraft07 = new Ajv({
+  allErrors: true,
+  keywords: [
+    "example",
+    "allowComments",
+    "allowTrailingCommas",
+    "markdownDescription",
+    "enumDescriptions",
+    "deprecationMessage",
+  ],
+});
 addFormats(ajvDraft07);
 ajvDraft07.addSchema(antigravityHooksSchema, "antigravity-hooks");
 ajvDraft07.addSchema(claudeCodeHooksSchema, "hooks");
@@ -224,3 +235,4 @@ export const validateOxcgenInspectReport =
   ajvDraft07.compile<OxcgenInspectReport>(oxcgenInspectSchema);
 export const validateNpmPackageManifest =
   ajvDraft07.compile<NpmPackageManifest>(npmPackageManifestSchema);
+export const validateTsrsTsconfig = ajvDraft07.compile(tsrsTsconfigSchema);

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { extname } from "node:path";
 import {
   SyntaxKind,
   formatSyntaxKind,
@@ -6,6 +7,7 @@ import {
   isCallExpression,
   isExportDeclaration,
   isExternalModuleReference,
+  isIdentifier,
   isImportDeclaration,
   isImportEqualsDeclaration,
   isImportTypeNode,
@@ -13,8 +15,12 @@ import {
   isModuleDeclaration,
   isNamedExports,
   isNamespaceImport,
+  isStringLiteralLikeNode,
+  skipTrivia,
 } from "tsrs/ast";
-import type { StringLiteralLikeNode } from "tsrs/ast";
+import type { ModuleDeclaration, Node, SourceFile, StringLiteralLikeNode } from "tsrs/ast";
+import { serverFS } from "tsrs/fs";
+import { API } from "tsrs/sync";
 import type {
   OracleComparison,
   OracleEdgeKind,
@@ -36,6 +42,87 @@ export interface OracleReference extends OracleReferenceKind {
 }
 
 export const LOAD_TIME_KINDS: OracleEdgeKind[] = ["static", "re_export", "require"];
+
+export function isGlobalAugmentation(
+  statement: ModuleDeclaration,
+  sourceFile: SourceFile,
+): boolean {
+  const lastModifier = statement.modifiers?.at(-1);
+  const afterModifiers =
+    lastModifier === undefined ? statement.getStart(sourceFile) : lastModifier.end;
+  return skipTrivia(sourceFile.text, afterModifiers) === statement.name.getStart(sourceFile);
+}
+
+export function extraRequireSpecifiers(
+  sourceFile: SourceFile,
+  seenStarts: Set<number>,
+): StringLiteralLikeNode[] {
+  const found: StringLiteralLikeNode[] = [];
+  const visit = (node: Node): void => {
+    if (
+      isCallExpression(node) &&
+      isIdentifier(node.expression) &&
+      node.expression.text === "require" &&
+      node.arguments.length === 1
+    ) {
+      const argument = node.arguments[0];
+      if (
+        argument !== undefined &&
+        isStringLiteralLikeNode(argument) &&
+        !seenStarts.has(argument.getStart(sourceFile))
+      ) {
+        found.push(argument);
+      }
+    }
+    node.forEachChild(visit);
+  };
+  sourceFile.forEachChild(visit);
+  return found;
+}
+
+export function discoverScriptExtensions(paths: readonly string[]): string[] {
+  const probeDir = "/__tsrs_ext_probe__";
+  const uniqueExtensions = [
+    ...new Set(paths.map((path) => extname(path)).filter((extension) => extension !== "")),
+  ].toSorted();
+  if (uniqueExtensions.length === 0) {
+    return [];
+  }
+  const probeFiles = uniqueExtensions.map((extension, index) => `f${String(index)}${extension}`);
+  const extensionByProbePath = new Map<string, string>(
+    probeFiles.map((fileName, index) => [`${probeDir}/${fileName}`, uniqueExtensions[index] ?? ""]),
+  );
+  const api = new API({
+    cwd: probeDir,
+    fs: {
+      directoryExists: (directory) => directory === probeDir,
+      fileExists: (file) => extensionByProbePath.has(file),
+      getAccessibleEntries: (directory) =>
+        directory === probeDir
+          ? { files: probeFiles, directories: [], symlinks: undefined }
+          : { files: [], directories: [], symlinks: undefined },
+      readFile: () => undefined,
+      realpath: () => serverFS.identity,
+      stat: () => undefined,
+      writeFile: () => serverFS.noop,
+      removeFile: () => serverFS.noop,
+    },
+  });
+  try {
+    const parsed = api.parseJsonConfigFileContent(
+      { compilerOptions: { allowJs: true }, include: ["*"] },
+      { configDirectory: probeDir },
+    );
+    return parsed.fileNames
+      .flatMap((fileName) => {
+        const extension = extensionByProbePath.get(fileName);
+        return extension === undefined || extension === "" ? [] : [extension];
+      })
+      .toSorted();
+  } finally {
+    api.close();
+  }
+}
 
 export function referenceKind(literal: StringLiteralLikeNode): OracleReferenceKind {
   const parent = literal.parent;

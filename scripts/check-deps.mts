@@ -27,6 +27,9 @@ export interface DependencyAuditInput {
   programRoots: string[];
   entryRoots: string[];
   resolvedEdges: Map<string, string[]>;
+  schemasDeclaredDeps?: string[];
+  schemasBinLookup?: Map<string, string[]>;
+  schemasScriptCorpus?: string;
 }
 
 export function extractAstroFrontmatter(source: string): string | undefined {
@@ -124,6 +127,22 @@ export function checkDependencyHygiene(input: DependencyAuditInput): string[] {
       issues.push(`unreachable TypeScript module (not imported from any entry): ${file}`);
     }
   }
+  if (input.schemasDeclaredDeps !== undefined) {
+    const schemasCorpus = input.schemasScriptCorpus ?? "";
+    const schemasBins = input.schemasBinLookup ?? new Map<string, string[]>();
+    for (const dep of [...input.schemasDeclaredDeps].toSorted()) {
+      if (dep === "typescript") {
+        issues.push("schemas/package.json must not declare typescript");
+        continue;
+      }
+      const bins = schemasBins.get(dep) ?? [];
+      const referenced =
+        schemasCorpus.includes(dep) || bins.some((binName) => schemasCorpus.includes(binName));
+      if (!referenced) {
+        issues.push(`unused schemas/package.json dependency: ${dep}`);
+      }
+    }
+  }
   return issues;
 }
 
@@ -172,6 +191,7 @@ function addEdge(edges: Map<string, string[]>, importer: string, target: string)
 function collectModuleEdges(
   modules: OxcgenInspectModule[],
   usedExternalPkgs: Set<string>,
+  usedExternalSpecifiers: Set<string>,
   resolvedEdges: Map<string, string[]>,
   importerOverride?: string,
 ): boolean {
@@ -186,11 +206,54 @@ function collectModuleEdges(
     }
     if (mod.resolution === "external" && typeof mod.packageName === "string") {
       usedExternalPkgs.add(mod.packageName);
+      usedExternalSpecifiers.add(mod.specifier);
     } else if (mod.resolution === "resolved" && typeof mod.target === "string") {
       addEdge(resolvedEdges, importer, normalizeTarget(mod.target));
     }
   }
   return sawNodeBuiltin;
+}
+
+function subpathUsesOptionalPeer(
+  pkg: string,
+  peer: string,
+  usedExternalSpecifiers: Set<string>,
+): boolean {
+  const prefix = `${pkg}/`;
+  for (const specifier of usedExternalSpecifiers) {
+    if (!specifier.startsWith(prefix)) {
+      continue;
+    }
+    const subpath = specifier.slice(prefix.length);
+    for (const root of ["src", "dist"]) {
+      const dir = join(REPO_ROOT, "node_modules", pkg, root, subpath);
+      if (!existsSync(dir)) {
+        continue;
+      }
+      for (const rel of globSync("**/*.{ts,mts,js,mjs}", { cwd: dir })) {
+        const text = readFileSync(join(dir, rel), "utf8");
+        if (text.includes(`"${peer}"`) || text.includes(`'${peer}'`)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export function activePeerDependencies(
+  manifest: NpmPackageManifest,
+  parentDependencies: Set<string>,
+  optionalPeerActive: (peer: string) => boolean,
+): string[] {
+  const active: string[] = [];
+  for (const peer of Object.keys(manifest.peerDependencies ?? {})) {
+    const isOptional = manifest.peerDependenciesMeta?.[peer]?.optional === true;
+    if (!isOptional || parentDependencies.has(peer) || optionalPeerActive(peer)) {
+      active.push(peer);
+    }
+  }
+  return active;
 }
 
 function manifestBinNames(dep: string, manifest: NpmPackageManifest): string[] {
@@ -215,8 +278,14 @@ function main(): void {
 
   const report = runOxcgenInspect(["scripts/measurement-lookups.ts"]);
   const usedExternalPkgs = new Set<string>();
+  const usedExternalSpecifiers = new Set<string>();
   const resolvedEdges = new Map<string, string[]>();
-  let usedNodeBuiltins = collectModuleEdges(report.modules, usedExternalPkgs, resolvedEdges);
+  let usedNodeBuiltins = collectModuleEdges(
+    report.modules,
+    usedExternalPkgs,
+    usedExternalSpecifiers,
+    resolvedEdges,
+  );
 
   const astroFiles = globSync("components/*.astro", { cwd: REPO_ROOT }).toSorted();
   for (const rel of astroFiles) {
@@ -224,7 +293,15 @@ function main(): void {
     const frontmatter = extractAstroFrontmatter(src);
     if (frontmatter !== undefined) {
       const astroReport = runOxcgenInspect([`${rel}.ts`, "--stdin"], frontmatter);
-      if (collectModuleEdges(astroReport.runtimeModules, usedExternalPkgs, resolvedEdges, rel)) {
+      if (
+        collectModuleEdges(
+          astroReport.runtimeModules,
+          usedExternalPkgs,
+          usedExternalSpecifiers,
+          resolvedEdges,
+          rel,
+        )
+      ) {
         usedNodeBuiltins = true;
       }
     }
@@ -245,19 +322,39 @@ function main(): void {
     }
     const manifest = readManifest(manifestPath);
     binLookup.set(dep, manifestBinNames(dep, manifest));
-    const peers = new Set<string>(Object.keys(manifest.peerDependencies ?? {}));
-    for (const subDep of Object.keys(manifest.dependencies ?? {})) {
+    const depOwnDeps = new Set<string>(Object.keys(manifest.dependencies ?? {}));
+    const peers = new Set<string>(
+      activePeerDependencies(manifest, depOwnDeps, (peer) =>
+        subpathUsesOptionalPeer(dep, peer, usedExternalSpecifiers),
+      ),
+    );
+    for (const subDep of depOwnDeps) {
       const subPath = join(REPO_ROOT, "node_modules", subDep, "package.json");
       if (!existsSync(subPath)) {
         continue;
       }
       const subManifest = readManifest(subPath);
-      for (const peer of Object.keys(subManifest.peerDependencies ?? {})) {
+      for (const peer of activePeerDependencies(subManifest, depOwnDeps, (p) =>
+        subpathUsesOptionalPeer(subDep, p, usedExternalSpecifiers),
+      )) {
         peers.add(peer);
       }
     }
     peerDepsLookup.set(dep, [...peers]);
   }
+
+  const schemasDeclaredDeps = [
+    ...Object.keys(schemasPkg.dependencies ?? {}),
+    ...Object.keys(schemasPkg.devDependencies ?? {}),
+  ];
+  const schemasBinLookup = new Map<string, string[]>();
+  for (const dep of schemasDeclaredDeps) {
+    const manifestPath = join(REPO_ROOT, "schemas", "node_modules", dep, "package.json");
+    if (existsSync(manifestPath)) {
+      schemasBinLookup.set(dep, manifestBinNames(dep, readManifest(manifestPath)));
+    }
+  }
+  const schemasScriptCorpus = Object.values(schemasPkg.scripts ?? {}).join("\n");
 
   const workflowFiles = globSync(".github/workflows/*.yml", { cwd: REPO_ROOT }).toSorted();
   const hookFiles = globSync(".claude/hooks/**/*.mts", { cwd: REPO_ROOT }).toSorted();
@@ -305,6 +402,9 @@ function main(): void {
     programRoots,
     entryRoots: [...entryRoots],
     resolvedEdges,
+    schemasDeclaredDeps,
+    schemasBinLookup,
+    schemasScriptCorpus,
   });
 
   if (issues.length > 0) {

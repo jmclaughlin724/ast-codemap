@@ -277,6 +277,7 @@ const VERIFY_DOCS_COMMANDS: readonly (readonly [script: string, args: readonly s
 export const VERIFY_NPM_SCRIPTS: readonly string[] = [
   "types",
   ...VERIFY_PARALLEL_TS_SCRIPTS,
+  "check:policy",
   "check:comments",
   "check:restricted-syntax",
   "check:hooks",
@@ -1186,7 +1187,7 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
     }
     console.log(`✓ ./scripts/codemap --version -> ${verOut}`);
 
-    await runAsync("npm", ["run", "check:comments"]);
+    await runAsync("npm", ["run", "check:policy"]);
     await runAsync("npm", ["run", "check:hooks"]);
     await runAsync("npm", ["run", "check:mcp-inspector"]);
   })();

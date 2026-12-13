@@ -14,7 +14,7 @@ export async function cargoCheckCases(): Promise<void> {
     }
   });
 
-  await test("cargo-check blocks Stop when cargo check fails", () => {
+  await test("cargo-check blocks Stop when cargo clippy fails", () => {
     const shimDir = mkdtempSync(join(tmpdir(), "codemap-cargo-fail-"));
     try {
       const fakeCargo = join(shimDir, "cargo");
@@ -31,12 +31,12 @@ export async function cargoCheckCases(): Promise<void> {
       const out = feed("Stop", JSON.stringify(stopEvent(PROJECT_ROOT, false)), env);
       if (
         out.status !== 0 ||
-        !out.stdout.includes("[Stop/cargo-check#cargo-check]") ||
+        !out.stdout.includes("[Stop/cargo-check#cargo-clippy]") ||
         !out.stdout.includes("E0308") ||
         !out.stdout.includes('"decision":"block"')
       ) {
         throw new Error(
-          `expected Stop to block on cargo check failure; status ${String(out.status)}: ${out.stdout}${out.stderr}`,
+          `expected Stop to block on cargo clippy failure; status ${String(out.status)}: ${out.stdout}${out.stderr}`,
         );
       }
     } finally {

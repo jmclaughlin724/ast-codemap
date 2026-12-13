@@ -1,6 +1,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
+  activePeerDependencies,
   checkDependencyHygiene,
   extractAstroFrontmatter,
   extractAstroScriptSrcs,
@@ -39,5 +40,46 @@ await test("checkDependencyHygiene flags unused deps, unlisted imports, and unre
     "unused package.json dependency: unused-pkg",
     "unlisted external import not declared in package.json: unlisted-pkg",
     "unreachable TypeScript module (not imported from any entry): scripts/orphan.ts",
+  ]);
+});
+
+await test("activePeerDependencies excludes unused optional peers and checkDependencyHygiene audits schemas/package.json", () => {
+  deepStrictEqual(
+    activePeerDependencies(
+      {
+        peerDependencies: {
+          "req-peer": "^1.0.0",
+          "opt-unused": "^1.0.0",
+          "opt-parent-dep": "^1.0.0",
+          "opt-subpath": "^1.0.0",
+        },
+        peerDependenciesMeta: {
+          "opt-unused": { optional: true },
+          "opt-parent-dep": { optional: true },
+          "opt-subpath": { optional: true },
+        },
+      },
+      new Set(["opt-parent-dep"]),
+      (peer) => peer === "opt-subpath",
+    ),
+    ["req-peer", "opt-parent-dep", "opt-subpath"],
+  );
+  const schemaIssues = checkDependencyHygiene({
+    declaredDeps: [],
+    usedExternalPkgs: [],
+    usedNodeBuiltins: false,
+    binLookup: new Map(),
+    peerDepsLookup: new Map(),
+    scriptCorpus: "",
+    programRoots: [],
+    entryRoots: [],
+    resolvedEdges: new Map(),
+    schemasDeclaredDeps: ["ts-json-schema-generator", "typescript", "dead-pkg"],
+    schemasBinLookup: new Map([["ts-json-schema-generator", ["ts-json-schema-generator"]]]),
+    schemasScriptCorpus: "ts-json-schema-generator -p foo.ts",
+  });
+  deepStrictEqual(schemaIssues, [
+    "unused schemas/package.json dependency: dead-pkg",
+    "schemas/package.json must not declare typescript",
   ]);
 });

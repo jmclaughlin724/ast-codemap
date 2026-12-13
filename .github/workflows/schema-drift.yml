@@ -67,6 +67,30 @@ jobs:
             echo "::error::SchemaStore claude-code-plugin-manifest.json now covers icon/network/onFailure; simplify schemas/package.json"
             exit 1
           fi
+          if npx tsrs -p . --noEmit --skipLibCheck false >/dev/null 2>&1; then
+            echo "::error::npx tsrs -p . --noEmit --skipLibCheck false now passes; remove skipLibCheck: true from tsconfig.json and drop tsconfig.strict.json"
+            exit 1
+          fi
+          if npx oxlint --help | grep -q 'respect-oxlint-disable-directives'; then
+            echo "::error::oxlint now ships --respect-oxlint-disable-directives; simplify tests/cli.rs comment check"
+            exit 1
+          fi
+          if jq -e '(.dependencies | has("typescript")) | not' node_modules/blume/package.json >/dev/null; then
+            echo "::error::blume no longer depends on typescript; update docs/integrations.mdx"
+            exit 1
+          fi
+          if jq -e '.dependencies["oxc-transform-react"] | test("0\\.15[2-6]")' node_modules/blume/package.json >/dev/null; then
+            echo "::error::blume now declares a compatible oxc-transform-react range; remove the root package.json override"
+            exit 1
+          fi
+          tjsg_latest=$(npm view ts-json-schema-generator version)
+          echo "ts-json-schema-generator latest=$tjsg_latest"
+          case "$tjsg_latest" in
+            3.*)
+              echo "::error::ts-json-schema-generator $tjsg_latest is now stable on latest; bump schemas/package.json from prerelease"
+              exit 1
+              ;;
+          esac
       - name: Fail on drift
         run: |
           if ! git diff --exit-code -- schemas; then

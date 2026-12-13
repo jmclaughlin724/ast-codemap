@@ -38,6 +38,17 @@
           },
           "type": "object"
         },
+        "peerDependenciesMeta": {
+          "additionalProperties": {
+            "properties": {
+              "optional": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
         "scripts": {
           "additionalProperties": {
             "type": "string"

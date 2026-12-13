@@ -71,12 +71,12 @@ jobs:
                 ;;
             esac
             case "$path" in
-              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|scripts/*|components/*|.claude/hooks/*|schemas/*|lint/*|.github/workflows/ci.yml)
+              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|scripts/*|components/*|.claude/hooks/*|schemas/*|lint/*|tsconfig*.json|.oxlintrc.json|package.json|package-lock.json|docs/*.mdx|README.md|evals.yaml|.github/workflows/ci.yml)
                 rust_ast_hit="true"
                 ;;
             esac
             case "$path" in
-              docs/*|components/*|public/*|blume.config.ts|components.ts|package.json|package-lock.json|schemas/*|scripts/*|.htmlvalidate.json|README.md|plugin.json|server.json|.github/workflows/ci.yml)
+              docs/*|components/*|public/*|blume.config.ts|components.ts|tsconfig*.json|package.json|package-lock.json|schemas/*|scripts/*|.htmlvalidate.json|README.md|plugin.json|server.json|.github/workflows/ci.yml)
                 docs_site_hit="true"
                 ;;
             esac
@@ -247,9 +247,9 @@ jobs:
           npm run typecheck
           npm run check:deps
           npm run check:oxcgen
-      - name: Comment and restricted syntax AST gates
+      - name: Policy, comment, tsconfig, and restricted syntax AST gates
         if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
-        run: npm run check:comments
+        run: npm run check:policy
       - name: Schema, script, and eval integrity checks
         run: |
           npm run check:schemas

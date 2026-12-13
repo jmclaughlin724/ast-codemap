@@ -5588,6 +5588,67 @@ fn check_js_ts_source(
                 let line = lines.line_of(usize::try_from(pred.span.start)?);
                 findings.push((line, format!("{rel}:{line}: restricted TSTypePredicate")));
             }
+            AstKind::TSAsExpression(as_expr) => {
+                let is_const = matches!(
+                    &as_expr.type_annotation,
+                    TSType::TSTypeReference(tr)
+                        if matches!(&tr.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
+                );
+                if !is_const {
+                    let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                    findings.push((
+                        line,
+                        format!("{rel}:{line}: type assertion `as T` disallowed"),
+                    ));
+                }
+            }
+            AstKind::TSTypeAssertion(ta) => {
+                let line = lines.line_of(usize::try_from(ta.span.start)?);
+                findings.push((
+                    line,
+                    format!("{rel}:{line}: angle-bracket type assertion `<T>x` disallowed"),
+                ));
+            }
+            AstKind::TSNonNullExpression(nn) => {
+                let line = lines.line_of(usize::try_from(nn.span.start)?);
+                findings.push((
+                    line,
+                    format!("{rel}:{line}: non-null assertion `!` disallowed"),
+                ));
+            }
+            AstKind::VariableDeclarator(decl) => {
+                if decl.type_annotation.is_some()
+                    && let Some(Expression::TSAsExpression(as_expr)) = &decl.init
+                    && matches!(
+                        &as_expr.type_annotation,
+                        TSType::TSTypeReference(tr)
+                            if matches!(&tr.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
+                    )
+                {
+                    let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                    findings.push((
+                        line,
+                        format!("{rel}:{line}: redundant `as const` on annotated variable"),
+                    ));
+                }
+            }
+            AstKind::ObjectProperty(prop) => {
+                if let Expression::TSAsExpression(as_expr) = &prop.value
+                    && matches!(
+                        &as_expr.type_annotation,
+                        TSType::TSTypeReference(tr)
+                            if matches!(&tr.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
+                    )
+                {
+                    let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                    findings.push((
+                        line,
+                        format!(
+                            "{rel}:{line}: property `as const` disallowed; type the enclosing value"
+                        ),
+                    ));
+                }
+            }
             AstKind::CallExpression(call) => {
                 if call.type_arguments.is_some()
                     && let Expression::StaticMemberExpression(member) = &call.callee
@@ -5969,6 +6030,78 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
             "JS/TS/Astro AST policy violations:\n{}",
             violations.join("\n")
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn js_ts_restricted_syntax_rejects_escape_hatches_aliases_and_casts() -> Result<()> {
+    let cases = [
+        (
+            "import { a as b } from \"./x.ts\";\n",
+            "import rename alias",
+        ),
+        (
+            "import type { A as B } from \"./x.ts\";\n",
+            "import rename alias",
+        ),
+        ("const a = 1; export { a as b };\n", "export rename alias"),
+        ("export { a } from \"./x.ts\";\n", "re-export"),
+        (
+            "const a = 1; // oxlint-disable-line\n",
+            "comment disallowed",
+        ),
+        (
+            "function isStr(x: unknown): x is string { return typeof x === \"string\"; }\n",
+            "TSTypePredicate",
+        ),
+        ("const re = /abc/;\n", "regex literal"),
+        (
+            "const x: unknown = 1; const y = x as string;\n",
+            "type assertion `as T`",
+        ),
+        (
+            "const x: string | undefined = \"a\"; const y = x!;\n",
+            "non-null assertion",
+        ),
+        (
+            "foo([\"a\"] as const);\n",
+            "inline `as const` in call argument",
+        ),
+        (
+            "const xs: readonly string[] = [\"a\"] as const;\n",
+            "redundant `as const`",
+        ),
+        (
+            "const o = { kind: \"command\" as const };\n",
+            "property `as const`",
+        ),
+        (
+            "const v = ajv.compile<Foo>({ type: \"object\" });\n",
+            "inline object schema passed to compile<T>()",
+        ),
+        ("type R = ReturnType<Foo>;\n", "must wrap typeof"),
+    ];
+    for (source, expected) in cases {
+        let audit = check_js_ts_source("case.mts", source, oxc::span::SourceType::ts())?;
+        if !audit.findings.iter().any(|(_, msg)| msg.contains(expected)) {
+            bail!(
+                "expected `{expected}` finding for `{source}`, got {:?}",
+                audit.findings
+            );
+        }
+    }
+    let exported = check_js_ts_source(
+        "dead.ts",
+        "export const unusedValue = 1;\n",
+        oxc::span::SourceType::ts(),
+    )?;
+    if !exported
+        .runtime_exports
+        .iter()
+        .any(|(_, name)| name == "unusedValue")
+    {
+        bail!("expected runtime_exports to capture `unusedValue`");
     }
     Ok(())
 }
@@ -8528,6 +8661,10 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct TsConfigFile {
+        #[serde(default)]
+        extends: Option<String>,
+        #[serde(default)]
+        include: Vec<String>,
         compiler_options: std::collections::BTreeMap<String, serde_json::Value>,
     }
     let tsconfig: TsConfigFile =
@@ -8559,6 +8696,32 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             ));
         }
     }
+    let strict_cfg: TsConfigFile =
+        serde_json::from_str(&std::fs::read_to_string(root.join("tsconfig.strict.json"))?)?;
+    if strict_cfg.extends.as_deref() != Some("./tsconfig.json")
+        || strict_cfg.compiler_options.get("skipLibCheck") != Some(&serde_json::Value::Bool(false))
+    {
+        violations.push(
+            "tsconfig.strict.json: must extend ./tsconfig.json and set compilerOptions.skipLibCheck = false"
+                .to_string(),
+        );
+    }
+    let browser_cfg: TsConfigFile = serde_json::from_str(&std::fs::read_to_string(
+        root.join("tsconfig.browser.json"),
+    )?)?;
+    if browser_cfg.extends.as_deref() != Some("./tsconfig.json")
+        || browser_cfg.compiler_options.get("skipLibCheck") != Some(&serde_json::Value::Bool(false))
+        || browser_cfg.compiler_options.get("types") != Some(&serde_json::Value::Array(Vec::new()))
+        || !browser_cfg
+            .include
+            .iter()
+            .any(|p| p == "components/scripts/**/*")
+    {
+        violations.push(
+            "tsconfig.browser.json: must extend ./tsconfig.json, set skipLibCheck = false, types = [], and include components/scripts/***"
+                .to_string(),
+        );
+    }
     let tsrs_schema_path = root.join("node_modules/tsrs/schemas/tsconfig.schema.json");
     if tsrs_schema_path.exists() {
         #[derive(Deserialize)]
@@ -8581,19 +8744,75 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
         }
         let tsrs_schema: TsrsTsconfigSchema =
             serde_json::from_str(&std::fs::read_to_string(&tsrs_schema_path)?)?;
-        for option in tsconfig.compiler_options.keys() {
-            if tsrs_schema
-                .definitions
-                .compiler_options
-                .properties
-                .get(option)
-                .is_some_and(|meta| meta.deprecated)
-            {
+        for (rel, cfg) in [
+            ("tsconfig.json", &tsconfig),
+            ("tsconfig.strict.json", &strict_cfg),
+            ("tsconfig.browser.json", &browser_cfg),
+        ] {
+            for option in cfg.compiler_options.keys() {
+                if tsrs_schema
+                    .definitions
+                    .compiler_options
+                    .properties
+                    .get(option)
+                    .is_some_and(|meta| meta.deprecated)
+                {
+                    violations.push(format!(
+                        "{rel}: compilerOptions.{option} is marked deprecated in tsrs tsconfig.schema.json"
+                    ));
+                }
+            }
+        }
+    }
+    let tsrs_bin = root.join("node_modules/.bin/tsrs");
+    if tsrs_bin.exists() {
+        #[derive(Deserialize)]
+        struct TsrsShowConfig {
+            files: Vec<String>,
+        }
+        let load_files = |project: &str| -> Result<std::collections::BTreeSet<String>> {
+            let out = Command::new(&tsrs_bin)
+                .args(["-p", project, "--showConfig"])
+                .current_dir(root)
+                .output()?;
+            if !out.status.success() {
+                bail!(
+                    "tsrs -p {project} --showConfig failed: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+            let parsed: TsrsShowConfig = serde_json::from_slice(&out.stdout)?;
+            Ok(parsed
+                .files
+                .into_iter()
+                .map(|f| f.strip_prefix("./").unwrap_or(&f).to_string())
+                .collect())
+        };
+        let all_files = load_files(".")?;
+        let strict_files = load_files("tsconfig.strict.json")?;
+        for file in all_files.difference(&strict_files) {
+            let allowed_skip = matches!(
+                file.as_str(),
+                "blume.config.ts" | "components.ts" | "scripts/generate-types.mts"
+            ) || file.starts_with("docs/_generated/types/")
+                || file.starts_with(".blume/");
+            if !allowed_skip {
                 violations.push(format!(
-                    "tsconfig.json: compilerOptions.{option} is marked deprecated in tsrs tsconfig.schema.json"
+                    "tsconfig.strict.json: missing {file} (must be type-checked with skipLibCheck: false)"
                 ));
             }
         }
+    }
+    let schemas_pkg_raw = std::fs::read_to_string(root.join("schemas/package.json"))?;
+    if schemas_pkg_raw.contains("\"typescript\"") {
+        violations.push("schemas/package.json must not declare typescript".to_string());
+    }
+    let schemas_lock_raw = std::fs::read_to_string(root.join("schemas/package-lock.json"))?;
+    if schemas_lock_raw.contains("\"node_modules/typescript\"") {
+        violations.push(
+            "schemas/package-lock.json must not pull transitive typescript (use native ts-json-schema-generator)"
+                .to_string(),
+        );
     }
     if !violations.is_empty() {
         bail!("policy invariant violations:\n{}", violations.join("\n"));

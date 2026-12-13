@@ -29,7 +29,6 @@ import {
   isStringLiteralLikeNode,
   isTypeAliasDeclaration,
   isVariableStatement,
-  skipTrivia,
 } from "tsrs/ast";
 import type {
   ArrayBindingElement,
@@ -37,10 +36,7 @@ import type {
   ClassDeclaration,
   Expression,
   Identifier,
-  ModuleDeclaration,
-  Node,
   SourceFile,
-  StringLiteralLikeNode,
 } from "tsrs/ast";
 import { serverFS } from "tsrs/fs";
 import { API, ModuleKind, flattenDiagnosticMessage } from "tsrs/sync";
@@ -58,8 +54,11 @@ import { ORACLE_FLOORS } from "./oracle-floors.mts";
 import {
   LOAD_TIME_KINDS,
   compare,
+  discoverScriptExtensions,
   edgeWeight,
+  extraRequireSpecifiers,
   gateMetrics,
+  isGlobalAugmentation,
   mapPooled,
   pooled,
   referenceKind,
@@ -142,40 +141,6 @@ function findUpInCorpus(directory: string, fileName: string): string | undefined
     current = parent;
   }
   return undefined;
-}
-
-function isGlobalAugmentation(statement: ModuleDeclaration, sourceFile: SourceFile): boolean {
-  const lastModifier = statement.modifiers?.at(-1);
-  const afterModifiers =
-    lastModifier === undefined ? statement.getStart(sourceFile) : lastModifier.end;
-  return skipTrivia(sourceFile.text, afterModifiers) === statement.name.getStart(sourceFile);
-}
-
-function extraRequireSpecifiers(
-  sourceFile: SourceFile,
-  seenStarts: Set<number>,
-): StringLiteralLikeNode[] {
-  const found: StringLiteralLikeNode[] = [];
-  const visit = (node: Node): void => {
-    if (
-      isCallExpression(node) &&
-      isIdentifier(node.expression) &&
-      node.expression.text === "require" &&
-      node.arguments.length === 1
-    ) {
-      const argument = node.arguments[0];
-      if (
-        argument !== undefined &&
-        isStringLiteralLikeNode(argument) &&
-        !seenStarts.has(argument.getStart(sourceFile))
-      ) {
-        found.push(argument);
-      }
-    }
-    node.forEachChild(visit);
-  };
-  sourceFile.forEachChild(visit);
-  return found;
 }
 
 function isRequireInitializer(initializer: Expression): boolean {
@@ -389,45 +354,28 @@ const corpusCommit = execFileSync("git", ["-C", CORPUS, "rev-parse", "HEAD"], {
   encoding: "utf8",
 }).trim();
 
-const PROBE_DIR = "/__tsrs_ext_probe__";
-const uniqueCorpusExtensions = [
-  ...new Set(tracked.map((path) => extname(path)).filter((extension) => extension !== "")),
-].toSorted();
-const probeFileNames = uniqueCorpusExtensions.map(
-  (extension, index) => `f${String(index)}${extension}`,
-);
-const extensionByProbePath = new Map<string, string>(
-  probeFileNames.map((fileName, index) => [
-    `${PROBE_DIR}/${fileName}`,
-    uniqueCorpusExtensions[index] ?? "",
-  ]),
-);
-
+const scriptExtensions = discoverScriptExtensions(tracked);
+const scriptExtensionSet = new Set(scriptExtensions);
 const optionsByConfig = new Map<string, CompilerOptions>();
 const configDiagnostics: OracleConfigDiagnostic[] = [];
 const scriptFiles = new Set<string>();
 const sourceFiles = new Set<string>();
 const declarations: [string, string][] = [];
 const references = new Map<string, OracleReference[]>();
-let scriptExtensions: string[] = [];
 let importReferences = 0;
 let unresolvedReferences = 0;
 
 const tsrsApi = new API({
   cwd: CORPUS,
   fs: {
-    directoryExists: (directory) =>
-      directory === PROBE_DIR ? true : insideCorpus(directory) ? serverFS.useOS : false,
-    fileExists: (file) =>
-      extensionByProbePath.has(file) ? true : insideCorpus(file) ? serverFS.useOS : false,
+    directoryExists: (directory) => (insideCorpus(directory) ? serverFS.useOS : false),
+    fileExists: (file) => (insideCorpus(file) ? serverFS.useOS : false),
     getAccessibleEntries: (directory) =>
-      directory === PROBE_DIR
-        ? { files: probeFileNames, directories: [], symlinks: undefined }
-        : insideCorpus(directory)
-          ? serverFS.useOS
-          : { files: [], directories: [], symlinks: undefined },
+      insideCorpus(directory)
+        ? serverFS.useOS
+        : { files: [], directories: [], symlinks: undefined },
     readFile: (file) => (insideCorpus(file) ? serverFS.useOS : undefined),
-    realpath: (path) => (path.startsWith(PROBE_DIR) ? serverFS.identity : serverFS.useOS),
+    realpath: () => serverFS.useOS,
     stat: (path) => (insideCorpus(path) ? serverFS.useOS : undefined),
     writeFile: () => serverFS.noop,
     removeFile: () => serverFS.noop,
@@ -435,18 +383,6 @@ const tsrsApi = new API({
 });
 
 try {
-  const probeParsed = tsrsApi.parseJsonConfigFileContent(
-    { compilerOptions: { allowJs: true }, include: ["*"] },
-    { configDirectory: PROBE_DIR },
-  );
-  scriptExtensions = probeParsed.fileNames
-    .flatMap((fileName) => {
-      const extension = extensionByProbePath.get(fileName);
-      return extension === undefined || extension === "" ? [] : [extension];
-    })
-    .toSorted();
-  const scriptExtensionSet = new Set(scriptExtensions);
-
   const filesByConfig = new Map<string, string[]>();
   const configByDirectory = new Map<string, string | undefined>();
   const NO_CONFIG_KEY = "";
