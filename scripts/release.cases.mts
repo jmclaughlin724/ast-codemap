@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { Octokit } from "@octokit/rest";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import { REPO_ROOT } from "./generated-inputs.mts";
 import {
@@ -17,6 +18,7 @@ import {
   verifyFreshBenchmarks,
   verifyMarketingDocs,
   verifyServerRegistryCargoOwnership,
+  waitForWorkflowRun,
 } from "./release.mts";
 import { validateServerRegistry } from "./validators.mts";
 import type {
@@ -348,29 +350,112 @@ void test("release:verify executes every npm run script gated in .github/workflo
   );
 
   const releaseSource = readFileSync(join(REPO_ROOT, "scripts", "release.mts"), "utf8");
-  const cmdVerifyStart = releaseSource.indexOf("function cmdVerify(");
+  const cmdVerifyStart = releaseSource.indexOf("async function cmdVerify(");
   const cmdVerifyEnd = releaseSource.indexOf("interface WaitWorkflowArgs", cmdVerifyStart);
   assert.ok(cmdVerifyStart >= 0 && cmdVerifyEnd > cmdVerifyStart);
   const cmdVerifyBody = releaseSource.substring(cmdVerifyStart, cmdVerifyEnd);
 
-  for (const script of ciScripts) {
-    if (script === "check:repository") {
-      assert.ok(
-        cmdVerifyBody.includes("verifyRepositoryFiles("),
-        "cmdVerify must call verifyRepositoryFiles()",
-      );
-    } else if (script === "check:diagnostics") {
-      assert.ok(
-        cmdVerifyBody.includes("verifySelfDiagnostics("),
-        "cmdVerify must call verifySelfDiagnostics()",
-      );
-    } else {
-      assert.ok(
-        cmdVerifyBody.includes(`"${script}"`),
-        `cmdVerify must invoke npm script "${script}"`,
-      );
-    }
+  assert.ok(
+    cmdVerifyBody.includes("verifyRepositoryFiles("),
+    "cmdVerify must call verifyRepositoryFiles()",
+  );
+  assert.ok(
+    cmdVerifyBody.includes("verifySelfDiagnostics("),
+    "cmdVerify must call verifySelfDiagnostics()",
+  );
+  assert.ok(
+    cmdVerifyBody.includes("VERIFY_PARALLEL_TS_SCRIPTS.map("),
+    "cmdVerify must execute every script in VERIFY_PARALLEL_TS_SCRIPTS",
+  );
+  assert.ok(
+    cmdVerifyBody.includes("VERIFY_DOCS_COMMANDS.reduce("),
+    "cmdVerify must execute every docs command in VERIFY_DOCS_COMMANDS",
+  );
+  for (const directScript of ["types", "check:comments", "check:hooks", "check:mcp-inspector"]) {
+    assert.ok(
+      cmdVerifyBody.includes(`"${directScript}"`),
+      `cmdVerify must invoke npm script "${directScript}"`,
+    );
   }
+  assert.ok(
+    cmdVerifyBody.includes('"shellcheck"'),
+    "cmdVerify must run shellcheck on launcher/install scripts",
+  );
+});
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+void test("waitForWorkflowRun switches to resolved dispatchRef SHA after fallback dispatch", async () => {
+  const prePinSha = "1111111111111111111111111111111111111111";
+  const postPinSha = "2222222222222222222222222222222222222222";
+  const queriedShas: string[] = [];
+  let dispatched = false;
+  const nowIso = new Date().toISOString();
+
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/actions/workflows/docs.yml/runs")) {
+      const parsed = new URL(url);
+      const headSha = parsed.searchParams.get("head_sha") ?? "";
+      queriedShas.push(headSha);
+      if (dispatched && headSha === postPinSha) {
+        return jsonResponse({
+          workflow_runs: [
+            {
+              id: 777,
+              status: "completed",
+              conclusion: "success",
+              created_at: nowIso,
+              html_url: "https://example.test/runs/777",
+            },
+          ],
+        });
+      }
+      return jsonResponse({ workflow_runs: [] });
+    }
+    if (url.includes("/commits/master")) {
+      return jsonResponse({ sha: postPinSha });
+    }
+    if (url.includes("/actions/workflows/docs.yml/dispatches")) {
+      dispatched = true;
+      return new Response(null, { status: 204 });
+    }
+    if (url.includes("/actions/runs/777/jobs")) {
+      return jsonResponse({
+        jobs: [{ id: 1, name: "deploy", status: "completed", conclusion: "success" }],
+      });
+    }
+    if (url.includes("/actions/runs/777")) {
+      return jsonResponse({
+        id: 777,
+        status: "completed",
+        conclusion: "success",
+        created_at: nowIso,
+        html_url: "https://example.test/runs/777",
+      });
+    }
+    throw new Error(`Unexpected Octokit request URL: ${url}`);
+  };
+
+  const octokit = new Octokit({ auth: "test-token", request: { fetch: fakeFetch } });
+  const run = await waitForWorkflowRun({
+    octokit,
+    workflowFile: "docs.yml",
+    sha: prePinSha,
+    dispatchRef: "master",
+    minCreatedAtMs: Date.now() - 1000,
+    timeoutMs: 5_000,
+    pollIntervalMs: 10,
+    dispatchDelayMs: 0,
+  });
+  assert.equal(run.id, 777);
+  assert.equal(dispatched, true);
+  assert.deepEqual(queriedShas, [prePinSha, postPinSha]);
 });
 
 void test("stampServerRegistryJson updates top-level version, icon tag, and cargo package version", () => {
@@ -530,18 +615,36 @@ void test("dogfood:sync enforces fail-closed version checks across hosts and nev
     (err: unknown) => err instanceof Error && err.message.includes("is disabled after sync"),
   );
 
-  const claudeList = [
-    "  ❯ ast-codemap@ast-codemap\n    Version: 0.5.1\n    Scope: user\n    Status: ✔ enabled",
-    "  ❯ oxcgen@oxcgen\n    Version: 0.6.0\n    Scope: user\n    Status: ✔ enabled",
-  ].join("\n\n");
-  assertClaudePluginVersions(claudeList, [
+  const claudePlugins = [
+    { id: "ast-codemap@ast-codemap", version: "0.5.1", enabled: true },
+    { id: "oxcgen@oxcgen", version: "0.6.0", enabled: true },
+  ];
+  assertClaudePluginVersions(claudePlugins, [
     { id: "ast-codemap@ast-codemap", version: "0.5.1" },
     { id: "oxcgen@oxcgen", version: "0.6.0" },
   ]);
   assert.throws(
-    () => assertClaudePluginVersions(claudeList, [{ id: "oxcgen@oxcgen", version: "0.7.0" }]),
+    () => assertClaudePluginVersions(claudePlugins, [{ id: "oxcgen@oxcgen", version: "0.7.0" }]),
     (err: unknown) =>
-      err instanceof Error && err.message.includes("did not update to Version: 0.7.0"),
+      err instanceof Error && err.message.includes("installed version is 0.6.0, expected 0.7.0"),
+  );
+  assert.throws(
+    () =>
+      assertClaudePluginVersions(
+        [{ id: "oxcgen@oxcgen", version: "0.6.0-rc.1", enabled: true }],
+        [{ id: "oxcgen@oxcgen", version: "0.6.0" }],
+      ),
+    (err: unknown) =>
+      err instanceof Error &&
+      err.message.includes("installed version is 0.6.0-rc.1, expected 0.6.0"),
+  );
+  assert.throws(
+    () =>
+      assertClaudePluginVersions(
+        [{ id: "oxcgen@oxcgen", version: "0.6.0", enabled: false }],
+        [{ id: "oxcgen@oxcgen", version: "0.6.0" }],
+      ),
+    (err: unknown) => err instanceof Error && err.message.includes("is not enabled after sync"),
   );
 
   const releaseScript = readFileSync(join(REPO_ROOT, "scripts", "release.mts"), "utf8");

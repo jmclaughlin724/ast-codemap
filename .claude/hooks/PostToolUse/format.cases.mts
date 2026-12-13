@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -134,6 +135,51 @@ export async function formatCases(): Promise<void> {
     }
     if (rs === undefined || !rs.includes(FORMATTED_RS_CHAIN)) {
       throw new Error(`rustfmt did not format the Bash-changed file: ${JSON.stringify(rs)}`);
+    }
+  });
+
+  await test("format ignores symlinks escaping the project root", () => {
+    const outsideDir = mkdtempSync(join(tmpdir(), "codemap-outside-"));
+    const outsideFile = join(outsideDir, "escape.mts");
+    writeFileSync(outsideFile, UNFORMATTED_TS, "utf8");
+    mkdirSync(DIR, { recursive: true });
+    const linkPath = join(DIR, "escape-link.mts");
+    rmSync(linkPath, { force: true });
+    symlinkSync(outsideFile, linkPath);
+    try {
+      const out = feed("PostToolUse", JSON.stringify(editEvent(PROJECT_ROOT, linkPath)));
+      if (out.status !== 0 || out.stdout !== "") {
+        throw new Error(`expected silent ignore on escaping symlink: ${out.stdout}${out.stderr}`);
+      }
+      const after = readFileSync(outsideFile, "utf8");
+      if (after !== UNFORMATTED_TS) {
+        throw new Error(`format modified file outside project via symlink: ${after}`);
+      }
+    } finally {
+      rmSync(linkPath, { force: true });
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  await test("format accepts double-dot filenames inside the project root and dash-prefixed Rust files", () => {
+    const [dotTs, dashRs] = formatted(
+      [
+        { name: "..dotfile.mts", text: UNFORMATTED_TS },
+        { name: "-leading.rs", text: UNFORMATTED_RS },
+      ],
+      (paths) =>
+        bashEvent(PROJECT_ROOT, {
+          stdout: "",
+          stderr: "",
+          interrupted: false,
+          bashEditDiff: { changedFiles: paths },
+        }),
+    );
+    if (dotTs !== FORMATTED_TS) {
+      throw new Error(`oxfmt skipped ..dotfile.mts: ${JSON.stringify(dotTs)}`);
+    }
+    if (dashRs === undefined || !dashRs.includes(FORMATTED_RS_CHAIN)) {
+      throw new Error(`rustfmt failed on -leading.rs: ${JSON.stringify(dashRs)}`);
     }
   });
 }

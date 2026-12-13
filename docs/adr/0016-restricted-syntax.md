@@ -16,16 +16,7 @@ Oxlint 1.97.0 has no native `no-restricted-syntax` (`oxlint --rules`), no blanke
 
 ## Decisions
 
-- `.oxlintrc.json` declares zero `jsPlugins` and runs unmodified pure-Rust `oxlint` rules (including `typescript/no-restricted-types` and `jsx-a11y`).
-- `cargo test --test cli js_ts_comments_and_restricted_syntax` (`npm run check:restricted-syntax`) parses every tracked non-generated JS/TS file in-process with `oxc_parser` (`oxc`, already pinned in `Cargo.toml`) and verifies positive and negative fixture cases on every run. It refuses:
-  - Comments in tracked non-generated JS/TS files (shebangs allowed).
-  - `TSTypePredicate`, covering `x is T`, `asserts x is T`, and `this is T` (inferred predicates pass).
-  - `new Ajv(` outside `scripts/validators.mts`.
-  - A type argument on `compile` whose schema is an object literal, unless the object names a `$ref` pointing to a generated schema.
-  - An `as const` argument at a call site; the callee takes a `const` type parameter instead.
-  - `export { ... } from` and `export * from` re-exports.
-  - Regex literals (`/pattern/`) and `new RegExp(...)`.
-  - `ReturnType` or `Parameters` over anything other than a `typeof` query, and `Awaited` over anything other than a `typeof` query or the `ReturnType` of one.
-  - `Math.random()` inside `components/*.astro` SSR frontmatter.
-- Untyped JSON map reads (`.get("`) in `src/` are banned by `tests/cli.rs` as well.
+- `.oxlintrc.json` declares zero `jsPlugins` and runs unmodified pure-Rust `oxlint` rules natively for `typescript/no-restricted-types`, `jsx-a11y`, `oxc/no-barrel-file` (`export * from`), `eslint/no-restricted-globals` (`RegExp`), `eslint/no-restricted-properties` (`globalThis.RegExp`, string regex methods, and `Math.random` in `**/*.astro`), `eslint/no-restricted-imports` (`ajv` / `ajv/*` value imports outside `scripts/validators.mts` via `excludeFiles`), and `eslint/no-warning-comments` (zero comments on non-generated JS/TS/Astro files via `excludeFiles`).
+- `cargo test --test cli js_ts_comments_and_restricted_syntax` (`npm run check:restricted-syntax`) verifies that `.oxlintrc.json` keeps all required native rules active (zero disabled `"off"` rules and zero `jsPlugins`) and complements `oxlint` by parsing every tracked non-generated JS/TS/Astro file in-process with `oxc_parser` (`oxc`, already pinned in `Cargo.toml`) for only the constructs `oxlint 1.97.0` still lacks natively (`export { ... } from` named re-exports, regex literals `/pattern/`, `TSTypePredicate`, inline `compile<T>({...})` schemas without `$ref`, inline `as const` in call arguments, `ReturnType`/`Parameters`/`Awaited` over non-`typeof` queries, and self-disabling `// oxlint-disable-line` comments).
+- Untyped JSON map reads (`.get("`) in `src/`, Rust `#[allow(...)]`/`#![allow(...)]` attributes, silent `let _ = std::fs::` discards in `src/`, unsafe launcher/installer patterns (`HOME:-/tmp`, `cmd.exe`, `wget --header="Authorization`, missing `schemas/manifests` freshness checks), and docs accuracy invariants (`blume.config.ts`, `components/PayloadTable.astro`) are enforced in `tests/cli.rs` as well.
 - A mirrored enum, a mutated `as const` value, and a mapped type that copies a named shape remain covered by `typescript/no-restricted-types` and code review.

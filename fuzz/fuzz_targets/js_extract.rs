@@ -5,7 +5,7 @@ mod common;
 
 use std::{collections::HashMap, path::PathBuf};
 
-use codemap::lang::js::{self, Resolvers};
+use codemap::lang::js::{self, Resolvers, WorkspacePkg};
 use libfuzzer_sys::fuzz_target;
 
 const FILES: [&str; 5] = [
@@ -19,7 +19,7 @@ const FILES: [&str; 5] = [
 struct State {
     root: PathBuf,
     resolvers: Resolvers,
-    workspaces: HashMap<String, PathBuf>,
+    workspaces: HashMap<String, WorkspacePkg>,
 }
 
 thread_local! {

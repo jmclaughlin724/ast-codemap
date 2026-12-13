@@ -35,6 +35,11 @@
       {
         "property": "search",
         "message": "String search with this method compiles a regular expression; use includes or indexOf."
+      },
+      {
+        "object": "globalThis",
+        "property": "RegExp",
+        "message": "Use fixed-string search or the owning parser; this project uses no regular expressions."
       }
     ],
     "eslint/no-warning-comments": [
@@ -118,5 +123,68 @@
     "typescript/return-await": "error",
     "typescript/switch-exhaustiveness-check": "error",
     "unicorn/no-abusive-eslint-disable": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["**/*.astro"],
+      "rules": {
+        "eslint/no-restricted-properties": [
+          "error",
+          {
+            "property": "match",
+            "message": "String search with this method compiles a regular expression; use includes or indexOf."
+          },
+          {
+            "property": "matchAll",
+            "message": "String search with this method compiles a regular expression; use includes or indexOf."
+          },
+          {
+            "property": "search",
+            "message": "String search with this method compiles a regular expression; use includes or indexOf."
+          },
+          {
+            "object": "globalThis",
+            "property": "RegExp",
+            "message": "Use fixed-string search or the owning parser; this project uses no regular expressions."
+          },
+          {
+            "object": "Math",
+            "property": "random",
+            "message": "Math.random() breaks deterministic Astro SSR builds."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.{ts,mts,tsx,js,mjs,astro}"],
+      "excludeFiles": ["docs/_generated/**", ".astro/**", "dist/**", "node_modules/**"],
+      "rules": {
+        "eslint/no-warning-comments": [
+          "error",
+          {
+            "terms": [""],
+            "location": "anywhere"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.{ts,mts,tsx,js,mjs,astro}"],
+      "excludeFiles": ["scripts/validators.mts"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["ajv", "ajv/*"],
+                "allowTypeImports": true,
+                "message": "Import compiled validators from scripts/validators.mts."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }

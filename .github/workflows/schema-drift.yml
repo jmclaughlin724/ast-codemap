@@ -47,6 +47,26 @@ jobs:
           export SCHEMASTORE_SHA
           echo "Agent SDK $(node -p "require('./node_modules/@anthropic-ai/claude-agent-sdk/package.json').version"), Codex $CODEX_TAG, SchemaStore $SCHEMASTORE_SHA"
           npm run generate
+      - name: Probe upstream capability shifts
+        run: |
+          for url in \
+            https://antigravity.google/schemas/v1/hooks.json \
+            https://antigravity.google/schemas/v1/mcp_config.json; do
+            code=$(curl -sS -L -o /dev/null -w '%{http_code}' "$url")
+            echo "$url -> HTTP $code"
+            if [ "$code" = "200" ]; then
+              echo "::error::Antigravity now publishes $url; replace local schema declarations in schemas/antigravity-hooks.ts"
+              exit 1
+            fi
+          done
+          if npx oxlint --rules --format=json | jq -e 'any(.[]; .value == "no-restricted-syntax")' >/dev/null; then
+            echo "::error::oxlint now ships no-restricted-syntax natively; migrate tests/cli.rs AST rules into .oxlintrc.json"
+            exit 1
+          fi
+          if jq -e '(.properties | has("icon")) and (.properties | has("network")) and ([.. | objects | select(has("onFailure"))] | length > 0)' schemas/claude-code/plugin.schema.json >/dev/null; then
+            echo "::error::SchemaStore claude-code-plugin-manifest.json now covers icon/network/onFailure; simplify schemas/package.json"
+            exit 1
+          fi
       - name: Fail on drift
         run: |
           if ! git diff --exit-code -- schemas; then

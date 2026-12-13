@@ -365,29 +365,6 @@ const micro = microRows();
 </div>
 
 <style is:global>
-  .cm-rl-bd [role="tab"] {
-    position: relative;
-    cursor: pointer;
-    border-radius: 6px;
-    padding: 5px 10px;
-    font: 500 11.5px/1 var(--blume-font-mono);
-    color: var(--muted-foreground);
-    background: transparent;
-    border: 0;
-    transition: background-color 0.18s ease, color 0.18s ease;
-  }
-  .cm-rl-bd [role="tab"]:hover { color: var(--foreground); }
-  .cm-rl-bd [role="tab"][aria-selected="true"] {
-    background: var(--foreground);
-    color: var(--background);
-  }
-  .cm-rl-bd [role="tab"][aria-selected="true"]::after {
-    content: "";
-    position: absolute;
-    inset-inline: 8px;
-    bottom: 2px;
-    border-bottom: 2px solid var(--brand);
-  }
   .cm-rl-bd .bar-group { cursor: pointer; }
   .cm-rl-bd .bar-bg { fill: transparent; stroke: transparent; stroke-width: 1.2; transition: fill 0.2s, stroke 0.2s; }
   .cm-rl-bd .bar-group:hover .bar-bg,

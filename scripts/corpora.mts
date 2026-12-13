@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { REPO_ROOT } from "./generated-inputs.mts";
 
-export type CorpusLanguage = "python" | "go" | "rust";
+type CorpusLanguage = "python" | "go" | "rust";
 
 export interface Corpus {
   name: string;
@@ -12,7 +12,7 @@ export interface Corpus {
   language: CorpusLanguage;
 }
 
-export const CORPORA: Corpus[] = [
+const CORPORA: Corpus[] = [
   {
     name: "requests",
     repo: "psf/requests",

@@ -1,6 +1,7 @@
 use std::{
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use anyhow::{Context, Result};
@@ -41,6 +42,7 @@ use crate::{
             SessionStartCommandOutput, SessionStartHookSpecificOutputWire,
             SessionStartHookSpecificOutputWireHookEventName,
         },
+        codex_tools::CodexApplyPatchToolInput,
     },
     graph::Graph,
     history,
@@ -89,21 +91,39 @@ pub enum Action {
 
 fn bounded(lines: impl IntoIterator<Item = String>, limit: usize) -> String {
     let mut out = String::new();
+    let mut out_len = 0;
     for line in lines {
+        let line_len = line.chars().count();
         let extra = if out.is_empty() {
-            line.chars().count()
+            line_len
         } else {
-            line.chars().count() + 1
+            line_len + 1
         };
-        if out.chars().count() + extra > limit {
+        if out_len + extra > limit {
+            if out.is_empty() && limit > 0 {
+                const SUFFIX: &str = "... (truncated)";
+                let suffix_len = SUFFIX.chars().count();
+                if limit > suffix_len {
+                    out.extend(line.chars().take(limit - suffix_len));
+                    out.push_str(SUFFIX);
+                } else {
+                    out.extend(line.chars().take(limit));
+                }
+            }
             break;
         }
         if !out.is_empty() {
             out.push('\n');
+            out_len += 1;
         }
         out.push_str(&line);
+        out_len += line_len;
     }
     out
+}
+
+fn bounded_text(text: &str, limit: usize) -> String {
+    bounded(text.lines().map(str::to_string), limit)
 }
 
 fn joined(items: &[String], budget: usize) -> String {
@@ -134,8 +154,17 @@ enum Configured {
 }
 
 fn configured(cwd: &str) -> Result<Configured> {
+    configured_with(cwd, false)
+}
+
+fn configured_with(cwd: &str, readonly: bool) -> Result<Configured> {
     let p = Path::new(cwd);
-    match Repo::discover(p) {
+    let discovered = if readonly {
+        Repo::discover_readonly(p)
+    } else {
+        Repo::discover(p)
+    };
+    match discovered {
         Ok(Some(repo)) => Ok(Configured::Repo(Box::new(repo))),
         Ok(None) => Ok(Configured::None),
         Err(e) if e.downcast_ref::<MissingConfig>().is_some() => Ok(Configured::None),
@@ -167,11 +196,6 @@ fn edited_file(tool_name: &str, tool_input: &serde_json::Value) -> Result<Option
     })
 }
 
-#[derive(serde::Deserialize)]
-struct CodexCommandToolInput {
-    command: String,
-}
-
 const PATCH_FILE_MARKERS: [&str; 4] = [
     "*** Add File: ",
     "*** Delete File: ",
@@ -183,7 +207,7 @@ fn patched_relative_paths(tool_name: &str, tool_input: &serde_json::Value) -> Re
     if tool_name != "apply_patch" {
         return Ok(Vec::new());
     }
-    let decoded: CodexCommandToolInput = serde_json::from_value(tool_input.clone())
+    let decoded: CodexApplyPatchToolInput = serde_json::from_value(tool_input.clone())
         .context("apply_patch tool_input has no string `command`")?;
     Ok(decoded
         .command
@@ -209,15 +233,27 @@ fn patched_files(
 }
 
 fn codex_configured(cwd: &str, workspace_cwd: Option<&str>) -> Result<Configured> {
+    codex_configured_with(cwd, workspace_cwd, false)
+}
+
+fn codex_configured_readonly(cwd: &str, workspace_cwd: Option<&str>) -> Result<Configured> {
+    codex_configured_with(cwd, workspace_cwd, true)
+}
+
+fn codex_configured_with(
+    cwd: &str,
+    workspace_cwd: Option<&str>,
+    readonly: bool,
+) -> Result<Configured> {
     if let Some(ws) = workspace_cwd
         && !ws.is_empty()
     {
-        match configured(ws)? {
+        match configured_with(ws, readonly)? {
             Configured::None => {}
             found => return Ok(found),
         }
     }
-    configured(cwd)
+    configured_with(cwd, readonly)
 }
 
 fn codex_patched_files(
@@ -341,7 +377,13 @@ fn run_antigravity(action: Action, raw: Result<&str>, stdout: &mut impl Write) -
                             .flatten()
                             .and_then(|cfg| match cfg {
                                 Configured::Repo(repo) => Store::open(&repo.db_path).ok(),
-                                Configured::None | Configured::InvalidConfig { .. } => None,
+                                Configured::InvalidConfig { .. } => {
+                                    crate::repo::discover_writable_db(Path::new(&cwd))
+                                        .ok()
+                                        .flatten()
+                                        .and_then(|db| Store::open(&db).ok())
+                                }
+                                Configured::None => None,
                             });
                         if let Err(q_err) = queue_antigravity_diagnostic(
                             artifact_directory_path.as_deref(),
@@ -409,6 +451,20 @@ fn antigravity_pending_meta_key(conversation_id: Option<&str>) -> String {
     )
 }
 
+static DRAIN_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn lock_antigravity_pending(path: &Path) -> Result<std::fs::File> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let lock_path = path.with_extension("lock");
+    let lock = std::fs::File::create(&lock_path)
+        .with_context(|| format!("creating {}", lock_path.display()))?;
+    lock.lock()
+        .with_context(|| format!("locking {}", lock_path.display()))?;
+    Ok(lock)
+}
+
 fn queue_antigravity_diagnostic(
     artifact_dir: Option<&str>,
     conversation_id: Option<&str>,
@@ -416,14 +472,13 @@ fn queue_antigravity_diagnostic(
     text: &str,
 ) -> Result<()> {
     if let Some(path) = antigravity_pending_file(artifact_dir) {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        let _lock = lock_antigravity_pending(&path)?;
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&path)?;
         writeln!(file, "{text}")?;
+        file.flush()?;
         return Ok(());
     }
     if let Some(store) = store {
@@ -449,19 +504,33 @@ fn drain_antigravity_diagnostics(
     if let Some(path) = antigravity_pending_file(artifact_dir)
         && path.is_file()
     {
-        let content = std::fs::read_to_string(&path)?;
-        let _ = std::fs::remove_file(&path);
-        let trimmed = content.trim();
-        if !trimmed.is_empty() {
-            parts.push(trimmed.to_string());
+        let _lock = lock_antigravity_pending(&path)?;
+        let seq = DRAIN_SEQ.fetch_add(1, Ordering::Relaxed);
+        let drain_path = path.with_extension(format!("drain.{}.{seq}.txt", std::process::id()));
+        match std::fs::rename(&path, &drain_path) {
+            Ok(()) => {
+                let content = std::fs::read_to_string(&drain_path)?;
+                if let Err(err) = std::fs::remove_file(&drain_path)
+                    && err.kind() != ErrorKind::NotFound
+                {
+                    return Err(err).with_context(|| format!("removing {}", drain_path.display()));
+                }
+                let trimmed = content.trim();
+                if !trimmed.is_empty() {
+                    parts.push(trimmed.to_string());
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(err).with_context(|| format!("draining {}", path.display()));
+            }
         }
     }
     if !cwd.is_empty()
-        && let Configured::Repo(repo) = configured(cwd)?
-        && repo.db_path.is_file()
+        && let Some(db_path) = crate::repo::discover_existing_db(Path::new(cwd))?
     {
         let key = antigravity_pending_meta_key(conversation_id);
-        let mut store = Store::open(&repo.db_path)?;
+        let mut store = Store::open(&db_path)?;
         let stored = store.write(|tx| {
             let existing = get_meta(tx, &key)?;
             if existing.is_some() {
@@ -479,10 +548,7 @@ fn drain_antigravity_diagnostics(
     if parts.is_empty() {
         return Ok(None);
     }
-    Ok(Some(bounded(
-        parts.join("\n").lines().map(str::to_string),
-        CONTEXT_LIMIT,
-    )))
+    Ok(Some(bounded_text(&parts.join("\n"), CONTEXT_LIMIT)))
 }
 
 fn antigravity_session_start(raw: &str) -> Result<Option<String>> {
@@ -492,9 +558,10 @@ fn antigravity_session_start(raw: &str) -> Result<Option<String>> {
     }
     Ok(match configured(&input.cwd)? {
         Configured::None => None,
-        Configured::InvalidConfig { message, .. } => {
-            Some(format!("codemap configuration error: {message}"))
-        }
+        Configured::InvalidConfig { message, .. } => Some(bounded_text(
+            &format!("codemap configuration error: {message}"),
+            CONTEXT_LIMIT,
+        )),
         Configured::Repo(repo) => {
             let mut store = Store::open(&repo.db_path)?;
             let (mut text, _watch) =
@@ -523,13 +590,26 @@ fn antigravity_post_edit(raw: &str) -> Result<Option<String>> {
     match configured(&input.cwd)? {
         Configured::None => Ok(None),
         Configured::InvalidConfig { message, .. } => {
-            let diag =
-                is_config_file(&file).then(|| format!("codemap configuration error: {message}"));
+            let diag = is_config_file(&file).then(|| {
+                bounded_text(
+                    &format!("codemap configuration error: {message}"),
+                    CONTEXT_LIMIT,
+                )
+            });
             if let Some(ref text) = diag {
+                let mut store =
+                    if antigravity_pending_file(input.artifact_directory_path.as_deref()).is_some()
+                    {
+                        None
+                    } else {
+                        crate::repo::discover_writable_db(Path::new(&input.cwd))?
+                            .map(|db_path| Store::open(&db_path))
+                            .transpose()?
+                    };
                 queue_antigravity_diagnostic(
                     input.artifact_directory_path.as_deref(),
                     input.conversation_id.as_deref(),
-                    None,
+                    store.as_mut(),
                     text,
                 )?;
             }
@@ -572,8 +652,8 @@ fn run_claude(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> 
                         .map(|path| path.display().to_string())
                         .collect();
                     SessionStartHookSpecificOutput {
-                        additional_context: Some(bounded(
-                            [format!("codemap configuration error: {message}")],
+                        additional_context: Some(bounded_text(
+                            &format!("codemap configuration error: {message}"),
                             CONTEXT_LIMIT,
                         )),
                         hook_event_name: SessionStartHookSpecificOutputHookEventName::SessionStart,
@@ -656,8 +736,8 @@ fn run_claude(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> 
                 Configured::None => return Ok(()),
                 Configured::InvalidConfig { message, .. } => {
                     is_config_file(&file).then(|| PostToolUseHookSpecificOutput {
-                        additional_context: Some(bounded(
-                            [format!("codemap configuration error: {message}")],
+                        additional_context: Some(bounded_text(
+                            &format!("codemap configuration error: {message}"),
                             CONTEXT_LIMIT,
                         )),
                         classifier_context: None,
@@ -723,10 +803,10 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
             let output = match configured(&input.cwd)? {
                 Configured::None => None,
                 Configured::InvalidConfig { message, .. } => Some(SessionStartCommandOutput {
-                    continue_: Some(true),
+                    continue_: true,
                     hook_specific_output: Some(SessionStartHookSpecificOutputWire {
-                        additional_context: Some(bounded(
-                            [format!("codemap configuration error: {message}")],
+                        additional_context: Some(bounded_text(
+                            &format!("codemap configuration error: {message}"),
                             CONTEXT_LIMIT,
                         )),
                         hook_event_name:
@@ -746,7 +826,7 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
                         ));
                     }
                     Some(SessionStartCommandOutput {
-                        continue_: Some(true),
+                        continue_: true,
                         hook_specific_output: Some(SessionStartHookSpecificOutputWire {
                             additional_context: Some(text),
                             hook_event_name:
@@ -773,9 +853,12 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
             if input.tool_target_is_remote == Some(true) {
                 return Ok(());
             }
-            let Configured::Repo(repo) =
+            let review_only = input.review_only == Some(true);
+            let Configured::Repo(repo) = (if review_only {
+                codex_configured_readonly(&input.cwd, input.workspace_cwd.as_deref())?
+            } else {
                 codex_configured(&input.cwd, input.workspace_cwd.as_deref())?
-            else {
+            }) else {
                 return Ok(());
             };
             let files = codex_patched_files(
@@ -786,7 +869,7 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
                 &input.tool_input,
             )?;
             let mut notes = Vec::new();
-            if input.review_only == Some(true) {
+            if review_only {
                 if let Some(store) = Store::open_readonly(&repo.db_path)? {
                     for file in &files {
                         notes.extend(pre_edit_text_readonly(&repo, &store, file)?);
@@ -799,15 +882,15 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
                 }
             }
             if !notes.is_empty() {
-                let text = bounded(notes, CONTEXT_LIMIT);
+                let text = bounded_text(&notes.join("\n"), CONTEXT_LIMIT);
                 let o = PreToolUseCommandOutput {
-                    continue_: Some(true),
+                    continue_: true,
                     hook_specific_output: Some(PreToolUseHookSpecificOutputWire {
                         additional_context: Some(text),
                         hook_event_name: PreToolUseHookSpecificOutputWireHookEventName::PreToolUse,
                         permission_decision: None,
                         permission_decision_reason: None,
-                        updated_input: serde_json::Map::new(),
+                        updated_input: None,
                     }),
                     ..Default::default()
                 };
@@ -854,12 +937,12 @@ fn run_codex(action: Action, raw: &str, stdout: &mut impl Write) -> Result<()> {
             };
             if let Some(text) = text {
                 let o = PostToolUseCommandOutput {
-                    continue_: Some(true),
+                    continue_: true,
                     hook_specific_output: Some(PostToolUseHookSpecificOutputWire {
-                        additional_context: Some(bounded([text], CONTEXT_LIMIT)),
+                        additional_context: Some(bounded_text(&text, CONTEXT_LIMIT)),
                         hook_event_name:
                             PostToolUseHookSpecificOutputWireHookEventName::PostToolUse,
-                        updated_mcp_tool_output: serde_json::Map::new(),
+                        updated_mcp_tool_output: None,
                     }),
                     ..Default::default()
                 };
@@ -1239,6 +1322,85 @@ mod tests {
             .count();
         if len > CONTEXT_LIMIT {
             bail!("bounded length {len} exceeded {CONTEXT_LIMIT}");
+        }
+        let oversized = "x".repeat(CONTEXT_LIMIT + 500);
+        let trunc = bounded_text(&oversized, CONTEXT_LIMIT);
+        if trunc.is_empty()
+            || trunc.chars().count() > CONTEXT_LIMIT
+            || !trunc.ends_with("... (truncated)")
+        {
+            bail!(
+                "oversized single line was not bounded cleanly: len={}",
+                trunc.chars().count()
+            );
+        }
+        let multi = format!("{}\n{}", "a".repeat(6_000), "b".repeat(6_000));
+        let multi_bounded = bounded_text(&multi, CONTEXT_LIMIT);
+        if multi_bounded != "a".repeat(6_000) {
+            bail!(
+                "multiline bounded_text dropped first line: len={}",
+                multi_bounded.len()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn antigravity_drain_is_atomic_under_concurrent_append() -> Result<()> {
+        let dir = tempfile::TempDir::new()?;
+        let art = dir
+            .path()
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("tempdir not utf-8"))?
+            .to_string();
+        let writers = 4usize;
+        let per_writer = 25usize;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|s| -> Result<()> {
+            for w in 0..writers {
+                let art_w = art.clone();
+                s.spawn(move || -> Result<()> {
+                    for i in 0..per_writer {
+                        queue_antigravity_diagnostic(
+                            Some(&art_w),
+                            Some("c"),
+                            None,
+                            &format!("w{w}-i{i}"),
+                        )?;
+                    }
+                    Ok(())
+                });
+            }
+            let art_r = art.clone();
+            let drainer = s.spawn(move || -> Result<Vec<String>> {
+                let mut seen = Vec::new();
+                for _ in 0..50 {
+                    if let Some(chunk) = drain_antigravity_diagnostics("", Some(&art_r), Some("c"))?
+                    {
+                        seen.extend(chunk.lines().map(str::to_string));
+                    }
+                    std::thread::yield_now();
+                }
+                Ok(seen)
+            });
+            let partial = drainer
+                .join()
+                .map_err(|_| anyhow::anyhow!("drainer panicked"))??;
+            tx.send(partial)?;
+            Ok(())
+        })?;
+        let mut collected = rx.recv()?;
+        if let Some(rest) = drain_antigravity_diagnostics("", Some(&art), Some("c"))? {
+            collected.extend(rest.lines().map(str::to_string));
+        }
+        let unique: std::collections::BTreeSet<String> = collected.iter().cloned().collect();
+        if unique.len() != writers * per_writer || collected.len() != writers * per_writer {
+            bail!(
+                "atomic drain lost or duplicated lines: got {} ({} unique), want {}",
+                collected.len(),
+                unique.len(),
+                writers * per_writer
+            );
         }
         Ok(())
     }

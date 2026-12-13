@@ -1,6 +1,6 @@
 #!/usr/bin/env oxnode
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { format } from "oxfmt";
@@ -59,7 +59,7 @@ import type {
   StringLiteralLike,
 } from "typescript";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
-import { contextOf, diagnosticsOf } from "./codemap-queries.mts";
+import { codemapVersion, contextOf, diagnosticsOf, indexFull } from "./codemap-queries.mts";
 import {
   MAX_OUTPUT_BYTES,
   REACT_CORPUS,
@@ -502,11 +502,28 @@ for (const [importer, fileReferences] of references) {
   }
 }
 const oracleDependents = dependentsOf(TARGET);
+function gitGrep(corpus: string, args: readonly string[]): string {
+  const result = spawnSync("git", ["-C", corpus, ...args], {
+    encoding: "utf8",
+    maxBuffer: MAX_OUTPUT_BYTES,
+  });
+  if (result.error !== undefined) {
+    throw new Error(`git ${args.join(" ")} failed to spawn: ${result.error.message}`, {
+      cause: result.error,
+    });
+  }
+  if (result.status === 1) {
+    return "";
+  }
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed (${String(result.status)}): ${result.stderr}`);
+  }
+  return result.stdout;
+}
+
 const oracleDirect = importersOf(TARGET);
 
-execFileSync(CODEMAP, ["index", "--full", "--root", CORPUS], {
-  stdio: ["ignore", "ignore", "inherit"],
-});
+indexFull(CORPUS);
 
 const impact = impactOf(TARGET);
 if (impact.truncated) {
@@ -515,18 +532,12 @@ if (impact.truncated) {
 const grepRepoArgs = ["grep", "-l", "-z", "-F", TARGET_STEM];
 const grepScopedArgs = [...grepRepoArgs, "--", TARGET_SCOPE];
 const grepRepo = new Set(
-  execFileSync("git", ["-C", CORPUS, ...grepRepoArgs], {
-    encoding: "utf8",
-    maxBuffer: MAX_OUTPUT_BYTES,
-  })
+  gitGrep(CORPUS, grepRepoArgs)
     .split("\0")
     .filter((path) => path !== "" && path !== TARGET),
 );
 const grepScoped = new Set(
-  execFileSync("git", ["-C", CORPUS, ...grepScopedArgs], {
-    encoding: "utf8",
-    maxBuffer: MAX_OUTPUT_BYTES,
-  })
+  gitGrep(CORPUS, grepScopedArgs)
     .split("\0")
     .filter((path) => path !== "" && path !== TARGET),
 );
@@ -606,10 +617,7 @@ for (const query of SYMBOL_QUERIES) {
   );
   const grepArgs = ["grep", "-n", "-z", "-F", query, "--", ...scriptPathspecs];
   const grepped = new Set<string>();
-  for (const line of execFileSync("git", ["-C", CORPUS, ...grepArgs], {
-    encoding: "utf8",
-    maxBuffer: MAX_OUTPUT_BYTES,
-  }).split("\n")) {
+  for (const line of gitGrep(CORPUS, grepArgs).split("\n")) {
     if (line === "") {
       continue;
     }
@@ -634,10 +642,7 @@ for (const query of SYMBOL_QUERIES) {
       codemap: compare(`codemap symbols ${query} --json`, oracle, codemap),
       baselines: [compare(`git ${grepArgs.join(" ")}`, oracle, grepped)],
     },
-    grep_lines: execFileSync("git", ["-C", CORPUS, "grep", "-n", "-F", query], {
-      encoding: "utf8",
-      maxBuffer: MAX_OUTPUT_BYTES,
-    })
+    grep_lines: gitGrep(CORPUS, ["grep", "-n", "-F", query])
       .split("\n")
       .filter((line) => line !== "").length,
     codemap_outside_oracle_scope: hits.hits
@@ -864,7 +869,7 @@ const report: OracleReport = {
   corpus_root: relative(REPO_ROOT, CORPUS).split(sep).join("/"),
   corpus_commit: corpusCommit,
   typescript_version: version,
-  codemap_version: execFileSync(CODEMAP, ["--version"], { encoding: "utf8" }).trim(),
+  codemap_version: codemapVersion(),
   graph: {
     tracked_files: tracked.length,
     source_files: sourceFiles.size,

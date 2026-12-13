@@ -1,8 +1,8 @@
-import benchJson from "../../docs/_generated/headless-agent-benchmarks.json";
-import oracleJson from "../../docs/_generated/oracle-measurements.json";
+import benchJson from "../../docs/_generated/headless-agent-benchmarks.json" with { type: "json" };
+import oracleJson from "../../docs/_generated/oracle-measurements.json" with { type: "json" };
 import type { VisualWidgets } from "../../docs/_generated/types/visual-widgets.schema.ts";
-import widgetsJson from "../../docs/_generated/visual-widgets.json";
-import pluginJson from "../../plugin.json";
+import widgetsJson from "../../docs/_generated/visual-widgets.json" with { type: "json" };
+import pluginJson from "../../plugin.json" with { type: "json" };
 import type { BenchReport, OracleReport } from "../../scripts/report-types.ts";
 import {
   ajv2020,

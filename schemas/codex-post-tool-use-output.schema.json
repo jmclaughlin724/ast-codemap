@@ -1,37 +1,10 @@
 {
-  "$ref": "#/definitions/PostToolUseCommandOutput",
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
   "definitions": {
     "BlockDecisionWire": {
-      "const": "block",
+      "enum": ["block"],
       "type": "string"
-    },
-    "PostToolUseCommandOutput": {
-      "additionalProperties": false,
-      "properties": {
-        "continue": {
-          "type": "boolean"
-        },
-        "decision": {
-          "$ref": "#/definitions/BlockDecisionWire"
-        },
-        "hookSpecificOutput": {
-          "$ref": "#/definitions/PostToolUseHookSpecificOutputWire"
-        },
-        "reason": {
-          "type": "string"
-        },
-        "stopReason": {
-          "type": "string"
-        },
-        "suppressOutput": {
-          "type": "boolean"
-        },
-        "systemMessage": {
-          "type": "string"
-        }
-      },
-      "type": "object"
     },
     "PostToolUseHookSpecificOutputWire": {
       "additionalProperties": false,
@@ -43,13 +16,45 @@
           "const": "PostToolUse",
           "type": "string"
         },
-        "updatedMCPToolOutput": {
-          "additionalProperties": {},
-          "type": "object"
-        }
+        "updatedMCPToolOutput": {}
       },
       "required": ["hookEventName"],
       "type": "object"
     }
-  }
+  },
+  "properties": {
+    "continue": {
+      "default": true,
+      "type": "boolean"
+    },
+    "decision": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/BlockDecisionWire"
+        }
+      ]
+    },
+    "hookSpecificOutput": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/PostToolUseHookSpecificOutputWire"
+        }
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "stopReason": {
+      "type": "string"
+    },
+    "suppressOutput": {
+      "default": false,
+      "type": "boolean"
+    },
+    "systemMessage": {
+      "type": "string"
+    }
+  },
+  "title": "post-tool-use.command.output",
+  "type": "object"
 }

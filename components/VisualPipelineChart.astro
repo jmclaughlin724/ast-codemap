@@ -276,28 +276,7 @@ const hookWidth = (
 </div>
 
 <style is:global>
-  .cm-rl-vp [role="tab"] {
-    position: relative;
-    border-radius: 6px;
-    padding: 5px 11px;
-    font: 500 11.5px/1 var(--blume-font-mono);
-    color: var(--muted-foreground);
-    background: transparent;
-    border: 0;
-    transition: background-color 0.18s ease, color 0.18s ease;
-  }
-  .cm-rl-vp [role="tab"]:hover { color: var(--foreground); }
-  .cm-rl-vp [role="tab"][aria-selected="true"] {
-    background: var(--foreground);
-    color: var(--background);
-  }
-  .cm-rl-vp [role="tab"][aria-selected="true"]::after {
-    content: "";
-    position: absolute;
-    inset-inline: 8px;
-    bottom: 2px;
-    border-bottom: 2px solid var(--brand);
-  }
+  .cm-rl-vp [role="tab"] { padding: 5px 11px; }
   .cm-rl-vp .vp-stage rect {
     fill: var(--popover);
     stroke: var(--border);

@@ -370,7 +370,11 @@ fn resolve_default_root() -> Result<Option<PathBuf>> {
             return Ok(Some(PathBuf::from(d)));
         }
     }
-    let cwd = std::env::current_dir().context("reading the working directory")?;
+    let cwd = match std::env::current_dir() {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).context("reading the working directory"),
+    };
     if let Some(plugin_root) = std::env::var_os("PLUGIN_ROOT")
         && !plugin_root.is_empty()
     {
@@ -387,6 +391,7 @@ fn resolve_default_root() -> Result<Option<PathBuf>> {
 
 pub fn serve() -> Result<()> {
     let root = resolve_default_root()?;
+    crate::repo::anchor_server_cwd()?;
     let server = CodeMap::new(root)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

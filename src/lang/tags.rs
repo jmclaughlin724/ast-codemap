@@ -30,6 +30,7 @@ struct PythonQueries {
 struct GoQueries {
     import_spec: Query,
     embed_comment: Query,
+    package_clause: Query,
 }
 
 pub struct Configs {
@@ -83,6 +84,7 @@ impl Configs {
         let go_queries = GoQueries {
             import_spec: Query::new(&go_lang, "(import_spec path: (_) @path)")?,
             embed_comment: Query::new(&go_lang, "(comment) @comment")?,
+            package_clause: Query::new(&go_lang, "(package_clause (package_identifier) @pkg)")?,
         };
 
         Ok(Configs {
@@ -194,13 +196,16 @@ fn cfg_requires_test(predicate: &[Node<'_>], src: &str) -> bool {
 fn rust_path_attr(item: Node<'_>, src: &str) -> Option<String> {
     let mut prev = item.prev_named_sibling();
     while let Some(sib) = prev {
-        if sib.kind() != "attribute_item" {
-            return None;
-        }
-        if let Some((attr, "path")) = rust_attribute(sib, src)
-            && let Some(value) = attr.child_by_field_name("value")
-        {
-            return rust_unquote_string(slice(src, value));
+        match sib.kind() {
+            "attribute_item" => {
+                if let Some((attr, "path")) = rust_attribute(sib, src)
+                    && let Some(value) = attr.child_by_field_name("value")
+                {
+                    return rust_unquote_string(slice(src, value));
+                }
+            }
+            "line_comment" | "block_comment" => {}
+            _ => return None,
         }
         prev = sib.prev_named_sibling();
     }
@@ -227,14 +232,16 @@ fn rust_in_test_mod(mut node: Node<'_>, src: &str) -> bool {
         if parent.kind() == "mod_item" {
             let mut prev = parent.prev_named_sibling();
             while let Some(sib) = prev {
-                if sib.kind() == "attribute_item" {
-                    if rust_attr_is_test(sib, src) {
-                        return true;
+                match sib.kind() {
+                    "attribute_item" => {
+                        if rust_attr_is_test(sib, src) {
+                            return true;
+                        }
                     }
-                    prev = sib.prev_named_sibling();
-                } else {
-                    break;
+                    "line_comment" | "block_comment" => {}
+                    _ => break,
                 }
+                prev = sib.prev_named_sibling();
             }
         }
         node = parent;
@@ -480,6 +487,7 @@ pub fn extract(
     let mut python_items = Vec::new();
     let mut go_items = Vec::new();
     let mut has_tests = false;
+    let mut go_is_main = false;
 
     match lang {
         Lang::Rust => {
@@ -505,7 +513,7 @@ pub fn extract(
             );
         }
         Lang::Go => {
-            extract_go_queries(
+            go_is_main = extract_go_queries(
                 root,
                 src,
                 &lines,
@@ -542,6 +550,7 @@ pub fn extract(
         unparsed_reason: None,
         parse_errors: syntax_errors(root, &lines),
         has_tests,
+        go_is_main,
         symbols,
         imports: Vec::new(),
         skeleton,
@@ -986,8 +995,16 @@ fn extract_go_queries(
     queries: &GoQueries,
     cursor: &mut QueryCursor,
     go_items: &mut Vec<GoItem>,
-) {
+) -> bool {
     let bytes = src.as_bytes();
+    let mut is_main = false;
+    let mut pkg_matches = cursor.matches(&queries.package_clause, root, bytes);
+    while let Some(m) = pkg_matches.next() {
+        if m.captures().iter().any(|c| slice(src, c.node) == "main") {
+            is_main = true;
+            break;
+        }
+    }
     let mut matches = cursor.matches(&queries.import_spec, root, bytes);
     while let Some(m) = matches.next() {
         if let Some(cap) = m.captures().first()
@@ -1031,6 +1048,7 @@ fn extract_go_queries(
             }
         }
     }
+    is_main
 }
 
 fn rust_unquote_string(raw: &str) -> Option<String> {
@@ -1440,6 +1458,46 @@ macro_rules! private_mac {
             if !syms.iter().any(|s| s == want) {
                 bail!("missing {want} in {syms:?}");
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rust_path_attr_and_cfg_test_skip_intervening_comments() -> Result<()> {
+        let src = "\
+#[path = \"custom/target.rs\"]
+// intervening line comment
+/* intervening block comment */
+mod custom_mod;
+
+#[cfg(test)]
+// intervening test comment
+mod tests {
+    pub fn should_not_leak() {}
+}
+
+pub fn live_fn() {}
+";
+        let x = extract(
+            Lang::Rust,
+            Path::new("src/lib.rs"),
+            src,
+            &Configs::new()?,
+            &mut Worker::default(),
+        )?;
+        let has_path = x
+            .rust_items
+            .iter()
+            .any(|item| item.kind == RustItemKind::ModPath && item.text == "custom/target.rs");
+        if !has_path {
+            bail!(
+                "rust_path_attr failed across intervening comments: {:?}",
+                x.rust_items
+            );
+        }
+        let skel = x.skeleton.as_deref().unwrap_or_default();
+        if skel.contains("should_not_leak") || !skel.contains("pub fn live_fn()") {
+            bail!("cfg(test) mod leaked into skeleton across intervening comment: {skel:?}");
         }
         Ok(())
     }

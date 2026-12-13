@@ -1,34 +1,7 @@
 {
-  "$ref": "#/definitions/PreToolUseCommandOutput",
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
   "definitions": {
-    "PreToolUseCommandOutput": {
-      "additionalProperties": false,
-      "properties": {
-        "continue": {
-          "type": "boolean"
-        },
-        "decision": {
-          "$ref": "#/definitions/PreToolUseDecisionWire"
-        },
-        "hookSpecificOutput": {
-          "$ref": "#/definitions/PreToolUseHookSpecificOutputWire"
-        },
-        "reason": {
-          "type": "string"
-        },
-        "stopReason": {
-          "type": "string"
-        },
-        "suppressOutput": {
-          "type": "boolean"
-        },
-        "systemMessage": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
     "PreToolUseDecisionWire": {
       "enum": ["approve", "block"],
       "type": "string"
@@ -44,15 +17,16 @@
           "type": "string"
         },
         "permissionDecision": {
-          "$ref": "#/definitions/PreToolUsePermissionDecisionWire"
+          "allOf": [
+            {
+              "$ref": "#/definitions/PreToolUsePermissionDecisionWire"
+            }
+          ]
         },
         "permissionDecisionReason": {
           "type": "string"
         },
-        "updatedInput": {
-          "additionalProperties": {},
-          "type": "object"
-        }
+        "updatedInput": {}
       },
       "required": ["hookEventName"],
       "type": "object"
@@ -61,5 +35,40 @@
       "enum": ["allow", "deny", "ask"],
       "type": "string"
     }
-  }
+  },
+  "properties": {
+    "continue": {
+      "default": true,
+      "type": "boolean"
+    },
+    "decision": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/PreToolUseDecisionWire"
+        }
+      ]
+    },
+    "hookSpecificOutput": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/PreToolUseHookSpecificOutputWire"
+        }
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "stopReason": {
+      "type": "string"
+    },
+    "suppressOutput": {
+      "default": false,
+      "type": "boolean"
+    },
+    "systemMessage": {
+      "type": "string"
+    }
+  },
+  "title": "pre-tool-use.command.output",
+  "type": "object"
 }

@@ -49,7 +49,7 @@ function reduction(
         <td>All {COUNT.format(packageMap.file_count)} non-test <code>.ts</code> and <code>.js</code> source files</td>
         <td>{COUNT.format(packageMap.default_bytes)} B</td>
         <td>{COUNT.format(packageMap.default_tokens_o200k)} / {COUNT.format(packageMap.default_tokens_cl100k)}</td>
-        <td><code>codemap map --focus … --limit 15 --max-chars 10000</code> PageRank outlines</td>
+        <td><code>codemap map --focus … --limit {COUNT.format(widgets.hubs.limit)} --max-chars 10000</code> PageRank outlines</td>
         <td><strong>{COUNT.format(packageMap.codemap_bytes)} B</strong></td>
         <td><strong>{COUNT.format(packageMap.codemap_tokens_o200k)} / {COUNT.format(packageMap.codemap_tokens_cl100k)}</strong></td>
         <td><strong>{reduction(packageMap.default_tokens_o200k, packageMap.codemap_tokens_o200k, packageMap.default_bytes, packageMap.codemap_bytes, "package_map")}</strong></td>

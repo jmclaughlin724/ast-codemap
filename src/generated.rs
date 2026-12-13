@@ -49,3 +49,7 @@ pub mod codex_post_tool_use_output {
 pub mod codex_session_end_input {
     include!(concat!(env!("OUT_DIR"), "/codex_session_end_input.rs"));
 }
+
+pub mod codex_tools {
+    include!(concat!(env!("OUT_DIR"), "/codex_tools.rs"));
+}

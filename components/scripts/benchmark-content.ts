@@ -295,7 +295,7 @@ interface ModeTotals {
   turns: number;
 }
 
-interface TokenDetail {
+export interface TokenDetail {
   freshInput: number;
   cached: number;
   output: number;
@@ -349,12 +349,11 @@ export function taskRuns(agent: AgentBenchSummary, task: TaskId): CompleteRuns |
   return runs;
 }
 
-function addDetail(sum: TokenDetail, run: RunMetrics): TokenDetail {
+export function addDetail(sum: TokenDetail, run: RunMetrics): TokenDetail {
   if (
     run.fresh_input_tokens === undefined ||
     run.cached_input_tokens === undefined ||
-    run.output_tokens === undefined ||
-    run.tool_calls === undefined
+    run.output_tokens === undefined
   ) {
     throw new Error(`${run.agent} / ${run.task} / ${run.mode} records no token breakdown`);
   }
@@ -362,7 +361,7 @@ function addDetail(sum: TokenDetail, run: RunMetrics): TokenDetail {
     freshInput: sum.freshInput + run.fresh_input_tokens,
     cached: sum.cached + run.cached_input_tokens,
     output: sum.output + run.output_tokens,
-    toolCalls: sum.toolCalls + run.tool_calls,
+    toolCalls: sum.toolCalls + (run.tool_calls ?? 0),
   };
 }
 
@@ -624,7 +623,7 @@ export function payloadFootprint(): PayloadFootprint {
       defaultValue: `${TOKEN_COUNT.format(row.payload.default_tokens_o200k)} tok · ${BYTES.format(row.payload.default_bytes)}`,
       codemapLabel: row.codemapLabel,
       codemapValue: `${TOKEN_COUNT.format(row.payload.codemap_tokens_o200k)} tok · ${BYTES.format(row.payload.codemap_bytes)}`,
-      codemapBarWidth: PERCENT.format(100 / tokenMultiple),
+      codemapBarWidth: PERCENT.format(Math.min(100, Math.max(0, 100 / tokenMultiple))),
     })),
   };
 }

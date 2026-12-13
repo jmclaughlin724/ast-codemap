@@ -96,7 +96,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install zizmor
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: zizmor
       - name: Install and run actionlint
@@ -110,6 +110,8 @@ jobs:
           "$RUNNER_TEMP/actionlint/actionlint"
       - name: Audit workflows with zizmor
         run: zizmor --persona pedantic .github/workflows
+      - name: Check POSIX launcher and installer with shellcheck
+        run: shellcheck --severity=warning scripts/codemap scripts/install.sh
 
   rust:
     name: Rust (${{ matrix.os }})
@@ -127,7 +129,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           save-cache: ${{ github.ref_name == 'master' }}
       - name: Check formatting
@@ -141,7 +143,7 @@ jobs:
         run: cargo test --locked
       - name: Install cargo-machete and cargo-deny
         if: runner.os == 'Linux'
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-machete,cargo-deny
       - name: Check Rust dependency hygiene
@@ -175,6 +177,14 @@ jobs:
           if ($LASTEXITCODE -ne 1 -or -not $out.Contains("binary for this plugin") -or -not $out.Contains("/releases/tag/v")) {
             throw "codex/ast-codemap/scripts/codemap.ps1 must stop with exit 1 and name the release, got $LASTEXITCODE`: $out"
           }
+          $psContent = Get-Content -Raw -LiteralPath ./scripts/codemap.ps1
+          if ($psContent.Contains("cmd.exe")) {
+            throw "scripts/codemap.ps1 must not invoke cmd.exe /c"
+          }
+          $installPsContent = Get-Content -Raw -LiteralPath ./scripts/install.ps1
+          if (-not $installPsContent.Contains("Tls12") -or -not $installPsContent.Contains("OSArchitecture")) {
+            throw "scripts/install.ps1 must enforce Tls12 and RuntimeInformation.OSArchitecture"
+          }
           exit 0
 
   msrv:
@@ -188,7 +198,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           save-cache: ${{ github.ref_name == 'master' }}
       - name: Check with the rust-version Cargo.toml declares
@@ -213,7 +223,7 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           save-cache: ${{ github.ref_name == 'master' }}
       - name: Setup Node
@@ -223,7 +233,7 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Generated types, Oxfmt, Oxlint, tsrs, and Knip
+      - name: Generated types, Oxfmt, Oxlint, tsrs, and Oxcgen checks
         run: |
           npm run types
           drift=$(git status --porcelain -- docs/_generated)

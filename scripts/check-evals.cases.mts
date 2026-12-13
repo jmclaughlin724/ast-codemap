@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   EVALS_DIR,
   loadRegisteredMcpTools,
+  sanitizeEvalJsonText,
   validateEvalCases,
   validateEvalResults,
 } from "./check-evals.mts";
@@ -107,5 +108,55 @@ void describe("Claude plugin eval suite verification", () => {
       (err: unknown) =>
         err instanceof Error && err.message.includes('missing eval case "rename-callers"'),
     );
+
+    const skipped = sampleEvalResults(names, true);
+    const firstRun = skipped.cases[0]?.arms.with[0];
+    if (firstRun !== undefined) {
+      firstRun.skippedPaidGraders = true;
+    }
+    assert.throws(
+      () => {
+        validateEvalResults(skipped, names);
+      },
+      (err: unknown) => err instanceof Error && err.message.includes("skippedPaidGraders is true"),
+    );
+
+    const missingDeclared = sampleEvalResults(names, true);
+    assert.throws(
+      () => {
+        validateEvalResults(
+          missingDeclared,
+          names,
+          new Map([
+            ["impact-question", ["tool-indicator", "answer-check", "required-extra"]],
+            ["rename-callers", ["tool-indicator", "answer-check"]],
+          ]),
+        );
+      },
+      (err: unknown) =>
+        err instanceof Error && err.message.includes('missing declared grader "required-extra"'),
+    );
+
+    const duplicated = sampleEvalResults(["impact-question", "impact-question"], true);
+    assert.throws(
+      () => {
+        validateEvalResults(duplicated, ["impact-question"]);
+      },
+      (err: unknown) =>
+        err instanceof Error && err.message.includes('duplicate eval case "impact-question"'),
+    );
+  });
+
+  void it("sanitizeEvalJsonText strips both POSIX and JSON-escaped Windows host paths", () => {
+    const winRepo = "C:\\Users\\dev\\ast-codemap";
+    const winHome = "C:\\Users\\dev";
+    const raw = JSON.stringify({
+      file: `${winRepo}\\src\\lib.rs`,
+      home: `${winHome}\\.claude`,
+    });
+    const sanitized = sanitizeEvalJsonText(raw, winRepo, winHome);
+    assert.equal(sanitized.includes("Users"), false);
+    assert.equal(sanitized.includes("src\\\\lib.rs"), true);
+    assert.equal(sanitized.includes("~\\\\.claude"), true);
   });
 });

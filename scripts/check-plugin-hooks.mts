@@ -3,7 +3,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKHookResponseMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -51,6 +51,11 @@ function runCodemapHook(
     input,
     encoding: "utf8",
   });
+  if (result.error !== undefined) {
+    throw new Error(`Failed to spawn ${codemapBin}: ${result.error.message}`, {
+      cause: result.error,
+    });
+  }
   return {
     status: result.status,
     stdout: result.stdout,
@@ -372,6 +377,6 @@ if (!values.offline) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !AGENT_ENV_KEYS.has(key)),
   );
-  env["PATH"] = `${join(REPO_ROOT, "target", "release")}:${process.env["PATH"] ?? ""}`;
+  env["PATH"] = `${join(REPO_ROOT, "target", "release")}${delimiter}${process.env["PATH"] ?? ""}`;
   await runLiveClaudeChecks(env);
 }

@@ -158,6 +158,7 @@ pub struct Extracted {
     pub unparsed_reason: Option<String>,
     pub parse_errors: Vec<ParseError>,
     pub has_tests: bool,
+    pub go_is_main: bool,
     pub symbols: Vec<Symbol>,
     pub imports: Vec<Import>,
     pub skeleton: Option<String>,
@@ -173,6 +174,7 @@ impl Extracted {
             unparsed_reason: Some(reason.to_string()),
             parse_errors: Vec::new(),
             has_tests: false,
+            go_is_main: false,
             symbols: Vec::new(),
             imports: Vec::new(),
             skeleton: None,
@@ -202,7 +204,7 @@ impl Extractors {
         lang: Lang,
         abs: &Path,
         bytes: &[u8],
-        js_workspaces: &HashMap<String, PathBuf>,
+        js_workspaces: &HashMap<String, js::WorkspacePkg>,
         worker: &mut tags::Worker,
     ) -> Result<Extracted> {
         let Ok(src) = std::str::from_utf8(bytes) else {
@@ -436,7 +438,7 @@ fn gitattributes_stamp(repo: &Repo) -> String {
 
 #[derive(Default)]
 struct NpmPackages {
-    workspaces: HashMap<String, PathBuf>,
+    workspaces: HashMap<String, js::WorkspacePkg>,
     jest_roots: Vec<String>,
     errors: Vec<String>,
 }
@@ -480,7 +482,10 @@ fn npm_packages_from_rels(root: &Path, mut rels: Vec<&str>) -> NpmPackages {
         {
             out.workspaces
                 .entry(name)
-                .or_insert_with(|| dir.to_path_buf());
+                .or_insert_with(|| js::WorkspacePkg {
+                    dir: dir.to_path_buf(),
+                    has_exports: pkg.exports.is_some(),
+                });
         }
     }
     out
@@ -495,13 +500,42 @@ fn npm_packages(root: &Path, manifests: &[Manifest]) -> NpmPackages {
     npm_packages_from_rels(root, rels)
 }
 
-fn build_js_workspaces_from_db(root: &Path, conn: &Connection) -> Result<HashMap<String, PathBuf>> {
+fn build_js_workspaces_from_db(
+    root: &Path,
+    conn: &Connection,
+) -> Result<HashMap<String, js::WorkspacePkg>> {
     let rels: Vec<String> = conn
         .prepare("SELECT path FROM files WHERE path = 'package.json' OR path LIKE '%/package.json' ORDER BY path")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let refs: Vec<&str> = rels.iter().map(String::as_str).collect();
     Ok(npm_packages_from_rels(root, refs).workspaces)
+}
+
+pub fn manifests_from_db(conn: &Connection) -> Result<Vec<Manifest>> {
+    let mut stmt = conn.prepare(
+        "SELECT path FROM files
+         WHERE path IN ('package.json', 'Cargo.toml', 'pyproject.toml', 'go.mod')
+            OR path LIKE '%/package.json'
+            OR path LIKE '%/Cargo.toml'
+            OR path LIKE '%/pyproject.toml'
+            OR path LIKE '%/go.mod'
+         ORDER BY path",
+    )?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let rel = row?;
+        let name = rel.rsplit_once('/').map_or(rel.as_str(), |(_, n)| n);
+        if let Some(kind) = ManifestKind::from_name(name) {
+            out.push(Manifest {
+                rel,
+                kind,
+                stamp: String::new(),
+            });
+        }
+    }
+    Ok(out)
 }
 
 pub fn cached_jest_roots(conn: &Connection) -> Result<Vec<String>> {
@@ -532,8 +566,23 @@ impl Indexer {
     }
 }
 
+fn acquire_sync_lock(repo: &Repo) -> Result<std::fs::File> {
+    let lock_path = repo.db_path.with_extension("sync.lock");
+    let lock = std::fs::File::create(&lock_path)
+        .with_context(|| format!("creating {}", lock_path.display()))?;
+    lock.lock()
+        .with_context(|| format!("locking {}", lock_path.display()))?;
+    Ok(lock)
+}
+
 pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncReport, Scan)> {
+    let _lock = acquire_sync_lock(repo)?;
+    sync_inner(repo, store, ex)
+}
+
+fn sync_inner(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncReport, Scan)> {
     repo::ensure_config_schema(&repo.root)?;
+    let sync_dirty = get_meta(store.conn(), "sync_dirty")?.is_some();
     let scan = scan(repo)?;
     let mut existing: HashMap<String, Stored> = HashMap::new();
     {
@@ -607,7 +656,7 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
     let js_cfg_changed =
         get_meta(store.conn(), "js_config_fingerprint")?.as_deref() != Some(js_cfg_fp.as_str());
 
-    if !removed.is_empty() || !changed.is_empty() || aux_changed {
+    if !removed.is_empty() || !changed.is_empty() || aux_changed || sync_dirty {
         ex.resolvers.clear_cache();
     }
 
@@ -615,6 +664,7 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
         .iter()
         .any(|c| matches!(c.lang, Some(Lang::TypeScript | Lang::JavaScript)))
         || js_cfg_changed
+        || sync_dirty
         || !removed.is_empty();
     let NpmPackages {
         workspaces: js_workspaces,
@@ -676,7 +726,11 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
         touched_langs.insert(lang);
     }
     let structural = !removed.is_empty() || work.iter().any(|w| !matches!(w, Work::Touch { .. }));
+    let needs_relink = structural || aux_changed || sync_dirty;
     store.write(|tx| {
+        if needs_relink {
+            set_meta(tx, "sync_dirty", "1")?;
+        }
         for path in &removed {
             tx.execute("DELETE FROM files WHERE path = ?1", [path])?;
         }
@@ -723,7 +777,7 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
     })?;
     report.removed += removed.len();
 
-    if structural || aux_changed {
+    if needs_relink {
         let has_lang = |store: &Store, lang: Lang| -> Result<bool> {
             Ok(store.conn().query_row(
                 "SELECT EXISTS(SELECT 1 FROM files WHERE lang = ?1)",
@@ -731,7 +785,7 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
                 |r| r.get::<_, bool>(0),
             )?)
         };
-        if js_cfg_changed || added_any || !all_removed.is_empty() {
+        if js_cfg_changed || sync_dirty || added_any || !all_removed.is_empty() {
             let ws = if js_workspaces.is_empty() {
                 npm_packages(&repo.root, &scan.manifests).workspaces
             } else {
@@ -744,10 +798,10 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
                 &ws,
                 &all_removed,
                 added_any,
-                js_cfg_changed,
+                js_cfg_changed || sync_dirty,
             )?;
         }
-        if js_cfg_changed {
+        if js_cfg_changed || sync_dirty {
             let failures: BTreeSet<String> = scan
                 .ts_configs
                 .iter()
@@ -795,13 +849,14 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
             get_meta(store.conn(), "cargo_fingerprint")?.as_deref() != Some(cargo_fp.as_str());
         if touched_langs.contains(&Lang::Rust)
             || cargo_changed
+            || sync_dirty
             || ((added_any || !all_removed.is_empty()) && has_lang(store, Lang::Rust)?)
         {
             link_rust(
                 repo,
                 store,
                 &scan.manifests,
-                cargo_changed.then_some(CargoRefresh {
+                (cargo_changed || sync_dirty).then_some(CargoRefresh {
                     manifests: &scan.manifests,
                     fingerprint: &cargo_fp,
                 }),
@@ -809,13 +864,14 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
         }
         let py_changed =
             get_meta(store.conn(), "python_fingerprint")?.as_deref() != Some(py_fp.as_str());
-        if touched_langs.contains(&Lang::Python) || py_changed {
+        if touched_langs.contains(&Lang::Python) || py_changed || sync_dirty {
             link_python(store, &scan.manifests, &py_fp)?;
         }
         let go_changed =
             get_meta(store.conn(), "go_fingerprint")?.as_deref() != Some(go_fp.as_str());
         if touched_langs.contains(&Lang::Go)
             || go_changed
+            || sync_dirty
             || ((added_any || !all_removed.is_empty()) && has_lang(store, Lang::Go)?)
         {
             link_go(repo, store, &scan.manifests, &go_fp)?;
@@ -825,6 +881,7 @@ pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRepo
         store.write(|tx| {
             set_meta(tx, "aux_fingerprint", &aux_fp)?;
             set_meta(tx, "js_config_fingerprint", &js_cfg_fp)?;
+            delete_meta(tx, "sync_dirty")?;
             Ok(())
         })?;
     }
@@ -897,8 +954,8 @@ pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
 fn write_non_code_file(tx: &Transaction<'_>, rel: &str, stamp: Stamp) -> Result<i64> {
     let empty: &[u8] = &[];
     let id: i64 = tx.query_row(
-        "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed, unparsed_reason, has_tests, extractor)
-         VALUES (?1, NULL, ?2, ?3, ?4, 1, NULL, 0, NULL)
+        "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed, unparsed_reason, has_tests, go_main, extractor)
+         VALUES (?1, NULL, ?2, ?3, ?4, 1, NULL, 0, 0, NULL)
          ON CONFLICT(path) DO UPDATE SET
              lang = NULL,
              mtime_ns = excluded.mtime_ns,
@@ -907,6 +964,7 @@ fn write_non_code_file(tx: &Transaction<'_>, rel: &str, stamp: Stamp) -> Result<
              parsed = 1,
              unparsed_reason = NULL,
              has_tests = 0,
+             go_main = 0,
              extractor = NULL
          RETURNING id",
         params![rel, stamp.mtime_ns, stamp.size, empty],
@@ -925,8 +983,8 @@ fn write_file(
     x: &Extracted,
 ) -> Result<i64> {
     let id: i64 = tx.query_row(
-        "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed, unparsed_reason, has_tests, extractor)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO files(path, lang, mtime_ns, size, hash, parsed, unparsed_reason, has_tests, go_main, extractor)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(path) DO UPDATE SET
              lang = excluded.lang,
              mtime_ns = excluded.mtime_ns,
@@ -935,6 +993,7 @@ fn write_file(
              parsed = excluded.parsed,
              unparsed_reason = excluded.unparsed_reason,
              has_tests = excluded.has_tests,
+             go_main = excluded.go_main,
              extractor = excluded.extractor
          RETURNING id",
         params![
@@ -946,6 +1005,7 @@ fn write_file(
             x.parsed,
             x.unparsed_reason,
             x.has_tests,
+            x.go_is_main,
             extractor
         ],
         |r| r.get(0),
@@ -1035,7 +1095,7 @@ fn relink_js(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
-    js_workspaces: &HashMap<String, PathBuf>,
+    js_workspaces: &HashMap<String, js::WorkspacePkg>,
     removed: &[String],
     added_any: bool,
     full_relink: bool,
@@ -1512,6 +1572,7 @@ pub fn sync_file(
     ex: &Extractors,
     abs: &Path,
 ) -> Result<Vec<LineProblem>> {
+    let _lock = acquire_sync_lock(repo)?;
     let Some(rel) = repo.relative(abs) else {
         return Ok(Vec::new());
     };
@@ -1534,17 +1595,18 @@ pub fn sync_file(
         );
     let needs_walk = known.is_none()
         || invalidates_graph
+        || get_meta(store.conn(), "sync_dirty")?.is_some()
         || (lang == Some(Lang::Rust) && get_meta(store.conn(), "cargo_workspaces")?.is_none())
         || (lang == Some(Lang::Python) && get_meta(store.conn(), "python_fingerprint")?.is_none())
         || (lang == Some(Lang::Go) && get_meta(store.conn(), "go_fingerprint")?.is_none());
     if needs_walk {
-        sync(repo, store, ex)?;
+        sync_inner(repo, store, ex)?;
     } else {
         ex.resolvers.clear_cache();
         match lang {
             None => match std::fs::metadata(abs) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    sync(repo, store, ex)?;
+                    sync_inner(repo, store, ex)?;
                 }
                 Err(e) => return Err(e).with_context(|| format!("reading metadata of {rel}")),
                 Ok(meta) => {
@@ -1558,7 +1620,7 @@ pub fn sync_file(
             },
             Some(lang) => match std::fs::read(abs) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    sync(repo, store, ex)?;
+                    sync_inner(repo, store, ex)?;
                 }
                 Err(e) => return Err(e).with_context(|| format!("reading {rel}")),
                 Ok(bytes) => {
@@ -1567,7 +1629,7 @@ pub fn sync_file(
                     let js_workspaces = if matches!(lang, Lang::TypeScript | Lang::JavaScript) {
                         build_js_workspaces_from_db(&repo.root, store.conn())?
                     } else {
-                        HashMap::<String, PathBuf>::new()
+                        HashMap::<String, js::WorkspacePkg>::new()
                     };
                     let x = ex.extract(
                         repo,
@@ -1578,27 +1640,31 @@ pub fn sync_file(
                         &mut tags::Worker::default(),
                     )?;
                     let extractor = extractor_identity()?;
-                    store.write(|tx| write_file(tx, &rel, lang, st, &hash, extractor, &x))?;
+                    store.write(|tx| {
+                        set_meta(tx, "sync_dirty", "1")?;
+                        write_file(tx, &rel, lang, st, &hash, extractor, &x)
+                    })?;
                     match lang {
                         Lang::Rust => {
-                            let scan = scan(repo)?;
-                            link_rust(repo, store, &scan.manifests, None)?;
+                            let manifests = manifests_from_db(store.conn())?;
+                            link_rust(repo, store, &manifests, None)?;
                         }
                         Lang::Python => {
-                            let scan = scan(repo)?;
+                            let manifests = manifests_from_db(store.conn())?;
                             let py_fp =
                                 get_meta(store.conn(), "python_fingerprint")?.unwrap_or_default();
-                            link_python(store, &scan.manifests, &py_fp)?;
+                            link_python(store, &manifests, &py_fp)?;
                         }
                         Lang::Go => {
-                            let scan = scan(repo)?;
+                            let manifests = manifests_from_db(store.conn())?;
                             let go_fp =
                                 get_meta(store.conn(), "go_fingerprint")?.unwrap_or_default();
-                            link_go(repo, store, &scan.manifests, &go_fp)?;
+                            link_go(repo, store, &manifests, &go_fp)?;
                         }
                         Lang::TypeScript | Lang::JavaScript => {}
                     }
                     mark_generated(repo, store, Some(&rel))?;
+                    store.write(|tx| delete_meta(tx, "sync_dirty"))?;
                 }
             },
         }

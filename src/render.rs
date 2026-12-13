@@ -306,35 +306,8 @@ pub fn repo_map(
         }
     }
     rows.sort_by(|a, b| b.rank.total_cmp(&a.rank).then_with(|| a.path.cmp(&b.path)));
-    let single_prefix = (focus.len() == 1).then(|| focus[0].as_str());
-    let diagnostics = diagnostics(ctx, Some(&graph), single_prefix, Some(usize::MAX))?;
-    let import_cycles = if focus.len() > 1 {
-        diagnostics
-            .import_cycles
-            .iter()
-            .filter(|c| c.iter().any(|p| in_focus(p)))
-            .count()
-    } else {
-        diagnostics.import_cycles.len()
-    };
-    let boundary_violations = if focus.len() > 1 {
-        diagnostics
-            .boundary_violations
-            .iter()
-            .filter(|v| in_focus(&v.from))
-            .count()
-    } else {
-        diagnostics.boundary_violations.len()
-    };
-    let unresolved_imports = if focus.len() > 1 {
-        diagnostics
-            .unresolved_imports
-            .iter()
-            .filter(|u| in_focus(&u.path))
-            .count()
-    } else {
-        diagnostics.unresolved_imports.len()
-    };
+    let (import_cycles, boundary_violations, unresolved_imports) =
+        diagnostics_counts(ctx, &graph, &in_focus)?;
     let mut map = RepoMap {
         root: ctx.repo.root.display().to_string(),
         focus,
@@ -348,9 +321,10 @@ pub fn repo_map(
         boundary_violations,
         unresolved_imports,
     };
-    let cap_per_file = rows.len() > 1 && limit != Some(1) && max < usize::MAX;
+    let bounded_budget = max < usize::MAX;
+    let cap_per_file = rows.len() > 1 && limit != Some(1) && bounded_budget;
     let per_file_skel_max = (max / 8).clamp(500, 1_200);
-    let mut used = json_len(&map);
+    let mut used = if bounded_budget { json_len(&map) } else { 0 };
     for row in &rows {
         if limit.is_some_and(|l| map.files.len() >= l) {
             map.omitted_files = rows.len() - map.files.len();
@@ -364,7 +338,11 @@ pub fn repo_map(
         };
         let node = graph.node(&row.path);
         let importers = node.map_or(0, |n| graph.propagating_dependents_of(n).len());
-        let transitive_dependents = node.map_or(0, |n| graph.reverse_reachable(&[n]).len());
+        let transitive_dependents = if importers == 0 {
+            0
+        } else {
+            node.map_or(0, |n| graph.reverse_reachable(&[n]).len())
+        };
         let file = MapFile {
             rank: row.rank,
             importers,
@@ -375,20 +353,66 @@ pub fn repo_map(
             skeleton: skel,
             truncated: pre_truncated,
         };
-        let comma = usize::from(!map.files.is_empty());
-        let size = json_len(&file) + comma;
-        if used + size > max {
-            map.omitted_files = rows.len().saturating_sub(map.files.len() + 1);
-            let current_used = json_len(&map);
-            let avail = max.saturating_sub(current_used + comma);
-            map.files.extend(cut_to_fit(file, avail)?);
-            map.omitted_files = rows.len() - map.files.len();
-            break;
+        if bounded_budget {
+            let comma = usize::from(!map.files.is_empty());
+            let size = json_len(&file) + comma;
+            if used + size > max {
+                map.omitted_files = rows.len().saturating_sub(map.files.len() + 1);
+                let current_used = json_len(&map);
+                let avail = max.saturating_sub(current_used + comma);
+                map.files.extend(cut_to_fit(file, avail)?);
+                map.omitted_files = rows.len() - map.files.len();
+                break;
+            }
+            used += size;
         }
-        used += size;
         map.files.push(file);
     }
     Ok(map)
+}
+
+fn diagnostics_counts(
+    ctx: &Ctx<'_>,
+    graph: &Graph,
+    include: &impl Fn(&str) -> bool,
+) -> Result<(usize, usize, usize)> {
+    let import_cycles = graph
+        .cycles()
+        .into_iter()
+        .filter(|c| c.iter().any(|p| include(p)))
+        .count();
+    let mut boundary_violations = 0usize;
+    let mut unresolved_imports = 0usize;
+    let mut stmt = ctx.store.conn().prepare(
+        "SELECT f.path, i.target, i.kind, i.external, tf.id
+         FROM imports i
+         JOIN files f ON f.id = i.src
+         LEFT JOIN files tf ON tf.path = i.target",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let from: String = r.get(0)?;
+        if !include(&from) {
+            continue;
+        }
+        let target: Option<String> = r.get(1)?;
+        let kind: ImportKind = r.get(2)?;
+        let external: bool = r.get(3)?;
+        let target_indexed: Option<i64> = r.get(4)?;
+        match target {
+            Some(to) if target_indexed.is_some() => {
+                boundary_violations += ctx.repo.config.violated_rules(&from, &to).len();
+            }
+            Some(_) if is_unresolved_import(kind) => {
+                unresolved_imports += 1;
+            }
+            None if !external && is_unresolved_import(kind) => {
+                unresolved_imports += 1;
+            }
+            _ => {}
+        }
+    }
+    Ok((import_cycles, boundary_violations, unresolved_imports))
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -1194,19 +1218,22 @@ pub fn diagnostics(
         index_notes: index_notes(conn)?,
         truncated: false,
     };
-    let total = json_len(&out);
-    out.truncated = fit(
-        total,
-        max_chars.unwrap_or(DEFAULT_MAX_CHARS),
-        vec![
-            &mut out.unresolved_imports,
-            &mut out.boundary_violations,
-            &mut out.unparsed_files,
-            &mut out.parse_errors,
-            &mut out.import_cycles,
-            &mut out.codeowners_errors,
-        ],
-    );
+    let budget = max_chars.unwrap_or(DEFAULT_MAX_CHARS);
+    if budget < usize::MAX {
+        let total = json_len(&out);
+        out.truncated = fit(
+            total,
+            budget,
+            vec![
+                &mut out.unresolved_imports,
+                &mut out.boundary_violations,
+                &mut out.unparsed_files,
+                &mut out.parse_errors,
+                &mut out.import_cycles,
+                &mut out.codeowners_errors,
+            ],
+        );
+    }
     Ok(out)
 }
 

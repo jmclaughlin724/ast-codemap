@@ -1,7 +1,8 @@
 #!/usr/bin/env oxnode
 
-import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { format } from "oxfmt";
 import type { FileContextOutput } from "../docs/_generated/types/file_context.output.schema.ts";
@@ -281,11 +282,53 @@ function quotedLabel(line: string): string {
   throw new Error(`rust-analyzer symbols printed an unterminated label: ${line}`);
 }
 
-function structureSymbols(text: string): StructureSymbol[] {
-  const output = execFileSync("rust-analyzer", ["symbols"], {
-    input: text,
-    encoding: "utf8",
-    maxBuffer: MAX_OUTPUT_BYTES,
+const RUST_ANALYZER_CONCURRENCY = 4;
+
+async function structureSymbols(text: string): Promise<StructureSymbol[]> {
+  const output = await new Promise<string>((resolvePromise, rejectPromise) => {
+    const child = spawn("rust-analyzer", ["symbols"], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let totalStdoutBytes = 0;
+    let settled = false;
+    const fail = (err: Error): void => {
+      if (!settled) {
+        settled = true;
+        rejectPromise(err);
+      }
+    };
+    child.stdout.on("data", (chunk: Buffer) => {
+      totalStdoutBytes += chunk.length;
+      if (totalStdoutBytes > MAX_OUTPUT_BYTES) {
+        child.kill();
+        fail(new Error(`rust-analyzer symbols exceeded ${String(MAX_OUTPUT_BYTES)} bytes`));
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrChunks.push(chunk);
+    });
+    child.on("error", fail);
+    child.on("close", (code, signal) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (code === 0) {
+        resolvePromise(Buffer.concat(stdoutChunks).toString("utf8"));
+      } else {
+        const stderr = Buffer.concat(stderrChunks).toString("utf8").trim();
+        rejectPromise(
+          new Error(
+            `rust-analyzer symbols exited ${String(code ?? signal ?? "unknown")}${stderr.length > 0 ? `: ${stderr}` : ""}`,
+          ),
+        );
+      }
+    });
+    child.stdin.end(text);
   });
   return output
     .split("\n")
@@ -315,14 +358,14 @@ function lineOfByte(bytes: Buffer, offset: number): number {
 
 async function rustCorpus(dir: string): Promise<CorpusOracleComparison[]> {
   const files = trackedWithSuffix(dir, ".rs");
-  const oracle = new Set(
-    files.flatMap((path) => {
-      const bytes = readFileSync(join(dir, path));
-      return structureSymbols(bytes.toString("utf8")).map(
-        (symbol) => `${path}:${String(lineOfByte(bytes, symbol.offset))}:${symbol.name}`,
-      );
-    }),
-  );
+  const oracleEntries = await mapPooled(files, RUST_ANALYZER_CONCURRENCY, async (path) => {
+    const bytes = await readFile(join(dir, path));
+    const symbols = await structureSymbols(bytes.toString("utf8"));
+    return symbols.map(
+      (symbol) => `${path}:${String(lineOfByte(bytes, symbol.offset))}:${symbol.name}`,
+    );
+  });
+  const oracle = new Set(oracleEntries.flat());
   const contexts = await contextsOf(dir, files);
   const found = new Set(
     contexts.flatMap((context) =>

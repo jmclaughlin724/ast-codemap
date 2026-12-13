@@ -95,12 +95,18 @@ fn resolve_options(condition: &str) -> ResolveOptions {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct WorkspacePkg {
+    pub dir: PathBuf,
+    pub has_exports: bool,
+}
+
 pub fn extract(
     abs: &Path,
     root: &Path,
     src: &str,
     resolvers: &Resolvers,
-    workspaces: &HashMap<String, PathBuf>,
+    workspaces: &HashMap<String, WorkspacePkg>,
 ) -> Result<Extracted> {
     let mut source_type = match SourceType::from_path(abs) {
         Ok(source_type) => source_type,
@@ -350,6 +356,7 @@ pub fn extract(
         unparsed_reason: None,
         parse_errors,
         has_tests,
+        go_is_main: false,
         symbols,
         imports,
         skeleton,
@@ -461,20 +468,20 @@ fn matches_tsconfig_alias(abs: &Path, spec: &str, resolver: &Resolver) -> bool {
 
 fn resolve_workspace_specifier(
     spec: &str,
-    workspaces: &HashMap<String, PathBuf>,
+    workspaces: &HashMap<String, WorkspacePkg>,
     resolver: &Resolver,
 ) -> Option<oxc_resolver::Resolution> {
     if workspaces.is_empty() {
         return None;
     }
-    if let Some(pkg_dir) = workspaces.get(spec) {
-        if let Ok(r) = resolver.resolve(pkg_dir, spec) {
+    if let Some(pkg) = workspaces.get(spec) {
+        if let Ok(r) = resolver.resolve(&pkg.dir, spec) {
             return Some(r);
         }
-        if declares_exports(pkg_dir) {
+        if pkg.has_exports {
             return None;
         }
-        return resolver.resolve(pkg_dir, ".").ok();
+        return resolver.resolve(&pkg.dir, ".").ok();
     }
     let (pkg_name, subpath) = if spec.starts_with('@') {
         let mut parts = spec.splitn(3, '/');
@@ -486,21 +493,14 @@ fn resolve_workspace_specifier(
         let (name, sub) = spec.split_once('/')?;
         (name.to_string(), sub)
     };
-    let pkg_dir = workspaces.get(&pkg_name)?;
-    if let Ok(r) = resolver.resolve(pkg_dir, spec) {
+    let pkg = workspaces.get(&pkg_name)?;
+    if let Ok(r) = resolver.resolve(&pkg.dir, spec) {
         return Some(r);
     }
-    if declares_exports(pkg_dir) {
+    if pkg.has_exports {
         return None;
     }
-    resolver.resolve(pkg_dir, &format!("./{subpath}")).ok()
-}
-
-fn declares_exports(pkg_dir: &Path) -> bool {
-    std::fs::read_to_string(pkg_dir.join("package.json"))
-        .ok()
-        .and_then(|raw| serde_json::from_str::<nodejs_package_json::PackageJson>(&raw).ok())
-        .is_some_and(|pkg| pkg.exports.is_some())
+    resolver.resolve(&pkg.dir, &format!("./{subpath}")).ok()
 }
 
 pub fn resolve_specifier(
@@ -508,7 +508,7 @@ pub fn resolve_specifier(
     abs: &Path,
     root: &Path,
     resolver: &Resolver,
-    workspaces: &HashMap<String, PathBuf>,
+    workspaces: &HashMap<String, WorkspacePkg>,
 ) -> (Option<String>, bool) {
     let internal_syntax = spec.starts_with('.')
         || spec.starts_with('/')
@@ -912,14 +912,20 @@ mod tests {
         }
         let abs = root.join(target);
         let src = std::fs::read_to_string(&abs)?;
-        let mut workspaces: HashMap<String, PathBuf> = HashMap::new();
+        let mut workspaces: HashMap<String, WorkspacePkg> = HashMap::new();
         for f in files {
             if f.path.ends_with("package.json")
                 && let Ok(pkg) = serde_json::from_str::<nodejs_package_json::PackageJson>(f.text)
                 && let Some(name) = pkg.name
                 && let Some(pkg_dir) = root.join(f.path).parent()
             {
-                workspaces.insert(name, pkg_dir.to_path_buf());
+                workspaces.insert(
+                    name,
+                    WorkspacePkg {
+                        dir: pkg_dir.to_path_buf(),
+                        has_exports: pkg.exports.is_some(),
+                    },
+                );
             }
         }
         extract(&abs, &root, &src, &Resolvers::default(), &workspaces)

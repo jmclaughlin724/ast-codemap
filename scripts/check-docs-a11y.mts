@@ -100,7 +100,15 @@ async function startServer(): Promise<{ origin: string; close: () => Promise<voi
   const server = createServer((req, res) => {
     const rawUrl = req.url ?? "/";
     const pathname = new URL(rawUrl, "http://127.0.0.1").pathname;
-    void serveRequest(pathname, res);
+    void serveRequest(pathname, res).catch((err: unknown) => {
+      process.stderr.write(`Local docs HTTP server error for ${pathname}: ${String(err)}\n`);
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+      }
+      if (!res.writableEnded) {
+        res.end("Internal Server Error");
+      }
+    });
   });
 
   await new Promise<void>((resolveReady, rejectReady) => {
@@ -648,9 +656,10 @@ async function runNoJsSuite(browser: Browser, origin: string): Promise<void> {
 
 async function main(): Promise<void> {
   const server = await startServer();
-  const browser = await chromium.launch({ headless: true });
+  let browser: Browser | undefined;
 
   try {
+    browser = await chromium.launch({ headless: true });
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
 
@@ -674,7 +683,7 @@ async function main(): Promise<void> {
       `✓ Docs a11y & interaction suite passed (${String(ROUTES.length)} routes × 2 themes, ${String(totalTablists)} tablists, reduced-motion, no-JS SSR)\n`,
     );
   } finally {
-    await browser.close();
+    await browser?.close();
     await server.close();
   }
 }

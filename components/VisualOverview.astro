@@ -59,6 +59,10 @@ const agentCount = aggregates.length;
 const reductions = aggregates.map((aggregate) => Math.round(aggregate.total_reduction_pct));
 const minReduction = Math.min(...reductions);
 const maxReduction = Math.max(...reductions);
+const formatDeltaPct = (reduction: number): string =>
+  reduction < 0 ? `+${String(Math.abs(reduction))}%` : `−${String(reduction)}%`;
+const minDeltaLabel = formatDeltaPct(minReduction);
+const maxDeltaLabel = formatDeltaPct(maxReduction);
 const speedups = aggregates.map((aggregate) =>
   quotient(aggregate.default_duration_ms, aggregate.codemap_duration_ms, "agent codemap duration"),
 );
@@ -208,7 +212,7 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
           <span class="text-brand-ink">{minSpeedup}&times;&ndash;{maxSpeedup}&times; faster</span>
         </dt>
         <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-          &minus;{minReduction}% to &minus;{maxReduction}%
+          {minDeltaLabel} to {maxDeltaLabel}
         </dd>
         <dd class="m-0 text-[12.5px] text-muted-foreground">Measured headless A/B session tokens across {agentCount} agents</dd>
       </div>
@@ -364,30 +368,6 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
   .cm-rl-vo .cm-svg-mono {
     font: 500 10.5px/1 var(--blume-font-mono);
     letter-spacing: 0.04em;
-  }
-  .cm-rl-vo [role="tab"] {
-    position: relative;
-    border-radius: 6px;
-    padding: 5px 10px;
-    font: 500 11.5px/1 var(--blume-font-mono);
-    color: var(--muted-foreground);
-    background: transparent;
-    border: 0;
-    transition: background-color 0.18s ease, color 0.18s ease;
-  }
-  .cm-rl-vo [role="tab"]:hover {
-    color: var(--foreground);
-  }
-  .cm-rl-vo [role="tab"][aria-selected="true"] {
-    background: var(--foreground);
-    color: var(--background);
-  }
-  .cm-rl-vo [role="tab"][aria-selected="true"]::after {
-    content: "";
-    position: absolute;
-    inset-inline: 8px;
-    bottom: 2px;
-    border-bottom: 2px solid var(--brand);
   }
   .cm-rl-vo #cm-vo-chips [role="tab"] {
     color: var(--terminal-muted);

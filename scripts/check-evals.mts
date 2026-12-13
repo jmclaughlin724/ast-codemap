@@ -8,15 +8,9 @@ import { REPO_ROOT } from "./generated-inputs.mts";
 import type { ClaudeEvalCase } from "./report-types.ts";
 import { ajvDraft07, validateClaudeEvalCase, validateClaudeEvalResults } from "./validators.mts";
 
-export const MCP_TOOL_PREFIX = "mcp__plugin_ast-codemap_ast-codemap__";
+const MCP_TOOL_PREFIX = "mcp__plugin_ast-codemap_ast-codemap__";
 export const EVALS_DIR = join(REPO_ROOT, "claude", "ast-codemap", "evals");
-export const EVAL_RESULTS_PATH = join(
-  REPO_ROOT,
-  "evals",
-  "claude-plugin",
-  "results",
-  "latest.json",
-);
+const EVAL_RESULTS_PATH = join(REPO_ROOT, "evals", "claude-plugin", "results", "latest.json");
 
 export function loadRegisteredMcpTools(repoRoot: string = REPO_ROOT): Set<string> {
   const toolsDir = join(repoRoot, "docs", "_generated", "tools");
@@ -121,6 +115,7 @@ export function validateEvalCases(
 export function validateEvalResults(
   resultsRaw: unknown,
   expectedCaseNames: readonly string[],
+  expectedGraders?: ReadonlyMap<string, readonly string[]>,
 ): void {
   if (!validateClaudeEvalResults(resultsRaw)) {
     throw new Error(
@@ -131,7 +126,13 @@ export function validateEvalResults(
   if (resultsRaw.partial) {
     problems.push("eval run is marked partial: true");
   }
-  const byName = new Map(resultsRaw.cases.map((entry) => [entry.name, entry]));
+  const byName = new Map<string, (typeof resultsRaw.cases)[number]>();
+  for (const entry of resultsRaw.cases) {
+    if (byName.has(entry.name)) {
+      problems.push(`duplicate eval case "${entry.name}" in results`);
+    }
+    byName.set(entry.name, entry);
+  }
   for (const expectedName of expectedCaseNames) {
     const found = byName.get(expectedName);
     if (found === undefined) {
@@ -144,16 +145,22 @@ export function validateEvalResults(
       continue;
     }
     const graderCounts = new Map<string, { passed: number; total: number; unscored: boolean }>();
+    const declaredGraders = expectedGraders?.get(expectedName);
     for (const [index, run] of withRuns.entries()) {
       if (run.error !== null) {
         problems.push(`${expectedName} run #${String(index + 1)}: error "${run.error}"`);
+      }
+      if (run.skippedPaidGraders === true) {
+        problems.push(`${expectedName} run #${String(index + 1)}: skippedPaidGraders is true`);
       }
       if (!run.passed) {
         problems.push(
           `${expectedName} run #${String(index + 1)}: passed=false (score=${String(run.score)})`,
         );
       }
+      const seenGraders = new Set<string>();
       for (const grader of run.graders) {
+        seenGraders.add(grader.name);
         const prev = graderCounts.get(grader.name) ?? {
           passed: 0,
           total: 0,
@@ -164,6 +171,15 @@ export function validateEvalResults(
           total: prev.total + 1,
           unscored: prev.unscored || !grader.scored,
         });
+      }
+      if (declaredGraders !== undefined) {
+        for (const requiredGrader of declaredGraders) {
+          if (!seenGraders.has(requiredGrader)) {
+            problems.push(
+              `${expectedName} run #${String(index + 1)}: missing declared grader "${requiredGrader}"`,
+            );
+          }
+        }
       }
     }
     for (const [graderName, stats] of graderCounts) {
@@ -180,8 +196,20 @@ export function validateEvalResults(
   }
 }
 
-export function sanitizeEvalJsonText(text: string): string {
-  return text.replaceAll(`${REPO_ROOT}/`, "").replaceAll(REPO_ROOT, ".").replaceAll(homedir(), "~");
+export function sanitizeEvalJsonText(
+  text: string,
+  repoRoot: string = REPO_ROOT,
+  userHome: string = homedir(),
+): string {
+  const repoEsc = repoRoot.replaceAll("\\", "\\\\");
+  const homeEsc = userHome.replaceAll("\\", "\\\\");
+  return text
+    .replaceAll(`${repoRoot}/`, "")
+    .replaceAll(`${repoEsc}\\\\`, "")
+    .replaceAll(repoRoot, ".")
+    .replaceAll(repoEsc, ".")
+    .replaceAll(userHome, "~")
+    .replaceAll(homeEsc, "~");
 }
 
 if (resolve(process.argv[1] ?? "") === import.meta.filename) {
@@ -199,7 +227,13 @@ if (resolve(process.argv[1] ?? "") === import.meta.filename) {
     writeFileSync(EVAL_RESULTS_PATH, effectiveText, "utf8");
   }
   const rawResults: unknown = JSON.parse(effectiveText);
-  validateEvalResults(rawResults, [...cases.keys()]);
+  const declaredByCase = new Map<string, string[]>(
+    [...cases.entries()].map(([name, spec]) => [
+      name,
+      spec.graders.filter((g) => g.arm !== "without-only").map((g) => g.name),
+    ]),
+  );
+  validateEvalResults(rawResults, [...cases.keys()], declaredByCase);
   console.log(
     `✓ Claude plugin evals verified (${String(cases.size)} cases covering ${String(registeredTools.size)} MCP tools)`,
   );

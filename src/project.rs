@@ -8,7 +8,7 @@ use pyproject_toml::PyProjectToml;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    inventory::{Manifest, ManifestKind, cached_workspaces, scan},
+    inventory::{Manifest, ManifestKind, cached_workspaces},
     repo::{Lang, Repo, rel_string},
     resolve::go,
     store::Store,
@@ -73,7 +73,7 @@ fn npm(root: &Path, rel: &str) -> Result<ManifestInfo> {
             .map(|(name, command)| Script { name, command })
             .collect();
     }
-    if raw.contains("\"bin\"") {
+    if v.other_fields.contains_key("bin") {
         let bins = deno_package_json::PackageJson::load_from_string(abs.clone(), &raw)
             .map_err(anyhow::Error::from)
             .and_then(|deno_pkg| Ok(deno_pkg.resolve_bins()?));
@@ -178,14 +178,14 @@ fn python(root: &Path, rel: &str) -> Result<ManifestInfo> {
     Ok(info)
 }
 
-fn golang(root: &Path, rel: &str, go_files: &[(String, bool)]) -> Result<ManifestInfo> {
+fn golang(root: &Path, rel: &str, main_go_files: &[String]) -> Result<ManifestInfo> {
     let text = std::fs::read_to_string(root.join(rel))?;
     let mut info = manifest(rel, ManifestKind::Go);
     info.runner = Some("go".into());
     let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
     let parsed = go::parse_go_mod(dir, &text).with_context(|| format!("parsing {rel}"))?;
     info.name = parsed.module;
-    info.entry_points = go::main_packages(root, go_files, dir)
+    info.entry_points = go::main_packages(main_go_files, dir)
         .into_iter()
         .map(|d| format!("main: {d}"))
         .collect();
@@ -193,7 +193,7 @@ fn golang(root: &Path, rel: &str, go_files: &[(String, bool)]) -> Result<Manifes
 }
 
 pub fn manifests(repo: &Repo, store: &Store) -> Result<Vec<ManifestInfo>> {
-    let found = scan(repo)?.manifests;
+    let found = crate::inventory::manifests_from_db(store.conn())?;
     manifests_from_scan(repo, store, &found)
 }
 
@@ -204,11 +204,13 @@ pub fn manifests_from_scan(
 ) -> Result<Vec<ManifestInfo>> {
     let workspaces = cached_workspaces(store.conn())?;
     let has_go = scanned.iter().any(|m| m.kind == ManifestKind::Go);
-    let go_files: Vec<(String, bool)> = if has_go {
+    let main_go_files: Vec<String> = if has_go {
         store
             .conn()
-            .prepare("SELECT path, has_tests FROM files WHERE lang = ?1 ORDER BY path")?
-            .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .prepare(
+                "SELECT path FROM files WHERE lang = ?1 AND has_tests = 0 AND go_main = 1 ORDER BY path",
+            )?
+            .query_map([Lang::Go], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?
     } else {
         Vec::new()
@@ -228,7 +230,7 @@ pub fn manifests_from_scan(
                 ManifestKind::Npm => npm(&repo.root, &m.rel),
                 ManifestKind::Cargo => Ok(cargo(&repo.root, &m.rel, &workspaces)),
                 ManifestKind::Python => python(&repo.root, &m.rel),
-                ManifestKind::Go => golang(&repo.root, &m.rel, &go_files),
+                ManifestKind::Go => golang(&repo.root, &m.rel, &main_go_files),
             }
             .unwrap_or_else(|e| ManifestInfo {
                 error: Some(format!("{e:#}")),
@@ -275,22 +277,15 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
             }
         }
     }
-    let go_files: Vec<(String, bool)> = store
+    let go_main_files: Vec<String> = store
         .conn()
         .prepare(
-            "SELECT path, has_tests FROM files WHERE lang = ?1 AND generated = 0 AND parsed = 1",
+            "SELECT path FROM files WHERE lang = ?1 AND generated = 0 AND parsed = 1 AND has_tests = 0 AND go_main = 1",
         )?
-        .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map([Lang::Go], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    if !go_files.is_empty() {
-        for dir in go::main_packages(&repo.root, &go_files, "") {
-            for (f, has_tests) in &go_files {
-                let fdir = f.rsplit_once('/').map_or(".", |(d, _)| d);
-                if fdir == dir && !*has_tests {
-                    out.insert(f.clone());
-                }
-            }
-        }
+    for f in go_main_files {
+        out.insert(f);
     }
     let mut pkg_stmt = store.conn().prepare(
         "SELECT path FROM files WHERE path = 'package.json' OR path LIKE '%/package.json' ORDER BY path",
@@ -311,7 +306,7 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
         if let Some(m) = v.main {
             raw_paths.push(m.to_string_lossy().into_owned());
         }
-        if text.contains("\"bin\"")
+        if v.other_fields.contains_key("bin")
             && let Ok(deno_pkg) =
                 deno_package_json::PackageJson::load_from_string(abs.clone(), &text)
             && let Ok(PackageJsonBins::Bins(m)) = deno_pkg.resolve_bins()

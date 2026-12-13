@@ -933,6 +933,45 @@ nav[aria-label="Pagination"] a:hover {
   color-scheme: light dark;
 }
 
+.cm-rl-bd [role="tab"],
+.cm-rl-vo [role="tab"],
+.cm-rl-vp [role="tab"] {
+  position: relative;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font: 500 11.5px/1 var(--blume-font-mono);
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 0;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.cm-rl-bd [role="tab"]:hover,
+.cm-rl-vo [role="tab"]:hover,
+.cm-rl-vp [role="tab"]:hover {
+  color: var(--foreground);
+}
+
+.cm-rl-bd [role="tab"][aria-selected="true"],
+.cm-rl-vo [role="tab"][aria-selected="true"],
+.cm-rl-vp [role="tab"][aria-selected="true"] {
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.cm-rl-bd [role="tab"][aria-selected="true"]::after,
+.cm-rl-vo [role="tab"][aria-selected="true"]::after,
+.cm-rl-vp [role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 8px;
+  bottom: 2px;
+  border-bottom: 2px solid var(--brand);
+}
+
 @media print {
   .prose pre.astro-code,
   blume-tabs pre.astro-code,

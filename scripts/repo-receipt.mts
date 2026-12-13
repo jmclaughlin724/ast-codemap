@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join, posix, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { render } from "takumi-js";
 import type { FontLoader } from "takumi-js";
 import { container, googleFonts, text } from "takumi-js/helpers";
@@ -295,6 +296,53 @@ export function formatAsciiReceipt(r: ReceiptData): string {
   return `${lines.join("\n")}\n`;
 }
 
+export function formatCouplingLabel(a: string, b: string, maxChars = 36): string {
+  const separator = " <-> ";
+  const full = `${basename(a)}${separator}${basename(b)}`;
+  if (full.length <= maxChars) {
+    return full;
+  }
+  const budget = Math.max(4, Math.floor((maxChars - separator.length) / 2));
+  const clampName = (name: string): string =>
+    name.length <= budget ? name : `${name.slice(0, budget - 1)}…`;
+  return `${clampName(basename(a))}${separator}${clampName(basename(b))}`;
+}
+
+export interface ReceiptCliOptions {
+  help: boolean;
+  allPresets: boolean;
+  preset: "react" | undefined;
+  targetDir: string | undefined;
+}
+
+export function parseReceiptArgs(argv: readonly string[]): ReceiptCliOptions {
+  const { values, positionals } = parseArgs({
+    args: [...argv],
+    strict: true,
+    allowPositionals: true,
+    options: {
+      help: { type: "boolean", short: "h", default: false },
+      "all-presets": { type: "boolean", default: false },
+      preset: { type: "string" },
+    },
+  });
+  if (values.preset !== undefined && values.preset !== "react") {
+    throw new Error(`Unknown --preset ${values.preset}; the only preset is "react".`);
+  }
+  if (positionals.length > 1) {
+    throw new Error(`Expected at most one repository path, got ${String(positionals.length)}.`);
+  }
+  if ((values["all-presets"] || values.preset !== undefined) && positionals.length > 0) {
+    throw new Error("Cannot combine --preset/--all-presets with a positional repository path.");
+  }
+  return {
+    help: values.help,
+    allPresets: values["all-presets"],
+    preset: values.preset,
+    targetDir: positionals[0],
+  };
+}
+
 function buildReceiptCard(r: ReceiptData) {
   const healthy = r.health.cycles === 0 && r.health.boundaries === 0 && r.health.unresolved === 0;
 
@@ -521,7 +569,7 @@ function buildReceiptCard(r: ReceiptData) {
                   }),
                   text(
                     r.coupling
-                      ? `${basename(r.coupling.a)} <-> ${basename(r.coupling.b)}`
+                      ? formatCouplingLabel(r.coupling.a, r.coupling.b)
                       : "No high-frequency pair",
                     {
                       color: PALETTE.ink,
@@ -596,28 +644,29 @@ async function emitReceipt(fonts: FontLoader[], receipt: ReceiptData): Promise<v
 }
 
 async function main(): Promise<void> {
-  const args = process.argv.slice(2);
+  const opts = parseReceiptArgs(process.argv.slice(2));
+  if (opts.help) {
+    console.log(
+      "Usage: oxnode ./scripts/repo-receipt.mts [--all-presets | --preset react | <repo-dir>]",
+    );
+    return;
+  }
+  if ((opts.allPresets || opts.preset !== undefined) && !existsSync(join(REACT_CORPUS, ".git"))) {
+    throw new Error(
+      `Missing ${join(REACT_CORPUS, ".git")} — run \`cargo run --release --example agent_vs_codemap\` to clone the pinned facebook/react corpus.`,
+    );
+  }
   const fonts = await googleFonts(FONT_FAMILIES);
 
-  const allPresets = args.includes("--all-presets");
-  const presetIdx = args.indexOf("--preset");
-  if (presetIdx !== -1 && args[presetIdx + 1] !== "react") {
-    throw new Error(`Unknown --preset ${String(args[presetIdx + 1])}; the only preset is "react".`);
-  }
-  if (allPresets || presetIdx !== -1) {
-    if (!existsSync(join(REACT_CORPUS, ".git"))) {
-      throw new Error(
-        `Missing ${join(REACT_CORPUS, ".git")} — run \`cargo run --release --example agent_vs_codemap\` to clone the pinned facebook/react corpus.`,
-      );
-    }
-    if (allPresets) {
+  if (opts.allPresets || opts.preset !== undefined) {
+    if (opts.allPresets) {
       await emitReceipt(fonts, collectLiveReceipt(REPO_ROOT));
     }
     await emitReceipt(fonts, collectLiveReceipt(REACT_CORPUS));
     return;
   }
 
-  const targetDir = args[0] ? resolve(args[0]) : REPO_ROOT;
+  const targetDir = opts.targetDir !== undefined ? resolve(opts.targetDir) : REPO_ROOT;
   await emitReceipt(fonts, collectLiveReceipt(targetDir));
 }
 

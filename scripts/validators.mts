@@ -1,3 +1,9 @@
+import type { PostToolUseHookInput, StopHookInput } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  FileEditInput,
+  FileWriteInput,
+  NotebookEditInput,
+} from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
@@ -32,6 +38,8 @@ import antigravityHooksSchema from "../schemas/antigravity-hooks.schema.json" wi
 import antigravityHooksManifestSchema from "../schemas/manifests/antigravity-hooks-manifest.schema.json" with { type: "json" };
 import agentPluginsMcpSchema from "../schemas/manifests/agent-plugins-mcp.schema.json" with { type: "json" };
 import antigravityPluginSchema from "../schemas/manifests/antigravity-plugin.schema.json" with { type: "json" };
+import claudeCodeHooksSchema from "../schemas/claude-code-hooks.schema.json" with { type: "json" };
+import claudeCodeToolsSchema from "../schemas/claude-code-tools.schema.json" with { type: "json" };
 import claudeCodeMarketplaceSchema from "../schemas/claude-code/marketplace.schema.json" with { type: "json" };
 import claudeCodePluginSchema from "../schemas/claude-code/plugin.schema.json" with { type: "json" };
 import claudePluginHooksSchema from "../schemas/manifests/claude-plugin-hooks.schema.json" with { type: "json" };
@@ -45,6 +53,7 @@ import cargoMetadataSchema from "../schemas/reports/cargo-metadata.schema.json" 
 import claudeBashResponseSchema from "../schemas/reports/claude-bash-response.schema.json" with { type: "json" };
 import claudeEvalCaseSchema from "../schemas/reports/claude-eval-case.schema.json" with { type: "json" };
 import claudeEvalResultsSchema from "../schemas/reports/claude-eval-results.schema.json" with { type: "json" };
+import claudePluginListSchema from "../schemas/reports/claude-plugin-list.schema.json" with { type: "json" };
 import differentialReportSchema from "../schemas/reports/differential-sync.schema.json" with { type: "json" };
 import goListPackageSchema from "../schemas/reports/go-list-package.schema.json" with { type: "json" };
 import corpusOracleReportSchema from "../schemas/reports/corpus-oracle.schema.json" with { type: "json" };
@@ -55,8 +64,10 @@ import resourcesReportSchema from "../schemas/reports/resources.schema.json" wit
 import benchReportSchema from "../schemas/reports/headless-agent-benchmarks.schema.json" with { type: "json" };
 import marketingManifestSchema from "../schemas/reports/marketing-manifest.schema.json" with { type: "json" };
 import networkxPageRankSchema from "../schemas/reports/networkx-pagerank.schema.json" with { type: "json" };
+import npmPackageManifestSchema from "../schemas/reports/npm-package-manifest.schema.json" with { type: "json" };
 import ogManifestSchema from "../schemas/reports/og-manifest.schema.json" with { type: "json" };
 import oracleReportSchema from "../schemas/reports/oracle-measurements.schema.json" with { type: "json" };
+import oxcgenInspectSchema from "../schemas/reports/oxcgen-inspect.schema.json" with { type: "json" };
 import releaseStampSchema from "../schemas/reports/release-stamp.schema.json" with { type: "json" };
 import visualWidgetsSchema from "../schemas/reports/visual-widgets.schema.json" with { type: "json" };
 import type {
@@ -67,6 +78,7 @@ import type {
   CargoMetadata,
   ClaudeEvalCase,
   ClaudeEvalResults,
+  ClaudePluginList,
   DifferentialReport,
   GoListPackage,
   HermesUsage,
@@ -74,8 +86,10 @@ import type {
   CorpusOracleReport,
   MarketingManifest,
   NetworkxPageRank,
+  NpmPackageManifest,
   OgManifest,
   OracleReport,
+  OxcgenInspectReport,
   ReleaseStamp,
   ResourcesReport,
   RuffGraph,
@@ -85,10 +99,9 @@ export const ajv2020 = new Ajv2020({ allErrors: true });
 addFormats(ajv2020);
 export const ajvDraft07 = new Ajv({ allErrors: true, keywords: ["example"] });
 addFormats(ajvDraft07);
-const isUnsignedInt = (value: number): boolean => Number.isInteger(value) && value >= 0;
-ajvDraft07.addFormat("uint", { type: "number", validate: isUnsignedInt });
-ajvDraft07.addFormat("uint64", { type: "number", validate: isUnsignedInt });
 ajvDraft07.addSchema(antigravityHooksSchema, "antigravity-hooks");
+ajvDraft07.addSchema(claudeCodeHooksSchema, "hooks");
+ajvDraft07.addSchema(claudeCodeToolsSchema, "tools");
 
 export const validateRepoMap = ajv2020.compile<RepoMapOutput>(repoMapOutputSchema);
 export const validateDiagnostics = ajv2020.compile<DiagnosticsOutput>(diagnosticsOutputSchema);
@@ -143,9 +156,26 @@ export const validateAgyPluginList = ajvDraft07.compile<AgyPluginList>(agyPlugin
 export const validateCargoMetadata = ajvDraft07.compile<CargoMetadata>(cargoMetadataSchema);
 export const validateBashToolResponse =
   ajvDraft07.compile<BashToolResponse>(claudeBashResponseSchema);
+export const validatePostToolUseHookInput = ajvDraft07.compile<PostToolUseHookInput>({
+  $ref: "hooks#/definitions/PostToolUseHookInput",
+});
+export const validateStopHookInput = ajvDraft07.compile<StopHookInput>({
+  $ref: "hooks#/definitions/StopHookInput",
+});
+export const validateFileEditInput = ajvDraft07.compile<FileEditInput>({
+  $ref: "tools#/definitions/FileEditInput",
+});
+export const validateFileWriteInput = ajvDraft07.compile<FileWriteInput>({
+  $ref: "tools#/definitions/FileWriteInput",
+});
+export const validateNotebookEditInput = ajvDraft07.compile<NotebookEditInput>({
+  $ref: "tools#/definitions/NotebookEditInput",
+});
 export const validateClaudeEvalCase = ajvDraft07.compile<ClaudeEvalCase>(claudeEvalCaseSchema);
 export const validateClaudeEvalResults =
   ajvDraft07.compile<ClaudeEvalResults>(claudeEvalResultsSchema);
+export const validateClaudePluginList =
+  ajvDraft07.compile<ClaudePluginList>(claudePluginListSchema);
 export const validateHermesUsage = ajvDraft07.compile<HermesUsage>(hermesUsageSchema);
 export const validateReleaseStamp = ajvDraft07.compile<ReleaseStamp>(releaseStampSchema);
 export const validateVisualWidgets = ajv2020.compile<VisualWidgets>(visualWidgetsSchema);
@@ -190,3 +220,7 @@ export const validateResourcesReport = ajvDraft07.compile<ResourcesReport>(resou
 export const validateDifferentialReport =
   ajvDraft07.compile<DifferentialReport>(differentialReportSchema);
 export const validateGoListPackage = ajvDraft07.compile<GoListPackage>(goListPackageSchema);
+export const validateOxcgenInspectReport =
+  ajvDraft07.compile<OxcgenInspectReport>(oxcgenInspectSchema);
+export const validateNpmPackageManifest =
+  ajvDraft07.compile<NpmPackageManifest>(npmPackageManifestSchema);

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { addDetail } from "../components/scripts/benchmark-content.ts";
 import {
   EXTRA_GIT_EXCLUDES,
   antigravityPluginDir,
@@ -12,6 +13,7 @@ import {
   cleanupBenchPluginDirs,
   sanitizeHostPaths,
   stageAntigravityPlugin,
+  summarizeAgent,
 } from "./bench-headless-agents.mts";
 import { REPO_ROOT } from "./generated-inputs.mts";
 import { validateAntigravityPlugin } from "./validators.mts";
@@ -117,4 +119,62 @@ void test("sanitizeHostPaths strips absolute corpus and home paths from benchmar
     { prefix: home, replacement: "~" },
   ]);
   assert.equal(output, "See [Pipeline.ts](src/Pipeline.ts) in .");
+});
+
+void test("summarizeAgent produces finite zero aggregates when completed_task_count is 0", () => {
+  const summary = summarizeAgent(
+    "codex",
+    "codex-cli 0.177.3",
+    {
+      default: new Map([
+        [
+          "blast_radius",
+          {
+            agent: "codex",
+            mode: "default",
+            task: "blast_radius",
+            total_tokens: 1000,
+            fresh_tokens: 400,
+            fresh_input_tokens: 300,
+            cached_input_tokens: 600,
+            output_tokens: 100,
+            turns: 3,
+            tool_calls: 2,
+            codemap_tool_calls: 0,
+            duration_ms: 1500,
+          },
+        ],
+      ]),
+      codemap: new Map(),
+    },
+    undefined,
+  );
+  assert.equal(summary.completed_task_count, 0);
+  assert.equal(Number.isFinite(summary.aggregate.total_reduction_pct), true);
+  assert.equal(Number.isFinite(summary.aggregate.total_ratio), true);
+  assert.equal(Number.isFinite(summary.aggregate.fresh_reduction_pct), true);
+  assert.equal(Number.isFinite(summary.aggregate.fresh_ratio), true);
+  assert.equal(summary.aggregate.total_reduction_pct, 0);
+  assert.equal(summary.aggregate.total_ratio, 0);
+  assert.equal(summary.aggregate.fresh_reduction_pct, 0);
+  assert.equal(summary.aggregate.fresh_ratio, 0);
+});
+
+void test("benchmark-content addDetail handles Hermes runs without tool_calls", () => {
+  const total = addDetail(
+    { freshInput: 10, cached: 20, output: 5, toolCalls: 3 },
+    {
+      agent: "hermes",
+      mode: "codemap",
+      task: "blast_radius",
+      total_tokens: 150,
+      fresh_tokens: 50,
+      fresh_input_tokens: 40,
+      cached_input_tokens: 100,
+      output_tokens: 10,
+      turns: 2,
+      duration_ms: 800,
+    },
+  );
+  assert.deepEqual(total, { freshInput: 50, cached: 120, output: 15, toolCalls: 3 });
 });

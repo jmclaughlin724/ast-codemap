@@ -57,6 +57,7 @@ import {
   validateClaudeCodeMarketplace,
   validateClaudeCodePlugin,
   validateClaudePluginHooks,
+  validateClaudePluginList,
   validateCodexPluginHooks,
   validateDiagnostics,
   validateGlamaServer,
@@ -251,30 +252,38 @@ const WORD_SEGMENTER = new Intl.Segmenter("en", { granularity: "word" });
 const EXPECTED_BENCH_AGENTS: readonly AgentId[] = ["claude", "codex", "antigravity", "hermes"];
 const EXPECTED_BENCH_TASKS: readonly TaskId[] = ["blast_radius", "package_map", "symbol_lookup"];
 
-export const VERIFY_NPM_SCRIPTS: readonly string[] = [
-  "types",
+const VERIFY_PARALLEL_TS_SCRIPTS = [
   "format:check",
   "lint",
   "typecheck",
   "check:deps",
   "check:oxcgen",
-  "check:comments",
-  "check:restricted-syntax",
   "check:schemas",
-  "check:hooks",
   "check:oracles",
   "check:scripts",
   "check:evals",
+] as const;
+
+const VERIFY_DOCS_COMMANDS: readonly (readonly [script: string, args: readonly string[]])[] = [
+  ["doctor", ["blume", "doctor"]],
+  ["check", ["blume", "check"]],
+  ["validate", ["blume", "validate"]],
+  ["build", ["blume", "build"]],
+  ["audit", ["blume", "audit"]],
+  ["check:html", ["npm", "run", "check:html"]],
+  ["check:docs-a11y", ["npm", "run", "check:docs-a11y"]],
+];
+
+export const VERIFY_NPM_SCRIPTS: readonly string[] = [
+  "types",
+  ...VERIFY_PARALLEL_TS_SCRIPTS,
+  "check:comments",
+  "check:restricted-syntax",
+  "check:hooks",
   "check:mcp-inspector",
   "check:repository",
   "check:diagnostics",
-  "doctor",
-  "check",
-  "validate",
-  "build",
-  "audit",
-  "check:html",
-  "check:docs-a11y",
+  ...VERIFY_DOCS_COMMANDS.map(([script]) => script),
 ];
 
 function verifyStampedManifest<T extends OgManifest | MarketingManifest>(
@@ -608,17 +617,25 @@ function latestReleaseTag(rev: "HEAD" | "HEAD^"): string {
 
 function pinnedMarketplaces(tag: string): { file: string; manifest: object }[] {
   const sha = execFileSync("git", ["rev-list", "-n", "1", tag], CAPTURE).trim();
-  const folders =
+  const hasPluginFolders =
     spawnSync(
       "git",
       ["cat-file", "-e", `${tag}:claude/ast-codemap/.claude-plugin/plugin.json`],
       QUIET,
     ).status === 0;
+  if (!hasPluginFolders) {
+    throw new Error(
+      `Release tag ${tag} lacks claude/ast-codemap/.claude-plugin/plugin.json; pre-plugin-folder tags are unsupported`,
+    );
+  }
   const url = `https://github.com/${GITHUB.owner}/${GITHUB.repo}.git`;
-  const source = (folder: string): object =>
-    folders
-      ? { source: "git-subdir", url, path: folder, ref: tag, sha }
-      : { source: "url", url, ref: tag, sha };
+  const source = (folder: string): object => ({
+    source: "git-subdir",
+    url,
+    path: folder,
+    ref: tag,
+    sha,
+  });
   const description =
     "Give AI coding agents AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.";
   return [
@@ -761,7 +778,10 @@ function replaceServerRegistryVersion(relPath: string, version: string): void {
 
 function prepareReleaseFiles(version: string): void {
   validateChangelog(version);
-  const previousVersion = readPluginVersion();
+  const currentPluginVersion = readPluginVersion();
+  const latestTag = latestReleaseTag("HEAD");
+  const latestVersion = latestTag.startsWith("v") ? latestTag.slice(1) : latestTag;
+  const previousVersion = currentPluginVersion === version ? latestVersion : currentPluginVersion;
 
   replaceVersionInFile("Cargo.toml", (raw) => {
     let inPackage = false;
@@ -1167,6 +1187,7 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
     console.log(`✓ ./scripts/codemap --version -> ${verOut}`);
 
     await runAsync("npm", ["run", "check:comments"]);
+    await runAsync("npm", ["run", "check:hooks"]);
     await runAsync("npm", ["run", "check:mcp-inspector"]);
   })();
 
@@ -1185,25 +1206,23 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
 
   const tsAndDocsTrack = (async (): Promise<void> => {
     await Promise.all([
-      ...[
-        "format:check",
-        "lint",
-        "typecheck",
-        "check:deps",
-        "check:oxcgen",
-        "check:schemas",
-        "check:hooks",
-        "check:oracles",
-        "check:scripts",
-        "check:evals",
-      ].map((script) => runAsync("npm", ["run", script])),
+      ...VERIFY_PARALLEL_TS_SCRIPTS.map((script) => runAsync("npm", ["run", script])),
       runAsync("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"]),
       runAsync("mcp-publisher", ["validate"]),
       runAsync("actionlint", []),
       runAsync("zizmor", ["--persona", "pedantic", ".github/workflows"]),
+      runAsync("shellcheck", ["--severity=warning", "scripts/codemap", "scripts/install.sh"]),
     ]);
-    await ["doctor", "check", "validate", "build", "audit", "check:html", "check:docs-a11y"].reduce(
-      (chain, script) => chain.then(() => runAsync("npm", ["run", script])),
+    await VERIFY_DOCS_COMMANDS.reduce(
+      (chain, [, [cmd, ...args]]) =>
+        chain.then(() => {
+          if (cmd === undefined) {
+            return Promise.resolve();
+          }
+          return cmd === "blume"
+            ? runAsync("npx", ["--no-install", "blume", ...args])
+            : runAsync(cmd, args);
+        }),
       Promise.resolve(),
     );
   })();
@@ -1230,9 +1249,11 @@ interface WaitWorkflowArgs {
   dispatchInputs?: { [input: string]: string };
   minCreatedAtMs: number;
   timeoutMs?: number;
+  pollIntervalMs?: number;
+  dispatchDelayMs?: number;
 }
 
-async function waitForWorkflowRun({
+export async function waitForWorkflowRun({
   octokit,
   workflowFile,
   sha,
@@ -1240,9 +1261,12 @@ async function waitForWorkflowRun({
   dispatchInputs,
   minCreatedAtMs,
   timeoutMs = 25 * 60_000,
+  pollIntervalMs = 10_000,
+  dispatchDelayMs = 30_000,
 }: WaitWorkflowArgs) {
   const start = Date.now();
   let dispatched = false;
+  let activeSha = sha;
   let activeRunId: number | null = null;
   let queuedSinceMs: number | null = null;
   const dispatchRequest = {
@@ -1262,7 +1286,7 @@ async function waitForWorkflowRun({
     const listed = await octokit.rest.actions.listWorkflowRuns({
       ...GITHUB,
       workflow_id: workflowFile,
-      head_sha: sha,
+      head_sha: activeSha,
       per_page: 30,
     });
     const runs = listed.data.workflow_runs.filter(
@@ -1283,13 +1307,15 @@ async function waitForWorkflowRun({
     }
 
     if (!candidate) {
-      if (!dispatched && Date.now() - start > 30_000) {
+      if (!dispatched && Date.now() - start >= dispatchDelayMs) {
         console.log(`Dispatching ${workflowFile} on ${dispatchRef}…`);
+        const refCommit = await octokit.rest.repos.getCommit({ ...GITHUB, ref: dispatchRef });
         await octokit.rest.actions.createWorkflowDispatch(dispatchRequest);
+        activeSha = refCommit.data.sha;
         dispatched = true;
         queuedSinceMs = Date.now();
       }
-      await setTimeout(10_000);
+      await setTimeout(pollIntervalMs);
       return poll();
     }
 
@@ -1676,24 +1702,27 @@ export function assertInstalledAgyVersions(
 }
 
 export function assertClaudePluginVersions(
-  listOutput: string,
+  listedRaw: unknown,
   expected: readonly { id: string; version: string }[],
 ): void {
-  const blocks = listOutput.split("❯");
+  if (!validateClaudePluginList(listedRaw)) {
+    throw new Error(
+      `claude plugin list --json fails schema: ${ajvDraft07.errorsText(validateClaudePluginList.errors)}`,
+    );
+  }
   for (const target of expected) {
-    const block = blocks.find((part) => part.includes(target.id));
-    if (block === undefined) {
+    const matches = listedRaw.filter((entry) => entry.id === target.id);
+    const preferred = matches.find((entry) => entry.scope === "user") ?? matches[0];
+    if (preferred === undefined) {
       throw new Error(`Claude Code plugin "${target.id}" is not listed after sync`);
     }
-    if (!block.includes(`Version: ${target.version}`)) {
+    if (preferred.version !== target.version) {
       throw new Error(
-        `Claude Code plugin "${target.id}" did not update to Version: ${target.version}:\n${block.trim()}`,
+        `Claude Code plugin "${target.id}" installed version is ${String(preferred.version)}, expected ${target.version}`,
       );
     }
-    if (!block.includes("enabled")) {
-      throw new Error(
-        `Claude Code plugin "${target.id}" is not enabled after sync:\n${block.trim()}`,
-      );
+    if (!preferred.enabled) {
+      throw new Error(`Claude Code plugin "${target.id}" is not enabled after sync`);
     }
   }
 }
@@ -1756,6 +1785,16 @@ async function syncAntigravityPlugins(
   );
 }
 
+function lineListHasToken(output: string, token: string): boolean {
+  return output.split("\n").some((line) =>
+    line
+      .trim()
+      .split(" ")
+      .filter((part) => part.length > 0)
+      .some((part) => part === token),
+  );
+}
+
 function syncClaudePlugins(astVersion: string, oxcgenVersion: string): void {
   if (!hasCommand("claude")) {
     return;
@@ -1765,21 +1804,30 @@ function syncClaudePlugins(astVersion: string, oxcgenVersion: string): void {
     ["ast-codemap", `${GITHUB.owner}/${GITHUB.repo}`],
     ["oxcgen", `${GITHUB.owner}/oxcgen`],
   ] as const) {
-    if (marketplaces.includes(name)) {
+    if (lineListHasToken(marketplaces, name)) {
       execFileSync("claude", ["plugin", "marketplace", "update", name], INHERIT);
     } else {
       execFileSync("claude", ["plugin", "marketplace", "add", repoRef], INHERIT);
     }
   }
-  const installed = execFileSync("claude", ["plugin", "list"], CAPTURE);
+  const installedRaw: unknown = JSON.parse(
+    execFileSync("claude", ["plugin", "list", "--json"], CAPTURE),
+  );
+  if (!validateClaudePluginList(installedRaw)) {
+    throw new Error(
+      `claude plugin list --json fails schema: ${ajvDraft07.errorsText(validateClaudePluginList.errors)}`,
+    );
+  }
   for (const pluginId of ["ast-codemap@ast-codemap", "oxcgen@oxcgen"]) {
-    if (installed.includes(pluginId)) {
+    if (installedRaw.some((entry) => entry.id === pluginId)) {
       execFileSync("claude", ["plugin", "update", pluginId, "--yes"], INHERIT);
     } else {
       execFileSync("claude", ["plugin", "install", pluginId], INHERIT);
     }
   }
-  const verifiedList = execFileSync("claude", ["plugin", "list"], CAPTURE);
+  const verifiedList: unknown = JSON.parse(
+    execFileSync("claude", ["plugin", "list", "--json"], CAPTURE),
+  );
   assertClaudePluginVersions(verifiedList, [
     { id: "ast-codemap@ast-codemap", version: astVersion },
     { id: "oxcgen@oxcgen", version: oxcgenVersion },
@@ -1803,7 +1851,7 @@ function syncCodexPlugins(astVersion: string, oxcgenVersion: string): void {
     ],
     ["oxcgen", `https://github.com/${GITHUB.owner}/oxcgen.git`, "oxcgen@oxcgen", oxcgenVersion],
   ] as const) {
-    if (marketplaces.includes(name)) {
+    if (lineListHasToken(marketplaces, name)) {
       execFileSync("codex", ["plugin", "marketplace", "upgrade", name], INHERIT);
     } else {
       execFileSync("codex", ["plugin", "marketplace", "add", gitUrl], INHERIT);
@@ -1885,13 +1933,23 @@ async function syncDogfoodTools(
     })
   ).data.sha;
 
-  const pkgDiskRaw = readFileSync(join(REPO_ROOT, "package.json"), "utf8");
-  const installedOxcgenSpec = pkgDiskRaw.includes(`"oxcgen": "^${npmOxcgenVersion}"`)
-    ? `^${npmOxcgenVersion}`
-    : pkgDiskRaw.includes(`"oxcgen": "${npmOxcgenVersion}"`)
-      ? npmOxcgenVersion
-      : packageJson.devDependencies.oxcgen;
-  if (!installedOxcgenSpec.includes(npmOxcgenVersion)) {
+  const pkgOnDisk: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
+  const devDeps =
+    typeof pkgOnDisk === "object" &&
+    pkgOnDisk !== null &&
+    "devDependencies" in pkgOnDisk &&
+    typeof pkgOnDisk.devDependencies === "object" &&
+    pkgOnDisk.devDependencies !== null
+      ? new Map<string, unknown>(Object.entries(pkgOnDisk.devDependencies))
+      : undefined;
+  const diskOxcgen = devDeps?.get("oxcgen");
+  const installedOxcgenSpec =
+    typeof diskOxcgen === "string" ? diskOxcgen : packageJson.devDependencies.oxcgen;
+  const normalizedOxcgenSpec =
+    installedOxcgenSpec.startsWith("^") || installedOxcgenSpec.startsWith("~")
+      ? installedOxcgenSpec.slice(1)
+      : installedOxcgenSpec;
+  if (normalizedOxcgenSpec !== npmOxcgenVersion) {
     console.log(
       `ℹ Newer published oxcgen@${npmOxcgenVersion} available on npm (package.json has ${installedOxcgenSpec}); run \`npm run dogfood:sync -- --update-npm\` to bump.`,
     );

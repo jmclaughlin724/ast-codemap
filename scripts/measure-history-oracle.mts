@@ -2,7 +2,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { format } from "oxfmt";
 import { codemapVersion, indexFull, ownershipOf } from "./codemap-queries.mts";
 import { BENCH_ROOT, corpusByName, ensureCorpus } from "./corpora.mts";
@@ -25,18 +25,20 @@ const CODEOWNERS_CLI = join(TOOLS, "codeowners");
 const CODEOWNERS_BATCH = 500;
 const HISTORY_CORPORA = ["requests", "gh-cli"];
 
-for (const [path, install] of [
-  [
-    CODE_MAAT,
-    `curl -fsSL -o ${CODE_MAAT} https://github.com/adamtornhill/code-maat/releases/download/v${CODE_MAAT_VERSION}/code-maat-${CODE_MAAT_VERSION}-standalone.jar`,
-  ],
-  [
-    CODEOWNERS_CLI,
-    `GOBIN=${TOOLS} go install github.com/hmarr/codeowners/cmd/codeowners@${CODEOWNERS_VERSION}`,
-  ],
-]) {
-  if (path !== undefined && !existsSync(path)) {
-    throw new Error(`${path} is missing; run \`${String(install)}\``);
+function ensureHistoryTools(): void {
+  for (const [path, install] of [
+    [
+      CODE_MAAT,
+      `curl -fsSL -o ${CODE_MAAT} https://github.com/adamtornhill/code-maat/releases/download/v${CODE_MAAT_VERSION}/code-maat-${CODE_MAAT_VERSION}-standalone.jar`,
+    ],
+    [
+      CODEOWNERS_CLI,
+      `GOBIN=${TOOLS} go install github.com/hmarr/codeowners/cmd/codeowners@${CODEOWNERS_VERSION}`,
+    ],
+  ]) {
+    if (path !== undefined && !existsSync(path)) {
+      throw new Error(`${path} is missing; run \`${String(install)}\``);
+    }
   }
 }
 
@@ -50,6 +52,39 @@ function tracked(dir: string): string[] {
     .toSorted();
 }
 
+export function parseCsvRow(row: string): string[] {
+  const fields: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < row.length; i += 1) {
+    const ch = row[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (row[i + 1] === '"') {
+          current += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else if (ch !== undefined) {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      fields.push(current);
+      current = "";
+    } else if (ch !== undefined) {
+      current += ch;
+    }
+  }
+  if (inQuotes) {
+    throw new Error(`unterminated quoted CSV field: ${row}`);
+  }
+  fields.push(current);
+  return fields;
+}
+
 function codeMaat(log: string, analysis: string, columns: number): string[][] {
   const output = execFileSync(
     "java",
@@ -60,13 +95,13 @@ function codeMaat(log: string, analysis: string, columns: number): string[][] {
     },
   );
   const [header, ...rows] = output.split("\n").filter((line) => line !== "");
-  if (header === undefined || header.split(",").length !== columns) {
+  if (header === undefined || parseCsvRow(header).length !== columns) {
     throw new Error(
       `code-maat ${analysis} printed no ${String(columns)}-column header: ${output.slice(0, 200)}`,
     );
   }
   return rows.map((row) => {
-    const fields = row.split(",");
+    const fields = parseCsvRow(row);
     if (fields.length !== columns) {
       throw new Error(
         `code-maat ${analysis} printed a row that is not ${String(columns)} fields: ${row}`,
@@ -88,7 +123,7 @@ function codeownersCli(dir: string, files: string[]): Set<string> {
   const keys = new Set<string>();
   for (let start = 0; start < files.length; start += CODEOWNERS_BATCH) {
     const batch = files.slice(start, start + CODEOWNERS_BATCH);
-    const lines = execFileSync(CODEOWNERS_CLI, batch, {
+    const lines = execFileSync(CODEOWNERS_CLI, ["--", ...batch], {
       cwd: dir,
       encoding: "utf8",
       maxBuffer: MAX_OUTPUT_BYTES,
@@ -205,53 +240,60 @@ function historyCorpus(dir: string, name: string): CorpusOracleComparison[] {
   return comparisons;
 }
 
-const corpora: CorpusOracleCorpus[] = HISTORY_CORPORA.map((name) => {
-  const corpus = corpusByName(name);
-  const dir = ensureCorpus(corpus);
-  indexFull(dir);
-  return {
-    name: corpus.name,
-    repo: corpus.repo,
-    commit: corpus.commit,
-    language: corpus.language,
-    tracked_files: tracked(dir).length,
-    comparisons: historyCorpus(dir, corpus.name),
-  };
-});
+async function main(): Promise<void> {
+  ensureHistoryTools();
+  const corpora: CorpusOracleCorpus[] = HISTORY_CORPORA.map((name) => {
+    const corpus = corpusByName(name);
+    const dir = ensureCorpus(corpus);
+    indexFull(dir);
+    return {
+      name: corpus.name,
+      repo: corpus.repo,
+      commit: corpus.commit,
+      language: corpus.language,
+      tracked_files: tracked(dir).length,
+      comparisons: historyCorpus(dir, corpus.name),
+    };
+  });
 
-const report: CorpusOracleReport = {
-  generated_at: new Date().toISOString(),
-  codemap_version: codemapVersion(),
-  corpora,
-  gates: [],
-};
-report.gates = gateMetrics(
-  HISTORY_FLOORS,
-  new Map(
-    corpora.flatMap((corpus) =>
-      corpus.comparisons.flatMap((entry) =>
-        scoreMetrics(`${corpus.name}.${entry.metric}`, entry.comparison),
+  const report: CorpusOracleReport = {
+    generated_at: new Date().toISOString(),
+    codemap_version: codemapVersion(),
+    corpora,
+    gates: [],
+  };
+  report.gates = gateMetrics(
+    HISTORY_FLOORS,
+    new Map(
+      corpora.flatMap((corpus) =>
+        corpus.comparisons.flatMap((entry) =>
+          scoreMetrics(`${corpus.name}.${entry.metric}`, entry.comparison),
+        ),
       ),
     ),
-  ),
-);
-if (!validateCorpusOracleReport(report)) {
-  throw new Error(
-    `history oracle report fails its schema: ${ajv2020.errorsText(validateCorpusOracleReport.errors)}`,
   );
+  if (!validateCorpusOracleReport(report)) {
+    throw new Error(
+      `history oracle report fails its schema: ${ajv2020.errorsText(validateCorpusOracleReport.errors)}`,
+    );
+  }
+  const formatted = await format(OUT_FILE, JSON.stringify(report));
+  if (formatted.errors.length > 0) {
+    throw new Error(`oxfmt could not format ${OUT_FILE}: ${JSON.stringify(formatted.errors)}`);
+  }
+  writeFileSync(OUT_FILE, formatted.code);
+  console.log(`wrote ${OUT_FILE}`);
+  const failed = report.gates.filter((gate) => !gate.passed);
+  for (const gate of failed) {
+    console.error(
+      `history oracle gate ${gate.metric}: measured ${String(gate.measured)}, floor ${gate.floor === null ? "none recorded in scripts/oracle-floors.mts" : String(gate.floor)}`,
+    );
+  }
+  if (failed.length > 0) {
+    process.exitCode = 1;
+  }
 }
-const formatted = await format(OUT_FILE, JSON.stringify(report));
-if (formatted.errors.length > 0) {
-  throw new Error(`oxfmt could not format ${OUT_FILE}: ${JSON.stringify(formatted.errors)}`);
-}
-writeFileSync(OUT_FILE, formatted.code);
-console.log(`wrote ${OUT_FILE}`);
-const failed = report.gates.filter((gate) => !gate.passed);
-for (const gate of failed) {
-  console.error(
-    `history oracle gate ${gate.metric}: measured ${String(gate.measured)}, floor ${gate.floor === null ? "none recorded in scripts/oracle-floors.mts" : String(gate.floor)}`,
-  );
-}
-if (failed.length > 0) {
-  process.exitCode = 1;
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
+  await main();
 }

@@ -16,7 +16,7 @@ import { agentRuns, taskRuns, type CompleteRuns } from "./benchmark-content.ts";
 import { COUNT, DOLLARS, MULTIPLE, PERCENT, SECONDS, change, quotient } from "./format.ts";
 import { report } from "./measurements.ts";
 
-export const NOT_RECORDED = "not recorded";
+const NOT_RECORDED = "not recorded";
 const NOT_RUN = "not run";
 
 function speed(defaultMs: number, codemapMs: number, what: string): string {

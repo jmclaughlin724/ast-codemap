@@ -1,4 +1,10 @@
-import { onComponentPage, requiredAttribute, requiredElement } from "./tab-fields.ts";
+import {
+  markSelected,
+  nextTabForKey,
+  onComponentPage,
+  requiredAttribute,
+  requiredElement,
+} from "./tab-fields.ts";
 
 const COPIED_MS = 1800;
 
@@ -33,6 +39,7 @@ onComponentPage("[data-cm-prompt-root]", (root) => {
   let activeTab = firstTab;
   let activeShortName = requiredAttribute(firstTab, "data-cm-short-name");
   let copyTimer = 0;
+  let copySeq = 0;
 
   function resetCopyState(): void {
     window.clearTimeout(copyTimer);
@@ -44,14 +51,11 @@ onComponentPage("[data-cm-prompt-root]", (root) => {
   }
 
   function selectAgent(tab: Element, focusTab: boolean): void {
+    copySeq += 1;
     activeTab = tab;
     activeShortName = requiredAttribute(tab, "data-cm-short-name");
     const agentId = requiredAttribute(tab, "data-cm-agent-tab");
-    for (const candidate of tabs) {
-      const selected = candidate === tab;
-      candidate.setAttribute("aria-selected", String(selected));
-      candidate.setAttribute("tabindex", selected ? "0" : "-1");
-    }
+    markSelected(root, "[data-cm-agent-tab]", "data-cm-agent-tab", agentId);
     if (focusTab && tab instanceof HTMLElement) {
       tab.focus();
     }
@@ -66,10 +70,16 @@ onComponentPage("[data-cm-prompt-root]", (root) => {
   }
 
   async function copyPrompt(): Promise<void> {
+    copySeq += 1;
+    const seq = copySeq;
     const agentId = requiredAttribute(activeTab, "data-cm-agent-tab");
+    const targetShortName = activeShortName;
     try {
       await navigator.clipboard.writeText(promptText(root, agentId));
     } catch (error: unknown) {
+      if (seq !== copySeq) {
+        return;
+      }
       copyLabel.textContent = "Copy failed";
       termCopyLabel.textContent = "Copy failed";
       console.error("Setup prompt copy failed", error);
@@ -77,7 +87,10 @@ onComponentPage("[data-cm-prompt-root]", (root) => {
       copyTimer = window.setTimeout(resetCopyState, COPIED_MS);
       return;
     }
-    copyLabel.textContent = `Copied ${activeShortName} prompt`;
+    if (seq !== copySeq) {
+      return;
+    }
+    copyLabel.textContent = `Copied ${targetShortName} prompt`;
     copyIcon.classList.add("hidden");
     checkIcon.classList.remove("hidden");
     termCopyLabel.textContent = "Copied";
@@ -85,7 +98,7 @@ onComponentPage("[data-cm-prompt-root]", (root) => {
     copyTimer = window.setTimeout(resetCopyState, COPIED_MS);
   }
 
-  tabs.forEach((tab, index) => {
+  for (const tab of tabs) {
     tab.addEventListener("click", () => {
       selectAgent(tab, false);
     });
@@ -93,20 +106,13 @@ onComponentPage("[data-cm-prompt-root]", (root) => {
       if (!(event instanceof KeyboardEvent)) {
         return;
       }
-      const lastIndex = tabs.length - 1;
-      const nextIndex = new Map<string, number>([
-        ["ArrowRight", index === lastIndex ? 0 : index + 1],
-        ["ArrowLeft", index === 0 ? lastIndex : index - 1],
-        ["Home", 0],
-        ["End", lastIndex],
-      ]).get(event.key);
-      const next = nextIndex === undefined ? undefined : tabs[nextIndex];
+      const next = nextTabForKey(tabs, tab, event.key);
       if (next !== undefined) {
         event.preventDefault();
         selectAgent(next, true);
       }
     });
-  });
+  }
   copyButton.addEventListener("click", () => {
     void copyPrompt();
   });

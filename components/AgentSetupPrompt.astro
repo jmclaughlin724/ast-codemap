@@ -1,7 +1,6 @@
 ---
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { withBase } from "blume/components/islands/base-path.ts";
+import readmeSource from "../README.md?raw";
 import antigravityHooks from "../antigravity/ast-codemap/hooks.json";
 import claudeHooks from "../claude/ast-codemap/hooks/hooks.json";
 import codexHooks from "../codex/ast-codemap/hooks/hooks.json";
@@ -16,8 +15,6 @@ const uid = id ?? (compact ? "cmp-setup-compact" : "cmp-setup");
 const antigravityEventCount = new Set(
   Object.values(antigravityHooks).flatMap((group) => Object.keys(group)),
 ).size;
-
-const readmeSource = readFileSync(join(process.cwd(), "README.md"), "utf8");
 
 function readReadmePrompt(heading: string): string {
   const anchor = readmeSource.indexOf(heading);
@@ -207,67 +204,71 @@ const initial = AGENTS[0];
     ))}
   </div>
 
-  <details open={!compact} class="group/ap mt-4">
-    <summary class="co-mono inline-flex cursor-pointer list-none items-center gap-2 text-[12px] text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
-      <svg
-        viewBox="0 0 24 24"
-        width="14"
-        height="14"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-        class="transition-transform duration-150 group-open/ap:rotate-90"
-      >
-        <path d="m9 18 6-6-6-6"></path>
-      </svg>
-      <span data-cm-prompt-summary-label>View {initial.shortName} prompt text</span>
-    </summary>
+  <div
+    id={`${uid}-panel`}
+    role="tabpanel"
+    aria-labelledby={`${uid}-tab-${initial.id}`}
+    data-cm-prompt-panel
+    class="mt-4"
+  >
+    <details open={!compact} class="group/ap">
+      <summary class="co-mono inline-flex cursor-pointer list-none items-center gap-2 text-[12px] text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <svg
+          viewBox="0 0 24 24"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+          class="transition-transform duration-150 group-open/ap:rotate-90"
+        >
+          <path d="m9 18 6-6-6-6"></path>
+        </svg>
+        <span data-cm-prompt-summary-label>View {initial.shortName} prompt text</span>
+      </summary>
 
-    <div
-      id={`${uid}-panel`}
-      role="tabpanel"
-      aria-labelledby={`${uid}-tab-${initial.id}`}
-      data-cm-prompt-panel
-      class="mt-3 overflow-hidden rounded-[12px] border border-terminal-line bg-terminal text-terminal-foreground shadow-[0_18px_40px_-28px_rgb(0_0_0/0.55)]"
-    >
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-terminal-line px-4 py-2">
-        <span class="co-mono inline-flex min-w-0 items-center gap-2 text-[11.5px] text-terminal-foreground">
-          <img
-            src={initial.icon}
-            alt=""
-            width="14"
-            height="14"
-            data-no-zoom
-            data-cm-prompt-term-icon
-            class="pointer-events-none size-3.5 shrink-0 select-none"
-          />
-          <span class="truncate" data-cm-prompt-file>{initial.file}</span>
-        </span>
-        <div class="flex items-center gap-3">
-          <span class="co-mono hidden text-[11px] text-terminal-muted sm:inline">
-            3 steps · user-level default
+      <div
+        class="mt-3 overflow-hidden rounded-[12px] border border-terminal-line bg-terminal text-terminal-foreground shadow-[0_18px_40px_-28px_rgb(0_0_0/0.55)]"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-terminal-line px-4 py-2">
+          <span class="co-mono inline-flex min-w-0 items-center gap-2 text-[11.5px] text-terminal-foreground">
+            <img
+              src={initial.icon}
+              alt=""
+              width="14"
+              height="14"
+              data-no-zoom
+              data-cm-prompt-term-icon
+              class="pointer-events-none size-3.5 shrink-0 select-none"
+            />
+            <span class="truncate" data-cm-prompt-file>{initial.file}</span>
           </span>
-          <button
-            type="button"
-            data-cm-prompt-term-copy
-            class="co-mono inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] border border-terminal-line bg-white/[0.04] px-2.5 py-1 text-[11.5px] text-terminal-foreground transition-colors hover:bg-white/[0.1]"
-            aria-label={`Copy ${initial.shortName} prompt`}
-          >
-            <span data-cm-prompt-term-copy-label>Copy</span>
-          </button>
+          <div class="flex items-center gap-3">
+            <span class="co-mono hidden text-[11px] text-terminal-muted sm:inline">
+              3 steps · user-level default
+            </span>
+            <button
+              type="button"
+              data-cm-prompt-term-copy
+              class="co-mono inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] border border-terminal-line bg-white/[0.04] px-2.5 py-1 text-[11.5px] text-terminal-foreground transition-colors hover:bg-white/[0.1]"
+              aria-label={`Copy ${initial.shortName} prompt`}
+            >
+              <span data-cm-prompt-term-copy-label>Copy</span>
+            </button>
+          </div>
         </div>
+        <section
+          data-cm-prompt-body
+          class="co-mono max-h-[280px] overflow-auto px-4 py-3.5 text-[12.5px] leading-[1.68] whitespace-pre-wrap text-terminal-foreground"
+          tabindex="0"
+          aria-label="Copyable AI agent setup prompt text"
+        >{initial.prompt}</section>
       </div>
-      <section
-        data-cm-prompt-body
-        class="co-mono max-h-[280px] overflow-auto px-4 py-3.5 text-[12.5px] leading-[1.68] whitespace-pre-wrap text-terminal-foreground"
-        tabindex="0"
-        aria-label="Copyable AI agent setup prompt text"
-      >{initial.prompt}</section>
-    </div>
-  </details>
+    </details>
+  </div>
 </section>
 
 <style is:global>

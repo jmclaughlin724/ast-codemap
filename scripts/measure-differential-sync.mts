@@ -1,6 +1,6 @@
 #!/usr/bin/env oxnode
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { format } from "oxfmt";
@@ -29,10 +29,19 @@ function codemap(dir: string, args: string[]): void {
   execFileSync(CODEMAP_BIN, [...args, "--root", dir], { stdio: ["ignore", "ignore", "inherit"] });
 }
 
+function hasCommit(dir: string, commit: string): boolean {
+  return (
+    spawnSync("git", ["-C", dir, "cat-file", "-e", `${commit}^{commit}`], { stdio: "ignore" })
+      .status === 0
+  );
+}
+
 function reactBase(): string {
   const dir = join(BENCH_ROOT, "react-differential-base");
   if (!existsSync(join(dir, ".git"))) {
     execFileSync("git", ["init", "-q", dir]);
+  }
+  if (!hasCommit(dir, REACT_COMMIT)) {
     git(dir, [
       "fetch",
       "-q",
@@ -49,6 +58,8 @@ function reactBase(): string {
 function prepare(base: string, dir: string, first: string): void {
   if (!existsSync(join(dir, ".git"))) {
     execFileSync("git", ["clone", "-q", "--local", "--no-checkout", base, dir]);
+  } else if (!hasCommit(dir, first)) {
+    git(dir, ["fetch", "-q", base, first]);
   }
   git(dir, ["-c", "advice.detachedHead=false", "checkout", "-q", "--force", "--detach", first]);
   rmSync(join(dir, ".codemap"), { recursive: true, force: true });

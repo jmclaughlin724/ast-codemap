@@ -2,13 +2,13 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
-    types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef},
+    Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
+    types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef},
 };
 
 use crate::repo::Lang;
 
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 pub struct Store {
     conn: Connection,
@@ -42,14 +42,19 @@ impl Store {
             return Ok(None);
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let conn = Connection::open_with_flags(path, flags)
-            .with_context(|| format!("opening {} read-only", path.display()))?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        let store = Store { conn };
-        if store.user_version()? != SCHEMA_VERSION {
-            return Ok(None);
+        match open_readonly_attempt(path, flags) {
+            Ok(store) => Ok(store),
+            Err(err) if is_readonly_or_cannot_open(&err) => {
+                if has_non_empty_wal(path) {
+                    return Ok(None);
+                }
+                let uri = immutable_file_uri(path)?;
+                let uri_flags = flags | OpenFlags::SQLITE_OPEN_URI;
+                open_readonly_attempt(&uri, uri_flags)
+                    .with_context(|| format!("opening {} read-only immutable", path.display()))
+            }
+            Err(err) => Err(err).with_context(|| format!("opening {} read-only", path.display())),
         }
-        Ok(Some(store))
     }
 
     fn initialize(&mut self, path: &Path) -> Result<()> {
@@ -96,6 +101,58 @@ impl Store {
         tx.commit()?;
         Ok(out)
     }
+}
+
+fn open_readonly_attempt(
+    path: impl AsRef<Path>,
+    flags: OpenFlags,
+) -> rusqlite::Result<Option<Store>> {
+    let conn = Connection::open_with_flags(path, flags)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    let store = Store { conn };
+    let version: u32 = store
+        .conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version != SCHEMA_VERSION {
+        return Ok(None);
+    }
+    Ok(Some(store))
+}
+
+fn is_readonly_or_cannot_open(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(inner, _)
+            if matches!(inner.code, ErrorCode::ReadOnly | ErrorCode::CannotOpen)
+    )
+}
+
+fn has_non_empty_wal(path: &Path) -> bool {
+    let mut wal = path.as_os_str().to_os_string();
+    wal.push("-wal");
+    std::fs::metadata(wal).ok().is_some_and(|m| m.len() > 0)
+}
+
+fn immutable_file_uri(path: &Path) -> Result<String> {
+    let raw = path
+        .to_str()
+        .with_context(|| format!("{} is not valid UTF-8", path.display()))?;
+    let normalized = raw.replace('\\', "/");
+    let mut encoded = String::with_capacity(normalized.len() + 32);
+    encoded.push_str("file:");
+    if !normalized.starts_with('/') {
+        encoded.push('/');
+    }
+    for ch in normalized.chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            '?' => encoded.push_str("%3F"),
+            '#' => encoded.push_str("%23"),
+            other => encoded.push(other),
+        }
+    }
+    encoded.push_str("?mode=ro&immutable=1");
+    Ok(encoded)
 }
 
 pub fn get_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
@@ -160,8 +217,8 @@ impl ImportKind {
 }
 
 impl ToSql for ImportKind {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(<&'static str>::from(self)))
+    fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
+        <&'static str>::from(self).to_sql(a)
     }
 }
 
@@ -175,8 +232,8 @@ impl FromSql for ImportKind {
 }
 
 impl ToSql for Lang {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(<&'static str>::from(self)))
+    fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
+        <&'static str>::from(self).to_sql(a)
     }
 }
 

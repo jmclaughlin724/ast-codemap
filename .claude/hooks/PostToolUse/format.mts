@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import type { Diagnostic } from "vscode-languageserver-types";
@@ -33,7 +33,14 @@ function edition(manifest: string): string | undefined {
   if (!validateCargoMetadata(metadata)) {
     return undefined;
   }
-  return metadata.packages.find((pkg) => pkg.manifest_path === manifest)?.edition;
+  const realManifest = realpathSync(manifest);
+  return metadata.packages.find((pkg) => {
+    try {
+      return realpathSync(pkg.manifest_path) === realManifest;
+    } catch {
+      return pkg.manifest_path === manifest;
+    }
+  })?.edition;
 }
 
 function rustfmt(files: string[]): Diagnostic[] {
@@ -58,12 +65,12 @@ function rustfmt(files: string[]): Diagnostic[] {
     }
   }
   for (const [crateEdition, group] of groups) {
-    const result = runCommand(["rustfmt", "--edition", crateEdition, ...group]);
+    const result = runCommand(["rustfmt", "--edition", crateEdition, "--", ...group]);
     if (result.status !== 0) {
       found.push(
         finding(
           "rustfmt",
-          `\`rustfmt --edition ${crateEdition} ${group.join(" ")}\` failed:\n${result.output}`,
+          `\`rustfmt --edition ${crateEdition} -- ${group.join(" ")}\` failed:\n${result.output}`,
         ),
       );
     }

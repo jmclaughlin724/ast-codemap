@@ -1,0 +1,15 @@
+{
+  "$ref": "#/definitions/CodexApplyPatchToolInput",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "CodexApplyPatchToolInput": {
+      "properties": {
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": ["command"],
+      "type": "object"
+    }
+  }
+}

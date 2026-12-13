@@ -25,12 +25,15 @@ import {
   validateClaudeEvalCase,
   validateClaudeEvalResults,
   validateClaudePluginHooks,
+  validateClaudePluginList,
   validateCodemapConfig,
   validateCodexPluginHooks,
   validateGlamaServer,
   validateGoListPackage,
   validateHermesUsage,
   validateHyperfineExport,
+  validateNpmPackageManifest,
+  validateOxcgenInspectReport,
   validateRuffGraph,
   validateSyncHookOutput,
 } from "./validators.mts";
@@ -245,6 +248,12 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
     false,
   );
 
+  const codexSchemaRaw = readFileSync(
+    join(REPO_ROOT, "schemas/manifests/codex-plugin-hooks.schema.json"),
+    "utf8",
+  );
+  strictEqual(codexSchemaRaw.includes('"format": "uint"'), false);
+  strictEqual(codexSchemaRaw.includes('"format": "uint64"'), false);
   const codexRaw: unknown = JSON.parse(
     readFileSync(join(REPO_ROOT, "codex/ast-codemap/hooks/hooks.json"), "utf8"),
   );
@@ -332,21 +341,40 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
       true,
     );
   }
-  for (const deprecated of [
-    "view_file",
-    "write_to_file",
-    "replace_file_content",
-    "ephemeralMessage",
-    "display_name",
-    "suggested_prompts",
-    "onFailure",
-  ]) {
-    strictEqual(
-      agyText.includes(`"${deprecated}"`),
-      false,
-      `forbidden Antigravity key ${deprecated}`,
-    );
+  const agyFiles = [
+    "antigravity/ast-codemap/hooks.json",
+    "antigravity/ast-codemap/plugin.json",
+    "antigravity/ast-codemap/mcp_config.json",
+  ];
+  for (const rel of agyFiles) {
+    const text = readFileSync(join(REPO_ROOT, rel), "utf8");
+    for (const deprecated of [
+      "view_file",
+      "write_to_file",
+      "replace_file_content",
+      "ephemeralMessage",
+      "display_name",
+      "suggested_prompts",
+      "onFailure",
+      "httpUrl",
+      "sseUrl",
+    ]) {
+      strictEqual(
+        text.includes(`"${deprecated}"`),
+        false,
+        `${rel}: forbidden Antigravity key ${deprecated}`,
+      );
+    }
+    strictEqual(text.includes(".agent/"), false, `${rel}: forbidden legacy .agent/ directory`);
   }
+  const skillText = readFileSync(join(REPO_ROOT, "skills/ast-codemap/SKILL.md"), "utf8");
+  strictEqual(skillText.includes(".agent/"), false, "SKILL.md: forbidden legacy .agent/ directory");
+  strictEqual(
+    readFileSync(join(REPO_ROOT, "schemas/codex-tools.schema.json"), "utf8").includes(
+      "CodexApplyPatchToolInput",
+    ),
+    true,
+  );
   strictEqual(
     validateAntigravityHooksManifest({
       bad: {
@@ -394,6 +422,18 @@ await test("recorded third-party tool payloads validate against generated report
         skills: ["ast-codemap"],
         mcpServers: ["ast-codemap"],
         hooks: ["ast-codemap-session"],
+      },
+    ]),
+    true,
+  );
+  strictEqual(
+    validateClaudePluginList([
+      {
+        id: "ast-codemap@codemap",
+        version: "0.4.0",
+        scope: "user",
+        enabled: true,
+        installPath: "/plugins/ast-codemap",
       },
     ]),
     true,
@@ -470,6 +510,15 @@ await test("recorded third-party tool payloads validate against generated report
   );
   const glama: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "glama.json"), "utf8"));
   strictEqual(validateGlamaServer(glama), true);
+  const pkgManifest: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
+  strictEqual(validateNpmPackageManifest(pkgManifest), true);
+  const oxcgenOut = execFileSync("npx", ["oxcgen", "inspect", "scripts/measurement-lookups.ts"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const oxcgenParsed: unknown = JSON.parse(oxcgenOut);
+  strictEqual(validateOxcgenInspectReport(oxcgenParsed), true);
 });
 
 await test("config.schema.json enforces pagerank and coupling numeric bounds", () => {
@@ -523,9 +572,12 @@ await test("every non-upstream third-party schema in schemas/reports/ is documen
     "claude-bash-response.schema.json",
     "claude-eval-case.schema.json",
     "claude-eval-results.schema.json",
+    "claude-plugin-list.schema.json",
     "go-list-package.schema.json",
     "hermes-usage.schema.json",
     "hyperfine-export.schema.json",
+    "npm-package-manifest.schema.json",
+    "oxcgen-inspect.schema.json",
     "ruff-graph.schema.json",
   ]);
   const diskSchemas = globSync("*.schema.json", {

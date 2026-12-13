@@ -30,11 +30,13 @@ function Test-FreshBinary {
       return $false
     }
   }
-  $schemaDir = Join-Path $Root "schemas"
-  if (Test-Path -LiteralPath $schemaDir -PathType Container) {
-    $newer = Get-ChildItem -LiteralPath $schemaDir -File -Filter "*.schema.json" | Where-Object { $_.LastWriteTimeUtc -gt $binTime } | Select-Object -First 1
-    if ($null -ne $newer) {
-      return $false
+  foreach ($schemaSub in @("schemas", "schemas\manifests")) {
+    $schemaDir = Join-Path $Root $schemaSub
+    if (Test-Path -LiteralPath $schemaDir -PathType Container) {
+      $newer = Get-ChildItem -LiteralPath $schemaDir -File -Filter "*.schema.json" | Where-Object { $_.LastWriteTimeUtc -gt $binTime } | Select-Object -First 1
+      if ($null -ne $newer) {
+        return $false
+      }
     }
   }
   $srcDir = Join-Path $Root "src"
@@ -59,8 +61,10 @@ if ($env:PLUGIN_DATA) {
   $DataDir = $env:CLAUDE_PLUGIN_DATA
 } elseif ($env:LOCALAPPDATA) {
   $DataDir = Join-Path $env:LOCALAPPDATA "codemap"
-} else {
+} elseif ($HOME) {
   $DataDir = Join-Path $HOME ".cache\codemap"
+} else {
+  $DataDir = ""
 }
 
 $PkgVer = ""
@@ -141,7 +145,7 @@ function Get-RemoteFile {
     Copy-Item -LiteralPath $uri.LocalPath -Destination $Dest -Force
     return
   }
-  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   $headers = @{}
   $token = if ($env:CODEMAP_GITHUB_TOKEN) { $env:CODEMAP_GITHUB_TOKEN } elseif ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } else { $env:GH_TOKEN }
   if ($token -and $Url.StartsWith("https://github.com/")) {
@@ -161,6 +165,10 @@ function Get-RemoteFile {
 
 function Try-DownloadRelease {
   if (-not $PkgVer) { return $false }
+  if (-not $DataDir) {
+    [Console]::Error.WriteLine("codemap: neither PLUGIN_DATA, CLAUDE_PLUGIN_DATA, LOCALAPPDATA, nor HOME is set")
+    return $false
+  }
   $target = Get-WindowsTarget
   if (-not $target) {
     [Console]::Error.WriteLine("codemap: no release archive is built for this Windows architecture")
@@ -179,7 +187,7 @@ function Try-DownloadRelease {
   }
   $releaseDir = Join-Path $DataDir "bin\v$PkgVer"
   $releaseBin = Join-Path $releaseDir "codemap.exe"
-  $tmpDir = Join-Path $DataDir "tmp.$PID"
+  $tmpDir = Join-Path $DataDir ("tmp." + [System.Guid]::NewGuid().ToString("N"))
 
   New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
   New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
@@ -216,7 +224,23 @@ function Try-DownloadRelease {
       [Console]::Error.WriteLine("codemap: $archive holds no codemap-$target\codemap.exe")
       return $false
     }
-    Move-Item -LiteralPath $extracted -Destination $releaseBin -Force
+    $mutex = [System.Threading.Mutex]::new($false, "Local\codemap-install-$PkgVer")
+    $locked = $false
+    try {
+      try {
+        $locked = $mutex.WaitOne(30000)
+      } catch [System.Threading.AbandonedMutexException] {
+        $locked = $true
+      }
+      if (-not (Test-Path -LiteralPath $releaseBin -PathType Leaf)) {
+        Move-Item -LiteralPath $extracted -Destination $releaseBin -Force
+      }
+    } finally {
+      if ($locked) {
+        $mutex.ReleaseMutex()
+      }
+      $mutex.Dispose()
+    }
     return $true
   } catch {
     [Console]::Error.WriteLine("codemap: downloading the $PkgVer release from $baseUrl failed: $_")
@@ -246,14 +270,17 @@ if (-not $SourceBuild) {
     }
   }
 
-  $ReleaseBin = Join-Path $DataDir "bin\v$PkgVer\codemap.exe"
-  if ($PkgVer -and (Test-Path -LiteralPath $ReleaseBin -PathType Leaf)) {
-    & $ReleaseBin @args
-    exit $LASTEXITCODE
+  if ($DataDir -and $PkgVer) {
+    $ReleaseBin = Join-Path $DataDir "bin\v$PkgVer\codemap.exe"
+    if (Test-Path -LiteralPath $ReleaseBin -PathType Leaf) {
+      & $ReleaseBin @args
+      exit $LASTEXITCODE
+    }
   }
 
   if (-not $env:CODEMAP_NO_DOWNLOAD) {
     if (Try-DownloadRelease) {
+      $ReleaseBin = Join-Path $DataDir "bin\v$PkgVer\codemap.exe"
       & $ReleaseBin @args
       exit $LASTEXITCODE
     }
@@ -270,11 +297,7 @@ if ($null -eq $CargoCmd) {
   exit 1
 }
 
-if ($env:OS -eq "Windows_NT") {
-  & cmd.exe /c "cargo build --release --locked --quiet --manifest-path `"$CargoToml`" 1>&2"
-} else {
-  & cargo build --release --locked --quiet --manifest-path $CargoToml | ForEach-Object { [Console]::Error.WriteLine($_) }
-}
+& cargo build --release --locked --quiet --manifest-path $CargoToml 2>&1 | ForEach-Object { [Console]::Error.WriteLine($_) }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $LocalBin @args
 exit $LASTEXITCODE

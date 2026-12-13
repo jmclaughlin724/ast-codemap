@@ -44,6 +44,9 @@ impl fmt::Display for MissingConfig {
 impl std::error::Error for MissingConfig {}
 
 fn discover_git(start: &Path) -> Result<Option<gix::Repository>> {
+    if start.is_absolute() && std::env::current_dir().is_err() {
+        anchor_server_cwd()?;
+    }
     match gix::discover(start) {
         Ok(repo) => Ok(Some(repo)),
         Err(e)
@@ -77,8 +80,52 @@ pub fn config_file(start: &Path) -> Result<Option<PathBuf>> {
     Ok(work_tree_root(&git)?.and_then(|root| Config::find_path(&root)))
 }
 
+pub fn discover_existing_db(start: &Path) -> Result<Option<PathBuf>> {
+    let Some(git) = discover_git(start)? else {
+        return Ok(None);
+    };
+    let Some(root) = work_tree_root(&git)? else {
+        return Ok(None);
+    };
+    let db_path = root
+        .join(STATE_DIR)
+        .join(format!("index-v{}.sqlite3", crate::store::SCHEMA_VERSION));
+    Ok(db_path.is_file().then_some(db_path))
+}
+
+pub fn discover_writable_db(start: &Path) -> Result<Option<PathBuf>> {
+    let Some(git) = discover_git(start)? else {
+        return Ok(None);
+    };
+    let Some(root) = work_tree_root(&git)? else {
+        return Ok(None);
+    };
+    let state = prepare_state_dir(&root, false)?;
+    Ok(Some(state.join(format!(
+        "index-v{}.sqlite3",
+        crate::store::SCHEMA_VERSION
+    ))))
+}
+
+pub fn anchor_server_cwd() -> Result<()> {
+    #[cfg(unix)]
+    let dir = PathBuf::from("/");
+    #[cfg(not(unix))]
+    let dir = std::env::temp_dir();
+    std::env::set_current_dir(&dir)
+        .with_context(|| format!("anchoring working directory to {}", dir.display()))
+}
+
 impl Repo {
     pub fn discover(start: &Path) -> Result<Option<Repo>> {
+        Self::discover_with_state(start, true)
+    }
+
+    pub fn discover_readonly(start: &Path) -> Result<Option<Repo>> {
+        Self::discover_with_state(start, false)
+    }
+
+    fn discover_with_state(start: &Path, create_state: bool) -> Result<Option<Repo>> {
         let Some(git) = discover_git(start)? else {
             return Ok(None);
         };
@@ -88,7 +135,11 @@ impl Repo {
         let git_dir = dunce::canonicalize(git.git_dir())
             .with_context(|| format!("resolving {}", git.git_dir().display()))?;
         let config = Config::load(&root)?;
-        let state = prepare_state_dir(&root, false)?;
+        let state = if create_state {
+            prepare_state_dir(&root, false)?
+        } else {
+            root.join(STATE_DIR)
+        };
         Ok(Some(Repo {
             db_path: state.join(format!("index-v{}.sqlite3", crate::store::SCHEMA_VERSION)),
             root,

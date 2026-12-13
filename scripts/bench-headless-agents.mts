@@ -2,9 +2,17 @@
 
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -642,7 +650,7 @@ function cleanupWorktrees(): void {
     });
   }
   execFileSync("git", ["-C", REACT_CORPUS, "worktree", "prune"], { stdio: "pipe" });
-  rmSync(BENCH_TMP, { recursive: true, force: true });
+  rmSync(BENCH_TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   cleanupBenchPluginDirs(REACT_CORPUS);
   if (savedGitExclude !== null) {
     writeFileSync(join(REACT_CORPUS, ".git", "info", "exclude"), savedGitExclude);
@@ -656,7 +664,7 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
   if (mode === "codemap") {
     env["ENABLE_TOOL_SEARCH"] = "false";
     env["CODEMAP_PROJECT_DIR"] = CODEMAP_DIR;
-    env["PATH"] = `${dirname(CODEMAP_BIN)}:${process.env["PATH"] ?? ""}`;
+    env["PATH"] = `${dirname(CODEMAP_BIN)}${delimiter}${process.env["PATH"] ?? ""}`;
   }
 
   const abortController = new AbortController();
@@ -778,94 +786,123 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
   };
 }
 
-async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Promise<RunMetrics> {
-  const cwd = mode === "codemap" ? CODEMAP_DIR : BASELINE_DIR;
-  const codex = new Codex(
-    mode === "codemap"
-      ? {
-          config: {
-            mcp_servers: {
-              codemap: {
-                command: CODEMAP_BIN,
-                args: ["mcp"],
-                env: { CODEMAP_PROJECT_DIR: CODEMAP_DIR },
-              },
-            },
-          },
-        }
-      : {},
-  );
-  const thread = codex.startThread({ sandboxMode: "read-only", workingDirectory: cwd });
-
-  let totalInputAll = 0;
-  let cachedInput = 0;
-  let outputTokens = 0;
-  let turns = 0;
-  let toolCalls = 0;
-  let codemapCalls = 0;
-  let lastMessage = "";
-
-  const startedAt = performance.now();
-  const streamed = await thread.runStreamed(task.prompt, {
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  for await (const ev of streamed.events) {
-    if (ev.type === "turn.completed") {
-      turns += 1;
-      totalInputAll += ev.usage.input_tokens;
-      cachedInput += ev.usage.cached_input_tokens;
-      outputTokens += ev.usage.output_tokens;
-    } else if (ev.type === "turn.failed") {
-      throw new Error(`codex [${mode}/${task.id}] turn failed: ${ev.error.message}`);
-    } else if (ev.type === "error") {
-      throw new Error(`codex [${mode}/${task.id}] stream error: ${ev.message}`);
-    } else if (ev.type === "item.completed") {
-      const item = ev.item;
-      if (item.type === "command_execution") {
-        toolCalls += 1;
-      } else if (item.type === "mcp_tool_call") {
-        toolCalls += 1;
-        if (item.server.includes("codemap") || item.tool.includes("codemap")) {
-          codemapCalls += 1;
-        }
-      } else if (item.type === "agent_message") {
-        lastMessage = item.text;
-      }
+function stringProcessEnv(extra: [string, string][]): { [key: string]: string } {
+  const entries: [string, string][] = [];
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) {
+      entries.push([key, value]);
     }
   }
-  const durationMs = Math.round(performance.now() - startedAt);
+  entries.push(...extra);
+  return Object.fromEntries(entries);
+}
 
-  if (cachedInput > totalInputAll) {
-    throw new Error(
-      `codex [${mode}/${task.id}] reported ${String(cachedInput)} cached of ${String(totalInputAll)} input tokens`,
+async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Promise<RunMetrics> {
+  const cwd = mode === "codemap" ? CODEMAP_DIR : BASELINE_DIR;
+  const codexHome = join(BENCH_TMP, `codex-home-${mode}-${task.id}-${String(Date.now())}`);
+  mkdirSync(codexHome, { recursive: true });
+  const sourceCodexHome = process.env["CODEX_HOME"] ?? join(homedir(), ".codex");
+  const sourceAuth = join(sourceCodexHome, "auth.json");
+  if (existsSync(sourceAuth)) {
+    copyFileSync(sourceAuth, join(codexHome, "auth.json"));
+  }
+  const env = stringProcessEnv([["CODEX_HOME", codexHome]]);
+  try {
+    const codex = new Codex(
+      mode === "codemap"
+        ? {
+            env,
+            config: {
+              mcp_servers: {
+                codemap: {
+                  command: CODEMAP_BIN,
+                  args: ["mcp"],
+                  env: { CODEMAP_PROJECT_DIR: CODEMAP_DIR },
+                },
+              },
+            },
+          }
+        : { env },
     );
-  }
-  if (lastMessage.length === 0) {
-    throw new Error(`codex [${mode}/${task.id}] completed without an agent message`);
-  }
-  const freshInput = totalInputAll - cachedInput;
-  const totalTokens = totalInputAll + outputTokens;
-  const freshTokens = freshInput + outputTokens;
-  const cleanAnswer = sanitizeHostPaths(lastMessage);
-  const grade = gradeAnswer(task.id, cleanAnswer);
+    const thread = codex.startThread({ sandboxMode: "read-only", workingDirectory: cwd });
 
-  return {
-    agent: "codex",
-    mode,
-    task: task.id,
-    total_tokens: totalTokens,
-    fresh_tokens: freshTokens,
-    fresh_input_tokens: freshInput,
-    cached_input_tokens: cachedInput,
-    output_tokens: outputTokens,
-    turns,
-    tool_calls: toolCalls,
-    codemap_tool_calls: codemapCalls,
-    duration_ms: durationMs,
-    ...grade,
-    answer: cleanAnswer,
-    answer_preview: cleanAnswer.slice(0, 260),
-  };
+    let totalInputAll = 0;
+    let cachedInput = 0;
+    let outputTokens = 0;
+    let turns = 0;
+    let toolCalls = 0;
+    let codemapCalls = 0;
+    let lastMessage = "";
+
+    const startedAt = performance.now();
+    const streamed = await thread.runStreamed(task.prompt, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    for await (const ev of streamed.events) {
+      if (ev.type === "turn.completed") {
+        turns += 1;
+        totalInputAll += ev.usage.input_tokens;
+        cachedInput += ev.usage.cached_input_tokens;
+        outputTokens += ev.usage.output_tokens;
+      } else if (ev.type === "turn.failed") {
+        throw new Error(`codex [${mode}/${task.id}] turn failed: ${ev.error.message}`);
+      } else if (ev.type === "error") {
+        throw new Error(`codex [${mode}/${task.id}] stream error: ${ev.message}`);
+      } else if (ev.type === "item.completed") {
+        const item = ev.item;
+        if (item.type === "command_execution") {
+          toolCalls += 1;
+        } else if (item.type === "mcp_tool_call") {
+          toolCalls += 1;
+          if (item.server.includes("codemap") || item.tool.includes("codemap")) {
+            codemapCalls += 1;
+          }
+        } else if (item.type === "agent_message") {
+          lastMessage = item.text;
+        }
+      }
+    }
+    const durationMs = Math.round(performance.now() - startedAt);
+
+    if (mode === "default" && codemapCalls > 0) {
+      throw new Error(
+        `codex [default/${task.id}] unexpectedly invoked ${String(codemapCalls)} codemap tool calls`,
+      );
+    }
+    if (cachedInput > totalInputAll) {
+      throw new Error(
+        `codex [${mode}/${task.id}] reported ${String(cachedInput)} cached of ${String(totalInputAll)} input tokens`,
+      );
+    }
+    if (lastMessage.length === 0) {
+      throw new Error(`codex [${mode}/${task.id}] completed without an agent message`);
+    }
+    const freshInput = totalInputAll - cachedInput;
+    const totalTokens = totalInputAll + outputTokens;
+    const freshTokens = freshInput + outputTokens;
+    const cleanAnswer = sanitizeHostPaths(lastMessage);
+    const grade = gradeAnswer(task.id, cleanAnswer);
+
+    return {
+      agent: "codex",
+      mode,
+      task: task.id,
+      total_tokens: totalTokens,
+      fresh_tokens: freshTokens,
+      fresh_input_tokens: freshInput,
+      cached_input_tokens: cachedInput,
+      output_tokens: outputTokens,
+      turns,
+      tool_calls: toolCalls,
+      codemap_tool_calls: codemapCalls,
+      duration_ms: durationMs,
+      ...grade,
+      answer: cleanAnswer,
+      answer_preview: cleanAnswer.slice(0, 260),
+    };
+  } finally {
+    rmSync(codexHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 }
 
 function listAntigravityPlugins(cwd: string, env: NodeJS.ProcessEnv): AgyPluginList {
@@ -1042,7 +1079,7 @@ async function runHermes(
   const usageFile = join(BENCH_TMP, `hermes-${mode}-${task.id}-${String(Date.now())}.json`);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    PATH: `${dirname(CODEMAP_BIN)}:${process.env["PATH"] ?? ""}`,
+    PATH: `${dirname(CODEMAP_BIN)}${delimiter}${process.env["PATH"] ?? ""}`,
   };
   if (mode === "codemap") {
     env["CODEMAP_PROJECT_DIR"] = CODEMAP_DIR;
@@ -1253,7 +1290,21 @@ async function runAgentTasks(
   );
 }
 
-function summarizeAgent(
+function safeReductionPct(baseline: number, candidate: number): number {
+  if (baseline === 0) {
+    return 0;
+  }
+  return Number((((baseline - candidate) / baseline) * 100).toFixed(1));
+}
+
+function safeRatio(baseline: number, candidate: number): number {
+  if (candidate === 0) {
+    return 0;
+  }
+  return Number((baseline / candidate).toFixed(2));
+}
+
+export function summarizeAgent(
   agentId: AgentId,
   version: string,
   taskRuns: AgentTaskRuns,
@@ -1343,16 +1394,16 @@ function summarizeAgent(
     cli_version: version,
     model,
     completed_task_count: completedTaskCount,
-    note: stored?.note,
+    note: completedTaskCount === TASKS.length ? undefined : stored?.note,
     aggregate: {
       default_total_tokens: defTotal,
       codemap_total_tokens: cmTotal,
-      total_reduction_pct: Number((((defTotal - cmTotal) / defTotal) * 100).toFixed(1)),
-      total_ratio: Number((defTotal / cmTotal).toFixed(2)),
+      total_reduction_pct: safeReductionPct(defTotal, cmTotal),
+      total_ratio: safeRatio(defTotal, cmTotal),
       default_fresh_tokens: defFresh,
       codemap_fresh_tokens: cmFresh,
-      fresh_reduction_pct: Number((((defFresh - cmFresh) / defFresh) * 100).toFixed(1)),
-      fresh_ratio: Number((defFresh / cmFresh).toFixed(2)),
+      fresh_reduction_pct: safeReductionPct(defFresh, cmFresh),
+      fresh_ratio: safeRatio(defFresh, cmFresh),
       default_turns: defTurns,
       codemap_turns: cmTurns,
       default_duration_ms: defMs,
@@ -1524,6 +1575,16 @@ async function main(): Promise<void> {
   };
 
   let hermesInstalled = false;
+  let hermesHadPlugin = false;
+  const hermesPluginsDir = join(
+    process.env["HERMES_HOME"] ?? join(homedir(), ".hermes"),
+    "plugins",
+  );
+  const hermesPluginDir = join(hermesPluginsDir, "ast-codemap");
+  const hermesMetaPath = join(hermesPluginsDir, ".install-metadata.json");
+  const hermesBackupDir = join(BENCH_TMP, "hermes-plugin-backup");
+  const hermesBackupPluginDir = join(hermesBackupDir, "ast-codemap");
+  const hermesBackupMetaPath = join(hermesBackupDir, ".install-metadata.json");
   let initialAgyCodemapEnabled: boolean | null = null;
   if (selectedAgents.includes("antigravity")) {
     const initialPlugins = listAntigravityPlugins(REPO_ROOT, process.env);
@@ -1532,6 +1593,58 @@ async function main(): Promise<void> {
       initialAgyCodemapEnabled = entry.enabled;
     }
   }
+  let hostStateRestored = false;
+  const restoreHostState = (): void => {
+    if (hostStateRestored) {
+      return;
+    }
+    hostStateRestored = true;
+    try {
+      if (initialAgyCodemapEnabled !== null) {
+        execFileSync(
+          "agy",
+          ["plugin", initialAgyCodemapEnabled ? "enable" : "disable", "ast-codemap"],
+          { stdio: "pipe", timeout: 15_000 },
+        );
+      }
+    } finally {
+      try {
+        if (hermesInstalled) {
+          execFileSync("hermes", ["plugins", "remove", "ast-codemap"], {
+            stdio: "pipe",
+            timeout: 30_000,
+          });
+          if (hermesHadPlugin) {
+            if (existsSync(hermesBackupPluginDir)) {
+              cpSync(hermesBackupPluginDir, hermesPluginDir, {
+                recursive: true,
+                verbatimSymlinks: true,
+              });
+            }
+            if (existsSync(hermesBackupMetaPath)) {
+              copyFileSync(hermesBackupMetaPath, hermesMetaPath);
+            }
+          }
+          execFileSync("hermes", ["gateway", "restart", "-y", "--detach"], {
+            stdio: "pipe",
+            timeout: 30_000,
+          });
+        }
+      } finally {
+        rmSync(hermesBackupDir, { recursive: true, force: true });
+        cleanupWorktrees();
+      }
+    }
+  };
+  const onSignal = (signal: NodeJS.Signals): void => {
+    try {
+      restoreHostState();
+    } finally {
+      process.exit(signal === "SIGINT" ? 130 : 143);
+    }
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
   setupWorktrees();
   const failures: { agent: AgentId; error: string }[] = [];
   try {
@@ -1559,6 +1672,18 @@ async function main(): Promise<void> {
                   (line) => line.trim().endsWith(" ast-codemap") || line.trim() === "ast-codemap",
                 )
             ) {
+              hermesHadPlugin = true;
+              rmSync(hermesBackupDir, { recursive: true, force: true });
+              mkdirSync(hermesBackupDir, { recursive: true });
+              if (existsSync(hermesPluginDir)) {
+                cpSync(hermesPluginDir, hermesBackupPluginDir, {
+                  recursive: true,
+                  verbatimSymlinks: true,
+                });
+              }
+              if (existsSync(hermesMetaPath)) {
+                copyFileSync(hermesMetaPath, hermesBackupMetaPath);
+              }
               execFileSync("hermes", ["plugins", "remove", "ast-codemap"], {
                 stdio: "pipe",
                 timeout: 30_000,
@@ -1582,30 +1707,9 @@ async function main(): Promise<void> {
       }),
     );
   } finally {
-    try {
-      if (initialAgyCodemapEnabled !== null) {
-        execFileSync(
-          "agy",
-          ["plugin", initialAgyCodemapEnabled ? "enable" : "disable", "ast-codemap"],
-          { stdio: "pipe", timeout: 15_000 },
-        );
-      }
-    } finally {
-      try {
-        if (hermesInstalled) {
-          execFileSync("hermes", ["plugins", "remove", "ast-codemap"], {
-            stdio: "pipe",
-            timeout: 30_000,
-          });
-          execFileSync("hermes", ["gateway", "restart", "-y", "--detach"], {
-            stdio: "pipe",
-            timeout: 30_000,
-          });
-        }
-      } finally {
-        cleanupWorktrees();
-      }
-    }
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    restoreHostState();
   }
 
   console.log("\n[4/4] Finalizing docs/_generated/headless-agent-benchmarks.json...");

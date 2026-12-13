@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 
 if [ -n "${CODEMAP_BIN:-}" ] && [ "$CODEMAP_BIN" != "$SCRIPT_DIR/codemap" ]; then
   if [ ! -x "$CODEMAP_BIN" ]; then
@@ -25,6 +25,9 @@ is_fresh() {
   if [ -d "$ROOT/schemas" ] && [ -n "$(find "$ROOT/schemas" -maxdepth 1 -type f -name '*.schema.json' -newer "$bin" | head -n 1)" ]; then
     return 1
   fi
+  if [ -d "$ROOT/schemas/manifests" ] && [ -n "$(find "$ROOT/schemas/manifests" -maxdepth 1 -type f -name '*.schema.json' -newer "$bin" | head -n 1)" ]; then
+    return 1
+  fi
   if [ -d "$ROOT/src" ] && [ -n "$(find "$ROOT/src" -type f -newer "$bin" | head -n 1)" ]; then
     return 1
   fi
@@ -36,7 +39,17 @@ if is_fresh "$LOCAL_BIN"; then
   exec "$LOCAL_BIN" "$@"
 fi
 
-DATA_DIR="${PLUGIN_DATA:-${CLAUDE_PLUGIN_DATA:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/codemap}}"
+if [ -n "${PLUGIN_DATA:-}" ]; then
+  DATA_DIR="$PLUGIN_DATA"
+elif [ -n "${CLAUDE_PLUGIN_DATA:-}" ]; then
+  DATA_DIR="$CLAUDE_PLUGIN_DATA"
+elif [ -n "${XDG_CACHE_HOME:-}" ]; then
+  DATA_DIR="${XDG_CACHE_HOME}/codemap"
+elif [ -n "${HOME:-}" ]; then
+  DATA_DIR="${HOME}/.cache/codemap"
+else
+  DATA_DIR=""
+fi
 
 MANIFEST="$ROOT/plugin.json"
 if [ ! -f "$MANIFEST" ]; then MANIFEST="$ROOT/.claude-plugin/plugin.json"; fi
@@ -53,27 +66,6 @@ manifest_string() {
       else empty
       end
     ' "$file" 2>/dev/null || true
-    return 0
-  fi
-  if command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import json,sys
-with open(sys.argv[2], encoding="utf-8") as fh:
-    data = json.load(fh)
-val = data.get(sys.argv[1])
-if isinstance(val, str):
-    sys.stdout.write(val)
-elif isinstance(val, dict) and isinstance(val.get("url"), str):
-    sys.stdout.write(val["url"])
-' "$key" "$file" 2>/dev/null || true
-    return 0
-  fi
-  if command -v node >/dev/null 2>&1; then
-    node -e 'const fs = require("node:fs");
-const data = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-const val = data[process.argv[1]];
-if (typeof val === "string") process.stdout.write(val);
-else if (val && typeof val === "object" && typeof val.url === "string") process.stdout.write(val.url);
-' "$key" "$file" 2>/dev/null || true
     return 0
   fi
   awk -v key="$key" '
@@ -271,14 +263,6 @@ download_url() {
     curl -fsSL --connect-timeout 5 --max-time 30 -o "$dest" "$url" >&2
     return $?
   elif command -v wget >/dev/null 2>&1; then
-    case "$url" in
-      https://github.com/*)
-        if [ -n "$token" ]; then
-          wget -q --timeout=30 --header="Authorization: Bearer $token" -O "$dest" "$url" >&2
-          return $?
-        fi
-        ;;
-    esac
     wget -q --timeout=30 -O "$dest" "$url" >&2
     return $?
   fi
@@ -288,6 +272,10 @@ download_url() {
 
 try_download_release() {
   [ -n "$PKG_VER" ] || return 1
+  if [ -z "$DATA_DIR" ]; then
+    echo "codemap: neither PLUGIN_DATA, CLAUDE_PLUGIN_DATA, XDG_CACHE_HOME, nor HOME is set, refusing to cache in /tmp" >&2
+    return 1
+  fi
   if ! TARGET=$(detect_target); then
     echo "codemap: no release archive is built for $(uname -s) $(uname -m)" >&2
     return 1
@@ -300,9 +288,9 @@ try_download_release() {
   BASE_URL="${CODEMAP_RELEASE_BASE_URL:-${REPO_URL}/releases/download/v${PKG_VER}}"
   RELEASE_DIR="$DATA_DIR/bin/v${PKG_VER}"
   RELEASE_BIN="$RELEASE_DIR/codemap"
-  TMP_DIR="$DATA_DIR/tmp.$$"
 
-  mkdir -p "$TMP_DIR" "$RELEASE_DIR"
+  mkdir -p "$DATA_DIR" "$RELEASE_DIR"
+  TMP_DIR=$(mktemp -d "$DATA_DIR/tmp.XXXXXX")
   for asset in "$ARCHIVE" SHA256SUMS; do
     if ! download_url "${BASE_URL}/${asset}" "$TMP_DIR/$asset"; then
       echo "codemap: downloading ${BASE_URL}/${asset} failed" >&2
@@ -334,8 +322,10 @@ try_download_release() {
     return 1
   fi
   chmod +x "$EXTRACTED"
-  mv "$EXTRACTED" "$RELEASE_BIN.tmp.$$"
-  mv -f "$RELEASE_BIN.tmp.$$" "$RELEASE_BIN"
+  STAGED=$(mktemp "$RELEASE_DIR/.codemap.tmp.XXXXXX")
+  cp "$EXTRACTED" "$STAGED"
+  chmod +x "$STAGED"
+  mv -f "$STAGED" "$RELEASE_BIN"
   rm -rf "$TMP_DIR"
   return 0
 }
@@ -355,9 +345,11 @@ if [ "$SOURCE_BUILD" -eq 0 ]; then
     fi
   fi
 
-  RELEASE_BIN="$DATA_DIR/bin/v${PKG_VER}/codemap"
-  if [ -n "$PKG_VER" ] && [ -x "$RELEASE_BIN" ]; then
-    exec "$RELEASE_BIN" "$@"
+  if [ -n "$DATA_DIR" ] && [ -n "$PKG_VER" ]; then
+    RELEASE_BIN="$DATA_DIR/bin/v${PKG_VER}/codemap"
+    if [ -x "$RELEASE_BIN" ]; then
+      exec "$RELEASE_BIN" "$@"
+    fi
   fi
 
   if [ -z "${CODEMAP_NO_DOWNLOAD:-}" ]; then
@@ -368,7 +360,7 @@ if [ "$SOURCE_BUILD" -eq 0 ]; then
 fi
 
 if [ ! -f "$ROOT/Cargo.toml" ]; then
-  echo "codemap: no codemap ${PKG_VER} binary for this plugin: no \`codemap\` on PATH reports \`codemap ${PKG_VER}\`, none is cached in $DATA_DIR/bin, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: ${REPO_URL}/releases/tag/v${PKG_VER})" >&2
+  echo "codemap: no codemap ${PKG_VER} binary for this plugin: no \`codemap\` on PATH reports \`codemap ${PKG_VER}\`, none is cached in ${DATA_DIR:-<unset>}/bin, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: ${REPO_URL}/releases/tag/v${PKG_VER})" >&2
   exit 1
 fi
 

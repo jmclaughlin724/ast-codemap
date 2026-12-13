@@ -1,0 +1,103 @@
+{
+  "$ref": "#/definitions/OxcgenInspectReport",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "OxcgenInspectModule": {
+      "properties": {
+        "end": {
+          "type": "number"
+        },
+        "importer": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "packageName": {
+          "type": ["string", "null"]
+        },
+        "program": {
+          "type": "string"
+        },
+        "resolution": {
+          "type": "string"
+        },
+        "semantics": {
+          "type": "string"
+        },
+        "specifier": {
+          "type": "string"
+        },
+        "start": {
+          "type": "number"
+        },
+        "target": {
+          "type": ["string", "null"]
+        }
+      },
+      "required": [
+        "importer",
+        "specifier",
+        "start",
+        "end",
+        "kind",
+        "semantics",
+        "resolution",
+        "mode",
+        "program"
+      ],
+      "type": "object"
+    },
+    "OxcgenInspectProgram": {
+      "properties": {
+        "config": {
+          "type": "string"
+        },
+        "configHash": {
+          "type": "string"
+        },
+        "roots": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["config", "configHash", "roots"],
+      "type": "object"
+    },
+    "OxcgenInspectReport": {
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "modules": {
+          "items": {
+            "$ref": "#/definitions/OxcgenInspectModule"
+          },
+          "type": "array"
+        },
+        "programs": {
+          "items": {
+            "$ref": "#/definitions/OxcgenInspectProgram"
+          },
+          "type": "array"
+        },
+        "runtimeModules": {
+          "items": {
+            "$ref": "#/definitions/OxcgenInspectModule"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "type": "number"
+        }
+      },
+      "required": ["schemaVersion", "backend", "programs", "modules", "runtimeModules"],
+      "type": "object"
+    }
+  }
+}

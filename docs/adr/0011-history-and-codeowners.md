@@ -18,8 +18,8 @@ codemap reports hotspots, main developers, logical coupling and code owners. Eac
 
 - History is measured as code-maat measures it: non-merge commits on HEAD's history, authors through `.mailmap` (`%aN`), revisions per file, the main developer by revisions (`main-dev-by-revs`), and logical coupling (`coupling`) over commits with at most `max_changeset_size` files. The coupling degree is shared revisions over the pair's average revisions, truncated to a whole percent. `min_revs` is compared with the unrounded average.
 - `codemap init` writes code-maat's documented coupling defaults: `--min-revs 5 --min-shared-revs 5 --min-coupling 30 --max-coupling 100 --max-changeset-size 30`.
-- A pure `git mv` moves the history of a file to its new path without counting the mover as an author, unless the contents also changed. Commits are processed oldest first, so a rename moves its history forward in time.
-- The counts extend from the stored head only when it is an ancestor of HEAD. A stored head that git pruned after a rewrite has no merge base, so the counts are rebuilt. Any other failure of the traversal is an error (gix `merge_base`: "Traversal failures are returned as errors").
+- A pure `git mv` moves the history of a file to its new path without counting the mover as an author, unless the contents also changed. Commits are processed oldest first, and simultaneous same-commit renames (including swaps and chains) are applied atomically per commit in both in-memory `Counts` (using `authors_by_path` and `neighbors` adjacency indexes for $O(\deg)$ renames) and SQLite (`migrate_sqlite_renames`).
+- The counts extend from the stored head only when it is an ancestor of HEAD, persisting `history_capped` in `meta` across incremental updates and retrying CAS writes up to 3 times on concurrent history-head advances. A stored head that git pruned after a rewrite has no merge base, so the counts are rebuilt. Any other failure of the traversal is an error (gix `merge_base`: "Traversal failures are returned as errors").
 
 ### CODEOWNERS
 

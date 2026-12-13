@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -35,6 +35,50 @@ struct ClientSupport {
     watch: bool,
 }
 
+fn file_diagnostics_with_store(
+    repo: &Repo,
+    store: &crate::store::Store,
+    path: &Path,
+) -> Result<Option<Vec<Diagnostic>>> {
+    let Some(rel) = repo.relative(path) else {
+        bail!(
+            "{} is outside its work tree {}",
+            path.display(),
+            repo.root.display()
+        );
+    };
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let problems = inventory::file_problems(store.conn(), repo, &rel)?;
+    if problems.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let indexed: Option<Vec<u8>> = store
+        .conn()
+        .query_row("SELECT hash FROM files WHERE path = ?1", [&rel], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if indexed.as_deref() != Some(blake3::hash(&bytes).as_bytes().as_slice()) {
+        return Ok(None);
+    }
+    let text = String::from_utf8(bytes).with_context(|| format!("{rel} is not UTF-8"))?;
+    let diagnostics = problems
+        .into_iter()
+        .map(|p| {
+            let range =
+                line_range(&text, p.line).ok_or_else(|| anyhow!("{rel} has no line {}", p.line))?;
+            Ok(Diagnostic {
+                range,
+                severity: Some(DiagnosticSeverity::Error),
+                source: Some("codemap".to_string()),
+                message: Message::String(p.problem.to_string()),
+                ..Default::default()
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some(diagnostics))
+}
+
 fn file_diagnostics(indexer: &Indexer, path: &Path) -> Result<Vec<Diagnostic>> {
     let Some(dir) = path.parent() else {
         bail!("{} is not a file in a directory", path.display());
@@ -45,46 +89,58 @@ fn file_diagnostics(indexer: &Indexer, path: &Path) -> Result<Vec<Diagnostic>> {
         Err(e) if e.downcast_ref::<MissingConfig>().is_some() => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    let Some(rel) = repo.relative(path) else {
-        bail!(
-            "{} is outside its work tree {}",
-            path.display(),
-            repo.root.display()
-        );
-    };
     for _ in 0..READ_ATTEMPTS {
-        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let store = indexer.synced_store(&repo)?;
-        let problems = inventory::file_problems(store.conn(), &repo, &rel)?;
-        if problems.is_empty() {
-            return Ok(Vec::new());
+        if let Some(items) = file_diagnostics_with_store(&repo, &store, path)? {
+            return Ok(items);
         }
-        let indexed: Option<Vec<u8>> = store
-            .conn()
-            .query_row("SELECT hash FROM files WHERE path = ?1", [&rel], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        if indexed.as_deref() != Some(blake3::hash(&bytes).as_bytes().as_slice()) {
-            continue;
-        }
-        let text = String::from_utf8(bytes).with_context(|| format!("{rel} is not UTF-8"))?;
-        return problems
-            .into_iter()
-            .map(|p| {
-                let range = line_range(&text, p.line)
-                    .ok_or_else(|| anyhow!("{rel} has no line {}", p.line))?;
-                Ok(Diagnostic {
-                    range,
-                    severity: Some(DiagnosticSeverity::Error),
-                    source: Some("codemap".to_string()),
-                    message: Message::String(p.problem.to_string()),
-                    ..Default::default()
-                })
-            })
-            .collect();
     }
-    bail!("{rel} changed during each of {READ_ATTEMPTS} reads")
+    bail!(
+        "{} changed during each of {READ_ATTEMPTS} reads",
+        path.display()
+    )
+}
+
+fn batch_diagnostics(
+    indexer: &Indexer,
+    targets: Vec<(Uri, PathBuf)>,
+) -> Vec<(Uri, Result<Vec<Diagnostic>>)> {
+    let mut repos: HashMap<PathBuf, (Repo, crate::store::Store)> = HashMap::new();
+    let mut results = Vec::with_capacity(targets.len());
+    for (uri, path) in targets {
+        let outcome = (|| -> Result<Vec<Diagnostic>> {
+            let Some(dir) = path.parent() else {
+                bail!("{} is not a file in a directory", path.display());
+            };
+            let repo = match Repo::discover(dir) {
+                Ok(Some(repo)) => repo,
+                Ok(None) => return Ok(Vec::new()),
+                Err(e) if e.downcast_ref::<MissingConfig>().is_some() => return Ok(Vec::new()),
+                Err(e) => return Err(e),
+            };
+            let root = repo.root.clone();
+            if !repos.contains_key(&root) {
+                let store = indexer.synced_store(&repo)?;
+                repos.insert(root.clone(), (repo, store));
+            }
+            for attempt in 0..READ_ATTEMPTS {
+                if let Some((cached_repo, store)) = repos.get_mut(&root) {
+                    if attempt > 0 {
+                        *store = indexer.synced_store(cached_repo)?;
+                    }
+                    if let Some(items) = file_diagnostics_with_store(cached_repo, store, &path)? {
+                        return Ok(items);
+                    }
+                }
+            }
+            bail!(
+                "{} changed during each of {READ_ATTEMPTS} reads",
+                path.display()
+            )
+        })();
+        results.push((uri, outcome));
+    }
+    results
 }
 
 const READ_ATTEMPTS: usize = 3;
@@ -164,9 +220,60 @@ impl Backend {
     }
 
     async fn publish_open(&self) {
-        let uris: Vec<Uri> = self.open.lock().await.keys().cloned().collect();
-        for uri in uris {
-            self.publish(uri).await;
+        let mut stamped: Vec<(Uri, u64)> = Vec::new();
+        {
+            let mut open = self.open.lock().await;
+            for (uri, last) in open.iter_mut() {
+                let number = self.next_publish.fetch_add(1, Ordering::Relaxed);
+                *last = number;
+                stamped.push((uri.clone(), number));
+            }
+        }
+        if stamped.is_empty() {
+            return;
+        }
+        let mut targets: Vec<(Uri, PathBuf)> = Vec::new();
+        let mut non_file: Vec<(Uri, u64)> = Vec::new();
+        let mut numbers: HashMap<Uri, u64> = HashMap::with_capacity(stamped.len());
+        for (uri, number) in stamped {
+            numbers.insert(uri.clone(), number);
+            if let Ok(path) = uri.to_file_path() {
+                targets.push((uri, path));
+            } else {
+                non_file.push((uri, number));
+            }
+        }
+        for (uri, number) in non_file {
+            let open = self.open.lock().await;
+            if open.get(&uri) == Some(&number) {
+                self.client.publish_diagnostics(uri, Vec::new(), None).await;
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+        let indexer = Arc::clone(&self.indexer);
+        match tokio::task::spawn_blocking(move || batch_diagnostics(&indexer, targets)).await {
+            Ok(batch) => {
+                for (uri, outcome) in batch {
+                    let Some(&number) = numbers.get(&uri) else {
+                        continue;
+                    };
+                    match outcome {
+                        Ok(items) => {
+                            let open = self.open.lock().await;
+                            if open.get(&uri) == Some(&number) {
+                                self.client.publish_diagnostics(uri, items, None).await;
+                            }
+                        }
+                        Err(e) => self.report(e).await,
+                    }
+                }
+            }
+            Err(e) => {
+                self.report(anyhow!("the diagnostics task failed: {e}"))
+                    .await
+            }
         }
     }
 }
@@ -338,6 +445,7 @@ impl LanguageServer for Backend {
 }
 
 pub fn serve() -> Result<()> {
+    crate::repo::anchor_server_cwd()?;
     let indexer = Arc::new(Indexer::new()?);
     let shut_down = Arc::new(AtomicBool::new(false));
     let rt = tokio::runtime::Builder::new_current_thread()

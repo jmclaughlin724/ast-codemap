@@ -2,7 +2,14 @@
 set -eu
 
 REPO="jmclaughlin724/ast-codemap"
-INSTALL_DIR="${CODEMAP_INSTALL_DIR:-${HOME:-/tmp}/.local/bin}"
+if [ -n "${CODEMAP_INSTALL_DIR:-}" ]; then
+  INSTALL_DIR="$CODEMAP_INSTALL_DIR"
+elif [ -n "${HOME:-}" ]; then
+  INSTALL_DIR="${HOME}/.local/bin"
+else
+  echo "codemap: neither CODEMAP_INSTALL_DIR nor HOME is set; refusing to install into /tmp" >&2
+  exit 1
+fi
 
 detect_target() {
   os=$(uname -s 2>/dev/null || true)
@@ -57,8 +64,9 @@ else
   BASE_URL="https://github.com/${REPO}/releases/latest/download"
 fi
 
+STAGED=""
 TMP_DIR=$(mktemp -d 2>/dev/null || mktemp -d -t codemap-install)
-trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+trap 'rm -rf "$TMP_DIR"; [ -n "$STAGED" ] && rm -f "$STAGED"' EXIT INT TERM
 
 echo "Downloading ${ARCHIVE}..."
 download "${BASE_URL}/${ARCHIVE}" "${TMP_DIR}/${ARCHIVE}"
@@ -81,8 +89,11 @@ if [ ! -f "$EXTRACTED" ]; then
 fi
 
 mkdir -p "$INSTALL_DIR"
-chmod +x "$EXTRACTED"
-mv -f "$EXTRACTED" "${INSTALL_DIR}/codemap"
+STAGED=$(mktemp "${INSTALL_DIR}/.codemap.tmp.XXXXXX")
+cp "$EXTRACTED" "$STAGED"
+chmod +x "$STAGED"
+mv -f "$STAGED" "${INSTALL_DIR}/codemap"
+STAGED=""
 
 echo "Installed $("${INSTALL_DIR}/codemap" --version) -> ${INSTALL_DIR}/codemap"
 case ":${PATH:-}:" in

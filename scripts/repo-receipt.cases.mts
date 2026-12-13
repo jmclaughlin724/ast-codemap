@@ -6,6 +6,8 @@ import {
   assertReceiptCounts,
   compactPath,
   formatAsciiReceipt,
+  formatCouplingLabel,
+  parseReceiptArgs,
   validateReceiptRepo,
 } from "./repo-receipt.mts";
 import type { ReceiptData } from "./repo-receipt.mts";
@@ -108,5 +110,34 @@ void describe("repo-receipt formatting and invariants", () => {
       (err: unknown) => err instanceof Error && err.message.includes("not a git repository root"),
     );
     assert.equal(compactPath("a/b/c/file.ts", 10), "c/file.ts");
+  });
+
+  void it("parses CLI flags strictly before font loading and clamps long coupling labels", () => {
+    assert.deepEqual(parseReceiptArgs(["--help"]), {
+      help: true,
+      allPresets: false,
+      preset: undefined,
+      targetDir: undefined,
+    });
+    assert.deepEqual(parseReceiptArgs(["--preset", "react"]), {
+      help: false,
+      allPresets: false,
+      preset: "react",
+      targetDir: undefined,
+    });
+    assert.throws(() => parseReceiptArgs(["--unknown-flag"]));
+    assert.throws(
+      () => parseReceiptArgs(["--preset", "nope"]),
+      (err: unknown) => err instanceof Error && err.message.includes('the only preset is "react"'),
+    );
+    assert.throws(() => parseReceiptArgs(["--all-presets", "/tmp/repo"]));
+    assert.equal(formatCouplingLabel("src/a.ts", "src/b.ts"), "a.ts <-> b.ts");
+    const clamped = formatCouplingLabel(
+      "packages/very-long-module-implementation-name.ts",
+      "packages/another-extremely-long-test-filename.spec.ts",
+      36,
+    );
+    assert.ok(clamped.length <= 36);
+    assert.ok(clamped.includes(" <-> "));
   });
 });

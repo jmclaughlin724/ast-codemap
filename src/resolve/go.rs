@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeSet, HashMap},
+    ops::Bound,
     path::Path,
     str::FromStr,
 };
@@ -7,7 +8,6 @@ use std::{
 use anyhow::{Result, anyhow};
 use globset::GlobBuilder;
 use gomod_parser::{GoMod, Replacement};
-use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator};
 
 use crate::{
     inventory::Import,
@@ -87,48 +87,16 @@ pub fn discover_modules(root: &Path, go_mods: &[&str]) -> Modules {
     out
 }
 
-pub fn main_packages(root: &Path, go_files: &[(String, bool)], mod_dir: &str) -> Vec<String> {
-    let language: tree_sitter::Language = tree_sitter_go::LANGUAGE.into();
-    let mut parser = Parser::new();
-    if parser.set_language(&language).is_err() {
-        return Vec::new();
-    }
-    let Ok(query) = Query::new(&language, "(package_clause (package_identifier) @pkg)") else {
-        return Vec::new();
-    };
-    let mut cursor = QueryCursor::new();
+pub fn main_packages(main_go_files: &[String], mod_dir: &str) -> Vec<String> {
     let mut dirs = BTreeSet::new();
-    for (rel, has_tests) in go_files {
-        if *has_tests {
-            continue;
-        }
+    for rel in main_go_files {
         let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
         let under_mod = mod_dir.is_empty()
             || dir == mod_dir
             || dir
                 .strip_prefix(mod_dir)
                 .is_some_and(|r| r.starts_with('/'));
-        if !under_mod {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
-            continue;
-        };
-        let Some(tree) = parser.parse(&text, None) else {
-            continue;
-        };
-        let mut matches = cursor.matches(&query, tree.root_node(), text.as_bytes());
-        let mut is_main = false;
-        while let Some(m) = matches.next() {
-            if m.captures()
-                .iter()
-                .any(|c| c.node.utf8_text(text.as_bytes()).ok() == Some("main"))
-            {
-                is_main = true;
-                break;
-            }
-        }
-        if is_main {
+        if under_mod {
             let label = if dir.is_empty() {
                 ".".to_string()
             } else {
@@ -160,8 +128,12 @@ fn resolve_go_embed(src_dir: &str, raw: &str, all_files: &BTreeSet<String>) -> V
         return Vec::new();
     };
     let matcher = glob.compile_matcher();
+    let literal_prefix = full
+        .find(['*', '?', '['])
+        .map_or(full.as_str(), |idx| &full[..idx]);
     all_files
-        .iter()
+        .range::<str, _>((Bound::Included(literal_prefix), Bound::Unbounded))
+        .take_while(|file| file.starts_with(literal_prefix))
         .filter(|file| {
             let ends = file
                 .match_indices('/')
@@ -269,7 +241,7 @@ pub fn link(
         let spec = item.import_path.as_str();
         let internal_dir = if spec.starts_with("./") || spec.starts_with("../") {
             let src_dir = item.path.rsplit_once('/').map_or("", |(d, _)| d);
-            Some(join_rel(src_dir, spec).unwrap_or_default())
+            join_rel(src_dir, spec)
         } else {
             modules.iter().find_map(|(prefix, mod_dir)| {
                 if spec == prefix {
@@ -494,6 +466,32 @@ mod tests {
         }
         if embed("html/index.html") != want(&["server/html/index.html"]) || !embed(".").is_empty() {
             bail!("a file path names one file, and `.` is not a pattern");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn go_relative_import_escaping_repo_root_is_unresolved() -> Result<()> {
+        let files = vec![
+            (1, "root.go".to_string(), false),
+            (2, "pkg/a.go".to_string(), false),
+        ];
+        let items = vec![Item {
+            file_id: 2,
+            path: "pkg/a.go".to_string(),
+            import_path: "../../../outside".to_string(),
+            embed: false,
+            line: 3,
+        }];
+        let edges = link(&files, &BTreeSet::new(), &items, &[]);
+        if edges.iter().any(|e| e.import.target.is_some()) {
+            bail!("escaping relative Go import resolved to root package: {edges:?}");
+        }
+        if !edges
+            .iter()
+            .any(|e| e.import.specifier == "../../../outside" && e.import.target.is_none())
+        {
+            bail!("escaping relative Go import missing unresolved edge: {edges:?}");
         }
         Ok(())
     }

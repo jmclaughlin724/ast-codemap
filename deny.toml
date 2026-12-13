@@ -34,7 +34,7 @@ multiple-versions = "warn"
 wildcards = "deny"
 highlight = "all"
 skip = [
-  { crate = "schemars@0.8.22", reason = "typify 0.10.2 build-dependency requires schemars 0.8 while runtime rmcp 3.12 uses schemars 1.2" },
+  { crate = "schemars@0.8.22", reason = "typify 0.11.0 build-dependency requires schemars 0.8 while runtime rmcp 3.13.0 uses schemars 1.2" },
   { crate = "schemars_derive@0.8.22", reason = "transitive proc-macro of schemars 0.8.22 for typify build-dependency" },
 ]
 

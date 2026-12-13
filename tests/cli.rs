@@ -3325,7 +3325,7 @@ fn codex_hook_adapter_matches_strict_codex_wire_format() -> Result<()> {
         bail!("Codex rejects watchPaths: {ss_text}");
     }
     let ss: SessionStartCommandOutput = serde_json::from_str(&ss_text)?;
-    if ss.continue_ != Some(true) {
+    if !ss.continue_ {
         bail!("expected continue=true, got {:?}", ss.continue_);
     }
     let hso = ss
@@ -4384,6 +4384,11 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
             if line.contains("git clone https://github.com/jmclaughlin724/ast-codemap") {
                 bail!("{rel}:{line_no} uses unpinned `git clone` (must pass `--branch`): {line}");
             }
+            if line.contains("CodexCommandToolInput") {
+                bail!(
+                    "{rel}:{line_no} references deleted `CodexCommandToolInput` (use `CodexApplyPatchToolInput`): {line}"
+                );
+            }
         }
     }
 
@@ -4405,12 +4410,14 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
     }
 
     let config_doc = std::fs::read_to_string(root.join("docs/configuration.mdx"))?;
+    let ver = codemap::store::SCHEMA_VERSION;
     for required in [
-        "index-v6.lock",
-        "index-v6.sqlite3-wal",
-        "index-v6.sqlite3-shm",
+        format!("index-v{ver}.lock"),
+        format!("index-v{ver}.sync.lock"),
+        format!("index-v{ver}.sqlite3-wal"),
+        format!("index-v{ver}.sqlite3-shm"),
     ] {
-        if !config_doc.contains(required) {
+        if !config_doc.contains(&required) {
             bail!("docs/configuration.mdx must document `.codemap/{required}`");
         }
     }
@@ -4430,6 +4437,66 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
     let integrations_doc = std::fs::read_to_string(root.join("docs/integrations.mdx"))?;
     if !integrations_doc.contains("commandWindows") {
         bail!("docs/integrations.mdx must document Windows plugin `commandWindows` parity");
+    }
+
+    let lock_raw = std::fs::read_to_string(root.join("Cargo.lock"))?;
+    let lock: CargoLock = toml::from_str(&lock_raw).context("Cargo.lock must be valid TOML")?;
+    let lock_versions = |name: &str| -> Vec<&str> {
+        lock.package
+            .iter()
+            .filter(|p| p.name == name)
+            .map(|p| p.version.as_str())
+            .collect()
+    };
+    let deny_raw = std::fs::read_to_string(root.join("deny.toml"))?;
+    for crate_name in ["typify", "rmcp"] {
+        for ver in lock_versions(crate_name) {
+            if !deny_raw.contains(&format!("{crate_name} {ver}")) {
+                bail!("deny.toml must cite pinned `{crate_name} {ver}` from Cargo.lock");
+            }
+        }
+    }
+    for (crate_name, expected_prefix) in [
+        ("rmcp", "rmcp@"),
+        ("schemars", "schemars@"),
+        ("nodejs_package_json", "`nodejs_package_json` `"),
+        ("deno_package_json", "`deno_package_json` `"),
+    ] {
+        let versions = lock_versions(crate_name);
+        if !versions
+            .iter()
+            .any(|ver| integrations_doc.contains(&format!("{expected_prefix}{ver}")))
+        {
+            bail!(
+                "docs/integrations.mdx must cite pinned `{crate_name}` version ({versions:?}) from Cargo.lock"
+            );
+        }
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct PackageJsonDeps {
+        dev_dependencies: std::collections::BTreeMap<String, String>,
+    }
+    let pkg_json: PackageJsonDeps =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json"))?)?;
+    for (dep_name, expected_prefix) in [
+        (
+            "@anthropic-ai/claude-agent-sdk",
+            "@anthropic-ai/claude-agent-sdk@",
+        ),
+        ("@openai/codex-sdk", "@openai/codex-sdk@"),
+        ("ajv", "ajv@"),
+        ("oxlint", "oxlint `"),
+        ("tsrs", "tsrs `"),
+    ] {
+        let raw_ver = pkg_json
+            .dev_dependencies
+            .get(dep_name)
+            .ok_or_else(|| anyhow!("package.json missing devDependency {dep_name}"))?;
+        let ver = raw_ver.trim_start_matches(['^', '~']);
+        if !integrations_doc.contains(&format!("{expected_prefix}{ver}")) {
+            bail!("docs/integrations.mdx must cite pinned `{dep_name}` `{ver}` from package.json");
+        }
     }
 
     for rel in [
@@ -5402,12 +5469,17 @@ fn is_allowed_type_query(ty: &oxc::ast::ast::TSType<'_>) -> bool {
     }
 }
 
+struct JsTsAudit {
+    findings: Vec<(u32, String)>,
+    runtime_exports: Vec<(u32, String)>,
+    imported_symbols: Vec<(String, Option<String>)>,
+}
+
 fn check_js_ts_source(
     rel: &str,
     src: &str,
     source_type: oxc::span::SourceType,
-    is_astro: bool,
-) -> Result<Vec<(u32, String)>> {
+) -> Result<JsTsAudit> {
     use oxc::{
         allocator::Allocator,
         ast::{
@@ -5425,6 +5497,8 @@ fn check_js_ts_source(
     }
     let lines = codemap::inventory::Lines::new(src);
     let mut findings: Vec<(u32, String)> = Vec::new();
+    let mut runtime_exports: Vec<(u32, String)> = Vec::new();
+    let mut imported_symbols: Vec<(String, Option<String>)> = Vec::new();
     for comment in &ret.program.comments {
         let line = lines.line_of(usize::try_from(comment.span.start)?);
         findings.push((
@@ -5432,21 +5506,39 @@ fn check_js_ts_source(
             format!("{rel}:{line}: comment disallowed (zero comment budget)"),
         ));
     }
+    for entry in &ret.module_record.local_export_entries {
+        if !entry.is_type {
+            let name = match &entry.export_name {
+                oxc::syntax::module_record::ExportExportName::Name(ns) => Some(ns.name.as_str()),
+                oxc::syntax::module_record::ExportExportName::Default(_) => Some("default"),
+                oxc::syntax::module_record::ExportExportName::Null => None,
+            };
+            if let Some(name) = name {
+                let line = lines.line_of(usize::try_from(entry.span.start)?);
+                runtime_exports.push((line, name.to_string()));
+            }
+        }
+    }
+    for entry in &ret.module_record.import_entries {
+        let spec = entry.module_request.name.as_str();
+        if spec.starts_with('.') {
+            let sym = match &entry.import_name {
+                oxc::syntax::module_record::ImportImportName::Name(ns) => Some(ns.name.to_string()),
+                oxc::syntax::module_record::ImportImportName::Default(_) => {
+                    Some("default".to_string())
+                }
+                oxc::syntax::module_record::ImportImportName::NamespaceObject
+                | oxc::syntax::module_record::ImportImportName::Source(_) => None,
+            };
+            imported_symbols.push((spec.to_string(), sym));
+        }
+    }
     for entry in &ret.module_record.indirect_export_entries {
         if entry.module_request.is_some() {
             let line = lines.line_of(usize::try_from(entry.span.start)?);
             findings.push((
                 line,
                 format!("{rel}:{line}: re-export `export {{ ... }} from` disallowed"),
-            ));
-        }
-    }
-    for entry in &ret.module_record.star_export_entries {
-        if entry.module_request.is_some() {
-            let line = lines.line_of(usize::try_from(entry.span.start)?);
-            findings.push((
-                line,
-                format!("{rel}:{line}: re-export `export * from` disallowed"),
             ));
         }
     }
@@ -5493,18 +5585,6 @@ fn check_js_ts_source(
                         ));
                     }
                 }
-                if is_astro
-                    && let Expression::StaticMemberExpression(member) = &call.callee
-                    && let Expression::Identifier(id) = &member.object
-                    && id.name == "Math"
-                    && member.property.name == "random"
-                {
-                    let line = lines.line_of(usize::try_from(call.span.start)?);
-                    findings.push((
-                        line,
-                        format!("{rel}:{line}: Math.random() disallowed in Astro SSR frontmatter"),
-                    ));
-                }
             }
             AstKind::TSTypeReference(tr) => {
                 if let TSTypeName::IdentifierReference(id) = &tr.type_name
@@ -5523,21 +5603,6 @@ fn check_js_ts_source(
                     ));
                 }
             }
-            AstKind::NewExpression(ne) => {
-                if let Expression::Identifier(id) = &ne.callee
-                    && matches!(id.name.as_str(), "Ajv" | "Ajv2020")
-                    && rel != "scripts/validators.mts"
-                {
-                    let line = lines.line_of(usize::try_from(ne.span.start)?);
-                    findings.push((
-                        line,
-                        format!(
-                            "{rel}:{line}: new {}() only allowed in scripts/validators.mts",
-                            id.name
-                        ),
-                    ));
-                }
-            }
             AstKind::RegExpLiteral(re) => {
                 let line = lines.line_of(usize::try_from(re.span.start)?);
                 findings.push((line, format!("{rel}:{line}: regex literal disallowed")));
@@ -5546,7 +5611,124 @@ fn check_js_ts_source(
         }
     }
     findings.sort_by_key(|(line, _)| *line);
-    Ok(findings)
+    Ok(JsTsAudit {
+        findings,
+        runtime_exports,
+        imported_symbols,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OxlintRcPolicy {
+    #[serde(default)]
+    js_plugins: Option<serde_json::Value>,
+    #[serde(default)]
+    rules: std::collections::BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    overrides: Vec<OxlintOverridePolicy>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OxlintOverridePolicy {
+    files: Vec<String>,
+    #[serde(default)]
+    exclude_files: Vec<String>,
+    #[serde(default)]
+    js_plugins: Option<serde_json::Value>,
+    #[serde(default)]
+    rules: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+fn rule_is_off(val: &serde_json::Value) -> bool {
+    match val {
+        serde_json::Value::String(s) => s == "off",
+        serde_json::Value::Number(n) => n.as_u64() == Some(0),
+        serde_json::Value::Array(arr) => arr.first().is_some_and(rule_is_off),
+        _ => false,
+    }
+}
+
+fn verify_oxlintrc_native_rules(path: &Path) -> Result<()> {
+    let raw = std::fs::read_to_string(path)?;
+    let cfg: OxlintRcPolicy = serde_json::from_str(&raw)?;
+    if cfg.js_plugins.is_some() || cfg.overrides.iter().any(|o| o.js_plugins.is_some()) {
+        bail!(".oxlintrc.json must contain zero custom jsPlugins");
+    }
+    if raw.contains("comments/budget") || raw.contains("eslint-js/") {
+        bail!(".oxlintrc.json must not reference custom jsPlugin rules");
+    }
+    for (name, val) in &cfg.rules {
+        if rule_is_off(val) {
+            bail!(".oxlintrc.json top-level rule {name} must not be disabled");
+        }
+    }
+    for ov in &cfg.overrides {
+        for (name, val) in &ov.rules {
+            if rule_is_off(val) {
+                bail!(".oxlintrc.json override rule {name} must not be disabled");
+            }
+        }
+    }
+    for required in [
+        "oxc/no-barrel-file",
+        "eslint/no-restricted-globals",
+        "eslint/no-restricted-properties",
+    ] {
+        if !cfg.rules.contains_key(required) {
+            bail!(".oxlintrc.json must declare native top-level rule {required}");
+        }
+    }
+    let globals = cfg.rules["eslint/no-restricted-globals"].to_string();
+    if !globals.contains("\"RegExp\"") {
+        bail!(".oxlintrc.json eslint/no-restricted-globals must ban RegExp");
+    }
+    let props = cfg.rules["eslint/no-restricted-properties"].to_string();
+    if !props.contains("\"globalThis\"") || !props.contains("\"RegExp\"") {
+        bail!(".oxlintrc.json eslint/no-restricted-properties must ban globalThis.RegExp");
+    }
+    let has_astro_random = cfg.overrides.iter().any(|ov| {
+        ov.files.iter().any(|f| f == "**/*.astro")
+            && ov
+                .rules
+                .get("eslint/no-restricted-properties")
+                .is_some_and(|v| {
+                    let s = v.to_string();
+                    s.contains("\"Math\"") && s.contains("\"random\"")
+                })
+    });
+    if !has_astro_random {
+        bail!(".oxlintrc.json must ban Math.random in **/*.astro via native override");
+    }
+    let has_zero_comments = cfg.overrides.iter().any(|ov| {
+        ov.files
+            .iter()
+            .any(|f| f.contains("astro") && f.contains("mts"))
+            && ov.rules.get("eslint/no-warning-comments").is_some_and(|v| {
+                let s = v.to_string();
+                s.contains("\"terms\":[\"\"]") && s.contains("\"anywhere\"")
+            })
+    });
+    if !has_zero_comments {
+        bail!(".oxlintrc.json must enforce native zero comments via eslint/no-warning-comments");
+    }
+    let has_ajv_ban = cfg.overrides.iter().any(|ov| {
+        ov.exclude_files
+            .iter()
+            .any(|f| f == "scripts/validators.mts")
+            && ov
+                .rules
+                .get("eslint/no-restricted-imports")
+                .is_some_and(|v| {
+                    let s = v.to_string();
+                    s.contains("\"ajv\"") && s.contains("\"ajv/*\"")
+                })
+    });
+    if !has_ajv_ban {
+        bail!(".oxlintrc.json must ban ajv/ajv/* outside scripts/validators.mts via excludeFiles");
+    }
+    Ok(())
 }
 
 fn astro_frontmatter(src: &str) -> Option<&str> {
@@ -5590,53 +5772,37 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
     ]
     .join("\n");
     let ts_type = oxc::span::SourceType::ts();
-    let refused_lines: Vec<u32> = check_js_ts_source("refused.mts", &refused, ts_type, false)?
+    let refused_lines: Vec<u32> = check_js_ts_source("refused.mts", &refused, ts_type)?
+        .findings
         .into_iter()
         .map(|(line, _)| line)
         .collect();
     if refused_lines != [1, 2, 5, 7, 9, 11, 12] {
         bail!("expected refused lines [1, 2, 5, 7, 9, 11, 12], got {refused_lines:?}");
     }
-    let allowed_findings = check_js_ts_source("allowed.mts", &allowed, ts_type, false)?;
+    let allowed_findings = check_js_ts_source("allowed.mts", &allowed, ts_type)?.findings;
     if !allowed_findings.is_empty() {
         bail!("allowed fixture must produce 0 findings, got {allowed_findings:?}");
     }
     let extra_bad = [
         "// a comment",
         "export const re = /abc/;",
-        "export const a = new Ajv();",
         r#"export { x } from "./x.ts";"#,
     ]
     .join("\n");
-    let extra_lines: Vec<u32> = check_js_ts_source("extra.mts", &extra_bad, ts_type, false)?
+    let extra_lines: Vec<u32> = check_js_ts_source("extra.mts", &extra_bad, ts_type)?
+        .findings
         .into_iter()
         .map(|(line, _)| line)
         .collect();
-    if extra_lines != [1, 2, 3, 4] {
-        bail!("expected extra refused lines [1, 2, 3, 4], got {extra_lines:?}");
-    }
-    let astro_bad = check_js_ts_source(
-        "components/Bad.astro",
-        "const id = Math.random().toString(36);\n",
-        ts_type,
-        true,
-    )?;
-    if astro_bad.len() != 1 {
-        bail!("Astro Math.random() must fail, got {astro_bad:?}");
+    if extra_lines != [1, 2, 3] {
+        bail!("expected extra refused lines [1, 2, 3], got {extra_lines:?}");
     }
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let oxlintrc: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(root.join(".oxlintrc.json"))?)?;
-    if oxlintrc.get("jsPlugins").is_some() {
-        bail!(".oxlintrc.json must contain zero custom jsPlugins");
-    }
-    if oxlintrc.to_string().contains("comments/budget")
-        || oxlintrc.to_string().contains("eslint-js/")
-    {
-        bail!(".oxlintrc.json must not reference custom jsPlugin rules");
-    }
+    verify_oxlintrc_native_rules(&root.join(".oxlintrc.json"))?;
 
+    let pkg_json_raw = std::fs::read_to_string(root.join("package.json"))?;
     let listed = Command::new("git")
         .args(["ls-files", "-co", "--exclude-standard", "-z"])
         .current_dir(root)
@@ -5653,6 +5819,44 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
         .map(str::to_string)
         .collect();
     let mut violations = Vec::new();
+    let mut exports_by_file: std::collections::BTreeMap<String, Vec<(u32, String)>> =
+        std::collections::BTreeMap::new();
+    let mut imported_by_target: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeSet<String>,
+    > = std::collections::BTreeMap::new();
+    let mut wildcard_targets: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
+    let record_imports =
+        |rel: &str,
+         imports: Vec<(String, Option<String>)>,
+         by_target: &mut std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+         wildcards: &mut std::collections::BTreeSet<String>| {
+            let base_dir = Path::new(rel).parent().unwrap_or_else(|| Path::new(""));
+            for (spec, sym) in imports {
+                let mut normalized = PathBuf::new();
+                for comp in base_dir.join(spec).components() {
+                    match comp {
+                        std::path::Component::CurDir => {}
+                        std::path::Component::ParentDir => {
+                            normalized.pop();
+                        }
+                        std::path::Component::Normal(seg) => normalized.push(seg),
+                        std::path::Component::RootDir | std::path::Component::Prefix(_) => {}
+                    }
+                }
+                if let Some(target) = codemap::repo::rel_string(&normalized) {
+                    match sym {
+                        Some(name) => {
+                            by_target.entry(target).or_default().insert(name);
+                        }
+                        None => {
+                            wildcards.insert(target);
+                        }
+                    }
+                }
+            }
+        };
     for rel in &tracked {
         if rel.starts_with("docs/_generated/") {
             continue;
@@ -5664,9 +5868,16 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
         if rel.ends_with(".astro") {
             let content = std::fs::read_to_string(&abs)?;
             if let Some(frontmatter) = astro_frontmatter(&content) {
-                for (_, msg) in check_js_ts_source(rel, frontmatter, ts_type, true)? {
+                let audit = check_js_ts_source(rel, frontmatter, ts_type)?;
+                for (_, msg) in audit.findings {
                     violations.push(msg);
                 }
+                record_imports(
+                    rel,
+                    audit.imported_symbols,
+                    &mut imported_by_target,
+                    &mut wildcard_targets,
+                );
             }
             continue;
         }
@@ -5674,8 +5885,42 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
             continue;
         };
         let content = std::fs::read_to_string(&abs)?;
-        for (_, msg) in check_js_ts_source(rel, &content, st, false)? {
+        let audit = check_js_ts_source(rel, &content, st)?;
+        for (_, msg) in audit.findings {
             violations.push(msg);
+        }
+        record_imports(
+            rel,
+            audit.imported_symbols,
+            &mut imported_by_target,
+            &mut wildcard_targets,
+        );
+        let is_internal_lib = (rel.starts_with("scripts/")
+            || rel.starts_with("components/scripts/")
+            || rel.starts_with(".claude/hooks/"))
+            && !rel.ends_with(".cases.mts")
+            && !rel.ends_with(".client.ts")
+            && !rel.ends_with("/index.mts")
+            && !rel.ends_with(".generated.mts")
+            && rel != "scripts/report-types.ts"
+            && rel != ".claude/hooks/generate.mts"
+            && rel != ".claude/hooks/render.mts"
+            && !pkg_json_raw.contains(rel);
+        if is_internal_lib && !audit.runtime_exports.is_empty() {
+            exports_by_file.insert(rel.clone(), audit.runtime_exports);
+        }
+    }
+    for (rel, exports) in exports_by_file {
+        if wildcard_targets.contains(&rel) {
+            continue;
+        }
+        let used = imported_by_target.get(&rel);
+        for (line, name) in exports {
+            if !used.is_some_and(|set| set.contains(&name)) {
+                violations.push(format!(
+                    "{rel}:{line}: unused runtime export `{name}` (not imported by any tracked TS/MTS/Astro file)"
+                ));
+            }
         }
     }
     if !violations.is_empty() {
@@ -5826,7 +6071,10 @@ fn codex_pre_tool_use_review_only_does_not_mutate_db_or_hook_seen() -> Result<()
         bail!("index failed: {}", String::from_utf8_lossy(&idx.stderr));
     }
 
-    let db_path = root.join(".codemap/index-v6.sqlite3");
+    let db_path = root.join(format!(
+        ".codemap/index-v{}.sqlite3",
+        codemap::store::SCHEMA_VERSION
+    ));
     let before_bytes = std::fs::read(&db_path)?;
     let payload = serde_json::json!({
         "session_id": "sess-review",
@@ -6065,20 +6313,45 @@ fn sync_file_on_manifest_or_config_re_resolves_graph() -> Result<()> {
     let post = serde_json::json!({
         "hookEventName": "PostToolUse",
         "cwd": root,
+        "conversationId": "conv-re-resolve",
         "stepIdx": 1,
-        "toolName": "edit_file",
-        "toolArgs": { "Path": root.join("tsconfig.json") },
-        "toolResult": "ok"
+        "result": "ok",
+        "toolCall": {
+            "id": "call-tsconfig",
+            "name": "edit_file",
+            "args": {
+                "Path": root.join("tsconfig.json"),
+                "Target": "src/v1/*",
+                "Replacement": "src/v2/*"
+            }
+        }
     });
     let out = f.codemap(
         &["hook", "--agent", "antigravity", "post-edit"],
         &serde_json::to_string(&post)?,
     )?;
-    if !out.status.success() {
+    if !out.status.success() || !out.stderr.is_empty() {
         bail!(
-            "post-edit on tsconfig.json failed: {}",
+            "post-edit on tsconfig.json failed or emitted stderr: status={} stderr={}",
+            out.status,
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+    let db_path = root
+        .join(".codemap")
+        .join(format!("index-v{}.sqlite3", codemap::store::SCHEMA_VERSION));
+    {
+        let store = codemap::store::Store::open(&db_path)?;
+        let direct_target: Option<String> = store.conn().query_row(
+            "SELECT i.target FROM imports i JOIN files f ON f.id = i.src WHERE f.path = 'src/entry.ts' AND i.specifier = '@app/lib'",
+            [],
+            |r| r.get(0),
+        )?;
+        if direct_target.as_deref() != Some("src/v2/lib.ts") {
+            bail!(
+                "Antigravity post-edit did not update SQLite before subsequent query: {direct_target:?}"
+            );
+        }
     }
     let ctx_after: FileContext = f.json(&["context", "src/entry.ts"])?;
     if !ctx_after.imports.iter().any(|d| d.path == "src/v2/lib.ts") {
@@ -6088,25 +6361,31 @@ fn sync_file_on_manifest_or_config_re_resolves_graph() -> Result<()> {
         );
     }
 
-    f.write(
-        ".codemap.toml",
-        "exclude = []\n\n[[boundaries]]\nname = \"no-v2\"\nfrom = [\"src/entry.ts\"]\ndeny = [\"src/v2/**\"]\n",
-    )?;
+    let cfg_body = "exclude = []\n\n[[boundaries]]\nname = \"no-v2\"\nfrom = [\"src/entry.ts\"]\ndeny = [\"src/v2/**\"]\n";
+    f.write(".codemap.toml", cfg_body)?;
     let post_cfg = serde_json::json!({
         "hookEventName": "PostToolUse",
         "cwd": root,
+        "conversationId": "conv-re-resolve",
         "stepIdx": 2,
-        "toolName": "write_file",
-        "toolArgs": { "Path": root.join(".codemap.toml") },
-        "toolResult": "ok"
+        "result": "ok",
+        "toolCall": {
+            "id": "call-config",
+            "name": "write_file",
+            "args": {
+                "Path": root.join(".codemap.toml"),
+                "Content": cfg_body
+            }
+        }
     });
     let out_cfg = f.codemap(
         &["hook", "--agent", "antigravity", "post-edit"],
         &serde_json::to_string(&post_cfg)?,
     )?;
-    if !out_cfg.status.success() {
+    if !out_cfg.status.success() || !out_cfg.stderr.is_empty() {
         bail!(
-            "post-edit on .codemap.toml failed: {}",
+            "post-edit on .codemap.toml failed or emitted stderr: status={} stderr={}",
+            out_cfg.status,
             String::from_utf8_lossy(&out_cfg.stderr)
         );
     }
@@ -6143,46 +6422,78 @@ fn js_workspace_with_empty_member_package_json_is_discovered() -> Result<()> {
         bail!("index failed: {}", String::from_utf8_lossy(&idx.stderr));
     }
 
-    f.write("packages/shared/index.ts", "export const token = 'ok';\n")?;
-    f.write(
-        "packages/app/src/index.ts",
-        "import { token } from '@demo/shared';\nexport const out = token;\n",
-    )?;
+    let shared_src = "export const token = 'ok';\n";
+    let app_src = "import { token } from '@demo/shared';\nexport const out = token;\n";
+    f.write("packages/shared/index.ts", shared_src)?;
+    f.write("packages/app/src/index.ts", app_src)?;
     let post = serde_json::json!({
         "hookEventName": "PostToolUse",
         "cwd": root,
+        "conversationId": "conv-ws",
         "stepIdx": 1,
-        "toolName": "write_file",
-        "toolArgs": { "Path": root.join("packages/shared/index.ts") },
-        "toolResult": "ok"
+        "result": "ok",
+        "toolCall": {
+            "id": "call-shared",
+            "name": "write_file",
+            "args": {
+                "Path": root.join("packages/shared/index.ts"),
+                "Content": shared_src
+            }
+        }
     });
     let out1 = f.codemap(
         &["hook", "--agent", "antigravity", "post-edit"],
         &serde_json::to_string(&post)?,
     )?;
-    if !out1.status.success() {
+    if !out1.status.success() || !out1.stderr.is_empty() {
         bail!(
-            "post-edit shared failed: {}",
+            "post-edit shared failed or emitted stderr: status={} stderr={}",
+            out1.status,
             String::from_utf8_lossy(&out1.stderr)
         );
     }
     let post2 = serde_json::json!({
         "hookEventName": "PostToolUse",
         "cwd": root,
+        "conversationId": "conv-ws",
         "stepIdx": 2,
-        "toolName": "edit_file",
-        "toolArgs": { "Path": root.join("packages/app/src/index.ts") },
-        "toolResult": "ok"
+        "result": "ok",
+        "toolCall": {
+            "id": "call-app",
+            "name": "edit_file",
+            "args": {
+                "Path": root.join("packages/app/src/index.ts"),
+                "Target": "export const ready = true;",
+                "Replacement": app_src
+            }
+        }
     });
     let out2 = f.codemap(
         &["hook", "--agent", "antigravity", "post-edit"],
         &serde_json::to_string(&post2)?,
     )?;
-    if !out2.status.success() {
+    if !out2.status.success() || !out2.stderr.is_empty() {
         bail!(
-            "post-edit app failed: {}",
+            "post-edit app failed or emitted stderr: status={} stderr={}",
+            out2.status,
             String::from_utf8_lossy(&out2.stderr)
         );
+    }
+    let db_path = root
+        .join(".codemap")
+        .join(format!("index-v{}.sqlite3", codemap::store::SCHEMA_VERSION));
+    {
+        let store = codemap::store::Store::open(&db_path)?;
+        let target: Option<String> = store.conn().query_row(
+            "SELECT i.target FROM imports i JOIN files f ON f.id = i.src WHERE f.path = 'packages/app/src/index.ts' AND i.specifier = '@demo/shared'",
+            [],
+            |r| r.get(0),
+        )?;
+        if target.as_deref() != Some("packages/shared/index.ts") {
+            bail!(
+                "Antigravity post-edit did not resolve @demo/shared in SQLite before subsequent query: {target:?}"
+            );
+        }
     }
     let ctx: FileContext = f.json(&["context", "packages/app/src/index.ts"])?;
     if !ctx
@@ -7502,6 +7813,785 @@ fn shipped_hook_manifest_commands_execute_offline_end_to_end() -> Result<()> {
         .unwrap_or_default();
     if !agy_inv_msg.contains("./agy-missing") {
         bail!("Antigravity manifest PostInvocation missed queued diagnostic: {agy_inv_parsed:?}");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_survives_deleted_process_cwd() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/b.ts", "export const b = 1;\n")?;
+    f.write(
+        "src/a.ts",
+        "import { b } from \"./b\";\nexport const a = b;\n",
+    )?;
+    f.commit_all("Ada", "init")?;
+    f.init()?;
+    let transient = TempDir::new()?;
+    let transient_dir = transient.path().join("ephemeral-plugin-root");
+    std::fs::create_dir_all(&transient_dir)?;
+
+    let mut cmd = Command::new(codemap_bin());
+    f.isolate(&mut cmd);
+    cmd.current_dir(&transient_dir)
+        .env("PLUGIN_ROOT", &transient_dir)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| anyhow!("mcp child has no stdin"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow!("mcp child has no stdout"))?;
+    let mut reader = BufReader::new(stdout);
+
+    let init_req = ClientJsonRpcMessage::request(
+        ClientRequest::InitializeRequest(InitializeRequest::new(InitializeRequestParams::new(
+            ClientCapabilities::default(),
+            Implementation::new("test", "0"),
+        ))),
+        RequestId::Number(1),
+    );
+    writeln!(stdin, "{}", serde_json::to_string(&init_req)?)?;
+    stdin.flush()?;
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let init_reply: ServerJsonRpcMessage = serde_json::from_str(&line)?;
+    if !matches!(
+        init_reply,
+        ServerJsonRpcMessage::Response(JsonRpcResponse {
+            result: ServerResult::InitializeResult(_),
+            ..
+        })
+    ) {
+        bail!("unexpected initialize reply: {init_reply:?}");
+    }
+    let initialized = ClientJsonRpcMessage::notification(
+        ClientNotification::InitializedNotification(InitializedNotification::default()),
+    );
+    writeln!(stdin, "{}", serde_json::to_string(&initialized)?)?;
+    stdin.flush()?;
+
+    std::fs::remove_dir_all(&transient_dir)?;
+
+    let mut args = JsonObject::new();
+    args.insert(
+        "repo".to_string(),
+        serde_json::Value::String(f.root()?.display().to_string()),
+    );
+    args.insert(
+        "path".to_string(),
+        serde_json::Value::String("src/b.ts".to_string()),
+    );
+    let call_req = ClientJsonRpcMessage::request(
+        ClientRequest::CallToolRequest(CallToolRequest::new(
+            CallToolRequestParams::new("file_context").with_arguments(args),
+        )),
+        RequestId::Number(2),
+    );
+    writeln!(stdin, "{}", serde_json::to_string(&call_req)?)?;
+    stdin.flush()?;
+
+    line.clear();
+    reader.read_line(&mut line)?;
+    drop(stdin);
+    let status = child.wait()?;
+    if !status.success() {
+        bail!("mcp server exited non-zero after deleted CWD: {status}");
+    }
+    let reply: ServerJsonRpcMessage = serde_json::from_str(&line)?;
+    let ServerJsonRpcMessage::Response(JsonRpcResponse {
+        result:
+            ServerResult::CallToolResult(CallToolResult {
+                structured_content: Some(val),
+                is_error,
+                ..
+            }),
+        ..
+    }) = reply
+    else {
+        bail!("unexpected CallToolResult after deleted CWD: {reply:?}");
+    };
+    if is_error == Some(true) {
+        bail!("file_context failed after deleted CWD: {val}");
+    }
+    let fc: FileContext = serde_json::from_value(val)?;
+    if fc.path != "src/b.ts" || fc.direct_dependents != 1 {
+        bail!("unexpected file_context after deleted CWD: {fc:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn sync_recovers_from_interrupted_relink_and_serializes_concurrent_writers() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/b.ts", "export const b = 1;\n")?;
+    f.write(
+        "src/a.ts",
+        "import { b } from \"./b\";\nexport const a = b;\n",
+    )?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write("src/helper.rs", "pub fn h() {}\n")?;
+    f.write(
+        "src/lib.rs",
+        "mod helper;\nuse crate::helper::h;\npub fn run() { h(); }\n",
+    )?;
+    f.commit_all("Ada", "init")?;
+    f.init()?;
+    let out = f.codemap(&["index"], "")?;
+    if !out.status.success() {
+        bail!("sync failed: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    let db_path = f
+        .root()?
+        .join(".codemap")
+        .join(format!("index-v{}.sqlite3", codemap::store::SCHEMA_VERSION));
+    {
+        let mut store = codemap::store::Store::open(&db_path)?;
+        store.write(|tx| {
+            tx.execute(
+                "UPDATE imports SET target = NULL WHERE src IN (SELECT id FROM files WHERE lang = 'typescript')",
+                [],
+            )?;
+            tx.execute(
+                "DELETE FROM imports WHERE src IN (SELECT id FROM files WHERE lang = 'rust')",
+                [],
+            )?;
+            codemap::store::set_meta(tx, "sync_dirty", "1")?;
+            Ok(())
+        })?;
+    }
+    let out = f.codemap(&["index"], "")?;
+    if !out.status.success() {
+        bail!("sync failed: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let fc: FileContext = f.json(&["context", "src/b.ts"])?;
+    if fc.direct_dependents != 1 {
+        bail!("sync did not recover JS relink after sync_dirty was set: {fc:?}");
+    }
+    let fc_rs: FileContext = f.json(&["context", "src/helper.rs"])?;
+    if fc_rs.direct_dependents != 1 {
+        bail!("sync did not recover Rust relink after sync_dirty was set: {fc_rs:?}");
+    }
+    {
+        let store = codemap::store::Store::open(&db_path)?;
+        if codemap::store::get_meta(store.conn(), "sync_dirty")?.is_some() {
+            bail!("sync_dirty remained set after recovery sync");
+        }
+    }
+
+    let mut children: Vec<Child> = Vec::new();
+    for _ in 0..4 {
+        let mut cmd = Command::new(codemap_bin());
+        f.isolate(&mut cmd);
+        cmd.args(["index"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        children.push(cmd.spawn()?);
+    }
+    for child in children {
+        let out = child.wait_with_output()?;
+        if !out.status.success() {
+            bail!(
+                "concurrent sync failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+    let fc_after: FileContext = f.json(&["context", "src/b.ts"])?;
+    if fc_after.direct_dependents != 1 {
+        bail!("concurrent sync corrupted edges: {fc_after:?}");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_review_only_and_readonly_store_succeed_in_readonly_repo() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new()?;
+    f.write("src/b.ts", "export const b = 1;\n")?;
+    f.write(
+        "src/a.ts",
+        "import { b } from \"./b\";\nexport const a = b;\n",
+    )?;
+    f.commit_all("Ada", "init")?;
+    f.init()?;
+    let out = f.codemap(&["index"], "")?;
+    if !out.status.success() {
+        bail!("sync failed: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    let root = f.root()?;
+    let state_dir = root.join(".codemap");
+    let db_path = state_dir.join(format!("index-v{}.sqlite3", codemap::store::SCHEMA_VERSION));
+    {
+        let store = codemap::store::Store::open(&db_path)?;
+        store
+            .conn()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+    }
+    for ext in ["sqlite3-shm", "sqlite3-wal"] {
+        let side = db_path.with_extension(ext);
+        if side.exists() {
+            std::fs::remove_file(&side)?;
+        }
+    }
+
+    std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o555))?;
+    let payload = serde_json::to_string(&serde_json::json!({
+        "session_id": "s-ro",
+        "turn_id": "t-ro",
+        "transcript_path": null,
+        "cwd": root,
+        "hook_event_name": "PreToolUse",
+        "model": "gpt-5",
+        "permission_mode": "default",
+        "review_only": true,
+        "tool_name": "apply_patch",
+        "tool_use_id": "u-ro",
+        "tool_input": {
+            "command": "*** Begin Patch\n*** Update File: src/b.ts\n@@\n-1\n+2\n*** End Patch\n"
+        }
+    }))?;
+    let out = f.codemap(&["hook", "--agent", "codex", "pre-edit"], &payload);
+    std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o755))?;
+    let out = out?;
+    if !out.status.success() {
+        bail!(
+            "codex review_only failed in readonly .codemap dir: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let parsed: codemap::generated::codex_pre_tool_use_output::PreToolUseCommandOutput =
+        serde_json::from_slice(&out.stdout)?;
+    let ctx = parsed
+        .hook_specific_output
+        .and_then(|h| h.additional_context)
+        .unwrap_or_default();
+    if !ctx.contains("src/a.ts") {
+        bail!("codex review_only missed dependent context in readonly dir: {ctx:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn codex_post_edit_oversized_notes_are_bounded_not_dropped() -> Result<()> {
+    let f = Fixture::new()?;
+    let mut bad_imports = String::new();
+    for i in 0..260 {
+        bad_imports.push_str(&format!(
+            "import {{ x{i} }} from \"./missing-module-with-a-very-long-descriptive-name-{i:04}\";\n"
+        ));
+    }
+    f.write("src/a.ts", "export const a = 1;\n")?;
+    f.commit_all("Ada", "init")?;
+    f.init()?;
+    let out = f.codemap(&["index"], "")?;
+    if !out.status.success() {
+        bail!("sync failed: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    f.write("src/a.ts", &bad_imports)?;
+
+    let payload = serde_json::to_string(&PostToolUseCommandInput {
+        agent_id: None,
+        agent_type: None,
+        cwd: f.root()?.display().to_string(),
+        hook_event_name: PostToolUseCommandInputHookEventName::PostToolUse,
+        model: "gpt-5".to_string(),
+        parent_tool_use_id: None,
+        permission_mode: PostToolUseCommandInputPermissionMode::Default,
+        session_id: "s-big".to_string(),
+        tool_input: serde_json::json!({
+            "command": "*** Begin Patch\n*** Update File: src/a.ts\n@@\n*** End Patch\n"
+        }),
+        tool_name: "apply_patch".to_string(),
+        tool_response: serde_json::Value::Null,
+        tool_target_is_remote: Some(false),
+        tool_use_id: "u-big".to_string(),
+        transcript_path: codex_post_tool_use_input::NullableString(None),
+        turn_id: "t-big".to_string(),
+        workspace_cwd: None,
+    })?;
+    let out = f.codemap(&["hook", "--agent", "codex", "post-edit"], &payload)?;
+    if !out.status.success() {
+        bail!(
+            "codex post-edit failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let parsed: PostToolUseCommandOutput = serde_json::from_slice(&out.stdout)?;
+    let ctx = parsed
+        .hook_specific_output
+        .and_then(|h| h.additional_context)
+        .unwrap_or_default();
+    if ctx.is_empty() || !ctx.contains("missing-module-with-a-very-long-descriptive-name-0000") {
+        bail!(
+            "codex post-edit dropped oversized diagnostics: len={}",
+            ctx.len()
+        );
+    }
+    if ctx.chars().count() > codemap::hooks::CONTEXT_LIMIT {
+        bail!(
+            "codex post-edit exceeded CONTEXT_LIMIT: {}",
+            ctx.chars().count()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn antigravity_invalid_config_surfaces_without_artifact_dir() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/a.ts", "export const a = 1;\n")?;
+    f.commit_all("Ada", "init")?;
+    f.init()?;
+    f.write(".codemap.toml", "not valid toml = [\n")?;
+
+    let root = f.root()?;
+    let post = f.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostToolUse",
+            "cwd": root,
+            "conversationId": "conv-no-art",
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-1",
+                "name": "write_file",
+                "args": { "Path": ".codemap.toml", "Content": "not valid toml = [\n" }
+            }
+        }))?,
+    )?;
+    if !post.status.success() {
+        bail!("antigravity post-edit failed on invalid config");
+    }
+    let inv = f.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": root,
+            "conversationId": "conv-no-art",
+            "invocationNum": 1,
+            "initialNumSteps": 1
+        }))?,
+    )?;
+    if !inv.status.success() {
+        bail!("antigravity post-invocation failed on invalid config");
+    }
+    let parsed: AntigravityPostInvocationOutput = serde_json::from_slice(&inv.stdout)?;
+    let msg = parsed
+        .inject_steps
+        .first()
+        .and_then(|s| match s {
+            AntigravityInjectStep::SystemMessage(m) => Some(m.system_message.as_str()),
+            AntigravityInjectStep::UserMessage(_) | AntigravityInjectStep::ErrorMessage(_) => None,
+        })
+        .unwrap_or_default();
+    if !msg.contains("codemap configuration error") {
+        bail!("antigravity lost InvalidConfig without artifactDirectoryPath: {parsed:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn incremental_history_preserves_history_note_after_capped_build() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(".codemap.toml", "[history]\nmax_commits = 2\n")?;
+    for i in 1..=4 {
+        f.write("src/a.ts", &format!("export const a = {i};\n"))?;
+        f.commit_all("Ada", &format!("c{i}"))?;
+    }
+    let out = f.codemap(&["index"], "")?;
+    if !out.status.success() {
+        bail!(
+            "sync --history failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let d1: Diagnostics = f.json(&["diagnostics"])?;
+    if !d1
+        .index_notes
+        .iter()
+        .any(|n| n.contains("history walk capped at 2 commits"))
+    {
+        bail!(
+            "capped full build missing history_note: {:?}",
+            d1.index_notes
+        );
+    }
+    f.write("src/a.ts", "export const a = 5;\n")?;
+    f.commit_all("Ada", "c5")?;
+    let out = f.codemap(&["index"], "")?;
+    if !out.status.success() {
+        bail!(
+            "sync --history failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let d2: Diagnostics = f.json(&["diagnostics"])?;
+    if !d2
+        .index_notes
+        .iter()
+        .any(|n| n.contains("history walk capped at 2 commits"))
+    {
+        bail!(
+            "incremental update erased capped history_note: {:?}",
+            d2.index_notes
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn same_commit_rename_swap_and_chain_in_incremental_history() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "src/a.ts",
+        "export const alpha = 'distinct-alpha-content-1111111111111111';\n",
+    )?;
+    f.write(
+        "src/b.ts",
+        "export const beta = 'distinct-beta-content-2222222222222222';\n",
+    )?;
+    f.commit_all("Ada", "c1")?;
+    f.write(
+        "src/b.ts",
+        "export const beta = 'distinct-beta-content-2222222222222222';\nexport const b2 = 2;\n",
+    )?;
+    f.commit_all("Grace", "c2")?;
+    f.write(
+        "src/b.ts",
+        "export const beta = 'distinct-beta-content-2222222222222222';\nexport const b2 = 2;\nexport const b3 = 3;\n",
+    )?;
+    f.commit_all("Grace", "c3")?;
+    f.init()?;
+    let out = f.codemap(&["index"], "")?;
+    if !out.status.success() {
+        bail!(
+            "sync --history failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    f.git_as("Linus", &["mv", "src/a.ts", "src/a_moved.ts"])?;
+    f.git_as("Linus", &["mv", "src/b.ts", "src/b_moved.ts"])?;
+    f.commit_all("Linus", "rename a and b together")?;
+    let out = f.codemap(&["index"], "")?;
+    if !out.status.success() {
+        bail!("index failed: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    let fc_a: FileContext = f.json(&["context", "src/a_moved.ts"])?;
+    let fc_b: FileContext = f.json(&["context", "src/b_moved.ts"])?;
+    if fc_a.main_developer.as_ref().map(|d| d.name.as_str()) != Some("Ada")
+        || fc_b.main_developer.as_ref().map(|d| d.name.as_str()) != Some("Grace")
+    {
+        bail!(
+            "incremental multi-rename corrupted ownership: a={:?} b={:?}",
+            fc_a.main_developer,
+            fc_b.main_developer
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn launcher_refuses_unset_home_and_rebuilds_on_manifest_schema_change() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let plugin = TempDir::new()?;
+    std::fs::create_dir_all(plugin.path().join("scripts"))?;
+    copy_in_child_process(
+        &root.join("scripts/codemap"),
+        &plugin.path().join("scripts/codemap"),
+    )?;
+    std::fs::set_permissions(
+        plugin.path().join("scripts/codemap"),
+        std::fs::Permissions::from_mode(0o755),
+    )?;
+    std::fs::write(
+        plugin.path().join("plugin.json"),
+        r#"{"name":"ast-codemap","version":"9.9.9","repository":"https://github.com/example/ast-codemap"}"#,
+    )?;
+
+    let out = Command::new(plugin.path().join("scripts/codemap"))
+        .arg("--version")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .output()?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if out.status.code() != Some(1) || !stderr.contains("refusing to cache in /tmp") {
+        bail!(
+            "launcher must refuse /tmp cache fallback when HOME/XDG/PLUGIN_DATA are unset: {} stderr={stderr}",
+            out.status
+        );
+    }
+
+    let install_out = Command::new("sh")
+        .arg(root.join("scripts/install.sh"))
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .output()?;
+    let install_err = String::from_utf8_lossy(&install_out.stderr);
+    if install_out.status.code() != Some(1)
+        || !install_err.contains("refusing to install into /tmp")
+    {
+        bail!(
+            "install.sh must refuse /tmp install when CODEMAP_INSTALL_DIR and HOME are unset: {} stderr={install_err}",
+            install_out.status
+        );
+    }
+
+    let ws = TempDir::new()?;
+    std::fs::create_dir_all(ws.path().join("scripts"))?;
+    std::fs::create_dir_all(ws.path().join("schemas/manifests"))?;
+    std::fs::create_dir_all(ws.path().join("target/release"))?;
+    copy_in_child_process(
+        &root.join("scripts/codemap"),
+        &ws.path().join("scripts/codemap"),
+    )?;
+    std::fs::set_permissions(
+        ws.path().join("scripts/codemap"),
+        std::fs::Permissions::from_mode(0o755),
+    )?;
+    std::fs::write(
+        ws.path().join("Cargo.toml"),
+        "[package]\nname = \"ast-codemap\"\nversion = \"0.5.1\"\n",
+    )?;
+    let stale_bin = ws.path().join("target/release/codemap");
+    std::fs::write(&stale_bin, "#!/bin/sh\necho stale-bin\n")?;
+    std::fs::set_permissions(&stale_bin, std::fs::Permissions::from_mode(0o755))?;
+    std::thread::sleep(Duration::from_millis(1100));
+    std::fs::write(
+        ws.path()
+            .join("schemas/manifests/claude-plugin-hooks.schema.json"),
+        "{}\n",
+    )?;
+
+    let rebuild_out = Command::new(ws.path().join("scripts/codemap"))
+        .arg("--version")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("CODEMAP_NO_DOWNLOAD", "1")
+        .env("CODEMAP_BUILD_FROM_SOURCE", "1")
+        .output()?;
+    let rebuild_err = String::from_utf8_lossy(&rebuild_out.stderr);
+    if rebuild_out.status.success() || !rebuild_err.contains("cargo is not on PATH") {
+        bail!(
+            "launcher failed to invalidate stale binary after schemas/manifests change: {} stdout={} stderr={rebuild_err}",
+            rebuild_out.status,
+            String::from_utf8_lossy(&rebuild_out.stdout),
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_and_launcher_policy_invariants() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let listed = Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(root)
+        .output()?;
+    if !listed.status.success() {
+        bail!("git ls-files failed");
+    }
+    let mut violations = Vec::new();
+    for rel in String::from_utf8(listed.stdout)?
+        .split('\0')
+        .filter(|p| p.ends_with(".rs"))
+    {
+        let content = std::fs::read_to_string(root.join(rel))?;
+        for (idx, line) in content.lines().enumerate() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("#[allow(") || trimmed.starts_with("#![allow(") {
+                violations.push(format!(
+                    "{rel}:{}: Rust allow attribute disallowed",
+                    idx + 1
+                ));
+            }
+            if rel.starts_with("src/") && trimmed.contains("let _ = std::fs::") {
+                violations.push(format!(
+                    "{rel}:{}: silent std::fs error discard disallowed",
+                    idx + 1
+                ));
+            }
+        }
+    }
+    let codemap_sh = std::fs::read_to_string(root.join("scripts/codemap"))?;
+    if codemap_sh.contains("HOME:-/tmp") {
+        violations.push("scripts/codemap: unsafe /tmp HOME fallback".to_string());
+    }
+    if codemap_sh.contains("wget") && codemap_sh.contains("--header=\"Authorization") {
+        violations.push(
+            "scripts/codemap: wget must not send Authorization header across redirects".to_string(),
+        );
+    }
+    if !codemap_sh.contains("schemas/manifests") {
+        violations.push("scripts/codemap: is_fresh must check schemas/manifests".to_string());
+    }
+    let install_sh = std::fs::read_to_string(root.join("scripts/install.sh"))?;
+    if install_sh.contains("HOME:-/tmp") {
+        violations.push("scripts/install.sh: unsafe /tmp HOME fallback".to_string());
+    }
+    let codemap_ps1 = std::fs::read_to_string(root.join("scripts/codemap.ps1"))?;
+    if codemap_ps1.contains("cmd.exe") {
+        violations.push("scripts/codemap.ps1: cmd.exe shell interpolation disallowed".to_string());
+    }
+    if !codemap_ps1.contains("schemas\\manifests") {
+        violations.push(
+            "scripts/codemap.ps1: Test-FreshBinary must check schemas\\manifests".to_string(),
+        );
+    }
+    let install_ps1 = std::fs::read_to_string(root.join("scripts/install.ps1"))?;
+    if !install_ps1.contains("Tls12") || !install_ps1.contains("OSArchitecture") {
+        violations.push("scripts/install.ps1: must enforce Tls12 and OSArchitecture".to_string());
+    }
+    let blume_config = std::fs::read_to_string(root.join("blume.config.ts"))?;
+    if blume_config.contains("code lenses") {
+        violations.push("blume.config.ts: must not claim unimplemented code lenses".to_string());
+    }
+    let payload_table = std::fs::read_to_string(root.join("components/PayloadTable.astro"))?;
+    if payload_table.contains("--limit 15") {
+        violations.push(
+            "components/PayloadTable.astro: must read widgets.hubs.limit instead of hardcoding --limit 15"
+                .to_string(),
+        );
+    }
+    if !violations.is_empty() {
+        bail!("policy invariant violations:\n{}", violations.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+fn pre_edit_hook_emits_history_in_second_phase_once_history_arrives() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/b.ts", "export const b = 1;\n")?;
+    f.write(
+        "src/a.ts",
+        "import { b } from \"./b\";\nexport const a = b;\n",
+    )?;
+    f.commit_all("Ada", "c1")?;
+    f.init()?;
+    let root = f.root()?;
+    let first = f.claude_hook(
+        "pre-edit",
+        &claude_pre_edit(&root, "two-phase", &root.join("src/b.ts"))?,
+    )?;
+    let first_ctx = first
+        .and_then(|o| o.hook_specific_output)
+        .and_then(|h| match h {
+            SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(p) => {
+                p.additional_context
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
+    if !first_ctx.contains("src/a.ts") || first_ctx.contains("main developer") {
+        bail!("phase 1 pre-edit should include graph context without history: {first_ctx:?}");
+    }
+    let idx = f.codemap(&["index"], "")?;
+    if !idx.status.success() {
+        bail!("index failed: {}", String::from_utf8_lossy(&idx.stderr));
+    }
+    let second = f.claude_hook(
+        "pre-edit",
+        &claude_pre_edit(&root, "two-phase", &root.join("src/b.ts"))?,
+    )?;
+    let second_ctx = second
+        .and_then(|o| o.hook_specific_output)
+        .and_then(|h| match h {
+            SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(p) => {
+                p.additional_context
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
+    if !second_ctx.contains("main developer by commits: Ada") || second_ctx.contains("src/a.ts") {
+        bail!(
+            "phase 2 pre-edit should emit history-only note once history arrives: {second_ctx:?}"
+        );
+    }
+    let third = f.claude_hook(
+        "pre-edit",
+        &claude_pre_edit(&root, "two-phase", &root.join("src/b.ts"))?,
+    )?;
+    if third.is_some() {
+        bail!("phase 3 pre-edit should stay silent once history was reported: {third:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn package_json_bin_string_inside_scripts_does_not_trigger_bin_error() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "package.json",
+        "{\"workspaces\":{\"packages\":[\"packages/*\"]},\"scripts\":{\"build\":\"echo \\\"bin\\\"\"}\n}\n",
+    )?;
+    f.write("packages/a/index.ts", "export const a = 1;\n")?;
+    f.commit_all("Ada", "init")?;
+    f.init()?;
+    let info: ProjectInfo = f.json(&["project"])?;
+    let pkg = info
+        .manifests
+        .iter()
+        .find(|m| m.path == "package.json")
+        .ok_or_else(|| anyhow!("missing package.json manifest"))?;
+    if pkg.error.is_some() {
+        bail!(
+            "package.json without top-level bin should not invoke deno_package_json: {:?}",
+            pkg.error
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_survives_deleted_process_cwd_with_absolute_root() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/a.ts", "export const a = 1;\n")?;
+    f.commit_all("Ada", "init")?;
+    f.init()?;
+    let repo_root = f.root()?;
+    let doomed = TempDir::new()?;
+    let doomed_path = doomed.path().join("ephemeral");
+    std::fs::create_dir_all(&doomed_path)?;
+    let mut cmd = Command::new("sh");
+    f.isolate(&mut cmd);
+    let out = cmd
+        .arg("-c")
+        .arg("cd \"$1\" && rmdir \"$1\" && \"$2\" map --root \"$3\" --json")
+        .arg("sh")
+        .arg(&doomed_path)
+        .arg(codemap_bin())
+        .arg(&repo_root)
+        .output()?;
+    if !out.status.success() {
+        bail!(
+            "codemap map with absolute --root failed under deleted cwd: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let map: RepoMap = serde_json::from_slice(&out.stdout)?;
+    if map.files.is_empty() {
+        bail!("expected indexed files from codemap map");
     }
     Ok(())
 }

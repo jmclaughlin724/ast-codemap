@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS files (
     unparsed_reason TEXT,
     generated       INTEGER NOT NULL DEFAULT 0,
     has_tests       INTEGER NOT NULL DEFAULT 0,
+    go_main         INTEGER NOT NULL DEFAULT 0,
     package         TEXT,
     extractor       TEXT
 ) STRICT;

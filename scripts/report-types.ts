@@ -308,6 +308,16 @@ export interface AgyPluginEntry {
 
 export type AgyPluginList = AgyPluginEntry[];
 
+export interface ClaudePluginListEntry {
+  id: string;
+  version?: string | undefined;
+  scope?: string | undefined;
+  enabled: boolean;
+  installPath?: string | undefined;
+}
+
+export type ClaudePluginList = ClaudePluginListEntry[];
+
 export interface CargoMetadataPackage {
   name: string;
   manifest_path: string;
@@ -767,4 +777,42 @@ export interface ClaudeEvalResults {
     overallPassRate: number;
     meanDelta?: number;
   };
+}
+
+export interface OxcgenInspectModule {
+  importer: string;
+  specifier: string;
+  start: number;
+  end: number;
+  kind: string;
+  semantics: string;
+  resolution: string;
+  target?: string | null;
+  packageName?: string | null;
+  mode: string;
+  program: string;
+}
+
+export interface OxcgenInspectProgram {
+  config: string;
+  configHash: string;
+  roots: string[];
+}
+
+export interface OxcgenInspectReport {
+  schemaVersion: number;
+  backend: string;
+  programs: OxcgenInspectProgram[];
+  modules: OxcgenInspectModule[];
+  runtimeModules: OxcgenInspectModule[];
+}
+
+export interface NpmPackageManifest {
+  name?: string;
+  version?: string;
+  bin?: string | { [name: string]: string };
+  scripts?: { [name: string]: string };
+  dependencies?: { [name: string]: string };
+  devDependencies?: { [name: string]: string };
+  peerDependencies?: { [name: string]: string };
 }

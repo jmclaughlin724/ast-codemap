@@ -1,58 +1,38 @@
-import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { inspect } from "node:util";
-import type {
-  PostToolUseHookInput,
-  StopHookInput,
-  SyncHookJSONOutput,
-} from "@anthropic-ai/claude-agent-sdk";
-import type {
-  FileEditInput,
-  FileWriteInput,
-  NotebookEditInput,
-} from "@anthropic-ai/claude-agent-sdk/sdk-tools";
+import type { PostToolUseHookInput, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
 import type { ValidateFunction } from "ajv";
 import { Diagnostic, DiagnosticSeverity, Range } from "vscode-languageserver-types";
-import hookSchema from "../../../schemas/claude-code-hooks.schema.json" with { type: "json" };
-import toolSchema from "../../../schemas/claude-code-tools.schema.json" with { type: "json" };
-import { ajvDraft07, validateBashToolResponse } from "../../../scripts/validators.mts";
+import {
+  ajvDraft07,
+  validateBashToolResponse,
+  validateFileEditInput,
+  validateFileWriteInput,
+  validateNotebookEditInput,
+  validatePostToolUseHookInput,
+  validateStopHookInput,
+} from "../../../scripts/validators.mts";
 
 export const PROJECT_ROOT = resolve(import.meta.dirname, "../../..");
+const REAL_PROJECT_ROOT = realpathSync(PROJECT_ROOT);
 
 const REASON_LIMIT = 10_000;
 
-if (ajvDraft07.getSchema("hooks") === undefined) {
-  ajvDraft07.addSchema(hookSchema, "hooks");
-}
-if (ajvDraft07.getSchema("tools") === undefined) {
-  ajvDraft07.addSchema(toolSchema, "tools");
-}
-
 export const CODECS = {
-  PostToolUse: ajvDraft07.compile<PostToolUseHookInput>({
-    $ref: "hooks#/definitions/PostToolUseHookInput",
-  }),
-  Stop: ajvDraft07.compile<StopHookInput>({ $ref: "hooks#/definitions/StopHookInput" }),
+  PostToolUse: validatePostToolUseHookInput,
+  Stop: validateStopHookInput,
 };
-const decodeEditInput = ajvDraft07.compile<FileEditInput>({
-  $ref: "tools#/definitions/FileEditInput",
-});
-const decodeWriteInput = ajvDraft07.compile<FileWriteInput>({
-  $ref: "tools#/definitions/FileWriteInput",
-});
-const decodeNotebookInput = ajvDraft07.compile<NotebookEditInput>({
-  $ref: "tools#/definitions/NotebookEditInput",
-});
 
 function toolPaths(event: PostToolUseHookInput): string[] {
   const input = event.tool_input;
-  if (event.tool_name === "Edit" && decodeEditInput(input)) {
+  if (event.tool_name === "Edit" && validateFileEditInput(input)) {
     return [input.file_path];
   }
-  if (event.tool_name === "Write" && decodeWriteInput(input)) {
+  if (event.tool_name === "Write" && validateFileWriteInput(input)) {
     return [input.file_path];
   }
-  if (event.tool_name === "NotebookEdit" && decodeNotebookInput(input)) {
+  if (event.tool_name === "NotebookEdit" && validateNotebookEditInput(input)) {
     return [input.notebook_path];
   }
   if (event.tool_name !== "Bash" || typeof event.tool_response === "string") {
@@ -68,17 +48,24 @@ function toolPaths(event: PostToolUseHookInput): string[] {
 }
 
 export function editedFiles(event: PostToolUseHookInput): string[] {
-  return toolPaths(event)
-    .map((path) => resolve(event.cwd, path))
-    .filter((absolute) => {
-      const inProject = relative(PROJECT_ROOT, absolute);
-      return (
-        inProject !== "" &&
-        !inProject.startsWith("..") &&
-        !isAbsolute(inProject) &&
-        existsSync(absolute)
-      );
-    });
+  const results: string[] = [];
+  for (const rawPath of toolPaths(event)) {
+    const absolute = resolve(event.cwd, rawPath);
+    if (!existsSync(absolute)) {
+      continue;
+    }
+    const real = realpathSync(absolute);
+    const inProject = relative(REAL_PROJECT_ROOT, real);
+    if (
+      inProject !== "" &&
+      inProject !== ".." &&
+      !inProject.startsWith(`..${sep}`) &&
+      !isAbsolute(inProject)
+    ) {
+      results.push(real);
+    }
+  }
+  return results;
 }
 
 export function readEvent<T>(validate: ValidateFunction<T>): T {
