@@ -1,0 +1,18 @@
+---
+title: 0.5.1
+description: Upstream-generated hook manifests and strict schemas, PostToolUse error surfacing, Codex literal matchers, and release/Callgrind fixes.
+type: changelog
+date: "2026-12-13T05:57:00Z"
+changelog:
+  version: 0.5.1
+  category: Improvements
+---
+
+A patch release fixing GitHub Release and Official MCP Registry publishing, generating all shipped plugin hook manifests and Rust manifest types from pinned upstream schemas, surfacing `PostToolUse` hook errors across Claude Code, Codex, and Antigravity, and eliminating the Callgrind `sync first` dirty-database bias.
+
+## Highlights
+
+- **Upstream-generated hook manifests & strict schemas**: Added single-source `scripts/generate-plugin-hooks.mts` (`--check` gated in `check:repository`), extracted `claude-plugin-hooks.schema.json` from `@anthropic-ai/claude-agent-sdk@0.3.346`, `codex-plugin-hooks.schema.json` from `openai/codex` `rust-v0.177.4`, and `antigravity-hooks-manifest.schema.json` from `schemas/antigravity-hooks.ts`, replaced hand-written Rust manifest structs in `tests/cli.rs` with `typify`-generated types, and tightened `SyncHookJSONOutput` / `*HookSpecificOutput` schemas to `additionalProperties: false`.
+- **Visible `PostToolUse` failure handling across all three agents**: Enabled `"onFailure": "block"` and explicit timeouts on synchronous `PostToolUse` hooks in Claude Code and OpenAI Codex (while keeping `PreToolUse` fail-open and omitting `onFailure` on async hooks, `SessionStart`, `FileChanged`, `SessionEnd`, and Antigravity), switched Codex exact tool matchers to literal `apply_patch` and `Bash`, and updated Antigravity `PostEdit` to emit typed `AntigravityPostToolUseOutput` and queue internal errors (with `AntigravityCommonInput` fallback on `toolCall` parse drift) for `PostInvocation` delivery.
+- **Agent-specific `SessionStart` guidance & hub ranking**: Ranked `Most depended-on files` by direct importer count descending (tie-broken by PageRank), fixed singular grammar for count `1`, and tailored `SessionStart` fallback tool guidance per agent so Codex and Antigravity sessions are never directed to Claude-only `Grep/Glob` or `LSP` tools.
+- **End-to-end release, Callgrind, and offline hook verification fixes**: Fixed checkout-free `gh release create --repo`, crates.io redirect following, cross-compilation bottlenecks, and `[profile.release] codegen-units = 1`; reset SQLite database files before Callgrind `sync first` / `history_update full` so `base` and `head` compare identical fresh databases; and added offline manifest-command pipe tests in `tests/cli.rs` and `scripts/check-plugin-hooks.mts --offline`.
