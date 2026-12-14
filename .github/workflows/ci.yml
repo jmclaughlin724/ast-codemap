@@ -169,11 +169,11 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $ver.StartsWith('codemap ')) {
             throw "codemap.ps1 --version failed: $ver"
           }
-          $toolsJson = (& npx -y @modelcontextprotocol/inspector@2.18.0 --cli pwsh -NoProfile -File ./scripts/codemap.ps1 mcp --method tools/list --strict | Out-String)
+          $toolsJson = (& npx -y @modelcontextprotocol/inspector@2.18.0 --cli -e "CODEMAP_BIN=$env:CODEMAP_BIN" pwsh -NoProfile -File ./scripts/codemap.ps1 mcp --method tools/list --strict | Out-String)
           if ($LASTEXITCODE -ne 0 -or -not $toolsJson.Contains('"file_context"')) {
             throw "Windows MCP tools/list via codemap.ps1 failed ($LASTEXITCODE): $toolsJson"
           }
-          $callJson = (& npx -y @modelcontextprotocol/inspector@2.18.0 --cli pwsh -NoProfile -File ./scripts/codemap.ps1 mcp --method tools/call --tool-name file_context --tool-arg "repo=$PWD" path=src/graph.rs | Out-String)
+          $callJson = (& npx -y @modelcontextprotocol/inspector@2.18.0 --cli -e "CODEMAP_BIN=$env:CODEMAP_BIN" pwsh -NoProfile -File ./scripts/codemap.ps1 mcp --method tools/call --tool-name file_context --tool-arg "repo=$PWD" path=src/graph.rs | Out-String)
           if ($LASTEXITCODE -ne 0 -or -not $callJson.Contains('"src/graph.rs"')) {
             throw "Windows MCP file_context via codemap.ps1 failed ($LASTEXITCODE): $callJson"
           }
