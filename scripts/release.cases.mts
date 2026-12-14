@@ -573,6 +573,11 @@ void test("release.yml guards checkout-free gh release, crates.io 302 redirect, 
     ciYml.includes("needs.changes.outputs.rust_ast == 'true'"),
     "ci.yml must gate Rust toolchain installation and AST comment checks on changed Rust/JS/TS paths",
   );
+  assert.equal(
+    ciYml.includes("cargo build --release"),
+    false,
+    "ci.yml must reuse the dev/test profile binary via CODEMAP_BIN instead of cold double-compiling --release",
+  );
   const docsYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "docs.yml"), "utf8");
   assert.ok(
     docsYml.includes('      - "docs/**"'),

@@ -12,7 +12,11 @@ import { MAX_OUTPUT_BYTES, REPO_ROOT } from "./generated-inputs.mts";
 import { ajv2020 } from "./validators.mts";
 
 const INSPECTOR = "@modelcontextprotocol/inspector@2.18.0";
-const CODEMAP = join(REPO_ROOT, "target", "release", "codemap");
+const ENV_BIN = process.env["CODEMAP_BIN"];
+const CODEMAP =
+  ENV_BIN !== undefined && ENV_BIN !== ""
+    ? ENV_BIN
+    : join(REPO_ROOT, "target", "release", "codemap");
 const TOOLS_DIR = join(REPO_ROOT, "docs", "_generated", "tools");
 const REQUIRED_ARGUMENTS = new Map([
   ["path", "src/graph.rs"],
@@ -20,7 +24,11 @@ const REQUIRED_ARGUMENTS = new Map([
 ]);
 
 if (!existsSync(CODEMAP)) {
-  throw new Error(`${CODEMAP} is missing; run cargo build --release --locked`);
+  throw new Error(
+    ENV_BIN !== undefined && ENV_BIN !== ""
+      ? `${CODEMAP} is missing (set by CODEMAP_BIN)`
+      : `${CODEMAP} is missing; run cargo build --release --locked`,
+  );
 }
 
 function inspector(args: string[]): { json: unknown; stderr: string } {
