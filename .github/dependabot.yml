@@ -1,7 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: /
+    directories:
+      - /
+      - /schemas
     schedule:
       interval: daily
     groups:
@@ -9,16 +11,17 @@ updates:
         patterns:
           - oxcgen
           - oxcgen-*
+      claude-agent-sdk:
+        patterns:
+          - "@anthropic-ai/claude-agent-sdk"
+        group-by: dependency-name
     ignore:
       - dependency-name: oxc-transform-react
         versions:
           - ">= 0.157.0"
-    commit-message:
-      prefix: chore(deps)
-  - package-ecosystem: npm
-    directory: /schemas
-    schedule:
-      interval: daily
+      - dependency-name: ts-json-schema-generator
+        versions:
+          - ">= 3.0.0-0 < 3.0.0"
     commit-message:
       prefix: chore(deps)
   - package-ecosystem: cargo
