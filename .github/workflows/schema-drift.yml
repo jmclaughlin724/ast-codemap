@@ -93,6 +93,25 @@ jobs:
               exit 1
             fi
           done
+          typify_latest=$(curl -fsSL -H 'User-Agent: ast-codemap-schema-drift' https://crates.io/api/v1/crates/typify | jq -er '.crate.max_version')
+          typify_schemars=$(curl -fsSL -H 'User-Agent: ast-codemap-schema-drift' "https://crates.io/api/v1/crates/typify/$typify_latest/dependencies" | jq -er '.dependencies[] | select(.crate_id == "schemars") | .req')
+          echo "typify $typify_latest -> schemars $typify_schemars"
+          case "$typify_schemars" in
+            *0.8*) ;;
+            *)
+              echo "::error::typify $typify_latest now requires schemars $typify_schemars; upgrade typify and build-dependencies.schemars, remove deny.toml skip, and drop the schemars ignore in .github/dependabot.yml"
+              exit 1
+              ;;
+          esac
+          vite_react_oxc=$(npm view @vitejs/plugin-react peerDependencies.oxc-transform-react)
+          echo "@vitejs/plugin-react peer oxc-transform-react=$vite_react_oxc"
+          case "$vite_react_oxc" in
+            *"<0.157.0"*) ;;
+            *)
+              echo "::error::@vitejs/plugin-react now declares oxc-transform-react peer '$vite_react_oxc'; upgrade oxc-transform-react and drop its ignore in .github/dependabot.yml"
+              exit 1
+              ;;
+          esac
           tjsg_latest=$(npm view ts-json-schema-generator version)
           echo "ts-json-schema-generator latest=$tjsg_latest"
           case "$tjsg_latest" in
