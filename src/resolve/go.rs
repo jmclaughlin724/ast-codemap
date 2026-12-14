@@ -116,13 +116,13 @@ fn parse_go_work_json(work_dir: &str, json: &str) -> Result<ParsedGoWork> {
         .r#use
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|u| join_rel(work_dir, &u.disk_path))
+        .filter_map(|u| join_rel(work_dir, &u.disk_path.replace('\\', "/")))
         .collect();
     let mut local_replaces = Vec::new();
     let mut module_replaces = Vec::new();
     for rep in parsed.replace.unwrap_or_default() {
         if rep.new.version.is_empty() {
-            if let Some(dir) = join_rel(work_dir, &rep.new.path) {
+            if let Some(dir) = join_rel(work_dir, &rep.new.path.replace('\\', "/")) {
                 local_replaces.push((rep.old.path, dir));
             }
         } else {

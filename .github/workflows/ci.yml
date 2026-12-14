@@ -132,6 +132,11 @@ jobs:
         uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           save-cache: ${{ github.ref_name == 'master' }}
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "stable"
+          cache: false
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy
