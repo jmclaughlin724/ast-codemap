@@ -13,7 +13,7 @@ const { repository } = variables;
 export default defineConfig({
   title: "ast-codemap",
   description:
-    "Give AI coding agents AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes across Claude, Codex, Antigravity, and Hermes.",
+    "Local Rust CLI and MCP server that builds a SQLite dependency graph of your git repo so AI coding agents see callers, tests, and owners before editing.",
   logo: {
     image: "/logo.svg",
     text: "ast-codemap",
@@ -39,7 +39,7 @@ export default defineConfig({
       "/",
       {
         label: "Getting Started",
-        items: ["/quickstart", "/integrations"],
+        items: ["/quickstart", "/how-it-works", "/integrations"],
       },
       {
         label: "Guides",
@@ -47,18 +47,25 @@ export default defineConfig({
       },
       {
         label: "Reference",
-        items: ["/configuration", "/mcp-tools", "/hooks", "/lsp", "/cli"],
+        items: [
+          "/configuration",
+          "/mcp-tools",
+          "/hooks",
+          "/lsp",
+          "/cli",
+          "/upstream-compatibility",
+        ],
       },
       {
-        label: "Architecture",
-        items: ["/how-it-works", "/benchmarks"],
+        label: "Performance",
+        items: ["/benchmarks"],
       },
     ],
     actions: [
       { href: "/benchmarks", label: "Benchmarks" },
       { href: "/changelog", label: "Changelog" },
     ],
-    cta: { href: "/quickstart", label: "Quickstart" },
+    cta: { href: "/quickstart", label: "Install in your agent" },
   },
   markdown: {
     imageZoom: true,

@@ -14,7 +14,7 @@ Each indexed git work tree requires either a `.codemap.toml` at its root (`codem
 
 ## Defaults and strict validation
 
-Every configuration key is optional in your file — any omitted key falls back to its recommended value so existing configs stay valid across upgrades. Unknown keys (`deny_unknown_fields`) and out-of-range numeric parameters (`0 < pagerank.alpha < 1`, `pagerank.max_iter >= 1`, `pagerank.tol > 0`, `coupling.min_coupling <= coupling.max_coupling <= 100`) are rejected with a clear error at load time and in `config.schema.json`.
+Every configuration key is optional: omitted keys fall back to their recommended defaults so existing configs stay valid across upgrades. `codemap` rejects unknown keys (`deny_unknown_fields`) and out-of-range numeric values (`0 < pagerank.alpha < 1`, `pagerank.max_iter >= 1`, `pagerank.tol > 0`, `coupling.min_coupling <= coupling.max_coupling <= 100`) at load time and in `config.schema.json`.
 
 `codemap init` writes every key explicitly at its recommended value:
 
@@ -45,9 +45,9 @@ tol = 0.000001
 
 The `[coupling]` defaults match `code-maat`'s documented `coupling` thresholds, and the `[pagerank]` defaults match NetworkX's `pagerank` parameters.
 
-## Keys
+## Configuration keys by section
 
-The tables below are generated directly from the JSON Schema of ast-codemap's Rust `Config` type.
+`npm run types` generates the tables below directly from the JSON Schema of `ast-codemap`'s Rust `Config` type.
 
 <AutoTypeTable path="./docs/_generated/types/config.schema.ts" name="Config" />
 
@@ -70,13 +70,13 @@ deny = ["src/db/**"]
 
 ### `coupling`
 
-Controls which co-changing file pairs qualify as logically coupled in `file_context`, `ownership`, and `PreToolUse` notes. Commits touching more than `max_changeset_size` files are excluded from co-change counts so sweeping mechanical refactors do not create false coupling.
+Controls which co-changing file pairs qualify as logically coupled in `file_context`, `ownership`, and `PreToolUse` notes. `codemap` skips commits touching more than `max_changeset_size` files so sweeping mechanical refactors do not create false coupling.
 
 <AutoTypeTable path="./docs/_generated/types/config.schema.ts" name="Coupling" />
 
 ### `history`
 
-Controls commit-history traversal via `gix`. `exclude_authors` leaves out the commits whose author matches one of its glob patterns: each pattern is matched, case-sensitively, against the whole `Name <email>` string after `.mailmap`, so `dependabot*` matches `dependabot[bot] <…>`, while `dependabot[bot]` does not (`[bot]` is a glob character class). `max_commits` caps the initial history walk (`10_000` by default; `0` means unlimited) so multi-decade monorepos index quickly while incremental syncs stay exact.
+Controls commit-history traversal via `gix`. `exclude_authors` skips commits whose author matches a glob pattern against the full `Name <email>` string after `.mailmap` (case-sensitively, so `dependabot*` matches `dependabot[bot] <…>`, whereas `dependabot[bot]` treats `[bot]` as a character class). `max_commits` bounds the initial history walk (`10,000` by default; `0` for unlimited) so multi-decade monorepos stay bounded on first index while incremental updates stay exact.
 
 <AutoTypeTable path="./docs/_generated/types/config.schema.ts" name="HistoryConfig" />
 

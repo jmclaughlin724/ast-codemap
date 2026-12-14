@@ -1,16 +1,17 @@
 ---
 title: Quickstart and installation
-description: Install ast-codemap via an AI agent prompt or manually in three steps, activate a repository, and run your first structural queries.
+description: Install the codemap CLI and agent plugin once globally, opt a repository in with one command, and run your first structural queries.
 icon: rocket
 sidebar:
   label: Quickstart
 related:
+  - /how-it-works
   - /integrations
   - /usage-guide
   - /configuration
 ---
 
-Get `ast-codemap` running in your coding agent and terminal (`codemap`).
+Install the `codemap` binary and agent plugin once at the user level, then opt individual repositories in with `codemap init --local` or `codemap init`. Hooks stay silent in every repository you do not opt in.
 
 <SpecStrip
   items={[
@@ -38,32 +39,36 @@ Get `ast-codemap` running in your coding agent and terminal (`codemap`).
 
 ## Scope at a glance [#user-level-vs-project-level-setup]
 
-Install the `codemap` CLI and agent plugin once at the **user level** (hooks stay silent in uninitialized repos), then activate **per repository** with `codemap init --local` (gitignored) or `codemap init` (committed `.codemap.toml`). See [Agent integrations](/integrations#choosing-user-level-vs-project-level-scope) for per-agent scope flags.
+Install the `codemap` CLI and agent plugin once at the **user level** (hooks exit silently in uninitialized repos), then opt in **per repository** with `codemap init --local` (gitignored) or `codemap init` (committed `.codemap.toml`). See [Agent integrations](/integrations#choosing-user-level-vs-project-level-scope) for per-agent scope flags.
 
 ## Manual installation [#install-and-load-the-plugin]
 
 <Steps>
   <Step title="Install the codemap CLI">
-    Install the `codemap` binary onto your `PATH` from crates.io, Homebrew, or [GitHub Releases]({{repository}}/releases) ([changelog](/changelog)):
+    Install the `codemap` binary onto your `PATH` from Homebrew, GitHub Releases, or crates.io ([changelog](/changelog)):
 
     ```bash
-    # macOS / Linux via Homebrew:
+    # macOS / Linux via Homebrew
     brew install jmclaughlin724/tap/ast-codemap
 
-    # Or macOS / Linux standalone installer (prebuilt SHA-256-verified binary — no Rust toolchain required):
+    # macOS / Linux standalone installer (SHA-256-verified binary, no Rust required)
     curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
 
-    # Windows PowerShell:
+    # Windows PowerShell
     # irm https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.ps1 | iex
 
-    # Or install via Cargo / cargo-binstall:
+    # Cargo / cargo-binstall
     cargo install ast-codemap
     # cargo binstall ast-codemap
     ```
 
-    The standalone installers read three environment variables: `CODEMAP_VERSION` installs that version instead of the latest release, `CODEMAP_INSTALL_DIR` sets the install directory, which is `.local/bin` in your home directory by default, and `CODEMAP_RELEASE_BASE_URL` downloads the archive and `SHA256SUMS` from that address instead of GitHub Releases, as the plugin launchers do.
+    The standalone installers read three optional environment variables:
 
-    `codemap` reads git history in process with `gix`, so it needs no `git` executable; it runs `cargo metadata` only when it indexes a Rust workspace, so `cargo` must be on `PATH` for that. When using a native agent plugin, the tracked launchers (`scripts/codemap` and `scripts/codemap.ps1`) also auto-download the matching prebuilt release binary with no Rust toolchain required.
+    - `CODEMAP_VERSION`: installs a specific release version instead of the latest release.
+    - `CODEMAP_INSTALL_DIR`: overrides the default `$HOME/.local/bin` target directory.
+    - `CODEMAP_RELEASE_BASE_URL`: downloads archives and `SHA256SUMS` from a mirror instead of GitHub Releases.
+
+    `codemap` reads git history in-process with `gix`, so it needs no `git` executable. It calls `cargo metadata` only when indexing a Rust workspace, so put `cargo` on `PATH` for Rust repos. Native agent plugin launchers (`scripts/codemap` and `scripts/codemap.ps1`) also download and SHA-256-verify the matching release binary automatically with no Rust toolchain required.
 
   </Step>
 
@@ -103,11 +108,11 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks sta
   </Step>
 
   <Step title="Initialize a repository and run your first queries">
-    Activate `codemap` in the git repository you want to index, then warm the index and run your first queries:
+    Activate `codemap` inside the git repository you want to index, then warm the index and run your first queries:
 
     <Tabs>
-      <Tab title="Local (zero-footprint)">
-        Writes gitignored `.codemap/config.toml` — ideal for personal use or open-source repositories you do not own:
+      <Tab title="Local (gitignored)">
+        Writes gitignored `.codemap/config.toml` for personal use or open-source repositories you do not own:
 
         ```bash
         codemap init --local

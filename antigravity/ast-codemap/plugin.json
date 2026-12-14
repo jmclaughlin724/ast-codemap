@@ -3,7 +3,7 @@
   "name": "ast-codemap",
   "displayName": "ast-codemap",
   "version": "0.5.2",
-  "description": "Give Antigravity AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
+  "description": "Local Rust + SQLite dependency graph for Antigravity: blast radius, covering tests, CODEOWNERS, and edit hooks.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "jmclaughlin724",

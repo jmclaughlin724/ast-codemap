@@ -13,9 +13,11 @@ related:
   - /usage-guide
 ---
 
-The tables on this page read every figure at build time from three generated files. `docs/_generated/visual-widgets.json` holds what `examples/agent_vs_codemap.rs` measured on `facebook/react` and on a generated commit-history fixture, plus the Criterion medians of `benches/codemap.rs`. `docs/_generated/oracle-measurements.json` holds the accuracy figures that `scripts/measure-oracle.mts` graded against the TypeScript compiler and Jest. `docs/_generated/headless-agent-benchmarks.json` holds what `scripts/bench-headless-agents.mts` measured. A cell reads _not recorded_ when no file holds its value.
+Measured on `facebook/react` (4,588 indexed files) and a 60-commit `.ts` and `.sql` history fixture: `ast-codemap` finds `160 / 160` transitive dependents (`12 / 160` with `git grep`), `19 / 19` Jest covering test suites (`0 / 19` with default search), cuts headless agent session tokens by `42.5%` to `65.4%` across four coding agents, and checks an unchanged `facebook/react` work tree in <MicroMedian name="index/resync_unchanged" digits={1} />.
 
-## Default AI Agent Search vs. `ast-codemap`
+Every table reads build-time output from `docs/_generated/visual-widgets.json` (`examples/agent_vs_codemap.rs` and `benches/codemap.rs`), `docs/_generated/oracle-measurements.json` (`scripts/measure-oracle.mts` graded against TypeScript and Jest), and `docs/_generated/headless-agent-benchmarks.json` (`scripts/bench-headless-agents.mts`). A cell reads _not recorded_ when no file holds its value.
+
+## Default AI agent search vs. `ast-codemap`
 
 <DemoVideo
   src="/media/four-agent-battle-royale-1080p.mp4"
@@ -26,16 +28,16 @@ The tables on this page read every figure at build time from three generated fil
 
 ### Itemized 5-task accuracy and noise breakdown
 
-Each default search and each `codemap` query, graded by `scripts/measure-oracle.mts` against a ground truth codemap does not compute: the TypeScript compiler's import graph and declarations for the React corpus, and each package's own `jest --listTests` for tests. The co-change rows use the pairs the generated fixture changes together. The timings come from `examples/agent_vs_codemap.rs`:
+Each default search and each `codemap` query is graded by `scripts/measure-oracle.mts` against independent ground truth: the TypeScript compiler's import graph and declarations for React, and each package's `jest --listTests` for tests. Co-change rows grade against planted pairs in the 60-commit fixture, and timings come from `examples/agent_vs_codemap.rs`:
 
 <AccuracyTable />
 
 ### Key structural takeaways
 
-1. **Multi-hop indirection beats text matching**: Downstream callers and covering tests frequently import through re-export barrels (`index.ts`) or shared harnesses without ever containing the edited file's name.
-2. **Type-only and barrel awareness prevent false alarms**: Separating `import type` statements from load-time edges prevents false import cycles (while type-only edges still propagate in blast radius), and pruning disjoint barrel consumers keeps unrelated callers behind `index.ts` barrels out of blast radius — see [How it works](/how-it-works#import-graph-edge-weights-and-transitive-precision).
-3. **Import authority beats filename heuristics**: Weighted PageRank ranks the modules code actually depends on rather than files that happen to contain `index` or `Entrypoint` in their path.
-4. **Git history catches non-code coupling**: SQL migrations, `.proto` schemas, and configs share commit history with source files even when they share zero code identifiers.
+1. **Multi-hop indirection defeats text matching:** Downstream callers and covering tests import through re-export barrels (`index.ts`) or shared harnesses without ever containing the edited file's name.
+2. **Type-only and barrel awareness prevent false alarms:** Separating `import type` statements from load-time edges prevents false import cycles (while type-only edges still propagate in blast radius), and pruning disjoint barrel consumers keeps unrelated callers behind `index.ts` out of blast radius (see [How it works](/how-it-works#import-graph-edge-weights-and-transitive-precision)).
+3. **Import authority beats filename heuristics:** Weighted PageRank ranks modules that other files actually import rather than files whose paths happen to contain `index` or `Entrypoint`.
+4. **Git history catches non-code coupling:** SQL migrations, `.proto` schemas, and configs share commit history with source files even when they share zero code identifiers.
 
 ## Context payload and headless agent token consumption
 
@@ -47,7 +49,7 @@ Each default search and each `codemap` query, graded by `scripts/measure-oracle.
 
 ### 1. Single-call payload footprint (bytes & BPE tokens)
 
-Exact UTF-8 byte counts and `tiktoken` (`o200k_base` and `cl100k_base`) token counts of each command's output on **`facebook/react`**:
+Exact UTF-8 byte counts and `tiktoken` byte-pair encoding (BPE) token counts (`o200k_base` and `cl100k_base`) of each command's output on **`facebook/react`**:
 
 <PayloadTable />
 
@@ -112,7 +114,7 @@ On `facebook/react`, ast-codemap parses TypeScript, Rust (including inline `#[cf
 
 ### Per-harness CLI isolation & telemetry capture
 
-`scripts/bench-headless-agents.mts` runs each installed coding agent CLI headlessly on two identical checkouts of **`facebook/react`** — a clean baseline checkout without `.codemap.toml` vs. an indexed checkout wired to `codemap mcp`:
+`scripts/bench-headless-agents.mts` runs each installed coding agent CLI headlessly on two identical checkouts of **`facebook/react`**: a clean baseline checkout without `.codemap.toml` vs. an indexed checkout wired to `codemap mcp`:
 
 - **Claude Code (`@anthropic-ai/claude-agent-sdk` `query()`)**: `settingSources: []`, `persistSession: false`, `permissionMode: "plan"`, `disallowedTools`, `--disable-slash-commands`, and `ENABLE_CLAUDEAI_MCP_SERVERS=false` so account connectors stay out of both runs. The baseline run sets `strictMcpConfig`; the codemap run sets `ENABLE_TOOL_SEARCH=false` and loads the unmodified `claude/ast-codemap` plugin through `plugins: [{ type: "local" }]` (the MCP server in its `plugin.json` and `hooks/hooks.json`), with the measured binary first on `PATH`. Token usage comes from the SDK's typed `SDKResultMessage`, and tool calls are counted from `tool_use` blocks.
 - **OpenAI Codex (`@openai/codex-sdk` `Thread.runStreamed`, which runs `codex exec --experimental-json`)**: `sandboxMode: "read-only"`, comparing vanilla read-only search against a `mcp_servers.codemap` config override + `.codex/skills/ast-codemap/SKILL.md`. The stored Codex numbers were measured with `codex exec --json --ephemeral --ignore-user-config`; the SDK exposes neither flag, so a rerun loads the user's `config.toml` in both modes.

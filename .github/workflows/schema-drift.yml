@@ -78,7 +78,7 @@ jobs:
             exit 1
           fi
           if jq -e '(.dependencies | has("typescript")) | not' node_modules/blume/package.json >/dev/null; then
-            echo "::error::blume no longer depends on typescript; update docs/integrations.mdx"
+            echo "::error::blume no longer depends on typescript; update docs/upstream-compatibility.mdx"
             exit 1
           fi
           if jq -e '.dependencies["oxc-transform-react"] != "^0.145.0"' node_modules/blume/package.json >/dev/null; then

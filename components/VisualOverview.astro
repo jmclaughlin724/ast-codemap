@@ -6,8 +6,8 @@ import { oracle, report, widgets } from "./scripts/measurements.ts";
 import { overviewQueries, overviewStages } from "./scripts/overview-content.ts";
 
 const quickstartHref = withBase("/quickstart");
+const howItWorksHref = withBase("/how-it-works");
 const benchmarksHref = withBase("/benchmarks");
-const integrationsHref = withBase("/integrations");
 
 const corpus = widgets.corpus;
 const corpusFoot = `measured on ${corpus.repo} @ ${corpus.commit.slice(0, 10)} · local SQLite WAL`;
@@ -81,22 +81,26 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
 
     <div class="grid items-center gap-8 lg:grid-cols-[1.05fr_0.95fr]">
       <div class="min-w-0">
+        <p class="co-label m-0 mb-3 flex items-center gap-2">
+          <span class="co-dot-brand" aria-hidden="true"></span>
+          <span>Local code graph for AI coding agents</span>
+        </p>
         <h2 class="co-h1 m-0! border-0! p-0!">
-          <span class="block">Repo context for AI agents.</span>
-          <span class="co-quiet block">An import graph in place of blind Glob/Grep.</span>
+          <span class="block">Your coding agent sees every caller, test, and owner</span>
+          <span class="co-quiet block">before it edits a file.</span>
         </h2>
 
-        <p class="co-body mt-4 max-w-[460px] text-[15px]">
-          AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes across TypeScript, JavaScript, Rust, Python, and Go, plus history and owners for every other tracked file.
+        <p class="co-body mt-4 max-w-[490px] text-[15px]">
+          ast-codemap is a local Rust binary that indexes TypeScript, JavaScript, Rust, Python, and Go imports, tests, CODEOWNERS, and git history into one SQLite database. It feeds that graph to Claude Code, Codex, Antigravity, and Hermes through lifecycle hooks and Model Context Protocol (MCP) tools.
         </p>
 
         <div class="mt-6 flex flex-wrap items-center gap-2.5">
           <a href={quickstartHref} class="co-btn co-btn-ink">
-            <span>Quickstart</span>
+            <span>Install in your agent</span>
             <span aria-hidden="true">&rarr;</span>
           </a>
+          <a href={howItWorksHref} class="co-btn co-btn-line">How it works</a>
           <a href={benchmarksHref} class="co-btn co-btn-line">Benchmarks</a>
-          <a href={integrationsHref} class="co-btn co-btn-line">Agent integrations</a>
           <button
             type="button"
             id="cm-vo-pause"

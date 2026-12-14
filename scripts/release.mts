@@ -525,7 +525,10 @@ function verifyDocsBenchParity(): void {
   if (!benchDoc.includes("--output-format stream-json")) {
     throw new Error('docs/benchmarks.mdx must reference "--output-format stream-json"');
   }
-  const integrationsDoc = readFileSync(join(REPO_ROOT, "docs", "integrations.mdx"), "utf8");
+  const integrationsDoc = [
+    readFileSync(join(REPO_ROOT, "docs", "integrations.mdx"), "utf8"),
+    readFileSync(join(REPO_ROOT, "docs", "upstream-compatibility.mdx"), "utf8"),
+  ].join("\n");
   const claudeSdkRoot = packageJson.devDependencies["@anthropic-ai/claude-agent-sdk"];
   const claudeSdkSchemas = schemasPackageJson.devDependencies["@anthropic-ai/claude-agent-sdk"];
   if (claudeSdkRoot !== claudeSdkSchemas) {
@@ -647,8 +650,13 @@ function latestReleaseTag(): string {
 }
 
 export function expectedMarketplaces(): { file: string; manifest: object }[] {
-  const description =
-    "Give AI coding agents AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.";
+  const rawPlugin: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8"));
+  if (!validateAgentPlugin(rawPlugin) || rawPlugin.description === undefined) {
+    throw new Error(
+      `plugin.json fails its upstream schema or has no description: ${ajv2020.errorsText(validateAgentPlugin.errors)}`,
+    );
+  }
+  const { description } = rawPlugin;
   return [
     {
       file: ".claude-plugin/marketplace.json",

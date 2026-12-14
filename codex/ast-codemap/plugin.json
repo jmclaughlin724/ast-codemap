@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ast-codemap",
   "version": "0.5.2",
-  "description": "Give AI coding agents AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
+  "description": "Local Rust + SQLite dependency graph for AI coding agents: blast radius, covering tests, CODEOWNERS, and edit hooks.",
   "author": {
     "name": "jmclaughlin724"
   },

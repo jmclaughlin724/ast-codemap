@@ -1,6 +1,6 @@
 ---
 title: MCP server tools reference
-description: The read-only tools served by codemap mcp over stdio — arguments, output schemas, concurrency, budgeting, and when to call each tool.
+description: "The 7 read-only Model Context Protocol (MCP) tools served by codemap mcp over stdio: arguments, output schemas, locks, and response budgets."
 icon: wrench
 sidebar:
   label: MCP tools
@@ -10,7 +10,7 @@ related:
   - /integrations
 ---
 
-Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**) exposes these read-only tools via `codemap mcp` over stdio using structured JSON output schemas.
+Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**) exposes these 7 read-only Model Context Protocol (MCP) tools over stdio via `codemap mcp` with structured JSON output schemas.
 
 <SpecStrip
   items={[
@@ -28,13 +28,15 @@ Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google A
   ]}
 />
 
-## Common behavior
+## How every MCP tool runs [#common-behavior]
 
-- **Always fresh**: Before answering, every tool brings the work-tree index up to date via an incremental `stat` sync (a <MicroMedian name="index/resync_unchanged" digits={1} /> Criterion median on an unchanged `facebook/react` work tree).
-- **Separate locks**: Inside the long-lived MCP server, one lock serializes every index sync, whichever repository it serves, because the syncs share one `oxc_resolver` cache; each repository has its own `history` lock. Calls that need no history (`repo_map`, `symbol_search`, `impact`, `diagnostics`, `project_info`) never wait for a commit-history update; `file_context` and `ownership` bring the history up to date under the `history` lock first.
-- **Repository targeting**: Every tool accepts an optional `repo` path (any file or directory inside a configured git work tree). When `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR` is set — or when the server runs inside a workspace — `repo` defaults to that directory; when launched inside `PLUGIN_ROOT` as a global plugin (Antigravity, Hermes, Codex), callers pass the workspace path explicitly in `repo` (see [Agent integrations](/integrations)).
-- **Bounded responses**: Every MCP tool returns typed `rmcp` `Json<T>` structured output (`structuredContent` alongside serialized JSON text content) bounded by `max_chars`, truncating lower-priority entries and trimming per-file skeletons so one large file never starves other hubs.
-- **Type errors & go-to-definition**: Use your host's LSP tool ([Tool scope](/#tool-scope)).
+Every tool runs in the same resident `codemap mcp` process and shares these guarantees:
+
+- **Always fresh:** Before answering, each tool updates the work-tree index via an incremental `stat` sync (<MicroMedian name="index/resync_unchanged" digits={1} /> Criterion median on an unchanged `facebook/react` work tree).
+- **Separate locks:** One sync lock serializes index updates across repositories because they share one `oxc_resolver` cache, while each repository keeps its own `history` lock. Tools that need no history (`repo_map`, `symbol_search`, `impact`, `diagnostics`, `project_info`) never wait for a commit walk; `file_context` and `ownership` refresh commit history first.
+- **Repository targeting:** Every tool accepts an optional `repo` path (any file or directory inside an opted-in git work tree). When `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR` is set, or when the server runs inside a workspace, `repo` defaults to that directory; when launched inside `PLUGIN_ROOT` as a global plugin (Antigravity, Hermes, Codex), callers pass the workspace path in `repo` (see [Agent integrations](/integrations)).
+- **Bounded responses:** Every tool returns typed `rmcp` `Json<T>` structured output (`structuredContent` alongside serialized JSON text content) capped by `max_chars`, trimming lower-priority entries and per-file skeletons so one large file never crowds out other hubs.
+- **Type errors and go-to-definition:** Use your host's language server ([When to use ast-codemap, an LSP, or Grep](/#tool-scope)).
 
 <include>./_generated/_max-chars.md</include>
 

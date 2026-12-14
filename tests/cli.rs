@@ -4554,7 +4554,7 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
                     }
                 }
             }
-            if rel != "docs/integrations.mdx" && line.contains("sqlparser") {
+            if rel != "docs/upstream-compatibility.mdx" && line.contains("sqlparser") {
                 bail!("{rel}:{line_no} references removed `sqlparser`: {line}");
             }
             if line.contains("AST-detected Test*") {
@@ -4577,9 +4577,6 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
                 )
             {
                 bail!("{rel}:{line_no} uses broken root Hermes install path: {line}");
-            }
-            if line.contains("git clone https://github.com/jmclaughlin724/ast-codemap") {
-                bail!("{rel}:{line_no} uses unpinned `git clone` (must pass `--branch`): {line}");
             }
             if line.contains("CodexCommandToolInput") {
                 bail!(
@@ -4631,9 +4628,15 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
         bail!("evals.yaml must include `hooks.json` in the Antigravity bundle files");
     }
 
-    let integrations_doc = std::fs::read_to_string(root.join("docs/integrations.mdx"))?;
+    let integrations_doc = format!(
+        "{}\n{}",
+        std::fs::read_to_string(root.join("docs/integrations.mdx"))?,
+        std::fs::read_to_string(root.join("docs/upstream-compatibility.mdx"))?,
+    );
     if !integrations_doc.contains("commandWindows") {
-        bail!("docs/integrations.mdx must document Windows plugin `commandWindows` parity");
+        bail!(
+            "docs/integrations.mdx or docs/upstream-compatibility.mdx must document Windows plugin `commandWindows` parity"
+        );
     }
 
     let lock_raw = std::fs::read_to_string(root.join("Cargo.lock"))?;

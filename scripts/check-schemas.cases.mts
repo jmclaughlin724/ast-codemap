@@ -575,7 +575,7 @@ await test("tracked Claude plugin eval cases and results validate against genera
   strictEqual(validateClaudeEvalResults(resultsRaw), true);
 });
 
-await test("every non-upstream third-party schema in schemas/reports/ is documented in docs/integrations.mdx", () => {
+await test("every non-upstream third-party schema in schemas/reports/ is documented in docs/upstream-compatibility.mdx", () => {
   const ownedReportSchemas = new Set([
     "corpus-oracle.schema.json",
     "differential-sync.schema.json",
@@ -608,7 +608,7 @@ await test("every non-upstream third-party schema in schemas/reports/ is documen
   const diskSchemas = globSync("*.schema.json", {
     cwd: join(REPO_ROOT, "schemas/reports"),
   }).toSorted();
-  const integrationsDoc = readFileSync(join(REPO_ROOT, "docs/integrations.mdx"), "utf8");
+  const compatDoc = readFileSync(join(REPO_ROOT, "docs/upstream-compatibility.mdx"), "utf8");
   const missingDoc: string[] = [];
   const unclassified: string[] = [];
   for (const file of diskSchemas) {
@@ -619,7 +619,7 @@ await test("every non-upstream third-party schema in schemas/reports/ is documen
       unclassified.push(file);
       continue;
     }
-    if (!integrationsDoc.includes(file)) {
+    if (!compatDoc.includes(file)) {
       missingDoc.push(file);
     }
   }

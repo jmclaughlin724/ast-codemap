@@ -22,6 +22,7 @@ const ROUTES = [
   "/hooks/",
   "/lsp/",
   "/cli/",
+  "/upstream-compatibility/",
   "/how-it-works/",
   "/benchmarks/",
   "/changelog/",
@@ -35,6 +36,7 @@ const REFERENCE_ROUTES = [
   `${BASE_PATH}/hooks`,
   `${BASE_PATH}/lsp`,
   `${BASE_PATH}/cli`,
+  `${BASE_PATH}/upstream-compatibility`,
 ];
 
 const MIME_BY_EXT = new Map<string, string>([

@@ -20,6 +20,7 @@ const columns = [
     links: [
       { label: "Introduction", href: withBase("/") },
       { label: "Quickstart", href: withBase("/quickstart") },
+      { label: "How It Works", href: withBase("/how-it-works") },
       { label: "Agent Integrations", href: withBase("/integrations") },
       { label: "Usage Guide", href: withBase("/usage-guide") },
     ],
@@ -32,12 +33,12 @@ const columns = [
       { label: "Lifecycle Hooks", href: withBase("/hooks") },
       { label: "LSP Server", href: withBase("/lsp") },
       { label: "CLI Reference", href: withBase("/cli") },
+      { label: "Upstream Compatibility", href: withBase("/upstream-compatibility") },
     ],
   },
   {
-    title: "Engineering",
+    title: "Performance",
     links: [
-      { label: "How It Works", href: withBase("/how-it-works") },
       { label: "Benchmarks", href: withBase("/benchmarks") },
       { label: "Changelog", href: withBase("/changelog") },
       { label: "GitHub Releases", href: `${pluginRepository}/releases`, external: true },
@@ -71,7 +72,7 @@ const platforms = [
       <div>
         <Logo site={{ title: "ast-codemap" }} showVersion={false} />
         <p class="co-body mt-3 max-w-[300px]">
-          Local Rust AST import graph, blast radius, covering tests, CODEOWNERS, and git co-changes for AI coding agents.
+          Local Rust + SQLite dependency graph for AI coding agents: blast radius, covering tests, CODEOWNERS, and edit hooks.
         </p>
       </div>
       <div class="flex flex-wrap gap-2">
@@ -99,7 +100,7 @@ const platforms = [
       <div>
         <p class="co-label flex items-center gap-2">
           <span class="co-dot-brand" aria-hidden="true"></span>
-          Quick install
+          Install CLI
         </p>
         <h3 class="mt-2.5 max-w-[360px] font-display text-[17px] leading-snug font-[560] tracking-[-0.015em] text-foreground">
           One Rust binary across Claude Code, Codex, Antigravity, and Hermes.

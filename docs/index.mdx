@@ -1,13 +1,11 @@
 ---
-title: "ast-codemap: repo map for AI coding agents"
-description: Give AI coding agents accurate repo context instead of blind Glob/Grep — MCP server, hooks, and CLI for Claude, Codex, Antigravity, and Hermes.
+title: "ast-codemap: code graph for AI coding agents"
+description: Index your git repository's imports, tests, CODEOWNERS, and commit history into local SQLite so coding agents see blast radius before editing.
 mode: wide
 icon: compass
 sidebar:
   label: Introduction
 ---
-
-`ast-codemap` (`codemap` CLI) indexes **TypeScript, JavaScript, Rust, Python, and Go**, plus `CODEOWNERS` and `.git` history for every other tracked file, into a local SQLite graph, delivering blast radius, covering tests, and architecture hubs via lifecycle hooks, read-only MCP tools, a diagnostics LSP server (`codemap lsp`), and a CLI.
 
 <VisualOverview />
 
@@ -16,60 +14,79 @@ sidebar:
   ariaLabel="Default Grep vs. ast-codemap on facebook/react"
 />
 
-<CardGroup cols={3}>
-  <Card title="MCP server" icon="wrench" href="/mcp-tools">
-    Read-only tools over stdio — from ranked repository outlines to branch-wide blast radius and
-    test discovery.
-  </Card>
+## How one coding session works
+
+`ast-codemap` (`codemap` CLI) runs as a single local Rust binary with no background daemon and no cloud service. Inside each git repository you opt in, it maintains one local SQLite database (`.codemap/index-v8.sqlite3`) and updates only changed files before answering any query.
+
+1. **Opt in per repository:** Install the CLI and plugin once globally, then run `codemap init --local` (gitignored) or `codemap init` (committed `.codemap.toml`) in a repo. In uninitialized repos, hooks exit silently.
+2. **Start a session:** On `SessionStart`, `codemap` checks file modification times, ranks core modules by import authority (weighted PageRank), and briefs your agent on branch state, runnable scripts, top hubs, and existing diagnostics.
+3. **Edit a file safely:** Before the first edit (`PreToolUse`), `codemap` injects that file's direct and transitive dependents, covering test suites, `CODEOWNERS`, primary author, and logically coupled non-code files (such as `.sql` or config files).
+4. **Catch breaks after editing:** On `PostToolUse` (or on save in `codemap lsp`), `codemap` re-parses only the modified file and reports broken internal imports or `.codemap.toml` boundary violations introduced by that edit.
+
+## Four ways to query the same graph
+
+One shared SQLite index powers automatic agent hooks, Model Context Protocol (MCP) tools, a diagnostics Language Server Protocol (LSP) server, and the CLI.
+
+<CardGroup cols={2}>
   <Card title="Lifecycle hooks" icon="zap" href="/hooks">
-    Automatic repo summary at session start, a file's dependents and tests before its first edit,
-    and import and boundary checks after every edit, with zero manual tool calls.
+    Automatic repo briefing at session start, dependents and covering tests before a file's first
+    edit, and import and boundary checks after each edit.
   </Card>
-  <Card title="CLI & CI" icon="terminal" href="/cli">
-    The exact same queries from your terminal or CI pipeline on macOS, Linux, and Windows, in text
-    or JSON.
+  <Card title="MCP server" icon="wrench" href="/mcp-tools">
+    7 read-only structured tools over stdio for ranked repository outlines, branch-wide blast
+    radius, symbol search, owners, and architectural diagnostics.
+  </Card>
+  <Card title="Language server" icon="activity" href="/lsp">
+    `codemap lsp` reports unresolved internal imports and `.codemap.toml` boundary violations inside
+    your editor alongside your language's type-checking server.
+  </Card>
+  <Card title="CLI and CI" icon="terminal" href="/cli">
+    Run the exact same queries in your terminal or CI pipeline on macOS, Linux, and Windows, in text
+    or `--json` matching the MCP schemas.
   </Card>
 </CardGroup>
 
-## Tool scope
+## When to use `ast-codemap`, an LSP, or Grep [#tool-scope]
 
-| Question                                                                  | Best tool                                                     | Why                                                                                                                                                                                              |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Where do I start in an unfamiliar repo or folder?                         | **ast-codemap** (`repo_map`)                                  | Ranks core architectural hubs by import graph authority and shows compact declaration outlines.                                                                                                  |
-| What breaks if I change this file or branch, and which tests cover it?    | **ast-codemap** (`file_context`, `impact`)                    | Traces real direct and multi-hop imports, inline and external tests, `CODEOWNERS`, and git co-changes.                                                                                           |
-| Are there import cycles, boundary violations, or broken internal imports? | **ast-codemap** (`diagnostics`, `PostToolUse`, `codemap lsp`) | `diagnostics` checks load-time cycles, `.codemap.toml` layer rules and imports across the whole repo; `PostToolUse` and `codemap lsp` report broken imports and rule violations on edit or save. |
-| Where is a symbol called, or are there compiler type errors?              | **LSP tool**                                                  | Language servers hold full compiler type-checking and exact semantic references.                                                                                                                 |
-| Where does a literal error message, string, or comment appear?            | **Grep / Read**                                               | Direct text search and full file reads remain best for implementation details.                                                                                                                   |
+`ast-codemap` owns repository-wide structure and change impact, leaving compiler type checking to your language server and literal text search to `Grep`.
+
+| Question                                                                  | Best tool                                                     | Why                                                                                                                                                                                         |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where do I start in an unfamiliar repo or folder?                         | **ast-codemap** (`repo_map`)                                  | Ranks core architectural hubs by import graph authority and returns compact declaration outlines.                                                                                           |
+| What breaks if I change this file or branch, and which tests cover it?    | **ast-codemap** (`file_context`, `impact`)                    | Traces direct and multi-hop Abstract Syntax Tree (AST) imports through barrels and workspaces, covering tests, `CODEOWNERS`, and git co-changes.                                            |
+| Are there import cycles, boundary violations, or broken internal imports? | **ast-codemap** (`diagnostics`, `PostToolUse`, `codemap lsp`) | `diagnostics` checks load-time cycles, `.codemap.toml` layer rules, and imports across the repo; `PostToolUse` and `codemap lsp` report broken imports and rule violations on edit or save. |
+| Where is a symbol called, or are there compiler type errors?              | **Your language's LSP**                                       | Language servers hold full compiler type checking, go-to-definition, and exact semantic references.                                                                                         |
+| Where does a literal error message, string, or comment appear?            | **Grep / Read**                                               | Direct text search and full file reads stay best for implementation details.                                                                                                                |
 
 ## Supported languages
 
-Every supported ecosystem is indexed into the same local SQLite graph, including mixed-language monorepos. See [How it works](/how-it-works#language-extractors-and-module-resolvers) for AST parser and module-resolver internals.
+`ast-codemap` indexes every supported ecosystem into one local SQLite graph, including mixed-language monorepos. See [How it works](/how-it-works#language-extractors-and-module-resolvers) for AST parser and module-resolver internals.
 
-| Language                    | Workspaces & manifests                                                  | Test conventions                                                 | External tools required |
-| --------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------- |
-| **TypeScript / JavaScript** | `package.json` workspaces & `#imports`, `tsconfig.json` `paths`         | AST-detected `test`/`it`/`describe`/`suite` calls                | None                    |
-| **Rust**                    | `Cargo.toml` workspaces & crate targets                                 | Cargo test targets, `#[test]` / `#[cfg(test)]`, `CARGO_BIN_EXE_` | `cargo` on `PATH`       |
-| **Python**                  | `pyproject.toml` (the PEP 621 `[project]` table), `src/` & flat layouts | AST-detected `pytest` / `unittest` definitions                   | None                    |
-| **Go**                      | `go.mod` modules                                                        | `*_test.go` filename convention (as `go test` selects them)      | None                    |
+| Language                    | Workspaces and manifests                                          | Test conventions                                                               | External tools required |
+| --------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------ | ----------------------- |
+| **TypeScript / JavaScript** | `package.json` workspaces and `#imports`, `tsconfig.json` `paths` | AST-detected `test`/`it`/`describe`/`suite` calls and static JSON Jest configs | None                    |
+| **Rust**                    | `Cargo.toml` workspaces and crate targets                         | Cargo test targets, `#[test]` / `#[cfg(test)]`, `CARGO_BIN_EXE_`               | `cargo` on `PATH`       |
+| **Python**                  | `pyproject.toml` (PEP 621 `[project]`), `src/` and flat layouts   | AST-detected `pytest` and `unittest` definitions                               | None                    |
+| **Go**                      | `go.mod` and `go.work` workspaces                                 | `*_test.go` filename convention (matching `go test`)                           | None                    |
 
-Every other tracked file, such as `.sql`, `.proto`, Markdown and config files, gets `CODEOWNERS`, history and co-change, and code that embeds it (`include_str!`, `sqlx::query_file*!`, `//go:embed`) links to it.
+Every other tracked file (such as `.sql`, `.proto`, Markdown, and config files) receives `CODEOWNERS`, commit history, and co-change tracking, and links directly to Rust (`include_str!`, `sqlx::query_file*!`) and Go (`//go:embed`) files that embed it.
 
 ## Where to go next
 
 <CardGroup cols={2}>
-  <Card title="Quickstart" icon="rocket" href="/quickstart">
-    Copy the setup prompt for your coding agent or install manually.
+  <Card title="Install in your agent" icon="rocket" href="/quickstart">
+    Copy the setup prompt for Claude Code, Codex, Antigravity, or Hermes, or install manually.
   </Card>
-  <Card title="Agent integrations" icon="plug" href="/integrations">
-    Configure user-level or project-level plugins, standalone MCP, and hooks across supported coding
-    agents.
+  <Card title="How it works" icon="layers" href="/how-it-works">
+    Follow the 4-stage sync pipeline, language extractors, barrel pruning, PageRank, and SQLite
+    schema.
   </Card>
   <Card title="Usage guide" icon="book-open" href="/usage-guide">
     Roll out ast-codemap in real repositories: local vs. committed config, monorepos, boundaries,
     and CI gates.
   </Card>
   <Card title="Benchmarks" icon="gauge" href="/benchmarks">
-    Itemized accuracy, BPE payload compression, headless multi-agent token usage, and Criterion
-    latencies.
+    Itemized accuracy, byte-pair encoding (BPE) payload sizes, headless multi-agent token usage, and
+    Criterion latencies.
   </Card>
 </CardGroup>
