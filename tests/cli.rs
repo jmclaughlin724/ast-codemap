@@ -3241,6 +3241,200 @@ fn jest_default_test_match_marks_tests_in_packages_that_depend_on_jest() -> Resu
 }
 
 #[test]
+fn jest_extglob_repetition_static_config_and_dynamic_config_note() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "packages/extglob/package.json",
+        r#"{"name":"extglob","devDependencies":{"jest":"^30.0.0"}}"#,
+    )?;
+    f.write("packages/extglob/src/util.ts", "export const u = 1;\n")?;
+    f.write(
+        "packages/extglob/src/util.spectest.ts",
+        "import { u } from './util';\nexport const run = u;\n",
+    )?;
+    f.write(
+        "packages/custom/package.json",
+        r#"{"name":"custom","devDependencies":{"jest":"^30.0.0"},"jest":{"roots":["<rootDir>/checks"],"testMatch":["<rootDir>/checks/**/*.check.ts"],"testPathIgnorePatterns":["/ignored/"]}}"#,
+    )?;
+    f.write("packages/custom/src/lib.ts", "export const v = 2;\n")?;
+    f.write(
+        "packages/custom/checks/lib.check.ts",
+        "import { v } from '../src/lib';\nexport const ok = v;\n",
+    )?;
+    f.write(
+        "packages/custom/checks/ignored/skip.check.ts",
+        "import { v } from '../../src/lib';\nexport const skip = v;\n",
+    )?;
+    f.write(
+        "packages/custom/src/lib.test.ts",
+        "import { v } from './lib';\nexport const notSelected = v;\n",
+    )?;
+    f.write(
+        "packages/jsoncfg/package.json",
+        r#"{"name":"jsoncfg","devDependencies":{"jest":"^30.0.0"}}"#,
+    )?;
+    f.write(
+        "packages/jsoncfg/jest.config.json",
+        r#"{"testRegex":"\\.verify\\.ts$"}"#,
+    )?;
+    f.write("packages/jsoncfg/src/core.ts", "export const c = 3;\n")?;
+    f.write(
+        "packages/jsoncfg/src/core.verify.ts",
+        "import { c } from './core';\nexport const verified = c;\n",
+    )?;
+    f.write(
+        "packages/dynamic/package.json",
+        r#"{"name":"dynamic","devDependencies":{"jest":"^30.0.0"}}"#,
+    )?;
+    f.write(
+        "packages/dynamic/jest.config.js",
+        "module.exports = { testMatch: ['**/*.spec.ts'] };\n",
+    )?;
+    f.write("packages/dynamic/src/d.ts", "export const d = 4;\n")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let extglob: Impact = f.json(&["impact", "packages/extglob/src/util.ts"])?;
+    if extglob.tests != vec!["packages/extglob/src/util.spectest.ts".to_string()] {
+        bail!("expected +(spec|test) repetition match: {extglob:?}");
+    }
+    let custom: Impact = f.json(&["impact", "packages/custom/src/lib.ts"])?;
+    if custom.tests != vec!["packages/custom/checks/lib.check.ts".to_string()] {
+        bail!("expected package.json jest testMatch/roots/ignore match: {custom:?}");
+    }
+    let jsoncfg: Impact = f.json(&["impact", "packages/jsoncfg/src/core.ts"])?;
+    if jsoncfg.tests != vec!["packages/jsoncfg/src/core.verify.ts".to_string()] {
+        bail!("expected jest.config.json testRegex match: {jsoncfg:?}");
+    }
+    let diag: Diagnostics = f.json(&["diagnostics"])?;
+    if !diag.index_notes.iter().any(|n| {
+        n.contains("packages/dynamic/jest.config.js") && n.contains("cannot be read statically")
+    }) {
+        bail!(
+            "expected index note for dynamic jest.config.js: {:?}",
+            diag.index_notes
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn codex_apply_patch_cli_covers_add_delete_update_move_and_quoted_hunk_markers() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/keep.ts", "export const keep = 1;\n")?;
+    f.write("src/drop.ts", "export const dropVal = 2;\n")?;
+    f.write("src/fake.ts", "export const fake = 3;\n")?;
+    f.write(
+        "src/consumer.ts",
+        "import { keep } from './keep';\nimport { dropVal } from './drop';\nimport { fake } from './fake';\nexport const all = keep + dropVal + fake;\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+    let root = f.root()?;
+
+    let patch = concat!(
+        "*** Begin Patch\n",
+        "*** Add File: src/added.ts\n",
+        "+export const added = 4;\n",
+        "+\n",
+        "+*** Delete File: src/fake.ts\n",
+        "*** Update File: src/keep.ts\n",
+        "*** Move to: src/moved.ts\n",
+        "@@\n",
+        "-export const keep = 1;\n",
+        "+export const keep = 10;\n",
+        " \n",
+        " *** Update File: src/fake.ts\n",
+        "*** Delete File: src/drop.ts\n",
+        "*** End Patch\n",
+    );
+    let payload = serde_json::to_string(&serde_json::json!({
+        "session_id": "s-lark",
+        "turn_id": "t-lark",
+        "transcript_path": null,
+        "cwd": root.display().to_string(),
+        "hook_event_name": "PreToolUse",
+        "model": "gpt-5.4",
+        "permission_mode": "default",
+        "tool_name": "apply_patch",
+        "tool_use_id": "u-lark",
+        "tool_input": { "command": patch }
+    }))?;
+    let out = f.codemap(&["hook", "--agent", "codex", "pre-edit"], &payload)?;
+    if !out.status.success() {
+        bail!(
+            "codex pre-edit failed on apply_patch: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    let text = serde_json::to_string(&reply)?;
+    if !text.contains("src/keep.ts") || !text.contains("src/drop.ts") {
+        bail!("expected pre-edit notes for updated/deleted files: {text}");
+    }
+    if text.contains("src/fake.ts") {
+        bail!("quoted marker inside hunk content must not be treated as a patched file: {text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn oxc_jest_test_fn_names_match_pinned_upstream_source() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let upstream = std::fs::read_to_string(root.join("schemas/oxc-linter-jest.upstream"))?;
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
+    let tree = parser
+        .parse(&upstream, None)
+        .ok_or_else(|| anyhow!("tree-sitter-rust failed to parse oxc-linter-jest.upstream"))?;
+    let mut expected = Vec::new();
+    let mut stack = vec![tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "match_arm" {
+            let text = upstream.get(node.byte_range()).unwrap_or_default();
+            if (text.contains("JestGeneralFnKind::Describe")
+                || text.contains("JestGeneralFnKind::Test"))
+                && let Some(pat) = node.child_by_field_name("pattern")
+            {
+                let mut pat_stack = vec![pat];
+                while let Some(p) = pat_stack.pop() {
+                    if p.kind() == "string_literal" {
+                        let raw = upstream.get(p.byte_range()).unwrap_or_default();
+                        if let Some(s) = raw.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
+                            expected.push(s.to_string());
+                        }
+                    } else {
+                        let mut c = p.walk();
+                        let children: Vec<_> = p.children(&mut c).collect();
+                        for child in children.into_iter().rev() {
+                            pat_stack.push(child);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        let mut c = node.walk();
+        let children: Vec<_> = node.children(&mut c).collect();
+        for child in children.into_iter().rev() {
+            stack.push(child);
+        }
+    }
+    expected.sort();
+    let mut actual: Vec<String> = codemap::lang::js::jest_test_fn_names()
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    actual.sort();
+    if actual.is_empty() || actual != expected {
+        bail!(
+            "compiled Jest test fn names {actual:?} differ from schemas/oxc-linter-jest.upstream {expected:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn session_start_preserves_hubs_and_mcp_guidance_with_many_manifests() -> Result<()> {
     let f = typescript()?;
     for i in 0..30 {
@@ -6976,11 +7170,18 @@ fn go_work_behavior_matches_project_info_documentation() -> Result<()> {
     f.write("app/main.go", "package main\nfunc main() {}\n")?;
     f.init()?;
     let info: ProjectInfo = f.json(&["project"])?;
-    if info.manifests.iter().any(|m| m.path.ends_with("go.work")) {
-        bail!(
-            "go.work must not be reported as an errored manifest when unsupported: {:?}",
-            info.manifests
-        );
+    let work = info
+        .manifests
+        .iter()
+        .find(|m| m.path == "go.work")
+        .ok_or_else(|| {
+            anyhow!(
+                "expected go.work in project manifests: {:?}",
+                info.manifests
+            )
+        })?;
+    if work.error.is_some() || work.members != vec!["app".to_string()] {
+        bail!("expected go.work to parse with members [\"app\"]: {work:?}");
     }
     if !info
         .manifests
@@ -6992,8 +7193,123 @@ fn go_work_behavior_matches_project_info_documentation() -> Result<()> {
     let doc = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/_generated/tools/_project_info.md"),
     )?;
-    if doc.contains("go.work") {
-        bail!("_project_info.md must not advertise unsupported go.work: {doc}");
+    if !doc.contains("go.work") {
+        bail!("_project_info.md must advertise supported go.work: {doc}");
+    }
+    Ok(())
+}
+
+#[test]
+fn go_work_use_and_replace_decide_workspace_import_targets() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "go.work",
+        "go 1.24\n\nuse (\n\t./app\n\t./lib\n)\n\nreplace example.com/shared => ./lib_v2\n",
+    )?;
+    f.write(
+        "app/go.mod",
+        "module example.com/app\n\ngo 1.24\n\nreplace example.com/shared => ../lib_v1\n",
+    )?;
+    f.write(
+        "app/main.go",
+        "package main\n\nimport (\n\t\"example.com/lib/util\"\n\t\"example.com/shared/api\"\n\t\"example.com/unused/pkg\"\n)\n\nfunc main() {\n\tutil.Run()\n\tapi.Call()\n\tpkg.Ignored()\n}\n",
+    )?;
+    f.write("lib/go.mod", "module example.com/lib\n\ngo 1.24\n")?;
+    f.write("lib/util/util.go", "package util\n\nfunc Run() {}\n")?;
+    f.write("lib_v1/go.mod", "module example.com/shared\n\ngo 1.24\n")?;
+    f.write("lib_v1/api/api.go", "package api\n\nfunc Call() {}\n")?;
+    f.write("lib_v2/go.mod", "module example.com/shared\n\ngo 1.24\n")?;
+    f.write("lib_v2/api/api.go", "package api\n\nfunc Call() {}\n")?;
+    f.write("unused/go.mod", "module example.com/unused\n\ngo 1.24\n")?;
+    f.write("unused/pkg/pkg.go", "package pkg\n\nfunc Ignored() {}\n")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let ctx: FileContext = f.json(&["context", "app/main.go"])?;
+    if !ctx.imports.iter().any(|i| i.path == "lib/util/util.go") {
+        bail!(
+            "expected go.work use module edge to lib/util/util.go: {:?}",
+            ctx.imports
+        );
+    }
+    if !ctx.imports.iter().any(|i| i.path == "lib_v2/api/api.go") {
+        bail!(
+            "expected go.work replace edge to lib_v2/api/api.go: {:?}",
+            ctx.imports
+        );
+    }
+    if ctx.imports.iter().any(|i| i.path == "lib_v1/api/api.go") {
+        bail!(
+            "go.work replace must override go.mod replace to lib_v1: {:?}",
+            ctx.imports
+        );
+    }
+    if ctx.imports.iter().any(|i| i.path == "unused/pkg/pkg.go") {
+        bail!(
+            "module omitted from go.work use must not resolve as a workspace module: {:?}",
+            ctx.imports
+        );
+    }
+    if !ctx
+        .external_imports
+        .iter()
+        .any(|ext| ext == "example.com/unused/pkg")
+    {
+        bail!(
+            "module omitted from go.work use must be external: {:?}",
+            ctx.external_imports
+        );
+    }
+
+    let broken = Fixture::new()?;
+    broken.write("go.work", "use (\n")?;
+    broken.write("app/go.mod", "module example.com/app\n\ngo 1.24\n")?;
+    broken.write("app/main.go", "package main\n\nfunc main() {}\n")?;
+    broken.init()?;
+    broken.commit_all("Ada", "initial")?;
+    let diag: Diagnostics = broken.json(&["diagnostics"])?;
+    if !diag
+        .index_notes
+        .iter()
+        .any(|n| n.starts_with("go.work files that could not be read") && n.contains("go.work: "))
+    {
+        bail!(
+            "expected unreadable go.work index note: {:?}",
+            diag.index_notes
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_inline_module_path_attribute_resolves_nested_mods() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write("src/lib.rs", "mod a;\n")?;
+    f.write("src/a/mod.rs", "mod b;\n")?;
+    f.write(
+        "src/a/b.rs",
+        "#[path = \"thread_files\"]\nmod thread {\n    #[path = \"tls.rs\"]\n    mod local_data;\n    mod plain_child;\n}\n",
+    )?;
+    f.write("src/a/thread_files/tls.rs", "pub fn tls() {}\n")?;
+    f.write("src/a/thread_files/plain_child.rs", "pub fn child() {}\n")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let ctx: FileContext = f.json(&["context", "src/a/b.rs"])?;
+    for want in [
+        "src/a/thread_files/tls.rs",
+        "src/a/thread_files/plain_child.rs",
+    ] {
+        if !ctx.imports.iter().any(|i| i.path == want) {
+            bail!(
+                "expected inline #[path] mod edge to {want}: {:?}",
+                ctx.imports
+            );
+        }
     }
     Ok(())
 }

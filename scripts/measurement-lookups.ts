@@ -72,7 +72,7 @@ export function oracleRecallPct(run: RunMetrics): number | undefined {
 }
 
 export function gradedByOracle(agent: AgentBenchSummary): boolean {
-  return Object.values({ ...agent.tasks }).every(
+  return Object.values(agent.tasks).every(
     (comparison) =>
       comparison === undefined ||
       [comparison.default, comparison.codemap].every(
@@ -108,5 +108,5 @@ export function benchRun(agent: AgentBenchSummary, task: TaskId, mode: RunMode):
 }
 
 export function measuredAgents(report: BenchReport): AgentBenchSummary[] {
-  return Object.values({ ...report.agents }).filter((agent) => agent !== undefined);
+  return Object.values(report.agents).filter((agent) => agent !== undefined);
 }

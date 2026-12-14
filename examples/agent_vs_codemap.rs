@@ -301,109 +301,133 @@ fn ordered_pair(a: &str, b: &str) -> (String, String) {
     }
 }
 
-/// `docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` timed on the React
-/// corpus, measured on its generated commit-history fixture, and read from Criterion's output.
 #[derive(Serialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[schemars(
+    deny_unknown_fields,
+    description = "`docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` timed on the React\ncorpus, measured on its generated commit-history fixture, and read from Criterion's output."
+)]
 struct VisualWidgets {
     corpus: Corpus,
     blast_radius: BlastRadius,
     hubs: Hubs,
-    /// One record per query, in the order the program ran them.
+    #[schemars(description = "One record per query, in the order the program ran them.")]
     symbols: Vec<SymbolLookup>,
     coupling: CoChange,
-    /// The languages the measured binary extracts (`Lang::ALL`), by display name.
+    #[schemars(
+        description = "The languages the measured binary extracts (`Lang::ALL`), by display name."
+    )]
     languages: Vec<String>,
-    /// One record per benchmark directory under `target/criterion`, sorted by name.
+    #[schemars(
+        description = "One record per benchmark directory under `target/criterion`, sorted by name."
+    )]
     micro: Vec<MicroBench>,
 }
 
-/// The repository every measurement except `coupling` and `micro` ran against.
 #[derive(Serialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[schemars(
+    deny_unknown_fields,
+    description = "The repository every measurement except `coupling` and `micro` ran against."
+)]
 struct Corpus {
-    /// GitHub `owner/name` of the corpus.
+    #[schemars(description = "GitHub `owner/name` of the corpus.")]
     repo: String,
-    /// The commit the corpus is checked out at.
+    #[schemars(description = "The commit the corpus is checked out at.")]
     commit: String,
-    /// AST-indexed source files after `inventory::sync` (`SyncReport::files`).
+    #[schemars(
+        description = "AST-indexed source files after `inventory::sync` (`SyncReport::files`)."
+    )]
     indexed_files: usize,
-    /// Size of the SQLite index file on disk.
+    #[schemars(description = "Size of the SQLite index file on disk.")]
     index_db_bytes: usize,
-    /// Resolved file-to-file import edges, one per importer and target pair (`graph::Graph`).
+    #[schemars(
+        description = "Resolved file-to-file import edges, one per importer and target pair (`graph::Graph`)."
+    )]
     import_edges: usize,
 }
 
-/// Task 1: the `render::impact` call for an edit to `path`.
 #[derive(Serialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[schemars(
+    deny_unknown_fields,
+    description = "Task 1: the `render::impact` call for an edit to `path`."
+)]
 struct BlastRadius {
-    /// The edited file.
+    #[schemars(description = "The edited file.")]
     path: String,
-    /// Wall time of the one in-process `render::impact` call.
+    #[schemars(description = "Wall time of the one in-process `render::impact` call.")]
     impact_ms: f64,
-    /// Size of that call's result serialized as JSON.
+    #[schemars(description = "Size of that call's result serialized as JSON.")]
     impact_json_bytes: usize,
 }
 
-/// Task 2: the `render::repo_map` call for the top-ranked files of `focus`.
 #[derive(Serialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[schemars(
+    deny_unknown_fields,
+    description = "Task 2: the `render::repo_map` call for the top-ranked files of `focus`."
+)]
 struct Hubs {
-    /// The directory the map was focused on.
+    #[schemars(description = "The directory the map was focused on.")]
     focus: String,
-    /// How many top-ranked files the map was asked for.
+    #[schemars(description = "How many top-ranked files the map was asked for.")]
     limit: usize,
-    /// Wall time of the one in-process `render::repo_map` call.
+    #[schemars(description = "Wall time of the one in-process `render::repo_map` call.")]
     map_ms: f64,
 }
 
-/// Task 3: the `render::symbol_search` call for declarations whose name contains `query`.
 #[derive(Serialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[schemars(
+    deny_unknown_fields,
+    description = "Task 3: the `render::symbol_search` call for declarations whose name contains `query`."
+)]
 struct SymbolLookup {
     query: String,
-    /// Wall time of the one in-process `render::symbol_search` call.
+    #[schemars(description = "Wall time of the one in-process `render::symbol_search` call.")]
     search_ms: f64,
 }
 
-/// Task 4: logically coupled file pairs from `render::ownership` on a generated repository of
-/// `commits` commits, each changing one `.ts` file and its `.sql` file together.
 #[derive(Serialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[schemars(
+    deny_unknown_fields,
+    description = "Task 4: logically coupled file pairs from `render::ownership` on a generated repository of\n`commits` commits, each changing one `.ts` file and its `.sql` file together."
+)]
 struct CoChange {
-    /// Commits the fixture holds.
+    #[schemars(description = "Commits the fixture holds.")]
     commits: usize,
-    /// `.ts` and `.sql` pairs the fixture changes together.
+    #[schemars(description = "`.ts` and `.sql` pairs the fixture changes together.")]
     pairs: usize,
-    /// Fixture pairs codemap reported.
+    #[schemars(description = "Fixture pairs codemap reported.")]
     found_pairs: usize,
-    /// Pairs codemap reported that the fixture does not hold.
+    #[schemars(description = "Pairs codemap reported that the fixture does not hold.")]
     false_pairs: usize,
-    /// `found_pairs / pairs` in percent.
+    #[schemars(description = "`found_pairs / pairs` in percent.")]
     recall_pct: f64,
-    /// Fixture pairs that `git log --format= --name-only --full-diff -- <file>` listed, one call
-    /// per `.ts` file of the fixture.
+    #[schemars(
+        description = "Fixture pairs that `git log --format= --name-only --full-diff -- <file>` listed, one call\nper `.ts` file of the fixture."
+    )]
     git_log_pairs: usize,
-    /// Pairs those calls listed that the fixture does not hold.
+    #[schemars(description = "Pairs those calls listed that the fixture does not hold.")]
     git_log_false_pairs: usize,
-    /// `git_log_pairs / pairs` in percent.
+    #[schemars(description = "`git_log_pairs / pairs` in percent.")]
     git_log_recall_pct: f64,
-    /// `git log` calls the baseline made: one per `.ts` file of the fixture.
+    #[schemars(
+        description = "`git log` calls the baseline made: one per `.ts` file of the fixture."
+    )]
     git_log_calls: usize,
-    /// Wall time of the one in-process `render::ownership` call.
+    #[schemars(description = "Wall time of the one in-process `render::ownership` call.")]
     ownership_ms: f64,
-    /// The first pair of `Ownership::couplings`, which lists the strongest first.
+    #[schemars(
+        description = "The first pair of `Ownership::couplings`, which lists the strongest first."
+    )]
     strongest_pair: CoupledPair,
 }
 
 #[derive(Serialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 struct MicroBench {
-    /// Criterion id, `<group directory>/<benchmark directory>`.
+    #[schemars(description = "Criterion id, `<group directory>/<benchmark directory>`.")]
     name: String,
-    /// The median of `sample_measured_value / iteration_count` over the samples of
-    /// `new/raw.csv`, in milliseconds.
+    #[schemars(
+        description = "The median of `sample_measured_value / iteration_count` over the samples of\n`new/raw.csv`, in milliseconds."
+    )]
     median_ms: f64,
 }
 

@@ -6,7 +6,7 @@ use std::{
 use cargo_metadata::Metadata;
 
 use crate::{
-    inventory::{Import, RustItem, RustItemKind},
+    inventory::{Import, RustInlineMod, RustItem, RustItemKind},
     repo::{join_rel, rel_string},
     store::ImportKind,
 };
@@ -152,44 +152,57 @@ fn is_mod_rs(file: &str, roots: &HashSet<&str>) -> bool {
     roots.contains(file) || file.ends_with("/mod.rs") || file == "mod.rs"
 }
 
-pub fn mod_candidates(file: &str, inline: &[String], name: &str, mod_rs: bool) -> [String; 2] {
-    let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
-    let mut parts: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
-    if !mod_rs {
-        parts.push(
-            file.rsplit('/')
-                .next()
-                .unwrap_or(file)
-                .trim_end_matches(".rs"),
-        );
-    }
-    parts.extend(inline.iter().map(String::as_str));
-    let base = parts.join("/");
-    let join = |p: String| {
-        if base.is_empty() {
-            p
+fn inline_base_dir(file: &str, inline: &[RustInlineMod], mod_rs: bool) -> Option<String> {
+    let mut base = file
+        .rsplit_once('/')
+        .map_or(String::new(), |(d, _)| d.to_string());
+    let stem = file
+        .rsplit('/')
+        .next()
+        .unwrap_or(file)
+        .trim_end_matches(".rs");
+    for (idx, m) in inline.iter().enumerate() {
+        if let Some(p) = &m.path {
+            base = join_rel(&base, p)?;
         } else {
-            format!("{base}/{p}")
+            if idx == 0 && !mod_rs {
+                base = join_rel(&base, stem)?;
+            }
+            base = join_rel(&base, &m.name)?;
         }
-    };
-    [join(format!("{name}.rs")), join(format!("{name}/mod.rs"))]
+    }
+    Some(base)
 }
 
-pub fn path_attr_target(file: &str, inline: &[String], path: &str, mod_rs: bool) -> Option<String> {
-    let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
-    let mut base: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
-    if !inline.is_empty() {
-        if !mod_rs {
-            base.push(
-                file.rsplit('/')
-                    .next()
-                    .unwrap_or(file)
-                    .trim_end_matches(".rs"),
-            );
-        }
-        base.extend(inline.iter().map(String::as_str));
+pub fn mod_candidates(
+    file: &str,
+    inline: &[RustInlineMod],
+    name: &str,
+    mod_rs: bool,
+) -> Option<[String; 2]> {
+    let mut base = inline_base_dir(file, inline, mod_rs)?;
+    if inline.is_empty() && !mod_rs {
+        let stem = file
+            .rsplit('/')
+            .next()
+            .unwrap_or(file)
+            .trim_end_matches(".rs");
+        base = join_rel(&base, stem)?;
     }
-    join_rel(&base.join("/"), path)
+    Some([
+        join_rel(&base, &format!("{name}.rs"))?,
+        join_rel(&base, &format!("{name}/mod.rs"))?,
+    ])
+}
+
+pub fn path_attr_target(
+    file: &str,
+    inline: &[RustInlineMod],
+    path: &str,
+    mod_rs: bool,
+) -> Option<String> {
+    let base = inline_base_dir(file, inline, mod_rs)?;
+    join_rel(&base, path)
 }
 
 fn nearest_manifest_dir<'a>(path: &str, manifest_dirs: &'a [String]) -> &'a str {
@@ -239,7 +252,7 @@ pub fn link(
             file_of.insert(module.clone(), file.clone());
             let mod_rs = is_mod_rs(&file, &roots);
             let entries = by_file.get(file.as_str()).map_or(&[][..], Vec::as_slice);
-            let mod_paths: HashMap<(u32, &[String]), &str> = entries
+            let mod_paths: HashMap<(u32, &[RustInlineMod]), &str> = entries
                 .iter()
                 .filter(|i| i.item.kind == RustItemKind::ModPath)
                 .map(|i| {
@@ -250,9 +263,11 @@ pub fn link(
                 })
                 .collect();
             for i in entries {
-                for depth in 1..=i.item.inline.len() {
+                let inline_names: Vec<String> =
+                    i.item.inline.iter().map(|m| m.name.clone()).collect();
+                for depth in 1..=inline_names.len() {
                     file_of
-                        .entry(module.child(&i.item.inline[..depth]))
+                        .entry(module.child(&inline_names[..depth]))
                         .or_insert_with(|| file.clone());
                 }
                 if i.item.kind != RustItemKind::Mod {
@@ -263,6 +278,7 @@ pub fn link(
                         .filter(|c| files.contains(c)),
                     None => mod_candidates(&file, &i.item.inline, &i.item.text, mod_rs)
                         .into_iter()
+                        .flatten()
                         .find(|c| files.contains(c)),
                 };
                 let Some(child) = child else {
@@ -280,8 +296,7 @@ pub fn link(
                         symbols: String::new(),
                     },
                 });
-                let path =
-                    module.child(&[i.item.inline.clone(), vec![i.item.text.clone()]].concat());
+                let path = module.child(&[inline_names, vec![i.item.text.clone()]].concat());
                 queue.push_back(Reached {
                     file: child,
                     module: path,
@@ -400,7 +415,8 @@ pub fn link(
             continue;
         };
         let is_path = i.item.kind == RustItemKind::Path;
-        let here = file_module.child(&i.item.inline);
+        let inline_names: Vec<String> = i.item.inline.iter().map(|m| m.name.clone()).collect();
+        let here = file_module.child(&inline_names);
         let leading_colon = i.item.text.starts_with("::");
         let clean = i.item.text.trim_start_matches("::");
         let segs: Vec<&str> = clean.split("::").filter(|s| !s.is_empty()).collect();
@@ -526,13 +542,20 @@ pub fn link(
 mod tests {
     use super::*;
 
+    fn inline_mod(name: &str, path: Option<&str>) -> RustInlineMod {
+        RustInlineMod {
+            name: name.to_string(),
+            path: path.map(str::to_string),
+        }
+    }
+
     fn item(id: i64, path: &str, kind: RustItemKind, inline: &[&str], text: &str) -> Item {
         Item {
             file_id: id,
             path: path.to_string(),
             item: RustItem {
                 kind,
-                inline: inline.iter().map(|s| s.to_string()).collect(),
+                inline: inline.iter().map(|s| inline_mod(s, None)).collect(),
                 text: text.to_string(),
                 line: 1,
             },
@@ -542,8 +565,19 @@ mod tests {
     #[test]
     fn module_file_rules() -> anyhow::Result<()> {
         use anyhow::bail;
-        let none: &[String] = &[];
-        let checks = [
+        let none: &[RustInlineMod] = &[];
+        let inline = [inline_mod("inline", None)];
+        let lang = [inline_mod("lang", None)];
+        let thread = [inline_mod("thread", Some("thread_files"))];
+        let nested_both = [
+            inline_mod("thread", Some("thread_files")),
+            inline_mod("sub", Some("sub_dir")),
+        ];
+        let nested_inner_path = [
+            inline_mod("plain", None),
+            inline_mod("inner", Some("custom")),
+        ];
+        let checks: Vec<(Option<[String; 2]>, [&str; 2])> = vec![
             (
                 mod_candidates("src/lib.rs", none, "a", true),
                 ["src/a.rs", "src/a/mod.rs"],
@@ -557,15 +591,44 @@ mod tests {
                 ["src/a/b.rs", "src/a/b/mod.rs"],
             ),
             (
-                mod_candidates("src/a/b.rs", &["inline".to_string()], "inner", false),
+                mod_candidates("src/a/b.rs", &inline, "inner", false),
                 ["src/a/b/inline/inner.rs", "src/a/b/inline/inner/mod.rs"],
             ),
             (
-                mod_candidates("lib.rs", &["lang".to_string()], "js", true),
+                mod_candidates("lib.rs", &lang, "js", true),
                 ["lang/js.rs", "lang/js/mod.rs"],
+            ),
+            (
+                mod_candidates("src/a/b.rs", &thread, "plain_child", false),
+                [
+                    "src/a/thread_files/plain_child.rs",
+                    "src/a/thread_files/plain_child/mod.rs",
+                ],
+            ),
+            (
+                mod_candidates("src/a/mod.rs", &thread, "plain_child", true),
+                [
+                    "src/a/thread_files/plain_child.rs",
+                    "src/a/thread_files/plain_child/mod.rs",
+                ],
+            ),
+            (
+                mod_candidates("src/a/b.rs", &nested_both, "leaf", false),
+                [
+                    "src/a/thread_files/sub_dir/leaf.rs",
+                    "src/a/thread_files/sub_dir/leaf/mod.rs",
+                ],
+            ),
+            (
+                mod_candidates("src/a/b.rs", &nested_inner_path, "item", false),
+                [
+                    "src/a/b/plain/custom/item.rs",
+                    "src/a/b/plain/custom/item/mod.rs",
+                ],
             ),
         ];
         for (got, want) in checks {
+            let want = Some(want.map(String::from));
             if got != want {
                 bail!("mod_candidates mismatch: got {got:?}, want {want:?}");
             }
@@ -576,8 +639,17 @@ mod tests {
     #[test]
     fn path_attributes_follow_the_reference() -> anyhow::Result<()> {
         use anyhow::bail;
-        let none: &[String] = &[];
-        let inline = ["inline".to_string()];
+        let none: &[RustInlineMod] = &[];
+        let inline = [inline_mod("inline", None)];
+        let thread = [inline_mod("thread", Some("thread_files"))];
+        let nested_both = [
+            inline_mod("thread", Some("thread_files")),
+            inline_mod("sub", Some("sub_dir")),
+        ];
+        let nested_inner_path = [
+            inline_mod("plain", None),
+            inline_mod("inner", Some("custom")),
+        ];
         for (file, within, path, mod_rs, want) in [
             ("src/a/b.rs", none, "foo.rs", false, "src/a/foo.rs"),
             ("src/a/mod.rs", none, "foo.rs", true, "src/a/foo.rs"),
@@ -595,13 +667,55 @@ mod tests {
                 true,
                 "src/a/inline/other.rs",
             ),
+            (
+                "src/a/b.rs",
+                &thread[..],
+                "tls.rs",
+                false,
+                "src/a/thread_files/tls.rs",
+            ),
+            (
+                "src/a/mod.rs",
+                &thread[..],
+                "tls.rs",
+                true,
+                "src/a/thread_files/tls.rs",
+            ),
+            (
+                "src/lib.rs",
+                &thread[..],
+                "tls.rs",
+                true,
+                "src/thread_files/tls.rs",
+            ),
+            (
+                "src/a/b.rs",
+                &nested_both[..],
+                "leaf.rs",
+                false,
+                "src/a/thread_files/sub_dir/leaf.rs",
+            ),
+            (
+                "src/a/b.rs",
+                &nested_inner_path[..],
+                "item.rs",
+                false,
+                "src/a/b/plain/custom/item.rs",
+            ),
         ] {
             let got = path_attr_target(file, within, path, mod_rs);
             if got.as_deref() != Some(want) {
                 bail!("#[path = {path:?}] in {file} {within:?}: got {got:?}, want {want}");
             }
         }
-        let files: HashSet<String> = ["src/lib.rs", "src/impls/unix.rs"].map(String::from).into();
+        let files: HashSet<String> = [
+            "src/lib.rs",
+            "src/impls/unix.rs",
+            "src/thread_files/tls.rs",
+            "src/thread_files/plain_child.rs",
+        ]
+        .map(String::from)
+        .into();
         let crates = vec![Crate {
             name: "app".to_string(),
             root: "src/lib.rs".to_string(),
@@ -613,13 +727,49 @@ mod tests {
         let items = vec![
             item(1, "src/lib.rs", RustItemKind::ModPath, &[], "impls/unix.rs"),
             item(1, "src/lib.rs", RustItemKind::Mod, &[], "sys"),
+            Item {
+                file_id: 1,
+                path: "src/lib.rs".to_string(),
+                item: RustItem {
+                    kind: RustItemKind::ModPath,
+                    inline: thread.to_vec(),
+                    text: "tls.rs".to_string(),
+                    line: 3,
+                },
+            },
+            Item {
+                file_id: 1,
+                path: "src/lib.rs".to_string(),
+                item: RustItem {
+                    kind: RustItemKind::Mod,
+                    inline: thread.to_vec(),
+                    text: "local_data".to_string(),
+                    line: 3,
+                },
+            },
+            Item {
+                file_id: 1,
+                path: "src/lib.rs".to_string(),
+                item: RustItem {
+                    kind: RustItemKind::Mod,
+                    inline: thread.to_vec(),
+                    text: "plain_child".to_string(),
+                    line: 4,
+                },
+            },
         ];
         let edges = link(&files, &files, &items, &crates, &[]);
-        if !edges
-            .iter()
-            .any(|e| e.import.target.as_deref() == Some("src/impls/unix.rs"))
-        {
-            bail!("`#[path = \"impls/unix.rs\"] mod sys;` must link src/impls/unix.rs: {edges:?}");
+        for want in [
+            "src/impls/unix.rs",
+            "src/thread_files/tls.rs",
+            "src/thread_files/plain_child.rs",
+        ] {
+            if !edges
+                .iter()
+                .any(|e| e.import.target.as_deref() == Some(want))
+            {
+                bail!("expected link to {want}: {edges:?}");
+            }
         }
         Ok(())
     }

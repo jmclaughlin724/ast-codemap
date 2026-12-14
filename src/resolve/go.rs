@@ -1,13 +1,15 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     ops::Bound,
     path::Path,
+    process::Command,
     str::FromStr,
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use globset::GlobBuilder;
 use gomod_parser::{GoMod, Replacement};
+use serde::Deserialize;
 
 use crate::{
     inventory::Import,
@@ -52,14 +54,106 @@ pub fn parse_go_mod(mod_dir: &str, text: &str) -> Result<ParsedGoMod> {
     Ok(ParsedGoMod { module, replaces })
 }
 
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ParsedGoWork {
+    pub uses: Vec<String>,
+    pub local_replaces: Vec<(String, String)>,
+    pub module_replaces: Vec<(String, String)>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct GoWorkJson {
+    #[serde(default)]
+    r#use: Option<Vec<GoWorkUseJson>>,
+    #[serde(default)]
+    replace: Option<Vec<GoWorkReplaceJson>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct GoWorkUseJson {
+    disk_path: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct GoWorkReplaceJson {
+    old: GoWorkModuleJson,
+    new: GoWorkModuleJson,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct GoWorkModuleJson {
+    path: String,
+    #[serde(default)]
+    version: String,
+}
+
+pub fn parse_go_work(root: &Path, rel: &str) -> Result<ParsedGoWork> {
+    let abs = root.join(rel);
+    let output = Command::new("go")
+        .args(["work", "edit", "-json"])
+        .arg(&abs)
+        .output()
+        .map_err(|e| anyhow!("running `go work edit -json`: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "parsing go.work via `go work edit -json`: {}",
+            stderr.trim()
+        );
+    }
+    let work_dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+    parse_go_work_json(work_dir, &String::from_utf8(output.stdout)?)
+}
+
+fn parse_go_work_json(work_dir: &str, json: &str) -> Result<ParsedGoWork> {
+    let parsed: GoWorkJson =
+        serde_json::from_str(json).map_err(|e| anyhow!("decoding `go work edit -json`: {e}"))?;
+    let uses = parsed
+        .r#use
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|u| join_rel(work_dir, &u.disk_path))
+        .collect();
+    let mut local_replaces = Vec::new();
+    let mut module_replaces = Vec::new();
+    for rep in parsed.replace.unwrap_or_default() {
+        if rep.new.version.is_empty() {
+            if let Some(dir) = join_rel(work_dir, &rep.new.path) {
+                local_replaces.push((rep.old.path, dir));
+            }
+        } else {
+            module_replaces.push((rep.old.path, rep.new.path));
+        }
+    }
+    Ok(ParsedGoWork {
+        uses,
+        local_replaces,
+        module_replaces,
+    })
+}
+
+fn dir_under(dir: &str, prefix: &str) -> bool {
+    prefix.is_empty()
+        || dir == prefix
+        || dir
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 #[derive(Debug, Default)]
 pub struct Modules {
     pub modules: Vec<(String, String)>,
     pub errors: Vec<String>,
+    pub work_errors: Vec<String>,
 }
 
-pub fn discover_modules(root: &Path, go_mods: &[&str]) -> Modules {
+pub fn discover_modules(root: &Path, go_mods: &[&str], go_works: &[&str]) -> Modules {
     let mut out = Modules::default();
+    let mut mods_by_dir: Vec<(String, ParsedGoMod)> = Vec::new();
     for rel in go_mods {
         let text = match std::fs::read_to_string(root.join(rel)) {
             Ok(text) => text,
@@ -76,14 +170,66 @@ pub fn discover_modules(root: &Path, go_mods: &[&str]) -> Modules {
                 continue;
             }
         };
-        if let Some(m) = parsed.module {
-            out.modules.push((m, dir.to_string()));
-        }
-        out.modules.extend(parsed.replaces);
+        mods_by_dir.push((dir.to_string(), parsed));
     }
+
+    let mut works: Vec<(String, ParsedGoWork)> = Vec::new();
+    for rel in go_works {
+        let work_dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+        match parse_go_work(root, rel) {
+            Ok(parsed) => works.push((work_dir.to_string(), parsed)),
+            Err(e) => out.work_errors.push(format!("{rel}: {e:#}")),
+        }
+    }
+
+    let mut resolved: HashMap<String, String> = HashMap::new();
+    let mut mod_replaces: Vec<(String, String)> = Vec::new();
+
+    for (dir, parsed) in &mods_by_dir {
+        let covering_work = works
+            .iter()
+            .filter(|(wdir, _)| dir_under(dir, wdir))
+            .max_by_key(|(wdir, _)| wdir.len());
+        let active = match covering_work {
+            Some((_, work)) if !work.uses.is_empty() => {
+                work.uses.iter().any(|u| u.as_str() == dir.as_str())
+            }
+            _ => true,
+        };
+        if !active {
+            continue;
+        }
+        if let Some(m) = &parsed.module {
+            resolved.entry(m.clone()).or_insert_with(|| dir.clone());
+        }
+        mod_replaces.extend(parsed.replaces.iter().cloned());
+    }
+
+    for (module_path, dir) in mod_replaces {
+        resolved.insert(module_path, dir);
+    }
+
+    let mut seen_work_dirs: HashSet<&str> = HashSet::new();
+    works.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
+    for (wdir, work) in &works {
+        if !seen_work_dirs.insert(wdir.as_str()) {
+            continue;
+        }
+        for (old_mod, new_dir) in &work.local_replaces {
+            resolved.insert(old_mod.clone(), new_dir.clone());
+        }
+        for (old_mod, new_mod) in &work.module_replaces {
+            if let Some(target_dir) = resolved.get(new_mod).cloned() {
+                resolved.insert(old_mod.clone(), target_dir);
+            } else {
+                resolved.remove(old_mod);
+            }
+        }
+    }
+
+    out.modules = resolved.into_iter().collect();
     out.modules
         .sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
-    out.modules.dedup_by(|a, b| a.0 == b.0);
     out
 }
 

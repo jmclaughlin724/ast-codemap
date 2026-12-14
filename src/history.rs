@@ -11,9 +11,9 @@ use crate::{
 
 #[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct HistoryReport {
-    /// Commits added to the history counts in this update.
+    #[schemars(description = "Commits added to the history counts in this update.")]
     pub commits: usize,
-    /// Whether the counts were rebuilt from scratch.
+    #[schemars(description = "Whether the counts were rebuilt from scratch.")]
     pub rebuilt: bool,
 }
 
@@ -470,12 +470,12 @@ pub struct PairRevisions {
     pub revs_b: i64,
 }
 
-/// A pair's logical coupling (code-maat `coupling`).
 #[derive(
     Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq, PartialOrd, Ord,
 )]
+#[schemars(description = "A pair's logical coupling (code-maat `coupling`).")]
 pub struct Strength {
-    /// Percent of the pair's average revisions in which both changed.
+    #[schemars(description = "Percent of the pair's average revisions in which both changed.")]
     pub degree: i64,
     pub shared_revisions: i64,
     pub average_revisions: i64,
@@ -547,11 +547,11 @@ pub fn coupled(conn: &Connection, path: &str, c: &Coupling) -> Result<Vec<Couple
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct Developer {
     pub name: String,
-    /// Commits by this author touching the file.
+    #[schemars(description = "Commits by this author touching the file.")]
     pub revisions: i64,
-    /// All commits touching the file.
+    #[schemars(description = "All commits touching the file.")]
     pub total_revisions: i64,
-    /// `revisions / total_revisions` in whole percent.
+    #[schemars(description = "`revisions / total_revisions` in whole percent.")]
     pub ownership: i64,
 }
 

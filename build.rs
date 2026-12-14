@@ -4,6 +4,7 @@ use schemars::schema::RootSchema;
 use typify::{TypeSpace, TypeSpaceSettings};
 
 const SCHEMA_SUFFIX: &str = ".schema.json";
+const OXC_JEST_UPSTREAM: &str = "schemas/oxc-linter-jest.upstream";
 
 const MANIFEST_HOOK_SCHEMAS: [&str; 3] = [
     "antigravity-hooks-manifest.schema.json",
@@ -27,6 +28,8 @@ fn generate() -> Result<(), String> {
         println!("cargo::rerun-if-changed={schema}");
         write_types(schema, &out, file)?;
     }
+    println!("cargo::rerun-if-changed={OXC_JEST_UPSTREAM}");
+    write_oxc_jest_test_fns(OXC_JEST_UPSTREAM, &out)?;
     Ok(())
 }
 
@@ -78,4 +81,138 @@ fn write_types(schema: &str, out: &OsString, file: &str) -> Result<(), String> {
     let target = Path::new(out).join(file);
     fs::write(&target, prettyplease::unparse(&generated))
         .map_err(|e| format!("writing {}: {e}", target.display()))
+}
+
+fn write_oxc_jest_test_fns(source_path: &str, out: &OsString) -> Result<(), String> {
+    let text =
+        fs::read_to_string(source_path).map_err(|e| format!("reading {source_path}: {e}"))?;
+    let parsed =
+        syn::parse_file(&text).map_err(|e| format!("parsing {source_path} with syn: {e}"))?;
+    let mut describe_names = Vec::new();
+    let mut test_names = Vec::new();
+    let mut found_from = false;
+    for item in &parsed.items {
+        let syn::Item::Impl(imp) = item else {
+            continue;
+        };
+        let syn::Type::Path(ty) = imp.self_ty.as_ref() else {
+            continue;
+        };
+        if !ty
+            .path
+            .segments
+            .last()
+            .is_some_and(|seg| seg.ident == "JestFnKind")
+        {
+            continue;
+        }
+        for impl_item in &imp.items {
+            let syn::ImplItem::Fn(func) = impl_item else {
+                continue;
+            };
+            if func.sig.ident != "from" {
+                continue;
+            }
+            found_from = true;
+            for stmt in &func.block.stmts {
+                let syn::Stmt::Expr(syn::Expr::Match(expr_match), _) = stmt else {
+                    continue;
+                };
+                for arm in &expr_match.arms {
+                    match jest_general_kind(&arm.body) {
+                        Some("Describe") => collect_pat_strings(&arm.pat, &mut describe_names),
+                        Some("Test") => collect_pat_strings(&arm.pat, &mut test_names),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    if !found_from {
+        return Err(format!(
+            "{source_path} has no `impl JestFnKind {{ fn from }}`"
+        ));
+    }
+    if describe_names.is_empty() || test_names.is_empty() {
+        return Err(format!(
+            "{source_path} JestFnKind::from yielded incomplete names (describe={describe_names:?}, test={test_names:?})"
+        ));
+    }
+    let mut all = Vec::with_capacity(describe_names.len() + test_names.len());
+    all.extend(describe_names);
+    all.extend(test_names);
+    let rendered = all
+        .iter()
+        .map(|s| format!("{s:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let code = format!("const OXC_JEST_TEST_FNS: &[&str] = &[{rendered}];\n");
+    let generated = syn::parse_file(&code)
+        .map_err(|e| format!("parsing generated oxc_jest_test_fns.rs: {e}"))?;
+    let target = Path::new(out).join("oxc_jest_test_fns.rs");
+    fs::write(&target, prettyplease::unparse(&generated))
+        .map_err(|e| format!("writing {}: {e}", target.display()))
+}
+
+fn jest_general_kind(expr: &syn::Expr) -> Option<&'static str> {
+    let inner = match expr {
+        syn::Expr::Block(block) if block.block.stmts.len() == 1 => {
+            match block.block.stmts.first()? {
+                syn::Stmt::Expr(e, None) => e,
+                _ => return None,
+            }
+        }
+        other => other,
+    };
+    let syn::Expr::Call(call) = inner else {
+        return None;
+    };
+    let syn::Expr::Path(func_path) = call.func.as_ref() else {
+        return None;
+    };
+    let func_segs: Vec<String> = func_path
+        .path
+        .segments
+        .iter()
+        .map(|s| s.ident.to_string())
+        .collect();
+    if func_segs != ["Self", "General"] && func_segs != ["JestFnKind", "General"] {
+        return None;
+    }
+    if call.args.len() != 1 {
+        return None;
+    }
+    let syn::Expr::Path(arg_path) = call.args.first()? else {
+        return None;
+    };
+    let arg_segs: Vec<String> = arg_path
+        .path
+        .segments
+        .iter()
+        .map(|s| s.ident.to_string())
+        .collect();
+    match arg_segs.as_slice() {
+        [owner, variant] if owner == "JestGeneralFnKind" => match variant.as_str() {
+            "Describe" => Some("Describe"),
+            "Test" => Some("Test"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn collect_pat_strings(pat: &syn::Pat, out: &mut Vec<String>) {
+    match pat {
+        syn::Pat::Lit(lit) => {
+            if let syn::Lit::Str(s) = &lit.lit {
+                out.push(s.value());
+            }
+        }
+        syn::Pat::Or(or) => {
+            for case in &or.cases {
+                collect_pat_strings(case, out);
+            }
+        }
+        _ => {}
+    }
 }

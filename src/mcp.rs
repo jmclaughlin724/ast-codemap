@@ -49,68 +49,88 @@ pub struct CodeMap {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RepoMapArgs {
-    /// Paths (files or directories) to center ranking on and filter results to; empty ranks the whole repository.
+    #[schemars(
+        description = "Paths (files or directories) to center ranking on and filter results to; empty ranks the whole repository."
+    )]
     #[serde(default)]
     pub focus: Vec<String>,
-    /// Maximum number of ranked files to return (default 15 over MCP).
+    #[schemars(description = "Maximum number of ranked files to return (default 15 over MCP).")]
     pub limit: Option<usize>,
-    /// Any path inside the target git repository.
+    #[schemars(description = "Any path inside the target git repository.")]
     pub repo: Option<String>,
-    /// Upper bound on structured result size in characters (default 10000; omit unless truncated).
+    #[schemars(
+        description = "Upper bound on structured result size in characters (default 10000; omit unless truncated)."
+    )]
     pub max_chars: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct PathArgs {
-    /// File path, relative to the repository root or absolute.
+    #[schemars(description = "File path, relative to the repository root or absolute.")]
     pub path: String,
     pub repo: Option<String>,
-    /// Upper bound on structured result size in characters (default 16000; omit unless truncated).
+    #[schemars(
+        description = "Upper bound on structured result size in characters (default 16000; omit unless truncated)."
+    )]
     pub max_chars: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SymbolArgs {
-    /// Substring of the definition name (case-insensitive).
+    #[schemars(description = "Substring of the definition name (case-insensitive).")]
     pub query: String,
-    /// Only definitions of this kind.
+    #[schemars(description = "Only definitions of this kind.")]
     pub kind: Option<SymbolKind>,
-    /// Only definitions in files under this directory (relative to the repository root).
+    #[schemars(
+        description = "Only definitions in files under this directory (relative to the repository root)."
+    )]
     pub path_prefix: Option<String>,
-    /// Only exported / public definitions.
+    #[schemars(description = "Only exported / public definitions.")]
     #[serde(default)]
     pub exported_only: bool,
     pub limit: Option<usize>,
     pub repo: Option<String>,
-    /// Upper bound on structured result size in characters (default 16000; omit unless truncated).
+    #[schemars(
+        description = "Upper bound on structured result size in characters (default 16000; omit unless truncated)."
+    )]
     pub max_chars: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ImpactArgs {
-    /// Changed files; empty means the work tree's uncommitted changes (plus `base` changes).
+    #[schemars(
+        description = "Changed files; empty means the work tree's uncommitted changes (plus `base` changes)."
+    )]
     #[serde(default)]
     pub paths: Vec<String>,
-    /// Also include changes between the merge base of this revision and HEAD (e.g. `main`).
+    #[schemars(
+        description = "Also include changes between the merge base of this revision and HEAD (e.g. `main`)."
+    )]
     pub base: Option<String>,
     pub repo: Option<String>,
-    /// Upper bound on structured result size in characters (default 16000; omit unless truncated).
+    #[schemars(
+        description = "Upper bound on structured result size in characters (default 16000; omit unless truncated)."
+    )]
     pub max_chars: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct PrefixArgs {
-    /// Only files under this directory (relative to the repository root).
+    #[schemars(description = "Only files under this directory (relative to the repository root).")]
     pub path_prefix: Option<String>,
     pub repo: Option<String>,
-    /// Upper bound on structured result size in characters (default 16000; omit unless truncated).
+    #[schemars(
+        description = "Upper bound on structured result size in characters (default 16000; omit unless truncated)."
+    )]
     pub max_chars: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RepoArgs {
     pub repo: Option<String>,
-    /// Upper bound on structured result size in characters (default 16000; omit unless truncated).
+    #[schemars(
+        description = "Upper bound on structured result size in characters (default 16000; omit unless truncated)."
+    )]
     pub max_chars: Option<usize>,
 }
 
@@ -333,7 +353,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Branch, HEAD, changed files, file counts per parsed language plus non-code tracked files, and every manifest (package.json, Cargo.toml, pyproject.toml, go.mod) with its runner, scripts, entry points, and workspace members.",
+        description = "Branch, HEAD, changed files, file counts per parsed language plus non-code tracked files, and every manifest (package.json, Cargo.toml, pyproject.toml, go.mod, go.work) with its runner, scripts, entry points, and workspace members.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<RepoArgs>(),
         output_schema = portable_output_schema::<render::ProjectInfo>()

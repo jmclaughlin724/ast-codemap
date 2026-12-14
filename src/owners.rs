@@ -75,9 +75,9 @@ pub struct CodeOwners {
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct Owned {
-    /// Owners of the file; empty when the last matching rule names none.
+    #[schemars(description = "Owners of the file; empty when the last matching rule names none.")]
     pub owners: Vec<String>,
-    /// The CODEOWNERS pattern that decided it.
+    #[schemars(description = "The CODEOWNERS pattern that decided it.")]
     pub pattern: String,
 }
 
