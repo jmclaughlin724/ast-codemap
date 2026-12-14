@@ -53,8 +53,6 @@ impl Lines {
     }
 }
 
-/// What a definition declares. Its text form is the `kind` column of `symbols` and the value that
-/// the `kind` filter of `symbols` and `symbol_search` accepts.
 #[derive(
     Clone,
     Copy,
@@ -71,6 +69,9 @@ impl Lines {
 )]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
+#[schemars(
+    description = "What a definition declares. Its text form is the `kind` column of `symbols` and the value that\nthe `kind` filter of `symbols` and `symbol_search` accepts."
+)]
 pub enum SymbolKind {
     Class,
     Function,
@@ -85,7 +86,7 @@ pub enum SymbolKind {
     Trait,
     Module,
     Macro,
-    /// A Python module-level constant (tree-sitter-python `tags.scm`).
+    #[schemars(description = "A Python module-level constant (tree-sitter-python `tags.scm`).")]
     Constant,
 }
 
@@ -123,10 +124,16 @@ pub enum RustItemKind {
     ManifestInclude,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RustInlineMod {
+    pub name: String,
+    pub path: Option<String>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct RustItem {
     pub kind: RustItemKind,
-    pub inline: Vec<String>,
+    pub inline: Vec<RustInlineMod>,
     pub text: String,
     pub line: u32,
 }
@@ -223,17 +230,21 @@ impl Extractors {
 
 #[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct SyncReport {
-    /// AST-indexed source files in the index after the sync.
+    #[schemars(description = "AST-indexed source files in the index after the sync.")]
     pub files: usize,
-    /// All non-ignored work-tree files tracked in the index after the sync.
+    #[schemars(
+        description = "All non-ignored work-tree files tracked in the index after the sync."
+    )]
     pub tracked_files: usize,
-    /// Indexed source files that failed to parse (`parsed = 0`).
+    #[schemars(description = "Indexed source files that failed to parse (`parsed = 0`).")]
     pub unparsed: usize,
-    /// Files extracted in this sync.
+    #[schemars(description = "Files extracted in this sync.")]
     pub extracted: usize,
-    /// Files removed from the index in this sync.
+    #[schemars(description = "Files removed from the index in this sync.")]
     pub removed: usize,
-    /// Conditions that limit the index, such as failed cargo metadata or shallow git history.
+    #[schemars(
+        description = "Conditions that limit the index, such as failed cargo metadata or shallow git history."
+    )]
     pub notes: Vec<String>,
 }
 
@@ -271,7 +282,7 @@ impl ManifestKind {
             "package.json" => ManifestKind::Npm,
             "Cargo.toml" => ManifestKind::Cargo,
             "pyproject.toml" => ManifestKind::Python,
-            "go.mod" => ManifestKind::Go,
+            "go.mod" | "go.work" => ManifestKind::Go,
             _ => return None,
         })
     }
@@ -301,6 +312,7 @@ pub struct Scan {
     candidates: Vec<Candidate>,
     pub manifests: Vec<Manifest>,
     pub ts_configs: Vec<ConfigFile>,
+    pub jest_configs: Vec<ConfigFile>,
     notes: Vec<String>,
 }
 
@@ -308,6 +320,19 @@ fn is_ts_config_name(name: &str) -> bool {
     name == "tsconfig.json"
         || name == "jsconfig.json"
         || (name.starts_with("tsconfig.") && name.ends_with(".json"))
+}
+
+fn is_jest_config_name(name: &str) -> bool {
+    matches!(
+        name,
+        "jest.config.json"
+            | "jest.config.js"
+            | "jest.config.ts"
+            | "jest.config.mjs"
+            | "jest.config.cjs"
+            | "jest.config.mts"
+            | "jest.config.cts"
+    )
 }
 
 fn stamp(meta: &std::fs::Metadata) -> Result<Stamp> {
@@ -333,8 +358,8 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
         .filter_entry(|entry| entry.file_name() != ".git")
         .overrides(overrides.build()?)
         .build();
-    let (mut candidates, mut manifests, mut ts_configs, mut notes) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut candidates, mut manifests, mut ts_configs, mut jest_configs, mut notes) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for entry in walker {
         let entry = match entry {
             Ok(e) => e,
@@ -372,6 +397,11 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
                 rel: rel.clone(),
                 stamp: format!("{rel}:{}:{}", stamp.mtime_ns, stamp.size),
             });
+        } else if is_jest_config_name(name) {
+            jest_configs.push(ConfigFile {
+                rel: rel.clone(),
+                stamp: format!("{rel}:{}:{}", stamp.mtime_ns, stamp.size),
+            });
         }
         let lang = Lang::from_path(&abs);
         candidates.push(Candidate {
@@ -383,10 +413,12 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
     }
     manifests.sort_by(|a, b| a.rel.cmp(&b.rel));
     ts_configs.sort_by(|a, b| a.rel.cmp(&b.rel));
+    jest_configs.sort_by(|a, b| a.rel.cmp(&b.rel));
     Ok(Scan {
         candidates,
         manifests,
         ts_configs,
+        jest_configs,
         notes,
     })
 }
@@ -439,11 +471,16 @@ fn gitattributes_stamp(repo: &Repo) -> String {
 #[derive(Default)]
 struct NpmPackages {
     workspaces: HashMap<String, js::WorkspacePkg>,
-    jest_roots: Vec<String>,
+    jest_configs: Vec<js::JestRootConfig>,
+    jest_notes: Vec<String>,
     errors: Vec<String>,
 }
 
-fn npm_packages_from_rels(root: &Path, mut rels: Vec<&str>) -> NpmPackages {
+fn npm_packages_from_rels(
+    root: &Path,
+    mut rels: Vec<&str>,
+    jest_config_files: &[&str],
+) -> NpmPackages {
     rels.sort_by(|a, b| {
         a.matches('/')
             .count()
@@ -451,6 +488,16 @@ fn npm_packages_from_rels(root: &Path, mut rels: Vec<&str>) -> NpmPackages {
             .then_with(|| a.cmp(b))
     });
     let mut out = NpmPackages::default();
+    let mut jest_files_by_dir: HashMap<&str, Vec<&str>> = HashMap::new();
+    for &cfg in jest_config_files {
+        let dir = cfg.rsplit_once('/').map_or("", |(d, _)| d);
+        jest_files_by_dir.entry(dir).or_default().push(cfg);
+    }
+    let mut pkg_jest_by_dir: HashMap<String, (bool, js::PackageJest)> = HashMap::new();
+    let mut candidate_dirs: BTreeSet<String> = BTreeSet::new();
+    for dir in jest_files_by_dir.keys() {
+        candidate_dirs.insert((*dir).to_string());
+    }
     for rel in rels {
         let abs = root.join(rel);
         let raw = match std::fs::read_to_string(&abs) {
@@ -467,15 +514,25 @@ fn npm_packages_from_rels(root: &Path, mut rels: Vec<&str>) -> NpmPackages {
                 continue;
             }
         };
-        if [&pkg.dependencies, &pkg.dev_dependencies]
+        let dir = rel
+            .rsplit_once('/')
+            .map_or_else(String::new, |(d, _)| d.to_string());
+        let depends_on_jest = [&pkg.dependencies, &pkg.dev_dependencies]
             .into_iter()
             .flatten()
-            .any(|deps| deps.contains_key("jest"))
-        {
-            out.jest_roots.push(
-                rel.rsplit_once('/')
-                    .map_or_else(String::new, |(dir, _)| dir.to_string()),
-            );
+            .any(|deps| deps.contains_key("jest"));
+        let pkg_jest = match js::parse_package_json_jest(&dir, &raw) {
+            Ok(found) => found,
+            Err(e) => {
+                out.jest_notes.push(format!(
+                    "{rel}: could not parse static `jest` config ({e}); using Jest defaults"
+                ));
+                js::PackageJest::None
+            }
+        };
+        if depends_on_jest || !matches!(pkg_jest, js::PackageJest::None) {
+            candidate_dirs.insert(dir.clone());
+            pkg_jest_by_dir.insert(dir, (depends_on_jest, pkg_jest));
         }
         if let Some(name) = pkg.name.filter(|n| !n.is_empty())
             && let Some(dir) = abs.parent()
@@ -488,16 +545,96 @@ fn npm_packages_from_rels(root: &Path, mut rels: Vec<&str>) -> NpmPackages {
                 });
         }
     }
+    for dir in candidate_dirs {
+        let files = jest_files_by_dir
+            .get(dir.as_str())
+            .map_or(&[][..], Vec::as_slice);
+        let json_cfg = files
+            .iter()
+            .copied()
+            .find(|p| *p == "jest.config.json" || p.ends_with("/jest.config.json"));
+        let dynamic_cfg = files
+            .iter()
+            .copied()
+            .find(|p| !(*p == "jest.config.json" || p.ends_with("/jest.config.json")));
+        let resolved = if let Some(rel) = json_cfg {
+            match std::fs::read_to_string(root.join(rel))
+                .map_err(anyhow::Error::from)
+                .and_then(|raw| js::parse_jest_config_json(&dir, &raw))
+            {
+                Ok(cfg) => cfg,
+                Err(e) => {
+                    out.jest_notes.push(format!(
+                        "{rel}: could not read static Jest config ({e}); using Jest defaults"
+                    ));
+                    js::JestRootConfig::defaults_for(dir.clone())
+                }
+            }
+        } else if let Some(rel) = dynamic_cfg {
+            out.jest_notes.push(format!(
+                "{rel}: JavaScript/TypeScript Jest config cannot be read statically; using Jest defaults"
+            ));
+            js::JestRootConfig::defaults_for(dir.clone())
+        } else {
+            match pkg_jest_by_dir.remove(&dir) {
+                Some((_, js::PackageJest::Config(cfg))) => cfg,
+                Some((_, js::PackageJest::ConfigPath(path))) => {
+                    match crate::repo::join_rel(&dir, &path) {
+                        Some(target) if target.ends_with(".json") => {
+                            match std::fs::read_to_string(root.join(&target))
+                                .map_err(anyhow::Error::from)
+                                .and_then(|raw| js::parse_jest_config_json(&dir, &raw))
+                            {
+                                Ok(cfg) => cfg,
+                                Err(e) => {
+                                    out.jest_notes.push(format!(
+                                        "{target}: could not read static Jest config ({e}); using Jest defaults"
+                                    ));
+                                    js::JestRootConfig::defaults_for(dir.clone())
+                                }
+                            }
+                        }
+                        Some(target) => {
+                            out.jest_notes.push(format!(
+                                "{target}: JavaScript/TypeScript Jest config cannot be read statically; using Jest defaults"
+                            ));
+                            js::JestRootConfig::defaults_for(dir.clone())
+                        }
+                        None => {
+                            out.jest_notes.push(format!(
+                                "package.json jest config path {path:?} escapes repository root; using Jest defaults"
+                            ));
+                            js::JestRootConfig::defaults_for(dir.clone())
+                        }
+                    }
+                }
+                Some((_, js::PackageJest::None)) | None => {
+                    js::JestRootConfig::defaults_for(dir.clone())
+                }
+            }
+        };
+        match js::JestMatcher::new(&resolved) {
+            Ok(_) => out.jest_configs.push(resolved),
+            Err(e) => {
+                let label = if dir.is_empty() { "." } else { dir.as_str() };
+                out.jest_notes.push(format!(
+                    "{label}: invalid Jest config ({e}); using Jest defaults"
+                ));
+                out.jest_configs.push(js::JestRootConfig::defaults_for(dir));
+            }
+        }
+    }
     out
 }
 
-fn npm_packages(root: &Path, manifests: &[Manifest]) -> NpmPackages {
+fn npm_packages(root: &Path, manifests: &[Manifest], jest_configs: &[ConfigFile]) -> NpmPackages {
     let rels: Vec<&str> = manifests
         .iter()
         .filter(|m| m.kind == ManifestKind::Npm)
         .map(|m| m.rel.as_str())
         .collect();
-    npm_packages_from_rels(root, rels)
+    let cfgs: Vec<&str> = jest_configs.iter().map(|c| c.rel.as_str()).collect();
+    npm_packages_from_rels(root, rels, &cfgs)
 }
 
 fn build_js_workspaces_from_db(
@@ -509,17 +646,18 @@ fn build_js_workspaces_from_db(
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let refs: Vec<&str> = rels.iter().map(String::as_str).collect();
-    Ok(npm_packages_from_rels(root, refs).workspaces)
+    Ok(npm_packages_from_rels(root, refs, &[]).workspaces)
 }
 
 pub fn manifests_from_db(conn: &Connection) -> Result<Vec<Manifest>> {
     let mut stmt = conn.prepare(
         "SELECT path FROM files
-         WHERE path IN ('package.json', 'Cargo.toml', 'pyproject.toml', 'go.mod')
+         WHERE path IN ('package.json', 'Cargo.toml', 'pyproject.toml', 'go.mod', 'go.work')
             OR path LIKE '%/package.json'
             OR path LIKE '%/Cargo.toml'
             OR path LIKE '%/pyproject.toml'
             OR path LIKE '%/go.mod'
+            OR path LIKE '%/go.work'
          ORDER BY path",
     )?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
@@ -538,8 +676,8 @@ pub fn manifests_from_db(conn: &Connection) -> Result<Vec<Manifest>> {
     Ok(out)
 }
 
-pub fn cached_jest_roots(conn: &Connection) -> Result<Vec<String>> {
-    get_meta(conn, "jest_roots")?.map_or(Ok(Vec::new()), |json| Ok(serde_json::from_str(&json)?))
+pub fn cached_jest_configs(conn: &Connection) -> Result<Vec<js::JestRootConfig>> {
+    get_meta(conn, "jest_configs")?.map_or(Ok(Vec::new()), |json| Ok(serde_json::from_str(&json)?))
 }
 
 pub struct Indexer {
@@ -646,7 +784,8 @@ fn sync_inner(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRe
             .iter()
             .filter(|m| m.kind == ManifestKind::Npm)
             .map(|m| m.stamp.as_str())
-            .chain(scan.ts_configs.iter().map(|c| c.stamp.as_str())),
+            .chain(scan.ts_configs.iter().map(|c| c.stamp.as_str()))
+            .chain(scan.jest_configs.iter().map(|c| c.stamp.as_str())),
     );
     let attrs_fp = gitattributes_stamp(repo);
     let aux_fp =
@@ -668,10 +807,11 @@ fn sync_inner(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRe
         || !removed.is_empty();
     let NpmPackages {
         workspaces: js_workspaces,
-        jest_roots,
+        jest_configs,
+        jest_notes,
         errors: npm_errors,
     } = if npm_read {
-        npm_packages(&repo.root, &scan.manifests)
+        npm_packages(&repo.root, &scan.manifests, &scan.jest_configs)
     } else {
         NpmPackages::default()
     };
@@ -787,7 +927,7 @@ fn sync_inner(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRe
         };
         if js_cfg_changed || sync_dirty || added_any || !all_removed.is_empty() {
             let ws = if js_workspaces.is_empty() {
-                npm_packages(&repo.root, &scan.manifests).workspaces
+                npm_packages(&repo.root, &scan.manifests, &scan.jest_configs).workspaces
             } else {
                 js_workspaces
             };
@@ -885,14 +1025,23 @@ fn sync_inner(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRe
             Ok(())
         })?;
     }
-    if js_cfg_changed || get_meta(store.conn(), "jest_roots")?.is_none() {
-        let roots = if npm_read {
-            jest_roots
+    if js_cfg_changed || get_meta(store.conn(), "jest_configs")?.is_none() {
+        let (configs, notes) = if npm_read {
+            (jest_configs, jest_notes)
         } else {
-            npm_packages(&repo.root, &scan.manifests).jest_roots
+            let pkg = npm_packages(&repo.root, &scan.manifests, &scan.jest_configs);
+            (pkg.jest_configs, pkg.jest_notes)
         };
-        let json = serde_json::to_string(&roots)?;
-        store.write(|tx| set_meta(tx, "jest_roots", &json))?;
+        let json = serde_json::to_string(&configs)?;
+        let jest_note = (!notes.is_empty()).then(|| format!("Jest config: {}", notes.join("; ")));
+        store.write(|tx| {
+            set_meta(tx, "jest_configs", &json)?;
+            match &jest_note {
+                Some(note) => set_meta(tx, "jest_note", note)?,
+                None => delete_meta(tx, "jest_note")?,
+            }
+            Ok(())
+        })?;
     }
     report.notes.extend(index_notes(store.conn())?);
     report.files = store
@@ -942,8 +1091,10 @@ pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
     [
         "rust_note",
         "js_note",
+        "jest_note",
         "npm_note",
         "go_note",
+        "go_work_note",
         "history_note",
     ]
     .iter()
@@ -1064,7 +1215,7 @@ fn write_file(
         ritem.execute(params![
             id,
             <&str>::from(i.kind),
-            i.inline.join("::"),
+            serde_json::to_string(&i.inline)?,
             i.text,
             i.line
         ])?;
@@ -1259,11 +1410,7 @@ fn link_rust(
                     path: r.get(1)?,
                     item: RustItem {
                         kind: r.get::<_, String>(2)?.parse()?,
-                        inline: inline
-                            .split("::")
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_string)
-                            .collect(),
+                        inline: serde_json::from_str(&inline)?,
                         text: r.get(4)?,
                         line: r.get(5)?,
                     },
@@ -1331,10 +1478,17 @@ fn link_python(store: &mut Store, manifests: &[Manifest], py_fp: &str) -> Result
 fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) -> Result<()> {
     let go_mods: Vec<&str> = manifests
         .iter()
-        .filter(|m| m.kind == ManifestKind::Go && m.rel.ends_with("go.mod"))
+        .filter(|m| m.kind == ManifestKind::Go && (m.rel == "go.mod" || m.rel.ends_with("/go.mod")))
         .map(|m| m.rel.as_str())
         .collect();
-    let modules = go::discover_modules(&repo.root, &go_mods);
+    let go_works: Vec<&str> = manifests
+        .iter()
+        .filter(|m| {
+            m.kind == ManifestKind::Go && (m.rel == "go.work" || m.rel.ends_with("/go.work"))
+        })
+        .map(|m| m.rel.as_str())
+        .collect();
+    let modules = go::discover_modules(&repo.root, &go_mods, &go_works);
     store.write(|tx| {
         let files: Vec<(i64, String, bool)> = tx
             .prepare("SELECT id, path, has_tests FROM files WHERE lang = ?1 ORDER BY path")?
@@ -1372,6 +1526,18 @@ fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) 
                 &format!(
                     "go.mod files that could not be read (their imports are external): {}",
                     modules.errors.join("; ")
+                ),
+            )?;
+        }
+        if modules.work_errors.is_empty() {
+            delete_meta(tx, "go_work_note")?;
+        } else {
+            set_meta(
+                tx,
+                "go_work_note",
+                &format!(
+                    "go.work files that could not be read (workspace directives skipped): {}",
+                    modules.work_errors.join("; ")
                 ),
             )?;
         }
@@ -1418,7 +1584,12 @@ fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>
             .rel
             .rsplit_once('/')
             .map_or(String::new(), |(d, _)| d.to_string());
-        by_dir.insert(ManifestKey { dir, kind: m.kind }, m.rel.clone());
+        let key = ManifestKey { dir, kind: m.kind };
+        let is_go_work = m.rel == "go.work" || m.rel.ends_with("/go.work");
+        if is_go_work && by_dir.contains_key(&key) {
+            continue;
+        }
+        by_dir.insert(key, m.rel.clone());
     }
     let nearest = |path: &str, kind: ManifestKind| -> Option<String> {
         let mut dir: &str = path.rsplit_once('/').map_or("", |(d, _)| d);

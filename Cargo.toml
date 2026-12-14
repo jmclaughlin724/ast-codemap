@@ -15,6 +15,8 @@ include = [
   "/benches/**",
   "/build.rs",
   "/schemas/*.schema.json",
+  "/schemas/codex-apply-patch.lark",
+  "/schemas/oxc-linter-jest.upstream",
   "/schemas/manifests/antigravity-hooks-manifest.schema.json",
   "/schemas/manifests/claude-plugin-hooks.schema.json",
   "/schemas/manifests/codex-plugin-hooks.schema.json",
@@ -40,6 +42,8 @@ cargo_metadata = "0.23"
 clap = { version = "4.6", features = ["derive"] }
 dunce = "1"
 deno_package_json = "0.63"
+etalii-lark = "0.4"
+ferralk-glob = "1.4"
 gix = { version = "0.91", default-features = false, features = [
   "attributes",
   "blob-diff",
@@ -63,6 +67,7 @@ oxc_resolver = "11.25"
 petgraph = "0.8"
 pyproject-toml = "0.14.0"
 rayon = "1"
+regex = "1"
 rmcp = { version = "3.13", features = ["macros", "server", "transport-io"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 schemars = "1.2"

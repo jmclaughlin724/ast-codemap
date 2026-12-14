@@ -368,14 +368,19 @@ impl Lang {
     }
 }
 
-/// `.codemap.toml` (or gitignored `.codemap/config.toml`) at the work-tree root. Omitted keys fall
-/// back to the recommended values; unknown keys are an error.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(
+    description = "`.codemap.toml` (or gitignored `.codemap/config.toml`) at the work-tree root. Omitted keys fall\nback to the recommended values; unknown keys are an error."
+)]
 pub struct Config {
-    /// Glob patterns (gitignore-style, relative to the root) to leave out of the index.
+    #[schemars(
+        description = "Glob patterns (gitignore-style, relative to the root) to leave out of the index."
+    )]
     pub exclude: Vec<String>,
-    /// Import rules: files matching `from` must not import files matching `deny`.
+    #[schemars(
+        description = "Import rules: files matching `from` must not import files matching `deny`."
+    )]
     pub boundaries: Vec<BoundaryRule>,
     pub coupling: Coupling,
     pub history: HistoryConfig,
@@ -397,27 +402,33 @@ impl Default for Config {
 #[serde(deny_unknown_fields)]
 pub struct BoundaryRule {
     pub name: String,
-    /// Files the rule applies to.
+    #[schemars(description = "Files the rule applies to.")]
     pub from: Vec<String>,
-    /// Files those files must not import.
+    #[schemars(description = "Files those files must not import.")]
     pub deny: Vec<String>,
 }
 
-/// Logical-coupling thresholds, as code-maat's `coupling` analysis defines them.
 #[derive(Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Clone, Copy)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(
+    description = "Logical-coupling thresholds, as code-maat's `coupling` analysis defines them."
+)]
 pub struct Coupling {
-    /// Minimum average revisions of the pair.
+    #[schemars(description = "Minimum average revisions of the pair.")]
     pub min_revs: u32,
-    /// Minimum commits that changed both files.
+    #[schemars(description = "Minimum commits that changed both files.")]
     pub min_shared_revs: u32,
-    /// Minimum coupling degree in percent.
-    #[schemars(range(min = 0, max = 100))]
+    #[schemars(
+        description = "Minimum coupling degree in percent.",
+        range(min = 0, max = 100)
+    )]
     pub min_coupling: u32,
-    /// Maximum coupling degree in percent.
-    #[schemars(range(min = 0, max = 100))]
+    #[schemars(
+        description = "Maximum coupling degree in percent.",
+        range(min = 0, max = 100)
+    )]
     pub max_coupling: u32,
-    /// Commits that change more files than this are left out of coupling.
+    #[schemars(description = "Commits that change more files than this are left out of coupling.")]
     pub max_changeset_size: u32,
 }
 
@@ -436,9 +447,13 @@ impl Default for Coupling {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct HistoryConfig {
-    /// Glob patterns matched against `Name <email>` (after .mailmap) for commits to leave out.
+    #[schemars(
+        description = "Glob patterns matched against `Name <email>` (after .mailmap) for commits to leave out."
+    )]
     pub exclude_authors: Vec<String>,
-    /// Maximum non-merge commits to walk on initial history build (0 means unlimited).
+    #[schemars(
+        description = "Maximum non-merge commits to walk on initial history build (0 means unlimited)."
+    )]
     pub max_commits: usize,
 }
 
@@ -454,7 +469,7 @@ impl Default for HistoryConfig {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SessionStartConfig {
-    /// How many most-depended-on files the SessionStart context lists.
+    #[schemars(description = "How many most-depended-on files the SessionStart context lists.")]
     pub hubs: usize,
 }
 
@@ -464,18 +479,26 @@ impl Default for SessionStartConfig {
     }
 }
 
-/// Personalized PageRank over the import graph, computed by power iteration as networkx `pagerank` does.
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone, Copy)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(
+    description = "Personalized PageRank over the import graph, computed by power iteration as networkx `pagerank` does."
+)]
 pub struct PageRankConfig {
-    /// Damping factor.
-    #[schemars(extend("exclusiveMinimum" = 0.0, "exclusiveMaximum" = 1.0))]
+    #[schemars(
+        description = "Damping factor.",
+        extend("exclusiveMinimum" = 0.0, "exclusiveMaximum" = 1.0)
+    )]
     pub alpha: f64,
-    /// Iteration limit; ranking fails if it has not converged by then.
-    #[schemars(range(min = 1))]
+    #[schemars(
+        description = "Iteration limit; ranking fails if it has not converged by then.",
+        range(min = 1)
+    )]
     pub max_iter: usize,
-    /// Convergence tolerance: iteration stops when the L1 change is below `tol` times the node count.
-    #[schemars(extend("exclusiveMinimum" = 0.0))]
+    #[schemars(
+        description = "Convergence tolerance: iteration stops when the L1 change is below `tol` times the node count.",
+        extend("exclusiveMinimum" = 0.0)
+    )]
     pub tol: f64,
 }
 

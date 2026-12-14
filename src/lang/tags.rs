@@ -6,8 +6,8 @@ use tree_sitter_tags::{TagsConfiguration, TagsContext};
 
 use crate::{
     inventory::{
-        Extracted, GoItem, Lines, ParseError, PythonItem, RustItem, RustItemKind, Symbol,
-        SymbolKind,
+        Extracted, GoItem, Lines, ParseError, PythonItem, RustInlineMod, RustItem, RustItemKind,
+        Symbol, SymbolKind,
     },
     repo::Lang,
 };
@@ -212,14 +212,39 @@ fn rust_path_attr(item: Node<'_>, src: &str) -> Option<String> {
     None
 }
 
-fn rust_inline_ancestry(mut node: Node<'_>, src: &str) -> Vec<String> {
+fn rust_inline_path_attr(mod_item: Node<'_>, src: &str) -> Option<String> {
+    if let Some(outer) = rust_path_attr(mod_item, src) {
+        return Some(outer);
+    }
+    let body = mod_item.child_by_field_name("body")?;
+    let mut cursor = body.walk();
+    for child in body.named_children(&mut cursor) {
+        match child.kind() {
+            "inner_attribute_item" => {
+                if let Some((attr, "path")) = rust_attribute(child, src)
+                    && let Some(value) = attr.child_by_field_name("value")
+                {
+                    return rust_unquote_string(slice(src, value));
+                }
+            }
+            "line_comment" | "block_comment" => {}
+            _ => break,
+        }
+    }
+    None
+}
+
+fn rust_inline_ancestry(mut node: Node<'_>, src: &str) -> Vec<RustInlineMod> {
     let mut mods = Vec::new();
     while let Some(parent) = node.parent() {
         if parent.kind() == "mod_item"
             && parent.child_by_field_name("body").is_some()
             && let Some(name) = parent.child_by_field_name("name")
         {
-            mods.push(slice(src, name).to_string());
+            mods.push(RustInlineMod {
+                name: slice(src, name).to_string(),
+                path: rust_inline_path_attr(parent, src),
+            });
         }
         node = parent;
     }
@@ -1163,7 +1188,13 @@ mod tests {
     fn rust_item(kind: RustItemKind, inline: &[&str], text: &str, line: u32) -> RustItem {
         RustItem {
             kind,
-            inline: inline.iter().map(|s| s.to_string()).collect(),
+            inline: inline
+                .iter()
+                .map(|s| RustInlineMod {
+                    name: (*s).to_string(),
+                    path: None,
+                })
+                .collect(),
             text: text.to_string(),
             line,
         }
@@ -1312,17 +1343,49 @@ mod tests {
         let x = extract(
             Lang::Rust,
             Path::new("src/a/b.rs"),
-            "#[path = \"foo.rs\"]\nmod c;\nmod inline {\n    #[path = \"other.rs\"]\n    mod inner;\n}\nfn f() {\n    include!(\"gen.rs\");\n    sqlx::query_file_unchecked!(\"q/a.sql\");\n    sqlx::query_file_as_unchecked!(Row, \"q/b.sql\");\n    other::query_file!(\"q/c.sql\");\n}\n",
+            "#[path = \"foo.rs\"]\nmod c;\nmod inline {\n    #[path = \"other.rs\"]\n    mod inner;\n}\n#[path = \"thread_files\"]\nmod thread {\n    #[path = \"tls.rs\"]\n    mod local_data;\n    mod plain_child;\n}\nmod inner_attr_mod {\n    #![path = \"inner_dir\"]\n    mod leaf;\n}\nfn f() {\n    include!(\"gen.rs\");\n    sqlx::query_file_unchecked!(\"q/a.sql\");\n    sqlx::query_file_as_unchecked!(Row, \"q/b.sql\");\n    other::query_file!(\"q/c.sql\");\n}\n",
             &Configs::new()?,
             &mut Worker::default(),
         )?;
+        let thread_inline = vec![RustInlineMod {
+            name: "thread".to_string(),
+            path: Some("thread_files".to_string()),
+        }];
+        let inner_attr_inline = vec![RustInlineMod {
+            name: "inner_attr_mod".to_string(),
+            path: Some("inner_dir".to_string()),
+        }];
         for expected in [
             rust_item(RustItemKind::ModPath, &[], "foo.rs", 2),
             rust_item(RustItemKind::Mod, &[], "c", 2),
             rust_item(RustItemKind::ModPath, &["inline"], "other.rs", 5),
-            rust_item(RustItemKind::Include, &[], "gen.rs", 8),
-            rust_item(RustItemKind::ManifestInclude, &[], "q/a.sql", 9),
-            rust_item(RustItemKind::ManifestInclude, &[], "q/b.sql", 10),
+            RustItem {
+                kind: RustItemKind::ModPath,
+                inline: thread_inline.clone(),
+                text: "tls.rs".to_string(),
+                line: 10,
+            },
+            RustItem {
+                kind: RustItemKind::Mod,
+                inline: thread_inline.clone(),
+                text: "local_data".to_string(),
+                line: 10,
+            },
+            RustItem {
+                kind: RustItemKind::Mod,
+                inline: thread_inline,
+                text: "plain_child".to_string(),
+                line: 11,
+            },
+            RustItem {
+                kind: RustItemKind::Mod,
+                inline: inner_attr_inline,
+                text: "leaf".to_string(),
+                line: 15,
+            },
+            rust_item(RustItemKind::Include, &[], "gen.rs", 18),
+            rust_item(RustItemKind::ManifestInclude, &[], "q/a.sql", 19),
+            rust_item(RustItemKind::ManifestInclude, &[], "q/b.sql", 20),
         ] {
             if !x.rust_items.contains(&expected) {
                 bail!("missing {expected:?} in {:?}", x.rust_items);

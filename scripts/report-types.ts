@@ -70,11 +70,11 @@ export interface AgentAggregate {
   codemap_avg_recall_pct?: number | undefined;
 }
 
-export interface AgentTasks {
+export type AgentTasks = {
   blast_radius?: TaskComparison | undefined;
   package_map?: TaskComparison | undefined;
   symbol_lookup?: TaskComparison | undefined;
-}
+};
 
 export interface AgentBenchSummary {
   id: AgentId;
@@ -90,12 +90,12 @@ export interface AgentBenchSummary {
   tasks: AgentTasks;
 }
 
-export interface BenchAgents {
+export type BenchAgents = {
   claude?: AgentBenchSummary | undefined;
   codex?: AgentBenchSummary | undefined;
   antigravity?: AgentBenchSummary | undefined;
   hermes?: AgentBenchSummary | undefined;
-}
+};
 
 export interface BlastRadiusPayload {
   default_bytes: number;

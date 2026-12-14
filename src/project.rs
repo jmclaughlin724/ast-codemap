@@ -23,25 +23,29 @@ pub struct Script {
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct ManifestInfo {
     pub path: String,
-    /// `npm`, `cargo`, `python`, or `go`.
+    #[schemars(description = "`npm`, `cargo`, `python`, or `go`.")]
     pub ecosystem: String,
     pub name: Option<String>,
-    /// Package manager or runner declared by the manifest (`pnpm`, `cargo`, `go`, ...).
+    #[schemars(
+        description = "Package manager or runner declared by the manifest (`pnpm`, `cargo`, `go`, ...)."
+    )]
     pub runner: Option<String>,
     pub scripts: Vec<Script>,
     pub entry_points: Vec<String>,
     pub members: Vec<String>,
-    /// Why the manifest could not be read; the fields above are then empty.
+    #[schemars(
+        description = "Why the manifest could not be read; the fields above are then empty."
+    )]
     pub error: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct GitState {
-    /// Current branch, or `None` when HEAD is detached or unborn.
+    #[schemars(description = "Current branch, or `None` when HEAD is detached or unborn.")]
     pub branch: Option<String>,
-    /// Abbreviated HEAD commit.
+    #[schemars(description = "Abbreviated HEAD commit.")]
     pub head: Option<String>,
-    /// Files with staged, unstaged, or untracked changes.
+    #[schemars(description = "Files with staged, unstaged, or untracked changes.")]
     pub changed_files: Vec<String>,
 }
 
@@ -179,9 +183,14 @@ fn python(root: &Path, rel: &str) -> Result<ManifestInfo> {
 }
 
 fn golang(root: &Path, rel: &str, main_go_files: &[String]) -> Result<ManifestInfo> {
-    let text = std::fs::read_to_string(root.join(rel))?;
     let mut info = manifest(rel, ManifestKind::Go);
     info.runner = Some("go".into());
+    if rel == "go.work" || rel.ends_with("/go.work") {
+        let parsed = go::parse_go_work(root, rel).with_context(|| format!("parsing {rel}"))?;
+        info.members = parsed.uses;
+        return Ok(info);
+    }
+    let text = std::fs::read_to_string(root.join(rel))?;
     let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
     let parsed = go::parse_go_mod(dir, &text).with_context(|| format!("parsing {rel}"))?;
     info.name = parsed.module;

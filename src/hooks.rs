@@ -1,10 +1,14 @@
 use std::{
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
+use etalii_lark::{Lark, Node, Tree};
 use rusqlite::{OptionalExtension, params};
 use serde::de::DeserializeOwned;
 
@@ -62,30 +66,40 @@ const HOOK_SEEN_ROWS: i64 = 10_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum HookAgent {
-    /// Claude Code hook JSON wire format (default).
     #[default]
+    #[value(help = "Claude Code hook JSON wire format (default)")]
     Claude,
-    /// OpenAI Codex CLI hook JSON wire format.
+    #[value(help = "OpenAI Codex CLI hook JSON wire format")]
     Codex,
-    /// Google Antigravity command hook JSON wire format (`session-start`, `post-edit`, and `post-invocation`).
+    #[value(
+        help = "Google Antigravity command hook JSON wire format (`session-start`, `post-edit`, and `post-invocation`)"
+    )]
     Antigravity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Action {
-    /// SessionStart: refresh the index and describe the repository.
+    #[value(help = "SessionStart: refresh the index and describe the repository")]
     SessionStart,
-    /// SessionStart (async): bring commit history up to date.
+    #[value(help = "SessionStart (async): bring commit history up to date")]
     History,
-    /// PreToolUse (Write, Edit, NotebookEdit, apply_patch): once per file per session, note dependents, tests, owners, co-changes.
+    #[value(
+        help = "PreToolUse (Write, Edit, NotebookEdit, apply_patch): once per file per session, note dependents, tests, owners, co-changes"
+    )]
     PreEdit,
-    /// PostToolUse (Write, Edit, NotebookEdit, apply_patch, edit_file, write_file): re-index the file and report problems the edit introduced. After a tool that names no file (Bash, PowerShell, Monitor, run_command, an MCP tool): re-sync the index.
+    #[value(
+        help = "PostToolUse (Write, Edit, NotebookEdit, apply_patch, edit_file, write_file): re-index the file and report problems the edit introduced. After a tool that names no file (Bash, PowerShell, Monitor, run_command, an MCP tool): re-sync the index"
+    )]
     PostEdit,
-    /// PostInvocation (Antigravity): inject queued post-edit diagnostics as a system message.
+    #[value(
+        help = "PostInvocation (Antigravity): inject queued post-edit diagnostics as a system message"
+    )]
     PostInvocation,
-    /// FileChanged (async): re-sync after HEAD or a watched configuration file changes.
+    #[value(
+        help = "FileChanged (async): re-sync after HEAD or a watched configuration file changes"
+    )]
     FileChanged,
-    /// SessionEnd: forget the session's PreToolUse notes.
+    #[value(help = "SessionEnd: forget the session's PreToolUse notes")]
     SessionEnd,
 }
 
@@ -196,12 +210,34 @@ fn edited_file(tool_name: &str, tool_input: &serde_json::Value) -> Result<Option
     })
 }
 
-const PATCH_FILE_MARKERS: [&str; 4] = [
-    "*** Add File: ",
-    "*** Delete File: ",
-    "*** Update File: ",
-    "*** Move to: ",
-];
+const APPLY_PATCH_GRAMMAR: &str = include_str!("../schemas/codex-apply-patch.lark");
+
+fn apply_patch_parser() -> Result<&'static Lark> {
+    static PARSER: OnceLock<std::result::Result<Lark, String>> = OnceLock::new();
+    PARSER
+        .get_or_init(|| {
+            let grammar = APPLY_PATCH_GRAMMAR.replace("/(.*)/", "/(.+)/?");
+            Lark::builder(grammar).build().map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| anyhow!("building apply_patch.lark parser: {e}"))
+}
+
+fn collect_patch_filenames(tree: &Tree, out: &mut Vec<String>) {
+    if tree.data == "filename" {
+        for child in &tree.children {
+            if let Node::Token(token) = child {
+                out.push(token.value.clone());
+            }
+        }
+        return;
+    }
+    for child in &tree.children {
+        if let Node::Tree(sub) = child {
+            collect_patch_filenames(sub, out);
+        }
+    }
+}
 
 fn patched_relative_paths(tool_name: &str, tool_input: &serde_json::Value) -> Result<Vec<String>> {
     if tool_name != "apply_patch" {
@@ -209,16 +245,13 @@ fn patched_relative_paths(tool_name: &str, tool_input: &serde_json::Value) -> Re
     }
     let decoded: CodexApplyPatchToolInput = serde_json::from_value(tool_input.clone())
         .context("apply_patch tool_input has no string `command`")?;
-    Ok(decoded
-        .command
-        .lines()
-        .filter_map(|line| {
-            PATCH_FILE_MARKERS
-                .iter()
-                .find_map(|marker| line.strip_prefix(marker))
-        })
-        .map(str::to_string)
-        .collect())
+    let normalized = decoded.command.replace("\r\n", "\n");
+    let tree = apply_patch_parser()?
+        .parse(&normalized)
+        .map_err(|e| anyhow!("parsing Codex apply_patch via apply_patch.lark: {e}"))?;
+    let mut files = Vec::new();
+    collect_patch_filenames(&tree, &mut files);
+    Ok(files)
 }
 
 fn patched_files(
@@ -1539,10 +1572,14 @@ mod tests {
         if patched_files("/r", "apply_patch", &serde_json::json!({})).is_ok() {
             bail!("an apply_patch input without `command` was accepted");
         }
-        let quoted = serde_json::json!({"command": "*** Begin Patch\n*** Update File: a.ts\n*** Move to: b.ts\n@@\n+  *** Update File: quoted.ts\n *** Delete File: context.ts\n*** End Patch\n"});
+        let quoted = serde_json::json!({"command": "*** Begin Patch\n*** Update File: a.ts\n*** Move to: b.ts\n@@\n+*** Add File: fake.ts\n-*** Update File: quoted.ts\n *** Delete File: context.ts\n*** End Patch\n"});
         let files = patched_files("/r", "apply_patch", &quoted)?;
         if files != [PathBuf::from("/r/a.ts"), PathBuf::from("/r/b.ts")] {
-            bail!("only line-start markers name files: {files:?}");
+            bail!("grammar must ignore quoted markers inside hunk content: {files:?}");
+        }
+        let invalid = serde_json::json!({"command": "*** Add File: stray.ts\n+x\n"});
+        if patched_files("/r", "apply_patch", &invalid).is_ok() {
+            bail!("a malformed patch without Begin/End markers must be rejected");
         }
         Ok(())
     }

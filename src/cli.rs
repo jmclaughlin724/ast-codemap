@@ -15,11 +15,18 @@ use crate::{hooks, inventory::SymbolKind};
     about = "Repository code map: import graph, ranked skeletons, impact, ownership, co-change, project commands"
 )]
 pub struct Cli {
-    /// Any path inside the git work tree to use (default: the current directory).
-    #[arg(long, global = true, value_name = "PATH")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        help = "Any path inside the git work tree to use (default: the current directory)"
+    )]
     pub root: Option<PathBuf>,
-    /// Print JSON (the same schema as the MCP tools) instead of text.
-    #[arg(long, global = true)]
+    #[arg(
+        long,
+        global = true,
+        help = "Print JSON (the same schema as the MCP tools) instead of text"
+    )]
     pub json: bool,
     #[command(subcommand)]
     pub command: Command,
@@ -27,90 +34,112 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Write `.codemap.toml` with every setting at its recommended value.
+    #[command(about = "Write `.codemap.toml` with every setting at its recommended value")]
     Init {
-        /// Write `.codemap/config.toml` (gitignored) instead of `.codemap.toml`.
-        #[arg(long)]
+        #[arg(
+            long,
+            help = "Write `.codemap/config.toml` (gitignored) instead of `.codemap.toml`"
+        )]
         local: bool,
     },
-    /// Bring the index and commit history up to date.
+    #[command(about = "Bring the index and commit history up to date")]
     Index {
-        /// Drop the index and rebuild it.
-        #[arg(long)]
+        #[arg(long, help = "Drop the index and rebuild it")]
         full: bool,
     },
-    /// Files ranked by importance with their declaration skeletons.
+    #[command(about = "Files ranked by importance with their declaration skeletons")]
     Map {
-        /// Center the ranking on these files or directories (filters returned files to focus).
-        #[arg(long, value_name = "PATH")]
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "Center the ranking on these files or directories (filters returned files to focus)"
+        )]
         focus: Vec<String>,
-        /// Maximum number of ranked files to return.
-        #[arg(long, value_name = "N")]
+        #[arg(
+            long,
+            value_name = "N",
+            help = "Maximum number of ranked files to return"
+        )]
         limit: Option<usize>,
         #[arg(long, value_name = "N")]
         max_chars: Option<usize>,
     },
-    /// One file's imports, dependents, tests, owners, co-changes, and definitions.
+    #[command(about = "One file's imports, dependents, tests, owners, co-changes, and definitions")]
     Context {
         path: String,
         #[arg(long, value_name = "N")]
         max_chars: Option<usize>,
     },
-    /// Definitions whose name contains QUERY.
+    #[command(about = "Definitions whose name contains QUERY")]
     Symbols {
         query: String,
-        /// Only definitions of this kind.
         #[arg(
             long,
+            help = "Only definitions of this kind",
             value_parser = PossibleValuesParser::new(SymbolKind::VARIANTS)
                 .try_map(|kind| kind.parse::<SymbolKind>()),
         )]
         kind: Option<SymbolKind>,
-        /// Only definitions in files under this directory (relative to the repository root).
-        #[arg(long, value_name = "PATH")]
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "Only definitions in files under this directory (relative to the repository root)"
+        )]
         path_prefix: Option<String>,
-        /// Only exported / public definitions.
-        #[arg(long)]
+        #[arg(long, help = "Only exported / public definitions")]
         exported_only: bool,
         #[arg(long)]
         limit: Option<usize>,
         #[arg(long, value_name = "N")]
         max_chars: Option<usize>,
     },
-    /// Files affected by a change, their tests, and reviewers (default: uncommitted changes).
+    #[command(
+        about = "Files affected by a change, their tests, and reviewers (default: uncommitted changes)"
+    )]
     Impact {
-        /// Also include changes since the merge base with this revision.
-        #[arg(long, value_name = "REV")]
+        #[arg(
+            long,
+            value_name = "REV",
+            help = "Also include changes since the merge base with this revision"
+        )]
         base: Option<String>,
         paths: Vec<String>,
         #[arg(long, value_name = "N")]
         max_chars: Option<usize>,
     },
-    /// Hotspots, CODEOWNERS and commit ownership, and logically coupled files.
+    #[command(about = "Hotspots, CODEOWNERS and commit ownership, and logically coupled files")]
     Owners {
         path_prefix: Option<String>,
         #[arg(long, value_name = "N")]
         max_chars: Option<usize>,
     },
-    /// Import cycles, boundary violations, unresolved imports, CODEOWNERS errors.
+    #[command(about = "Import cycles, boundary violations, unresolved imports, CODEOWNERS errors")]
     Diagnostics {
         path_prefix: Option<String>,
         #[arg(long, value_name = "N")]
         max_chars: Option<usize>,
     },
-    /// Branch, changed files, languages, and manifests with scripts and entry points.
+    #[command(
+        about = "Branch, changed files, languages, and manifests with scripts and entry points"
+    )]
     Project {
         #[arg(long, value_name = "N")]
         max_chars: Option<usize>,
     },
-    /// Serve the MCP tools over stdio.
+    #[command(about = "Serve the MCP tools over stdio")]
     Mcp,
-    /// Serve a file's import problems to editors as Language Server Protocol diagnostics over stdio.
+    #[command(
+        about = "Serve a file's import problems to editors as Language Server Protocol diagnostics over stdio"
+    )]
     Lsp,
-    /// Handle an agent lifecycle hook event read from stdin.
+    #[command(about = "Handle an agent lifecycle hook event read from stdin")]
     Hook {
-        /// Agent harness wire format.
-        #[arg(long, value_enum, default_value_t = hooks::HookAgent::Claude)]
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = hooks::HookAgent::Claude,
+            help = "Agent harness wire format"
+        )]
         agent: hooks::HookAgent,
         action: hooks::Action,
     },

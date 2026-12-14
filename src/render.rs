@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     graph::Graph,
     history::{self, Coupled, Developer},
-    inventory::{SymbolKind, cached_jest_roots, index_notes, is_unresolved_import},
-    lang::js::JestDefaults,
+    inventory::{SymbolKind, cached_jest_configs, index_notes, is_unresolved_import},
+    lang::js::JestMatcher,
     owners::{CodeOwners, Owned, OwnersError},
     project::{self, GitState, ManifestInfo},
     repo::{Lang, Repo, rel_string},
@@ -120,18 +120,30 @@ fn fit(total: usize, max: usize, mut lists: Vec<&mut dyn Shrink>) -> bool {
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct MapFile {
     pub path: String,
-    /// Weighted PageRank of the file in the import graph (personalized to `focus` when given).
+    #[schemars(
+        description = "Weighted PageRank of the file in the import graph (personalized to `focus` when given)."
+    )]
     pub rank: f64,
-    /// Files that directly depend on this file (propagating import edges).
+    #[schemars(
+        description = "Files that directly depend on this file (propagating import edges)."
+    )]
     pub importers: usize,
-    /// Files that depend on this file at any depth (propagating import edges).
+    #[schemars(
+        description = "Files that depend on this file at any depth (propagating import edges)."
+    )]
     pub transitive_dependents: usize,
     pub lang: String,
-    /// True when a manifest declares this file as a repository entry point (bin, lib, main, exports).
+    #[schemars(
+        description = "True when a manifest declares this file as a repository entry point (bin, lib, main, exports)."
+    )]
     pub entry_point: bool,
-    /// Declaration skeleton (clean TypeScript `.d.ts` or structural exported declarations).
+    #[schemars(
+        description = "Declaration skeleton (clean TypeScript `.d.ts` or structural exported declarations)."
+    )]
     pub skeleton: String,
-    /// The skeleton was cut at a line boundary to fit the file or response budget.
+    #[schemars(
+        description = "The skeleton was cut at a line boundary to fit the file or response budget."
+    )]
     pub truncated: bool,
 }
 
@@ -139,16 +151,22 @@ pub struct MapFile {
 pub struct RepoMap {
     pub root: String,
     pub focus: Vec<String>,
-    /// Files in the map scope (parsed, non-generated source files).
+    #[schemars(description = "Files in the map scope (parsed, non-generated source files).")]
     pub indexed_files: usize,
-    /// Indexed source files in scope that failed to parse and are excluded from the map.
+    #[schemars(
+        description = "Indexed source files in scope that failed to parse and are excluded from the map."
+    )]
     pub unparsed_files: usize,
-    /// Counts of unparsed source files in scope grouped by failure reason (`flow`, `syntax error`, ...).
+    #[schemars(
+        description = "Counts of unparsed source files in scope grouped by failure reason (`flow`, `syntax error`, ...)."
+    )]
     pub unparsed_reasons: BTreeMap<String, usize>,
-    /// Manifest-declared entry-point files (bin/lib/main/exports) in scope.
+    #[schemars(
+        description = "Manifest-declared entry-point files (bin/lib/main/exports) in scope."
+    )]
     pub entry_points: Vec<String>,
     pub files: Vec<MapFile>,
-    /// Ranked files left out to stay under `limit` or `max_chars`.
+    #[schemars(description = "Ranked files left out to stay under `limit` or `max_chars`.")]
     pub omitted_files: usize,
     pub import_cycles: usize,
     pub boundary_violations: usize,
@@ -435,13 +453,15 @@ pub struct UnparsedFile {
     pub reason: String,
 }
 
-/// A syntax error the parser recovered from in a file that was otherwise indexed.
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[schemars(
+    description = "A syntax error the parser recovered from in a file that was otherwise indexed."
+)]
 pub struct ParseErrorOut {
     pub path: String,
-    /// 1-based line of the error.
+    #[schemars(description = "1-based line of the error.")]
     pub line: u32,
-    /// The parser's error message.
+    #[schemars(description = "The parser's error message.")]
     pub reason: String,
 }
 
@@ -457,37 +477,49 @@ pub struct SymbolOut {
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct FileContext {
     pub path: String,
-    /// Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`), or `None` for tracked
-    /// non-AST work-tree files (SQL, docs, glossaries, configs, schemas, assets).
+    #[schemars(
+        description = "Parsed language (`typescript`, `javascript`, `rust`, `python`, `go`), or `None` for tracked\nnon-AST work-tree files (SQL, docs, glossaries, configs, schemas, assets)."
+    )]
     pub lang: Option<String>,
-    /// Nearest manifest of the file's ecosystem.
+    #[schemars(description = "Nearest manifest of the file's ecosystem.")]
     pub package: Option<String>,
-    /// Marked `linguist-generated` or `linguist-vendored` in .gitattributes.
+    #[schemars(
+        description = "Marked `linguist-generated` or `linguist-vendored` in .gitattributes."
+    )]
     pub generated: bool,
     pub parsed: bool,
-    /// Why parsing failed when `parsed` is false (`flow`, `syntax error`, `non-utf8`).
+    #[schemars(
+        description = "Why parsing failed when `parsed` is false (`flow`, `syntax error`, `non-utf8`)."
+    )]
     pub unparsed_reason: Option<String>,
     pub imports: Vec<Dep>,
     pub external_imports: Vec<String>,
     pub unresolved_imports: Vec<UnresolvedImport>,
-    /// Files that import this file directly (may be truncated to fit `max_chars`).
+    #[schemars(
+        description = "Files that import this file directly (may be truncated to fit `max_chars`)."
+    )]
     pub dependents: Vec<Dep>,
-    /// Total direct importers before truncation.
+    #[schemars(description = "Total direct importers before truncation.")]
     pub direct_dependents: usize,
-    /// Files that depend on this file at any depth (propagating dependency edges).
+    #[schemars(
+        description = "Files that depend on this file at any depth (propagating dependency edges)."
+    )]
     pub transitive_dependents: usize,
-    /// Test files that depend on this file at any depth (propagating dependency edges), or this
-    /// file itself when it is a test file or contains inline tests.
+    #[schemars(
+        description = "Test files that depend on this file at any depth (propagating dependency edges), or this\nfile itself when it is a test file or contains inline tests."
+    )]
     pub tests: Vec<String>,
     pub codeowners: Option<Owned>,
     pub main_developer: Option<Developer>,
-    /// Non-merge commits touching the file.
+    #[schemars(description = "Non-merge commits touching the file.")]
     pub revisions: i64,
-    /// Files that change in the same commits (code-maat logical coupling, including non-code files).
+    #[schemars(
+        description = "Files that change in the same commits (code-maat logical coupling, including non-code files)."
+    )]
     pub co_changes: Vec<Coupled>,
-    /// Definitions in this file (may be truncated to fit `max_chars`).
+    #[schemars(description = "Definitions in this file (may be truncated to fit `max_chars`).")]
     pub symbols: Vec<SymbolOut>,
-    /// Total definitions in this file before truncation.
+    #[schemars(description = "Total definitions in this file before truncation.")]
     pub total_symbols: usize,
     pub truncated: bool,
 }
@@ -499,9 +531,18 @@ fn test_files(ctx: &Ctx<'_>) -> Result<HashSet<String>> {
         .prepare("SELECT path FROM files WHERE has_tests = 1")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let jest_roots = cached_jest_roots(ctx.store.conn())?;
-    if !jest_roots.is_empty() {
-        let jest = JestDefaults::new()?;
+    let jest_configs = cached_jest_configs(ctx.store.conn())?;
+    if !jest_configs.is_empty() {
+        let mut matchers: Vec<JestMatcher> = jest_configs
+            .iter()
+            .filter_map(|cfg| JestMatcher::new(cfg).ok())
+            .collect();
+        matchers.sort_by(|a, b| {
+            b.root()
+                .len()
+                .cmp(&a.root().len())
+                .then_with(|| a.root().cmp(b.root()))
+        });
         let candidates: Vec<String> = ctx
             .store
             .conn()
@@ -509,7 +550,13 @@ fn test_files(ctx: &Ctx<'_>) -> Result<HashSet<String>> {
             .query_map(params![Lang::TypeScript, Lang::JavaScript], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         out.extend(candidates.into_iter().filter(|path| {
-            jest_roots.iter().any(|root| under(path, Some(root))) && jest.selects(path)
+            if let Some(owner) = matchers.iter().find(|m| m.covers_root(path)) {
+                owner.selects(path)
+            } else {
+                matchers
+                    .iter()
+                    .any(|m| m.covers_any_configured_root(path) && m.selects(path))
+            }
         }));
     }
     for w in crate::inventory::cached_workspaces(ctx.store.conn())? {
@@ -726,7 +773,9 @@ pub struct SymbolHit {
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SymbolHits {
     pub query: String,
-    /// Total matching declarations before `limit` or `max_chars` truncation.
+    #[schemars(
+        description = "Total matching declarations before `limit` or `max_chars` truncation."
+    )]
     pub total_hits: usize,
     pub hits: Vec<SymbolHit>,
     pub truncated: bool,
@@ -817,27 +866,35 @@ pub fn symbol_search(
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Dependent {
     pub path: String,
-    /// Import distance from the nearest changed file.
+    #[schemars(description = "Import distance from the nearest changed file.")]
     pub depth: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Impact {
-    /// Revision the change set was compared with, if any.
+    #[schemars(description = "Revision the change set was compared with, if any.")]
     pub base: Option<String>,
     pub changed: Vec<String>,
-    /// Changed files that are not indexed source files (docs, configs, ...).
+    #[schemars(
+        description = "Changed files that are not indexed source files (docs, configs, ...)."
+    )]
     pub changed_not_indexed: Vec<String>,
-    /// Total files depending on `changed` at any depth (before truncation).
+    #[schemars(
+        description = "Total files depending on `changed` at any depth (before truncation)."
+    )]
     pub total_dependents: usize,
-    /// Files directly importing `changed` (depth == 1, before truncation).
+    #[schemars(
+        description = "Files directly importing `changed` (depth == 1, before truncation)."
+    )]
     pub direct_dependents: usize,
     pub dependents: Vec<Dependent>,
-    /// Total covering test files (before truncation).
+    #[schemars(description = "Total covering test files (before truncation).")]
     pub total_tests: usize,
-    /// Test files among the changed files and their dependents (including files with inline tests).
+    #[schemars(
+        description = "Test files among the changed files and their dependents (including files with inline tests)."
+    )]
     pub tests: Vec<String>,
-    /// CODEOWNERS owners of the changed files.
+    #[schemars(description = "CODEOWNERS owners of the changed files.")]
     pub reviewers: Vec<String>,
     pub truncated: bool,
 }
@@ -953,9 +1010,11 @@ pub struct CoupledPair {
 pub struct Ownership {
     pub path_prefix: Option<String>,
     pub codeowners_file: Option<String>,
-    /// Files by revision count, most changed first (code-maat hotspots).
+    #[schemars(description = "Files by revision count, most changed first (code-maat hotspots).")]
     pub files: Vec<FileOwnership>,
-    /// Logically coupled file pairs (including non-code files), strongest first.
+    #[schemars(
+        description = "Logically coupled file pairs (including non-code files), strongest first."
+    )]
     pub couplings: Vec<CoupledPair>,
     pub truncated: bool,
 }
@@ -1080,18 +1139,25 @@ pub struct BoundaryViolation {
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Diagnostics {
     pub path_prefix: Option<String>,
-    /// Load-time import cycles (type-only imports, `import()`, and Rust `mod` edges excluded).
+    #[schemars(
+        description = "Load-time import cycles (type-only imports, `import()`, and Rust `mod` edges excluded)."
+    )]
     pub import_cycles: Vec<Vec<String>>,
     pub boundary_violations: Vec<BoundaryViolation>,
-    /// Internal imports (relative JS/TS, TS path aliases, Python relative, Go intra-module) that do
-    /// not resolve to a file.
+    #[schemars(
+        description = "Internal imports (relative JS/TS, TS path aliases, Python relative, Go intra-module) that do\nnot resolve to a file."
+    )]
     pub unresolved_imports: Vec<UnresolvedImport>,
-    /// Source files that failed to parse (`parsed = 0`), with the reason.
+    #[schemars(description = "Source files that failed to parse (`parsed = 0`), with the reason.")]
     pub unparsed_files: Vec<UnparsedFile>,
-    /// Syntax errors the parser recovered from, in files that were otherwise indexed.
+    #[schemars(
+        description = "Syntax errors the parser recovered from, in files that were otherwise indexed."
+    )]
     pub parse_errors: Vec<ParseErrorOut>,
     pub codeowners_errors: Vec<OwnersError>,
-    /// Conditions that limit the index (failed cargo metadata, shallow git history, skipped paths).
+    #[schemars(
+        description = "Conditions that limit the index (failed cargo metadata, shallow git history, skipped paths)."
+    )]
     pub index_notes: Vec<String>,
     pub truncated: bool,
 }
@@ -1242,8 +1308,9 @@ pub struct ProjectInfo {
     pub root: String,
     pub git: GitState,
     pub languages: BTreeMap<String, i64>,
-    /// Non-ignored work-tree files without an AST extractor (docs, glossaries, configs, assets),
-    /// tracked for `file_context`, `ownership`, `impact`, and `PreEdit`.
+    #[schemars(
+        description = "Non-ignored work-tree files without an AST extractor (docs, glossaries, configs, assets),\ntracked for `file_context`, `ownership`, `impact`, and `PreEdit`."
+    )]
     pub other_files: i64,
     pub manifests: Vec<ManifestInfo>,
     pub truncated: bool,
