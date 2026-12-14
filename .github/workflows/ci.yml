@@ -277,11 +277,10 @@ jobs:
           npm run check:docs-a11y
       - name: Self-diagnostics
         if: needs.changes.outputs.rust == 'true'
-        run: |
-          cargo build --locked --bin codemap
-          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:diagnostics
+        run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:diagnostics
       - name: Oracle unit cases
-        run: npm run check:oracles
+        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
+        run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
       - name: MCP tools through the MCP Inspector, an independent client
         if: needs.changes.outputs.rust == 'true'
         run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:mcp-inspector
