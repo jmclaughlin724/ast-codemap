@@ -657,7 +657,7 @@ void test("dogfood:sync enforces fail-closed version checks across hosts and nev
     marketplaces: [
       {
         name: "ast-codemap",
-        root: "/home/user/.codex/.tmp/marketplaces/ast-codemap",
+        root: "/marketplaces/ast-codemap",
         marketplaceSource: {
           sourceType: "git",
           source: "https://github.com/jmclaughlin724/ast-codemap.git",
@@ -665,10 +665,10 @@ void test("dogfood:sync enforces fail-closed version checks across hosts and nev
       },
       {
         name: "oxcgen",
-        root: "/home/user/projects/oxcgen",
+        root: "/projects/oxcgen",
         marketplaceSource: {
           sourceType: "local",
-          source: "/home/user/projects/oxcgen",
+          source: "/projects/oxcgen",
         },
       },
     ],
