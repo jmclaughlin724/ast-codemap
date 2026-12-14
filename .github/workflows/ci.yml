@@ -163,7 +163,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cargo build --release --locked
+          cargo build --locked --bin codemap
+          $env:CODEMAP_BIN = Join-Path $PWD "target\debug\codemap.exe"
           $ver = (& ./scripts/codemap.ps1 --version).Trim()
           if ($LASTEXITCODE -ne 0 -or -not $ver.StartsWith('codemap ')) {
             throw "codemap.ps1 --version failed: $ver"
@@ -176,6 +177,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $callJson.Contains('"src/graph.rs"')) {
             throw "Windows MCP file_context via codemap.ps1 failed ($LASTEXITCODE): $callJson"
           }
+          Remove-Item Env:CODEMAP_BIN -ErrorAction SilentlyContinue
           $env:CODEMAP_NO_DOWNLOAD = "1"
           $env:PLUGIN_DATA = Join-Path $env:RUNNER_TEMP "codemap-plugin-data"
           $out = (& pwsh -NoProfile -File ./codex/ast-codemap/scripts/codemap.ps1 --version 2>&1 | Out-String)
@@ -275,11 +277,11 @@ jobs:
           npm run check:docs-a11y
       - name: Self-diagnostics
         if: needs.changes.outputs.rust == 'true'
-        run: npm run check:diagnostics
+        run: |
+          cargo build --locked --bin codemap
+          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:diagnostics
       - name: Oracle unit cases
         run: npm run check:oracles
       - name: MCP tools through the MCP Inspector, an independent client
         if: needs.changes.outputs.rust == 'true'
-        run: |
-          cargo build --release --locked
-          npm run check:mcp-inspector
+        run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:mcp-inspector
