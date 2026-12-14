@@ -23,6 +23,7 @@
     "com.openai": {
       "hooks": "./hooks/hooks.json",
       "interface": {
+        "displayName": "ast-codemap",
         "developerName": "jmclaughlin724",
         "websiteUrl": "https://jmclaughlin724.github.io/ast-codemap",
         "logo": "./assets/icon.png",

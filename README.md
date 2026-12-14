@@ -160,7 +160,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
    - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
 
 2. Install and enable the portable Agent Plugins v1 `ast-codemap` package at the **user level** (`~/.hermes/` — install once):
-   - Find the commit of the newest release tag (https://github.com/jmclaughlin724/ast-codemap/releases/latest names the tag; `git ls-remote https://github.com/jmclaughlin724/ast-codemap.git 'refs/tags/<tag>^{}'` prints its commit), then run `hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref <commit> && hermes plugins enable ast-codemap`. Without `--ref`, Hermes installs `master`, which can name a version that has no release binary yet.
+   - Run `hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap && hermes plugins enable ast-codemap`.
    - (Pass this workspace's path in the `repo` argument when calling `ast-codemap` MCP tools.)
 
 3. Activate and verify `ast-codemap` in this git project:
@@ -219,7 +219,7 @@ Enable the plugin in your agent:
 #### Claude Code
 
 ```bash
-# Recommended: install once at the user level. The marketplace pins the newest release.
+# Recommended: install once at the user level (tracks latest on master).
 claude plugin marketplace add jmclaughlin724/ast-codemap
 claude plugin install --scope user ast-codemap@ast-codemap
 
@@ -230,7 +230,7 @@ claude plugin install --scope user ast-codemap@ast-codemap
 #### OpenAI Codex
 
 ```bash
-# Install via Codex plugin marketplace, which pins the newest release
+# Install via Codex plugin marketplace (tracks latest on master)
 codex plugin marketplace add jmclaughlin724/ast-codemap
 codex plugin add ast-codemap@ast-codemap
 
@@ -251,10 +251,8 @@ agy plugin install ./ast-codemap/antigravity/ast-codemap
 #### Nous Hermes Agent
 
 ```bash
-# Install the hermes/ast-codemap folder of the newest release as a portable Agent Plugins v1 package
-TAG=$(git ls-remote --tags --refs --sort=-v:refname https://github.com/jmclaughlin724/ast-codemap.git 'v*' | head -n 1 | cut -d/ -f3)
-COMMIT=$(git ls-remote https://github.com/jmclaughlin724/ast-codemap.git "refs/tags/$TAG^{}" | cut -f1)
-hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$COMMIT"
+# Install the hermes/ast-codemap folder as a portable Agent Plugins v1 package
+hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap
 hermes plugins enable ast-codemap
 ```
 

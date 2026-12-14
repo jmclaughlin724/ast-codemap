@@ -2950,6 +2950,9 @@ fn mcp_server_lists_read_only_tools_and_returns_structured_content() -> Result<(
     if init.server_info.name != "ast-codemap" {
         bail!("unexpected server_info.name: {}", init.server_info.name);
     }
+    if init.server_info.title.as_deref() != Some("ast-codemap") {
+        bail!("unexpected server_info.title: {:?}", init.server_info.title);
+    }
     if init.instructions.as_deref().unwrap_or_default().len() > 4096 {
         bail!("instructions exceeded 4096 bytes");
     }

@@ -15,6 +15,12 @@ updates:
           - ">= 0.157.0"
     commit-message:
       prefix: chore(deps)
+  - package-ecosystem: npm
+    directory: /schemas
+    schedule:
+      interval: daily
+    commit-message:
+      prefix: chore(deps)
   - package-ecosystem: cargo
     directory: /
     schedule:

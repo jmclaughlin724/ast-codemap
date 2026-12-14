@@ -6,13 +6,7 @@
     {
       "name": "ast-codemap",
       "description": "Give AI coding agents AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.",
-      "source": {
-        "source": "git-subdir",
-        "url": "https://github.com/jmclaughlin724/ast-codemap.git",
-        "path": "claude/ast-codemap",
-        "ref": "v0.5.2",
-        "sha": "78f6995a8ca4cfaa34e96019833286b0e7c13bac"
-      }
+      "source": "./claude/ast-codemap"
     }
   ]
 }

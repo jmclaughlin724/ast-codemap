@@ -60,11 +60,10 @@ It gives Hermes a fully local Rust + SQLite AST import graph, PageRank architect
 - Wall time: **shorter** (Symbol Lookup saw the largest token and wall-time savings)
 - Every figure, with the Hermes version and model: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
-**Install (pinned to the newest release tag commit):**
+**Install:**
 
 ```bash
-COMMIT=$(git ls-remote https://github.com/jmclaughlin724/ast-codemap.git 'refs/tags/v0.5.2^{}' | cut -f1)
-hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$COMMIT"
+hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap
 hermes plugins enable ast-codemap
 ```
 
@@ -115,10 +114,10 @@ Repo & docs: https://github.com/jmclaughlin724/ast-codemap · https://jmclaughli
 - 3-task aggregate: **fewer tokens** and **faster**
 - Every figure, with the `agy` version and model: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
-**Install (pinned to the release tag):**
+**Install:**
 
 ```bash
-git clone --depth 1 --branch v0.5.2 https://github.com/jmclaughlin724/ast-codemap.git ~/.local/share/ast-codemap
+git clone --depth 1 https://github.com/jmclaughlin724/ast-codemap.git ~/.local/share/ast-codemap
 agy plugin validate ~/.local/share/ast-codemap/antigravity/ast-codemap --strict
 agy plugin install ~/.local/share/ast-codemap/antigravity/ast-codemap
 ```

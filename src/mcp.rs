@@ -374,10 +374,12 @@ impl CodeMap {
 impl ServerHandler for CodeMap {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(
-                "ast-codemap",
-                env!("CARGO_PKG_VERSION"),
-            ))
+            .with_server_info(
+                Implementation::new("ast-codemap", env!("CARGO_PKG_VERSION"))
+                    .with_title("ast-codemap")
+                    .with_description(env!("CARGO_PKG_DESCRIPTION"))
+                    .with_website_url(env!("CARGO_PKG_HOMEPAGE")),
+            )
             .with_instructions(INSTRUCTIONS.to_string())
     }
 }

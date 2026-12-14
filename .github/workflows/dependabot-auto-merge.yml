@@ -1,0 +1,66 @@
+name: Dependabot auto-merge
+
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read # Base read-only workflow permissions
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Merge passing Dependabot PRs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Merge verified Dependabot pull requests and delete merged branches
+      pull-requests: write # Merge verified Dependabot pull requests
+    steps:
+      - name: Merge passing Dependabot PRs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          prs=$(gh pr list --repo "$GH_REPO" --state open --base master --author "app/dependabot" \
+            --json number,headRefOid,mergeable,isDraft \
+            --jq '.[] | select(.isDraft == false and .mergeable == "MERGEABLE") | [.number, .headRefOid] | @tsv')
+          if [ -z "$prs" ]; then
+            echo "No mergeable open Dependabot PRs."
+            exit 0
+          fi
+          while IFS=$'\t' read -r number sha; do
+            runs=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$sha&event=pull_request&per_page=100")
+            if ! printf '%s' "$runs" | jq -e '
+              .total_count > 0
+              and (.workflow_runs | length == .total_count)
+              and (.workflow_runs | any(.name == "CI" and .status == "completed" and .conclusion == "success"))
+              and (.workflow_runs | all(.status == "completed" and (.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral")))
+            ' >/dev/null; then
+              echo "Skipping PR #$number ($sha): pull_request workflow runs not all green yet."
+              continue
+            fi
+            checks=$(gh api "repos/$GH_REPO/commits/$sha/check-runs?filter=latest&per_page=100")
+            if ! printf '%s' "$checks" | jq -e '
+              .total_count > 0
+              and (.check_runs | length == .total_count)
+              and (.check_runs | all(.status == "completed" and (.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral")))
+            ' >/dev/null; then
+              echo "Skipping PR #$number ($sha): latest check runs not all green yet."
+              continue
+            fi
+            status=$(gh api "repos/$GH_REPO/commits/$sha/status")
+            if ! printf '%s' "$status" | jq -e '.total_count == 0 or .state == "success"' >/dev/null; then
+              echo "Skipping PR #$number ($sha): commit status not green yet."
+              continue
+            fi
+            echo "Merging Dependabot PR #$number at $sha"
+            if ! gh pr merge "$number" --repo "$GH_REPO" --squash --delete-branch --match-head-commit "$sha"; then
+              echo "::warning::PR #$number could not be merged yet (likely waiting on Dependabot rebase)."
+            fi
+          done <<< "$prs"

@@ -11,7 +11,7 @@ import {
   assertInstalledAgyVersions,
   codexMarketplaceAction,
   cutWorkflowPlan,
-  marketplacePinCommitMessage,
+  expectedMarketplaces,
   mcpRegistryVersionUrl,
   stampServerRegistryJson,
   syncMarketingDocsVersion,
@@ -186,40 +186,28 @@ const SAMPLE_WIDGETS: VisualWidgets = {
   micro: [],
 };
 
-void test("cutWorkflowPlan waits on tag SHA for release.yml and docs.yml and post-pin SHA for ci.yml", () => {
+void test("cutWorkflowPlan waits on release HEAD for release.yml, docs.yml, and ci.yml", () => {
   const plan = cutWorkflowPlan({
-    prePinHead: "aaaa1111",
-    pinnedHead: "bbbb2222",
+    head: "aaaa1111",
     cutStartMs: 1000,
-    pinPushMs: 3000,
     publishedAtMs: 2500,
   });
   assert.equal(plan.release.sha, "aaaa1111");
   assert.equal(plan.release.minCreatedAtMs, 1000);
   assert.equal(plan.docs.sha, "aaaa1111");
   assert.equal(plan.docs.minCreatedAtMs, 2500);
-  assert.equal(plan.ci.sha, "bbbb2222");
-  assert.equal(plan.ci.minCreatedAtMs, 3000);
-
-  assert.throws(
-    () => {
-      cutWorkflowPlan({
-        prePinHead: "aaaa1111",
-        pinnedHead: "aaaa1111",
-        cutStartMs: 1000,
-        pinPushMs: 2000,
-        publishedAtMs: 1500,
-      });
-    },
-    (err: unknown) => err instanceof Error && err.message.includes("did not advance HEAD"),
-  );
+  assert.equal(plan.ci.sha, "aaaa1111");
+  assert.equal(plan.ci.minCreatedAtMs, 1000);
 });
 
-void test("marketplacePinCommitMessage omits personal email and author trailer", () => {
-  const message = marketplacePinCommitMessage("v0.4.0");
-  assert.equal(message, "chore(release): pin the marketplaces to v0.4.0");
-  assert.equal(message.includes("@"), false);
-  assert.equal(message.includes("Authored by:"), false);
+void test("both marketplaces use unpinned local plugin paths with no ref or sha", () => {
+  for (const { file, manifest } of expectedMarketplaces()) {
+    const onDisk: unknown = JSON.parse(readFileSync(join(REPO_ROOT, file), "utf8"));
+    assert.deepEqual(onDisk, manifest, `${file} must match unpinned marketplace manifest`);
+    const serialized = JSON.stringify(onDisk);
+    assert.equal(serialized.includes('"sha"'), false, `${file} must not pin a commit sha`);
+    assert.equal(serialized.includes('"ref"'), false, `${file} must not pin a git ref`);
+  }
 });
 
 void test("verifyBenchmarks validates committed snapshot invariants and verifyFreshBenchmarks enforces fresh-capture completeness", () => {

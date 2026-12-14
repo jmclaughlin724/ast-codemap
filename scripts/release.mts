@@ -24,7 +24,6 @@ import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { ValidateFunction } from "ajv";
 import { Octokit } from "@octokit/rest";
-import { format } from "oxfmt";
 import packageJson from "../package.json" with { type: "json" };
 import schemasPackageJson from "../schemas/package.json" with { type: "json" };
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
@@ -200,9 +199,8 @@ export function verifyMarketingDocs(version: string): void {
       `/releases/download/v${version}/SHA256SUMS`,
     ],
     ["marketing/tier-1-registries/rust-and-package-ecosystems.md", `version "${version}"`],
-    ["marketing/tier-1-registries/agent-ecosystems.md", `refs/tags/v${version}^{}`],
-    ["marketing/tier-1-registries/agent-ecosystems.md", `--branch v${version}`],
-    ["marketing/tier-2-launch/flagship-benchmark-article.md", `--branch v${version}`],
+    ["marketing/tier-1-registries/agent-ecosystems.md", `v${version}`],
+    ["marketing/tier-2-launch/flagship-benchmark-article.md", `v${version}`],
   ];
   const missing = requiredChecks
     .filter(([relPath, needle]) => !readFileSync(join(REPO_ROOT, relPath), "utf8").includes(needle))
@@ -536,10 +534,11 @@ function verifyDocsBenchParity(): void {
     );
   }
   const docVars = readDocVariables();
+  const claudeSdk = claudeSdkRoot.replace("^", "");
   const codexSdk = packageJson.devDependencies["@openai/codex-sdk"].replace("^", "");
-  if (docVars.claude_sdk_version !== claudeSdkRoot) {
+  if (docVars.claude_sdk_version !== claudeSdk) {
     throw new Error(
-      `readDocVariables().claude_sdk_version=${docVars.claude_sdk_version} does not match package.json ${claudeSdkRoot}`,
+      `readDocVariables().claude_sdk_version=${docVars.claude_sdk_version} does not match package.json ${claudeSdk}`,
     );
   }
   if (docVars.codex_sdk_version !== codexSdk) {
@@ -557,7 +556,7 @@ function verifyDocsBenchParity(): void {
     );
   }
   const forbiddenLiterals: readonly (readonly [string, string])[] = [
-    ["Claude SDK", `@anthropic-ai/claude-agent-sdk@${claudeSdkRoot}`],
+    ["Claude SDK", `@anthropic-ai/claude-agent-sdk@${claudeSdk}`],
     ["Codex SDK", `@openai/codex-sdk@${codexSdk}`],
     [
       "ts-json-schema-generator",
@@ -634,40 +633,20 @@ function verifyPluginCopies(): void {
   console.log(`✓ ${String(PLUGIN_COPIES.length + 1)} plugin-folder copies match their originals`);
 }
 
-function latestReleaseTag(rev: "HEAD" | "HEAD^"): string {
-  const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", rev], {
+function latestReleaseTag(): string {
+  const tag = spawnSync("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD"], {
     cwd: REPO_ROOT,
     encoding: "utf8",
   });
   if (tag.status !== 0) {
     throw new Error(
-      `git describe found no release tag in ${rev}'s history (fetch the tags): ${tag.stderr.trim()}`,
+      `git describe found no release tag in HEAD's history (fetch the tags): ${tag.stderr.trim()}`,
     );
   }
   return tag.stdout.trim();
 }
 
-function pinnedMarketplaces(tag: string): { file: string; manifest: object }[] {
-  const sha = execFileSync("git", ["rev-list", "-n", "1", tag], CAPTURE).trim();
-  const hasPluginFolders =
-    spawnSync(
-      "git",
-      ["cat-file", "-e", `${tag}:claude/ast-codemap/.claude-plugin/plugin.json`],
-      QUIET,
-    ).status === 0;
-  if (!hasPluginFolders) {
-    throw new Error(
-      `Release tag ${tag} lacks claude/ast-codemap/.claude-plugin/plugin.json; pre-plugin-folder tags are unsupported`,
-    );
-  }
-  const url = `https://github.com/${GITHUB.owner}/${GITHUB.repo}.git`;
-  const source = (folder: string): object => ({
-    source: "git-subdir",
-    url,
-    path: folder,
-    ref: tag,
-    sha,
-  });
+export function expectedMarketplaces(): { file: string; manifest: object }[] {
   const description =
     "Give AI coding agents AST-resolved repo context instead of blind Glob/Grep — AST import graphs, blast radius, covering tests, CODEOWNERS, and git co-changes.";
   return [
@@ -677,7 +656,7 @@ function pinnedMarketplaces(tag: string): { file: string; manifest: object }[] {
         name: GITHUB.repo,
         description,
         owner: { name: GITHUB.owner },
-        plugins: [{ name: GITHUB.repo, description, source: source("claude/ast-codemap") }],
+        plugins: [{ name: GITHUB.repo, description, source: "./claude/ast-codemap" }],
       },
     },
     {
@@ -688,7 +667,10 @@ function pinnedMarketplaces(tag: string): { file: string; manifest: object }[] {
         plugins: [
           {
             name: GITHUB.repo,
-            source: source("codex/ast-codemap"),
+            source: {
+              source: "local",
+              path: "./codex/ast-codemap",
+            },
             policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
             category: "Developer Tools",
           },
@@ -698,35 +680,17 @@ function pinnedMarketplaces(tag: string): { file: string; manifest: object }[] {
   ];
 }
 
-async function writeMarketplacePins(tag: string): Promise<void> {
-  const written = await Promise.all(
-    pinnedMarketplaces(tag).map(async ({ file, manifest }) => ({
-      file,
-      formatted: await format(file, JSON.stringify(manifest)),
-    })),
-  );
-  for (const { file, formatted } of written) {
-    if (formatted.errors.length > 0) {
-      throw new Error(`oxfmt could not format ${file}: ${JSON.stringify(formatted.errors)}`);
-    }
-    writeFileSync(join(REPO_ROOT, file), formatted.code, "utf8");
-  }
-  verifyUpstreamManifests();
-  console.log(`✓ Pinned both marketplaces to ${tag}`);
-}
-
-function verifyMarketplacePins(): void {
-  const tag = latestReleaseTag("HEAD^");
-  const differ = pinnedMarketplaces(tag).filter(
+function verifyMarketplaces(): void {
+  const differ = expectedMarketplaces().filter(
     ({ file, manifest }) =>
       !isDeepStrictEqual(JSON.parse(readFileSync(join(REPO_ROOT, file), "utf8")), manifest),
   );
   if (differ.length > 0) {
     throw new Error(
-      `${differ.map(({ file }) => file).join(", ")} must pin ${tag}, the newest release before HEAD (run \`npm run release:pin-marketplaces\`)`,
+      `${differ.map(({ file }) => file).join(", ")} must use unpinned local plugin paths (./claude/ast-codemap and ./codex/ast-codemap) tracking the default branch`,
     );
   }
-  console.log(`✓ Both marketplaces pin ${tag}`);
+  console.log("✓ Both marketplaces track unpinned local plugin paths");
 }
 
 function replaceVersionInFile(relPath: string, replacer: (before: string) => string): void {
@@ -811,7 +775,7 @@ function replaceServerRegistryVersion(relPath: string, version: string): void {
 function prepareReleaseFiles(version: string): void {
   validateChangelog(version);
   const currentPluginVersion = readPluginVersion();
-  const latestTag = latestReleaseTag("HEAD");
+  const latestTag = latestReleaseTag();
   const latestVersion = latestTag.startsWith("v") ? latestTag.slice(1) : latestTag;
   const previousVersion = currentPluginVersion === version ? latestVersion : currentPluginVersion;
 
@@ -1158,7 +1122,7 @@ function verifyRepositoryFiles(version: string): void {
   execFileSync("npm", ["run", "check:plugin-hooks:manifests"], INHERIT);
   verifyManifestMetadata(version);
   verifyPluginCopies();
-  verifyMarketplacePins();
+  verifyMarketplaces();
   verifyDocsBenchParity();
   execFileSync(
     "claude",
@@ -1411,10 +1375,8 @@ export async function waitForWorkflowRun({
 }
 
 export interface CutWorkflowInputs {
-  prePinHead: string;
-  pinnedHead: string;
+  head: string;
   cutStartMs: number;
-  pinPushMs: number;
   publishedAtMs: number;
 }
 
@@ -1430,23 +1392,14 @@ export interface CutWorkflowTargets {
 }
 
 export function cutWorkflowPlan(inputs: CutWorkflowInputs): CutWorkflowTargets {
-  if (inputs.pinnedHead === inputs.prePinHead) {
-    throw new Error(
-      `Marketplace pin commit did not advance HEAD (${inputs.pinnedHead}); refusing to wait on pre-pin SHA`,
-    );
-  }
   return {
-    release: { sha: inputs.prePinHead, minCreatedAtMs: inputs.cutStartMs },
+    release: { sha: inputs.head, minCreatedAtMs: inputs.cutStartMs },
     docs: {
-      sha: inputs.prePinHead,
+      sha: inputs.head,
       minCreatedAtMs: inputs.publishedAtMs,
     },
-    ci: { sha: inputs.pinnedHead, minCreatedAtMs: inputs.pinPushMs },
+    ci: { sha: inputs.head, minCreatedAtMs: inputs.cutStartMs },
   };
-}
-
-export function marketplacePinCommitMessage(tag: string): string {
-  return `chore(release): pin the marketplaces to ${tag}`;
 }
 
 async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> {
@@ -1610,16 +1563,6 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     `✓ GitHub Release ${tag} verified (${String(assetNames.length)} assets): ${ghRel.html_url}`,
   );
 
-  await writeMarketplacePins(tag);
-  const pinned = pinnedMarketplaces(tag).map(({ file }) => file);
-  execFileSync(
-    "git",
-    ["commit", "--only", "-m", marketplacePinCommitMessage(tag), "--", ...pinned],
-    INHERIT,
-  );
-  execFileSync("git", ["push", "origin", "master"], INHERIT);
-  const pinnedHead = execFileSync("git", ["rev-parse", "HEAD"], CAPTURE).trim();
-  const pinPushMs = Date.now();
   const publishedAt = ghRel.published_at;
   if (publishedAt === null) {
     throw new Error(
@@ -1627,10 +1570,8 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     );
   }
   const workflowPlan = cutWorkflowPlan({
-    prePinHead: head,
-    pinnedHead,
+    head,
     cutStartMs,
-    pinPushMs,
     publishedAtMs: Date.parse(publishedAt),
   });
 
@@ -1932,7 +1873,7 @@ function syncCodexPlugins(astVersion: string, oxcgenVersion: string): void {
   );
 }
 
-function syncHermesPlugins(astCodemapSha: string, oxcgenSha: string): void {
+function syncHermesPlugins(): void {
   if (!hasCommand("hermes")) {
     return;
   }
@@ -1942,8 +1883,6 @@ function syncHermesPlugins(astCodemapSha: string, oxcgenSha: string): void {
       "plugins",
       "install",
       `${GITHUB.owner}/${GITHUB.repo}/hermes/ast-codemap`,
-      "--ref",
-      astCodemapSha,
       "--force",
       "--enable",
       "--yes-deps",
@@ -1956,8 +1895,6 @@ function syncHermesPlugins(astCodemapSha: string, oxcgenSha: string): void {
       "plugins",
       "install",
       `${GITHUB.owner}/oxcgen/hermes/oxcgen`,
-      "--ref",
-      oxcgenSha,
       "--force",
       "--enable",
       "--yes-deps",
@@ -1976,7 +1913,6 @@ async function syncDogfoodTools(
     (await octokit.rest.repos.getLatestRelease({ ...GITHUB })).data.tag_name.replace("v", "");
   const astTag = `v${astVersion}`;
   execFileSync("git", ["fetch", "--tags", "origin"], INHERIT);
-  const astSha = execFileSync("git", ["rev-list", "-n", "1", astTag], CAPTURE).trim();
 
   if (opts.updateNpm === true) {
     execFileSync("npm", ["install", "--save-dev", "oxcgen@latest"], INHERIT);
@@ -1988,13 +1924,6 @@ async function syncDogfoodTools(
   ]);
   const oxcgenTag = oxcgenRelease.data.tag_name;
   const oxcgenVersion = oxcgenTag.startsWith("v") ? oxcgenTag.slice(1) : oxcgenTag;
-  const oxcgenCommit = (
-    await octokit.rest.repos.getCommit({
-      owner: GITHUB.owner,
-      repo: "oxcgen",
-      ref: oxcgenTag,
-    })
-  ).data.sha;
 
   const pkgOnDisk: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
   const devDeps =
@@ -2022,10 +1951,8 @@ async function syncDogfoodTools(
   await syncAntigravityPlugins(octokit, astTag, astVersion, oxcgenTag, oxcgenVersion);
   syncClaudePlugins(astVersion, oxcgenVersion);
   syncCodexPlugins(astVersion, oxcgenVersion);
-  syncHermesPlugins(astSha, oxcgenCommit);
-  console.log(
-    `✓ Dogfood sync complete (ast-codemap ${astTag} @ ${astSha.slice(0, 7)}, oxcgen ${oxcgenTag} @ ${oxcgenCommit.slice(0, 7)})`,
-  );
+  syncHermesPlugins();
+  console.log(`✓ Dogfood sync complete (ast-codemap ${astTag}, oxcgen ${oxcgenTag})`);
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
@@ -2042,10 +1969,6 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     writePluginCopies();
   } else if (sub === "diagnostics") {
     verifySelfDiagnostics();
-  } else if (sub === "pin-marketplaces") {
-    await writeMarketplacePins(latestReleaseTag("HEAD"));
-  } else if (sub === "check-marketplace-pins") {
-    verifyMarketplacePins();
   } else if (sub === "check-repository") {
     verifyRepositoryFiles(readPluginVersion());
   } else if (sub === "check-benchmarks-fresh") {
@@ -2058,7 +1981,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     await syncDogfoodTools({ updateNpm: rest.includes("--update-npm") });
   } else {
     throw new Error(
-      "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | pin-marketplaces | check-marketplace-pins | check-repository | check-benchmarks-fresh | cut [--retag-unpublished] | ship <X.Y.Z> [--retag-unpublished] | dogfood-sync [--update-npm]>",
+      "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | check-repository | check-benchmarks-fresh | cut [--retag-unpublished] | ship <X.Y.Z> [--retag-unpublished] | dogfood-sync [--update-npm]>",
     );
   }
 }

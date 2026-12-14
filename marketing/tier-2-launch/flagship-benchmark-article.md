@@ -135,7 +135,7 @@ Native plugins ship out of the box for **Claude Code** (`SessionStart`, `PreTool
 To reproduce the `facebook/react` benchmarks on your own machine:
 
 ```bash
-git clone --depth 1 --branch v0.5.2 https://github.com/jmclaughlin724/ast-codemap.git && cd ast-codemap
+git clone --depth 1 https://github.com/jmclaughlin724/ast-codemap.git && cd ast-codemap
 cargo run --release --example agent_vs_codemap
 cargo bench --bench codemap
 ```
