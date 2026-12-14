@@ -249,7 +249,7 @@ function sharedHashChecks(recorded: InputHashes, current: InputHashes): HashChec
 }
 
 const WORD_SEGMENTER = new Intl.Segmenter("en", { granularity: "word" });
-const EXPECTED_BENCH_AGENTS: readonly AgentId[] = ["claude", "codex", "antigravity", "hermes"];
+const EXPECTED_BENCH_AGENTS: readonly AgentId[] = ["claude", "antigravity", "hermes"];
 const EXPECTED_BENCH_TASKS: readonly TaskId[] = ["blast_radius", "package_map", "symbol_lookup"];
 
 const VERIFY_PARALLEL_TS_SCRIPTS: readonly string[] = [

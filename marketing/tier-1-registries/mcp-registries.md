@@ -82,7 +82,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 3. **PulseMCP (`https://www.pulsemcp.com/submit`):**
    - Submit `https://github.com/jmclaughlin724/ast-codemap` with the short description above.
    - **Editorial Note for PulseMCP Weekly Newsletter:**
-     > Worth flagging for the weekly newsletter: `ast-codemap` v0.5.3 includes reproducible headless A/B MCP benchmarks across 4 agent harnesses (Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent) on `facebook/react`, where every harness used fewer total session tokens, and documents real MCP wire-size lessons (including eliminating Antigravity disk spillovers and Codex dual-serializing `content` + `structuredContent`). Live benchmark tables: https://jmclaughlin724.github.io/ast-codemap/benchmarks
+     > Worth flagging for the weekly newsletter: `ast-codemap` v0.5.3 includes reproducible headless A/B MCP benchmarks across Claude Code, Google Antigravity, and Nous Hermes Agent on `grafana/grafana` (plus scaling measurements through `microsoft/vscode`), where every harness used fewer total session tokens and less wall time, and documents real MCP wire-size and isolation lessons (including eliminating Antigravity disk spillovers, isolating Hermes profiles, and avoiding eager ToolSearch bloat). Live benchmark tables: https://jmclaughlin724.github.io/ast-codemap/benchmarks
 4. **mcp.so (`https://mcp.so/submit`)** & **Cursor Directory (`https://cursor.directory/mcp`):**
    - Submit using the shared fields and `mcpServers` JSON above; highlight zero cloud bytes and TypeScript/JS/Rust/Python/Go monorepo support.
 

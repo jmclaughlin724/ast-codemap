@@ -194,7 +194,7 @@ fn history_bench(c: &mut Criterion) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let corpus: PathBuf = support::react_corpus()?;
+    let corpus: PathBuf = support::grafana_corpus()?;
     let mut criterion = Criterion::default().configure_from_args();
     codeowners(&mut criterion, &corpus)?;
     index(&mut criterion, &corpus)?;

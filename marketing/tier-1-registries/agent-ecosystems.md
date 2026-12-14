@@ -13,7 +13,7 @@ Copy-paste PR entries, Discord `#showcase` posts, and editor recipes tailored to
 - **Exact Entry:**
 
 ```markdown
-- [ast-codemap](https://github.com/jmclaughlin724/ast-codemap) - Native Claude Code marketplace plugin (`claude plugin marketplace add jmclaughlin724/ast-codemap`) shipping 7 read-only MCP tools and automatic lifecycle hooks (`SessionStart`, `PreToolUse`, `PostToolUse`) backed by a local Rust + SQLite AST/git graph. Cuts Claude Code turns and tokens on `facebook/react` ([benchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks)).
+- [ast-codemap](https://github.com/jmclaughlin724/ast-codemap) - Native Claude Code marketplace plugin (`claude plugin marketplace add jmclaughlin724/ast-codemap`) shipping 7 read-only MCP tools and automatic lifecycle hooks (`SessionStart`, `PreToolUse`, `PostToolUse`) backed by a local Rust + SQLite AST/git graph. Cuts Claude Code turns and tokens on `grafana/grafana` ([benchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks)).
 ```
 
 ### Claude Developers Discord `#showcase` Post
@@ -21,12 +21,12 @@ Copy-paste PR entries, Discord `#showcase` posts, and editor recipes tailored to
 ````markdown
 Built **ast-codemap** (`v0.5.3`) — a local Rust + SQLite plugin for Claude Code (7 read-only MCP tools + automatic `SessionStart` / `PreToolUse` / `PostToolUse` lifecycle hooks) so Claude stops burning turns grepping blind across `index.ts` barrels and workspace packages.
 
-**Headless A/B benchmark on `facebook/react` (Claude Code with Opus):**
+**Headless A/B benchmark on `grafana/grafana` (Claude Code):**
 
 - Turns and tool calls: **far fewer**
 - Total tokens: **lower**
 - Wall time: **shorter**
-- Accuracy: graded against the TypeScript compiler's import graph on `Pipeline.ts`, codemap finds far more dependents and covering tests than `Grep` ([accuracy table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#itemized-5-task-accuracy-and-noise-breakdown))
+- Accuracy: graded against the TypeScript compiler's import graph on `FolderPath.tsx`, codemap finds far more dependents and covering tests than `Grep` ([accuracy table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#itemized-5-task-accuracy-and-noise-breakdown))
 - Every figure: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
 **Install once at user scope (silent in uninitialized repos):**
@@ -46,18 +46,18 @@ Benchmarks & docs: https://jmclaughlin724.github.io/ast-codemap/benchmarks
 
 ## 2. Nous Hermes Agent (Nous Research Discord `#hermes` / `#showcase`)
 
-> **Why this converts well:** `ast-codemap` ships a native portable `Agent Plugins v1` bundle (`hermes/ast-codemap/` with `plugin.json` + `mcp.json` + `skills/ast-codemap/SKILL.md`) and showed its **largest total token reduction of the four harnesses** on Hermes in the stored runs ([agent table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks)).
+> **Why this converts well:** `ast-codemap` ships a native portable `Agent Plugins v1` bundle (`hermes/ast-codemap/` with `plugin.json` + `mcp.json` + `skills/ast-codemap/SKILL.md`) and cut Hermes tokens and wall-clock time across all three benchmark tasks on `grafana/grafana` ([agent table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks)).
 
 ````markdown
 Shipped **ast-codemap v0.5.3** as a portable **Agent Plugins v1** package for **Nous Hermes Agent** (`hermes/ast-codemap/`).
 
 It gives Hermes a fully local Rust + SQLite AST import graph, PageRank architecture hubs, transitive blast radius, covering tests, `CODEOWNERS`, and rename-aware git co-change coupling across TypeScript, JavaScript, Rust, Python, and Go (plus `.sql` and other tracked files via `sqlx::query_file*!`, `include_str!`, `//go:embed`, and git co-change history) — zero cloud calls, zero daemon.
 
-**Headless Hermes A/B results on `facebook/react`:**
+**Headless Hermes A/B results on `grafana/grafana`:**
 
 - Total tokens: **far fewer**
 - Fresh + output tokens: **far fewer**
-- Wall time: **shorter** (Symbol Lookup saw the largest token and wall-time savings)
+- Wall time: **shorter** (with its largest blast-radius reduction on `FolderPath.tsx`)
 - Every figure, with the Hermes version and model: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
 **Install:**
@@ -82,12 +82,11 @@ When Codex researches a large monorepo with read-only shell grep loops, indirect
 
 `ast-codemap` parses TS/JS, Rust, Python, and Go plus git history for every tracked file into a local SQLite WAL index (`index-v8.sqlite3`, fast incremental resync) and ships an **Agent Plugins v1.0.0** `codex/ast-codemap/plugin.json` (`extensions["com.openai"]`) + `.agents/plugins/marketplace.json` bundle plus a generated `--agent codex` hook wire contract (with Unix `command` and Windows `commandWindows`).
 
-**Headless `codex exec` A/B results on `facebook/react`:**
+**Why it fits `codex exec` on large TypeScript and polyglot monorepos (`grafana/grafana`, `microsoft/vscode`):**
 
-- Blast Radius (`Pipeline.ts`): **far fewer tokens** and **faster**
-- Multi-task aggregate: **fewer tokens** and **faster**
+- Blast Radius (`FolderPath.tsx`): **exact transitive dependents and covering Jest suites** in one call instead of multi-turn shell grep loops
 - Wire-size bonus: we tuned `codemap mcp` specifically after noticing Codex serializes both `content` and `structuredContent`, shrinking `repo_map` RPC payloads.
-- Every figure: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
+- Reproducible benchmark harness (includes `--only codex`): https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
 **Install:**
 
@@ -106,12 +105,12 @@ Repo & docs: https://github.com/jmclaughlin724/ast-codemap · https://jmclaughli
 ````markdown
 **ast-codemap v0.5.3 — Native Antigravity plugin for local AST blast radius, PageRank hubs & git co-changes**
 
-`ast-codemap` ships an isolated `antigravity/ast-codemap/` bundle (`plugin.json`, `mcp_config.json`, `hooks.json`, and `skills/ast-codemap/SKILL.md`, passing `agy plugin validate --strict`), 7 read-only MCP tools, `SessionStart` / `PostToolUse` / `PostInvocation` lifecycle hooks, and the `/ast-codemap` skill backed by a single local Rust + SQLite binary (`0` cloud bytes).
+`ast-codemap` ships an isolated `antigravity/ast-codemap/` bundle (`plugin.json`, `mcp_config.json`, `hooks.json`, `rules/AGENTS.md`, and `skills/ast-codemap/SKILL.md`, passing `agy plugin validate --strict`), 7 read-only MCP tools, `SessionStart` / `PostToolUse` / `PostInvocation` lifecycle hooks, and the `/ast-codemap` skill backed by a single local Rust + SQLite binary (`0` cloud bytes).
 
-**Headless `agy` A/B results on `facebook/react`:**
+**Headless `agy` A/B results on `grafana/grafana`:**
 
-- Blast Radius (`Pipeline.ts`): **far fewer tokens**, **faster**, and no disk spillovers
-- 3-task aggregate: **fewer tokens** and **faster**
+- Blast Radius (`FolderPath.tsx`): **far fewer tokens**, **faster**, and no disk spillovers
+- 3-task aggregate: **fewer tokens**, **faster**, and higher oracle recall
 - Every figure, with the `agy` version and model: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
 **Install:**
@@ -191,5 +190,5 @@ What it adds alongside your editor's LSP (plus optional `codemap lsp` for live i
 - `file_context` — Imports, dependents, tests, and rename-aware git co-change files (catches `.sql` migrations, `.proto`, and config pairs that never share code identifiers)
 - `diagnostics` — Load-time import cycles (ignores `import type`) and `.codemap.toml` `[[boundaries]]` checks
 
-Repo & reproducible `facebook/react` benchmarks: https://github.com/jmclaughlin724/ast-codemap
+Repo & reproducible `grafana/grafana` + `microsoft/vscode` benchmarks: https://github.com/jmclaughlin724/ast-codemap
 ````

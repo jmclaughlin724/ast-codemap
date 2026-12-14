@@ -77,10 +77,12 @@ import {
   STRONGEST_PAIR_TEXT,
   SYNC_LINE,
   TARGET_NAME,
+  TARGET_STEM,
   TASK_COUNT,
   TESTS_FOUND,
   TESTS_SEARCH_FOUND,
-  TOKEN_CUT_RANGE,
+  TESTS_SEARCH_METHOD,
+  TOKEN_CUT_HEADLINE,
   TOP_HUBS,
   WIDGETS,
 } from "./data.ts";
@@ -631,7 +633,7 @@ export function renderGuardrailFluidFrame(t: number): ContainerNode {
           }),
         ),
       }),
-      cardFooter("Each median from benches/codemap.rs on facebook/react", LINKS.name, 20),
+      cardFooter(`Each median from benches/codemap.rs on ${WIDGETS.corpus.repo}`, LINKS.name, 20),
     ],
   });
 }
@@ -825,22 +827,25 @@ export function renderZeroTouchFrame(t: number): ContainerNode {
   });
 }
 
-const BATTLE_SCALE = 11 / Math.max(...AGENT_FIGS.map((fig) => fig.defaultDurationMs));
+const BATTLE_SCALE =
+  11 / Math.max(...AGENT_FIGS.map((fig) => Math.max(fig.defaultDurationMs, fig.codemapDurationMs)));
 
 export function renderBattleRoyaleFrame(t: number): ContainerNode {
   if (t >= 15.5) {
     return ctaCard(
       LANDSCAPE_CTA,
-      `${TOKEN_CUT_RANGE} fewer tokens.`,
+      `${TOKEN_CUT_HEADLINE}.`,
       [
         CUT_SCOPE,
         `up to ${SPEEDUP_MAX}× faster`,
         ...(GRADED_RECALL_MIN === undefined
           ? []
-          : [`${PERCENT.format(GRADED_RECALL_MIN)} oracle recall`]),
+          : [`${PERCENT.format(GRADED_RECALL_MIN)} min oracle recall`]),
       ].join(" · "),
     );
   }
+
+  const stacked = AGENT_FIGS.length <= 3;
 
   const quad = (a: AgentFigures) => {
     const defFinishAt = a.defaultDurationMs * BATTLE_SCALE;
@@ -854,11 +859,11 @@ export function renderBattleRoyaleFrame(t: number): ContainerNode {
         display: "flex",
         flexDirection: "column",
         justifyContent: "space-between",
-        gap: 18,
+        gap: stacked ? 12 : 18,
         backgroundColor: PALETTE.card,
         border: `2.5px solid ${cmDone ? PALETTE.brandBorder : PALETTE.border}`,
         borderRadius: 22,
-        padding: 30,
+        padding: stacked ? 22 : 30,
       },
       children: [
         container({
@@ -886,10 +891,10 @@ export function renderBattleRoyaleFrame(t: number): ContainerNode {
                       fontSize: 44,
                       fontWeight: 700,
                     }),
-                    pill(`${a.speedup}× faster`, {
-                      color: PALETTE.green,
-                      bg: PALETTE.greenTint,
-                      border: PALETTE.greenBorder,
+                    pill(a.speedLabel, {
+                      color: a.faster ? PALETTE.green : PALETTE.amber,
+                      bg: a.faster ? PALETTE.greenTint : PALETTE.amberTint,
+                      border: a.faster ? PALETTE.greenBorder : PALETTE.amberBorder,
                       fontSize: 21,
                     }),
                   ],
@@ -903,7 +908,7 @@ export function renderBattleRoyaleFrame(t: number): ContainerNode {
           ],
         }),
         container({
-          style: { display: "flex", flexDirection: "column", gap: 14 },
+          style: { display: "flex", flexDirection: "column", gap: stacked ? 10 : 14 },
           children: [
             {
               label: "DEFAULT",
@@ -921,7 +926,7 @@ export function renderBattleRoyaleFrame(t: number): ContainerNode {
             },
           ].map((run) =>
             container({
-              style: { display: "flex", flexDirection: "column", gap: 8 },
+              style: { display: "flex", flexDirection: "column", gap: stacked ? 6 : 8 },
               children: [
                 container({
                   style: { display: "flex", justifyContent: "space-between" },
@@ -942,10 +947,14 @@ export function renderBattleRoyaleFrame(t: number): ContainerNode {
                 }),
                 bar(
                   run.done
-                    ? quotient(run.tokens, a.defaultTokens, `${a.name} default tokens`) * 100
+                    ? quotient(
+                        run.tokens,
+                        Math.max(a.defaultTokens, a.codemapTokens),
+                        `${a.name} token bar`,
+                      ) * 100
                     : 0,
                   run.fill,
-                  18,
+                  stacked ? 16 : 18,
                 ),
               ],
             }),
@@ -980,13 +989,18 @@ export function renderBattleRoyaleFrame(t: number): ContainerNode {
         titleSize: 50,
       }),
       container({
-        style: { display: "flex", flexDirection: "column", gap: 24, flex: 1 },
-        children: AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, rowIndex) =>
-          container({
-            style: { display: "flex", gap: 28, flex: 1 },
-            children: AGENT_FIGS.slice(rowIndex * 2, rowIndex * 2 + 2).map((fig) => quad(fig)),
-          }),
-        ),
+        style: { display: "flex", flexDirection: "column", gap: 22, flex: 1 },
+        children:
+          AGENT_FIGS.length <= 3
+            ? AGENT_FIGS.map((fig) => quad(fig))
+            : AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, rowIndex) =>
+                container({
+                  style: { display: "flex", gap: 28, flex: 1 },
+                  children: AGENT_FIGS.slice(rowIndex * 2, rowIndex * 2 + 2).map((fig) =>
+                    quad(fig),
+                  ),
+                }),
+              ),
       }),
       cardFooter(
         `Finish times to scale: 1 s here = ${SECONDS.format(1 / BATTLE_SCALE / 1000)} of run time`,
@@ -1392,7 +1406,7 @@ export function renderVerticalShortGrepLie(t: number): ContainerNode {
               opacity: showGrep ? 1 : 0.3,
             },
             children: [
-              text("DEFAULT · GIT GREP Pipeline", {
+              text(`DEFAULT · GIT GREP ${TARGET_STEM}`, {
                 color: PALETTE.red,
                 fontFamily: MONO,
                 fontSize: 26,
@@ -1416,12 +1430,17 @@ export function renderVerticalShortGrepLie(t: number): ContainerNode {
                 ],
               }),
               bar(showGrep ? DEPENDENTS_GREP_RECALL * 100 : 0, PALETTE.red, 24),
-              text(showGrep ? `Tests by file name: ${TESTS_SEARCH_FOUND} (Jest lists)` : "", {
-                color: PALETTE.amber,
-                fontFamily: MONO,
-                fontSize: 28,
-                fontWeight: 700,
-              }),
+              text(
+                showGrep
+                  ? `Tests by ${TESTS_SEARCH_METHOD}: ${TESTS_SEARCH_FOUND} (Jest lists)`
+                  : "",
+                {
+                  color: PALETTE.amber,
+                  fontFamily: MONO,
+                  fontSize: 28,
+                  fontWeight: 700,
+                },
+              ),
             ],
           }),
           container({
@@ -1513,7 +1532,7 @@ export function renderVerticalShortContext(t: number): ContainerNode {
     return ctaCard(
       VERTICAL_CTA,
       `${MAP_TOKEN_RATIO}× fewer tokens per map.`,
-      `${TOKEN_CUT_RANGE} fewer agent tokens · ${CUT_SCOPE}`,
+      `${TOKEN_CUT_HEADLINE} · ${CUT_SCOPE}`,
     );
   }
 
@@ -1657,7 +1676,7 @@ export function renderVerticalShortContext(t: number): ContainerNode {
                             }),
                           ],
                         }),
-                        pill(`${a.cut} · ${a.speedup}×`, { fontSize: 22, padX: 16, padY: 6 }),
+                        pill(`${a.cut} · ${a.speedLabel}`, { fontSize: 22, padX: 16, padY: 6 }),
                       ],
                     }),
                     bar(a.codemapPct, PALETTE.brand, 14),

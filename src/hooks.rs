@@ -1113,22 +1113,25 @@ fn session_start_summary(
         lines.push(format!("{note}."));
     }
 
-    let (search_fallback, type_fallback) = match agent {
+    let (search_fallback, crosscheck_tools, type_fallback) = match agent {
         HookAgent::Claude => (
             "over Grep/Glob",
+            "Grep/Glob/Read loops",
             "use the LSP tool for references and type errors",
         ),
         HookAgent::Codex => (
             "over shell grep/find",
+            "shell grep/find/rg loops",
             "use compiler checks or language servers for references and type errors",
         ),
         HookAgent::Antigravity => (
             "over ad-hoc file search or shell grep",
+            "ad-hoc grep, find, or read_file loops",
             "use an MCP language server or compiler checks for references and type errors",
         ),
     };
     lines.push(format!(
-        "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol definitions, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}); {type_fallback}.",
+        "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}). Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and any response with `truncated: false` is complete and verified — do not cross-check it with {crosscheck_tools}; {type_fallback}.",
         repo.root.display().to_string()
     ));
 

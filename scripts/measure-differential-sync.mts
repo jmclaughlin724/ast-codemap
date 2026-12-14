@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { format } from "oxfmt";
 import { codemapVersion } from "./codemap-queries.mts";
 import { BENCH_ROOT, CODEMAP_BIN, corpusByName, corpusDir, ensureCorpus } from "./corpora.mts";
-import { MAX_OUTPUT_BYTES, REPO_ROOT, readVisualWidgets } from "./generated-inputs.mts";
+import {
+  MAX_OUTPUT_BYTES,
+  REPO_ROOT,
+  VSCODE_COMMIT,
+  VSCODE_REPO,
+  readVisualWidgets,
+} from "./generated-inputs.mts";
 import { snapshot } from "./index-snapshot.mts";
 import { compare } from "./oracle-graph.mts";
 import type { DifferentialCorpus, DifferentialReport, DifferentialStep } from "./report-types.ts";
@@ -15,8 +21,18 @@ import { ajv2020, validateDifferentialReport } from "./validators.mts";
 const OUT_FILE = join(REPO_ROOT, "docs", "_generated", "differential-sync.json");
 const STEPS = 20;
 const SAMPLE = 20;
-const REACT_REPO = readVisualWidgets().corpus.repo;
-const REACT_COMMIT = readVisualWidgets().corpus.commit;
+const GRAFANA_REPO = readVisualWidgets().corpus.repo;
+const GRAFANA_COMMIT = readVisualWidgets().corpus.commit;
+const CHECKOUT_FLAGS = [
+  "-c",
+  "advice.detachedHead=false",
+  "-c",
+  "filter.lfs.smudge=",
+  "-c",
+  "filter.lfs.process=",
+  "-c",
+  "filter.lfs.required=false",
+];
 
 function git(dir: string, args: string[]): string {
   return execFileSync("git", ["-C", dir, ...args], {
@@ -36,21 +52,14 @@ function hasCommit(dir: string, commit: string): boolean {
   );
 }
 
-function reactBase(): string {
-  const dir = join(BENCH_ROOT, "react-differential-base");
+function shallowBase(name: string, repo: string, commit: string): string {
+  const dir = join(BENCH_ROOT, `${name}-differential-base`);
   if (!existsSync(join(dir, ".git"))) {
     execFileSync("git", ["init", "-q", dir]);
   }
-  if (!hasCommit(dir, REACT_COMMIT)) {
-    git(dir, [
-      "fetch",
-      "-q",
-      "--depth",
-      String(STEPS + 6),
-      `https://github.com/${REACT_REPO}`,
-      REACT_COMMIT,
-    ]);
-    git(dir, ["update-ref", "refs/heads/pinned", REACT_COMMIT]);
+  if (!hasCommit(dir, commit)) {
+    git(dir, ["fetch", "-q", "--depth", String(STEPS + 6), `https://github.com/${repo}`, commit]);
+    git(dir, ["update-ref", "refs/heads/pinned", commit]);
   }
   return dir;
 }
@@ -61,7 +70,7 @@ function prepare(base: string, dir: string, first: string): void {
   } else if (!hasCommit(dir, first)) {
     git(dir, ["fetch", "-q", base, first]);
   }
-  git(dir, ["-c", "advice.detachedHead=false", "checkout", "-q", "--force", "--detach", first]);
+  git(dir, [...CHECKOUT_FLAGS, "checkout", "-q", "--force", "--detach", first]);
   rmSync(join(dir, ".codemap"), { recursive: true, force: true });
   if (!existsSync(join(dir, ".codemap.toml"))) {
     codemap(dir, ["init"]);
@@ -89,15 +98,7 @@ function differentialCorpus(
   let previous = first;
   const steps: DifferentialStep[] = rest.map((commit) => {
     for (const dir of [incremental, rebuild]) {
-      git(dir, [
-        "-c",
-        "advice.detachedHead=false",
-        "checkout",
-        "-q",
-        "--force",
-        "--detach",
-        commit,
-      ]);
+      git(dir, [...CHECKOUT_FLAGS, "checkout", "-q", "--force", "--detach", commit]);
     }
     codemap(incremental, ["index"]);
     codemap(rebuild, ["index", "--full"]);
@@ -119,7 +120,18 @@ function differentialCorpus(
 }
 
 const corpora: DifferentialCorpus[] = [
-  differentialCorpus("react", REACT_REPO, reactBase(), REACT_COMMIT),
+  differentialCorpus(
+    "grafana",
+    GRAFANA_REPO,
+    shallowBase("grafana", GRAFANA_REPO, GRAFANA_COMMIT),
+    GRAFANA_COMMIT,
+  ),
+  differentialCorpus(
+    "vscode",
+    VSCODE_REPO,
+    shallowBase("vscode", VSCODE_REPO, VSCODE_COMMIT),
+    VSCODE_COMMIT,
+  ),
   ...["requests", "fzf", "ripgrep"].map((name) => {
     const corpus = corpusByName(name);
     ensureCorpus(corpus);

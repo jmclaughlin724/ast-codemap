@@ -105,7 +105,7 @@ async function main(): Promise<void> {
       node: buildCard01Anatomy(),
     },
     {
-      file: "02-headless-4-agent-scorecard.png",
+      file: "02-headless-agent-scorecard.png",
       width: 1600,
       height: 900,
       node: buildCard02Scorecard(),
@@ -142,7 +142,7 @@ async function main(): Promise<void> {
     },
     { file: "linkedin-slide-01-hook.png", width: 1080, height: 1350, node: buildLinkedInSlide01() },
     {
-      file: "linkedin-slide-02-react-proof.png",
+      file: "linkedin-slide-02-agent-proof.png",
       width: 1080,
       height: 1350,
       node: buildLinkedInSlide02(),
@@ -185,8 +185,8 @@ async function main(): Promise<void> {
 
   const videoSpecs: VideoSpec[] = [
     {
-      file: "agent-race-react-1080p.mp4",
-      gif: { file: "agent-race-react.gif", width: 1040 },
+      file: "agent-race-grafana-1080p.mp4",
+      gif: { file: "agent-race-grafana.gif", width: 1040 },
       publicMedia: true,
       width: 1920,
       height: 1080,
@@ -215,8 +215,8 @@ async function main(): Promise<void> {
       ],
     },
     {
-      file: "four-agent-battle-royale-1080p.mp4",
-      gif: { file: "four-agent-battle-royale.gif", width: 1040 },
+      file: "agent-battle-royale-1080p.mp4",
+      gif: { file: "agent-battle-royale.gif", width: 1040 },
       publicMedia: true,
       width: 1920,
       height: 1080,

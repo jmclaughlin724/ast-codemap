@@ -7478,10 +7478,46 @@ fn no_private_host_paths_or_local_plans_in_tracked_files() -> Result<()> {
         bail!("git ls-files -z failed");
     }
     let needles = [
-        concat!("/", "Users/"),
-        concat!("/", "home/"),
-        concat!("C:\\", "Users\\"),
+        (concat!("/", "Users/"), true),
+        (concat!("/", "home/"), true),
+        (concat!("C:\\", "Users\\"), false),
     ];
+    let has_host_path = |line: &str, needle: &str, posix_root: bool| -> bool {
+        line.match_indices(needle).any(|(pos, _)| {
+            if !posix_root || pos == 0 {
+                return true;
+            }
+            let prev = line.as_bytes().get(pos.saturating_sub(1)).copied();
+            !matches!(
+                prev,
+                Some(b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'_' | b'-' | b'.')
+            )
+        })
+    };
+    if !has_host_path(
+        concat!("path=\"/", "Users/alice/repo\""),
+        needles[0].0,
+        true,
+    ) || !has_host_path(concat!("file:///", "home/bob/repo"), needles[1].0, true)
+        || has_host_path(
+            concat!(
+                "\"public/app/features/",
+                "home/AlertsIncidents/shiftTiming.ts\""
+            ),
+            needles[1].0,
+            true,
+        )
+        || has_host_path(
+            concat!(
+                "\"public/app/features/admin/",
+                "Users/UsersTable.test.tsx\""
+            ),
+            needles[0].0,
+            true,
+        )
+    {
+        bail!("host-path boundary matcher self-check failed");
+    }
     let mut violations = Vec::new();
     for rel in String::from_utf8(listed.stdout)?
         .split('\0')
@@ -7500,8 +7536,8 @@ fn no_private_host_paths_or_local_plans_in_tracked_files() -> Result<()> {
             continue;
         };
         for (idx, line) in text.lines().enumerate() {
-            for needle in needles {
-                if line.contains(needle) {
+            for (needle, posix_root) in needles {
+                if has_host_path(line, needle, posix_root) {
                     violations.push(format!(
                         "{rel}:{}: private host path marker {needle:?}",
                         idx + 1

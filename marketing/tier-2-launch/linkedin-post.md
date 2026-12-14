@@ -10,7 +10,7 @@ npm run marketing:assets
 # and marketing/assets/codemap-linkedin-carousel.pdf
 ```
 
-Alternatively, pair the post with `marketing/assets/videos/agent-race-react-1080p.mp4` as a native video upload.
+Alternatively, pair the post with `marketing/assets/videos/agent-race-grafana-1080p.mp4` as a native video upload.
 
 ---
 
@@ -23,18 +23,17 @@ Often, it's a search problem.
 
 By default, Claude Code, Codex, Antigravity, and other coding agents navigate repositories with `Glob`, `Grep`, and full-file `Read`. Text search breaks down fast on real monorepos where imports pass through `index.ts` barrels, workspace aliases, and database migrations.
 
-We measured this directly on `facebook/react`:
-• Editing `Entrypoint/Pipeline.ts`: `Grep` found only a small share of the real dependents, plus false alarms.
-• `Glob` found none of the covering test suites.
-• Filename heuristics found only a few of the core compiler hubs.
+We measured this directly on `grafana/grafana` (plus scaling benchmarks through `microsoft/vscode`):
+• Editing `rule-row/FolderPath.tsx`: `Grep` missed most of the real dependents and returned dozens of false alarms.
+• `Glob` found almost none of the covering Jest test suites.
+• Filename heuristics missed all of the top `alerting/unified` architectural hubs.
 
 So I built `ast-codemap` (MIT open source) — a single local Rust + SQLite binary (`codemap`) that builds a deterministic AST import graph, `CODEOWNERS` map, and rename-aware git co-change history on your laptop (fast incremental sync, zero cloud bytes, zero telemetry).
 
-We headlessly A/B benchmarked 4 coding agents on `facebook/react`:
-→ Claude Code (Opus): far fewer turns · fewer tokens
-→ Google Antigravity: fewer total tokens (the largest cut on Blast Radius)
-→ OpenAI Codex: fewer total tokens (the largest cut on Blast Radius) · faster
-→ Nous Hermes: far fewer total tokens · faster
+We headlessly A/B benchmarked 3 coding agents on `grafana/grafana`:
+→ Claude Code: far fewer turns · fewer tokens · faster
+→ Google Antigravity: fewer total tokens · faster · higher oracle recall
+→ Nous Hermes: far fewer total tokens · faster · higher oracle recall
 
 What matters most for engineering teams:
 1. Push, not just pull: `PreToolUse` hooks warn agents of blast radius, covering tests, `CODEOWNERS`, and historically coupled `.sql`/config files *before* they edit.

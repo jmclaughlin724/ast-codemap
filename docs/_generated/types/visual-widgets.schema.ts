@@ -1,6 +1,6 @@
 /**
- * `docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` timed on the React
- * corpus, measured on its generated commit-history fixture, and read from Criterion's output.
+ * `docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` timed on the pinned
+ * benchmark corpus, measured on its generated commit-history fixture, and read from Criterion's output.
  */
 export interface VisualWidgets {
   corpus: Corpus;

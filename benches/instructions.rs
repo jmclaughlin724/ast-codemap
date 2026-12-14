@@ -99,18 +99,18 @@ fn open_fresh(dir: &Path) -> Result<Index> {
 }
 
 #[cfg(target_os = "linux")]
-fn empty_react() -> Index {
-    or_exit(support::react_corpus().and_then(|dir| open_fresh(&dir)))
+fn empty_corpus() -> Index {
+    or_exit(support::grafana_corpus().and_then(|dir| open_fresh(&dir)))
 }
 
 #[cfg(target_os = "linux")]
-fn synced_react() -> Index {
-    or_exit(support::react_corpus().and_then(|dir| synced(&dir)))
+fn synced_corpus() -> Index {
+    or_exit(support::grafana_corpus().and_then(|dir| synced(&dir)))
 }
 
 #[cfg(target_os = "linux")]
-fn edited_react() -> Index {
-    or_exit(support::react_corpus().and_then(|dir| {
+fn edited_corpus() -> Index {
+    or_exit(support::grafana_corpus().and_then(|dir| {
         let index = synced(&dir)?;
         let file = dir.join(EDITED_FILE);
         let mut text = std::fs::read_to_string(&file)
@@ -123,7 +123,7 @@ fn edited_react() -> Index {
 
 #[cfg(target_os = "linux")]
 fn restore_edited_file(_: (Index, SyncReport, Scan)) {
-    or_exit(support::react_corpus().and_then(|dir| {
+    or_exit(support::grafana_corpus().and_then(|dir| {
         support::git(&dir, &["checkout", "--", EDITED_FILE])?;
         Ok(())
     }));
@@ -143,7 +143,7 @@ fn run_hook(action: Action, input: &str) -> Result<Vec<u8>> {
 
 #[cfg(target_os = "linux")]
 fn hook_input(action: Action) -> (Index, Action, String) {
-    or_exit(support::react_corpus().and_then(|dir| {
+    or_exit(support::grafana_corpus().and_then(|dir| {
         let index = synced(&dir)?;
         let inputs = HookInputs::new(&dir, SESSION)?;
         run_hook(
@@ -157,9 +157,9 @@ fn hook_input(action: Action) -> (Index, Action, String) {
 
 #[cfg(target_os = "linux")]
 #[library_benchmark]
-#[bench::first(setup = empty_react)]
-#[bench::unchanged(setup = synced_react)]
-#[bench::one_file_changed(setup = edited_react, teardown = restore_edited_file)]
+#[bench::first(setup = empty_corpus)]
+#[bench::unchanged(setup = synced_corpus)]
+#[bench::one_file_changed(setup = edited_corpus, teardown = restore_edited_file)]
 fn sync(mut index: Index) -> (Index, SyncReport, Scan) {
     let (report, scan) = or_exit(inventory::sync(
         &index.repo,
@@ -171,7 +171,7 @@ fn sync(mut index: Index) -> (Index, SyncReport, Scan) {
 
 #[cfg(target_os = "linux")]
 #[library_benchmark]
-#[bench::load_and_rank(setup = synced_react)]
+#[bench::load_and_rank(setup = synced_corpus)]
 fn graph(index: Index) -> (Index, Vec<f64>) {
     let ranks = or_exit(
         Graph::load(index.store.conn()).and_then(|g| g.rank(&[], &index.repo.config.pagerank)),

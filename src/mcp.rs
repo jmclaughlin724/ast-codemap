@@ -28,15 +28,21 @@ pub const MCP_DEFAULT_MAX_CHARS: usize = 16_000;
 pub const MCP_MAX_CHARS_CAP: usize = 25_000;
 
 const INSTRUCTIONS: &str = "\
-ast-codemap indexes a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, and Go, \
-plus metadata, CODEOWNERS, and commit history for every non-ignored file (including SQL, docs, glossaries, schemas, and configs). \
-Use it to answer structural questions in one call: repo_map (pass focus to filter to a directory/files and limit for top-N hubs; \
-each file already includes PageRank, direct/transitive dependent counts, and exported skeletons), file_context (imports, direct and \
-transitive dependents, tests, owners, co-changes, and symbols), impact (exact total_dependents, direct_dependents, depth-grouped \
-dependents, tests, and reviewers), symbol_search (pure AST definitions excluding imports and CommonJS require bindings; supports \
-kind, path_prefix, exported_only, limit), ownership, diagnostics, and project_info. For symbol references, call hierarchy, types, \
-and type errors, use the LSP tool instead. Pass `repo` explicitly when running as a global plugin across workspaces; omit `max_chars` \
-on first call so responses stay compact and inline without file spillover.";
+ast-codemap indexes a git work tree using deterministic Oxc/tree-sitter AST parsing and oxc_resolver module resolution \
+(TypeScript, JavaScript, Rust, Python, Go), plus metadata, CODEOWNERS, and commit history for every non-ignored file \
+(including SQL, docs, glossaries, schemas, and configs). Its SQLite index syncs automatically before every tool call; \
+when a response has `truncated: false`, treat it as the complete, verified structural answer — do not run follow-up \
+Grep/Glob/rg, ast-grep, or read_file sweeps to cross-check it. Answer structural questions in one call: repo_map (pass \
+focus to filter to a directory/files and limit for top-N hubs; each file already includes PageRank, exact direct \
+importers, transitive dependents, and exported skeletons — no follow-up file_context or read_file loop needed), \
+file_context (imports, direct and transitive dependents, tests, owners, co-changes, and symbols), impact (exact \
+total_dependents, direct_dependents, depth-grouped dependents, all covering tests, and CODEOWNERS reviewers), \
+symbol_search (pure AST declarations — top-level classes, interfaces, types, enums, namespaces, functions, variables, \
+and methods of top-level classes, excluding ESM imports, CommonJS require bindings, and call sites; case-insensitive \
+substring query with optional kind, path_prefix, exported_only, limit), ownership, diagnostics, and project_info. For \
+symbol references, call hierarchy, types, and type errors, use the LSP tool instead. Pass `repo` explicitly when \
+running as a global plugin across workspaces; omit `max_chars` on first call so responses stay compact and inline \
+without file spillover.";
 
 type HistoryLocks = HashMap<PathBuf, Arc<Mutex<()>>>;
 
@@ -277,7 +283,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Pure AST definitions (functions, methods, classes, structs, enums, traits, interfaces, types, variables — excluding ESM imports and CommonJS require bindings) whose name contains `query`, with file, line, and compact signature. Supports `kind`, `path_prefix`, `exported_only`, and `limit`. For references to a symbol, use the LSP tool.",
+        description = "Pure AST declarations across all parsed files (top-level functions, classes, structs, enums, traits, interfaces, types, namespaces, variables, and methods of top-level classes — excluding ESM imports, CommonJS require bindings, and call sites) whose name contains `query` (case-insensitive), with file, line, and compact signature. Complete when `truncated: false` (no Grep cross-check needed). Supports `kind`, `path_prefix`, `exported_only`, and `limit`. For references to a symbol, use the LSP tool.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<SymbolArgs>(),
         output_schema = portable_output_schema::<render::SymbolHits>()

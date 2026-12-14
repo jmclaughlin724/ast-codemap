@@ -1,0 +1,614 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OxcgenInspectionResponse",
+  "$ref": "#/definitions/InspectionResponse",
+  "definitions": {
+    "Diagnostic": {
+      "type": "object",
+      "required": ["message", "severity"],
+      "properties": {
+        "byteColumn": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "column": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "end": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "help": {
+          "type": ["string", "null"]
+        },
+        "label": {
+          "type": ["string", "null"]
+        },
+        "line": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        },
+        "note": {
+          "type": ["string", "null"]
+        },
+        "path": {
+          "type": ["string", "null"]
+        },
+        "rule": {
+          "type": ["string", "null"]
+        },
+        "severity": {
+          "$ref": "#/definitions/DiagnosticSeverity"
+        },
+        "start": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        }
+      }
+    },
+    "DiagnosticSeverity": {
+      "type": "string",
+      "enum": ["error", "warning", "advice"]
+    },
+    "EstreeComment": {
+      "type": "object",
+      "required": ["end", "start", "type", "value"],
+      "properties": {
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "type": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "EstreeDynamicImport": {
+      "type": "object",
+      "required": ["end", "moduleRequest", "start"],
+      "properties": {
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "moduleRequest": {
+          "$ref": "#/definitions/EstreeSpan"
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "EstreeExportEntry": {
+      "type": "object",
+      "required": ["end", "exportName", "importName", "isType", "localName", "start"],
+      "properties": {
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exportName": {
+          "$ref": "#/definitions/EstreeNameKind"
+        },
+        "importName": {
+          "$ref": "#/definitions/EstreeNameKind"
+        },
+        "isType": {
+          "type": "boolean"
+        },
+        "localName": {
+          "$ref": "#/definitions/EstreeNameKind"
+        },
+        "moduleRequest": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EstreeValueSpan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "EstreeImportEntry": {
+      "type": "object",
+      "required": ["importName", "isType", "localName"],
+      "properties": {
+        "importName": {
+          "$ref": "#/definitions/EstreeNameKind"
+        },
+        "isType": {
+          "type": "boolean"
+        },
+        "localName": {
+          "$ref": "#/definitions/EstreeValueSpan"
+        }
+      }
+    },
+    "EstreeModule": {
+      "type": "object",
+      "required": [
+        "dynamicImports",
+        "hasModuleSyntax",
+        "importMetas",
+        "staticExports",
+        "staticImports"
+      ],
+      "properties": {
+        "dynamicImports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EstreeDynamicImport"
+          }
+        },
+        "hasModuleSyntax": {
+          "type": "boolean"
+        },
+        "importMetas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EstreeSpan"
+          }
+        },
+        "staticExports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EstreeStaticExport"
+          }
+        },
+        "staticImports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EstreeStaticImport"
+          }
+        }
+      }
+    },
+    "EstreeNameKind": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "end": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": ["string", "null"]
+        },
+        "start": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        }
+      }
+    },
+    "EstreeSpan": {
+      "type": "object",
+      "required": ["end", "start"],
+      "properties": {
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "EstreeStaticExport": {
+      "type": "object",
+      "required": ["end", "entries", "start"],
+      "properties": {
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EstreeExportEntry"
+          }
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "EstreeStaticImport": {
+      "type": "object",
+      "required": ["end", "entries", "moduleRequest", "start"],
+      "properties": {
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EstreeImportEntry"
+          }
+        },
+        "moduleRequest": {
+          "$ref": "#/definitions/EstreeValueSpan"
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "EstreeValueSpan": {
+      "type": "object",
+      "required": ["end", "start", "value"],
+      "properties": {
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "InspectionAstNode": {
+      "type": "object",
+      "required": ["children", "end", "id", "oxcType", "start"],
+      "properties": {
+        "children": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "id": {
+          "type": "string"
+        },
+        "oxcType": {
+          "type": "string"
+        },
+        "parent": {
+          "type": ["string", "null"]
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "InspectionDocumentResult": {
+      "type": "object",
+      "required": ["astNodes", "nextCursor", "path", "truncated"],
+      "properties": {
+        "astNodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InspectionAstNode"
+          }
+        },
+        "comments": {
+          "type": ["array", "null"],
+          "items": {
+            "$ref": "#/definitions/EstreeComment"
+          }
+        },
+        "estree": true,
+        "module": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EstreeModule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextCursor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
+        "sourceHash": {
+          "type": ["string", "null"]
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "InspectionResponse": {
+      "type": "object",
+      "required": [
+        "backend",
+        "coverage",
+        "diagnostics",
+        "documents",
+        "epoch",
+        "facts",
+        "modules",
+        "policyHash",
+        "programs",
+        "reused",
+        "runtimeModules",
+        "schemaVersion"
+      ],
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "coverage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TypedCoverageEntry"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Diagnostic"
+          }
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InspectionDocumentResult"
+          }
+        },
+        "epoch": {
+          "type": "string"
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NativeFact"
+          }
+        },
+        "modules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ModuleEdge"
+          }
+        },
+        "policyHash": {
+          "type": "string"
+        },
+        "programs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ProgramDetail"
+          }
+        },
+        "reused": {
+          "type": "boolean"
+        },
+        "runtimeModules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ModuleEdge"
+          }
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "ModuleEdge": {
+      "type": "object",
+      "required": [
+        "end",
+        "importer",
+        "kind",
+        "mode",
+        "program",
+        "resolution",
+        "semantics",
+        "start"
+      ],
+      "properties": {
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "importer": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "packageName": {
+          "type": "string"
+        },
+        "program": {
+          "type": "string"
+        },
+        "resolution": {
+          "type": "string"
+        },
+        "semantics": {
+          "type": "string"
+        },
+        "specifier": {
+          "type": ["string", "null"]
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "target": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "NativeFact": {
+      "type": "object",
+      "required": [
+        "any",
+        "end",
+        "kind",
+        "path",
+        "program",
+        "promise",
+        "queryId",
+        "runtimeUses",
+        "scope",
+        "sourceHash",
+        "start",
+        "status",
+        "type",
+        "typeUses",
+        "unknown"
+      ],
+      "properties": {
+        "any": {
+          "type": "boolean"
+        },
+        "end": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "program": {
+          "type": "string"
+        },
+        "promise": {
+          "type": "boolean"
+        },
+        "queryId": {
+          "type": "string"
+        },
+        "runtimeUses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scope": {
+          "type": "string"
+        },
+        "sourceHash": {
+          "type": "string"
+        },
+        "start": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "status": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "typeUses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ProgramDetail": {
+      "type": "object",
+      "required": ["config", "configHash", "files", "references", "roots"],
+      "properties": {
+        "config": {
+          "type": "string"
+        },
+        "configHash": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ProgramFile"
+          }
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "roots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ProgramFile": {
+      "type": "object",
+      "required": ["checked", "class", "path", "reason"],
+      "properties": {
+        "checked": {
+          "type": "boolean"
+        },
+        "class": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "TypedCoverageEntry": {
+      "type": "object",
+      "required": ["checked", "path", "reason"],
+      "properties": {
+        "checked": {
+          "type": "boolean"
+        },
+        "config": {
+          "type": ["string", "null"]
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

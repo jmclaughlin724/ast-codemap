@@ -318,21 +318,6 @@ export interface ClaudePluginListEntry {
 
 export type ClaudePluginList = ClaudePluginListEntry[];
 
-export interface CodexMarketplaceSource {
-  sourceType: "git" | "local";
-  source: string;
-}
-
-export interface CodexMarketplaceEntry {
-  name: string;
-  root: string;
-  marketplaceSource?: CodexMarketplaceSource | undefined;
-}
-
-export interface CodexMarketplaceList {
-  marketplaces: CodexMarketplaceEntry[];
-}
-
 export interface CargoMetadataPackage {
   name: string;
   manifest_path: string;
@@ -350,52 +335,6 @@ export interface BashEditDiff {
 
 export interface BashToolResponse {
   bashEditDiff?: BashEditDiff;
-}
-
-export interface HermesAuxiliaryByTask {
-  [task: string]: unknown;
-}
-
-export interface HermesAuxiliaryUsage {
-  api_calls: number;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_write_tokens: number;
-  reasoning_tokens: number;
-  estimated_cost_usd: number;
-  total_tokens: number;
-  by_task: HermesAuxiliaryByTask;
-}
-
-export interface HermesUsageTotal {
-  estimated_cost_usd: number;
-  total_tokens: number;
-  api_calls: number;
-}
-
-export interface HermesUsage {
-  estimated_cost_usd: number;
-  cost_status: string;
-  cost_source: string;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_write_tokens: number;
-  reasoning_tokens: number;
-  total_tokens: number;
-  api_calls: number;
-  model: string;
-  provider: string;
-  session_id: string;
-  completed: boolean;
-  partial: boolean;
-  interrupted: boolean;
-  turn_exit_reason: string;
-  failed: boolean;
-  service_tier: string | null;
-  auxiliary?: HermesAuxiliaryUsage;
-  total_including_auxiliary?: HermesUsageTotal;
 }
 
 export interface OracleComparison {
@@ -541,30 +480,6 @@ export interface CorpusOracleCorpus {
   language: string;
   tracked_files: number;
   comparisons: CorpusOracleComparison[];
-}
-
-export interface HyperfineStat {
-  unit: string;
-  count: number;
-  mean: number;
-  stddev?: number;
-  median: number;
-  min: number;
-  max: number;
-}
-
-export interface HyperfineResult {
-  command: string;
-  summary: {
-    time_wall_clock: HyperfineStat;
-    memory_peak_resident: HyperfineStat;
-  };
-}
-
-export interface HyperfineExport {
-  schema_version: number;
-  metadata: { hyperfine_version: string };
-  results: HyperfineResult[];
 }
 
 export interface ResourceRuns {
@@ -792,34 +707,6 @@ export interface ClaudeEvalResults {
     overallPassRate: number;
     meanDelta?: number;
   };
-}
-
-export interface OxcgenInspectModule {
-  importer: string;
-  specifier: string;
-  start: number;
-  end: number;
-  kind: string;
-  semantics: string;
-  resolution: string;
-  target?: string | null;
-  packageName?: string | null;
-  mode: string;
-  program: string;
-}
-
-export interface OxcgenInspectProgram {
-  config: string;
-  configHash: string;
-  roots: string[];
-}
-
-export interface OxcgenInspectReport {
-  schemaVersion: number;
-  backend: string;
-  programs: OxcgenInspectProgram[];
-  modules: OxcgenInspectModule[];
-  runtimeModules: OxcgenInspectModule[];
 }
 
 export interface NpmPackageManifest {

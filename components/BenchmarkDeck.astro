@@ -262,7 +262,12 @@ const micro = microRows();
             data-bd-hpanel-metric={panel.metric}
             class:list={[{ hidden: panel.task !== selectedTaskTab.id || panel.metric !== selectedMetricTab.id }]}
           >
-            <div class="co-hairgrid mt-4 grid-cols-1 lg:grid-cols-2">
+            <div
+              class:list={[
+                "co-hairgrid mt-4 grid-cols-1",
+                panel.cards.length % 2 === 0 && "lg:grid-cols-2",
+              ]}
+            >
               {panel.cards.map((card) => (
                 <article class="flex flex-col justify-between gap-3 p-4">
                   <div class="flex items-start justify-between gap-2">

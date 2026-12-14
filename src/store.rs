@@ -9,6 +9,7 @@ use rusqlite::{
 use crate::repo::Lang;
 
 pub const SCHEMA_VERSION: u32 = 8;
+const BUSY_TIMEOUT_SECS: u64 = 30;
 
 pub struct Store {
     conn: Connection,
@@ -17,7 +18,7 @@ pub struct Store {
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
         let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.busy_timeout(std::time::Duration::from_secs(BUSY_TIMEOUT_SECS))?;
         let mut store = Store { conn };
         let journal: String = store
             .conn
@@ -108,7 +109,7 @@ fn open_readonly_attempt(
     flags: OpenFlags,
 ) -> rusqlite::Result<Option<Store>> {
     let conn = Connection::open_with_flags(path, flags)?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.busy_timeout(std::time::Duration::from_secs(BUSY_TIMEOUT_SECS))?;
     let store = Store { conn };
     let version: u32 = store
         .conn

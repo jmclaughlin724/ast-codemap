@@ -25,9 +25,9 @@ Inside an opted-in git repository, `codemap` stores all state in one local SQLit
 
 Every stage in `ast-codemap` is built to give coding agents high-signal repository structure without filling their context window with raw source files or repeated noise:
 
-- **Declaration skeletons instead of raw files:** TypeScript skeletons come directly from `oxc_isolated_declarations` (and structural outlines from `tree-sitter` for Rust, Python, and Go), stripping function bodies so `repo_map` delivers architecture context at a fraction of raw source size (`156×` smaller on `facebook/react`'s compiler package).
+- **Declaration skeletons instead of raw files:** TypeScript skeletons come directly from `oxc_isolated_declarations` (and structural outlines from `tree-sitter` for Rust, Python, and Go), stripping function bodies so `repo_map` delivers architecture context at a fraction of raw source size (`436×` smaller on `grafana/grafana`'s `public/app/features/alerting/unified` feature tree).
 - **Proportional `max_chars` trimming:** Every query bounds its response to `max_chars`, trimming the largest list first and cutting oversized skeletons at line boundaries so one high-fan-in module never crowds out other hubs or spills to disk.
-- **Once-per-session dedup and delta-only guards:** `hook_seen` injects pre-edit blast radius, tests, owners, and co-changes once per file per session (`3.6 ms` silent repeat path), while `PostToolUse` stays silent on clean edits and reports only newly introduced import or boundary errors.
+- **Once-per-session dedup and delta-only guards:** `hook_seen` injects pre-edit blast radius, tests, owners, and co-changes once per file per session (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> silent repeat path on `grafana/grafana`), while `PostToolUse` stays silent on clean edits and reports only newly introduced import or boundary errors.
 - **Generated-file isolation:** Files marked `linguist-generated` or `linguist-vendored` in `.gitattributes` stay linked in the import graph so blast radius stays accurate, while dropping out of `repo_map` skeletons and `SessionStart` hubs.
 
 <RunlitFigure
@@ -42,7 +42,7 @@ Before reading from SQLite, every query runs `inventory::sync` in six stages:
 <VisualPipelineChart />
 
 1. **Work-tree walk (`ignore`):** Walks the git work tree respecting `.gitignore`, `.git/info/exclude`, global git excludes, and `.codemap.toml` `exclude` globs. Records `(mtime_ns, size)` for every non-ignored file, storing non-AST files (docs, configs, `.sql`, assets) as metadata-only rows (`lang = NULL`) without reading file contents, and reads `.gitattributes` `linguist-generated` and `linguist-vendored` flags via `gix`.
-2. **`stat` short-circuit:** Skips reading any file whose `(mtime_ns, size)` matches the stored SQLite row. On `facebook/react` (4,588 files), an unchanged resync takes <MicroMedian name="index/resync_unchanged" digits={1} /> (Criterion median).
+2. **`stat` short-circuit:** Skips reading any file whose `(mtime_ns, size)` matches the stored SQLite row. On `grafana/grafana` (18,472 indexed files / 25,943 tracked), an unchanged resync takes <MicroMedian name="index/resync_unchanged" digits={1} /> (Criterion median).
 3. **Content hashing (`blake3`):** When metadata changes on an AST-supported file (for example after `git checkout` or `touch`), `codemap` hashes the file with `blake3`. If the digest matches the stored hash, it updates only `(mtime_ns, size)` and skips re-parsing.
 4. **Parallel Abstract Syntax Tree (AST) extraction (`rayon`):** Parses changed or new source files in parallel across CPU cores to extract declarations, skeletons, and raw import items.
 5. **Cross-file resolution:**
@@ -119,4 +119,4 @@ All state lives in `.codemap/index-v8.sqlite3` in WAL mode with `STRICT` tables:
 | `imports`                                | Resolved internal edges, external package imports, unresolved specifiers, edge `kind`, `weight`, and imported `symbols`                                                                                                                             |
 | `rust_items`, `python_items`, `go_items` | Per-file raw AST import and include records for cross-file re-resolution                                                                                                                                                                            |
 | `file_revs`, `author_revs`, `pair_revs`  | `code-maat` revision counts, per-author touches, and co-change pair counts                                                                                                                                                                          |
-| `hook_seen`                              | Per-session deduplication state (`session_id`, `path`, `with_history`) backing the `PreToolUse` repeat fast path (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `facebook/react`)                                               |
+| `hook_seen`                              | Per-session deduplication state (`session_id`, `path`, `with_history`) backing the `PreToolUse` repeat fast path (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `grafana/grafana`)                                              |

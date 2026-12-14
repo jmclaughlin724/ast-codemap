@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "VisualWidgets",
-  "description": "`docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` timed on the React\ncorpus, measured on its generated commit-history fixture, and read from Criterion's output.",
+  "description": "`docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` timed on the pinned\nbenchmark corpus, measured on its generated commit-history fixture, and read from Criterion's output.",
   "type": "object",
   "properties": {
     "corpus": {

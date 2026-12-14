@@ -18,11 +18,12 @@ use codemap::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use support::{COUPLED_PAIRS, HISTORY_COMMITS, REACT_COMMIT, REACT_REPO};
+use support::{COUPLED_PAIRS, GRAFANA_COMMIT, GRAFANA_REPO, HISTORY_COMMITS};
 
-const PIPELINE: &str = "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts";
-const COMPILER_SRC: &str = "compiler/packages/babel-plugin-react-compiler/src";
-const SYMBOL_QUERIES: [&str; 2] = ["Environment", "lower"];
+const TARGET_FILE: &str =
+    "public/app/features/alerting/unified/gma-rule-list/rule-row/FolderPath.tsx";
+const HUB_FOCUS: &str = "public/app/features/alerting/unified";
+const SYMBOL_QUERIES: [&str; 2] = ["TemplateSrv", "BackendSrv"];
 const HUB_COUNT: usize = 10;
 const CRITERION_DIR: &str = "target/criterion";
 const BENCH_HINT: &str = "run `cargo bench --bench codemap`";
@@ -110,22 +111,22 @@ fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--schema-only") {
         return write_visual_widgets_schema();
     }
-    let react_dir = support::react_corpus()?;
+    let corpus_dir = support::grafana_corpus()?;
     let hist_dir = support::history_fixture()?;
     let ex = Extractors::new()?;
 
-    let react_repo = Repo::discover(&react_dir)?
-        .with_context(|| format!("{} is not a git work tree", react_dir.display()))?;
-    let mut react_store = Store::open(&react_repo.db_path)?;
-    let (react_sync, _) = inventory::sync(&react_repo, &mut react_store, &ex)?;
-    let index_db_bytes = file_bytes(&react_repo.db_path)?;
-    let react_ctx = Ctx {
-        repo: &react_repo,
-        store: &react_store,
+    let corpus_repo = Repo::discover(&corpus_dir)?
+        .with_context(|| format!("{} is not a git work tree", corpus_dir.display()))?;
+    let mut corpus_store = Store::open(&corpus_repo.db_path)?;
+    let (corpus_sync, _) = inventory::sync(&corpus_repo, &mut corpus_store, &ex)?;
+    let index_db_bytes = file_bytes(&corpus_repo.db_path)?;
+    let corpus_ctx = Ctx {
+        repo: &corpus_repo,
+        store: &corpus_store,
     };
-    let react_graph = Graph::load(react_store.conn())?;
-    let import_edges: usize = (0..react_graph.len())
-        .map(|node| react_graph.dependencies_of(node).count())
+    let corpus_graph = Graph::load(corpus_store.conn())?;
+    let import_edges: usize = (0..corpus_graph.len())
+        .map(|node| corpus_graph.dependencies_of(node).count())
         .sum();
 
     let hist_repo = Repo::discover(&hist_dir)?
@@ -138,51 +139,46 @@ fn main() -> Result<()> {
         store: &hist_store,
     };
 
-    println!("# codemap timings on {REACT_REPO} and the co-change fixture");
+    println!("# codemap timings on {GRAFANA_REPO} and the co-change fixture");
     println!(
-        "Corpus: {REACT_REPO} @ {REACT_COMMIT} + {HISTORY_COMMITS}-commit history-fixture ({} indexed files, {import_edges} import edges)\n",
-        react_sync.files
+        "Corpus: {GRAFANA_REPO} @ {GRAFANA_COMMIT} + {HISTORY_COMMITS}-commit history-fixture ({} indexed files, {import_edges} import edges)\n",
+        corpus_sync.files
     );
 
     let t0 = Instant::now();
-    let imp = render::impact(&react_ctx, &[PIPELINE.to_string()], None, None)?;
+    let imp = render::impact(&corpus_ctx, &[TARGET_FILE.to_string()], None, None)?;
     let impact_ms = elapsed_ms(t0);
     if imp.truncated {
-        bail!("codemap impact truncated its lists for {PIPELINE}; the JSON size would be partial");
+        bail!(
+            "codemap impact truncated its lists for {TARGET_FILE}; the JSON size would be partial"
+        );
     }
     let impact_json_bytes = serde_json::to_string(&imp)?.len();
     println!(
-        "1. Blast radius of `{PIPELINE}`: codemap impact in {impact_ms:.1} ms ({impact_json_bytes} B JSON)"
+        "1. Blast radius of `{TARGET_FILE}`: codemap impact in {impact_ms:.1} ms ({impact_json_bytes} B JSON)"
     );
     let blast_radius = BlastRadius {
-        path: PIPELINE.to_string(),
+        path: TARGET_FILE.to_string(),
         impact_ms,
         impact_json_bytes,
     };
 
     let t0 = Instant::now();
-    let rmap = render::repo_map(
-        &react_ctx,
-        &[COMPILER_SRC.to_string()],
-        Some(HUB_COUNT),
-        None,
-    )?;
+    let rmap = render::repo_map(&corpus_ctx, &[HUB_FOCUS.to_string()], Some(HUB_COUNT), None)?;
     let map_ms = elapsed_ms(t0);
     if !rmap
         .files
         .iter()
-        .all(|f| f.path.starts_with(&format!("{COMPILER_SRC}/")))
+        .all(|f| f.path.starts_with(&format!("{HUB_FOCUS}/")))
     {
         bail!(
             "focused repo_map leaked out-of-focus files: {:?}",
             rmap.files.iter().map(|f| &f.path).collect::<Vec<_>>()
         );
     }
-    println!(
-        "2. Hubs under `{COMPILER_SRC}`: codemap map of the top {HUB_COUNT} in {map_ms:.1} ms"
-    );
+    println!("2. Hubs under `{HUB_FOCUS}`: codemap map of the top {HUB_COUNT} in {map_ms:.1} ms");
     let hub_discovery = Hubs {
-        focus: COMPILER_SRC.to_string(),
+        focus: HUB_FOCUS.to_string(),
         limit: HUB_COUNT,
         map_ms,
     };
@@ -190,7 +186,7 @@ fn main() -> Result<()> {
     let mut symbols: Vec<SymbolLookup> = Vec::new();
     for query in SYMBOL_QUERIES {
         let t0 = Instant::now();
-        let hits = render::symbol_search(&react_ctx, query, None, None, false, None, None)?;
+        let hits = render::symbol_search(&corpus_ctx, query, None, None, false, None, None)?;
         let search_ms = elapsed_ms(t0);
         if hits.truncated {
             bail!(
@@ -260,9 +256,9 @@ fn main() -> Result<()> {
     if std::env::var_os("CODEMAP_WRITE_VISUAL_WIDGETS").is_some() {
         write_visual_widgets(&VisualWidgets {
             corpus: Corpus {
-                repo: REACT_REPO.to_string(),
-                commit: REACT_COMMIT.to_string(),
-                indexed_files: react_sync.files,
+                repo: GRAFANA_REPO.to_string(),
+                commit: GRAFANA_COMMIT.to_string(),
+                indexed_files: corpus_sync.files,
                 index_db_bytes,
                 import_edges,
             },
@@ -304,7 +300,7 @@ fn ordered_pair(a: &str, b: &str) -> (String, String) {
 #[derive(Serialize, JsonSchema)]
 #[schemars(
     deny_unknown_fields,
-    description = "`docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` timed on the React\ncorpus, measured on its generated commit-history fixture, and read from Criterion's output."
+    description = "`docs/_generated/visual-widgets.json`: what `examples/agent_vs_codemap.rs` timed on the pinned\nbenchmark corpus, measured on its generated commit-history fixture, and read from Criterion's output."
 )]
 struct VisualWidgets {
     corpus: Corpus,

@@ -3,26 +3,37 @@ import { test } from "node:test";
 import { namesFile } from "./path-grading.mts";
 
 const TRACKED = [
-  "packages/react/src/React.js",
-  "packages/react-dom/src/index.js",
-  "packages/shared/src/index.js",
-  "packages/shared/src/invariant.js",
+  "packages/grafana-ui/src/Theme.ts",
+  "packages/grafana-data/src/index.ts",
+  "packages/grafana-runtime/src/index.ts",
+  "packages/grafana-runtime/src/config.ts",
   "src/foo.ts",
   "src/foo.tsx",
 ];
 
 await test("namesFile matches exact paths, unique basenames, and disambiguated suffixes", () => {
-  assert.equal(namesFile("Check React.js first.", "packages/react/src/React.js", TRACKED), true);
   assert.equal(
-    namesFile("See `packages/react-dom/src/index.js`", "packages/react-dom/src/index.js", TRACKED),
+    namesFile("Check Theme.ts first.", "packages/grafana-ui/src/Theme.ts", TRACKED),
     true,
   );
   assert.equal(
-    namesFile("Only index.js is mentioned", "packages/react-dom/src/index.js", TRACKED),
+    namesFile(
+      "See `packages/grafana-data/src/index.ts`",
+      "packages/grafana-data/src/index.ts",
+      TRACKED,
+    ),
+    true,
+  );
+  assert.equal(
+    namesFile("Only index.ts is mentioned", "packages/grafana-data/src/index.ts", TRACKED),
     false,
   );
   assert.equal(
-    namesFile("react-dom/src/index.js imports it", "packages/react-dom/src/index.js", TRACKED),
+    namesFile(
+      "grafana-data/src/index.ts imports it",
+      "packages/grafana-data/src/index.ts",
+      TRACKED,
+    ),
     true,
   );
 });

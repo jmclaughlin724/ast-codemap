@@ -84,9 +84,9 @@ A local Rust + SQLite repository map, MCP server, diagnostics LSP, and lifecycle
 
 **How we use Oxc (`oxc` + `oxc_resolver`):**
 
-- Parallel AST extraction, TypeScript/JS declaration skeleton generation, and `import type` vs. load-time edge separation (type-only edges cleanly filtered from runtime cycles on `facebook/react`).
+- Parallel AST extraction, TypeScript/JS declaration skeleton generation, and `import type` vs. load-time edge separation (type-only edges cleanly filtered from runtime cycles across `grafana/grafana` and `microsoft/vscode`).
 - Shared `oxc_resolver` resolution for `tsconfig.json` `paths`, ESM `.js` → `.ts` extension aliases, `package.json` `"exports"` / `"#imports"`, and barrel `index.ts` symbol filtering — including a fallback when `tsconfig.json` `"extends"` references an uninstalled npm preset in fresh checkouts without `node_modules`.
-- Fast cold parallel indexing and incremental `stat` sync on `facebook/react`: the [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks) list the Criterion medians, and the [corpus table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#corpus-anatomy-and-sqlite-footprint) lists the indexed files and resolved import edges.
+- Fast cold parallel indexing and incremental `stat` sync on `grafana/grafana` (18,472 AST-indexed files) and `microsoft/vscode` (17,365 AST-indexed files): the [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks) list the Criterion medians, and the [corpus table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#corpus-anatomy-and-sqlite-footprint) lists the indexed files and resolved import edges.
 ```
 
 ---

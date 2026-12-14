@@ -56,7 +56,9 @@ const hubsBaseline = bestBaseline(hubs.baselines, "hubs");
 const coupling = widgets.coupling;
 const blastPayload = report.payloads.blast_radius;
 const mapPayload = report.payloads.package_map;
-const tsc = `TypeScript ${oracle.typescript_version}`;
+const targetName = posix.basename(oracle.target);
+const targetCommandPath = `.../${oracle.target.split("/").slice(-2).join("/")}`;
+const focusCommandPath = hubs.focus.split("/").slice(-2).join("/");
 
 const dependentCount = COUNT.format(dependents.codemap.oracle_count);
 const dependentsFound = `${COUNT.format(dependents.codemap.true_positives)} / ${dependentCount}`;
@@ -113,11 +115,11 @@ export function overviewQueries(): TerminalQuery[] {
     {
       id: "impact",
       chip: "Blast radius",
-      command: "codemap impact .../Entrypoint/Pipeline.ts",
+      command: `codemap impact ${targetCommandPath}`,
       lines: [
         {
           tone: "muted",
-          text: `# AST + workspace reverse walk · graded against the ${tsc} import graph`,
+          text: `# AST + workspace reverse walk · graded against the TypeScript ${oracle.typescript_version} import graph`,
         },
         {
           tone: "ok",
@@ -137,7 +139,7 @@ export function overviewQueries(): TerminalQuery[] {
     {
       id: "tests",
       chip: "Covering tests",
-      command: "codemap context .../Entrypoint/Pipeline.ts",
+      command: `codemap context ${targetCommandPath}`,
       lines: [
         { tone: "muted", text: "# Multi-hop & cross-package AST test discovery + CODEOWNERS" },
         { tone: "ok", text: firstSuite },
@@ -155,7 +157,7 @@ export function overviewQueries(): TerminalQuery[] {
     {
       id: "hubs",
       chip: "Core hubs",
-      command: "codemap map --focus babel-plugin-react-compiler/src",
+      command: `codemap map --focus ${focusCommandPath}`,
       lines: [
         { tone: "muted", text: `# Weighted PageRank over AST import edges (${pagerank})` },
         { tone: "ok", text: rankedHubs.slice(0, 3).join(" · ") },
@@ -166,7 +168,7 @@ export function overviewQueries(): TerminalQuery[] {
         },
         {
           tone: "done",
-          text: `${hubsFound} in the ${tsc} top ${hubLimit} by direct importers vs ${globFound} by file name · exit 0`,
+          text: `${hubsFound} in the TypeScript ${oracle.typescript_version} top ${hubLimit} by direct importers vs ${globFound} by file name · exit 0`,
         },
       ],
     },
@@ -219,7 +221,7 @@ export function overviewStages(): StageView[] {
       codemapOutcome: "Ranked Outlines",
       codemapOutcomeDetail: `${outlineSize} · ${pagerank}`,
       headline: `${hubsFound} Hubs`,
-      codemapNote: `Weighted PageRank puts ${COUNT.format(hubs.codemap.true_positives)} of the ${hubLimit} files with the most direct importers in the ${tsc} graph in its top ${hubLimit}, as outlines ${outlineByteRatio}x smaller than the raw package.`,
+      codemapNote: `Weighted PageRank puts ${COUNT.format(hubs.codemap.true_positives)} of the ${hubLimit} files with the most direct importers in the TypeScript ${oracle.typescript_version} graph in its top ${hubLimit}, as outlines ${outlineByteRatio}x smaller than the raw package.`,
       defaultMeasure: {
         value: `${globFound} (${SHARE.format(hubsRecall)})`,
         barWidth: SHARE.format(hubsRecall),
@@ -245,12 +247,12 @@ export function overviewStages(): StageView[] {
       codemapOutcome: "Pre-Edit Note",
       codemapOutcomeDetail: hookSize,
       headline: dependentsFound,
-      codemapNote: `Before the first edit of a file, PreToolUse adds ${hookSize} (${String(blastPayload.codemap_tokens_o200k)} tokens): how many files depend on it, its covering tests, CODEOWNERS and the files that change with it. codemap's dependents are ${COUNT.format(dependents.codemap.true_positives)} of the ${dependentCount} the ${tsc} import graph holds (${COUNT.format(dependents.codemap.false_positives)} false). ${preEdit} is the Criterion median for that first edit, the sync included.`,
+      codemapNote: `Before the first edit of a file, PreToolUse adds ${hookSize} (${String(blastPayload.codemap_tokens_o200k)} tokens): how many files depend on it, its covering tests, CODEOWNERS and the files that change with it. codemap's dependents are ${COUNT.format(dependents.codemap.true_positives)} of the ${dependentCount} the TypeScript ${oracle.typescript_version} import graph holds (${COUNT.format(dependents.codemap.false_positives)} false). ${preEdit} is the Criterion median for that first edit, the sync included.`,
       defaultMeasure: {
         value: `${grepFound} (${SHARE.format(grepRecall)})`,
         barWidth: SHARE.format(grepRecall),
       },
-      defaultNote: `Grep returns ${COUNT.format(dependentsBaseline.false_positives)} files that do not depend on Pipeline.ts and misses ${COUNT.format(dependentsBaseline.false_negatives)} that do.`,
+      defaultNote: `Grep returns ${COUNT.format(dependentsBaseline.false_positives)} files that do not depend on ${targetName} and misses ${COUNT.format(dependentsBaseline.false_negatives)} that do.`,
       hotNode: "cm-vo-n-out",
     },
     {

@@ -11,17 +11,17 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/jmclaughlin724/ast-codemap/ci.yml?branch=master&style=flat-square&labelColor=141414)](https://github.com/jmclaughlin724/ast-codemap/actions/workflows/ci.yml)
 [![Glama MCP](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap/badges/score.svg)](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap)
 
-[Documentation](https://jmclaughlin724.github.io/ast-codemap/) &middot; [What it absorbs](#what-context-ast-codemap-absorbs) &middot; [Agent data map](#data-points-mapped-to-coding-agents) &middot; [Why it stops context rot](#how-it-benefits-agents-and-stops-context-rot) &middot; [Install](#install) &middot; [Benchmarks](#measured-on-facebookreact)
+[Documentation](https://jmclaughlin724.github.io/ast-codemap/) &middot; [What it absorbs](#what-context-ast-codemap-absorbs) &middot; [Agent data map](#data-points-mapped-to-coding-agents) &middot; [Why it stops context rot](#how-it-benefits-agents-and-stops-context-rot) &middot; [Install](#install) &middot; [Benchmarks](#measured-on-grafanagrafana)
 
 **Pre-indexed repository context, mapped straight into your coding agent.**
 
 `ast-codemap` (`codemap` CLI) is a local Rust + SQLite context engine with no background daemon and no cloud service. Inside any git repository you opt in, it absorbs **TypeScript, JavaScript, Rust, Python, and Go** Abstract Syntax Trees (ASTs), resolved imports and file embeds, test suites, workspace manifests, `CODEOWNERS`, boundary rules, and rename-aware git history into one SQLite database (`.codemap/index-v8.sqlite3`). It maps bounded structural data points directly into AI coding agents through automatic lifecycle hooks, 7 read-only Model Context Protocol (MCP) tools, a diagnostics Language Server Protocol (LSP) server (`codemap lsp`), and a CLI, replacing multi-turn grep loops before they pollute the context window.
 
-<img alt="Default Grep vs. ast-codemap on facebook/react" src="marketing/assets/gifs/agent-race-react.gif" width="1040" />
+<img alt="Default Grep vs. ast-codemap on grafana/grafana" src="marketing/assets/gifs/agent-race-grafana.gif" width="1040" />
 
 ## What context `ast-codemap` absorbs
 
-When you run `codemap init` (or `codemap init --local`), `ast-codemap` ingests seven classes of repository context into `.codemap/index-v8.sqlite3` and keeps them current with a `mtime`/size + `blake3` incremental sync (`41.2 ms` median on unchanged `facebook/react`, 4,588 files):
+When you run `codemap init` (or `codemap init --local`), `ast-codemap` ingests seven classes of repository context into `.codemap/index-v8.sqlite3` and keeps them current with a `mtime`/size + `blake3` incremental sync (`217.3 ms` median on unchanged `grafana/grafana`, 18,472 files; `242.8 ms` on `microsoft/vscode`, 17,365 files):
 
 | Repository source                                               | Signals absorbed into SQLite                                                                                                                                                                                                                                                                                                                                                                                                     |
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -37,15 +37,15 @@ When you run `codemap init` (or `codemap init --local`), `ast-codemap` ingests s
 
 ## Data points mapped to coding agents
 
-Every absorbed signal is pre-computed in SQLite and mapped directly into coding agents across two channels: **automatic push hooks** (zero manual tool calls) and **bounded pull queries** (`0.2 ms` to `24 ms` SQLite reads after the `41.2 ms` incremental check).
+Every absorbed signal is pre-computed in SQLite and mapped directly into coding agents across two channels: **automatic push hooks** (zero manual tool calls) and **bounded pull queries** (`0.5 ms` to `466 ms` SQLite/graph reads after the incremental check).
 
 ### Automatic push via lifecycle hooks (Claude Code, Codex, Antigravity)
 
-| Lifecycle event                          | Budget & median latency (`facebook/react`)            | Exact data points injected into the agent                                                                                                                                                                                                                                                                                 |
-| ---------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`SessionStart`**                       | `<= 2,400` chars · `180.0 ms`                         | Indexed file count + unparsed breakdown, branch/`HEAD`/uncommitted files, top hubs by direct importers + weighted PageRank, cycle/boundary/unresolved counts, up to 6 manifests with runner and runnable script names, exact MCP tool signatures, and `watchPaths` registration (with async background git history sync). |
-| **`PreToolUse`** (first edit of a file)  | `<= 10,000` chars · `73.9 ms` first / `3.6 ms` repeat | Injected **once per file per session**: direct importer paths, exact barrel-pruned transitive dependent count, covering test suites, `CODEOWNERS`, main developer (`revisions / total`), and logically coupled files with co-change % (including `.sql` and configs).                                                     |
-| **`PostToolUse`** / **`PostInvocation`** | `<= 10,000` chars · `25.9 ms` unchanged               | Silent on clean edits. Reports **only newly introduced** unresolved internal imports or `.codemap.toml` boundary violations with exact line numbers, and re-syncs the graph after shell (`Bash`/`run_command`) or third-party MCP writes.                                                                                 |
+| Lifecycle event                          | Budget & median latency (`grafana/grafana`, 18,472 files) | Exact data points injected into the agent                                                                                                                                                                                                                                                                                 |
+| ---------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`SessionStart`**                       | `<= 2,400` chars · `1,150.0 ms`                           | Indexed file count + unparsed breakdown, branch/`HEAD`/uncommitted files, top hubs by direct importers + weighted PageRank, cycle/boundary/unresolved counts, up to 6 manifests with runner and runnable script names, exact MCP tool signatures, and `watchPaths` registration (with async background git history sync). |
+| **`PreToolUse`** (first edit of a file)  | `<= 10,000` chars · `615.2 ms` first / `5.6 ms` repeat    | Injected **once per file per session**: direct importer paths, exact barrel-pruned transitive dependent count, covering test suites, `CODEOWNERS`, main developer (`revisions / total`), and logically coupled files with co-change % (including `.sql` and configs).                                                     |
+| **`PostToolUse`** / **`PostInvocation`** | `<= 10,000` chars · `48.3 ms` unchanged                   | Silent on clean edits. Reports **only newly introduced** unresolved internal imports or `.codemap.toml` boundary violations with exact line numbers, and re-syncs the graph after shell (`Bash`/`run_command`) or third-party MCP writes.                                                                                 |
 
 ### On-demand pull via 7 read-only MCP tools (`codemap mcp`) and `--json` CLI
 
@@ -67,11 +67,11 @@ Default coding agents explore codebases by chaining `Glob`, `Grep`, and full-fil
 
 `ast-codemap` fixes those failure modes directly inside the engine:
 
-1. **Turns 1–N start oriented without exploratory churn:** `SessionStart` hands the agent branch state, dirty files, runnable scripts, core hubs, and existing diagnostics before the first tool call. On `facebook/react`, Claude Code dropped from **30 turns to 10 turns** and **870,391 to 464,953 total tokens (−46.6%)** while jumping from **45.5% to 100% average recall**. Across all four tested agents, total session tokens dropped **42.5% to 65.4%** and wall-clock time sped up **1.8× to 2.7×**.
-2. **6.7× to 156× smaller context payloads with higher precision:** Stripped declaration skeletons and pure AST lookups replace raw source dumps and comment/call-site noise. On `facebook/react`, `repo_map` returns **`2,434` tokens (`9.4 KB`)** instead of **`378,667` tokens (`1.68 MB`)** across 131 compiler files (**156× smaller**); `symbol_search` returns **`865` tokens (28 declarations)** instead of **`33,258` tokens (1,071 grep lines, 38× smaller)**; `PreToolUse` injects **`443` tokens (`2.0 KB`)** instead of **`2,979` tokens** of grep output (**6.7× smaller**) while finding **`160 / 160` transitive dependents** (vs. `12 / 160` with `git grep`) and **`19 / 19` Jest suites** (vs. `0 / 19`).
+1. **Turns 1–N start oriented without exploratory churn:** `SessionStart` hands the agent branch state, dirty files, runnable scripts, core hubs, and existing diagnostics before the first tool call. On `grafana/grafana`, Claude Code dropped from **64 turns to 9 turns**, **471,324 to 161,078 total tokens (−65.8%)**, and **225.8 s to 51.1 s (4.4× faster)**. Across all three benchmarked agents (Claude Code, Google Antigravity, and Nous Hermes Agent), total session tokens dropped **61.8% to 65.8%** and wall-clock time sped up **1.7× to 4.4×**, with Antigravity and Hermes both climbing from **86.7% to 100.0%** average oracle recall.
+2. **27.1× to 436× smaller context payloads with higher precision:** Stripped declaration skeletons and pure AST lookups replace raw source dumps and comment/call-site noise. On `grafana/grafana`, `repo_map` returns **`2,359` tokens (`9.3 KB`)** instead of **`1,029,115` tokens (`4.44 MB`)** across 1,013 files in `public/app/features/alerting/unified` (**436× smaller**); `symbol_search` returns **`541` tokens (19 `TemplateSrv` declarations)** instead of **`14,675` tokens (523 grep lines, 27.1× smaller)**; `PreToolUse` injects **`651` tokens (`2.4 KB`)** instead of **`17,764` tokens (`70.4 KB`)** of grep output (**27.3× smaller**) while finding **`57 / 57` transitive dependents** (vs. `16 / 57` with `git grep` and `63` false positives) and **`29 / 29` Jest suites** (vs. `1 / 29` by filename / `4 / 29` via scoped grep).
 3. **Hard `max_chars` budgets and proportional trimming stop context blowouts:** Every hook (`2,400` / `10,000` chars) and MCP tool (`10,000`–`50,000` chars) trims its largest list first and cuts oversized skeletons at line boundaries so one high-fan-in module never overflows the window or spills to disk.
-4. **Once-per-session dedup, delta-only guards, and generated-file exclusion block repeat noise:** `hook_seen` injects a file's pre-edit context once per session (`3.6 ms` silent fast path on repeat edits); `PostToolUse` stays silent on clean edits and flags only errors introduced by that edit; `.gitattributes` (`linguist-generated`/`linguist-vendored`) keeps generated stubs linked in the graph while hiding them from `repo_map` skeletons and `SessionStart` hubs.
-5. **Fresh graph on every turn eliminates stale-snapshot rework:** Each query runs a `mtime`/size + `blake3` check (`41.2 ms` on unchanged React), `watchPaths` refreshes on branch switches and manifest/`tsconfig` edits, and pre-edit notes warn about coupled `.sql` or config files before the agent leaves them behind.
+4. **Once-per-session dedup, delta-only guards, and generated-file exclusion block repeat noise:** `hook_seen` injects a file's pre-edit context once per session (`5.6 ms` silent fast path on repeat edits); `PostToolUse` stays silent on clean edits and flags only errors introduced by that edit; `.gitattributes` (`linguist-generated`/`linguist-vendored`) keeps generated stubs linked in the graph while hiding them from `repo_map` skeletons and `SessionStart` hubs.
+5. **Fresh graph on every turn eliminates stale-snapshot rework:** Each query runs a `mtime`/size + `blake3` check (`217.3 ms` on unchanged Grafana, `242.8 ms` on VS Code), `watchPaths` refreshes on branch switches and manifest/`tsconfig` edits, and pre-edit notes warn about coupled `.sql` or config files before the agent leaves them behind.
 
 ## When to use `ast-codemap`, an LSP, or Grep
 
@@ -260,19 +260,19 @@ codemap init          # writes .codemap.toml to commit with your team
 codemap init --local  # writes gitignored .codemap/config.toml for private use
 ```
 
-## Measured on `facebook/react`
+## Measured on `grafana/grafana`
 
-Graded against the TypeScript 6.0.3 compiler import graph, each package's `jest --listTests`, and a 60-commit `.ts` and `.sql` history fixture. Full tables live on the [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks).
+Graded against the TypeScript 7.1.1-rc (`tsrs 7.1.0-rc.4`) compiler import graph, `jest --listTests`, scaling runs through `microsoft/vscode` (`17,365` source files), and a 60-commit `.ts` and `.sql` history fixture. Full tables live on the [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks).
 
-<img alt="4-agent headless A/B benchmark race on facebook/react" src="marketing/assets/gifs/four-agent-battle-royale.gif" width="1040" />
+<img alt="3-agent headless A/B benchmark race on grafana/grafana" src="marketing/assets/gifs/agent-battle-royale.gif" width="1040" />
 
 <img alt="Benchmark summary card: agent token reduction and finding accuracy, rendered from the benchmark data" src="public/og/benchmarks-card.png" width="1040" />
 
 <details>
-<summary><strong>1. Blast radius and covering tests on <code>Pipeline.ts</code></strong></summary>
+<summary><strong>1. Blast radius and covering tests on <code>FolderPath.tsx</code></strong></summary>
 
-- **Default search:** Searching filenames for `pipeline` test files misses all 19 real covering test suites. `Grep "Pipeline"` returns 26 false-positive files that only mention the name and misses 148 indirect callers importing through `Entrypoint/index.ts` or workspace package exports.
-- **`ast-codemap`:** Walks resolved AST and workspace `package.json` edges with pure barrel symbol filtering to return all `160 / 160` dependents (`0` false positives) and `19 / 19` Jest suites in one `443`-token `PreToolUse` note (`2.0 KB`).
+- **Default search:** Searching filenames for `folderpath` test files finds only `1 / 29` real covering Jest suites (`4 / 29` via scoped `git grep`). Repo-wide `Grep "FolderPath"` returns `63` false-positive files (mostly Go/provisioning files that share the substring) and misses `41` indirect callers importing through intermediate views, components, and routes.
+- **`ast-codemap`:** Walks resolved AST, `tsconfig.json` `paths`/`baseUrl`, and workspace `package.json` edges with pure barrel symbol filtering to return all `57 / 57` dependents (`0` false positives) and `29 / 29` Jest suites in one `651`-token `PreToolUse` note (`2.4 KB`).
 - **Figures:** The [accuracy table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#itemized-5-task-accuracy-and-noise-breakdown) and [payload table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#1-single-call-payload-footprint-bytes--bpe-tokens) publish every count, recall score, byte size, and token figure.
 
 </details>
@@ -280,15 +280,15 @@ Graded against the TypeScript 6.0.3 compiler import graph, each package's `jest 
 <details>
 <summary><strong>2. Architecture hubs via weighted PageRank</strong></summary>
 
-- **Default search:** Matching `*index*` or `*Entrypoint*` filenames inside `babel-plugin-react-compiler/src` finds `3 / 10` of the files with the most direct importers.
-- **`ast-codemap`:** Weighted PageRank puts `7 / 10` top hubs in its first 10 results and returns stripped declaration outlines (`2,434` tokens vs. `378,667` tokens of raw source across 131 files).
+- **Default search:** Matching `*index*` or `*Entrypoint*` filenames inside `public/app/features/alerting/unified` finds `0 / 10` of the files with the most direct importers.
+- **`ast-codemap`:** Weighted PageRank puts `9 / 10` top hubs in its first 10 results and returns stripped declaration outlines (`2,359` tokens vs. `1,029,115` tokens of raw source across 1,013 files).
 
 </details>
 
 <details>
 <summary><strong>3. Non-code <code>.sql</code> co-changes and load-time cycles</strong></summary>
 
-- **Git co-changes:** Reads `.git` directly with `gix` and tracks `.sql`, `.proto`, and config co-changes across `git mv` renames (`6 / 6` planted pairs in `0.23 ms`, `0` false pairs).
+- **Git co-changes:** Reads `.git` directly with `gix` and tracks `.sql`, `.proto`, and config co-changes across `git mv` renames (`6 / 6` planted pairs in `0.53 ms`, `0` false pairs).
 - **Load-time cycles and boundaries:** Excludes `import type` statements (and Python `if TYPE_CHECKING:`) from cycle detection while enforcing `.codemap.toml` `[[boundaries]]` after every edit.
 
 </details>

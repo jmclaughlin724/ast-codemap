@@ -15,7 +15,7 @@ use codemap::{
 };
 
 pub const EDITED_FILE: &str =
-    "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts";
+    "public/app/features/alerting/unified/gma-rule-list/rule-row/FolderPath.tsx";
 
 pub struct HookInputs {
     session_start: String,

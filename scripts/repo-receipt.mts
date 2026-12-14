@@ -12,10 +12,12 @@ import { PALETTE, brandMark } from "./image-theme.ts";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import {
   FONT_FAMILIES,
+  GRAFANA_CORPUS,
   MAX_OUTPUT_BYTES,
   MONO,
-  REACT_CORPUS,
   REPO_ROOT,
+  VSCODE_CORPUS,
+  VSCODE_REPO,
   readBrandIcons,
   readGitHubRepository,
   readVisualWidgets,
@@ -193,8 +195,11 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
   if (resolvedDir === realpathSync(REPO_ROOT) || repoName === GITHUB.repo) {
     slug = GITHUB.repo;
     repoLabel = `${GITHUB.owner}/${GITHUB.repo}`;
-  } else if (existsSync(REACT_CORPUS) && resolvedDir === realpathSync(REACT_CORPUS)) {
+  } else if (existsSync(GRAFANA_CORPUS) && resolvedDir === realpathSync(GRAFANA_CORPUS)) {
     repoLabel = readVisualWidgets().corpus.repo;
+    slug = repoLabel.replaceAll("/", "-");
+  } else if (existsSync(VSCODE_CORPUS) && resolvedDir === realpathSync(VSCODE_CORPUS)) {
+    repoLabel = VSCODE_REPO;
     slug = repoLabel.replaceAll("/", "-");
   }
   assertReceiptCounts(map.indexed_files, tracked, repoLabel);
@@ -308,10 +313,12 @@ export function formatCouplingLabel(a: string, b: string, maxChars = 36): string
   return `${clampName(basename(a))}${separator}${clampName(basename(b))}`;
 }
 
+export type ReceiptPreset = "grafana" | "vscode";
+
 export interface ReceiptCliOptions {
   help: boolean;
   allPresets: boolean;
-  preset: "react" | undefined;
+  preset: ReceiptPreset | undefined;
   targetDir: string | undefined;
 }
 
@@ -326,19 +333,23 @@ export function parseReceiptArgs(argv: readonly string[]): ReceiptCliOptions {
       preset: { type: "string" },
     },
   });
-  if (values.preset !== undefined && values.preset !== "react") {
-    throw new Error(`Unknown --preset ${values.preset}; the only preset is "react".`);
+  let preset: ReceiptPreset | undefined;
+  if (values.preset !== undefined) {
+    if (values.preset !== "grafana" && values.preset !== "vscode") {
+      throw new Error(`Unknown --preset ${values.preset}; expected "grafana" or "vscode".`);
+    }
+    preset = values.preset;
   }
   if (positionals.length > 1) {
     throw new Error(`Expected at most one repository path, got ${String(positionals.length)}.`);
   }
-  if ((values["all-presets"] || values.preset !== undefined) && positionals.length > 0) {
+  if ((values["all-presets"] || preset !== undefined) && positionals.length > 0) {
     throw new Error("Cannot combine --preset/--all-presets with a positional repository path.");
   }
   return {
     help: values.help,
     allPresets: values["all-presets"],
-    preset: values.preset,
+    preset,
     targetDir: positionals[0],
   };
 }
@@ -486,10 +497,10 @@ function buildReceiptCard(r: ReceiptData) {
                             fontSize: 19,
                             fontWeight: 600,
                           }),
-                          text(compactPath(h.path, 22), {
+                          text(compactPath(h.path, 35), {
                             color: PALETTE.ink,
                             fontFamily: MONO,
-                            fontSize: 19,
+                            fontSize: 17,
                             fontWeight: 600,
                           }),
                         ],
@@ -529,10 +540,10 @@ function buildReceiptCard(r: ReceiptData) {
                     fontWeight: 600,
                     letterSpacing: "0.06em",
                   }),
-                  text(compactPath(r.hotspot?.path, 24), {
+                  text(compactPath(r.hotspot?.path, 28), {
                     color: PALETTE.ink,
                     fontFamily: MONO,
-                    fontSize: 22,
+                    fontSize: 20,
                     fontWeight: 600,
                   }),
                   text(
@@ -581,7 +592,7 @@ function buildReceiptCard(r: ReceiptData) {
                   text(
                     r.coupling
                       ? `${String(r.coupling.degree)}% coupled · ${String(r.coupling.shared)} commits`
-                      : r.health.codeowners,
+                      : `CODEOWNERS: ${r.health.codeowners}`,
                     {
                       color: PALETTE.muted,
                       fontFamily: MONO,
@@ -647,13 +658,20 @@ async function main(): Promise<void> {
   const opts = parseReceiptArgs(process.argv.slice(2));
   if (opts.help) {
     console.log(
-      "Usage: oxnode ./scripts/repo-receipt.mts [--all-presets | --preset react | <repo-dir>]",
+      "Usage: oxnode ./scripts/repo-receipt.mts [--all-presets | --preset grafana | --preset vscode | <repo-dir>]",
     );
     return;
   }
-  if ((opts.allPresets || opts.preset !== undefined) && !existsSync(join(REACT_CORPUS, ".git"))) {
+  const needGrafana = opts.allPresets || opts.preset === "grafana";
+  const needVscode = opts.allPresets || opts.preset === "vscode";
+  if (needGrafana && !existsSync(join(GRAFANA_CORPUS, ".git"))) {
     throw new Error(
-      `Missing ${join(REACT_CORPUS, ".git")} — run \`cargo run --release --example agent_vs_codemap\` to clone the pinned facebook/react corpus.`,
+      `Missing ${join(GRAFANA_CORPUS, ".git")} — run \`cargo run --release --example agent_vs_codemap\` to clone the pinned grafana/grafana corpus.`,
+    );
+  }
+  if (needVscode && !existsSync(join(VSCODE_CORPUS, ".git"))) {
+    throw new Error(
+      `Missing ${join(VSCODE_CORPUS, ".git")} — run \`npm run bench:resources\` to clone the pinned microsoft/vscode corpus.`,
     );
   }
   const fonts = await googleFonts(FONT_FAMILIES);
@@ -662,7 +680,12 @@ async function main(): Promise<void> {
     if (opts.allPresets) {
       await emitReceipt(fonts, collectLiveReceipt(REPO_ROOT));
     }
-    await emitReceipt(fonts, collectLiveReceipt(REACT_CORPUS));
+    if (needGrafana) {
+      await emitReceipt(fonts, collectLiveReceipt(GRAFANA_CORPUS));
+    }
+    if (needVscode) {
+      await emitReceipt(fonts, collectLiveReceipt(VSCODE_CORPUS));
+    }
     return;
   }
 

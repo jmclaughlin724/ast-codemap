@@ -495,6 +495,11 @@ await test("recorded third-party tool payloads validate against generated report
           root: "/projects/oxcgen",
           marketplaceSource: { sourceType: "local", source: "/projects/oxcgen" },
         },
+        {
+          name: "custom",
+          root: "/projects/custom",
+          marketplaceSource: { sourceType: "custom", source: "https://example.com/custom" },
+        },
       ],
     }),
     true,
@@ -524,20 +529,42 @@ await test("recorded third-party tool payloads validate against generated report
   );
   strictEqual(
     validateHyperfineExport({
-      schema_version: 1,
-      metadata: { hyperfine_version: "1.19.0" },
+      schema_version: 2,
+      metadata: {
+        hyperfine_version: "2.0.0",
+        start_time: "2026-12-14T00:00:00Z",
+        platform: { os: "Darwin", architecture: "arm64" },
+      },
+      primary_metric: "time_wall_clock",
       results: [
         {
           command: "codemap index",
           summary: {
-            time_wall_clock: { unit: "s", count: 5, mean: 0.1, median: 0.1, min: 0.09, max: 0.12 },
-            memory_peak_resident: {
-              unit: "B",
+            time_wall_clock: {
+              unit: "second",
               count: 5,
+              mean: 0.1,
+              stddev: 0.01,
+              median: 0.1,
+              min: 0.09,
+              max: 0.12,
+            },
+            memory_peak_resident: {
+              unit: "byte",
+              count: 1,
               mean: 1000,
+              stddev: null,
               median: 1000,
-              min: 900,
-              max: 1100,
+              min: 1000,
+              max: 1000,
+            },
+            cpu_cycles: {
+              count: 1,
+              mean: 5000,
+              stddev: null,
+              median: 5000,
+              min: 5000,
+              max: 5000,
             },
           },
         },
@@ -547,9 +574,9 @@ await test("recorded third-party tool payloads validate against generated report
   );
   strictEqual(
     validateHermesUsage({
-      estimated_cost_usd: 0.01,
-      cost_status: "estimated",
-      cost_source: "catalog",
+      estimated_cost_usd: null,
+      cost_status: "unknown",
+      cost_source: "none",
       input_tokens: 100,
       output_tokens: 50,
       cache_read_tokens: 20,
@@ -566,6 +593,7 @@ await test("recorded third-party tool payloads validate against generated report
       turn_exit_reason: "stop",
       failed: false,
       service_tier: null,
+      failure: "none",
     }),
     true,
   );
@@ -641,12 +669,8 @@ await test("every non-upstream third-party schema in schemas/reports/ is documen
     "claude-eval-case.schema.json",
     "claude-eval-results.schema.json",
     "claude-plugin-list.schema.json",
-    "codex-marketplace-list.schema.json",
     "go-list-package.schema.json",
-    "hermes-usage.schema.json",
-    "hyperfine-export.schema.json",
     "npm-package-manifest.schema.json",
-    "oxcgen-inspect.schema.json",
     "ruff-graph.schema.json",
   ]);
   const diskSchemas = globSync("*.schema.json", {

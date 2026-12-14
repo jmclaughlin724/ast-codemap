@@ -1,0 +1,18 @@
+┌──────────────────────────────────────────────────────────────────────────┐
+│ AST-CODEMAP REPO X-RAY RECEIPT · grafana/grafana                         │
+├──────────────────────────────────────────────────────────────────────────┤
+│ AST FILES: 17663   |   TRACKED: 25943                                    │
+│ 4 CLI CALLS: 15180 ms   |   LANGUAGES: TYPESCRIPT · GO · JAVASCRIPT      │
+├──────────────────────────────────────────────────────────────────────────┤
+│ TOP 5 PAGERANK ARCHITECTURAL HUBS                                        │
+│   #1 packages/grafana-data/src/index.ts (4463 direct · 8628 reach)       │
+│   #2 packages/grafana-schema/src/index.ts (902 direct · 8989 reach)      │
+│   #3 packages/grafana-ui/src/index.ts (2377 direct · 6126 reach)         │
+│   #4 packages/grafana-runtime/src/index.ts (1834 direct · 5933 reach)    │
+│   #5 grafana-data/src/types/dataFrame.ts (166 direct · 8872 reach)       │
+├──────────────────────────────────────────────────────────────────────────┤
+│ HOTSPOT: packages/grafana-data/src/index.ts -> 8628 deps · 334 tests     │
+├──────────────────────────────────────────────────────────────────────────┤
+│ HEALTH: 28 cycles · 0 boundary errs · 193 unresolved                     │
+│ Generate yours: codemap init --local && codemap map                      │
+└──────────────────────────────────────────────────────────────────────────┘

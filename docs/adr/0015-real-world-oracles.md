@@ -10,13 +10,13 @@ Accepted, 2026-12-11.
 
 ## Context
 
-The first oracle graded one target file of `facebook/react` and failed on nothing. A result from codemap is credible only when a tool that shares no code with codemap gives the same answer on real repositories, for every language and feature that the docs claim, and when a regression fails a command.
+The first oracle graded one target file of a single corpus and failed on nothing. A result from codemap is credible only when a tool that shares no code with codemap gives the same answer on real repositories, for every language and feature that the docs claim, and when a regression fails a command.
 
 ## Decisions
 
 ### Corpora
 
-- `scripts/corpora.mts` owns the pinned corpora beside `facebook/react`: `psf/requests` (Python, a CODEOWNERS file), `junegunn/fzf` (Go), `BurntSushi/ripgrep` (Rust) and `cli/cli` (Go, a CODEOWNERS file of 11 rules). Each is a full clone at a pinned commit in `target/bench/<name>`; a shallow clone or another commit is an error, because history and every figure depend on the commit.
+- `scripts/corpora.mts` owns the pinned polyglot corpora beside `grafana/grafana` (primary TypeScript + Go + Jest monorepo oracle and headless agent benchmark) and `microsoft/vscode` (large-scale TypeScript + Rust resource and differential-sync tier): `psf/requests` (Python, a CODEOWNERS file), `junegunn/fzf` (Go), `BurntSushi/ripgrep` (Rust) and `cli/cli` (Go, a CODEOWNERS file of 11 rules). Each is a full clone at a pinned commit in `target/bench/<name>`; a shallow clone or another commit is an error, because history and every figure depend on the commit.
 - `cli/cli` requires Go 1.27 (`go.mod`), so its packages are not listed with the installed toolchain; `fzf` (Go 1.23) is the Go import corpus, and `cli/cli` serves history and CODEOWNERS, which need no Go toolchain.
 
 ### Oracles
@@ -29,7 +29,7 @@ The first oracle graded one target file of `facebook/react` and failed on nothin
 
 ### What the oracles measure
 
-- `edges_parsed_importers` and `sampled.transitive_dependents_parsed_importers` grade only importers that codemap parsed, because codemap reports 914 of react's 4,447 source files unparsed: 841 with the reason `flow`, a decision of 2026-12-09 ("Keep oxc only"), and 73 with the reason `syntax error`. `codemap_unparsed_files` and each symbol query's `false_negatives_in_unparsed_files` name those files.
+- `edges_parsed_importers` and `sampled.transitive_dependents_parsed_importers` grade only importers that codemap parsed (on `grafana/grafana`, codemap parses 100% of JS/TS files with 0 unparsed files). `codemap_unparsed_files` and each symbol query's `false_negatives_in_unparsed_files` name any unparsed files.
 - Covering tests are graded against each package's own `jest --listTests`; codemap applies Jest's default `testMatch` and reads no Jest configuration (`docs/usage-guide.mdx`), so a helper under `__tests__` that a package's `testPathIgnorePatterns` excludes counts against codemap.
 - Coupling degrees differ by one where codemap follows renames (`git log --follow`) and code-maat does not; both compute `floor(200 * shared / (revs_a + revs_b))`.
 

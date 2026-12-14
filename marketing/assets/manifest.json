@@ -1,85 +1,85 @@
 {
   "version": "0.5.3",
-  "benchmarks_sha256": "625c1fe7ef2fb40763e4b23278b62d0fb7d371070bbce6b349da4d1d86a3c09e",
-  "visual_widgets_sha256": "672e639e598ae2eb300f599c0be385e82e1539b1428189bbf6c59d4a606adb37",
-  "oracle_sha256": "6d390ffe5cbe200484759bd2a81e97dd7a162b950d798b6b6d4fd29f48f2e4b9",
+  "benchmarks_sha256": "67da291dda56a06cf15c6d625a21b39be6084398fa3ffcb8d398f70dfc951f16",
+  "visual_widgets_sha256": "ea8899a79b248f88574399144fc36d4c5e855591e9473235ed772f431ba4a76b",
+  "oracle_sha256": "af6a78d6870475861a8d680d996fc6717347c1b94cb17055937d9b25fa5ee5fb",
   "config_sha256": "adda2eb6307892533c754a5a35cfafd4f1246be102e0354fbfd973ab453189b8",
   "images": [
     {
       "file": "images/01-anatomy-missed-blast-radius.png",
       "width": 1600,
       "height": 900,
-      "bytes": 95175
+      "bytes": 97503
     },
     {
-      "file": "images/02-headless-4-agent-scorecard.png",
+      "file": "images/02-headless-agent-scorecard.png",
       "width": 1600,
       "height": 900,
-      "bytes": 93507
+      "bytes": 102353
     },
     {
       "file": "images/03-codemap-vs-lsp-grep-rag.png",
       "width": 1600,
       "height": 900,
-      "bytes": 96713
+      "bytes": 97090
     },
     {
       "file": "images/04-ecosystem-architecture.png",
       "width": 1600,
       "height": 900,
-      "bytes": 99663
+      "bytes": 99485
     },
     {
       "file": "images/05-terminal-shot-pretooluse-hook.png",
       "width": 1600,
       "height": 900,
-      "bytes": 75909
+      "bytes": 78222
     },
     {
       "file": "images/06-terminal-shot-sql-cross-lang.png",
       "width": 1600,
       "height": 900,
-      "bytes": 83430
+      "bytes": 83474
     },
     {
       "file": "images/07-terminal-shot-boundaries-toml.png",
       "width": 1600,
       "height": 900,
-      "bytes": 91474
+      "bytes": 91466
     },
     {
       "file": "images/linkedin-slide-01-hook.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 81179
+      "bytes": 81860
     },
     {
-      "file": "images/linkedin-slide-02-react-proof.png",
+      "file": "images/linkedin-slide-02-agent-proof.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 106217
+      "bytes": 107718
     },
     {
       "file": "images/linkedin-slide-03-guardrails.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 90051
+      "bytes": 89973
     },
     {
       "file": "images/linkedin-slide-04-local-rollout.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 84491
+      "bytes": 84719
     }
   ],
   "videos": [
     {
-      "file": "videos/agent-race-react-1080p.mp4",
+      "file": "videos/agent-race-grafana-1080p.mp4",
       "width": 1920,
       "height": 1080,
       "fps": 24,
       "duration_s": 25.96,
-      "bytes": 351339
+      "bytes": 363898
     },
     {
       "file": "videos/lifecycle-guardrails-square.mp4",
@@ -87,7 +87,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 18.25,
-      "bytes": 217847
+      "bytes": 223521
     },
     {
       "file": "videos/zero-touch-install-1080p.mp4",
@@ -95,15 +95,15 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 15.63,
-      "bytes": 260397
+      "bytes": 274290
     },
     {
-      "file": "videos/four-agent-battle-royale-1080p.mp4",
+      "file": "videos/agent-battle-royale-1080p.mp4",
       "width": 1920,
       "height": 1080,
       "fps": 24,
       "duration_s": 21.21,
-      "bytes": 350847
+      "bytes": 341054
     },
     {
       "file": "videos/polyglot-sql-cochange-1080p.mp4",
@@ -111,7 +111,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 18.71,
-      "bytes": 259937
+      "bytes": 258797
     },
     {
       "file": "videos/pagerank-context-crush-square.mp4",
@@ -119,7 +119,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 17.58,
-      "bytes": 170304
+      "bytes": 158942
     },
     {
       "file": "videos/vertical-short-grep-lie-9x16.mp4",
@@ -127,7 +127,7 @@
       "height": 1920,
       "fps": 24,
       "duration_s": 20.58,
-      "bytes": 233455
+      "bytes": 242169
     },
     {
       "file": "videos/vertical-short-context-9x16.mp4",
@@ -135,66 +135,76 @@
       "height": 1920,
       "fps": 24,
       "duration_s": 18.21,
-      "bytes": 228638
+      "bytes": 227906
     }
   ],
   "gifs": [
     {
-      "file": "gifs/agent-race-react.gif",
+      "file": "gifs/agent-race-grafana.gif",
       "width": 1040,
-      "bytes": 491897
+      "bytes": 460980
     },
     {
       "file": "gifs/lifecycle-guardrails-square.gif",
       "width": 760,
-      "bytes": 308641
+      "bytes": 321510
     },
     {
       "file": "gifs/zero-touch-install.gif",
       "width": 1040,
-      "bytes": 274417
+      "bytes": 277636
     },
     {
-      "file": "gifs/four-agent-battle-royale.gif",
+      "file": "gifs/agent-battle-royale.gif",
       "width": 1040,
-      "bytes": 421525
+      "bytes": 390318
     },
     {
       "file": "gifs/polyglot-sql-cochange.gif",
       "width": 1040,
-      "bytes": 305103
+      "bytes": 306181
     },
     {
       "file": "gifs/pagerank-context-crush-square.gif",
       "width": 760,
-      "bytes": 261241
+      "bytes": 247892
     }
   ],
   "documents": [
     {
       "file": "codemap-linkedin-carousel.pdf",
-      "bytes": 612135,
-      "sha256": "cf4cc1c4b6924201a81609fbba2227d413de1b87b6c89038b525d6e0efd80c59"
+      "bytes": 609007,
+      "sha256": "9ba4e506d9ed12130aa11ec3cd7709b9af589b21299c9b7896c5e94ae1ba8dbd"
     },
     {
       "file": "receipts/xray-receipt-ast-codemap.png",
-      "bytes": 53436,
-      "sha256": "b85eeda25f9f39689e137a21846cb5ca7e53e2a39fe4a5d71112f39fd8bc6d38"
+      "bytes": 84725,
+      "sha256": "22d8710fbc0e90b5000354837a7b6cf58c0db7f86a72721b667cb7c347d62323"
     },
     {
       "file": "receipts/xray-receipt-ast-codemap.txt",
       "bytes": 2440,
-      "sha256": "af9cae1d26f15ca4b1c9038dd73408fbc4291e15af5997df752c67c26ef343c5"
+      "sha256": "a1e2b880d735b62bd267601cb6090fe6d2f591490fa3e20a9f07eeade0f326c2"
     },
     {
-      "file": "receipts/xray-receipt-facebook-react.png",
-      "bytes": 49497,
-      "sha256": "7ef891830b6f17a72898afe1391bce859b278f75a03425b67e9d539f5dfc953f"
+      "file": "receipts/xray-receipt-grafana-grafana.png",
+      "bytes": 91270,
+      "sha256": "dfa11bd8c35b562d15cab978a61a8869f44932e52d0d0707807dc9fb312b3418"
     },
     {
-      "file": "receipts/xray-receipt-facebook-react.txt",
+      "file": "receipts/xray-receipt-grafana-grafana.txt",
       "bytes": 2357,
-      "sha256": "322fd82224e2334d2d6b6514edacfe84b6fb17f3dafd85e9e8f2b69ec5026adf"
+      "sha256": "908ce4397739bbbdd0d3890ba6941fec04001e8523c7624424f23ba6ac45a8e6"
+    },
+    {
+      "file": "receipts/xray-receipt-microsoft-vscode.png",
+      "bytes": 87504,
+      "sha256": "08d1cc1ae3adad8ed746c1fab895219b7721e191f85c8022dd8eef7dcd440746"
+    },
+    {
+      "file": "receipts/xray-receipt-microsoft-vscode.txt",
+      "bytes": 2357,
+      "sha256": "f8b09d019f2c836e8e239d287d12836ee4fa6fdb2676cb30afae93275f4e7a4e"
     }
   ]
 }

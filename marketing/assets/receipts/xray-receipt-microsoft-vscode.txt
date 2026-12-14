@@ -1,0 +1,18 @@
+┌──────────────────────────────────────────────────────────────────────────┐
+│ AST-CODEMAP REPO X-RAY RECEIPT · microsoft/vscode                        │
+├──────────────────────────────────────────────────────────────────────────┤
+│ AST FILES: 17343   |   TRACKED: 22640                                    │
+│ 4 CLI CALLS: 13151 ms   |   LANGUAGES: TYPESCRIPT · JAVASCRIPT · RUST    │
+├──────────────────────────────────────────────────────────────────────────┤
+│ TOP 5 PAGERANK ARCHITECTURAL HUBS                                        │
+│   #1 src/vs/base/common/lifecycle.ts (5227 direct · 10891 reach)         │
+│   #2 src/vs/nls.ts (2812 direct · 11035 reach)                           │
+│   #3 src/vs/base/common/errors.ts (1318 direct · 11004 reach)            │
+│   #4 src/vs/base/common/uri.ts (4323 direct · 10932 reach)               │
+│   #5 src/vs/base/common/platform.ts (1110 direct · 10989 reach)          │
+├──────────────────────────────────────────────────────────────────────────┤
+│ HOTSPOT: src/vs/base/common/lifecycle.ts -> 10891 deps · 414 tests       │
+├──────────────────────────────────────────────────────────────────────────┤
+│ HEALTH: 36 cycles · 0 boundary errs · 159 unresolved                     │
+│ Generate yours: codemap init --local && codemap map                      │
+└──────────────────────────────────────────────────────────────────────────┘

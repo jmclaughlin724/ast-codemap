@@ -15,37 +15,37 @@ import type { ReceiptData } from "./repo-receipt.mts";
 void describe("repo-receipt formatting and invariants", () => {
   void it("compacts long hub, hotspot, and co-change paths without slicing numeric suffixes", () => {
     const sample: ReceiptData = {
-      slug: "facebook-react",
-      repoLabel: "facebook/react",
+      slug: "grafana-grafana",
+      repoLabel: "grafana/grafana",
       subtitle: "Live local SQLite X-Ray",
       stats: [
-        { label: "AST FILES", value: "3674" },
-        { label: "TRACKED", value: "7280" },
+        { label: "AST FILES", value: "18472" },
+        { label: "TRACKED", value: "25943" },
         { label: "4 CLI CALLS", value: "543 ms" },
-        { label: "LANGUAGES", value: "TYPESCRIPT · JAVASCRIPT · RUST" },
+        { label: "LANGUAGES", value: "TYPESCRIPT · GO · JAVASCRIPT" },
       ],
       hubs: [
         {
           rank: 1,
-          path: "compiler/packages/snap/src/sprout/shared-runtime.ts",
+          path: "public/app/features/alerting/unified/mockApi.ts",
           importers: 546,
           transitive: 549,
         },
         {
           rank: 2,
-          path: "compiler/packages/babel-plugin-react-compiler/src/HIR/HIR.ts",
+          path: "public/app/features/alerting/unified/utils/constants.ts",
           importers: 51,
           transitive: 184,
         },
       ],
       hotspot: {
-        path: "compiler/packages/snap/src/sprout/shared-runtime.ts",
+        path: "public/app/features/alerting/unified/mockApi.ts",
         dependents: 549,
         tests: 32,
       },
       coupling: {
-        a: "compiler/packages/babel-plugin-react-compiler/src/HIR/BuildHIR.ts",
-        b: "compiler/packages/babel-plugin-react-compiler/src/HIR/PrintHIR.ts",
+        a: "public/app/features/alerting/unified/gma-rule-list/rule-row/FolderPath.tsx",
+        b: "public/app/features/alerting/unified/gma-rule-list/rule-row/FolderPath.test.tsx",
         degree: 87,
         shared: 42,
       },
@@ -101,10 +101,10 @@ void describe("repo-receipt formatting and invariants", () => {
 
   void it("rejects indexed_files > tracked_files and subdirectory targets", () => {
     assert.throws(
-      () => assertReceiptCounts(3674, 236, "facebook/react"),
+      () => assertReceiptCounts(18472, 236, "grafana/grafana"),
       (err: unknown) => err instanceof Error && err.message.includes("exceeds git tracked files"),
     );
-    assert.doesNotThrow(() => assertReceiptCounts(3674, 7280, "facebook/react"));
+    assert.doesNotThrow(() => assertReceiptCounts(18472, 25943, "grafana/grafana"));
     assert.throws(
       () => validateReceiptRepo(join(REPO_ROOT, "scripts")),
       (err: unknown) => err instanceof Error && err.message.includes("not a git repository root"),
@@ -119,16 +119,23 @@ void describe("repo-receipt formatting and invariants", () => {
       preset: undefined,
       targetDir: undefined,
     });
-    assert.deepEqual(parseReceiptArgs(["--preset", "react"]), {
+    assert.deepEqual(parseReceiptArgs(["--preset", "grafana"]), {
       help: false,
       allPresets: false,
-      preset: "react",
+      preset: "grafana",
+      targetDir: undefined,
+    });
+    assert.deepEqual(parseReceiptArgs(["--preset", "vscode"]), {
+      help: false,
+      allPresets: false,
+      preset: "vscode",
       targetDir: undefined,
     });
     assert.throws(() => parseReceiptArgs(["--unknown-flag"]));
     assert.throws(
       () => parseReceiptArgs(["--preset", "nope"]),
-      (err: unknown) => err instanceof Error && err.message.includes('the only preset is "react"'),
+      (err: unknown) =>
+        err instanceof Error && err.message.includes('expected "grafana" or "vscode"'),
     );
     assert.throws(() => parseReceiptArgs(["--all-presets", "/tmp/repo"]));
     assert.equal(formatCouplingLabel("src/a.ts", "src/b.ts"), "a.ts <-> b.ts");

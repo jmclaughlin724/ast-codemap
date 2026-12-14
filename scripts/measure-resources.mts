@@ -11,23 +11,21 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { ValidateFunction } from "ajv";
 import { format } from "oxfmt";
+import type { HyperfineExport } from "../docs/_generated/types/hyperfine-export.schema.ts";
 import { codemapVersion } from "./codemap-queries.mts";
 import { BENCH_ROOT, CODEMAP_BIN, corpusByName, corpusDir, ensureCorpus } from "./corpora.mts";
 import {
+  GRAFANA_CORPUS,
   MAX_OUTPUT_BYTES,
-  REACT_CORPUS,
   REPO_ROOT,
+  VSCODE_COMMIT,
+  VSCODE_CORPUS,
+  VSCODE_REPO,
   readVisualWidgets,
 } from "./generated-inputs.mts";
 import { indexFile } from "./index-snapshot.mts";
 import { mapPooled } from "./oracle-graph.mts";
-import type {
-  HyperfineExport,
-  McpLatency,
-  ResourceRuns,
-  ResourceTier,
-  ResourcesReport,
-} from "./report-types.ts";
+import type { McpLatency, ResourceRuns, ResourceTier, ResourcesReport } from "./report-types.ts";
 import {
   ajv2020,
   validateDiagnostics,
@@ -66,10 +64,57 @@ function pinned(name: string): TierCorpus {
   return { name, repo: corpus.repo, commit: corpus.commit, root: corpusDir(corpus) };
 }
 
+function ensureShallowCorpus(dir: string, repo: string, commit: string): void {
+  if (!existsSync(join(dir, ".git"))) {
+    mkdirSync(dir, { recursive: true });
+    execFileSync("git", ["init", "-q", dir]);
+    execFileSync("git", [
+      "-C",
+      dir,
+      "fetch",
+      "-q",
+      "--depth",
+      "1",
+      `https://github.com/${repo}`,
+      commit,
+    ]);
+    execFileSync("git", [
+      "-C",
+      dir,
+      "-c",
+      "advice.detachedHead=false",
+      "-c",
+      "filter.lfs.smudge=",
+      "-c",
+      "filter.lfs.process=",
+      "-c",
+      "filter.lfs.required=false",
+      "checkout",
+      "-q",
+      "FETCH_HEAD",
+    ]);
+  }
+  const head = execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  if (head !== commit) {
+    throw new Error(
+      `${dir} is at ${head}, not ${commit}; remove it so the pinned commit is fetched`,
+    );
+  }
+  if (!existsSync(join(dir, ".codemap.toml"))) {
+    execFileSync(CODEMAP_BIN, ["init", "--root", dir], { stdio: ["ignore", "ignore", "inherit"] });
+  }
+}
+
 function tiers(): Tier[] {
-  const react = readVisualWidgets().corpus;
-  if (!existsSync(join(REACT_CORPUS, ".git"))) {
-    throw new Error(`${REACT_CORPUS} is missing; cargo bench --bench codemap fetches it`);
+  const widgets = readVisualWidgets();
+  const grafana = widgets.corpus;
+  if (!existsSync(join(GRAFANA_CORPUS, ".git"))) {
+    throw new Error(`${GRAFANA_CORPUS} is missing; cargo bench --bench codemap fetches it`);
+  }
+  ensureShallowCorpus(VSCODE_CORPUS, VSCODE_REPO, VSCODE_COMMIT);
+  const primarySymbol = widgets.symbols[0]?.query;
+  if (primarySymbol === undefined) {
+    throw new Error("visual-widgets.json records no symbol query");
   }
   return [
     {
@@ -85,13 +130,22 @@ function tiers(): Tier[] {
       symbol: "search",
     },
     {
-      name: "react",
-      repo: react.repo,
-      commit: react.commit,
-      root: REACT_CORPUS,
-      edited: "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts",
+      name: "vscode",
+      repo: VSCODE_REPO,
+      commit: VSCODE_COMMIT,
+      root: VSCODE_CORPUS,
+      edited: "src/vs/workbench/contrib/terminal/common/terminalEnvironment.ts",
       appended: "export const resourceBench%s = 1;",
-      symbol: "compileProgram",
+      symbol: "DisposableStore",
+    },
+    {
+      name: "grafana",
+      repo: grafana.repo,
+      commit: grafana.commit,
+      root: GRAFANA_CORPUS,
+      edited: widgets.blast_radius.path,
+      appended: "export const resourceBench%s = 1;",
+      symbol: primarySymbol,
     },
   ];
 }
@@ -151,14 +205,18 @@ function hyperfine(
   if (result === undefined) {
     throw new Error(`${exported} holds no result`);
   }
-  const wall = result.summary.time_wall_clock;
+  const wall = result.summary["time_wall_clock"];
+  const rss = result.summary["memory_peak_resident"];
+  if (wall === undefined || rss === undefined) {
+    throw new Error(`${exported} omitted time_wall_clock or memory_peak_resident summary`);
+  }
   return {
     command: command.replaceAll(`${REPO_ROOT}/`, "./").replaceAll(REPO_ROOT, "."),
     runs: wall.count,
     wall_ms_median: wall.median * 1000,
     wall_ms_min: wall.min * 1000,
     wall_ms_max: wall.max * 1000,
-    peak_rss_bytes_max: result.summary.memory_peak_resident.max,
+    peak_rss_bytes_max: rss.max,
   };
 }
 

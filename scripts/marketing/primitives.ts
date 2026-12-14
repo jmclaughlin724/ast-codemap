@@ -99,6 +99,7 @@ export function cardFooter(
       fontFamily: MONO,
       fontSize,
       fontWeight: 600,
+      flexShrink: 0,
     }),
   );
   return container({
@@ -260,10 +261,10 @@ export function agentTile(c: AgentFigures, dims: TileDims): ContainerNode {
                 fontWeight: 700,
                 letterSpacing: "-0.03em",
               }),
-              pill(`${c.speedup}× faster`, {
-                color: PALETTE.green,
-                bg: PALETTE.greenTint,
-                border: PALETTE.greenBorder,
+              pill(c.speedLabel, {
+                color: c.faster ? PALETTE.green : PALETTE.amber,
+                bg: c.faster ? PALETTE.greenTint : PALETTE.amberTint,
+                border: c.faster ? PALETTE.greenBorder : PALETTE.amberBorder,
                 fontSize: dims.pill,
                 padX: 14,
                 padY: 6,
@@ -274,7 +275,10 @@ export function agentTile(c: AgentFigures, dims: TileDims): ContainerNode {
       }),
       container({
         style: { display: "flex", flexDirection: "column", gap: 10 },
-        children: [bar(100, PALETTE.barDef, dims.bar), bar(c.codemapPct, PALETTE.brand, dims.bar)],
+        children: [
+          bar(c.defaultPct, PALETTE.barDef, dims.bar),
+          bar(c.codemapPct, PALETTE.brand, dims.bar),
+        ],
       }),
       text(c.proof, { color: PALETTE.muted, fontFamily: MONO, fontSize: 23, fontWeight: 600 }),
     ],

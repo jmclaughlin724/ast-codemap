@@ -89,7 +89,7 @@ function sampleBenchReport(): BenchReport {
   return {
     generated_at: "2026-12-11T00:00:00Z",
     corpus: {
-      repo: "facebook/react",
+      repo: "grafana/grafana",
       commit: "abc123",
       indexed_files: 100,
     },
@@ -137,7 +137,6 @@ function sampleBenchReport(): BenchReport {
     },
     agents: {
       claude: sampleAgent("claude"),
-      codex: sampleAgent("codex"),
       antigravity: sampleAgent("antigravity"),
       hermes: sampleAgent("hermes"),
     },
@@ -146,7 +145,7 @@ function sampleBenchReport(): BenchReport {
 
 const SAMPLE_WIDGETS: VisualWidgets = {
   corpus: {
-    repo: "facebook/react",
+    repo: "grafana/grafana",
     commit: "abc123",
     indexed_files: 100,
     index_db_bytes: 1024,
@@ -219,12 +218,12 @@ void test("verifyBenchmarks validates committed snapshot invariants and verifyFr
   });
 
   const historicalQuota = sampleBenchReport();
-  if (historicalQuota.agents.codex !== undefined) {
-    historicalQuota.agents.codex.completed_task_count = 2;
-    historicalQuota.agents.codex.note = "Quota cap reached on symbol_lookup.";
-    if (historicalQuota.agents.codex.tasks.symbol_lookup !== undefined) {
-      historicalQuota.agents.codex.tasks.symbol_lookup.quota_limited = true;
-      historicalQuota.agents.codex.tasks.symbol_lookup.codemap = null;
+  if (historicalQuota.agents.hermes !== undefined) {
+    historicalQuota.agents.hermes.completed_task_count = 2;
+    historicalQuota.agents.hermes.note = "Quota cap reached on symbol_lookup.";
+    if (historicalQuota.agents.hermes.tasks.symbol_lookup !== undefined) {
+      historicalQuota.agents.hermes.tasks.symbol_lookup.quota_limited = true;
+      historicalQuota.agents.hermes.tasks.symbol_lookup.codemap = null;
     }
   }
   assert.doesNotThrow(() => {
@@ -238,9 +237,9 @@ void test("verifyBenchmarks validates committed snapshot invariants and verifyFr
   );
 
   const partialBreakdown = sampleBenchReport();
-  const codexBlast = partialBreakdown.agents.codex?.tasks.blast_radius?.codemap;
-  if (codexBlast !== undefined && codexBlast !== null) {
-    delete codexBlast.fresh_input_tokens;
+  const hermesBlast = partialBreakdown.agents.hermes?.tasks.blast_radius?.codemap;
+  if (hermesBlast !== undefined && hermesBlast !== null) {
+    delete hermesBlast.fresh_input_tokens;
   }
   assert.throws(
     () => {

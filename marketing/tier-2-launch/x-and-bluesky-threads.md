@@ -6,41 +6,40 @@
 
 ## 1. Primary 6-Post X Launch Thread (Every post verified `< 280` chars)
 
-### Post 1 — Attach `marketing/assets/videos/agent-race-react-1080p.mp4`
+### Post 1 — Attach `marketing/assets/videos/agent-race-grafana-1080p.mp4`
 
-_(243 chars — NO external link)_
+_(246 chars — NO external link)_
 
 ```text
-We headlessly A/B benchmarked 4 AI coding agents on facebook/react.
+We headlessly A/B benchmarked 3 AI coding agents on grafana/grafana.
 
-Default Grep missed most of Pipeline.ts's blast radius and Glob found none of its covering test suites.
+Default Grep missed most of FolderPath.tsx's blast radius and Glob missed almost every covering Jest suite.
 
 So I built ast-codemap: 1 local Rust + SQLite binary. Watch the race:
 ```
 
 ### Post 2 — Attach `marketing/assets/images/01-anatomy-missed-blast-radius.png`
 
-_(265 chars)_
+_(259 chars)_
 
 ```text
 Why does Grep fail so badly on real monorepos?
 
-Most of Pipeline.ts's dependents import through Entrypoint/index.ts barrels or workspace exports — they never mention "Pipeline" in text.
+Most of FolderPath.tsx's dependents import through intermediate layers and barrels — they never mention "FolderPath" in text, while Go files match by accident.
 
-ast-codemap resolves real AST edges & returns the dependents + covering tests they reach.
+ast-codemap resolves real AST edges + tests.
 ```
 
-### Post 3 — Attach `marketing/assets/images/02-headless-4-agent-scorecard.png`
+### Post 3 — Attach `marketing/assets/images/02-headless-agent-scorecard.png`
 
-_(265 chars)_
+_(243 chars)_
 
 ```text
-Headless A/B results across 4 harnesses on facebook/react:
+Headless A/B results across 3 harnesses on grafana/grafana:
 
-• Nous Hermes: far fewer tokens · faster
-• Claude Code (Opus): far fewer turns
-• OpenAI Codex: biggest savings on Blast Radius
-• Antigravity: biggest savings on Blast Radius
+• Claude Code: far fewer turns & tokens · much faster
+• Google Antigravity: fewer tokens · faster · complete recall
+• Nous Hermes: far fewer tokens · faster · higher recall
 ```
 
 ### Post 4 — Attach `marketing/assets/images/03-codemap-vs-lsp-grep-rag.png`
@@ -73,10 +72,10 @@ One local Rust binary (#![forbid(unsafe_code)], 0 cloud bytes):
 
 ### Post 6 — Links & Install CTA _(no attachment needed — lets OG card unfurl or stay crisp)_
 
-_(248 chars)_
+_(252 chars)_
 
 ```text
-MIT open source, prebuilt binaries (macOS/Linux/Win), and reproducible React benchmarks (`cargo run --release --example agent_vs_codemap`):
+MIT open source, prebuilt binaries (macOS/Linux/Win), and reproducible Grafana benchmarks (`cargo run --release --example agent_vs_codemap`):
 
 GitHub: https://github.com/jmclaughlin724/ast-codemap
 Benchmarks: https://jmclaughlin724.github.io/ast-codemap/benchmarks
@@ -88,9 +87,9 @@ Quick CLI: `cargo install ast-codemap`
 
 ## 2. Bluesky 6-Post Launch Thread (`< 300` graphemes each)
 
-- **Post 1** _(attach `agent-race-react-1080p.mp4`)_: Same as X Post 1.
+- **Post 1** _(attach `agent-race-grafana-1080p.mp4`)_: Same as X Post 1.
 - **Post 2** _(attach `01-anatomy-missed-blast-radius.png`)_: Same as X Post 2.
-- **Post 3** _(attach `02-headless-4-agent-scorecard.png`)_: Same as X Post 3.
+- **Post 3** _(attach `02-headless-agent-scorecard.png`)_: Same as X Post 3.
 - **Post 4** _(attach `03-codemap-vs-lsp-grep-rag.png`)_: Same as X Post 4.
 - **Post 5** _(attach `04-ecosystem-architecture.png`)_: Same as X Post 5.
 - **Post 6** _(link card to `https://github.com/jmclaughlin724/ast-codemap`)_:
@@ -134,10 +133,10 @@ _(Reply with link: `https://github.com/jmclaughlin724/ast-codemap` — tag Oxc /
 
 ### Day +10 — GitHub Actions CI Boundary Gate Post
 
-_(251 chars)_
+_(255 chars)_
 
 ```text
-facebook/react has many TypeScript `import type` statements that trip naive cycle checkers.
+grafana/grafana has thousands of TypeScript `import type` statements that trip naive cycle checkers.
 
 `codemap diagnostics` separates load-time edges from type-only imports and enforces `.codemap.toml` `[[boundaries]]` — locally and in GitHub Actions PR gates.
 ```
