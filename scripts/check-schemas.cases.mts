@@ -22,6 +22,9 @@ import {
   validateAntigravityPostInvocationOutput,
   validateAntigravityPostToolUseInput,
   validateAntigravityPostToolUseOutput,
+  validateAntigravityStopInput,
+  validateAntigravityStopOutput,
+  validateAntigravityWriteFileArgs,
   validateBashToolResponse,
   validateCargoLock,
   validateCargoMetadata,
@@ -160,6 +163,27 @@ await test("Antigravity edit_file schema accepts both single-edit and multi-edit
     validateAntigravityPostToolUseOutput({ additionalContext: "rejected by protojson" }),
     false,
   );
+  strictEqual(validateAntigravityWriteFileArgs({ Path: "src/a.ts", Content: "x" }), true);
+  strictEqual(validateAntigravityWriteFileArgs({ Content: "x" }), false);
+  strictEqual(
+    validateAntigravityStopInput({
+      hookEventName: "Stop",
+      cwd: "/repo",
+      conversationId: "conv-1",
+      executionNum: 1,
+      terminationReason: "NO_TOOL_CALL",
+      fullyIdle: true,
+      continuationActive: false,
+    }),
+    true,
+  );
+  strictEqual(validateAntigravityStopOutput({}), true);
+  strictEqual(
+    validateAntigravityStopOutput({ decision: "continue", reason: "fix clippy errors" }),
+    true,
+  );
+  strictEqual(validateAntigravityStopOutput({ decision: "block", reason: "invalid" }), false);
+  strictEqual(validateAntigravityStopOutput({ decision: "continue", unknownKey: true }), false);
   strictEqual(
     validateSyncHookOutput({
       hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "ok" },
@@ -346,7 +370,27 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
       true,
     );
   }
+  const repoAgyRaw: unknown = JSON.parse(
+    readFileSync(join(REPO_ROOT, ".agents/hooks.json"), "utf8"),
+  );
+  strictEqual(validateAntigravityHooksManifest(repoAgyRaw), true);
+  if (validateAntigravityHooksManifest(repoAgyRaw)) {
+    const specs = Object.values(repoAgyRaw);
+    strictEqual(
+      specs.some((spec) => (spec.PostToolUse?.length ?? 0) > 0),
+      true,
+    );
+    strictEqual(
+      specs.some((spec) => (spec.PostInvocation?.length ?? 0) > 0),
+      true,
+    );
+    strictEqual(
+      specs.some((spec) => (spec.Stop?.length ?? 0) > 0),
+      true,
+    );
+  }
   const agyFiles = [
+    ".agents/hooks.json",
     "antigravity/ast-codemap/hooks.json",
     "antigravity/ast-codemap/plugin.json",
     "antigravity/ast-codemap/mcp_config.json",

@@ -109,14 +109,16 @@ function line(event: string, diagnostic: Diagnostic): string {
   return `[${event}/${diagnostic.source ?? "unknown"}#${String(diagnostic.code ?? "unknown")}] ${message}`;
 }
 
+export function formatReason(event: "PostToolUse" | "Stop", findings: Diagnostic[]): string {
+  const text = findings.map((diagnostic) => line(event, diagnostic)).join("\n\n");
+  const cut = "\n… (cut at 10,000 characters; run the command to see the rest)";
+  return text.length > REASON_LIMIT ? `${text.slice(0, REASON_LIMIT - cut.length)}${cut}` : text;
+}
+
 export function respond(event: "PostToolUse" | "Stop", findings: Diagnostic[]): void {
   if (findings.length === 0) {
     return;
   }
-  const text = findings.map((diagnostic) => line(event, diagnostic)).join("\n\n");
-  const cut = "\n… (cut at 10,000 characters; run the command to see the rest)";
-  const reason =
-    text.length > REASON_LIMIT ? `${text.slice(0, REASON_LIMIT - cut.length)}${cut}` : text;
-  const output: SyncHookJSONOutput = { decision: "block", reason };
+  const output: SyncHookJSONOutput = { decision: "block", reason: formatReason(event, findings) };
   process.stdout.write(`${JSON.stringify(output)}\n`);
 }

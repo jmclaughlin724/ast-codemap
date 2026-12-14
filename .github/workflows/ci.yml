@@ -71,7 +71,7 @@ jobs:
                 ;;
             esac
             case "$path" in
-              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|scripts/*|components/*|.claude/*|schemas/*|lint/*|tsconfig*.json|.oxlintrc.json|package.json|package-lock.json|docs/*.mdx|README.md|evals.yaml|.github/workflows/ci.yml)
+              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|scripts/*|components/*|.claude/*|.agents/hooks.json|schemas/*|lint/*|tsconfig*.json|.oxlintrc.json|package.json|package-lock.json|docs/*.mdx|README.md|evals.yaml|.github/workflows/ci.yml)
                 rust_ast_hit="true"
                 ;;
             esac
@@ -110,8 +110,8 @@ jobs:
           "$RUNNER_TEMP/actionlint/actionlint"
       - name: Audit workflows with zizmor
         run: zizmor --persona pedantic .github/workflows
-      - name: Check POSIX launcher and installer with shellcheck
-        run: shellcheck --severity=warning scripts/codemap scripts/install.sh
+      - name: Check POSIX launcher, installer, and pre-commit hook with shellcheck
+        run: shellcheck --severity=warning scripts/codemap scripts/install.sh .githooks/pre-commit
 
   rust:
     name: Rust (${{ matrix.os }})

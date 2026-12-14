@@ -405,6 +405,11 @@ function verifyUpstreamManifests(): void {
       ajv: ajvDraft07,
     },
     {
+      relPath: ".agents/hooks.json",
+      validate: validateAntigravityHooksManifest,
+      ajv: ajvDraft07,
+    },
+    {
       relPath: ".claude-plugin/marketplace.json",
       validate: validateClaudeCodeMarketplace,
       ajv: ajvDraft07,
@@ -1215,7 +1220,12 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
       runAsync("mcp-publisher", ["validate"]),
       runAsync("actionlint", []),
       runAsync("zizmor", ["--persona", "pedantic", ".github/workflows"]),
-      runAsync("shellcheck", ["--severity=warning", "scripts/codemap", "scripts/install.sh"]),
+      runAsync("shellcheck", [
+        "--severity=warning",
+        "scripts/codemap",
+        "scripts/install.sh",
+        ".githooks/pre-commit",
+      ]),
     ]);
     await VERIFY_DOCS_COMMANDS.reduce(
       (chain, [, [cmd, ...args]]) =>

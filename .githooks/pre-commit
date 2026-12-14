@@ -1,0 +1,46 @@
+#!/bin/sh
+set -eu
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+if [ -z "$staged" ]; then
+  exit 0
+fi
+
+has_rs=0
+has_js=0
+has_hooks=0
+has_plugin_hooks=0
+
+while IFS= read -r file; do
+  case "$file" in
+    *.rs) has_rs=1 ;;
+    *.ts|*.tsx|*.mts|*.cts|*.astro) has_js=1 ;;
+  esac
+  case "$file" in
+    .claude/hooks/*|.agents/hooks.json) has_hooks=1 ;;
+    claude/ast-codemap/hooks/hooks.json|codex/ast-codemap/hooks/hooks.json|antigravity/ast-codemap/hooks.json|scripts/generate-plugin-hooks.mts)
+      has_plugin_hooks=1
+      ;;
+  esac
+done <<EOF
+$staged
+EOF
+
+if [ "$has_rs" -eq 1 ]; then
+  cargo fmt --all -- --check
+fi
+
+npm run --silent format:check
+
+if [ "$has_js" -eq 1 ]; then
+  npm run --silent lint
+  npm run --silent typecheck
+fi
+
+if [ "$has_hooks" -eq 1 ]; then
+  npm run --silent hooks:generate -- --check
+fi
+
+if [ "$has_plugin_hooks" -eq 1 ]; then
+  npm run --silent check:plugin-hooks:manifests
+fi

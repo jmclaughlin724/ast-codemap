@@ -41,6 +41,7 @@
     "check:html": "html-validate \"dist/**/*.html\"",
     "check:docs-a11y": "oxnode ./scripts/check-docs-a11y.mts",
     "hooks:generate": "oxnode ./.claude/hooks/generate.mts",
+    "hooks:install": "git config core.hooksPath .githooks",
     "check:hooks": "oxnode ./.claude/hooks/generate.mts --check && node --test ./.claude/hooks/cases.generated.mts",
     "plugin-hooks:generate": "oxnode ./scripts/generate-plugin-hooks.mts",
     "check:plugin-hooks:manifests": "oxnode ./scripts/generate-plugin-hooks.mts --check",

@@ -383,6 +383,7 @@ function main(): void {
       rel === "components.ts" ||
       rel === ".claude/hooks/PostToolUse/index.mts" ||
       rel === ".claude/hooks/Stop/index.mts" ||
+      rel === ".claude/hooks/antigravity/index.mts" ||
       rel === ".claude/hooks/render.mts" ||
       rel.endsWith(".cases.mts") ||
       scriptCommandText.includes(rel) ||

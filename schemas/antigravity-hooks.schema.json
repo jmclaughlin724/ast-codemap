@@ -281,6 +281,71 @@
       "type": "object",
       "additionalProperties": false
     },
+    "AntigravityStopInput": {
+      "properties": {
+        "artifactDirectoryPath": {
+          "type": "string"
+        },
+        "continuationActive": {
+          "type": "boolean"
+        },
+        "conversationId": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "executionNum": {
+          "type": "number"
+        },
+        "fullyIdle": {
+          "type": "boolean"
+        },
+        "hookEventName": {
+          "const": "Stop",
+          "type": "string"
+        },
+        "lastUserInput": {
+          "type": "string"
+        },
+        "modelName": {
+          "type": "string"
+        },
+        "rootConversationId": {
+          "type": "string"
+        },
+        "terminationReason": {
+          "type": "string"
+        },
+        "transcriptPath": {
+          "type": "string"
+        },
+        "workspacePaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["cwd", "hookEventName"],
+      "type": "object"
+    },
+    "AntigravityStopOutput": {
+      "properties": {
+        "decision": {
+          "enum": ["", "continue"],
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "additionalProperties": false
+    },
     "AntigravitySystemMessage": {
       "properties": {
         "metadata": {

@@ -54,6 +54,15 @@ export interface AntigravityPostInvocationInput extends AntigravityCommonInput {
   initialNumSteps: number;
 }
 
+export interface AntigravityStopInput extends AntigravityCommonInput {
+  hookEventName: "Stop";
+  executionNum?: number;
+  terminationReason?: string;
+  error?: string;
+  fullyIdle?: boolean;
+  continuationActive?: boolean;
+}
+
 export interface AntigravitySystemMessage {
   systemMessage: string;
   metadata?: { [key: string]: unknown };
@@ -79,6 +88,11 @@ export interface AntigravityPostToolUseOutput {
 export interface AntigravityPostInvocationOutput {
   injectSteps?: AntigravityInjectStep[];
   terminationBehavior?: "" | "force_continue" | "terminate";
+}
+
+export interface AntigravityStopOutput {
+  decision?: "" | "continue";
+  reason?: string;
 }
 
 export interface AntigravityCommandHook {

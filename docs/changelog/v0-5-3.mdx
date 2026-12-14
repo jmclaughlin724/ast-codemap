@@ -1,0 +1,17 @@
+---
+title: 0.5.3
+description: "Antigravity repo hooks parity, versioned git pre-commit hook, revamped docs positioning, unpinned local marketplaces, and dogfood:sync fixes."
+type: changelog
+date: "2026-12-14T18:20:00Z"
+changelog:
+  version: 0.5.3
+  category: Improvements
+---
+
+A patch release adding Antigravity repository hook parity and a versioned git pre-commit guard alongside the revamped README and Blume documentation site, unpinned local marketplace manifests, `dogfood:sync` Codex detection fixes, and CI/Dependabot improvements.
+
+## Highlights
+
+- **Antigravity repo hooks & versioned git pre-commit guard**: Extended `schemas/antigravity-hooks.ts` and `schemas/antigravity-hooks.schema.json` with `AntigravityStopInput` and `AntigravityStopOutput`, updated `.claude/hooks/render.mts` to generate `.agents/hooks.json` and `.claude/hooks/antigravity/index.mts` from the same `PostToolUse` (`lint`, `format`) and `Stop` (`cargo-check`, `policy`, `typecheck`) actions as Claude Code (tested end-to-end in `npm run check:hooks`), and added a shellcheck-verified `.githooks/pre-commit` script (`npm run hooks:install`).
+- **README, Blume docs, and positioning revamp**: Rewrote `README.md` and the Blume docs site around absorbed context, mapped agent data points, and stopping context rot, split verified upstream schema and CLI compatibility notes into `docs/upstream-compatibility.mdx`, and aligned plugin and MCP tool descriptions.
+- **Unpinned local marketplaces, `dogfood:sync`, and CI/Dependabot hygiene**: Switched `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json` to unpinned local plugin paths, fixed git-vs-local Codex marketplace detection via `--json` in `dogfood:sync`, added Dependabot grouping and auto-merge workflows, and gated `check:hooks` on `rust`/`rust_ast` path changes in CI.

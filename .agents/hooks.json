@@ -1,0 +1,40 @@
+{
+  "ast-codemap-repo": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ../.claude/hooks/antigravity/index.mts PostToolUse",
+            "timeout": 60
+          }
+        ]
+      },
+      {
+        "matcher": "write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ../.claude/hooks/antigravity/index.mts PostToolUse",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "node ../.claude/hooks/antigravity/index.mts PostInvocation",
+        "timeout": 15
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ../.claude/hooks/antigravity/index.mts Stop",
+        "timeout": 300
+      }
+    ]
+  }
+}

@@ -19,6 +19,16 @@ import symbolSearchOutputSchema from "../docs/_generated/tools/symbol_search.out
 import type { AgentPluginsManifest } from "../docs/_generated/types/agent-plugin.schema.ts";
 import type { AgentPluginsMCPConfiguration } from "../docs/_generated/types/agent-plugins-mcp.schema.ts";
 import type { AntigravityHooksManifest } from "../docs/_generated/types/antigravity-hooks-manifest.schema.ts";
+import type {
+  AntigravityEditFileArgs,
+  AntigravityPostInvocationInput,
+  AntigravityPostInvocationOutput,
+  AntigravityPostToolUseInput,
+  AntigravityPostToolUseOutput,
+  AntigravityStopInput,
+  AntigravityStopOutput,
+  AntigravityWriteFileArgs,
+} from "../schemas/antigravity-hooks.ts";
 import type { AntigravityPluginManifest } from "../docs/_generated/types/antigravity-plugin.schema.ts";
 import type { ClaudePluginHooksManifest } from "../docs/_generated/types/claude-plugin-hooks.schema.ts";
 import type { ClaudeSyncHookOutput } from "../docs/_generated/types/claude-sync-hook-output.schema.ts";
@@ -128,20 +138,32 @@ export const validateSymbolSearch = ajv2020.compile<SymbolSearchOutput>(symbolSe
 export const validateAgentPlugin = ajv2020.compile<AgentPluginsManifest>(agentPluginSchema);
 export const validateAgentPluginsMcp =
   ajv2020.compile<AgentPluginsMCPConfiguration>(agentPluginsMcpSchema);
-export const validateAntigravityEditFileArgs = ajvDraft07.compile({
+export const validateAntigravityEditFileArgs = ajvDraft07.compile<AntigravityEditFileArgs>({
   $ref: "antigravity-hooks#/definitions/AntigravityEditFileArgs",
 });
-export const validateAntigravityPostToolUseInput = ajvDraft07.compile({
+export const validateAntigravityWriteFileArgs = ajvDraft07.compile<AntigravityWriteFileArgs>({
+  $ref: "antigravity-hooks#/definitions/AntigravityWriteFileArgs",
+});
+export const validateAntigravityPostToolUseInput = ajvDraft07.compile<AntigravityPostToolUseInput>({
   $ref: "antigravity-hooks#/definitions/AntigravityPostToolUseInput",
 });
-export const validateAntigravityPostToolUseOutput = ajvDraft07.compile({
-  $ref: "antigravity-hooks#/definitions/AntigravityPostToolUseOutput",
+export const validateAntigravityPostToolUseOutput =
+  ajvDraft07.compile<AntigravityPostToolUseOutput>({
+    $ref: "antigravity-hooks#/definitions/AntigravityPostToolUseOutput",
+  });
+export const validateAntigravityPostInvocationInput =
+  ajvDraft07.compile<AntigravityPostInvocationInput>({
+    $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationInput",
+  });
+export const validateAntigravityPostInvocationOutput =
+  ajvDraft07.compile<AntigravityPostInvocationOutput>({
+    $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationOutput",
+  });
+export const validateAntigravityStopInput = ajvDraft07.compile<AntigravityStopInput>({
+  $ref: "antigravity-hooks#/definitions/AntigravityStopInput",
 });
-export const validateAntigravityPostInvocationInput = ajvDraft07.compile({
-  $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationInput",
-});
-export const validateAntigravityPostInvocationOutput = ajvDraft07.compile({
-  $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationOutput",
+export const validateAntigravityStopOutput = ajvDraft07.compile<AntigravityStopOutput>({
+  $ref: "antigravity-hooks#/definitions/AntigravityStopOutput",
 });
 export const validateAntigravityHooksManifest = ajvDraft07.compile<AntigravityHooksManifest>(
   antigravityHooksManifestSchema,
