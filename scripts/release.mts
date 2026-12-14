@@ -59,6 +59,7 @@ import {
   validateClaudeCodePlugin,
   validateClaudePluginHooks,
   validateClaudePluginList,
+  validateCodexMarketplaceList,
   validateCodexPluginHooks,
   validateDiagnostics,
   validateGlamaServer,
@@ -1869,11 +1870,29 @@ function syncClaudePlugins(astVersion: string, oxcgenVersion: string): void {
   );
 }
 
+export function codexMarketplaceAction(
+  listedRaw: unknown,
+  name: string,
+): "upgrade" | "add" | "skip" {
+  if (!validateCodexMarketplaceList(listedRaw)) {
+    throw new Error(
+      `codex plugin marketplace list --json fails schema: ${ajvDraft07.errorsText(validateCodexMarketplaceList.errors)}`,
+    );
+  }
+  const entry = listedRaw.marketplaces.find((marketplace) => marketplace.name === name);
+  if (entry === undefined) {
+    return "add";
+  }
+  return entry.marketplaceSource?.sourceType === "git" ? "upgrade" : "skip";
+}
+
 function syncCodexPlugins(astVersion: string, oxcgenVersion: string): void {
   if (!hasCommand("codex")) {
     return;
   }
-  const marketplaces = execFileSync("codex", ["plugin", "marketplace", "list"], CAPTURE);
+  const marketplacesRaw: unknown = JSON.parse(
+    execFileSync("codex", ["plugin", "marketplace", "list", "--json"], CAPTURE),
+  );
   const codexMarketplaces: readonly {
     name: string;
     gitUrl: string;
@@ -1894,9 +1913,10 @@ function syncCodexPlugins(astVersion: string, oxcgenVersion: string): void {
     },
   ];
   for (const { name, gitUrl, pluginId, expectedVersion } of codexMarketplaces) {
-    if (lineListHasToken(marketplaces, name)) {
+    const action = codexMarketplaceAction(marketplacesRaw, name);
+    if (action === "upgrade") {
       execFileSync("codex", ["plugin", "marketplace", "upgrade", name], INHERIT);
-    } else {
+    } else if (action === "add") {
       execFileSync("codex", ["plugin", "marketplace", "add", gitUrl], INHERIT);
     }
     execFileSync("codex", ["plugin", "add", pluginId], INHERIT);

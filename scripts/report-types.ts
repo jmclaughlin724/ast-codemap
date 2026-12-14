@@ -318,6 +318,21 @@ export interface ClaudePluginListEntry {
 
 export type ClaudePluginList = ClaudePluginListEntry[];
 
+export interface CodexMarketplaceSource {
+  sourceType: "git" | "local";
+  source: string;
+}
+
+export interface CodexMarketplaceEntry {
+  name: string;
+  root: string;
+  marketplaceSource?: CodexMarketplaceSource | undefined;
+}
+
+export interface CodexMarketplaceList {
+  marketplaces: CodexMarketplaceEntry[];
+}
+
 export interface CargoMetadataPackage {
   name: string;
   manifest_path: string;

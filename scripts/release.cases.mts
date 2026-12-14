@@ -9,6 +9,7 @@ import {
   VERIFY_NPM_SCRIPTS,
   assertClaudePluginVersions,
   assertInstalledAgyVersions,
+  codexMarketplaceAction,
   cutWorkflowPlan,
   marketplacePinCommitMessage,
   mcpRegistryVersionUrl,
@@ -651,6 +652,30 @@ void test("dogfood:sync enforces fail-closed version checks across hosts and nev
       ),
     (err: unknown) => err instanceof Error && err.message.includes("is not enabled after sync"),
   );
+
+  const codexMarketplaces = {
+    marketplaces: [
+      {
+        name: "ast-codemap",
+        root: "/home/user/.codex/.tmp/marketplaces/ast-codemap",
+        marketplaceSource: {
+          sourceType: "git",
+          source: "https://github.com/jmclaughlin724/ast-codemap.git",
+        },
+      },
+      {
+        name: "oxcgen",
+        root: "/home/user/projects/oxcgen",
+        marketplaceSource: {
+          sourceType: "local",
+          source: "/home/user/projects/oxcgen",
+        },
+      },
+    ],
+  };
+  assert.equal(codexMarketplaceAction(codexMarketplaces, "ast-codemap"), "upgrade");
+  assert.equal(codexMarketplaceAction(codexMarketplaces, "oxcgen"), "skip");
+  assert.equal(codexMarketplaceAction(codexMarketplaces, "missing"), "add");
 
   const releaseScript = readFileSync(join(REPO_ROOT, "scripts", "release.mts"), "utf8");
   assert.equal(

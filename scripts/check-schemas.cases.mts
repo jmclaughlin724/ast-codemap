@@ -29,6 +29,7 @@ import {
   validateClaudeEvalResults,
   validateClaudePluginHooks,
   validateClaudePluginList,
+  validateCodexMarketplaceList,
   validateCodemapConfig,
   validateCodexPluginHooks,
   validateGlamaServer,
@@ -443,6 +444,18 @@ await test("recorded third-party tool payloads validate against generated report
     true,
   );
   strictEqual(
+    validateCodexMarketplaceList({
+      marketplaces: [
+        {
+          name: "oxcgen",
+          root: "/projects/oxcgen",
+          marketplaceSource: { sourceType: "local", source: "/projects/oxcgen" },
+        },
+      ],
+    }),
+    true,
+  );
+  strictEqual(
     validateAgyStreamEvent({
       event: "init",
       conversation_id: "c1",
@@ -584,6 +597,7 @@ await test("every non-upstream third-party schema in schemas/reports/ is documen
     "claude-eval-case.schema.json",
     "claude-eval-results.schema.json",
     "claude-plugin-list.schema.json",
+    "codex-marketplace-list.schema.json",
     "go-list-package.schema.json",
     "hermes-usage.schema.json",
     "hyperfine-export.schema.json",

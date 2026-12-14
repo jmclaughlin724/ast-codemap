@@ -56,6 +56,7 @@ import claudeBashResponseSchema from "../schemas/reports/claude-bash-response.sc
 import claudeEvalCaseSchema from "../schemas/reports/claude-eval-case.schema.json" with { type: "json" };
 import claudeEvalResultsSchema from "../schemas/reports/claude-eval-results.schema.json" with { type: "json" };
 import claudePluginListSchema from "../schemas/reports/claude-plugin-list.schema.json" with { type: "json" };
+import codexMarketplaceListSchema from "../schemas/reports/codex-marketplace-list.schema.json" with { type: "json" };
 import differentialReportSchema from "../schemas/reports/differential-sync.schema.json" with { type: "json" };
 import goListPackageSchema from "../schemas/reports/go-list-package.schema.json" with { type: "json" };
 import corpusOracleReportSchema from "../schemas/reports/corpus-oracle.schema.json" with { type: "json" };
@@ -82,6 +83,7 @@ import type {
   ClaudeEvalCase,
   ClaudeEvalResults,
   ClaudePluginList,
+  CodexMarketplaceList,
   DifferentialReport,
   GoListPackage,
   HermesUsage,
@@ -190,6 +192,9 @@ export const validateClaudeEvalResults =
   ajvDraft07.compile<ClaudeEvalResults>(claudeEvalResultsSchema);
 export const validateClaudePluginList =
   ajvDraft07.compile<ClaudePluginList>(claudePluginListSchema);
+export const validateCodexMarketplaceList = ajvDraft07.compile<CodexMarketplaceList>(
+  codexMarketplaceListSchema,
+);
 export const validateHermesUsage = ajvDraft07.compile<HermesUsage>(hermesUsageSchema);
 export const validateReleaseStamp = ajvDraft07.compile<ReleaseStamp>(releaseStampSchema);
 export const validateVisualWidgets = ajv2020.compile<VisualWidgets>(visualWidgetsSchema);
