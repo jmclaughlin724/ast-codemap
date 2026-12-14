@@ -10,7 +10,7 @@ related:
   - /benchmarks
 ---
 
-`codemap hook [--agent <claude|codex|antigravity>] <action>` reads lifecycle events from `stdin` and prints typed wire JSON for **Claude Code**, **OpenAI Codex**, or **Google Antigravity**. Nous Hermes Agent integrates through Model Context Protocol (MCP) tools and skills instead of shell hooks.
+`codemap hook [--agent <claude|codex|antigravity>] <action>` reads lifecycle events from `stdin` and emits bounded wire JSON for **Claude Code**, **OpenAI Codex**, or **Google Antigravity**. Instead of waiting for an agent to burn turns discovering scripts, hubs, callers, or broken imports through `Glob` and `Grep`, hooks push startup orientation once, inject a file's blast radius, tests, owners, and co-changes once per session before its first edit (`hook_seen`), and stay silent after edits unless the edit introduces a broken import or boundary violation. Nous Hermes Agent integrates through Model Context Protocol (MCP) tools and skills instead of shell hooks.
 
 <SpecStrip
   items={[

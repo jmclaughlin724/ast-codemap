@@ -1,11 +1,11 @@
 {
   "name": "ast-codemap",
-  "description": "Local Rust + SQLite dependency graph for AI coding agents: blast radius, covering tests, CODEOWNERS, and edit hooks.",
+  "description": "Local Rust + SQLite context engine: indexes AST imports, symbols, tests, manifests, CODEOWNERS, and git history to stop agent context rot.",
   "owner": { "name": "jmclaughlin724" },
   "plugins": [
     {
       "name": "ast-codemap",
-      "description": "Local Rust + SQLite dependency graph for AI coding agents: blast radius, covering tests, CODEOWNERS, and edit hooks.",
+      "description": "Local Rust + SQLite context engine: indexes AST imports, symbols, tests, manifests, CODEOWNERS, and git history to stop agent context rot.",
       "source": "./claude/ast-codemap"
     }
   ]

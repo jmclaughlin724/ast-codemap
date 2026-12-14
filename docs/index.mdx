@@ -1,6 +1,6 @@
 ---
-title: "ast-codemap: code graph for AI coding agents"
-description: Index your git repository's imports, tests, CODEOWNERS, and commit history into local SQLite so coding agents see blast radius before editing.
+title: "ast-codemap: context engine for coding agents"
+description: Local Rust + SQLite context engine that indexes AST imports, symbols, tests, manifests, CODEOWNERS, and git history to cut agent waste and context rot.
 mode: wide
 icon: compass
 sidebar:
@@ -14,46 +14,71 @@ sidebar:
   ariaLabel="Default Grep vs. ast-codemap on facebook/react"
 />
 
-## How one coding session works
+## What context `ast-codemap` absorbs
 
-`ast-codemap` (`codemap` CLI) runs as a single local Rust binary with no background daemon and no cloud service. Inside each git repository you opt in, it maintains one local SQLite database (`.codemap/index-v8.sqlite3`) and updates only changed files before answering any query.
+`ast-codemap` (`codemap` CLI) runs as a single local Rust binary with no background daemon and no cloud service. Inside each git repository you opt in (`codemap init --local` or `codemap init`), it absorbs seven classes of repository context into one local SQLite database (`.codemap/index-v8.sqlite3`) and keeps them fresh with a `mtime`/size + `blake3` incremental sync (`41.2 ms` median on unchanged `facebook/react`, 4,588 files):
 
-1. **Opt in per repository:** Install the CLI and plugin once globally, then run `codemap init --local` (gitignored) or `codemap init` (committed `.codemap.toml`) in a repo. In uninitialized repos, hooks exit silently.
-2. **Start a session:** On `SessionStart`, `codemap` checks file modification times, ranks core modules by import authority (weighted PageRank), and briefs your agent on branch state, runnable scripts, top hubs, and existing diagnostics.
-3. **Edit a file safely:** Before the first edit (`PreToolUse`), `codemap` injects that file's direct and transitive dependents, covering test suites, `CODEOWNERS`, primary author, and logically coupled non-code files (such as `.sql` or config files).
-4. **Catch breaks after editing:** On `PostToolUse` (or on save in `codemap lsp`), `codemap` re-parses only the modified file and reports broken internal imports or `.codemap.toml` boundary violations introduced by that edit.
+| Repository source                             | Signals absorbed into SQLite                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Source ASTs and public skeletons**          | Top-level and exported Abstract Syntax Tree (AST) declarations (`function`, `method`, `class`, `struct`, `enum`, `union`, `trait`, `interface`, `type`, `macro`, `module`, `constant`) with line numbers, stripped declaration skeletons (TypeScript `.d.ts`, `impl`/class outlines without bodies), and a SQLite FTS5 trigram symbol index.                                                                  |
+| **Imports, workspaces, and embeds**           | 11 typed edge kinds (`static`, `re_export`, `require`, `python`, `go`, `include`, `type`, `dynamic`, `mod`, `use`, `python_type`), `tsconfig.json` `extends`/`paths`, `package.json` `workspaces`/`exports`/`#imports`, Cargo workspaces, Python flat/`src/`/PEP 420, `go.mod`/`go.work`, pure barrel symbol intersections, and code-to-non-code embeds (`include_str!`, `sqlx::query_file*!`, `//go:embed`). |
+| **Test suites**                               | AST test definitions (`describe`/`it`/`test`/`suite`, `#[test]`/`#[tokio::test]`/`#[cfg(test)]`, `pytest`/`unittest`), static JSON Jest configs (`jest.config.json`, `package.json` `jest`), `CARGO_BIN_EXE_` integration tests, and Go `*_test.go` tests.                                                                                                                                                    |
+| **Manifests and live git state**              | Every `package.json`, `Cargo.toml`, `pyproject.toml` (PEP 621), `go.mod`, and `go.work` with its runner (`pnpm`/`npm`/`cargo`/`go`), runnable scripts, entry points (`bin`/`main`/`exports`), and workspace members, plus branch, `HEAD`, and uncommitted files.                                                                                                                                              |
+| **Ownership, noise filters, and layer rules** | `CODEOWNERS` (`.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS` with syntax/owner validation), `.gitattributes` (`linguist-generated`/`linguist-vendored`), `.gitignore`/`exclude`, and `.codemap.toml` `[[boundaries]]`.                                                                                                                                                                                 |
+| **Rename-aware git history (`gix`)**          | Commit counts (hotspots), `main-dev-by-revs` primary author % (with `.mailmap` and bot filtering), and `code-maat` logical co-change coupling across all tracked files (`.sql`, `.proto`, `.json`, `.mdx`, configs, code), preserved across `git mv` renames.                                                                                                                                                 |
+| **Structural health signals**                 | Load-time import cycles (Tarjan SCC, excluding `import type` and `if TYPE_CHECKING:`), boundary violations, unresolved internal imports, unparsed files with reason (`flow`, `syntax error`), recovered `parse_errors`, `CODEOWNERS` errors, and `index_notes`.                                                                                                                                               |
 
-## Four ways to query the same graph
+## Data points mapped directly to coding agents
 
-One shared SQLite index powers automatic agent hooks, Model Context Protocol (MCP) tools, a diagnostics Language Server Protocol (LSP) server, and the CLI.
+Every absorbed signal is pre-computed in SQLite and delivered through **automatic push hooks** (zero manual tool calls) and **bounded pull queries** (`0.2 ms` to `24 ms` SQLite reads after incremental sync):
+
+| Channel                                   | When it runs                                                                         | Exact data points mapped into the agent                                                                                                                                                                                                                                                                               |
+| ----------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`SessionStart` hook**                   | Start of session (`<= 2,400` chars · `180.0 ms` median on React)                     | Indexed file count + unparsed breakdown, branch/`HEAD`/uncommitted files, top depended-on hubs, cycle/boundary/unresolved counts, up to 6 manifests with runner and scripts, MCP tool signatures, and `watchPaths` registration (with async history sync).                                                            |
+| **`PreToolUse` hook**                     | Before a file's first edit (`<= 10,000` chars · `73.9 ms` first / `3.6 ms` repeat)   | Direct importer paths, exact barrel-pruned transitive dependent count, covering test files, `CODEOWNERS`, main developer (`revisions / total`), and logically coupled files with co-change % (including `.sql` and configs), injected once per session.                                                               |
+| **`PostToolUse` / `PostInvocation`**      | After edits, shell commands, or MCP writes (`<= 10,000` chars · `25.9 ms` unchanged) | Silent on clean edits. Reports only newly introduced unresolved internal imports or `.codemap.toml` boundary violations with line numbers, and re-syncs after unnamed shell or third-party MCP writes.                                                                                                                |
+| **7 read-only MCP tools (`codemap mcp`)** | On demand over stdio (identical schemas in `--json` CLI)                             | `repo_map` (ranked skeletons), `file_context` (full file graph, tests, owners, symbols), `impact` (depth-grouped blast radius, tests, reviewers), `symbol_search` (pure AST definitions), `ownership` (hotspots, coupled pairs), `diagnostics` (all 7 health checks), `project_info` (git state, manifests, scripts). |
+| **Language server (`codemap lsp`)**       | On file open and save in your editor                                                 | Inline error diagnostics for unresolved internal imports and `.codemap.toml` layer rules alongside your type-checking Language Server Protocol (LSP) server.                                                                                                                                                          |
 
 <CardGroup cols={2}>
   <Card title="Lifecycle hooks" icon="zap" href="/hooks">
-    Automatic repo briefing at session start, dependents and covering tests before a file's first
-    edit, and import and boundary checks after each edit.
+    Automatic startup briefing, once-per-session pre-edit blast radius and tests, and delta-only
+    post-edit import and boundary guards.
   </Card>
-  <Card title="MCP server" icon="wrench" href="/mcp-tools">
-    7 read-only structured tools over stdio for ranked repository outlines, branch-wide blast
-    radius, symbol search, owners, and architectural diagnostics.
+  <Card title="MCP server tools" icon="wrench" href="/mcp-tools">
+    7 read-only structured tools over stdio with hard `max_chars` budgets and separate sync and
+    history locks.
   </Card>
   <Card title="Language server" icon="activity" href="/lsp">
     `codemap lsp` reports unresolved internal imports and `.codemap.toml` boundary violations inside
-    your editor alongside your language's type-checking server.
+    your editor on open and save.
   </Card>
   <Card title="CLI and CI" icon="terminal" href="/cli">
     Run the exact same queries in your terminal or CI pipeline on macOS, Linux, and Windows, in text
-    or `--json` matching the MCP schemas.
+    or `--json`.
   </Card>
 </CardGroup>
 
+## How it benefits agents and stops context rot
+
+Default coding agents explore repositories through multi-turn `Glob`, `Grep`, and full-file `Read` loops. Text matching misses indirect callers behind `index.ts` barrels and workspace exports, while every noisy grep dump and dead-end file read stays pinned in conversation history across every remaining turn. That accumulating irrelevant text drives **token waste, turn friction, and context rot** (attention dilution that degrades later edits).
+
+`ast-codemap` eliminates those drivers at the storage and wire layer:
+
+1. **Replaces exploratory search loops with one graph query:** Agents arrive oriented on turn 1 (`SessionStart`) and answer impact, architecture, and symbol questions in one structured call instead of 3 to 10 search rounds. On `facebook/react`, Claude Code dropped from **30 turns to 10 turns** and **870k to 465k total tokens (−46.6%)** while jumping from **45.5% to 100% average recall** (**42.5% to 65.4%** lower total session tokens and **1.8× to 2.7×** faster across all 4 tested agents).
+2. **Compresses context payloads by 6.7× to 156×:** Stripped declaration skeletons and pure AST lookups strip implementation bodies, comments, and call sites. On `facebook/react`, `repo_map` returns **`2,434` tokens (`9.4 KB`)** vs. **`378,667` tokens (`1.68 MB`)** across 131 compiler files (**156× smaller**); `symbol_search` returns **`865` tokens** vs. **`33,258` tokens** of grep hits (**38× smaller**); `PreToolUse` injects **`443` tokens** vs. **`2,979` tokens** (**6.7× smaller**) while finding **`160 / 160` transitive dependents** (vs. `12 / 160`) and **`19 / 19` Jest suites** (vs. `0 / 19`).
+3. **Hard `max_chars` budgets and proportional trimming prevent context blowouts:** Every hook (`2,400` / `10,000` chars) and MCP tool (`10,000`–`50,000` chars) trims its largest list first and bounds per-file skeletons so one high-fan-in module never overflows the window or triggers disk spillovers.
+4. **Session deduplication, delta-only guards, and generated-file filtering remove repeat noise:** `hook_seen` sends pre-edit context once per file per session (`3.6 ms` silent repeat path); `PostToolUse` stays silent on clean edits and flags only newly added breaks; `.gitattributes` (`linguist-generated`/`linguist-vendored`) keeps generated stubs linked in the graph while hiding them from `repo_map` skeletons and `SessionStart` hubs.
+5. **Continuous incremental freshness prevents stale-context rework:** Every query runs a `mtime`/size + `blake3` check (`41.2 ms` on unchanged React), `watchPaths` refreshes on branch switches and manifest/`tsconfig` edits, and pre-edit notes warn about coupled `.sql` or config files before the agent leaves them out of sync.
+
 ## When to use `ast-codemap`, an LSP, or Grep [#tool-scope]
 
-`ast-codemap` owns repository-wide structure and change impact, leaving compiler type checking to your language server and literal text search to `Grep`.
+`ast-codemap` owns repository-wide structure, blast radius, ownership, and coupling, leaving compiler type checking to your language server and literal text search to `Grep`.
 
 | Question                                                                  | Best tool                                                     | Why                                                                                                                                                                                         |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where do I start in an unfamiliar repo or folder?                         | **ast-codemap** (`repo_map`)                                  | Ranks core architectural hubs by import graph authority and returns compact declaration outlines.                                                                                           |
-| What breaks if I change this file or branch, and which tests cover it?    | **ast-codemap** (`file_context`, `impact`)                    | Traces direct and multi-hop Abstract Syntax Tree (AST) imports through barrels and workspaces, covering tests, `CODEOWNERS`, and git co-changes.                                            |
+| Where do I start in an unfamiliar repo or folder?                         | **ast-codemap** (`repo_map`, `project_info`)                  | Ranks core architectural hubs by weighted PageRank, returns declaration skeletons, and lists manifests and scripts in one call.                                                             |
+| What breaks if I change this file or branch, and which tests cover it?    | **ast-codemap** (`file_context`, `impact`)                    | Traces direct and multi-hop AST imports through barrels and workspaces, covering tests, `CODEOWNERS`, and git co-changes.                                                                   |
 | Are there import cycles, boundary violations, or broken internal imports? | **ast-codemap** (`diagnostics`, `PostToolUse`, `codemap lsp`) | `diagnostics` checks load-time cycles, `.codemap.toml` layer rules, and imports across the repo; `PostToolUse` and `codemap lsp` report broken imports and rule violations on edit or save. |
 | Where is a symbol called, or are there compiler type errors?              | **Your language's LSP**                                       | Language servers hold full compiler type checking, go-to-definition, and exact semantic references.                                                                                         |
 | Where does a literal error message, string, or comment appear?            | **Grep / Read**                                               | Direct text search and full file reads stay best for implementation details.                                                                                                                |
@@ -78,7 +103,7 @@ Every other tracked file (such as `.sql`, `.proto`, Markdown, and config files) 
     Copy the setup prompt for Claude Code, Codex, Antigravity, or Hermes, or install manually.
   </Card>
   <Card title="How it works" icon="layers" href="/how-it-works">
-    Follow the 4-stage sync pipeline, language extractors, barrel pruning, PageRank, and SQLite
+    Follow the 6-stage sync pipeline, language extractors, barrel pruning, PageRank, and SQLite
     schema.
   </Card>
   <Card title="Usage guide" icon="book-open" href="/usage-guide">
@@ -86,7 +111,7 @@ Every other tracked file (such as `.sql`, `.proto`, Markdown, and config files) 
     and CI gates.
   </Card>
   <Card title="Benchmarks" icon="gauge" href="/benchmarks">
-    Itemized accuracy, byte-pair encoding (BPE) payload sizes, headless multi-agent token usage, and
-    Criterion latencies.
+    Itemized accuracy, byte-pair encoding (BPE) payload compression, headless multi-agent token
+    usage, and Criterion latencies.
   </Card>
 </CardGroup>

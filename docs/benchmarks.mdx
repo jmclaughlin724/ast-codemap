@@ -76,11 +76,11 @@ Inspect the full per-task token decomposition (uncached input, prompt-cache read
   </Tab>
 </Tabs>
 
-:::info[Why the codemap runs use fewer tokens]
+:::info[Why the codemap runs use fewer tokens and avoid context rot]
 
-1. **One focused call replaces a search loop**: `impact`, `repo_map` with `focus`, and `symbol_search` each answer a task's question in one call, where a default run searches and reads files over several turns. Compare the turns, calls, and cached-read columns above.
-2. **Inline MCP payloads stay bounded**: `codemap mcp` returns each result as schema-validated JSON in `structuredContent`, with the same JSON serialized in `content[0].text`, capped by `max_chars`, so a result stays inline in the turn that asked for it. The Antigravity table records each run's spillovers.
-3. **Wire-size discipline for dual-channel MCP clients**: OpenAI Codex serializes both `content` and `structuredContent` from MCP responses. Its stored codemap **Package Map** run used more fresh tokens than its default run (see its Fresh Δ). The MCP `repo_map` default budget is `10,000` chars ([MCP tools](/mcp-tools#common-behavior)).
+1. **One graph query replaces a multi-turn search loop:** `impact`, `repo_map` with `focus`, and `symbol_search` answer each question in one call instead of chaining `Glob`, `Grep`, and `Read` across 3 to 10 turns. Cutting dead-end search turns prevents noisy grep output and unused file reads from accumulating in conversation history and inflating cached prompt reads on every later turn.
+2. **Hard `max_chars` budgets keep payloads inline:** `codemap mcp` returns schema-validated JSON in `structuredContent` (and serialized `content[0].text`), trimming the largest list first and stripping function bodies to declaration outlines so results stay compact and inline instead of overflowing or spilling to disk (see the Antigravity spillover column above).
+3. **Wire-size discipline for dual-channel MCP clients:** OpenAI Codex serializes both `content` and `structuredContent` from MCP responses. Its stored codemap **Package Map** run used more fresh tokens than its default run (see its Fresh Δ). The MCP `repo_map` default budget is `10,000` chars ([MCP tools](/mcp-tools#common-behavior)).
 
 :::
 

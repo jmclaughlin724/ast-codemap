@@ -3,7 +3,7 @@
   "name": "ast-codemap",
   "displayName": "ast-codemap",
   "version": "0.5.2",
-  "description": "Local Rust + SQLite dependency graph for Antigravity: blast radius, covering tests, CODEOWNERS, and edit hooks.",
+  "description": "Local Rust + SQLite context engine for Antigravity: AST imports, symbols, tests, manifests, CODEOWNERS, and git history to stop context rot.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "jmclaughlin724",

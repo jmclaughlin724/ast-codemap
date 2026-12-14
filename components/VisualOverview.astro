@@ -83,15 +83,15 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
       <div class="min-w-0">
         <p class="co-label m-0 mb-3 flex items-center gap-2">
           <span class="co-dot-brand" aria-hidden="true"></span>
-          <span>Local code graph for AI coding agents</span>
+          <span>Local context engine for AI coding agents</span>
         </p>
         <h2 class="co-h1 m-0! border-0! p-0!">
-          <span class="block">Your coding agent sees every caller, test, and owner</span>
-          <span class="co-quiet block">before it edits a file.</span>
+          <span class="block">Pre-indexed repository context</span>
+          <span class="co-quiet block">mapped straight into your coding agent.</span>
         </h2>
 
-        <p class="co-body mt-4 max-w-[490px] text-[15px]">
-          ast-codemap is a local Rust binary that indexes TypeScript, JavaScript, Rust, Python, and Go imports, tests, CODEOWNERS, and git history into one SQLite database. It feeds that graph to Claude Code, Codex, Antigravity, and Hermes through lifecycle hooks and Model Context Protocol (MCP) tools.
+        <p class="co-body mt-4 max-w-[500px] text-[15px]">
+          ast-codemap is a local Rust + SQLite engine that absorbs TypeScript, JavaScript, Rust, Python, and Go ASTs, resolved imports, tests, manifests, CODEOWNERS, and git history. It pushes bounded structural briefings via hooks and serves 7 read-only Model Context Protocol (MCP) tools so agents skip grep loops and stop context rot.
         </p>
 
         <div class="mt-6 flex flex-wrap items-center gap-2.5">

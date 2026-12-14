@@ -13,7 +13,7 @@ const { repository } = variables;
 export default defineConfig({
   title: "ast-codemap",
   description:
-    "Local Rust CLI and MCP server that builds a SQLite dependency graph of your git repo so AI coding agents see callers, tests, and owners before editing.",
+    "Local Rust + SQLite context engine that indexes AST imports, symbols, tests, manifests, CODEOWNERS, and git history to cut agent waste and context rot.",
   logo: {
     image: "/logo.svg",
     text: "ast-codemap",

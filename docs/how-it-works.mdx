@@ -21,6 +21,15 @@ Inside an opted-in git repository, `codemap` stores all state in one local SQLit
 - **Resident stdio servers:** `codemap mcp` and `codemap lsp` stay alive for the editor or agent session, keeping the module resolver warm while running the same incremental sync before each response.
 - **Non-blocking history in Claude Code:** The `history` and `file-changed` hooks run asynchronously, so starting a session never waits for a git commit walk.
 
+## How the architecture prevents token waste and context rot
+
+Every stage in `ast-codemap` is built to give coding agents high-signal repository structure without filling their context window with raw source files or repeated noise:
+
+- **Declaration skeletons instead of raw files:** TypeScript skeletons come directly from `oxc_isolated_declarations` (and structural outlines from `tree-sitter` for Rust, Python, and Go), stripping function bodies so `repo_map` delivers architecture context at a fraction of raw source size (`156×` smaller on `facebook/react`'s compiler package).
+- **Proportional `max_chars` trimming:** Every query bounds its response to `max_chars`, trimming the largest list first and cutting oversized skeletons at line boundaries so one high-fan-in module never crowds out other hubs or spills to disk.
+- **Once-per-session dedup and delta-only guards:** `hook_seen` injects pre-edit blast radius, tests, owners, and co-changes once per file per session (`3.6 ms` silent repeat path), while `PostToolUse` stays silent on clean edits and reports only newly introduced import or boundary errors.
+- **Generated-file isolation:** Files marked `linguist-generated` or `linguist-vendored` in `.gitattributes` stay linked in the import graph so blast radius stays accurate, while dropping out of `repo_map` skeletons and `SessionStart` hubs.
+
 <RunlitFigure
   alt="How ast-codemap works: 4-stage local Rust architecture pipeline"
   caption="How ast-codemap turns a git repository into a local SQLite dependency graph for coding agents, editors, and CI."
