@@ -73,7 +73,7 @@ jobs:
             echo "::error::npx tsrs -p . --noEmit --skipLibCheck false now passes; remove skipLibCheck: true from tsconfig.json and drop tsconfig.strict.json"
             exit 1
           fi
-          if npx oxlint --help | grep -q 'respect-oxlint-disable-directives'; then
+          if npx oxlint --help | grep -Fq 'respect-oxlint-disable-directives'; then
             echo "::error::oxlint now ships --respect-oxlint-disable-directives; simplify tests/cli.rs comment check"
             exit 1
           fi
@@ -81,7 +81,7 @@ jobs:
             echo "::error::blume no longer depends on typescript; update docs/integrations.mdx"
             exit 1
           fi
-          if jq -e '.dependencies["oxc-transform-react"] | test("0\\.15[2-6]")' node_modules/blume/package.json >/dev/null; then
+          if jq -e '.dependencies["oxc-transform-react"] != "^0.145.0"' node_modules/blume/package.json >/dev/null; then
             echo "::error::blume now declares a compatible oxc-transform-react range; remove the root package.json override"
             exit 1
           fi
@@ -104,11 +104,12 @@ jobs:
               ;;
           esac
           vite_react_oxc=$(npm view @vitejs/plugin-react peerDependencies.oxc-transform-react)
-          echo "@vitejs/plugin-react peer oxc-transform-react=$vite_react_oxc"
-          case "$vite_react_oxc" in
+          astro_react_oxc=$(npm view @astrojs/react peerDependencies.oxc-transform-react)
+          echo "@vitejs/plugin-react peer oxc-transform-react=$vite_react_oxc; @astrojs/react peer oxc-transform-react=$astro_react_oxc"
+          case "$vite_react_oxc|$astro_react_oxc" in
             *"<0.157.0"*) ;;
             *)
-              echo "::error::@vitejs/plugin-react now declares oxc-transform-react peer '$vite_react_oxc'; upgrade oxc-transform-react and drop its ignore in .github/dependabot.yml"
+              echo "::error::@vitejs/plugin-react ('$vite_react_oxc') and @astrojs/react ('$astro_react_oxc') lifted the <0.157.0 cap; upgrade oxc-transform-react and drop its ignore in .github/dependabot.yml"
               exit 1
               ;;
           esac
