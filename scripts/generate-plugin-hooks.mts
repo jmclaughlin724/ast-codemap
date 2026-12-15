@@ -25,8 +25,12 @@ if (!import.meta.filename.endsWith(".mts")) {
   );
 }
 
-const CLAUDE_PRE_EDIT_TOOLS: readonly string[] = ["Edit", "Write", "NotebookEdit"];
-const CLAUDE_POST_EDIT_TOOLS: readonly string[] = [
+const CLAUDE_MCP_SERVER = "plugin:ast-codemap:ast-codemap";
+const CLAUDE_MCP_TOOL = "hook_evaluate";
+const CODEX_MCP_SERVER = "ast-codemap";
+const CODEX_MCP_TOOL = "hook_evaluate";
+
+const CLAUDE_WRITE_TOOLS: readonly string[] = [
   "Edit",
   "Write",
   "NotebookEdit",
@@ -34,10 +38,30 @@ const CLAUDE_POST_EDIT_TOOLS: readonly string[] = [
   "PowerShell",
   "Monitor",
 ];
+const CLAUDE_POST_EXTRA_TOOLS: readonly string[] = ["REPL"];
+const CLAUDE_ENRICH_TOOLS: readonly string[] = [
+  "Grep",
+  "Glob",
+  "Agent",
+  "ExitPlanMode",
+  "AskUserQuestion",
+  "Workflow",
+];
+const CLAUDE_SKILL_SHELL_TOOLS: readonly string[] = ["Bash", "PowerShell"];
+const CLAUDE_CONFIG_CHANGE_MATCHER = "project_settings|local_settings|user_settings";
 const CLAUDE_MCP_MATCHER = "^mcp__(?!plugin_ast-codemap_ast-codemap__).*$";
 
-const CODEX_POST_EDIT_MATCHERS: readonly string[] = ["apply_patch", "Bash", "^mcp__.*$"];
-const ANTIGRAVITY_POST_EDIT_MATCHERS: readonly string[] = [
+const CODEX_PRE_MATCHERS: readonly string[] = ["apply_patch", "Bash", "spawn_agent", "^mcp__.*$"];
+const CODEX_POST_MATCHERS: readonly string[] = ["apply_patch", "Bash", "^mcp__.*$"];
+const ANTIGRAVITY_PRE_MATCHERS: readonly string[] = [
+  "edit_file",
+  "write_file",
+  "run_command",
+  "call_mcp_tool",
+  "invoke_subagent",
+  "^mcp_.*$",
+];
+const ANTIGRAVITY_POST_MATCHERS: readonly string[] = [
   "edit_file",
   "write_file",
   "run_command",
@@ -62,6 +86,30 @@ function assertClaudeEvents(manifest: ClaudePluginHooksManifest): void {
   }
 }
 
+function claudeMcpHook(
+  action: string,
+  payloadFields: readonly string[],
+  timeout: number,
+  onFailure?: "block",
+): ClaudePluginHooksManifest["hooks"][string][number]["hooks"][number] {
+  const payload: { [k: string]: string } = {};
+  for (const field of payloadFields) {
+    payload[field] = `\${${field}}`;
+  }
+  return {
+    type: "mcp_tool",
+    server: CLAUDE_MCP_SERVER,
+    tool: CLAUDE_MCP_TOOL,
+    input: {
+      agent: "claude",
+      action,
+      payload,
+    },
+    timeout,
+    ...(onFailure === undefined ? {} : { onFailure }),
+  };
+}
+
 function codexCommand(
   action: "session-start" | "pre-edit" | "post-edit" | "session-end",
   timeout: number,
@@ -76,10 +124,52 @@ function codexCommand(
   };
 }
 
+function codexMcpHook(
+  action: "user-prompt-submit" | "subagent-start" | "pre-compact" | "post-compact",
+  payloadFields: readonly string[],
+  timeout: number,
+  onFailure?: "block",
+): HookHandlerConfig {
+  const payload: { [k: string]: string } = {};
+  for (const field of payloadFields) {
+    payload[field] = `\${${field}}`;
+  }
+  return {
+    type: "mcp_tool",
+    server: CODEX_MCP_SERVER,
+    tool: CODEX_MCP_TOOL,
+    input: {
+      agent: "codex",
+      action,
+      payload,
+    },
+    timeout,
+    ...(onFailure === undefined ? {} : { onFailure }),
+  };
+}
+
 export function buildClaudeHooksManifest(): ClaudePluginHooksManifest {
+  const writeToolsMatcher = assertClaudeBuiltinTools(CLAUDE_WRITE_TOOLS);
+  const postWriteToolsMatcher = `${writeToolsMatcher}|${CLAUDE_POST_EXTRA_TOOLS.join("|")}`;
+  const enrichToolsMatcher = assertClaudeBuiltinTools(CLAUDE_ENRICH_TOOLS);
+  const skillShellMatcher = assertClaudeBuiltinTools(CLAUDE_SKILL_SHELL_TOOLS);
+
+  const preToolPayload = [
+    "hook_event_name",
+    "session_id",
+    "transcript_path",
+    "cwd",
+    "tool_name",
+    "tool_input",
+    "tool_use_id",
+  ];
+  const postToolPayload = [...preToolPayload, "tool_response"];
+  const postToolFailurePayload = [...preToolPayload, "error"];
+  const preSkillPayload = [...preToolPayload, "command_name", "invoked_by"];
+
   const manifest: ClaudePluginHooksManifest = {
     description:
-      "ast-codemap: refresh the index, describe the repository at session start, and add dependents, tests, owners, and co-changes around edits",
+      "ast-codemap: fail-closed multi-file AST policy, duplicate/boundary/cycle enforcement, canonical-owner diversion, and session lifecycle context",
     hooks: {
       SessionStart: [
         {
@@ -99,40 +189,167 @@ export function buildClaudeHooksManifest(): ClaudePluginHooksManifest {
           ],
         },
       ],
+      UserPromptSubmit: [
+        {
+          hooks: [
+            claudeMcpHook(
+              "user-prompt-submit",
+              ["hook_event_name", "session_id", "transcript_path", "cwd", "prompt"],
+              15,
+            ),
+          ],
+        },
+      ],
+      UserPromptExpansion: [
+        {
+          hooks: [
+            claudeMcpHook(
+              "user-prompt-expansion",
+              [
+                "hook_event_name",
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "expansion_type",
+                "command_name",
+                "command_args",
+                "prompt",
+              ],
+              15,
+            ),
+          ],
+        },
+      ],
+      SubagentStart: [
+        {
+          hooks: [
+            claudeMcpHook(
+              "subagent-start",
+              ["hook_event_name", "session_id", "transcript_path", "cwd", "agent_id", "agent_type"],
+              15,
+            ),
+          ],
+        },
+      ],
       PreToolUse: [
         {
-          matcher: assertClaudeBuiltinTools(CLAUDE_PRE_EDIT_TOOLS),
+          matcher: writeToolsMatcher,
+          hooks: [claudeMcpHook("pre-edit", preToolPayload, 15, "block")],
+        },
+        {
+          matcher: enrichToolsMatcher,
+          hooks: [claudeMcpHook("pre-edit", preToolPayload, 15, "block")],
+        },
+        {
+          matcher: CLAUDE_MCP_MATCHER,
+          hooks: [claudeMcpHook("pre-edit", preToolPayload, 15, "block")],
+        },
+      ],
+      PreSkillShellCommand: [
+        {
+          matcher: skillShellMatcher,
+          hooks: [claudeMcpHook("pre-skill-shell-command", preSkillPayload, 15, "block")],
+        },
+      ],
+      PostToolUse: [
+        {
+          matcher: postWriteToolsMatcher,
+          hooks: [claudeMcpHook("post-edit", postToolPayload, 15, "block")],
+        },
+        {
+          matcher: CLAUDE_MCP_MATCHER,
+          hooks: [claudeMcpHook("post-edit", postToolPayload, 15, "block")],
+        },
+      ],
+      PostToolUseFailure: [
+        {
+          matcher: postWriteToolsMatcher,
+          hooks: [claudeMcpHook("post-tool-use-failure", postToolFailurePayload, 15, "block")],
+        },
+        {
+          matcher: CLAUDE_MCP_MATCHER,
+          hooks: [claudeMcpHook("post-tool-use-failure", postToolFailurePayload, 15, "block")],
+        },
+      ],
+      PostToolBatch: [
+        {
+          hooks: [
+            claudeMcpHook(
+              "post-tool-batch",
+              ["hook_event_name", "session_id", "transcript_path", "cwd", "tool_calls"],
+              15,
+            ),
+          ],
+        },
+      ],
+      PreCompact: [
+        {
+          hooks: [
+            claudeMcpHook(
+              "pre-compact",
+              [
+                "hook_event_name",
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "trigger",
+                "custom_instructions",
+              ],
+              10,
+            ),
+          ],
+        },
+      ],
+      PostCompact: [
+        {
+          hooks: [
+            claudeMcpHook(
+              "post-compact",
+              [
+                "hook_event_name",
+                "session_id",
+                "transcript_path",
+                "cwd",
+                "trigger",
+                "compact_summary",
+              ],
+              10,
+            ),
+          ],
+        },
+      ],
+      CwdChanged: [
+        {
+          hooks: [
+            claudeMcpHook(
+              "cwd-changed",
+              ["hook_event_name", "session_id", "transcript_path", "cwd", "old_cwd", "new_cwd"],
+              10,
+            ),
+          ],
+        },
+      ],
+      DirectoryAdded: [
+        {
           hooks: [
             {
               type: "command",
               command: "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
-              args: ["hook", "pre-edit"],
+              args: ["hook", "directory-added"],
               timeout: 15,
             },
           ],
         },
       ],
-      PostToolUse: [
+      ConfigChange: [
         {
-          matcher: assertClaudeBuiltinTools(CLAUDE_POST_EDIT_TOOLS),
+          matcher: CLAUDE_CONFIG_CHANGE_MATCHER,
           hooks: [
             {
               type: "command",
               command: "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
-              args: ["hook", "post-edit"],
-              timeout: 15,
-              onFailure: "block",
-            },
-          ],
-        },
-        {
-          matcher: CLAUDE_MCP_MATCHER,
-          hooks: [
-            {
-              type: "command",
-              command: "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
-              args: ["hook", "post-edit"],
-              timeout: 15,
+              args: ["hook", "config-change"],
+              timeout: 10,
               onFailure: "block",
             },
           ],
@@ -177,11 +394,93 @@ export function buildCodexHooksManifest(): CodexPluginHooksManifest {
   const manifest: CodexPluginHooksManifest = {
     hooks: {
       SessionStart: [{ hooks: [codexCommand("session-start", 30)] }],
-      PreToolUse: [{ matcher: "apply_patch", hooks: [codexCommand("pre-edit", 15)] }],
-      PostToolUse: CODEX_POST_EDIT_MATCHERS.map((matcher) => ({
+      UserPromptSubmit: [
+        {
+          hooks: [
+            codexMcpHook(
+              "user-prompt-submit",
+              [
+                "hook_event_name",
+                "session_id",
+                "turn_id",
+                "transcript_path",
+                "cwd",
+                "model",
+                "permission_mode",
+                "prompt",
+              ],
+              15,
+            ),
+          ],
+        },
+      ],
+      SubagentStart: [
+        {
+          hooks: [
+            codexMcpHook(
+              "subagent-start",
+              [
+                "hook_event_name",
+                "session_id",
+                "turn_id",
+                "transcript_path",
+                "cwd",
+                "model",
+                "permission_mode",
+                "agent_id",
+                "agent_type",
+              ],
+              15,
+            ),
+          ],
+        },
+      ],
+      PreToolUse: CODEX_PRE_MATCHERS.map((matcher) => ({
+        matcher,
+        hooks: [codexCommand("pre-edit", 15, "block")],
+      })),
+      PostToolUse: CODEX_POST_MATCHERS.map((matcher) => ({
         matcher,
         hooks: [codexCommand("post-edit", 15, "block")],
       })),
+      PreCompact: [
+        {
+          hooks: [
+            codexMcpHook(
+              "pre-compact",
+              [
+                "hook_event_name",
+                "session_id",
+                "turn_id",
+                "transcript_path",
+                "cwd",
+                "model",
+                "trigger",
+              ],
+              10,
+            ),
+          ],
+        },
+      ],
+      PostCompact: [
+        {
+          hooks: [
+            codexMcpHook(
+              "post-compact",
+              [
+                "hook_event_name",
+                "session_id",
+                "turn_id",
+                "transcript_path",
+                "cwd",
+                "model",
+                "trigger",
+              ],
+              10,
+            ),
+          ],
+        },
+      ],
       SessionEnd: [{ hooks: [codexCommand("session-end", 3)] }],
     },
   };
@@ -204,8 +503,29 @@ export function buildAntigravityHooksManifest(): AntigravityHooksManifest {
         },
       ],
     },
+    "ast-codemap-pre-invocation": {
+      PreInvocation: [
+        {
+          type: "command",
+          command: "./scripts/codemap hook --agent antigravity pre-invocation",
+          timeout: 15,
+        },
+      ],
+    },
+    "ast-codemap-pre-edit": {
+      PreToolUse: ANTIGRAVITY_PRE_MATCHERS.map((matcher) => ({
+        matcher,
+        hooks: [
+          {
+            type: "command",
+            command: "./scripts/codemap hook --agent antigravity pre-edit",
+            timeout: 15,
+          },
+        ],
+      })),
+    },
     "ast-codemap-post-edit": {
-      PostToolUse: ANTIGRAVITY_POST_EDIT_MATCHERS.map((matcher) => ({
+      PostToolUse: ANTIGRAVITY_POST_MATCHERS.map((matcher) => ({
         matcher,
         hooks: [
           {

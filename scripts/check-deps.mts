@@ -3,12 +3,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { REPO_ROOT } from "./generated-inputs.mts";
 import type {
-  NpmPackageManifest,
-  OxcgenInspectModule,
-  OxcgenInspectReport,
-} from "./report-types.ts";
+  ModuleEdge,
+  OxcgenInspectionResponse,
+} from "../docs/_generated/types/oxcgen-inspect.schema.ts";
+import { REPO_ROOT } from "./generated-inputs.mts";
+import type { NpmPackageManifest } from "./report-types.ts";
 import {
   ajvDraft07,
   validateNpmPackageManifest,
@@ -156,7 +156,7 @@ function readManifest(filePath: string): NpmPackageManifest {
   return parsed;
 }
 
-function runOxcgenInspect(args: string[], stdinText?: string): OxcgenInspectReport {
+function runOxcgenInspect(args: string[], stdinText?: string): OxcgenInspectionResponse {
   const raw = execFileSync("npx", ["oxcgen", "inspect", ...args], {
     cwd: REPO_ROOT,
     encoding: "utf8",
@@ -189,7 +189,7 @@ function addEdge(edges: Map<string, string[]>, importer: string, target: string)
 }
 
 function collectModuleEdges(
-  modules: OxcgenInspectModule[],
+  modules: ModuleEdge[],
   usedExternalPkgs: Set<string>,
   usedExternalSpecifiers: Set<string>,
   resolvedEdges: Map<string, string[]>,
@@ -201,12 +201,14 @@ function collectModuleEdges(
     if (importer.startsWith("node_modules/")) {
       continue;
     }
-    if (mod.specifier.startsWith("node:")) {
+    if (typeof mod.specifier === "string" && mod.specifier.startsWith("node:")) {
       sawNodeBuiltin = true;
     }
     if (mod.resolution === "external" && typeof mod.packageName === "string") {
       usedExternalPkgs.add(mod.packageName);
-      usedExternalSpecifiers.add(mod.specifier);
+      if (typeof mod.specifier === "string") {
+        usedExternalSpecifiers.add(mod.specifier);
+      }
     } else if (mod.resolution === "resolved" && typeof mod.target === "string") {
       addEdge(resolvedEdges, importer, normalizeTarget(mod.target));
     }
@@ -382,7 +384,7 @@ function main(): void {
       rel === "blume.config.ts" ||
       rel === "components.ts" ||
       rel === ".claude/hooks/PostToolUse/index.mts" ||
-      rel === ".claude/hooks/Stop/index.mts" ||
+      rel === ".claude/hooks/antigravity/index.mts" ||
       rel === ".claude/hooks/render.mts" ||
       rel.endsWith(".cases.mts") ||
       scriptCommandText.includes(rel) ||

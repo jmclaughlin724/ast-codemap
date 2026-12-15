@@ -1,6 +1,6 @@
 [package]
 name = "ast-codemap"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 rust-version = "1.98.0"
 license = "MIT"
@@ -78,7 +78,9 @@ tokio = { version = "1", features = ["io-std", "rt", "sync"] }
 toml = "1.2"
 tower-lsp-server = { version = "0.24.0-rc.1", features = ["url-url"] }
 tree-sitter = "0.27"
+tree-sitter-bash = "0.25"
 tree-sitter-go = "0.25"
+tree-sitter-powershell = "0.26"
 tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-tags = "0.27"
@@ -117,12 +119,15 @@ cast_possible_truncation = "deny"
 cast_possible_wrap = "deny"
 cast_precision_loss = "deny"
 cast_sign_loss = "deny"
+enum_glob_use = "deny"
 expect_used = "deny"
 panic = "deny"
+pub_use = "deny"
 todo = "deny"
 unimplemented = "deny"
 unreachable = "deny"
 unwrap_used = "deny"
+wildcard_imports = "deny"
 
 [profile.release]
 lto = "thin"

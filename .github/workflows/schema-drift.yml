@@ -43,17 +43,22 @@ jobs:
           tar -xzf "$RUNNER_TEMP/claude-agent-sdk.tgz" --strip-components=1 -C node_modules/@anthropic-ai/claude-agent-sdk
           CODEX_TAG=$(gh api repos/openai/codex/releases/latest --jq .tag_name)
           OXC_TAG=$(gh api 'repos/oxc-project/oxc/releases?per_page=20' --jq '[.[] | select(.tag_name | startswith("crates_v"))][0].tag_name')
+          HERMES_TAG=$(gh api repos/NousResearch/hermes-agent/releases/latest --jq .tag_name)
+          HYPERFINE_TAG=$(gh api repos/sharkdp/hyperfine/releases/latest --jq .tag_name)
           SCHEMASTORE_SHA=$(gh api repos/SchemaStore/schemastore/commits/master --jq .sha)
           export CODEX_TAG
           export OXC_TAG
+          export HERMES_TAG
+          export HYPERFINE_TAG
           export SCHEMASTORE_SHA
-          echo "Agent SDK $(node -p "require('./node_modules/@anthropic-ai/claude-agent-sdk/package.json').version"), Codex $CODEX_TAG, Oxc $OXC_TAG, SchemaStore $SCHEMASTORE_SHA"
+          echo "Agent SDK $(node -p "require('./node_modules/@anthropic-ai/claude-agent-sdk/package.json').version"), Codex $CODEX_TAG, Oxc $OXC_TAG, Hermes $HERMES_TAG, Hyperfine $HYPERFINE_TAG, SchemaStore $SCHEMASTORE_SHA"
           npm run generate
       - name: Probe upstream capability shifts
         run: |
           for url in \
             https://antigravity.google/schemas/v1/hooks.json \
-            https://antigravity.google/schemas/v1/mcp_config.json; do
+            https://antigravity.google/schemas/v1/mcp_config.json \
+            https://antigravity.google/schemas/v1/headless.json; do
             code=$(curl -sS -L -o /dev/null -w '%{http_code}' "$url")
             echo "$url -> HTTP $code"
             if [ "$code" = "200" ]; then

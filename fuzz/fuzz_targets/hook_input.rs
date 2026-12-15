@@ -8,13 +8,30 @@ use std::sync::Once;
 use codemap::hooks::{self, Action, HookAgent};
 use libfuzzer_sys::fuzz_target;
 
-const AGENTS: [HookAgent; 3] = [HookAgent::Claude, HookAgent::Codex, HookAgent::Antigravity];
-const ACTIONS: [Action; 7] = [
+const AGENTS: [HookAgent; 4] = [
+    HookAgent::Claude,
+    HookAgent::Codex,
+    HookAgent::Antigravity,
+    HookAgent::Hermes,
+];
+const ACTIONS: [Action; 19] = [
     Action::SessionStart,
     Action::History,
+    Action::UserPromptSubmit,
+    Action::UserPromptExpansion,
+    Action::SubagentStart,
+    Action::PreInvocation,
     Action::PreEdit,
+    Action::PreSkillShellCommand,
     Action::PostEdit,
+    Action::PostToolUseFailure,
+    Action::PostToolBatch,
     Action::PostInvocation,
+    Action::PreCompact,
+    Action::PostCompact,
+    Action::CwdChanged,
+    Action::DirectoryAdded,
+    Action::ConfigChange,
     Action::FileChanged,
     Action::SessionEnd,
 ];

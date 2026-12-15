@@ -1,6 +1,22 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
+    "AntigravityCallMcpToolArgs": {
+      "properties": {
+        "Arguments": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "ServerName": {
+          "type": "string"
+        },
+        "ToolName": {
+          "type": "string"
+        }
+      },
+      "required": ["ServerName", "ToolName"],
+      "type": "object"
+    },
     "AntigravityCommonInput": {
       "properties": {
         "artifactDirectoryPath": {
@@ -114,6 +130,27 @@
           "additionalProperties": false
         }
       ]
+    },
+    "AntigravityInvokeSubagentArgs": {
+      "properties": {
+        "Model": {
+          "type": "string"
+        },
+        "Prompt": {
+          "type": "string"
+        },
+        "Role": {
+          "type": "string"
+        },
+        "TypeName": {
+          "type": "string"
+        },
+        "Workspace": {
+          "type": "string"
+        }
+      },
+      "required": ["TypeName", "Role", "Prompt"],
+      "type": "object"
     },
     "AntigravityPostInvocationInput": {
       "properties": {
@@ -231,6 +268,155 @@
       },
       "type": "object",
       "additionalProperties": false
+    },
+    "AntigravityPreInvocationInput": {
+      "properties": {
+        "artifactDirectoryPath": {
+          "type": "string"
+        },
+        "conversationId": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "PreInvocation",
+          "type": "string"
+        },
+        "initialNumSteps": {
+          "type": "number"
+        },
+        "invocationNum": {
+          "type": "number"
+        },
+        "lastUserInput": {
+          "type": "string"
+        },
+        "modelName": {
+          "type": "string"
+        },
+        "rootConversationId": {
+          "type": "string"
+        },
+        "transcriptPath": {
+          "type": "string"
+        },
+        "workspacePaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["cwd", "hookEventName", "initialNumSteps", "invocationNum"],
+      "type": "object"
+    },
+    "AntigravityPreInvocationOutput": {
+      "properties": {
+        "injectSteps": {
+          "items": {
+            "$ref": "#/definitions/AntigravityInjectStep"
+          },
+          "type": "array"
+        },
+        "terminationBehavior": {
+          "enum": ["", "terminate"],
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "additionalProperties": false
+    },
+    "AntigravityPreToolUseDecision": {
+      "enum": ["allow", "auto_approve", "deny", "ask", "force_ask", "deny_unless_prior_grant"],
+      "type": "string"
+    },
+    "AntigravityPreToolUseInput": {
+      "properties": {
+        "artifactDirectoryPath": {
+          "type": "string"
+        },
+        "conversationId": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "PreToolUse",
+          "type": "string"
+        },
+        "lastUserInput": {
+          "type": "string"
+        },
+        "modelName": {
+          "type": "string"
+        },
+        "rootConversationId": {
+          "type": "string"
+        },
+        "stepIdx": {
+          "type": "number"
+        },
+        "toolCall": {
+          "$ref": "#/definitions/AntigravityToolCall"
+        },
+        "transcriptPath": {
+          "type": "string"
+        },
+        "workspacePaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["cwd", "hookEventName", "stepIdx", "toolCall"],
+      "type": "object"
+    },
+    "AntigravityPreToolUseOutput": {
+      "properties": {
+        "decision": {
+          "$ref": "#/definitions/AntigravityPreToolUseDecision"
+        },
+        "overwrite": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "permissionOverrides": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "additionalProperties": false
+    },
+    "AntigravityRunCommandArgs": {
+      "properties": {
+        "CommandLine": {
+          "type": "string"
+        },
+        "IsDaemon": {
+          "type": "boolean"
+        },
+        "NotificationTimeoutSeconds": {
+          "type": "number"
+        },
+        "WaitMsBeforeAsync": {
+          "type": "number"
+        },
+        "toolSummary": {
+          "type": "string"
+        }
+      },
+      "required": ["CommandLine"],
+      "type": "object"
     },
     "AntigravitySessionStartInput": {
       "properties": {

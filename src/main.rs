@@ -1,5 +1,6 @@
 use std::{
-    io::{self, Write},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
@@ -14,7 +15,24 @@ use codemap::{
     repo::{self, Repo},
     store::Store,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug)]
+struct CheckFailed;
+
+impl std::fmt::Display for CheckFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "codemap check reported problems")
+    }
+}
+
+impl std::error::Error for CheckFailed {}
+
+#[derive(Deserialize)]
+struct StdinProposedFile {
+    path: String,
+    content: String,
+}
 
 #[derive(Serialize)]
 struct IndexOutput {
@@ -154,6 +172,43 @@ fn run(cli: Cli) -> Result<()> {
             &render::diagnostics(&ctx, None, path_prefix.as_deref(), max_chars)?,
         ),
         Command::Project { max_chars } => emit(json, &render::project_info(&ctx, max_chars)?),
+        Command::Check { stdin_json, paths } => {
+            let proposed: Vec<(PathBuf, Vec<u8>)> = if stdin_json {
+                let mut raw = String::new();
+                io::stdin()
+                    .lock()
+                    .read_to_string(&mut raw)
+                    .context("reading proposed edits from stdin")?;
+                let items: Vec<StdinProposedFile> =
+                    serde_json::from_str(&raw).context("parsing proposed edits JSON array")?;
+                items
+                    .into_iter()
+                    .map(|item| {
+                        let p = Path::new(&item.path);
+                        let abs = if p.is_absolute() {
+                            p.to_path_buf()
+                        } else {
+                            repo.root.join(p)
+                        };
+                        (abs, item.content.into_bytes())
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let report = hooks::policy::check_edits_report(
+                &repo,
+                &mut store,
+                &extractors,
+                &proposed,
+                &paths,
+            )?;
+            emit(json, &report)?;
+            if !report.ok {
+                return Err(CheckFailed.into());
+            }
+            Ok(())
+        }
         Command::Init { .. } | Command::Mcp | Command::Lsp | Command::Hook { .. } => Ok(()),
     }
 }
@@ -167,6 +222,7 @@ fn main() -> ExitCode {
         {
             ExitCode::SUCCESS
         }
+        Err(e) if e.downcast_ref::<CheckFailed>().is_some() => ExitCode::FAILURE,
         Err(e) => {
             eprintln!("codemap: {e:#}");
             ExitCode::FAILURE

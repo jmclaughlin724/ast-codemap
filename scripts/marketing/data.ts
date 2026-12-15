@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import {
   BYTES,
   COUNT,
@@ -59,10 +60,13 @@ export interface AgentFigures {
   defaultTokens: number;
   codemapTokens: number;
   cut: string;
+  faster: boolean;
   speedRatio: number;
   speedup: string;
+  speedLabel: string;
   defaultDurationMs: number;
   codemapDurationMs: number;
+  defaultPct: number;
   codemapPct: number;
   proof: string;
 }
@@ -74,22 +78,27 @@ function agentFigures(agent: AgentBenchSummary): AgentFigures {
     totals.codemap_duration_ms,
     `${agent.id} aggregate duration`,
   );
+  const faster = totals.default_duration_ms >= totals.codemap_duration_ms;
+  const speedLabel = faster
+    ? `${MULTIPLE.format(speedRatio)}× faster`
+    : `${MULTIPLE.format(quotient(totals.codemap_duration_ms, totals.default_duration_ms, `${agent.id} aggregate slowdown`))}× slower`;
+  const maxTokens = Math.max(totals.default_total_tokens, totals.codemap_total_tokens);
   return {
     name: agent.name,
     icon: readAgentIcon(agent),
     defaultTokens: totals.default_total_tokens,
     codemapTokens: totals.codemap_total_tokens,
     cut: change(totals.total_reduction_pct),
+    faster,
     speedRatio,
     speedup: MULTIPLE.format(speedRatio),
+    speedLabel,
     defaultDurationMs: totals.default_duration_ms,
     codemapDurationMs: totals.codemap_duration_ms,
+    defaultPct:
+      quotient(totals.default_total_tokens, maxTokens, `${agent.id} default token share`) * 100,
     codemapPct:
-      quotient(
-        totals.codemap_total_tokens,
-        totals.default_total_tokens,
-        `${agent.id} aggregate tokens`,
-      ) * 100,
+      quotient(totals.codemap_total_tokens, maxTokens, `${agent.id} codemap token share`) * 100,
     proof: `${TOKEN_COUNT.format(totals.default_total_tokens)} -> ${TOKEN_COUNT.format(totals.codemap_total_tokens)} tok · ${COUNT.format(totals.default_turns)} -> ${COUNT.format(totals.codemap_turns)} ${agent.turns_unit ?? "turns"}`,
   };
 }
@@ -101,7 +110,12 @@ export const AGENT_COUNT = AGENTS.length;
 export const TASK_COUNT = BENCH.tasks.length;
 export const AGENT_FIGS = AGENTS.map((agent) => agentFigures(agent));
 const CUTS = AGENTS.map((agent) => agent.aggregate.total_reduction_pct);
-export const TOKEN_CUT_RANGE = `${PERCENT.format(Math.min(...CUTS))}–${PERCENT.format(Math.max(...CUTS))}`;
+const MIN_CUT = Math.min(...CUTS);
+const MAX_CUT = Math.max(...CUTS);
+export const TOKEN_CUT_HEADLINE =
+  MIN_CUT >= 0
+    ? `${PERCENT.format(MIN_CUT)}–${PERCENT.format(MAX_CUT)} fewer tokens`
+    : `Up to ${PERCENT.format(MAX_CUT)} fewer tokens`;
 export const CUT_SCOPE = `${COUNT.format(AGENT_COUNT)} agents · ${COUNT.format(TASK_COUNT)} tasks on ${WIDGETS.corpus.repo}`;
 export const SPEEDUP_MAX = MULTIPLE.format(Math.max(...AGENT_FIGS.map((fig) => fig.speedRatio)));
 export const GRADED_RECALL_MIN = AGENTS.every((agent) => gradedByOracle(agent))
@@ -177,6 +191,7 @@ export const LANGUAGES = WIDGETS.languages.join(" · ");
 
 export const ORACLE_NAME = `TypeScript ${ORACLE.typescript_version} import graph + Jest test lists`;
 export const TARGET_NAME = hubName(ORACLE.hubs, ORACLE.target);
+export const TARGET_STEM = posix.basename(ORACLE.target, posix.extname(ORACLE.target));
 export const DEPENDENTS = ORACLE.transitive_dependents.codemap;
 export const DEPENDENTS_RECALL = measured(
   DEPENDENTS.recall,
@@ -208,6 +223,9 @@ export const TESTS_FOUND = `${TESTS.true_positives} / ${TESTS.oracle_count}`;
 export const TESTS_SEARCH = bestBaseline(ORACLE.covering_tests.baselines, "covering_tests");
 export const TESTS_SEARCH_RECALL = measured(TESTS_SEARCH.recall, "covering_tests baseline recall");
 export const TESTS_SEARCH_FOUND = `${TESTS_SEARCH.true_positives} / ${TESTS_SEARCH.oracle_count}`;
+export const TESTS_SEARCH_METHOD = TESTS_SEARCH.candidate.startsWith("git grep")
+  ? "git grep"
+  : "file names";
 
 const HUB_RANKING = ORACLE.hubs.codemap;
 export const HUBS_FOUND = `${HUB_RANKING.true_positives} / ${HUB_RANKING.oracle_count}`;

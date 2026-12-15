@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
-import type { PostToolUseHookInput, StopHookInput } from "@anthropic-ai/claude-agent-sdk";
+import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 
 const HOOKS_DIR = resolve(import.meta.dirname, "..");
 
@@ -10,20 +10,41 @@ export interface RunnerResult {
   stderr: string;
 }
 
-export function feed(
-  event: "PostToolUse" | "Stop",
+export function runNodeScript(
+  scriptPath: string,
+  args: string[],
   input: string,
   env?: NodeJS.ProcessEnv,
-): RunnerResult {
-  const result = spawnSync(process.execPath, [join(HOOKS_DIR, event, "index.mts")], {
-    input,
-    encoding: "utf8",
-    ...(env === undefined ? {} : { env }),
+): Promise<RunnerResult> {
+  return new Promise((resolveResult, rejectResult) => {
+    const child = spawn(process.execPath, [scriptPath, ...args], {
+      ...(env === undefined ? {} : { env }),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.once("error", rejectResult);
+    child.once("close", (status) => {
+      resolveResult({ status, stdout, stderr });
+    });
+    child.stdin.end(input, "utf8");
   });
-  if (result.error !== undefined) {
-    throw result.error;
-  }
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+export function feed(
+  event: "PostToolUse",
+  input: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<RunnerResult> {
+  return runNodeScript(join(HOOKS_DIR, event, "index.mts"), [], input, env);
 }
 
 export function editEvent(cwd: string, filePath: string): PostToolUseHookInput {
@@ -49,15 +70,5 @@ export function bashEvent(cwd: string, toolResponse: unknown): PostToolUseHookIn
     tool_input: { command: "true" },
     tool_response: toolResponse,
     tool_use_id: "hook-case",
-  };
-}
-
-export function stopEvent(cwd: string, stopHookActive: boolean): StopHookInput {
-  return {
-    session_id: "hook-cases",
-    transcript_path: "/dev/null",
-    cwd,
-    hook_event_name: "Stop",
-    stop_hook_active: stopHookActive,
   };
 }

@@ -1,6 +1,6 @@
 ---
 title: Benchmarks and performance results
-description: Measured accuracy, payload tokens, headless multi-agent token usage, and query latencies comparing default search vs. ast-codemap on React.
+description: Measured accuracy, payload tokens, headless multi-agent token usage, and query latencies comparing default search vs. ast-codemap on Grafana and VS Code.
 mode: wide
 icon: gauge
 seo:
@@ -13,22 +13,22 @@ related:
   - /usage-guide
 ---
 
-Measured on `facebook/react` (4,588 indexed files) and a 60-commit `.ts` and `.sql` history fixture: `ast-codemap` finds `160 / 160` transitive dependents (`12 / 160` with `git grep`), `19 / 19` Jest covering test suites (`0 / 19` with default search), cuts headless agent session tokens by `42.5%` to `65.4%` across four coding agents, and checks an unchanged `facebook/react` work tree in <MicroMedian name="index/resync_unchanged" digits={1} />.
+Measured on `grafana/grafana` (18,472 indexed files), scaling runs through `microsoft/vscode` (17,365 indexed files), and a 60-commit `.ts` and `.sql` history fixture: `ast-codemap` finds `57 / 57` transitive dependents (`16 / 57` with `git grep`), `29 / 29` Jest covering test suites (`1 / 29` by filename, `4 / 29` via scoped `git grep`), cuts headless agent session tokens by `61.8%` to `65.8%` across three coding agents (Claude Code, Google Antigravity, and Nous Hermes Agent; `1.7×` to `4.4×` faster), and checks an unchanged `grafana/grafana` work tree in <MicroMedian name="index/resync_unchanged" digits={1} />.
 
 Every table reads build-time output from `docs/_generated/visual-widgets.json` (`examples/agent_vs_codemap.rs` and `benches/codemap.rs`), `docs/_generated/oracle-measurements.json` (`scripts/measure-oracle.mts` graded against TypeScript and Jest), and `docs/_generated/headless-agent-benchmarks.json` (`scripts/bench-headless-agents.mts`). A cell reads _not recorded_ when no file holds its value.
 
 ## Default AI agent search vs. `ast-codemap`
 
 <DemoVideo
-  src="/media/four-agent-battle-royale-1080p.mp4"
-  ariaLabel="4-agent headless benchmark race on facebook/react"
+  src="/media/agent-battle-royale-1080p.mp4"
+  ariaLabel="3-agent headless benchmark race on grafana/grafana"
 />
 
 <BenchmarkDeck />
 
 ### Itemized 5-task accuracy and noise breakdown
 
-Each default search and each `codemap` query is graded by `scripts/measure-oracle.mts` against independent ground truth: the TypeScript compiler's import graph and declarations for React, and each package's `jest --listTests` for tests. Co-change rows grade against planted pairs in the 60-commit fixture, and timings come from `examples/agent_vs_codemap.rs`:
+Each default search and each `codemap` query is graded by `scripts/measure-oracle.mts` against independent ground truth: the TypeScript compiler's import graph and declarations for `grafana/grafana`, and `jest --listTests` for tests. Co-change rows grade against planted pairs in the 60-commit fixture, and timings come from `examples/agent_vs_codemap.rs`:
 
 <AccuracyTable />
 
@@ -44,22 +44,22 @@ Each default search and each `codemap` query is graded by `scripts/measure-oracl
 <DemoVideo
   src="/media/pagerank-context-crush-square.mp4"
   square
-  ariaLabel="PageRank context compression on the React compiler package"
+  ariaLabel="PageRank context compression on Grafana alerting/unified"
 />
 
 ### 1. Single-call payload footprint (bytes & BPE tokens)
 
-Exact UTF-8 byte counts and `tiktoken` byte-pair encoding (BPE) token counts (`o200k_base` and `cl100k_base`) of each command's output on **`facebook/react`**:
+Exact UTF-8 byte counts and `tiktoken` byte-pair encoding (BPE) token counts (`o200k_base` and `cl100k_base`) of each command's output on **`grafana/grafana`**:
 
 <PayloadTable />
 
 ### 2. End-to-end headless multi-agent session benchmarks
 
-Isolated baseline (`Glob`/`Grep`/`Read`) vs. `ast-codemap` MCP + hooks runs on `facebook/react`. The current harness asks each agent to use at most 6 tool-call rounds; the stored runs do not record the prompt they were given. Each agent's row shows the CLI version its runs recorded:
+Isolated baseline (`Glob`/`Grep`/`Read`) vs. `ast-codemap` MCP + hooks + skills/rules runs on `grafana/grafana` across Claude Code, Google Antigravity, and Nous Hermes Agent (OpenAI Codex is omitted from this benchmark run and remains supported via `--only codex`). Each agent's row shows the CLI version its runs recorded:
 
 <AgentTable />
 
-Inspect the full per-task token decomposition (uncached input, prompt-cache reads, output tokens, tool calls, duration, and answer recall where the run was graded against the TypeScript oracle) for each harness:
+Inspect the full per-task token decomposition (uncached input, prompt-cache reads, output tokens, tool calls, duration, and answer recall graded against the TypeScript oracle) for each harness:
 
 <Tabs>
   <Tab title="Claude Code">
@@ -71,23 +71,20 @@ Inspect the full per-task token decomposition (uncached input, prompt-cache read
   <Tab title="Nous Hermes Agent">
     <AgentRunTable agent="hermes" />
   </Tab>
-  <Tab title="OpenAI Codex">
-    <AgentRunTable agent="codex" />
-  </Tab>
 </Tabs>
 
 :::info[Why the codemap runs use fewer tokens and avoid context rot]
 
-1. **One graph query replaces a multi-turn search loop:** `impact`, `repo_map` with `focus`, and `symbol_search` answer each question in one call instead of chaining `Glob`, `Grep`, and `Read` across 3 to 10 turns. Cutting dead-end search turns prevents noisy grep output and unused file reads from accumulating in conversation history and inflating cached prompt reads on every later turn.
-2. **Hard `max_chars` budgets keep payloads inline:** `codemap mcp` returns schema-validated JSON in `structuredContent` (and serialized `content[0].text`), trimming the largest list first and stripping function bodies to declaration outlines so results stay compact and inline instead of overflowing or spilling to disk (see the Antigravity spillover column above).
-3. **Wire-size discipline for dual-channel MCP clients:** OpenAI Codex serializes both `content` and `structuredContent` from MCP responses. Its stored codemap **Package Map** run used more fresh tokens than its default run (see its Fresh Δ). The MCP `repo_map` default budget is `10,000` chars ([MCP tools](/mcp-tools#common-behavior)).
+1. **One authoritative graph query replaces a multi-turn search loop:** `impact`, `repo_map` with `focus`, and `symbol_search` answer each question in one call instead of chaining `Glob`, `Grep`, and `Read` across 5 to 45 turns. Cutting dead-end search turns prevents noisy grep output and unused file reads from accumulating in conversation history and inflating cached prompt reads on every later turn.
+2. **Native deferred ToolSearch & clean harness isolation keep turn-1 overhead minimal:** Keeping Claude Code's native deferred ToolSearch active adds only ~1.9k turn-1 tokens even with full typed MCP `outputSchema` definitions, and running Antigravity (`--settings` MCP deny) and Hermes (`hermes profile create`) in symmetric isolated environments prevents unrelated global MCP servers from bloating prompts.
+3. **Hard `max_chars` budgets keep payloads inline:** `codemap mcp` returns schema-validated JSON in `structuredContent` (and serialized `content[0].text`), trimming the largest list first and stripping function bodies to declaration outlines so results stay compact and inline with zero Antigravity disk spillovers ([MCP tools](/mcp-tools#common-behavior)).
 
 :::
 
 ## Engine microbenchmarks
 
 :::note[MCP queries skip process startup]
-Inside a running Claude Code, Codex, Antigravity, or Hermes session, `codemap mcp` stays resident over stdio, so a query pays no subprocess startup and keeps parsers warm in memory. Each query first runs the incremental `stat` sync, which takes <MicroMedian name="index/resync_unchanged" digits={1} /> on an unchanged `facebook/react` work tree (`index/resync_unchanged`).
+Inside a running Claude Code, Codex, Antigravity, or Hermes session, `codemap mcp` stays resident over stdio, so a query pays no subprocess startup and keeps parsers warm in memory. Each query first runs the incremental `stat` sync, which takes <MicroMedian name="index/resync_unchanged" digits={1} /> on an unchanged `grafana/grafana` work tree (`index/resync_unchanged`).
 :::
 
 <Expandable title="View itemized Criterion microbenchmark table (medians)">
@@ -98,12 +95,12 @@ Inside a running Claude Code, Codex, Antigravity, or Hermes session, `codemap mc
 
 ## Corpus anatomy and SQLite footprint
 
-Indexing `facebook/react` produces the following `.codemap/index-v8.sqlite3` index:
+Indexing `grafana/grafana` produces the following `.codemap/index-v10.sqlite3` index:
 
 <CorpusTable />
 
-:::info[Flow, JSX, workspace packages, and uninstalled `tsconfig.json` resilience on React]
-On `facebook/react`, ast-codemap parses TypeScript, Rust (including inline `#[cfg(test)]` modules), and JavaScript files with JSX-in-`.js` parsing enabled. Even in a fresh checkout without `node_modules` (where `babel-plugin-react-compiler/tsconfig.json` extends `@tsconfig/strictest/tsconfig.json`), ast-codemap falls back cleanly on tsconfig load errors and resolves in-tree workspace packages via `package.json` `"exports"` / `"main"`, relative imports, barrel `index.ts` re-exports, and `#imports`. Non-standard Flow-only files fail closed cleanly and surface explicitly in `diagnostics.unparsed_files`.
+:::info[Polyglot TypeScript + Go monorepo and `tsconfig.json` resilience on Grafana]
+On `grafana/grafana` (`25,943` tracked files, `18,472` indexed source files across TypeScript, JavaScript, Go, Python, and Rust), ast-codemap resolves in-tree workspace packages via `package.json` `"exports"` / `"main"`, `tsconfig.json` `"paths"` and `"baseUrl"` (falling back cleanly when `"extends"` references uninstalled packages), relative imports, barrel `index.ts` re-exports, and `#imports` — all without `node_modules`. The companion scaling suite (`npm run bench:resources`) also tracks cold sync, unchanged resync, single-file resync, post-edit hook, peak RSS, and resident MCP latencies across `psf/requests`, `BurntSushi/ripgrep`, `microsoft/vscode` (`17,365` source files), and `grafana/grafana`.
 :::
 
 ## Test environment, isolation flags, and reproduction
@@ -114,18 +111,18 @@ On `facebook/react`, ast-codemap parses TypeScript, Rust (including inline `#[cf
 
 ### Per-harness CLI isolation & telemetry capture
 
-`scripts/bench-headless-agents.mts` runs each installed coding agent CLI headlessly on two identical checkouts of **`facebook/react`**: a clean baseline checkout without `.codemap.toml` vs. an indexed checkout wired to `codemap mcp`:
+`scripts/bench-headless-agents.mts` runs each benchmarked coding agent CLI headlessly on two identical checkouts of **`grafana/grafana`**: a clean baseline checkout without `.codemap.toml` vs. an indexed checkout wired to `codemap mcp` and each harness's native `ast-codemap` plugin (including `skills/ast-codemap/SKILL.md` and `antigravity/ast-codemap/rules/AGENTS.md`):
 
-- **Claude Code (`@anthropic-ai/claude-agent-sdk` `query()`)**: `settingSources: []`, `persistSession: false`, `permissionMode: "plan"`, `disallowedTools`, `--disable-slash-commands`, and `ENABLE_CLAUDEAI_MCP_SERVERS=false` so account connectors stay out of both runs. The baseline run sets `strictMcpConfig`; the codemap run sets `ENABLE_TOOL_SEARCH=false` and loads the unmodified `claude/ast-codemap` plugin through `plugins: [{ type: "local" }]` (the MCP server in its `plugin.json` and `hooks/hooks.json`), with the measured binary first on `PATH`. Token usage comes from the SDK's typed `SDKResultMessage`, and tool calls are counted from `tool_use` blocks.
-- **OpenAI Codex (`@openai/codex-sdk` `Thread.runStreamed`, which runs `codex exec --experimental-json`)**: `sandboxMode: "read-only"`, comparing vanilla read-only search against a `mcp_servers.codemap` config override + `.codex/skills/ast-codemap/SKILL.md`. The stored Codex numbers were measured with `codex exec --json --ephemeral --ignore-user-config`; the SDK exposes neither flag, so a rerun loads the user's `config.toml` in both modes.
-- **Google Antigravity (`agy -p --sandbox --output-format stream-json`)**: comparing baseline workspace search (with an isolated `HOME` / config directory so user-global plugins do not leak into baseline runs, verified beforehand via `agy plugin list --json`) against the unmodified `antigravity/ast-codemap` plugin staged at `.agents/plugins/ast-codemap/`. Tokens come from the `result` event's `usage` object (`input_tokens`, `cache_read_tokens`, `output_tokens`); model steps, tool calls and spillover notices come from the stream events and `~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`. Both shapes are pinned to a captured run and a run fails when either differs.
-- **Nous Hermes Agent (`hermes -z --usage-file`)**: the codemap run uses the enabled portable **Agent Plugins v1** `ast-codemap` plugin; the baseline run adds `--safe-mode` (plugins and MCP disabled) with the `--provider` and `--model` the codemap run reported, because `--safe-mode` reads no profile default. Tokens come from the usage file's `input_tokens` (uncached), `cache_write_tokens`, `cache_read_tokens` and `output_tokens`.
+- **Claude Code (`@anthropic-ai/claude-agent-sdk` `query()`)**: `settingSources: []`, `persistSession: false`, `permissionMode: "plan"`, `disallowedTools`, and `ENABLE_CLAUDEAI_MCP_SERVERS=false` so account connectors stay out of both runs, with native deferred ToolSearch and skills symmetrically enabled in both modes. The baseline run sets `strictMcpConfig`; the codemap run loads the unmodified `claude/ast-codemap` plugin through `plugins: [{ type: "local" }]` (MCP server, `hooks/hooks.json`, and `skills/ast-codemap/SKILL.md`), with the measured binary first on `PATH`. Token usage comes from the SDK's typed `SDKResultMessage`, and tool calls are counted from `tool_use` blocks.
+- **Google Antigravity (`agy -p --sandbox --output-format stream-json --settings <isolation>`)**: both modes pass a session-only `--settings` file denying unrelated global MCP servers symmetrically (`ast-grep`, `oxcgen`, `zod`, `context7`, `supabase`, `gemini-api-docs`, `knowledge`), while the baseline runs with `ast-codemap` disabled and the codemap run stages the unmodified `antigravity/ast-codemap` plugin (including `rules/AGENTS.md`, `skills/ast-codemap/SKILL.md`, `hooks.json`, and `mcp_config.json`) at `.agents/plugins/ast-codemap/` with mtime-preserved `codemap-bin`. Tokens come from the `result` event's `usage` object; steps, tool calls, and spillover counts come from stream events and `~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`.
+- **Nous Hermes Agent (`hermes -p <profile> -z --usage-file`)**: creates two ephemeral symmetric profiles (`codemap-bench-default` and `codemap-bench-codemap`) via `hermes profile create --no-skills --no-alias` with identical non-OpenAI provider/model config (`glm-5.3`), empty `mcp_servers`, and unrelated global plugins disabled; `codemap-bench-codemap` stages the unmodified `hermes/ast-codemap` plugin with mtime-preserved `scripts/codemap-bin`, verified beforehand via `hermes -p <profile> plugins list`, and both profiles are stopped and deleted on exit. Tokens come from the usage file's `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, and `output_tokens`.
+- **OpenAI Codex (`@openai/codex-sdk` `Thread.runStreamed`, optional via `--only codex`)**: omitted from the default 3-agent run above; supported via `--only codex` with `sandboxMode: "read-only"` and `mcp_servers.codemap` + `.codex/skills/ast-codemap/SKILL.md`.
 
 ### Verbatim task prompts (the current harness)
 
-1. **Blast Radius**: _"Determine the blast radius of editing `compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts`: (1) total count of files that depend on it directly or transitively, (2) its direct importer file paths, and (3) all test suite files covering it directly or indirectly."_
-2. **Package Map**: _"Identify the top 5 most central architectural hub modules (highest import authority / most depended upon by other files) inside `compiler/packages/babel-plugin-react-compiler/src` and list 2–3 key exported symbols for each."_
-3. **Symbol Lookup**: *"Find all AST symbol declarations matching the substring `Environment` (e.g., `Environment`, `EnvironmentConfig`, `*Environment*` classes, interfaces, type aliases, functions, or variables — declarations only, excluding imports and call sites) across the repository."*
+1. **Blast Radius**: _"Determine the blast radius of editing `public/app/features/alerting/unified/gma-rule-list/rule-row/FolderPath.tsx`: (1) total count of files that depend on it directly or transitively, (2) its direct importer file paths, and (3) all test suite files covering it directly or indirectly. Use at most 6 tool-call rounds. Reply concisely with the counts and file paths."_
+2. **Package Map**: _"Identify the top 5 most central architectural hub modules (highest import authority / most depended upon by other files) inside `public/app/features/alerting/unified` and list 2–3 key exported symbols for each. Use at most 6 tool-call rounds. Reply concisely with repo-relative file paths."_
+3. **Symbol Lookup**: _"Find all TypeScript and JavaScript declarations whose name contains the substring `TemplateSrv`, case-insensitive (e.g., `TemplateSrv`, `TemplateSrvConfig`, `*TemplateSrv*` top-level classes, interfaces, type aliases, enums, namespaces, functions, or variables, and the methods of top-level classes — declarations only, excluding imports, require bindings and call sites) in the repository's TypeScript and JavaScript files. Use at most 6 tool-call rounds. Reply concisely with the total count, file paths, and declaration kinds."_
 
 Two token views are reported from each harness's native API telemetry: **Total Session Tokens** (all cached + uncached input and output tokens across every turn) and **Fresh + Output Tokens** (newly ingested tool results, prompts, and completions excluding repeated prompt-cache reads).
 
@@ -137,7 +134,7 @@ All benchmark, oracle, differential, and resource suites reproduce these results
 # 1. Head-to-head Default Agent Search vs. ast-codemap accuracy & payload benchmark
 cargo run --release --example agent_vs_codemap
 
-# 2. Oracle accuracy suites (TypeScript/Jest on React, polyglot languages, git history)
+# 2. Oracle accuracy suites (TypeScript/Jest on Grafana, polyglot languages, git history)
 npm run bench:oracle
 npm run bench:oracle:languages
 npm run bench:oracle:history

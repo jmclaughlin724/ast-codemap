@@ -583,9 +583,14 @@ pub fn revisions(conn: &Connection, path: &str) -> Result<i64> {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use anyhow::Result;
 
-    use super::*;
+    use super::{
+        Authorship, Counts, FileRevs, Pair, degree, main_developer, migrate_sqlite_renames,
+        revisions,
+    };
+    use crate::store::Store;
+    use anyhow::bail;
 
     #[test]
     fn degree_matches_code_maat() -> Result<()> {

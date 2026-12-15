@@ -26,10 +26,10 @@ brew install jmclaughlin724/tap/ast-codemap
 # Alias also supported: brew install jmclaughlin724/tap/codemap
 ```
 
-### Generate Live SHA-256 Values from Release `v0.5.2`
+### Generate Live SHA-256 Values from Release `v0.5.3`
 
 ```bash
-curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.2/SHA256SUMS
+curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.3/SHA256SUMS
 ```
 
 ### `Formula/ast-codemap.rb` (`jmclaughlin724/homebrew-tap`)
@@ -38,26 +38,26 @@ curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.
 class AstCodemap < Formula
   desc "Local AST import graph, blast radius, tests, CODEOWNERS & git history for AI"
   homepage "https://jmclaughlin724.github.io/ast-codemap"
-  version "0.5.2"
+  version "0.5.3"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-apple-darwin.tar.gz"
-      sha256 "<SHA256 from v0.5.2 SHA256SUMS>"
+      sha256 "<SHA256 from v0.5.3 SHA256SUMS>"
     else
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-apple-darwin.tar.gz"
-      sha256 "<SHA256 from v0.5.2 SHA256SUMS>"
+      sha256 "<SHA256 from v0.5.3 SHA256SUMS>"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "<SHA256 from v0.5.2 SHA256SUMS>"
+      sha256 "<SHA256 from v0.5.3 SHA256SUMS>"
     else
       url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "<SHA256 from v0.5.2 SHA256SUMS>"
+      sha256 "<SHA256 from v0.5.3 SHA256SUMS>"
     end
   end
 
@@ -84,9 +84,9 @@ A local Rust + SQLite repository map, MCP server, diagnostics LSP, and lifecycle
 
 **How we use Oxc (`oxc` + `oxc_resolver`):**
 
-- Parallel AST extraction, TypeScript/JS declaration skeleton generation, and `import type` vs. load-time edge separation (type-only edges cleanly filtered from runtime cycles on `facebook/react`).
+- Parallel AST extraction, TypeScript/JS declaration skeleton generation, and `import type` vs. load-time edge separation (type-only edges cleanly filtered from runtime cycles across `grafana/grafana` and `microsoft/vscode`).
 - Shared `oxc_resolver` resolution for `tsconfig.json` `paths`, ESM `.js` → `.ts` extension aliases, `package.json` `"exports"` / `"#imports"`, and barrel `index.ts` symbol filtering — including a fallback when `tsconfig.json` `"extends"` references an uninstalled npm preset in fresh checkouts without `node_modules`.
-- Fast cold parallel indexing and incremental `stat` sync on `facebook/react`: the [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks) list the Criterion medians, and the [corpus table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#corpus-anatomy-and-sqlite-footprint) lists the indexed files and resolved import edges.
+- Fast cold parallel indexing and incremental `stat` sync on `grafana/grafana` (18,472 AST-indexed files) and `microsoft/vscode` (17,365 AST-indexed files): the [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks) list the Criterion medians, and the [corpus table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#corpus-anatomy-and-sqlite-footprint) lists the indexed files and resolved import edges.
 ```
 
 ---

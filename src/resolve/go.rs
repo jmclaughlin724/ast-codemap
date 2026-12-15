@@ -464,9 +464,13 @@ pub fn link(
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use std::collections::BTreeSet;
 
-    use super::*;
+    use anyhow::Result;
+
+    use super::{Item, link, parse_go_mod, resolve_go_embed};
+    use crate::store::ImportKind;
+    use anyhow::bail;
 
     #[test]
     fn parses_go_mod_via_gomod_parser() -> Result<()> {

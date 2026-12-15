@@ -540,7 +540,10 @@ pub fn link(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::HashSet;
+
+    use super::{Crate, Item, link, mod_candidates, path_attr_target};
+    use crate::inventory::{RustInlineMod, RustItem, RustItemKind};
 
     fn inline_mod(name: &str, path: Option<&str>) -> RustInlineMod {
         RustInlineMod {

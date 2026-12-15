@@ -79,8 +79,13 @@ export function accuracyTasks(): AccuracyTask[] {
   const testsBaseline = bestBaseline(tests.baselines, "covering tests");
   const hubs = oracle.hubs;
   const hubsBaseline = bestBaseline(hubs.baselines, "hubs");
-  const environment = oracleSymbols(oracle, "Environment");
-  const environmentBaseline = bestBaseline(environment.declarations.baselines, "Environment");
+  const targetName = posix.basename(oracle.target);
+  const primaryQuery = widgets.symbols[0]?.query;
+  if (primaryQuery === undefined) {
+    throw new Error("visual-widgets.json records no symbol query");
+  }
+  const primarySymbol = oracleSymbols(oracle, primaryQuery);
+  const primarySymbolBaseline = bestBaseline(primarySymbol.declarations.baselines, primaryQuery);
   const coupling = widgets.coupling;
   const payloads = report.payloads;
   const tsc = `TypeScript ${oracle.typescript_version}`;
@@ -94,7 +99,7 @@ export function accuracyTasks(): AccuracyTask[] {
       withoutCodemap: gradedSide(
         dependentsBaseline,
         "found",
-        `${dependentsBaseline.candidate} returns ${COUNT.format(dependentsBaseline.candidate_count)} files: ${COUNT.format(dependentsBaseline.true_positives)} of the ${COUNT.format(dependentsBaseline.oracle_count)} files the ${tsc} import graph makes depend on Pipeline.ts, and ${COUNT.format(dependentsBaseline.false_positives)} that do not.`,
+        `${dependentsBaseline.candidate} returns ${COUNT.format(dependentsBaseline.candidate_count)} files: ${COUNT.format(dependentsBaseline.true_positives)} of the ${COUNT.format(dependentsBaseline.oracle_count)} files the ${tsc} import graph makes depend on ${targetName}, and ${COUNT.format(dependentsBaseline.false_positives)} that do not.`,
         {
           label: "Payload",
           value: `${TOKEN_COUNT.format(payloads.blast_radius.default_tokens_o200k)} tok`,
@@ -157,21 +162,21 @@ export function accuracyTasks(): AccuracyTask[] {
       label: "04 Symbols",
       short: "Symbol Defs",
       withoutCodemap: gradedSide(
-        environmentBaseline,
+        primarySymbolBaseline,
         "defs",
-        `${environmentBaseline.candidate} prints ${COUNT.format(environment.grep_lines)} lines; ${COUNT.format(environmentBaseline.true_positives)} of them are among the ${COUNT.format(environmentBaseline.oracle_count)} JS/TS declarations the ${tsc} AST holds.`,
+        `${primarySymbolBaseline.candidate} prints ${COUNT.format(primarySymbol.grep_lines)} lines; ${COUNT.format(primarySymbolBaseline.true_positives)} of them are among the ${COUNT.format(primarySymbolBaseline.oracle_count)} JS/TS declarations the ${tsc} AST holds.`,
         {
           label: "Payload",
           value: `${TOKEN_COUNT.format(payloads.symbol_lookup.default_tokens_o200k)} tok`,
         },
       ),
       withCodemap: gradedSide(
-        environment.declarations.codemap,
+        primarySymbol.declarations.codemap,
         "defs",
-        `codemap symbols returns ${COUNT.format(environment.declarations.codemap.true_positives)} of the ${COUNT.format(environment.declarations.codemap.oracle_count)} JS/TS declarations the ${tsc} AST holds, with ${COUNT.format(environment.declarations.codemap.false_positives)} false hits.`,
+        `codemap symbols returns ${COUNT.format(primarySymbol.declarations.codemap.true_positives)} of the ${COUNT.format(primarySymbol.declarations.codemap.oracle_count)} JS/TS declarations the ${tsc} AST holds, with ${COUNT.format(primarySymbol.declarations.codemap.false_positives)} false hits.`,
         {
           label: "Latency",
-          value: MILLISECONDS.format(symbolLookup(widgets, "Environment").search_ms),
+          value: MILLISECONDS.format(symbolLookup(widgets, primaryQuery).search_ms),
         },
       ),
     },

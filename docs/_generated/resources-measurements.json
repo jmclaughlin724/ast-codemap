@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-11T07:08:44.522Z",
-  "codemap_version": "codemap 0.4.0",
+  "generated_at": "2026-12-14T19:31:43.381Z",
+  "codemap_version": "codemap 0.5.3",
   "hyperfine_version": "2.0.0",
   "machine": {
     "platform": "darwin",
@@ -8,8 +8,8 @@
     "cpu_model": "Apple M4 Max",
     "cpus": 14,
     "total_memory_bytes": 38654705664,
-    "load_average_before": [13.49658203125, 9.986328125, 11.47998046875],
-    "load_average_after": [9.47802734375, 9.6875, 11.19970703125]
+    "load_average_before": [7.77783203125, 9.875, 12.60107421875],
+    "load_average_after": [19.04296875, 12.5986328125, 12.76904296875]
   },
   "tiers": [
     {
@@ -18,88 +18,88 @@
       "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
       "tracked_files": 129,
       "source_files": 37,
-      "index_bytes": 1490944,
+      "index_bytes": 1474560,
       "full_index": {
         "command": "'./scripts/codemap' index --full --root './target/bench/requests'",
         "runs": 3,
-        "wall_ms_median": 216.707084,
-        "wall_ms_min": 211.103125,
-        "wall_ms_max": 226.117167,
-        "peak_rss_bytes_max": 43843584
+        "wall_ms_median": 290.682459,
+        "wall_ms_min": 286.90304100000003,
+        "wall_ms_max": 340.680792,
+        "peak_rss_bytes_max": 46137344
       },
       "resync_unchanged": {
         "command": "'./scripts/codemap' index --root './target/bench/requests'",
         "runs": 10,
-        "wall_ms_median": 35.6746665,
-        "wall_ms_min": 33.1895,
-        "wall_ms_max": 36.511583,
-        "peak_rss_bytes_max": 18022400
+        "wall_ms_median": 53.23322950000001,
+        "wall_ms_min": 48.396333,
+        "wall_ms_max": 57.187208000000005,
+        "peak_rss_bytes_max": 19283968
       },
       "resync_one_changed_file": {
         "command": "'./scripts/codemap' index --root './target/bench/requests'",
         "runs": 10,
-        "wall_ms_median": 39.831833499999995,
-        "wall_ms_min": 37.965916,
-        "wall_ms_max": 49.7805,
-        "peak_rss_bytes_max": 19480576
+        "wall_ms_median": 46.88829150000001,
+        "wall_ms_min": 45.2245,
+        "wall_ms_max": 55.437375,
+        "peak_rss_bytes_max": 20676608
       },
       "post_edit_hook": {
         "command": "'./scripts/codemap' hook post-edit",
         "runs": 10,
-        "wall_ms_median": 45.624500000000005,
-        "wall_ms_min": 37.300041,
-        "wall_ms_max": 53.372292,
-        "peak_rss_bytes_max": 20447232
+        "wall_ms_median": 40.0626875,
+        "wall_ms_min": 39.199042000000006,
+        "wall_ms_max": 46.454125000000005,
+        "peak_rss_bytes_max": 17809408
       },
       "mcp": [
         {
           "tool": "project_info",
           "calls": 20,
-          "ms_p50": 6.41983299999265,
-          "ms_p95": 9.991290999998455,
-          "ms_max": 11.594916000001831
+          "ms_p50": 5.327291999999943,
+          "ms_p95": 5.969749999999294,
+          "ms_max": 10.73883399999977
         },
         {
           "tool": "repo_map",
           "calls": 20,
-          "ms_p50": 4.085709000006318,
-          "ms_p95": 4.922208999996656,
-          "ms_max": 5.981583999993745
+          "ms_p50": 4.117500000000291,
+          "ms_p95": 4.33862500000032,
+          "ms_max": 4.481708999999682
         },
         {
           "tool": "file_context",
           "calls": 20,
-          "ms_p50": 4.012540999989142,
-          "ms_p95": 4.488666999997804,
-          "ms_max": 5.203249999991385
+          "ms_p50": 5.04216599999927,
+          "ms_p95": 6.014250000000175,
+          "ms_max": 6.07287499999984
         },
         {
           "tool": "impact",
           "calls": 20,
-          "ms_p50": 3.3889579999959096,
-          "ms_p95": 3.8003329999919515,
-          "ms_max": 4.0355409999901894
+          "ms_p50": 3.728917000000365,
+          "ms_p95": 4.484833999999864,
+          "ms_max": 4.990958999999748
         },
         {
           "tool": "symbol_search",
           "calls": 20,
-          "ms_p50": 3.4137920000066515,
-          "ms_p95": 3.9980000000068685,
-          "ms_max": 4.318207999996957
+          "ms_p50": 3.583458000000064,
+          "ms_p95": 4.063750000000255,
+          "ms_max": 4.387917000000016
         },
         {
           "tool": "ownership",
           "calls": 20,
-          "ms_p50": 7.088916999986395,
-          "ms_p95": 7.265541999993729,
-          "ms_max": 7.459290999991936
+          "ms_p50": 7.435582999999497,
+          "ms_p95": 7.885459000000083,
+          "ms_max": 7.911791999999878
         },
         {
           "tool": "diagnostics",
           "calls": 20,
-          "ms_p50": 3.2675000000017462,
-          "ms_p95": 3.957582999995793,
-          "ms_max": 4.098707999990438
+          "ms_p50": 3.9517500000001746,
+          "ms_p95": 4.747457999999824,
+          "ms_max": 4.796709000000192
         }
       ]
     },
@@ -109,179 +109,270 @@
       "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
       "tracked_files": 231,
       "source_files": 105,
-      "index_bytes": 2039808,
+      "index_bytes": 2072576,
       "full_index": {
         "command": "'./scripts/codemap' index --full --root './target/bench/ripgrep'",
         "runs": 3,
-        "wall_ms_median": 393.241,
-        "wall_ms_min": 379.686458,
-        "wall_ms_max": 399.64512500000006,
-        "peak_rss_bytes_max": 79331328
+        "wall_ms_median": 408.458708,
+        "wall_ms_min": 392.571375,
+        "wall_ms_max": 423.54037500000004,
+        "peak_rss_bytes_max": 83197952
       },
       "resync_unchanged": {
         "command": "'./scripts/codemap' index --root './target/bench/ripgrep'",
         "runs": 10,
-        "wall_ms_median": 37.950958500000006,
-        "wall_ms_min": 35.76966600000001,
-        "wall_ms_max": 74.637791,
-        "peak_rss_bytes_max": 18120704
+        "wall_ms_median": 47.039145500000004,
+        "wall_ms_min": 45.64925,
+        "wall_ms_max": 48.647167,
+        "peak_rss_bytes_max": 19415040
       },
       "resync_one_changed_file": {
         "command": "'./scripts/codemap' index --root './target/bench/ripgrep'",
         "runs": 10,
-        "wall_ms_median": 50.484104,
-        "wall_ms_min": 49.562167,
-        "wall_ms_max": 57.916667000000004,
-        "peak_rss_bytes_max": 21839872
+        "wall_ms_median": 55.1517295,
+        "wall_ms_min": 51.782334000000006,
+        "wall_ms_max": 58.100917,
+        "peak_rss_bytes_max": 23298048
       },
       "post_edit_hook": {
         "command": "'./scripts/codemap' hook post-edit",
         "runs": 10,
-        "wall_ms_median": 50.6274585,
-        "wall_ms_min": 46.494417000000006,
-        "wall_ms_max": 99.502667,
-        "peak_rss_bytes_max": 19824640
+        "wall_ms_median": 50.248104500000004,
+        "wall_ms_min": 49.48250000000001,
+        "wall_ms_max": 53.348667,
+        "peak_rss_bytes_max": 20824064
       },
       "mcp": [
         {
           "tool": "project_info",
           "calls": 20,
-          "ms_p50": 9.048457999990205,
-          "ms_p95": 10.077375000008033,
-          "ms_max": 13.345790999999736
+          "ms_p50": 7.0570410000000265,
+          "ms_p95": 8.949500000000626,
+          "ms_max": 10.044332999999824
         },
         {
           "tool": "repo_map",
           "calls": 20,
-          "ms_p50": 7.65975000000617,
-          "ms_p95": 43.550208000000566,
-          "ms_max": 86.58099999999104
+          "ms_p50": 6.222125000000233,
+          "ms_p95": 7.207249999999476,
+          "ms_max": 7.303458999998838
         },
         {
           "tool": "file_context",
           "calls": 20,
-          "ms_p50": 6.561207999999169,
-          "ms_p95": 9.175457999997889,
-          "ms_max": 20.269333000003826
+          "ms_p50": 6.2068749999998545,
+          "ms_p95": 6.933875000000626,
+          "ms_max": 9.634417000001122
         },
         {
           "tool": "impact",
           "calls": 20,
-          "ms_p50": 5.137750000008964,
-          "ms_p95": 5.839709000007133,
-          "ms_max": 6.037624999997206
+          "ms_p50": 5.198624999999083,
+          "ms_p95": 5.803124999998545,
+          "ms_max": 5.97991600000023
         },
         {
           "tool": "symbol_search",
           "calls": 20,
-          "ms_p50": 5.27120799999102,
-          "ms_p95": 5.710624999992433,
-          "ms_max": 5.7494169999990845
+          "ms_p50": 4.920457999998689,
+          "ms_p95": 5.519957999998951,
+          "ms_max": 5.864832999999635
         },
         {
           "tool": "ownership",
           "calls": 20,
-          "ms_p50": 7.18191700000898,
-          "ms_p95": 7.975792000012007,
-          "ms_max": 8.645583999998053
+          "ms_p50": 7.665666999999303,
+          "ms_p95": 8.626749999999447,
+          "ms_max": 8.960042000000612
         },
         {
           "tool": "diagnostics",
           "calls": 20,
-          "ms_p50": 5.514707999987877,
-          "ms_p95": 6.554707999996026,
-          "ms_max": 7.0744160000031115
+          "ms_p50": 6.246709000000919,
+          "ms_p95": 7.334541000000172,
+          "ms_max": 7.553749999999127
         }
       ]
     },
     {
-      "name": "react",
-      "repo": "facebook/react",
-      "commit": "edae846a9a17442c00429f2b15375afbfa0376c9",
-      "tracked_files": 7280,
-      "source_files": 4588,
-      "index_bytes": 15220736,
+      "name": "vscode",
+      "repo": "microsoft/vscode",
+      "commit": "2d5ea84cb35cb9b98c2db8ce48f7eb68ef22192f",
+      "tracked_files": 22639,
+      "source_files": 17365,
+      "index_bytes": 119918592,
       "full_index": {
-        "command": "'./scripts/codemap' index --full --root './target/bench/react'",
+        "command": "'./scripts/codemap' index --full --root './target/bench/vscode'",
         "runs": 3,
-        "wall_ms_median": 1054.761375,
-        "wall_ms_min": 1036.2476250000002,
-        "wall_ms_max": 1098.707584,
-        "peak_rss_bytes_max": 104038400
+        "wall_ms_median": 13400.932916,
+        "wall_ms_min": 12335.966750000001,
+        "wall_ms_max": 13416.386958000001,
+        "peak_rss_bytes_max": 379961344
       },
       "resync_unchanged": {
-        "command": "'./scripts/codemap' index --root './target/bench/react'",
+        "command": "'./scripts/codemap' index --root './target/bench/vscode'",
         "runs": 10,
-        "wall_ms_median": 79.37183350000001,
-        "wall_ms_min": 76.714584,
-        "wall_ms_max": 96.76775,
-        "peak_rss_bytes_max": 26034176
+        "wall_ms_median": 242.798584,
+        "wall_ms_min": 227.918834,
+        "wall_ms_max": 272.787917,
+        "peak_rss_bytes_max": 43270144
       },
       "resync_one_changed_file": {
-        "command": "'./scripts/codemap' index --root './target/bench/react'",
+        "command": "'./scripts/codemap' index --root './target/bench/vscode'",
         "runs": 10,
-        "wall_ms_median": 91.719334,
-        "wall_ms_min": 88.554708,
-        "wall_ms_max": 119.23945800000001,
-        "peak_rss_bytes_max": 32817152
+        "wall_ms_median": 301.919375,
+        "wall_ms_min": 287.543334,
+        "wall_ms_max": 329.586708,
+        "peak_rss_bytes_max": 52527104
       },
       "post_edit_hook": {
         "command": "'./scripts/codemap' hook post-edit",
         "runs": 10,
-        "wall_ms_median": 40.078458999999995,
-        "wall_ms_min": 39.072416000000004,
-        "wall_ms_max": 41.755792,
-        "peak_rss_bytes_max": 22052864
+        "wall_ms_median": 57.384750000000004,
+        "wall_ms_min": 55.255625,
+        "wall_ms_max": 61.174083,
+        "peak_rss_bytes_max": 29278208
       },
       "mcp": [
         {
           "tool": "project_info",
           "calls": 20,
-          "ms_p50": 227.16983299999265,
-          "ms_p95": 600.9416250000068,
-          "ms_max": 936.7811670000083
+          "ms_p50": 330.9309579999972,
+          "ms_p95": 368.2615829999995,
+          "ms_max": 368.45379200000025
         },
         {
           "tool": "repo_map",
           "calls": 20,
-          "ms_p50": 71.05304199999955,
-          "ms_p95": 79.54724999998871,
-          "ms_max": 83.07024999998976
+          "ms_p50": 496.8980420000007,
+          "ms_p95": 521.3098749999917,
+          "ms_max": 523.0696250000037
         },
         {
           "tool": "file_context",
           "calls": 20,
-          "ms_p50": 55.89758299999812,
-          "ms_p95": 61.72333300000173,
-          "ms_max": 80.70258300000569
+          "ms_p50": 370.6372080000001,
+          "ms_p95": 397.7954160000081,
+          "ms_max": 401.6446250000008
         },
         {
           "tool": "impact",
           "calls": 20,
-          "ms_p50": 56.981832999998005,
-          "ms_p95": 69.76683399999456,
-          "ms_max": 88.94170899999153
+          "ms_p50": 367.85483399999794,
+          "ms_p95": 405.26016599999275,
+          "ms_max": 425.68320799998764
         },
         {
           "tool": "symbol_search",
           "calls": 20,
-          "ms_p50": 47.998915999996825,
-          "ms_p95": 54.25762499999837,
-          "ms_max": 56.460166999997455
+          "ms_p50": 197.61287500000617,
+          "ms_p95": 215.74829099999624,
+          "ms_max": 224.18591600000218
         },
         {
           "tool": "ownership",
           "calls": 20,
-          "ms_p50": 61.35333300000639,
-          "ms_p95": 66.83587499998976,
-          "ms_max": 67.59279199999582
+          "ms_p50": 259.58437499999127,
+          "ms_p95": 283.075582999998,
+          "ms_max": 286.8744580000057
         },
         {
           "tool": "diagnostics",
           "calls": 20,
-          "ms_p50": 60.30775000000722,
-          "ms_p95": 71.23054199999024,
-          "ms_max": 72.89133399999992
+          "ms_p50": 568.8510000000097,
+          "ms_p95": 583.2802499999962,
+          "ms_max": 593.7306669999962
+        }
+      ]
+    },
+    {
+      "name": "grafana",
+      "repo": "grafana/grafana",
+      "commit": "f293200029fa95d6a11f2e41be737520e671df44",
+      "tracked_files": 25920,
+      "source_files": 18472,
+      "index_bytes": 179109888,
+      "full_index": {
+        "command": "'./scripts/codemap' index --full --root './target/bench/grafana'",
+        "runs": 3,
+        "wall_ms_median": 16634.093,
+        "wall_ms_min": 14472.270790999999,
+        "wall_ms_max": 17191.704875,
+        "peak_rss_bytes_max": 307462144
+      },
+      "resync_unchanged": {
+        "command": "'./scripts/codemap' index --root './target/bench/grafana'",
+        "runs": 10,
+        "wall_ms_median": 392.69537500000007,
+        "wall_ms_min": 322.48208300000005,
+        "wall_ms_max": 592.149208,
+        "peak_rss_bytes_max": 45088768
+      },
+      "resync_one_changed_file": {
+        "command": "'./scripts/codemap' index --root './target/bench/grafana'",
+        "runs": 10,
+        "wall_ms_median": 369.0028335,
+        "wall_ms_min": 331.146042,
+        "wall_ms_max": 437.73991700000005,
+        "peak_rss_bytes_max": 54394880
+      },
+      "post_edit_hook": {
+        "command": "'./scripts/codemap' hook post-edit",
+        "runs": 10,
+        "wall_ms_median": 51.741208500000006,
+        "wall_ms_min": 50.321708,
+        "wall_ms_max": 54.984458000000004,
+        "peak_rss_bytes_max": 28442624
+      },
+      "mcp": [
+        {
+          "tool": "project_info",
+          "calls": 20,
+          "ms_p50": 400.049915999989,
+          "ms_p95": 531.0640419999836,
+          "ms_max": 567.387584000011
+        },
+        {
+          "tool": "repo_map",
+          "calls": 20,
+          "ms_p50": 906.3205420000013,
+          "ms_p95": 1260.3688750000147,
+          "ms_max": 1297.8113339999982
+        },
+        {
+          "tool": "file_context",
+          "calls": 20,
+          "ms_p50": 524.7794169999834,
+          "ms_p95": 576.1901670000225,
+          "ms_max": 583.3486660000053
+        },
+        {
+          "tool": "impact",
+          "calls": 20,
+          "ms_p50": 505.81554199999664,
+          "ms_p95": 651.3979999999865,
+          "ms_max": 707.1615420000162
+        },
+        {
+          "tool": "symbol_search",
+          "calls": 20,
+          "ms_p50": 218.68058299997938,
+          "ms_p95": 262.0460829999938,
+          "ms_max": 283.393791999988
+        },
+        {
+          "tool": "ownership",
+          "calls": 20,
+          "ms_p50": 280.5400419999496,
+          "ms_p95": 350.1617499999702,
+          "ms_max": 366.62791700003436
+        },
+        {
+          "tool": "diagnostics",
+          "calls": 20,
+          "ms_p50": 1180.1567499999655,
+          "ms_p95": 1555.820417000039,
+          "ms_max": 1857.4254170000204
         }
       ]
     }

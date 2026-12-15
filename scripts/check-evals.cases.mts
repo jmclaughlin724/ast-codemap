@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   EVALS_DIR,
+  loadHookTransportMcpTools,
   loadRegisteredMcpTools,
   sanitizeEvalJsonText,
   validateEvalCases,
@@ -83,9 +84,12 @@ function sampleEvalResults(
 void describe("Claude plugin eval suite verification", () => {
   void it("validates all repository case.yaml definitions cover 100% of registered MCP tools", () => {
     const tools = loadRegisteredMcpTools();
-    assert.equal(tools.size, 7);
-    const cases = validateEvalCases(EVALS_DIR, tools);
-    assert.ok(cases.size >= 7);
+    const hookTools = loadHookTransportMcpTools();
+    assert.equal(tools.size, 9);
+    assert.deepEqual([...hookTools], ["hook_evaluate"]);
+    const cases = validateEvalCases(EVALS_DIR, tools, hookTools);
+    assert.ok(cases.size >= 8);
+    assert.ok(cases.has("check-edits"));
     assert.ok(cases.has("no-structure-question"));
     assert.ok(cases.has("rename-callers"));
   });

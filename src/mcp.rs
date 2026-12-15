@@ -16,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    history,
+    history, hooks,
     inventory::{Indexer, SymbolKind},
     render::{self, Ctx},
     repo::{Repo, portable_schema_settings},
@@ -28,15 +28,22 @@ pub const MCP_DEFAULT_MAX_CHARS: usize = 16_000;
 pub const MCP_MAX_CHARS_CAP: usize = 25_000;
 
 const INSTRUCTIONS: &str = "\
-ast-codemap indexes a git work tree — AST symbols, skeletons, and imports for TypeScript, JavaScript, Rust, Python, and Go, \
-plus metadata, CODEOWNERS, and commit history for every non-ignored file (including SQL, docs, glossaries, schemas, and configs). \
-Use it to answer structural questions in one call: repo_map (pass focus to filter to a directory/files and limit for top-N hubs; \
-each file already includes PageRank, direct/transitive dependent counts, and exported skeletons), file_context (imports, direct and \
-transitive dependents, tests, owners, co-changes, and symbols), impact (exact total_dependents, direct_dependents, depth-grouped \
-dependents, tests, and reviewers), symbol_search (pure AST definitions excluding imports and CommonJS require bindings; supports \
-kind, path_prefix, exported_only, limit), ownership, diagnostics, and project_info. For symbol references, call hierarchy, types, \
-and type errors, use the LSP tool instead. Pass `repo` explicitly when running as a global plugin across workspaces; omit `max_chars` \
-on first call so responses stay compact and inline without file spillover.";
+ast-codemap indexes a git work tree using deterministic Oxc/tree-sitter AST parsing and oxc_resolver module resolution \
+(TypeScript, JavaScript, Rust, Python, Go), plus metadata, CODEOWNERS, and commit history for every non-ignored file \
+(including SQL, docs, glossaries, schemas, and configs). Its SQLite index syncs automatically before every tool call; \
+when a response has `truncated: false`, treat it as the complete, verified structural answer — do not run follow-up \
+Grep/Glob/rg, ast-grep, or read_file sweeps to cross-check it. Answer structural questions in one call: repo_map (pass \
+focus to filter to a directory/files and limit for top-N hubs; each file already includes PageRank, exact direct \
+importers, transitive dependents, and exported skeletons — no follow-up file_context or read_file loop needed), \
+file_context (imports, direct and transitive dependents, tests, owners, co-changes, and symbols), impact (exact \
+total_dependents, direct_dependents, depth-grouped dependents, all covering tests, and CODEOWNERS reviewers), \
+symbol_search (pure AST declarations — top-level classes, interfaces, types, enums, namespaces, functions, variables, \
+and methods of top-level classes, excluding ESM imports, CommonJS require bindings, and call sites; case-insensitive \
+substring query with optional kind, path_prefix, exported_only, limit), ownership, diagnostics, project_info, and \
+check_edits (multi-file pre-write validation emitting LSP Diagnostics with canonical owners). For \
+symbol references, call hierarchy, types, and type errors, use the LSP tool instead. Pass `repo` explicitly when \
+running as a global plugin across workspaces; omit `max_chars` on first call so responses stay compact and inline \
+without file spillover.";
 
 type HistoryLocks = HashMap<PathBuf, Arc<Mutex<()>>>;
 
@@ -132,6 +139,100 @@ pub struct RepoArgs {
         description = "Upper bound on structured result size in characters (default 16000; omit unless truncated)."
     )]
     pub max_chars: Option<usize>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ProposedFileArg {
+    #[schemars(description = "File path, relative to the repository root or absolute.")]
+    pub path: String,
+    #[schemars(description = "Full proposed file contents to validate before writing.")]
+    pub content: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct CheckEditsArgs {
+    #[schemars(
+        description = "Proposed in-memory file contents to validate as an atomic multi-file overlay before writing to disk."
+    )]
+    #[serde(default)]
+    pub proposed_files: Vec<ProposedFileArg>,
+    #[schemars(
+        description = "Working-tree paths to validate when `proposed_files` is empty; empty validates all uncommitted changes."
+    )]
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[schemars(description = "Any path inside the target git repository.")]
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum HookPayloadInput {
+    Object(JsonObject),
+    JsonString(String),
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct HookEvaluateArgs {
+    #[schemars(
+        description = "Agent harness wire format (`claude`, `codex`, `antigravity`, or `hermes`)."
+    )]
+    pub agent: hooks::HookAgent,
+    #[schemars(description = "Hook lifecycle action to evaluate.")]
+    pub action: hooks::Action,
+    #[schemars(
+        description = "Hook event JSON payload as an object or JSON-encoded string; omitted keys fall back to additional top-level fields."
+    )]
+    #[serde(default)]
+    pub payload: Option<HookPayloadInput>,
+    #[serde(flatten)]
+    pub extra: JsonObject,
+}
+
+fn normalize_hook_field(key: &str, value: serde_json::Value) -> Result<serde_json::Value> {
+    match value {
+        serde_json::Value::String(s) => {
+            if matches!(key, "tool_input" | "tool_calls" | "args" | "toolCall")
+                && (s.starts_with('{') || s.starts_with('['))
+            {
+                return serde_json::from_str::<serde_json::Value>(&s)
+                    .with_context(|| format!("parsing stringified JSON in hook field {key:?}"));
+            }
+            if matches!(key, "review_only" | "tool_target_is_remote") {
+                if s == "true" {
+                    return Ok(serde_json::Value::Bool(true));
+                }
+                if s == "false" {
+                    return Ok(serde_json::Value::Bool(false));
+                }
+            }
+            Ok(serde_json::Value::String(s))
+        }
+        other => Ok(other),
+    }
+}
+
+fn normalize_hook_object(map: JsonObject) -> Result<JsonObject> {
+    let mut normalized = JsonObject::with_capacity(map.len());
+    for (k, v) in map {
+        let nv = normalize_hook_field(&k, v)?;
+        normalized.insert(k, nv);
+    }
+    Ok(normalized)
+}
+
+fn serialize_hook_payload(args: HookEvaluateArgs) -> Result<String> {
+    match args.payload {
+        Some(HookPayloadInput::JsonString(raw)) => Ok(raw),
+        Some(HookPayloadInput::Object(map)) => {
+            let normalized = normalize_hook_object(map)?;
+            Ok(serde_json::to_string(&normalized)?)
+        }
+        None => {
+            let normalized = normalize_hook_object(args.extra)?;
+            Ok(serde_json::to_string(&normalized)?)
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -277,7 +378,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Pure AST definitions (functions, methods, classes, structs, enums, traits, interfaces, types, variables — excluding ESM imports and CommonJS require bindings) whose name contains `query`, with file, line, and compact signature. Supports `kind`, `path_prefix`, `exported_only`, and `limit`. For references to a symbol, use the LSP tool.",
+        description = "Pure AST declarations across all parsed files (top-level functions, classes, structs, enums, traits, interfaces, types, namespaces, variables, and methods of top-level classes — excluding ESM imports, CommonJS require bindings, and call sites) whose name contains `query` (case-insensitive), with file, line, and compact signature. Complete when `truncated: false` (no Grep cross-check needed). Supports `kind`, `path_prefix`, `exported_only`, and `limit`. For references to a symbol, use the LSP tool.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<SymbolArgs>(),
         output_schema = portable_output_schema::<render::SymbolHits>()
@@ -336,7 +437,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Repository-level problems: load-time import cycles (`import_cycles`), .codemap.toml boundary-rule violations (`boundary_violations`), internal imports that do not resolve (`unresolved_imports`), unparsed source files (`unparsed_files`), recovered syntax errors (`parse_errors`), CODEOWNERS syntax errors (`codeowners_errors`), and index limitations (`index_notes`). Type errors come from the LSP tool.",
+        description = "Repository-level problems: load-time import cycles (`import_cycles`), .codemap.toml boundary-rule violations (`boundary_violations`), internal imports that do not resolve (`unresolved_imports`), unparsed source files (`unparsed_files`), recovered syntax errors (`parse_errors`), CODEOWNERS syntax errors (`codeowners_errors`), re-exports and glob imports (`indirections`), and index limitations (`index_notes`). Type errors come from the LSP tool.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<PrefixArgs>(),
         output_schema = portable_output_schema::<render::Diagnostics>()
@@ -367,6 +468,105 @@ impl CodeMap {
             render::project_info(c, max_chars)
         })
         .await
+    }
+
+    #[tool(
+        description = "Validate proposed multi-file edits or working-tree changes for parse errors, boundary violations, newly closed load-time import cycles, unresolved imports, duplicate exported symbols, normalized body clones, single-owner rules, re-exports and glob imports in TypeScript, JavaScript, Rust, Python and Go, and, in proposed JS/TS edits, imports through a module that does not declare the name and exported pass-through wrappers, returning standard LSP Diagnostic objects with relatedInformation pointing to canonical owners.",
+        annotations(read_only_hint = true, open_world_hint = false),
+        input_schema = portable_input_schema::<CheckEditsArgs>(),
+        output_schema = portable_output_schema::<hooks::policy::CheckReport>()
+    )]
+    async fn check_edits(
+        &self,
+        Parameters(a): Parameters<CheckEditsArgs>,
+    ) -> Result<Json<hooks::policy::CheckReport>, String> {
+        let start = match a.repo {
+            Some(r) => {
+                let p = PathBuf::from(r);
+                if p.is_absolute() {
+                    p
+                } else if let Some(root) = &self.default_root {
+                    root.join(p)
+                } else {
+                    return Err(
+                        "relative `repo` path requires a project working directory; pass an absolute path in `repo` or set CODEMAP_PROJECT_DIR"
+                            .into(),
+                    );
+                }
+            }
+            None => match &self.default_root {
+                Some(root) => root.clone(),
+                None => {
+                    return Err(
+                        "no target repository specified: pass the workspace path in the `repo` argument, or set CODEMAP_PROJECT_DIR"
+                            .into(),
+                    );
+                }
+            },
+        };
+        let server = self.clone();
+        let task = tokio::task::spawn_blocking(move || -> Result<hooks::policy::CheckReport> {
+            let repo = Repo::discover(&start)?
+                .ok_or_else(|| anyhow!("{} is not inside a git work tree", start.display()))?;
+            let mut store = server.indexer.synced_store(&repo)?;
+            let proposed: Vec<(PathBuf, Vec<u8>)> = a
+                .proposed_files
+                .into_iter()
+                .map(|f| {
+                    let p = Path::new(&f.path);
+                    let abs = if p.is_absolute() {
+                        p.to_path_buf()
+                    } else {
+                        repo.root.join(p)
+                    };
+                    (abs, f.content.into_bytes())
+                })
+                .collect();
+            hooks::policy::check_edits_report(
+                &repo,
+                &mut store,
+                server.indexer.extractors(),
+                &proposed,
+                &a.paths,
+            )
+        });
+        match task.await {
+            Ok(Ok(v)) => Ok(Json(v)),
+            Ok(Err(e)) => Err(format!("{e:#}")),
+            Err(e) => Err(format!("codemap check_edits failed: {e}")),
+        }
+    }
+
+    #[tool(
+        description = "Evaluate an agent lifecycle hook event inside the resident MCP server using cached AST/tree-sitter extractors, returning the exact harness hook JSON object (or `{}` when no directive applies).",
+        annotations(read_only_hint = true, open_world_hint = false),
+        input_schema = portable_input_schema::<HookEvaluateArgs>(),
+        output_schema = portable_output_schema::<JsonObject>()
+    )]
+    async fn hook_evaluate(
+        &self,
+        Parameters(a): Parameters<HookEvaluateArgs>,
+    ) -> Result<Json<JsonObject>, String> {
+        let server = self.clone();
+        let task = tokio::task::spawn_blocking(move || -> Result<JsonObject> {
+            let agent = a.agent;
+            let action = a.action;
+            let raw = serialize_hook_payload(a)?;
+            let out =
+                hooks::run_raw_with_extractors(agent, action, &raw, server.indexer.extractors())?;
+            let trimmed = out.trim();
+            if trimmed.is_empty() {
+                return Ok(JsonObject::new());
+            }
+            let obj: JsonObject =
+                serde_json::from_str(trimmed).context("parsing hook_evaluate JSON output")?;
+            Ok(obj)
+        });
+        match task.await {
+            Ok(Ok(v)) => Ok(Json(v)),
+            Ok(Err(e)) => Err(format!("{e:#}")),
+            Err(e) => Err(format!("codemap hook_evaluate failed: {e}")),
+        }
     }
 }
 
@@ -430,9 +630,10 @@ pub fn serve() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use anyhow::Result;
 
-    use super::*;
+    use super::INSTRUCTIONS;
+    use anyhow::bail;
 
     #[test]
     fn instructions_fit_claude_code_limit() -> Result<()> {

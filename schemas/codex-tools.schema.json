@@ -1,5 +1,4 @@
 {
-  "$ref": "#/definitions/CodexApplyPatchToolInput",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
     "CodexApplyPatchToolInput": {
@@ -9,6 +8,46 @@
         }
       },
       "required": ["command"],
+      "type": "object"
+    },
+    "CodexBashToolInput": {
+      "properties": {
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": ["command"],
+      "type": "object"
+    },
+    "CodexSpawnAgentItem": {
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "CodexSpawnAgentToolInput": {
+      "properties": {
+        "agent_type": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/definitions/CodexSpawnAgentItem"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": "string"
+        },
+        "task_name": {
+          "type": "string"
+        }
+      },
       "type": "object"
     }
   }

@@ -1,4 +1,4 @@
-import type { PostToolUseHookInput, StopHookInput } from "@anthropic-ai/claude-agent-sdk";
+import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import type {
   FileEditInput,
   FileWriteInput,
@@ -19,17 +19,36 @@ import symbolSearchOutputSchema from "../docs/_generated/tools/symbol_search.out
 import type { AgentPluginsManifest } from "../docs/_generated/types/agent-plugin.schema.ts";
 import type { AgentPluginsMCPConfiguration } from "../docs/_generated/types/agent-plugins-mcp.schema.ts";
 import type { AntigravityHooksManifest } from "../docs/_generated/types/antigravity-hooks-manifest.schema.ts";
+import type {
+  AntigravityCallMcpToolArgs,
+  AntigravityEditFileArgs,
+  AntigravityInvokeSubagentArgs,
+  AntigravityPostInvocationInput,
+  AntigravityPostInvocationOutput,
+  AntigravityPostToolUseInput,
+  AntigravityPostToolUseOutput,
+  AntigravityPreInvocationInput,
+  AntigravityPreInvocationOutput,
+  AntigravityPreToolUseInput,
+  AntigravityPreToolUseOutput,
+  AntigravityRunCommandArgs,
+  AntigravityWriteFileArgs,
+} from "../schemas/antigravity-hooks.ts";
 import type { AntigravityPluginManifest } from "../docs/_generated/types/antigravity-plugin.schema.ts";
 import type { ClaudePluginHooksManifest } from "../docs/_generated/types/claude-plugin-hooks.schema.ts";
 import type { ClaudeSyncHookOutput } from "../docs/_generated/types/claude-sync-hook-output.schema.ts";
+import type { CodexMarketplaceList } from "../docs/_generated/types/codex-marketplace-list.schema.ts";
 import type { CodexPluginHooksManifest } from "../docs/_generated/types/codex-plugin-hooks.schema.ts";
 import type { Config } from "../docs/_generated/types/config.schema.ts";
 import type { DiagnosticsOutput } from "../docs/_generated/types/diagnostics.output.schema.ts";
 import type { FileContextOutput } from "../docs/_generated/types/file_context.output.schema.ts";
 import type { HttpsGlamaAiMcpSchemasServerJson } from "../docs/_generated/types/glama-server.schema.ts";
+import type { HermesUsage } from "../docs/_generated/types/hermes-usage.schema.ts";
+import type { HyperfineExport } from "../docs/_generated/types/hyperfine-export.schema.ts";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import type { ServerJsonDefiningAModelContextProtocolMCPServer } from "../docs/_generated/types/mcp-registry-server.schema.ts";
 import type { OwnershipOutput } from "../docs/_generated/types/ownership.output.schema.ts";
+import type { OxcgenInspectionResponse } from "../docs/_generated/types/oxcgen-inspect.schema.ts";
 import type { ProjectInfoOutput } from "../docs/_generated/types/project_info.output.schema.ts";
 import type { RepoMapOutput } from "../docs/_generated/types/repo_map.output.schema.ts";
 import type { SymbolSearchOutput } from "../docs/_generated/types/symbol_search.output.schema.ts";
@@ -45,9 +64,13 @@ import claudeCodeMarketplaceSchema from "../schemas/claude-code/marketplace.sche
 import claudeCodePluginSchema from "../schemas/claude-code/plugin.schema.json" with { type: "json" };
 import claudePluginHooksSchema from "../schemas/manifests/claude-plugin-hooks.schema.json" with { type: "json" };
 import claudeSyncHookOutputSchema from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
+import codexMarketplaceListSchema from "../schemas/manifests/codex-marketplace-list.schema.json" with { type: "json" };
 import codexPluginHooksSchema from "../schemas/manifests/codex-plugin-hooks.schema.json" with { type: "json" };
 import glamaServerSchema from "../schemas/manifests/glama-server.schema.json" with { type: "json" };
+import hermesUsageSchema from "../schemas/manifests/hermes-usage.schema.json" with { type: "json" };
+import hyperfineExportSchema from "../schemas/manifests/hyperfine-export.schema.json" with { type: "json" };
 import mcpRegistryServerSchema from "../schemas/manifests/mcp-registry-server.schema.json" with { type: "json" };
+import oxcgenInspectSchema from "../schemas/manifests/oxcgen-inspect.schema.json" with { type: "json" };
 import agyPluginListSchema from "../schemas/reports/agy-plugin-list.schema.json" with { type: "json" };
 import agyStreamEventSchema from "../schemas/reports/agy-stream-event.schema.json" with { type: "json" };
 import cargoLockSchema from "../schemas/reports/cargo-lock.schema.json" with { type: "json" };
@@ -56,13 +79,10 @@ import claudeBashResponseSchema from "../schemas/reports/claude-bash-response.sc
 import claudeEvalCaseSchema from "../schemas/reports/claude-eval-case.schema.json" with { type: "json" };
 import claudeEvalResultsSchema from "../schemas/reports/claude-eval-results.schema.json" with { type: "json" };
 import claudePluginListSchema from "../schemas/reports/claude-plugin-list.schema.json" with { type: "json" };
-import codexMarketplaceListSchema from "../schemas/reports/codex-marketplace-list.schema.json" with { type: "json" };
 import differentialReportSchema from "../schemas/reports/differential-sync.schema.json" with { type: "json" };
 import goListPackageSchema from "../schemas/reports/go-list-package.schema.json" with { type: "json" };
 import corpusOracleReportSchema from "../schemas/reports/corpus-oracle.schema.json" with { type: "json" };
 import ruffGraphSchema from "../schemas/reports/ruff-graph.schema.json" with { type: "json" };
-import hermesUsageSchema from "../schemas/reports/hermes-usage.schema.json" with { type: "json" };
-import hyperfineExportSchema from "../schemas/reports/hyperfine-export.schema.json" with { type: "json" };
 import resourcesReportSchema from "../schemas/reports/resources.schema.json" with { type: "json" };
 import benchReportSchema from "../schemas/reports/headless-agent-benchmarks.schema.json" with { type: "json" };
 import marketingManifestSchema from "../schemas/reports/marketing-manifest.schema.json" with { type: "json" };
@@ -70,7 +90,6 @@ import networkxPageRankSchema from "../schemas/reports/networkx-pagerank.schema.
 import npmPackageManifestSchema from "../schemas/reports/npm-package-manifest.schema.json" with { type: "json" };
 import ogManifestSchema from "../schemas/reports/og-manifest.schema.json" with { type: "json" };
 import oracleReportSchema from "../schemas/reports/oracle-measurements.schema.json" with { type: "json" };
-import oxcgenInspectSchema from "../schemas/reports/oxcgen-inspect.schema.json" with { type: "json" };
 import releaseStampSchema from "../schemas/reports/release-stamp.schema.json" with { type: "json" };
 import visualWidgetsSchema from "../schemas/reports/visual-widgets.schema.json" with { type: "json" };
 import type {
@@ -83,18 +102,14 @@ import type {
   ClaudeEvalCase,
   ClaudeEvalResults,
   ClaudePluginList,
-  CodexMarketplaceList,
   DifferentialReport,
   GoListPackage,
-  HermesUsage,
-  HyperfineExport,
   CorpusOracleReport,
   MarketingManifest,
   NetworkxPageRank,
   NpmPackageManifest,
   OgManifest,
   OracleReport,
-  OxcgenInspectReport,
   ReleaseStamp,
   ResourcesReport,
   RuffGraph,
@@ -128,21 +143,51 @@ export const validateSymbolSearch = ajv2020.compile<SymbolSearchOutput>(symbolSe
 export const validateAgentPlugin = ajv2020.compile<AgentPluginsManifest>(agentPluginSchema);
 export const validateAgentPluginsMcp =
   ajv2020.compile<AgentPluginsMCPConfiguration>(agentPluginsMcpSchema);
-export const validateAntigravityEditFileArgs = ajvDraft07.compile({
+export const validateAntigravityEditFileArgs = ajvDraft07.compile<AntigravityEditFileArgs>({
   $ref: "antigravity-hooks#/definitions/AntigravityEditFileArgs",
 });
-export const validateAntigravityPostToolUseInput = ajvDraft07.compile({
+export const validateAntigravityWriteFileArgs = ajvDraft07.compile<AntigravityWriteFileArgs>({
+  $ref: "antigravity-hooks#/definitions/AntigravityWriteFileArgs",
+});
+export const validateAntigravityRunCommandArgs = ajvDraft07.compile<AntigravityRunCommandArgs>({
+  $ref: "antigravity-hooks#/definitions/AntigravityRunCommandArgs",
+});
+export const validateAntigravityCallMcpToolArgs = ajvDraft07.compile<AntigravityCallMcpToolArgs>({
+  $ref: "antigravity-hooks#/definitions/AntigravityCallMcpToolArgs",
+});
+export const validateAntigravityInvokeSubagentArgs =
+  ajvDraft07.compile<AntigravityInvokeSubagentArgs>({
+    $ref: "antigravity-hooks#/definitions/AntigravityInvokeSubagentArgs",
+  });
+export const validateAntigravityPreToolUseInput = ajvDraft07.compile<AntigravityPreToolUseInput>({
+  $ref: "antigravity-hooks#/definitions/AntigravityPreToolUseInput",
+});
+export const validateAntigravityPreToolUseOutput = ajvDraft07.compile<AntigravityPreToolUseOutput>({
+  $ref: "antigravity-hooks#/definitions/AntigravityPreToolUseOutput",
+});
+export const validateAntigravityPostToolUseInput = ajvDraft07.compile<AntigravityPostToolUseInput>({
   $ref: "antigravity-hooks#/definitions/AntigravityPostToolUseInput",
 });
-export const validateAntigravityPostToolUseOutput = ajvDraft07.compile({
-  $ref: "antigravity-hooks#/definitions/AntigravityPostToolUseOutput",
-});
-export const validateAntigravityPostInvocationInput = ajvDraft07.compile({
-  $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationInput",
-});
-export const validateAntigravityPostInvocationOutput = ajvDraft07.compile({
-  $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationOutput",
-});
+export const validateAntigravityPostToolUseOutput =
+  ajvDraft07.compile<AntigravityPostToolUseOutput>({
+    $ref: "antigravity-hooks#/definitions/AntigravityPostToolUseOutput",
+  });
+export const validateAntigravityPreInvocationInput =
+  ajvDraft07.compile<AntigravityPreInvocationInput>({
+    $ref: "antigravity-hooks#/definitions/AntigravityPreInvocationInput",
+  });
+export const validateAntigravityPreInvocationOutput =
+  ajvDraft07.compile<AntigravityPreInvocationOutput>({
+    $ref: "antigravity-hooks#/definitions/AntigravityPreInvocationOutput",
+  });
+export const validateAntigravityPostInvocationInput =
+  ajvDraft07.compile<AntigravityPostInvocationInput>({
+    $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationInput",
+  });
+export const validateAntigravityPostInvocationOutput =
+  ajvDraft07.compile<AntigravityPostInvocationOutput>({
+    $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationOutput",
+  });
 export const validateAntigravityHooksManifest = ajvDraft07.compile<AntigravityHooksManifest>(
   antigravityHooksManifestSchema,
 );
@@ -174,9 +219,6 @@ export const validateBashToolResponse =
   ajvDraft07.compile<BashToolResponse>(claudeBashResponseSchema);
 export const validatePostToolUseHookInput = ajvDraft07.compile<PostToolUseHookInput>({
   $ref: "hooks#/definitions/PostToolUseHookInput",
-});
-export const validateStopHookInput = ajvDraft07.compile<StopHookInput>({
-  $ref: "hooks#/definitions/StopHookInput",
 });
 export const validateFileEditInput = ajvDraft07.compile<FileEditInput>({
   $ref: "tools#/definitions/FileEditInput",
@@ -240,7 +282,7 @@ export const validateDifferentialReport =
   ajvDraft07.compile<DifferentialReport>(differentialReportSchema);
 export const validateGoListPackage = ajvDraft07.compile<GoListPackage>(goListPackageSchema);
 export const validateOxcgenInspectReport =
-  ajvDraft07.compile<OxcgenInspectReport>(oxcgenInspectSchema);
+  ajvDraft07.compile<OxcgenInspectionResponse>(oxcgenInspectSchema);
 export const validateNpmPackageManifest =
   ajvDraft07.compile<NpmPackageManifest>(npmPackageManifestSchema);
 export const validateTsrsTsconfig = ajvDraft07.compile(tsrsTsconfigSchema);

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ast-codemap",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Local Rust + SQLite context engine: indexes AST imports, symbols, tests, manifests, CODEOWNERS, and git history to stop agent context rot.",
   "author": {
     "name": "jmclaughlin724"

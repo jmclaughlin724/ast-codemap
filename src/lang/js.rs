@@ -10,9 +10,10 @@ use oxc::{
     ast::{
         AstKind,
         ast::{
-            AssignmentTarget, Declaration, ExportDefaultDeclarationKind, Expression,
+            Argument, ArrowFunctionBody, AssignmentTarget, BindingPattern, Declaration,
+            ExportDefaultDeclarationKind, Expression, FormalParameters, FunctionBody,
             MethodDefinitionKind, ObjectPropertyKind, Program, PropertyKey, Statement,
-            TSAccessibility,
+            TSAccessibility, TSModuleReference, TSSignature, TSType, TSTypeName,
         },
     },
     codegen::{Codegen, CodegenOptions, CommentOptions, Context, Gen},
@@ -21,7 +22,9 @@ use oxc::{
     semantic::{Semantic, SemanticBuilder},
     span::{GetSpan, SourceType},
     syntax::{
-        module_record::{ExportExportName, ExportImportName, ExportLocalName, ImportImportName},
+        module_record::{
+            ExportExportName, ExportImportName, ExportLocalName, ImportImportName, ModuleRecord,
+        },
         symbol::{SymbolFlags, SymbolId},
     },
 };
@@ -30,8 +33,11 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    inventory::{Extracted, Import, Lines, ParseError, Symbol, SymbolKind},
-    repo::{join_rel, rel_string},
+    inventory::{
+        Extracted, Forwarder, Import, Indirection, IndirectionKind, Lines, ParseError, Symbol,
+        SymbolKind, normalized_body_hash,
+    },
+    repo::{Lang, join_rel, rel_string},
     store::ImportKind,
 };
 
@@ -326,7 +332,9 @@ pub fn extract(
 
     let require_bindings = collect_require_bindings(&ret.program, root_require_allowed);
 
+    let server_actions_module = has_use_server_directive(&ret.program.directives);
     let mut symbols = Vec::new();
+    let mut forwarders = Vec::new();
     for (name, &symbol) in scoping.get_bindings(scoping.root_scope_id()) {
         let Some(kind) = kind_of(scoping.symbol_flags(symbol)) else {
             continue;
@@ -335,23 +343,75 @@ pub fn extract(
         if require_bindings.contains(name) && !exported.contains(name) {
             continue;
         }
-        let name_start = usize::try_from(scoping.symbol_span(symbol).start)?;
-        let decl_end = usize::try_from(semantic.symbol_declaration(symbol).kind().span().end)?;
+        let sym_span = scoping.symbol_span(symbol);
+        let name_start = usize::try_from(sym_span.start)?;
+        let name_end = usize::try_from(sym_span.end)?;
+        let decl_kind = semantic.symbol_declaration(symbol).kind();
+        let decl_span = decl_kind.span();
+        let decl_start = usize::try_from(decl_span.start)?;
+        let decl_end = usize::try_from(decl_span.end)?;
         let signature = signatures
             .get(name)
             .cloned()
             .unwrap_or_else(|| lines.text(src, name_start).trim().to_string());
+        let body_lang = if is_typescript {
+            Lang::TypeScript
+        } else {
+            Lang::JavaScript
+        };
+        let is_exported = exported.contains(name);
+        if is_exported
+            && !server_actions_module
+            && let Some(callee) = forwarded_callee_of_declaration(decl_kind)
+            && callee != name
+            && scoping.get_root_binding(callee.as_str().into()).is_some()
+        {
+            forwarders.push(Forwarder {
+                name: name.to_string(),
+                line: lines.line_of(name_start),
+                specifier: module
+                    .import_entries
+                    .iter()
+                    .find(|entry| entry.local_name.name.as_str() == callee)
+                    .map(|entry| entry.module_request.name.to_string()),
+                callee,
+            });
+        }
+        let body_hash = if is_trivial_ts_type_decl(decl_kind, is_exported) {
+            String::new()
+        } else {
+            normalized_body_hash(
+                src,
+                decl_start..decl_end,
+                name_start..name_end,
+                body_lang,
+                kind,
+            )
+        };
         symbols.push(Symbol {
             name: name.to_string(),
             kind,
             line: lines.line_of(name_start),
             end_line: lines.line_of(decl_end.saturating_sub(1).max(name_start)),
-            exported: exported.contains(name),
+            exported: is_exported,
             signature: truncate_signature(&signature, MAX_SYMBOL_SIGNATURE_CHARS),
+            body_hash,
         });
     }
-    collect_class_members(&semantic, src, &lines, &exported, &mut symbols)?;
+    collect_class_members(
+        &semantic,
+        src,
+        &lines,
+        &exported,
+        if is_typescript {
+            Lang::TypeScript
+        } else {
+            Lang::JavaScript
+        },
+        &mut symbols,
+    )?;
     symbols.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
+    let indirections = indirections(module, &ret.program, &lines, root_require_allowed)?;
 
     Ok(Extracted {
         parsed: true,
@@ -361,11 +421,112 @@ pub fn extract(
         go_is_main: false,
         symbols,
         imports,
+        forwarders,
+        indirections,
         skeleton,
         rust_items: Vec::new(),
         python_items: Vec::new(),
         go_items: Vec::new(),
     })
+}
+
+fn has_use_server_directive(directives: &[oxc::ast::ast::Directive<'_>]) -> bool {
+    directives
+        .iter()
+        .any(|directive| directive.directive.as_str() == "use server")
+}
+
+fn single_returned_expression<'b, 'a>(body: &'b FunctionBody<'a>) -> Option<&'b Expression<'a>> {
+    if has_use_server_directive(&body.directives) {
+        return None;
+    }
+    let [Statement::ReturnStatement(returned)] = body.statements.as_slice() else {
+        return None;
+    };
+    returned.argument.as_ref()
+}
+
+fn forwarded_callee_of_declaration(decl: AstKind<'_>) -> Option<String> {
+    match decl {
+        AstKind::Function(function) => forwarded_callee(
+            &function.params,
+            single_returned_expression(function.body.as_ref()?)?,
+        ),
+        AstKind::VariableDeclarator(declarator) => match declarator.init.as_ref()? {
+            Expression::ArrowFunctionExpression(arrow) => {
+                let returned = match &arrow.body {
+                    ArrowFunctionBody::FunctionBody(body) => single_returned_expression(body)?,
+                    expression_body => expression_body.as_expression()?,
+                };
+                forwarded_callee(&arrow.params, returned)
+            }
+            Expression::FunctionExpression(function) => forwarded_callee(
+                &function.params,
+                single_returned_expression(function.body.as_ref()?)?,
+            ),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn forwarded_callee(params: &FormalParameters<'_>, returned: &Expression<'_>) -> Option<String> {
+    let mut expression = returned;
+    loop {
+        expression = match expression {
+            Expression::AwaitExpression(awaited) => &awaited.argument,
+            Expression::ParenthesizedExpression(inner) => &inner.expression,
+            _ => break,
+        };
+    }
+    let Expression::CallExpression(call) = expression else {
+        return None;
+    };
+    let Expression::Identifier(callee) = &call.callee else {
+        return None;
+    };
+    let mut names = Vec::with_capacity(params.items.len());
+    for item in &params.items {
+        let BindingPattern::BindingIdentifier(id) = &item.pattern else {
+            return None;
+        };
+        if item.initializer.is_some() {
+            return None;
+        }
+        names.push(id.name.as_str());
+    }
+    let rest = match &params.rest {
+        None => None,
+        Some(rest) => {
+            let BindingPattern::BindingIdentifier(id) = &rest.rest.argument else {
+                return None;
+            };
+            Some(id.name.as_str())
+        }
+    };
+    if call.arguments.len() != names.len() + usize::from(rest.is_some()) {
+        return None;
+    }
+    for (argument, name) in call.arguments.iter().zip(&names) {
+        let Some(Expression::Identifier(id)) = argument.as_expression() else {
+            return None;
+        };
+        if id.name.as_str() != *name {
+            return None;
+        }
+    }
+    if let Some(rest_name) = rest {
+        let Some(Argument::SpreadElement(spread)) = call.arguments.last() else {
+            return None;
+        };
+        let Expression::Identifier(id) = &spread.argument else {
+            return None;
+        };
+        if id.name.as_str() != rest_name {
+            return None;
+        }
+    }
+    Some(callee.name.to_string())
 }
 
 pub const JEST_DEFAULT_TEST_MATCH: [&str; 2] = [
@@ -914,6 +1075,7 @@ fn collect_class_members(
     src: &str,
     lines: &Lines,
     exported: &HashSet<String>,
+    lang: Lang,
     symbols: &mut Vec<Symbol>,
 ) -> Result<()> {
     let nodes = semantic.nodes();
@@ -952,6 +1114,8 @@ fn collect_class_members(
                 };
                 let start = usize::try_from(m.span.start)?;
                 let end = usize::try_from(m.span.end)?;
+                let key_start = usize::try_from(m.key.span().start)?;
+                let key_end = usize::try_from(m.key.span().end)?;
                 let member_exported =
                     is_exported && !matches!(m.accessibility, Some(TSAccessibility::Protected));
                 let sig = lines.text(src, start).trim().to_string();
@@ -962,6 +1126,13 @@ fn collect_class_members(
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
                     exported: member_exported,
                     signature: truncate_signature(&sig, MAX_SYMBOL_SIGNATURE_CHARS),
+                    body_hash: normalized_body_hash(
+                        src,
+                        start..end,
+                        key_start..key_end,
+                        lang,
+                        SymbolKind::Method,
+                    ),
                 });
             }
             AstKind::PropertyDefinition(p) => {
@@ -983,6 +1154,8 @@ fn collect_class_members(
                 };
                 let start = usize::try_from(p.span.start)?;
                 let end = usize::try_from(p.span.end)?;
+                let key_start = usize::try_from(p.key.span().start)?;
+                let key_end = usize::try_from(p.key.span().end)?;
                 let member_exported =
                     is_exported && !matches!(p.accessibility, Some(TSAccessibility::Protected));
                 let sig = lines.text(src, start).trim().to_string();
@@ -993,6 +1166,13 @@ fn collect_class_members(
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
                     exported: member_exported,
                     signature: truncate_signature(&sig, MAX_SYMBOL_SIGNATURE_CHARS),
+                    body_hash: normalized_body_hash(
+                        src,
+                        start..end,
+                        key_start..key_end,
+                        lang,
+                        SymbolKind::Method,
+                    ),
                 });
             }
             _ => {}
@@ -1002,6 +1182,72 @@ fn collect_class_members(
 }
 
 const MAX_SYMBOL_SIGNATURE_CHARS: usize = 240;
+
+fn is_trivial_ts_prop_members(members: &[TSSignature<'_>], is_exported: bool) -> bool {
+    if members.len() <= 1 {
+        return true;
+    }
+    if !is_exported && members.len() <= 2 {
+        return true;
+    }
+    if members.len() <= 3 {
+        return members.iter().all(|member| match member {
+            TSSignature::TSPropertySignature(prop) => prop
+                .key
+                .static_name()
+                .and_then(|n| n.into_cow_str())
+                .is_some_and(|name| {
+                    matches!(
+                        name.as_ref(),
+                        "params" | "searchParams" | "children" | "className" | "error" | "reset"
+                    )
+                }),
+            _ => false,
+        });
+    }
+    false
+}
+
+fn unwrap_trivial_ts_type<'a>(mut ty: &'a TSType<'a>) -> &'a TSType<'a> {
+    loop {
+        match ty {
+            TSType::TSParenthesizedType(inner) => ty = &inner.type_annotation,
+            TSType::TSTypeReference(reference) => {
+                let wrapper = match &reference.type_name {
+                    TSTypeName::IdentifierReference(id) => matches!(
+                        id.name.as_str(),
+                        "Readonly" | "Partial" | "Required" | "Promise"
+                    ),
+                    _ => false,
+                };
+                if wrapper
+                    && let Some(args) = &reference.type_arguments
+                    && let [single] = args.params.as_slice()
+                {
+                    ty = single;
+                } else {
+                    return ty;
+                }
+            }
+            _ => return ty,
+        }
+    }
+}
+
+fn is_trivial_ts_type_decl(decl_kind: AstKind<'_>, is_exported: bool) -> bool {
+    match decl_kind {
+        AstKind::TSTypeAliasDeclaration(alias) => {
+            match unwrap_trivial_ts_type(&alias.type_annotation) {
+                TSType::TSTypeLiteral(lit) => is_trivial_ts_prop_members(&lit.members, is_exported),
+                _ => false,
+            }
+        }
+        AstKind::TSInterfaceDeclaration(iface) => {
+            iface.extends.is_empty() && is_trivial_ts_prop_members(&iface.body.body, is_exported)
+        }
+        _ => false,
+    }
+}
 
 fn truncate_signature(raw: &str, max_chars: usize) -> String {
     let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1014,6 +1260,292 @@ fn truncate_signature(raw: &str, max_chars: usize) -> String {
         .collect();
     let trimmed = cut.trim_end();
     format!("{trimmed} ...")
+}
+
+fn import_entry_name(name: &ImportImportName<'_>) -> String {
+    match name {
+        ImportImportName::Name(n) => n.name.to_string(),
+        ImportImportName::Default(_) => "default".to_string(),
+        ImportImportName::NamespaceObject | ImportImportName::Source(_) => "*".to_string(),
+    }
+}
+
+fn module_reference_target(reference: &TSModuleReference<'_>) -> Option<(String, String)> {
+    match reference {
+        TSModuleReference::ExternalModuleReference(external) => external
+            .expression
+            .value
+            .as_str()
+            .map(|specifier| (specifier.to_string(), "*".to_string())),
+        TSModuleReference::IdentifierReference(id) => Some((id.name.to_string(), "*".to_string())),
+        TSModuleReference::QualifiedName(q) => Some((q.left.to_string(), q.right.name.to_string())),
+    }
+}
+
+fn require_target(expr: &Expression<'_>) -> Option<(String, Option<String>)> {
+    let inner = expr.get_inner_expression();
+    if let Expression::CallExpression(call) = inner
+        && call.is_require_call()
+    {
+        let specifier = call
+            .arguments
+            .first()
+            .and_then(Argument::as_expression)
+            .and_then(literal)?;
+        return Some((specifier, None));
+    }
+    let member = inner.as_member_expression()?;
+    let (specifier, first) = require_target(member.object())?;
+    let name = first.or_else(|| {
+        member
+            .static_property_name()
+            .and_then(|n| n.as_str())
+            .map(str::to_string)
+    });
+    Some((specifier, name))
+}
+
+fn require_bindings_by_name(program: &Program<'_>) -> HashMap<String, (String, String)> {
+    let mut out = HashMap::new();
+    for stmt in &program.body {
+        let Statement::VariableDeclaration(decl) = stmt else {
+            continue;
+        };
+        for d in &decl.declarations {
+            let Some((specifier, member)) = d.init.as_ref().and_then(require_target) else {
+                continue;
+            };
+            match &d.id {
+                BindingPattern::BindingIdentifier(id) => {
+                    out.insert(
+                        id.name.to_string(),
+                        (specifier, member.unwrap_or_else(|| "*".to_string())),
+                    );
+                }
+                BindingPattern::ObjectPattern(pattern) if member.is_none() => {
+                    for property in &pattern.properties {
+                        let Some(key) = property.key.static_name().and_then(|n| n.into_cow_str())
+                        else {
+                            continue;
+                        };
+                        for id in property.value.get_binding_identifiers() {
+                            out.insert(id.name.to_string(), (specifier.clone(), key.to_string()));
+                        }
+                    }
+                }
+                _ => {
+                    for id in d.id.get_binding_identifiers() {
+                        out.insert(id.name.to_string(), (specifier.clone(), "*".to_string()));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn commonjs_reexport(
+    value: &Expression<'_>,
+    required: &HashMap<String, (String, String)>,
+) -> Option<(String, String)> {
+    if let Some((specifier, member)) = require_target(value) {
+        return Some((specifier, member.unwrap_or_else(|| "*".to_string())));
+    }
+    match value.get_inner_expression() {
+        Expression::Identifier(id) => required.get(id.name.as_str()).cloned(),
+        _ => None,
+    }
+}
+
+fn commonjs_reexports(
+    program: &Program<'_>,
+    lines: &Lines,
+    out: &mut Vec<Indirection>,
+) -> Result<()> {
+    let required = require_bindings_by_name(program);
+    for stmt in &program.body {
+        let Statement::ExpressionStatement(es) = stmt else {
+            continue;
+        };
+        let line = lines.line_of(usize::try_from(es.span.start)?);
+        let mut found = Vec::new();
+        match es.expression.get_inner_expression() {
+            Expression::AssignmentExpression(assign) => {
+                let Some(target) = assign.left.as_member_expression() else {
+                    continue;
+                };
+                let object = target.object();
+                let whole = object.is_specific_id("module")
+                    && target.static_property_name().and_then(|n| n.as_str()) == Some("exports");
+                let member = object.is_specific_id("exports")
+                    || object.is_specific_member_access("module", "exports");
+                if !whole && !member {
+                    continue;
+                }
+                found.extend(commonjs_reexport(&assign.right, &required));
+                if whole
+                    && let Expression::ObjectExpression(obj) = assign.right.get_inner_expression()
+                {
+                    for property in &obj.properties {
+                        match property {
+                            ObjectPropertyKind::ObjectProperty(p) => {
+                                found.extend(commonjs_reexport(&p.value, &required));
+                            }
+                            ObjectPropertyKind::SpreadProperty(s) => {
+                                found.extend(commonjs_reexport(&s.argument, &required));
+                            }
+                            ObjectPropertyKind::MethodProperty(_) => {}
+                        }
+                    }
+                }
+            }
+            Expression::CallExpression(call)
+                if call.callee.as_member_expression().is_some_and(|callee| {
+                    callee.object().is_specific_id("Object")
+                        && callee.static_property_name().and_then(|n| n.as_str()) == Some("assign")
+                }) && call
+                    .arguments
+                    .first()
+                    .and_then(Argument::as_expression)
+                    .is_some_and(|first| {
+                        first.is_specific_id("exports")
+                            || first.is_specific_member_access("module", "exports")
+                    }) =>
+            {
+                for argument in call.arguments.iter().skip(1) {
+                    if let Some(value) = argument.as_expression() {
+                        found.extend(commonjs_reexport(value, &required));
+                    }
+                }
+            }
+            _ => {}
+        }
+        for (specifier, name) in found {
+            out.push(Indirection {
+                kind: IndirectionKind::ReExport,
+                name,
+                specifier,
+                line,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn indirections(
+    module: &ModuleRecord<'_>,
+    program: &Program<'_>,
+    lines: &Lines,
+    root_require_allowed: bool,
+) -> Result<Vec<Indirection>> {
+    let line_of = |offset: u32| -> Result<u32> { Ok(lines.line_of(usize::try_from(offset)?)) };
+    let mut out = Vec::new();
+    for entry in &module.star_export_entries {
+        if let Some(request) = &entry.module_request {
+            out.push(Indirection {
+                kind: IndirectionKind::ReExport,
+                name: "*".to_string(),
+                specifier: request.name.to_string(),
+                line: line_of(entry.span.start)?,
+            });
+        }
+    }
+    for entry in &module.indirect_export_entries {
+        let Some(request) = &entry.module_request else {
+            continue;
+        };
+        let name = match &entry.import_name {
+            ExportImportName::Name(n) => n.name.to_string(),
+            ExportImportName::All
+            | ExportImportName::AllButDefault
+            | ExportImportName::Source(_)
+            | ExportImportName::Null => "*".to_string(),
+        };
+        out.push(Indirection {
+            kind: IndirectionKind::ReExport,
+            name,
+            specifier: request.name.to_string(),
+            line: line_of(entry.span.start)?,
+        });
+    }
+    let mut aliased: HashMap<&str, (String, String)> = module
+        .import_entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.local_name.name.as_str(),
+                (
+                    entry.module_request.name.to_string(),
+                    import_entry_name(&entry.import_name),
+                ),
+            )
+        })
+        .collect();
+    for entry in &module.import_entries {
+        if matches!(entry.import_name, ImportImportName::NamespaceObject) {
+            out.push(Indirection {
+                kind: IndirectionKind::GlobImport,
+                name: "*".to_string(),
+                specifier: entry.module_request.name.to_string(),
+                line: line_of(entry.statement_span.start)?,
+            });
+        }
+    }
+    for stmt in &program.body {
+        match stmt {
+            Statement::TSImportEqualsDeclaration(eq) => {
+                if let Some(target) = module_reference_target(&eq.module_reference) {
+                    aliased.insert(eq.id.name.as_str(), target);
+                }
+            }
+            Statement::ExportDeclaration(decl) => {
+                if let Declaration::TSImportEqualsDeclaration(eq) = &decl.declaration
+                    && let Some((specifier, name)) = module_reference_target(&eq.module_reference)
+                {
+                    out.push(Indirection {
+                        kind: IndirectionKind::ReExport,
+                        name,
+                        specifier,
+                        line: line_of(eq.span.start)?,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    for entry in &module.local_export_entries {
+        let (ExportLocalName::Name(local) | ExportLocalName::Default(local)) = &entry.local_name
+        else {
+            continue;
+        };
+        if let Some((specifier, name)) = aliased.get(local.name.as_str()) {
+            out.push(Indirection {
+                kind: IndirectionKind::ReExport,
+                name: name.clone(),
+                specifier: specifier.clone(),
+                line: line_of(entry.span.start)?,
+            });
+        }
+    }
+    for stmt in &program.body {
+        if let Statement::TSExportAssignment(assign) = stmt
+            && let Expression::Identifier(id) = assign.expression.get_inner_expression()
+            && let Some((specifier, name)) = aliased.get(id.name.as_str())
+        {
+            out.push(Indirection {
+                kind: IndirectionKind::ReExport,
+                name: name.clone(),
+                specifier: specifier.clone(),
+                line: line_of(assign.span.start)?,
+            });
+        }
+    }
+    if root_require_allowed {
+        commonjs_reexports(program, lines, &mut out)?;
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
 fn literal(e: &Expression<'_>) -> Option<String> {
@@ -1150,9 +1682,14 @@ fn declared_names(d: &Declaration<'_>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use std::collections::HashMap;
 
-    use super::*;
+    use anyhow::Result;
+
+    use super::{JestMatcher, JestRootConfig, Resolvers, WorkspacePkg, extract};
+    use crate::inventory::{Extracted, Import};
+    use crate::store::ImportKind;
+    use anyhow::bail;
 
     struct File<'a> {
         path: &'a str,

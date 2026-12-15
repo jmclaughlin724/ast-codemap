@@ -15,7 +15,7 @@ use codemap::{
 };
 
 pub const EDITED_FILE: &str =
-    "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Pipeline.ts";
+    "public/app/features/alerting/unified/gma-rule-list/rule-row/FolderPath.tsx";
 
 pub struct HookInputs {
     session_start: String,
@@ -118,7 +118,21 @@ impl HookInputs {
             })?),
             Action::PostEdit => Ok(self.post_edit.clone()),
             Action::SessionEnd => Ok(self.session_end.clone()),
-            Action::History | Action::FileChanged | Action::PostInvocation => {
+            Action::History
+            | Action::UserPromptSubmit
+            | Action::UserPromptExpansion
+            | Action::SubagentStart
+            | Action::PreInvocation
+            | Action::PreSkillShellCommand
+            | Action::PostToolUseFailure
+            | Action::PostToolBatch
+            | Action::PostInvocation
+            | Action::PreCompact
+            | Action::PostCompact
+            | Action::CwdChanged
+            | Action::DirectoryAdded
+            | Action::ConfigChange
+            | Action::FileChanged => {
                 bail!("no benchmark measures the {action:?} hook")
             }
         }

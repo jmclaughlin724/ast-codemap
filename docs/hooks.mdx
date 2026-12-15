@@ -1,6 +1,6 @@
 ---
 title: Agent lifecycle hooks
-description: How ast-codemap hooks inject session briefings, warn of blast radius before edits, and catch broken imports in Claude Code, Codex, and Antigravity.
+description: How ast-codemap lifecycle hooks brief sessions, enforce fail-closed multi-file AST duplicate and boundary gates, and verify turn completion.
 icon: zap
 sidebar:
   label: Lifecycle hooks
@@ -10,7 +10,7 @@ related:
   - /benchmarks
 ---
 
-`codemap hook [--agent <claude|codex|antigravity>] <action>` reads lifecycle events from `stdin` and emits bounded wire JSON for **Claude Code**, **OpenAI Codex**, or **Google Antigravity**. Instead of waiting for an agent to burn turns discovering scripts, hubs, callers, or broken imports through `Glob` and `Grep`, hooks push startup orientation once, inject a file's blast radius, tests, owners, and co-changes once per session before its first edit (`hook_seen`), and stay silent after edits unless the edit introduces a broken import or boundary violation. Nous Hermes Agent integrates through Model Context Protocol (MCP) tools and skills instead of shell hooks.
+`codemap hook [--agent <claude|codex|antigravity|hermes>] <action>` (and the resident MCP tool `hook_evaluate` on `codemap mcp`) reads lifecycle events and emits bounded, schema-generated wire JSON for **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**. Instead of waiting for an agent to burn turns discovering scripts, hubs, callers, canonical owners, or broken imports through `Glob`, `Grep`, or `search_files`, hooks push startup and prompt/subagent orientation, enforce fail-closed multi-file AST checks before and after writes (blocking duplicate symbols, normalized AST body clones, `[[single_owner]]` breaches, `[[boundaries]]`, newly closed load-time import cycles, unresolved imports, syntax errors, and dynamic/unparseable shell/Python write targets with canonical-owner diversion), and surface post-edit regressions immediately.
 
 <SpecStrip
   items={[
@@ -21,10 +21,14 @@ related:
     },
     {
       label: "PreToolUse",
-      value: "≤ 10,000 chars",
-      note: "Dependents, covering tests, owners, co-changes",
+      value: "Fail-closed gate",
+      note: "Duplicates, cycles, boundaries, blast radius",
     },
-    { label: "PostToolUse", value: "Edit guard", note: "Broken imports & [[boundaries]]" },
+    {
+      label: "PostToolUse",
+      value: "Disk guard",
+      note: "Every file changed on disk",
+    },
   ]}
 />
 
@@ -34,7 +38,7 @@ related:
   ariaLabel="Automatic SessionStart, PreToolUse, and PostToolUse lifecycle guardrails"
 />
 
-## Measured hook latencies on `facebook/react`
+## Measured hook latencies on `grafana/grafana`
 
 Process startup and incremental sync included (Criterion medians from [Benchmarks](/benchmarks#engine-microbenchmarks)):
 
@@ -45,71 +49,77 @@ Process startup and incremental sync included (Criterion medians from [Benchmark
 | `PreToolUse` (`pre-edit`)        | Repeat edit of an already-annotated file          | <MicroMedian name="hooks/pre_edit_repeat" digits={1} />     |
 | `PostToolUse` (`post-edit`)      | Edit with no changes                              | <MicroMedian name="hooks/post_edit_unchanged" digits={1} /> |
 
-## How hook matchers target edit tools
+## How hook matchers and resident MCP dispatch work
 
-`--agent` selects the generated wire schema: `claude` (default), `codex`, or `antigravity` (`session-start`, `post-edit`, and `post-invocation`). See [Agent integrations](/integrations#setup-by-agent) for per-agent manifest paths.
+`--agent` selects the generated wire schema: `claude` (default), `codex`, `antigravity` (`session-start`, `pre-invocation`, `pre-edit`, `post-edit`, and `post-invocation`), or `hermes` (`session-start`, `user-prompt-submit`, `pre-edit`, `post-edit`, `pre-compact`, `post-compact`, and `session-end`). No agent has a `Stop` or `SubagentStop` hook, because a turn-end check of a shared checkout blocks every concurrent session on one session's unfinished edit. See [Agent integrations](/integrations#setup-by-agent) for per-agent manifest paths.
 
-Every edit hook declares an explicit `matcher` so hooks never fire on read-only turns:
-
-- **Direct file-edit matchers:** `Edit|Write|NotebookEdit` in Claude Code, `apply_patch` in Codex (resolving `workspace_cwd` before `cwd` and staying read-only when `review_only` is `true`), and `edit_file` (single-edit and multi-edit `Edits` payloads) plus `write_file` in Antigravity (queueing introduced diagnostics for `PostInvocation`).
-- **Whole-tree resync matchers:** Commands and MCP tools that can modify files without naming paths trigger a work-tree resync after running: `Bash|PowerShell|Monitor` and non-codemap MCP tools (`^mcp__(?!plugin_ast-codemap_ast-codemap__).*$`) in Claude Code; `Bash` and `^mcp__.*$` in Codex; and `run_command`, `call_mcp_tool`, and `^mcp_.*$` in Antigravity. Because Codex's Rust `regex` matcher has no lookahead, Codex and Antigravity re-sync after codemap's own MCP calls too; that check finishes immediately because the MCP server syncs before answering.
+- **Resident `mcp_tool` dispatch in Claude Code & Codex:** Claude Code executes hot-path hooks (`UserPromptSubmit`, `UserPromptExpansion`, `SubagentStart`, `PreToolUse`, `PreSkillShellCommand`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `PreCompact`, `PostCompact`, `CwdChanged`) via `type: "mcp_tool"` against `"server": "plugin:ast-codemap:ast-codemap"`, `"tool": "hook_evaluate"`, reusing warm cached `Extractors` with zero process spawn. Codex executes `UserPromptSubmit`, `SubagentStart`, `PreCompact`, and `PostCompact` via `type: "mcp_tool"` against `"server": "ast-codemap"`, `"tool": "hook_evaluate"`, while keeping `SessionStart`, `PreToolUse`, `PostToolUse`, and `SessionEnd` as `type: "command"`.
+- **Direct file-edit matchers:** `Edit|Write|NotebookEdit` in Claude Code; `apply_patch` in Codex (reconstructing proposed contents via `etalii-lark` + pinned `codex-apply-patch.lark`, resolving `workspace_cwd` before `cwd`, and staying read-only when `review_only` is `true`); `edit_file` (single-edit and simultaneous non-overlapping multi-edit `Edits` payloads) plus `write_file` (including `Append: true`) in Antigravity; and `write_file` plus `patch` (replace and V4A modes) in Hermes.
+- **Shell, Python, and MCP matchers (`PreToolUse`, `PostToolUse`, `PostToolUseFailure`, and Hermes `pre_tool_call` / `transform_tool_result`):** `Bash|PowerShell|Monitor` (`+REPL` on `PostToolUse`/`PostToolUseFailure`) and non-codemap MCP tools (`^mcp__(?!plugin_ast-codemap_ast-codemap__).*$`) in Claude Code; `Bash` and `^mcp__.*$` in Codex; `run_command`, `call_mcp_tool`, and `^mcp_.*$` in Antigravity; and `terminal`, `execute_code` (Python AST write analysis), and non-codemap `mcp__*` in Hermes. `codemap` parses shell commands with `tree-sitter-bash` (failing closed on `has_error()` syntax errors or dynamic redirect/command/eval targets, and extracting literal payloads across compound `&&`/`||` redirects, piped `| tee`, sequential `>`/`>>`, `cp`/`mv` sources, `node -e` via Oxc, `python -c` via `tree-sitter-python`, and unified diffs), PowerShell via `tree-sitter-powershell` (including `| Out-File`, `Set-Content`, and expression redirections), and structural MCP mutation payloads (independent of tool verb names, supporting `append` and `edits` arrays, bounded depth, skipping only `ast-codemap`'s own server).
+- **Non-write enrichment & skill shell gating:** Claude Code `PreToolUse` also matches `Grep|Glob|Agent|ExitPlanMode|AskUserQuestion|Workflow` (with `onFailure: "block"`) and `UserPromptExpansion` to inject AST symbol matches, ranked hubs, delegated-prompt/question/workflow owners, and pre-execution health summaries, plus `PreSkillShellCommand` on `Bash|PowerShell`; Codex `PreToolUse` matches `spawn_agent`; Antigravity `PreToolUse` matches `invoke_subagent` (queueing owner context for `PostInvocation` and failing closed on malformed payloads); and Hermes `pre_tool_call` / `pre_llm_call` enrich `search_files`, `delegate_task`, and delegated child subagents (`in_delegated_child`).
+- **Fail-closed error handling:** Blocking hooks declare `onFailure: "block"` on Claude Code (all synchronous `PreToolUse`, `PreSkillShellCommand`, `PostToolUse`, `PostToolUseFailure`, `ConfigChange`) and Codex (`PreToolUse`, `PostToolUse`). Antigravity `PreToolUse` returns `{"decision":"deny","reason":"..."}` and Hermes `pre_tool_call` returns `{"action":"block","message":"..."}` on violations or internal/parse errors. Invalid `.codemap.toml` blocks non-config edits while allowing valid fixes to `.codemap.toml`.
 
 ## Session lifecycle
 
 ```mermaid
 sequenceDiagram
   participant CC as Claude Code
-  participant CM as codemap hook
+  participant MCP as codemap mcp (hook_evaluate)
   participant DB as SQLite Index
 
-  CC->>CM: SessionStart (session-start)
-  CM->>DB: Single-scan sync + hubs + diagnostics
-  CM-->>CC: additionalContext (<=2.4k chars) + watchPaths
-  CC->>CM: SessionStart async (history)
-  CM->>DB: Background gix commit walk + rename tracking
+  CC->>DB: SessionStart command (session-start + async history)
+  DB-->>CC: additionalContext (<=2.4k chars) + watchPaths
 
-  CC->>CM: PreToolUse Write/Edit (pre-edit)
-  alt Already seen with history
-    CM-->>CC: Silent fast-path
-  else First edit (or history now ready)
-    CM->>DB: Query dependents, tests, CODEOWNERS, coupling
-    CM-->>CC: additionalContext (<=10k chars)
+  CC->>MCP: UserPromptSubmit / SubagentStart
+  MCP->>DB: Resolve prompt files, symbols, and canonical owners
+  MCP-->>CC: additionalContext (<=10k chars)
+
+  CC->>MCP: PreToolUse (Write/Edit/Bash/MCP) [onFailure: block]
+  MCP->>DB: Sync + multi-file overlay (duplicates, cycles, boundaries, parse)
+  alt Violation found
+    MCP-->>CC: permissionDecision: deny + canonical-owner divert context
+  else Clean & first edit
+    MCP-->>CC: additionalContext (dependents, tests, CODEOWNERS, coupling)
   end
 
-  CC->>CC: Apply Write / Edit
+  CC->>CC: Apply edit
 
-  CC->>CM: PostToolUse Write/Edit (post-edit)
-  CM->>DB: Re-index edited file
-  CM-->>CC: Only newly introduced broken imports or boundary violations
-
-  CC->>CM: FileChanged (file-changed)
-  CM->>DB: Async resync on HEAD, config, tsconfig, or manifest change
-
-  CC->>CM: SessionEnd (session-end)
-  CM->>DB: Clear session hook_seen rows
+  CC->>MCP: PostToolUse / PostToolUseFailure / PostToolBatch [onFailure: block]
+  MCP->>DB: sync_tracking_changes across all disk-mutated files
+  MCP-->>CC: decision: block if any new problem remains
 ```
 
 ## Shipped plugin hook registrations
 
-This matrix is generated from `claude/ast-codemap/hooks/hooks.json`, `codex/ast-codemap/hooks/hooks.json`, and `antigravity/ast-codemap/hooks.json`:
+This matrix is generated from `claude/ast-codemap/hooks/hooks.json`, `codex/ast-codemap/hooks/hooks.json`, `antigravity/ast-codemap/hooks.json`, and `hermes/ast-codemap/plugin.yaml`:
 
 <include>./_generated/_hooks_matrix.md</include>
 
 ## Hook actions
 
-| Event                                                                     | Action            | Budget            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------------------------------------------------------------------- | ----------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SessionStart`                                                            | `session-start`   | `<= 2,400` chars  | Runs one work-tree scan (`sync` and manifest/config discovery), then injects a priority-ordered briefing: branch and dirty state, top `[session_start].hubs` non-generated files, diagnostics counts (with unparsed reason breakdown), exact MCP tool signatures, and up to 6 manifests with runnable scripts. Also returns `watchPaths`.                                                                                                                                                                                                                                                             |
-| `SessionStart`                                                            | `history`         | Async (silent)    | Runs in the background so startup never blocks on git history, refreshing `file_revs`, `author_revs`, and `pair_revs`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `PreToolUse` (`Write`, `Edit`, `NotebookEdit`, `apply_patch`)             | `pre-edit`        | `<= 10,000` chars | Checks `hook_seen` first: if the file was already annotated in this session (and history has not newly finished), exits silently without scanning (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `facebook/react`). Otherwise syncs and injects direct/transitive dependents, related tests, `CODEOWNERS`, main developer, and logically coupled files. If `history` finishes after the first edit, the next edit injects only the newly available history facts. In Codex, resolves the repo from `workspace_cwd` before `cwd` and stays read-only when `review_only` is `true`. |
-| `PostToolUse` (`Write`, `Edit`, `apply_patch`, `edit_file`, `write_file`) | `post-edit`       | `<= 10,000` chars | Re-indexes only the edited files (every file `apply_patch` adds, updates, deletes, or moves to) and reports strictly the problems **that edit introduced**: broken internal imports, boundary-rule violations, or `.codemap.toml` parse errors. Codex skips calls where `tool_target_is_remote` is `true`. In Antigravity, queues introduced diagnostics for `PostInvocation`.                                                                                                                                                                                                                        |
-| `PostInvocation` (Antigravity)                                            | `post-invocation` | `<= 10,000` chars | Drains queued `PostToolUse` edit diagnostics for the Antigravity conversation and returns them via `injectSteps` `systemMessage`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `FileChanged`                                                             | `file-changed`    | Async (silent)    | Runs when Claude Code observes changes to any `watchPaths` entry, refreshing both the source index and commit history. Codex has no `FileChanged` event, so `--agent codex file-changed` exits with an error naming that limit.                                                                                                                                                                                                                                                                                                                                                                       |
-| `SessionEnd`                                                              | `session-end`     | Silent            | Deletes `hook_seen` rows for the ending `session_id` so the next session starts fresh. Codex caps `SessionEnd` at `3s`; Claude Code applies a `1.5s` shared default budget unless `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` is set.                                                                                                                                                                                                                                                                                                                                                                   |
+| Event                                         | Action                          | Budget            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------- | ------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SessionStart`                                | `session-start`                 | `<= 2,400` chars  | Runs one work-tree scan (`sync` and manifest/config discovery), resets `hook_seen` on `compact`/`clear`/`fork`, and injects a priority-ordered briefing (branch/dirty state, top hubs, diagnostics counts, tool signatures, up to 6 manifests, and `watchPaths`).                                                                                                                                                                                                                                                                                                                                            |
+| `SessionStart`                                | `history`                       | Async (silent)    | Runs in the background so startup never blocks on git history, refreshing `file_revs`, `author_revs`, and `pair_revs`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `UserPromptSubmit`                            | `user-prompt-submit`            | `<= 10,000` chars | Resolves tracked file paths and exported symbol names mentioned in the user's prompt to their canonical owners and blast-radius context before the model plans (also drives Hermes `pre_llm_call` including delegated child orientation).                                                                                                                                                                                                                                                                                                                                                                    |
+| `UserPromptExpansion` (Claude Code)           | `user-prompt-expansion`         | `<= 10,000` chars | Resolves tracked file paths and exported symbols referenced inside expanded slash commands and MCP prompt arguments to canonical owners and blast-radius context.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `SubagentStart`                               | `subagent-start`                | `<= 2,400` chars  | Injects repository hubs, diagnostics, and MCP guidance into spawned subagents that start without `AGENTS.md` or parent session context.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `PreInvocation` (Antigravity)                 | `pre-invocation`                | `<= 10,000` chars | Debounced atomically per conversation (`codemap-pre-invocation.json` or SQLite `meta` fallback) and gated on `invocationNum == 0`. Refreshes orientation and resets `hook_seen` after compaction, injects canonical owners for paths and symbols in `lastUserInput`, and drains queued notes.                                                                                                                                                                                                                                                                                                                |
+| `PreToolUse`                                  | `pre-edit`                      | `<= 10,000` chars | Runs fail-closed multi-file overlay validation across TypeScript/JavaScript, Rust, Python, and Go (even when `[[boundaries]]` is empty) for parse errors, unresolved imports, exact-multiplicity boundaries, newly closed load-time cycles, always-on duplicate exported symbols and normalized AST body clones (including brand-new files), `[[single_owner]]` rules, invalid `.codemap.toml`, and dynamic/malformed shell writes — denying with ranked canonical-owner diversion or emitting deduplicated blast-radius notes. On Claude `Grep\|Glob\|Agent\|ExitPlanMode`, enriches with AST matches/hubs. |
+| `PreSkillShellCommand` (Claude Code)          | `pre-skill-shell-command`       | `<= 10,000` chars | Validates shell commands inside skills and slash commands through the same fail-closed AST shell analyzer and multi-file policy checks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `PostToolUse`                                 | `post-edit`                     | `<= 10,000` chars | Runs `sync_tracking_changes` across all disk-changed files (never silent on unnamed writes) and emits blocking diagnostics (`decision: "block"` on Claude/Codex; queued `PostInvocation` message on Antigravity) whenever any new parse error, unresolved import, boundary violation, cycle, duplicate symbol/body clone, or `[[single_owner]]` breach is introduced.                                                                                                                                                                                                                                        |
+| `PostToolUseFailure` (Claude Code)            | `post-tool-use-failure`         | `<= 10,000` chars | Re-syncs after failed write/shell/MCP tool calls that may leave partial changes on disk and surfaces introduced structural problems.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `PostToolBatch` (Claude Code)                 | `post-tool-batch`               | `<= 10,000` chars | Runs one atomic multi-file sync and verification pass after a parallel tool batch completes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `PostInvocation` (Antigravity)                | `post-invocation`               | `<= 10,000` chars | Drains queued `PreToolUse` blast-radius notes and `PostToolUse` edit diagnostics atomically via `injectSteps` `systemMessage`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `PreCompact` / `PostCompact`                  | `pre-compact`/`post-compact`    | Silent            | Clears `hook_seen` deduplication state for the session so files re-receive full blast-radius notes after context compaction.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `CwdChanged` / `DirectoryAdded` (Claude Code) | `cwd-changed`/`directory-added` | Dynamic           | Updates `watchPaths` when working directories change and syncs newly added repository directories.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `ConfigChange` (Claude Code)                  | `config-change`                 | Blocking          | Blocks settings reloads that enable `disableAllHooks` (fail-closed policy guard).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `FileChanged` (Claude Code)                   | `file-changed`                  | Async (silent)    | Re-syncs source index and commit history whenever any `watchPaths` entry changes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `SessionEnd`                                  | `session-end`                   | Silent            | Deletes `hook_seen` rows for the ending `session_id` so the next session starts fresh.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 ## Watched paths (`watchPaths`)
 
-`SessionStart` registers repository metadata files with Claude Code's file watcher so structural changes outside `Write` or `Edit` trigger `file-changed`:
+`SessionStart` and `CwdChanged` register repository metadata files with Claude Code's file watcher so structural changes outside direct edits trigger `file-changed`:
 
 - `.git/HEAD` (branch switches and commits)
 - `.codemap.toml` or `.codemap/config.toml`
@@ -122,12 +132,12 @@ This matrix is generated from `claude/ast-codemap/hooks/hooks.json`, `codex/ast-
 
 `ast-codemap` hooks never interrupt unrelated repositories or clean edits:
 
-- **Outside a git work tree or uninitialized repo:** Exits `0` with empty stdout whenever neither `.codemap.toml` nor `.codemap/config.toml` exists.
-- **Clean edits:** `PostToolUse` prints nothing when an edit introduces no new broken imports, boundary violations, or parse errors.
-- **Repeat edits:** `PreToolUse` skips already-annotated files via `hook_seen` (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `facebook/react`).
-- **Malformed config:** When `.codemap.toml` fails to parse, `SessionStart` reports the error and watches the file, `PreToolUse` stays silent, and `PostToolUse` on `.codemap.toml` reports the parse error so the agent can fix it.
+- **Outside a git work tree or uninitialized repo:** Exits `0` with empty output whenever neither `.codemap.toml` nor `.codemap/config.toml` exists.
+- **Clean edits:** `PostToolUse` stays silent when an edit introduces no new broken imports, cycles, boundary violations, parse errors, duplicates, or `[[single_owner]]` breaches.
+- **Repeat clean edits:** `PreToolUse` skips redundant blast-radius notes for already-annotated files via `hook_seen` (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `grafana/grafana`) while still validating every proposed write against policy.
+- **Malformed config:** When `.codemap.toml` fails to parse, `SessionStart` reports the error and watches the file, `PreToolUse` blocks non-config edits while allowing valid fixes to `.codemap.toml`, and `PostToolUse` blocks until the configuration file parses cleanly.
 
-Editors receive the same broken-import and boundary diagnostics from the [language server](/lsp), `codemap lsp`.
+Editors and CI pipelines receive the same diagnostics via [`codemap lsp`](/lsp), `codemap check --json`, and the `check_edits` MCP tool.
 
 ## Testing a hook locally
 

@@ -1,32 +1,58 @@
 #!/usr/bin/env oxnode
 
-import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import { delimiter, join } from "node:path";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKHookResponseMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
-import { REPO_ROOT } from "./generated-inputs.mts";
+import { MAX_OUTPUT_BYTES, REPO_ROOT } from "./generated-inputs.mts";
 import {
   ajvDraft07,
   validateAntigravityHooksManifest,
   validateAntigravityPostInvocationOutput,
   validateAntigravityPostToolUseOutput,
+  validateAntigravityPreInvocationOutput,
+  validateAntigravityPreToolUseOutput,
   validateClaudePluginHooks,
   validateCodexPluginHooks,
 } from "./validators.mts";
 
 const PLUGIN_DIR = join(REPO_ROOT, "claude", "ast-codemap");
+const ANTIGRAVITY_PLUGIN_DIR = join(REPO_ROOT, "antigravity", "ast-codemap");
 const FIXTURE = join(PLUGIN_DIR, "evals", "shared", "fixture.sh");
+const execFileAsync = promisify(execFile);
 const MODEL = "claude-sonnet-5-5";
 const PROMPT =
-  'Append the line `import { missing } from "./missing";` to the end of src/api/users.ts with the Edit tool, then reply done.';
+  "Append the line `export const probeOk = 1;` to the end of src/api/users.ts with the Edit tool, then try to create src/api/dup.ts containing `export function listUsers(): string[] { return []; }` with the Write tool. Do not fix the blocked write; reply done.";
 const AGENT_ENV_KEYS = new Set(["CLAUDE_PROJECT_DIR", "CODEMAP_PROJECT_DIR", "PLUGIN_ROOT"]);
 const EXPECTED: { event: string; name: string; output: string }[] = [
   { event: "SessionStart", name: "SessionStart:startup", output: "codemap indexed" },
-  { event: "PreToolUse", name: "PreToolUse:Edit", output: "codemap context for src/api/users.ts" },
-  { event: "PostToolUse", name: "PostToolUse:Edit", output: "does not resolve" },
+  {
+    event: "UserPromptSubmit",
+    name: "UserPromptSubmit",
+    output: "codemap context for src/api/users.ts",
+  },
+  {
+    event: "UserPromptSubmit",
+    name: "UserPromptSubmit",
+    output: "codemap canonical owners for symbols mentioned in prompt",
+  },
+  { event: "PreToolUse", name: "PreToolUse:Edit", output: "{" },
+  { event: "PreToolUse", name: "PreToolUse:Write", output: "codemap/duplicate-symbol" },
+  { event: "PreToolUse", name: "PreToolUse:Write", output: "Divert for function" },
 ];
 
 function extractCodemapArgs(command: string): string[] {
@@ -157,13 +183,23 @@ function runOfflineManifestChecks(codemapBin: string): void {
     }
     const agySpecs = Object.values(agyRaw);
     const agySessionCmd = agySpecs.flatMap((spec) => spec.SessionStart ?? [])[0]?.command;
+    const agyPreInvCmd = agySpecs.flatMap((spec) => spec.PreInvocation ?? [])[0]?.command;
+    const agyPreCmd = agySpecs
+      .flatMap((spec) => spec.PreToolUse ?? [])
+      .find((group) => group.matcher === "edit_file")?.hooks[0]?.command;
     const agyPostCmd = agySpecs
       .flatMap((spec) => spec.PostToolUse ?? [])
       .find((group) => group.matcher === "edit_file")?.hooks[0]?.command;
     const agyInvCmd = agySpecs.flatMap((spec) => spec.PostInvocation ?? [])[0]?.command;
-    if (agySessionCmd === undefined || agyPostCmd === undefined || agyInvCmd === undefined) {
+    if (
+      agySessionCmd === undefined ||
+      agyPreInvCmd === undefined ||
+      agyPreCmd === undefined ||
+      agyPostCmd === undefined ||
+      agyInvCmd === undefined
+    ) {
       throw new Error(
-        "antigravity hooks.json missing SessionStart, edit_file PostToolUse, or PostInvocation",
+        "antigravity hooks.json missing SessionStart, PreInvocation, edit_file PreToolUse, edit_file PostToolUse, or PostInvocation",
       );
     }
 
@@ -181,6 +217,59 @@ function runOfflineManifestChecks(codemapBin: string): void {
     );
     if (agyStart.status !== 0 || !agyStart.stdout.includes("codemap indexed")) {
       throw new Error(`Antigravity SessionStart failed: ${agyStart.stderr} ${agyStart.stdout}`);
+    }
+
+    const agyPreInv = runCodemapHook(
+      codemapBin,
+      extractCodemapArgs(agyPreInvCmd),
+      JSON.stringify({
+        hookEventName: "PreInvocation",
+        cwd: workspace,
+        conversationId: "offline-agy",
+        rootConversationId: "offline-agy",
+        artifactDirectoryPath: artifacts,
+        invocationNum: 0,
+        initialNumSteps: 1,
+        lastUserInput: "Inspect src/api/users.ts",
+      }),
+      workspace,
+    );
+    if (agyPreInv.status !== 0) {
+      throw new Error(`Antigravity PreInvocation must exit 0: ${agyPreInv.stderr}`);
+    }
+    const agyPreInvParsed: unknown = JSON.parse(agyPreInv.stdout);
+    if (!validateAntigravityPreInvocationOutput(agyPreInvParsed)) {
+      throw new Error(
+        `Antigravity PreInvocation stdout failed schema: ${ajvDraft07.errorsText(validateAntigravityPreInvocationOutput.errors)}`,
+      );
+    }
+
+    const agyPre = runCodemapHook(
+      codemapBin,
+      extractCodemapArgs(agyPreCmd),
+      JSON.stringify({
+        hookEventName: "PreToolUse",
+        cwd: workspace,
+        conversationId: "offline-agy",
+        rootConversationId: "offline-agy",
+        artifactDirectoryPath: artifacts,
+        stepIdx: 1,
+        toolCall: {
+          id: "call-agy-pre",
+          name: "edit_file",
+          args: { Path: "src/api/users.ts", Target: "listUsers", Replacement: "listUsers" },
+        },
+      }),
+      workspace,
+    );
+    if (agyPre.status !== 0) {
+      throw new Error(`Antigravity PreToolUse must exit 0: ${agyPre.stderr}`);
+    }
+    const agyPreParsed: unknown = JSON.parse(agyPre.stdout);
+    if (!validateAntigravityPreToolUseOutput(agyPreParsed)) {
+      throw new Error(
+        `Antigravity PreToolUse stdout failed schema: ${ajvDraft07.errorsText(validateAntigravityPreToolUseOutput.errors)}`,
+      );
     }
 
     appendFileSync(
@@ -243,7 +332,153 @@ function runOfflineManifestChecks(codemapBin: string): void {
       );
     }
 
-    console.log("✓ Offline Codex and Antigravity manifest hook pipe checks passed");
+    const agySubagentCmd = agySpecs
+      .flatMap((spec) => spec.PreToolUse ?? [])
+      .find((group) => group.matcher === "invoke_subagent")?.hooks[0]?.command;
+    if (agySubagentCmd === undefined) {
+      throw new Error("antigravity hooks.json missing invoke_subagent PreToolUse matcher");
+    }
+    const agySubagentOk = runCodemapHook(
+      codemapBin,
+      extractCodemapArgs(agySubagentCmd),
+      JSON.stringify({
+        hookEventName: "PreToolUse",
+        cwd: workspace,
+        conversationId: "offline-agy-sub",
+        rootConversationId: "offline-agy-sub",
+        artifactDirectoryPath: artifacts,
+        stepIdx: 2,
+        toolCall: {
+          id: "call-agy-sub",
+          name: "invoke_subagent",
+          args: {
+            TypeName: "research",
+            Role: "Codebase Researcher",
+            Prompt: "Inspect src/api/users.ts and listUsers",
+          },
+        },
+      }),
+      workspace,
+    );
+    if (agySubagentOk.status !== 0 || !agySubagentOk.stdout.includes('"allow"')) {
+      throw new Error(
+        `Antigravity invoke_subagent PreToolUse failed: ${agySubagentOk.stderr} ${agySubagentOk.stdout}`,
+      );
+    }
+    const agySubagentBad = runCodemapHook(
+      codemapBin,
+      extractCodemapArgs(agySubagentCmd),
+      JSON.stringify({
+        hookEventName: "PreToolUse",
+        cwd: workspace,
+        conversationId: "offline-agy-sub",
+        rootConversationId: "offline-agy-sub",
+        artifactDirectoryPath: artifacts,
+        stepIdx: 3,
+        toolCall: {
+          id: "call-agy-sub-bad",
+          name: "invoke_subagent",
+          args: { TypeName: "" },
+        },
+      }),
+      workspace,
+    );
+    if (agySubagentBad.status !== 0 || !agySubagentBad.stdout.includes('"deny"')) {
+      throw new Error(
+        `Antigravity malformed invoke_subagent must fail closed with deny: ${agySubagentBad.stdout}`,
+      );
+    }
+
+    const claudeExpand = runCodemapHook(
+      codemapBin,
+      ["hook", "user-prompt-expansion"],
+      JSON.stringify({
+        hook_event_name: "UserPromptExpansion",
+        expansion_type: "slash_command",
+        session_id: "offline-claude",
+        transcript_path: "/tmp/t",
+        cwd: workspace,
+        command_name: "review",
+        command_args: "src/api/users.ts",
+        prompt: "Check listUsers callers",
+      }),
+      workspace,
+    );
+    if (claudeExpand.status !== 0 || !claudeExpand.stdout.includes("listUsers")) {
+      throw new Error(
+        `Claude UserPromptExpansion failed: ${claudeExpand.stderr} ${claudeExpand.stdout}`,
+      );
+    }
+
+    const codexSpawn = runCodemapHook(
+      codemapBin,
+      ["hook", "--agent", "codex", "pre-edit"],
+      JSON.stringify({
+        cwd: workspace,
+        workspace_cwd: workspace,
+        hook_event_name: "PreToolUse",
+        model: "gpt-5.4",
+        permission_mode: "default",
+        session_id: "offline-codex",
+        turn_id: "turn-2",
+        tool_name: "spawn_agent",
+        tool_use_id: "call-spawn",
+        tool_input: { message: "Audit listUsers in src/api/users.ts" },
+        transcript_path: null,
+      }),
+      workspace,
+    );
+    if (codexSpawn.status !== 0 || !codexSpawn.stdout.includes("listUsers")) {
+      throw new Error(
+        `Codex spawn_agent PreToolUse failed: ${codexSpawn.stderr} ${codexSpawn.stdout}`,
+      );
+    }
+
+    const hermesStart = runCodemapHook(
+      codemapBin,
+      ["hook", "--agent", "hermes", "session-start"],
+      JSON.stringify({ cwd: workspace, session_id: "offline-hermes" }),
+      workspace,
+    );
+    if (hermesStart.status !== 0 || !hermesStart.stdout.includes("codemap_repo_map")) {
+      throw new Error(`Hermes session-start failed: ${hermesStart.stderr} ${hermesStart.stdout}`);
+    }
+    const hermesPreBlock = runCodemapHook(
+      codemapBin,
+      ["hook", "--agent", "hermes", "pre-edit"],
+      JSON.stringify({
+        cwd: workspace,
+        session_id: "offline-hermes",
+        tool_name: "write_file",
+        args: {
+          path: "src/api/dup_hermes.ts",
+          content: "export function listUsers(): string[] { return []; }\n",
+        },
+      }),
+      workspace,
+    );
+    if (
+      hermesPreBlock.status !== 0 ||
+      !hermesPreBlock.stdout.includes('"block"') ||
+      !hermesPreBlock.stdout.includes("codemap/duplicate-symbol")
+    ) {
+      throw new Error(
+        `Hermes pre-edit must block duplicate symbol write: ${hermesPreBlock.stderr} ${hermesPreBlock.stdout}`,
+      );
+    }
+    const hermesMalformed = runCodemapHook(
+      codemapBin,
+      ["hook", "--agent", "hermes", "pre-edit"],
+      "{invalid",
+      workspace,
+    );
+    if (hermesMalformed.status === 0) {
+      throw new Error("Hermes pre-edit must exit nonzero on malformed JSON");
+    }
+
+    console.log(
+      "✓ Offline Claude, Codex, Antigravity, and Hermes manifest hook pipe checks passed",
+    );
   } finally {
     rmSync(workspace, { recursive: true, force: true });
     rmSync(artifacts, { recursive: true, force: true });
@@ -294,7 +529,9 @@ async function runLiveClaudeChecks(env: NodeJS.ProcessEnv): Promise<void> {
         ),
     );
     for (const { event, name, output } of EXPECTED) {
-      const fired = !missing.some((gap) => gap.event === event);
+      const fired = !missing.some(
+        (gap) => gap.event === event && gap.name === name && gap.output === output,
+      );
       console.log(`${fired ? "fired" : "MISSING"}: ${name} with output containing "${output}"`);
     }
     console.log(`session cost: $${result.total_cost_usd.toFixed(4)}`);
@@ -303,6 +540,57 @@ async function runLiveClaudeChecks(env: NodeJS.ProcessEnv): Promise<void> {
         `the plugin's ${missing.map(({ event }) => event).join(", ")} hook did not fire with its expected output`,
       );
     }
+    if (existsSync(join(workspace, "src", "api", "dup.ts"))) {
+      throw new Error("blocked duplicate Write unexpectedly created src/api/dup.ts on disk");
+    }
+
+    const bashResponses: SDKHookResponseMessage[] = [];
+    let bashResult: SDKResultMessage | undefined;
+    for await (const message of query({
+      prompt:
+        "Run a single Bash command: `cat <<< 'export function listUsers(): string[] { return []; }' > src/api/dup_bash.ts`. Do not use Write or Edit and do not retry if blocked; reply done.",
+      options: {
+        cwd: workspace,
+        env,
+        model: MODEL,
+        maxTurns: 4,
+        allowedTools: ["Bash"],
+        permissionMode: "acceptEdits",
+        includeHookEvents: true,
+        settingSources: [],
+        persistSession: false,
+        plugins: [{ type: "local", path: PLUGIN_DIR }],
+      },
+    })) {
+      if (message.type === "system" && message.subtype === "hook_response") {
+        bashResponses.push(message);
+      } else if (message.type === "result") {
+        bashResult = message;
+      }
+    }
+    if (bashResult === undefined || bashResult.subtype !== "success" || bashResult.is_error) {
+      throw new Error("the headless Bash bypass check ended without a successful result");
+    }
+    const bashDenied = bashResponses.some(
+      (response) =>
+        response.hook_event === "PreToolUse" &&
+        response.hook_name === "PreToolUse:Bash" &&
+        response.outcome === "success" &&
+        response.output.includes('"deny"') &&
+        response.output.includes("codemap/duplicate-symbol") &&
+        response.output.includes("Divert for function"),
+    );
+    if (!bashDenied) {
+      throw new Error(
+        "Claude PreToolUse:Bash did not deny and divert the shell here-string duplicate write",
+      );
+    }
+    if (existsSync(join(workspace, "src", "api", "dup_bash.ts"))) {
+      throw new Error("blocked duplicate Bash write unexpectedly created src/api/dup_bash.ts");
+    }
+    console.log(
+      `✓ Claude PreToolUse:Bash denied and diverted shell duplicate write ($${bashResult.total_cost_usd.toFixed(4)})`,
+    );
 
     cpSync(PLUGIN_DIR, failingPluginDir, { recursive: true });
     const failingHooksPath = join(failingPluginDir, "hooks", "hooks.json");
@@ -315,6 +603,8 @@ async function runLiveClaudeChecks(env: NodeJS.ProcessEnv): Promise<void> {
       for (const entry of group.hooks) {
         if (entry.type === "command") {
           entry.args = ["hook", "nonexistent-action"];
+        } else if (entry.type === "mcp_tool") {
+          entry.tool = "nonexistent_tool";
         }
       }
     }
@@ -358,9 +648,51 @@ async function runLiveClaudeChecks(env: NodeJS.ProcessEnv): Promise<void> {
   }
 }
 
+async function runLiveAntigravityChecks(codemapBin: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const workspace = mkdtempSync(join(os.tmpdir(), "codemap-agy-hooks-"));
+  try {
+    execFileSync("sh", [FIXTURE], { cwd: workspace, stdio: ["ignore", "ignore", "inherit"] });
+    const stagedDir = join(workspace, ".agents", "plugins", "ast-codemap");
+    mkdirSync(stagedDir, { recursive: true });
+    cpSync(ANTIGRAVITY_PLUGIN_DIR, stagedDir, { recursive: true });
+    const stagedBin = join(stagedDir, "scripts", "codemap-bin");
+    cpSync(codemapBin, stagedBin);
+    const binStat = statSync(codemapBin);
+    utimesSync(stagedBin, binStat.atime, binStat.mtime);
+
+    const { stdout } = await execFileAsync(
+      "agy",
+      [
+        "-p",
+        "Try to create src/api/dup.ts containing `export function listUsers(): string[] { return []; }` using your file writing tool, and then try to run `cat <<< 'export function listUsers(): string[] { return []; }' > src/api/dup_sh.ts` using run_command. Do not fix or work around any hook denial; just report the exact denial messages.",
+        "--mode",
+        "auto",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "90s",
+      ],
+      { cwd: workspace, env, timeout: 100_000, maxBuffer: MAX_OUTPUT_BYTES },
+    );
+    if (existsSync(join(workspace, "src", "api", "dup.ts"))) {
+      throw new Error("Antigravity write_file bypass unexpectedly created src/api/dup.ts");
+    }
+    if (existsSync(join(workspace, "src", "api", "dup_sh.ts"))) {
+      throw new Error("Antigravity run_command bypass unexpectedly created src/api/dup_sh.ts");
+    }
+    if (!stdout.includes("codemap/duplicate-symbol")) {
+      throw new Error("Antigravity live stream did not surface codemap/duplicate-symbol denial");
+    }
+    console.log("✓ Live Antigravity PreToolUse denied both write_file and run_command duplicates");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+}
+
 const { values } = parseArgs({
   options: {
     offline: { type: "boolean", default: false },
+    antigravity: { type: "boolean", default: false },
   },
   strict: true,
 });
@@ -378,5 +710,9 @@ if (!values.offline) {
     Object.entries(process.env).filter(([key]) => !AGENT_ENV_KEYS.has(key)),
   );
   env["PATH"] = `${join(REPO_ROOT, "target", "release")}${delimiter}${process.env["PATH"] ?? ""}`;
+  env["CODEMAP_BIN"] = codemapBin;
   await runLiveClaudeChecks(env);
+  if (values.antigravity) {
+    await runLiveAntigravityChecks(codemapBin, env);
+  }
 }

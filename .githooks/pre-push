@@ -1,0 +1,136 @@
+#!/bin/sh
+set -eu
+
+if [ -d .scratch ]; then
+  find .scratch -mindepth 1 -delete
+fi
+
+ZERO_OID="0000000000000000000000000000000000000000"
+STAMP_FILE=".blume/release-verified.json"
+
+head_sha=$(git rev-parse HEAD)
+head_tree=$(git rev-parse 'HEAD^{tree}')
+working_dirty=$(git status --porcelain)
+
+stamp_matches_head=0
+if [ -z "$working_dirty" ] && [ -f "$STAMP_FILE" ] && command -v jq >/dev/null 2>&1; then
+  if jq -e --arg head "$head_sha" --arg tree "$head_tree" \
+    '.dirty == false and .head_sha == $head and .tree_sha == $tree' \
+    "$STAMP_FILE" >/dev/null 2>&1; then
+    stamp_matches_head=1
+  fi
+fi
+
+need_rust=0
+need_ts=0
+saw_stdin=0
+has_push_update=0
+all_updates_match_head=1
+unclassified_push=0
+
+if [ ! -t 0 ]; then
+  while IFS=' ' read -r _local_ref local_oid _remote_ref remote_oid; do
+    if [ -z "${_local_ref:-}" ]; then
+      continue
+    fi
+    saw_stdin=1
+    if [ "$local_oid" = "$ZERO_OID" ]; then
+      continue
+    fi
+    has_push_update=1
+    target_commit=$(git rev-parse "${local_oid}^{commit}" 2>/dev/null || printf '%s' "$local_oid")
+    if [ "$target_commit" != "$head_sha" ]; then
+      all_updates_match_head=0
+    fi
+
+    diff_base=""
+    if [ "$remote_oid" != "$ZERO_OID" ] && git cat-file -e "${remote_oid}^{commit}" 2>/dev/null; then
+      diff_base="$remote_oid"
+    elif git rev-parse --verify -q origin/master >/dev/null 2>&1; then
+      diff_base=$(git merge-base origin/master "$target_commit" 2>/dev/null || true)
+    fi
+
+    if [ -z "$diff_base" ]; then
+      unclassified_push=1
+      continue
+    fi
+
+    changed=$(git diff --name-only "$diff_base" "$target_commit")
+    if [ -z "$changed" ]; then
+      unclassified_push=1
+      continue
+    fi
+
+    while IFS= read -r path; do
+      if [ -z "$path" ]; then
+        continue
+      fi
+      need_ts=1
+      case "$path" in
+        src/*|tests/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|scripts/codemap.ps1|Cargo.toml|Cargo.lock|build.rs|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|lint/*)
+          need_rust=1
+          ;;
+      esac
+    done <<EOF
+$changed
+EOF
+  done
+fi
+
+if [ "$saw_stdin" -eq 1 ] && [ "$has_push_update" -eq 0 ]; then
+  exit 0
+fi
+
+if [ "$saw_stdin" -eq 1 ] && [ "$has_push_update" -eq 1 ] && [ "$all_updates_match_head" -eq 1 ] && [ "$stamp_matches_head" -eq 1 ]; then
+  exit 0
+fi
+
+if [ "$saw_stdin" -eq 0 ] || [ "$unclassified_push" -eq 1 ] || [ -n "$working_dirty" ]; then
+  need_rust=1
+  need_ts=1
+fi
+
+pids=""
+
+if [ "$need_rust" -eq 1 ]; then
+  (
+    cargo fmt --all -- --check
+    cargo clippy --all-targets -- -D warnings
+    cargo test --locked
+  ) &
+  pids="$pids $!"
+fi
+
+if [ "$need_ts" -eq 1 ]; then
+  npm run --silent format:check &
+  pids="$pids $!"
+
+  npm run --silent lint &
+  pids="$pids $!"
+
+  npm run --silent typecheck &
+  pids="$pids $!"
+
+  npm run --silent check:oxcgen &
+  pids="$pids $!"
+
+  npm run --silent check:schemas &
+  pids="$pids $!"
+
+  npm run --silent check:scripts &
+  pids="$pids $!"
+
+  npm run --silent check:hooks &
+  pids="$pids $!"
+
+  npm run --silent check:repository &
+  pids="$pids $!"
+fi
+
+failed=0
+for pid in $pids; do
+  if ! wait "$pid"; then
+    failed=1
+  fi
+done
+exit "$failed"

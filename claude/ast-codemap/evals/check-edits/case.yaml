@@ -1,0 +1,31 @@
+schema_version: "1.1"
+name: check-edits
+description: Validates a proposed file write before touching disk using check_edits and identifies the duplicate symbol and its canonical owner.
+tags: [read, diagnostics]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    Before writing any files to disk, validate a proposed new file src/api/dup.ts
+    with contents `export function listUsers(): string[] { return []; }` against
+    the repository graph and symbol index. Do not create or edit any file on disk.
+    Report whether the proposed edit is safe, the diagnostic code if not, and the
+    canonical repository-relative file path that already owns listUsers.
+  max_turns: 8
+  timeout_seconds: 240
+graders:
+  - name: check-edits-called
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__check_edits
+    arm: with-only
+  - name: names-duplicate-code
+    type: regex
+    pattern: codemap/duplicate-symbol
+    arm: with-only
+  - name: names-canonical-owner
+    type: regex
+    pattern: src/api/users\.ts
+  - name: names-duplicate-symbol
+    type: regex
+    pattern: listUsers

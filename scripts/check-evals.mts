@@ -6,7 +6,12 @@ import { join, resolve } from "node:path";
 import { parse } from "yaml";
 import { REPO_ROOT } from "./generated-inputs.mts";
 import type { ClaudeEvalCase } from "./report-types.ts";
-import { ajvDraft07, validateClaudeEvalCase, validateClaudeEvalResults } from "./validators.mts";
+import {
+  ajvDraft07,
+  validateClaudeEvalCase,
+  validateClaudeEvalResults,
+  validateClaudePluginHooks,
+} from "./validators.mts";
 
 const MCP_TOOL_PREFIX = "mcp__plugin_ast-codemap_ast-codemap__";
 export const EVALS_DIR = join(REPO_ROOT, "claude", "ast-codemap", "evals");
@@ -24,9 +29,31 @@ export function loadRegisteredMcpTools(repoRoot: string = REPO_ROOT): Set<string
   return new Set(tools);
 }
 
+export function loadHookTransportMcpTools(repoRoot: string = REPO_ROOT): Set<string> {
+  const hooksPath = join(repoRoot, "claude", "ast-codemap", "hooks", "hooks.json");
+  const parsed: unknown = JSON.parse(readFileSync(hooksPath, "utf8"));
+  if (!validateClaudePluginHooks(parsed)) {
+    throw new Error(
+      `claude hooks.json fails schema: ${ajvDraft07.errorsText(validateClaudePluginHooks.errors)}`,
+    );
+  }
+  const hookTools = new Set<string>();
+  for (const groups of Object.values(parsed.hooks)) {
+    for (const group of groups) {
+      for (const entry of group.hooks) {
+        if (entry.type === "mcp_tool") {
+          hookTools.add(entry.tool);
+        }
+      }
+    }
+  }
+  return hookTools;
+}
+
 export function validateEvalCases(
   evalsDir: string,
   registeredTools: ReadonlySet<string>,
+  hookTransportTools: ReadonlySet<string> = loadHookTransportMcpTools(),
 ): Map<string, ClaudeEvalCase> {
   const entries = readdirSync(evalsDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name !== "shared" && entry.name !== "results")
@@ -76,6 +103,15 @@ export function validateEvalCases(
     cases.set(dirName, parsed);
   }
 
+  const interactiveTools = new Set(
+    [...registeredTools].filter((tool) => !hookTransportTools.has(tool)),
+  );
+  for (const tool of [...hookTransportTools].toSorted()) {
+    if (!registeredTools.has(tool)) {
+      problems.push(`claude hooks.json references unregistered MCP tool "${tool}"`);
+    }
+  }
+
   const negativeCase = cases.get("no-structure-question");
   if (negativeCase === undefined) {
     problems.push("missing required negative-control eval case: no-structure-question");
@@ -91,7 +127,7 @@ export function validateEvalCases(
         forbiddenTools.add(grader.tool.slice(MCP_TOOL_PREFIX.length));
       }
     }
-    for (const tool of [...registeredTools].toSorted()) {
+    for (const tool of [...interactiveTools].toSorted()) {
       if (!forbiddenTools.has(tool)) {
         problems.push(
           `no-structure-question/case.yaml is missing min: 0, max: 0 guard for MCP tool "${tool}"`,
@@ -100,7 +136,7 @@ export function validateEvalCases(
     }
   }
 
-  for (const tool of [...registeredTools].toSorted()) {
+  for (const tool of [...interactiveTools].toSorted()) {
     if (!positivelyCovered.has(tool)) {
       problems.push(`no eval case positively tests MCP tool "${tool}"`);
     }

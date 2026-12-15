@@ -6,13 +6,21 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { addDetail } from "../components/scripts/benchmark-content.ts";
 import {
+  ANTIGRAVITY_ISOLATION_SETTINGS,
+  CLAUDE_BENCH_DISALLOWED_TOOLS,
+  CLAUDE_READONLY_ALLOWED_TOOLS,
+  DEFAULT_BENCH_AGENTS,
   EXTRA_GIT_EXCLUDES,
   antigravityPluginDir,
   assertAntigravityInitTools,
   assertAntigravityPluginState,
+  buildHermesProfileConfig,
   cleanupBenchPluginDirs,
+  isAntigravityCodemapToolCall,
   sanitizeHostPaths,
   stageAntigravityPlugin,
+  stageCodexPluginHome,
+  stageHermesPlugin,
   summarizeAgent,
 } from "./bench-headless-agents.mts";
 import { REPO_ROOT } from "./generated-inputs.mts";
@@ -37,6 +45,8 @@ void test("antigravity benchmark stages under .agents/plugins/ast-codemap and cl
     assert.equal(existsSync(join(staged, "plugin.json")), true);
     assert.equal(existsSync(join(staged, "hooks.json")), true);
     assert.equal(existsSync(join(staged, "mcp_config.json")), true);
+    assert.equal(existsSync(join(staged, "rules", "AGENTS.md")), true);
+    assert.equal(existsSync(join(staged, "skills", "ast-codemap", "SKILL.md")), true);
     assert.equal(existsSync(join(staged, "scripts", "codemap-bin")), true);
 
     const manifest: unknown = JSON.parse(readFileSync(join(staged, "plugin.json"), "utf8"));
@@ -87,9 +97,9 @@ void test("assertAntigravityPluginState rejects global baseline contamination an
   });
 });
 
-void test("assertAntigravityInitTools enforces mode isolation on stream-json init tools", () => {
+void test("assertAntigravityInitTools and isAntigravityCodemapToolCall enforce mode isolation across eager and lazy MCP tools", () => {
   assert.doesNotThrow(() => {
-    assertAntigravityInitTools(["read_file", "run_command"], "default");
+    assertAntigravityInitTools(["read_file", "run_command", "call_mcp_tool"], "default");
   });
   assert.throws(
     () => {
@@ -101,24 +111,63 @@ void test("assertAntigravityInitTools enforces mode isolation on stream-json ini
     () => {
       assertAntigravityInitTools(["read_file", "run_command"], "codemap");
     },
-    (err: unknown) => err instanceof Error && err.message.includes("zero codemap tools"),
+    (err: unknown) =>
+      err instanceof Error && err.message.includes("neither codemap tools nor call_mcp_tool"),
   );
   assert.doesNotThrow(() => {
     assertAntigravityInitTools(["read_file", "mcp_ast-codemap_repo_map"], "codemap");
   });
+  assert.doesNotThrow(() => {
+    assertAntigravityInitTools(["read_file", "call_mcp_tool"], "codemap");
+  });
+  assert.equal(
+    isAntigravityCodemapToolCall({
+      name: "mcp_ast-codemap_repo_map",
+      parameters: {},
+    }),
+    true,
+  );
+  assert.equal(
+    isAntigravityCodemapToolCall({
+      name: "call_mcp_tool",
+      parameters: {
+        ServerName: "ast-codemap_ast-codemap",
+        ToolName: "repo_map",
+        Arguments: { repo: "/repo" },
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isAntigravityCodemapToolCall({
+      name: "call_mcp_tool",
+      parameters: {
+        ServerName: "oxcgen_oxcgen",
+        ToolName: "oxcgen_doctor",
+      },
+    }),
+    false,
+  );
+  assert.equal(
+    isAntigravityCodemapToolCall({
+      name: "read_file",
+      parameters: { Path: "src/main.rs" },
+    }),
+    false,
+  );
 });
 
 void test("sanitizeHostPaths strips absolute corpus and home paths from benchmark answers", () => {
   const home = ["", "Users", "dev"].join("/");
-  const corpus = `${home}/ast-codemap/target/bench/react`;
-  const input = `See [Pipeline.ts](file://${corpus}/src/Pipeline.ts) in ${corpus}`;
+  const corpus = `${home}/ast-codemap/target/bench/grafana`;
+  const input = `See [FolderPath.tsx](file://${corpus}/src/FolderPath.tsx) in ${corpus}`;
   const output = sanitizeHostPaths(input, [
     { prefix: `file://${corpus}/`, replacement: "" },
     { prefix: `${corpus}/`, replacement: "" },
     { prefix: corpus, replacement: "." },
     { prefix: home, replacement: "~" },
   ]);
-  assert.equal(output, "See [Pipeline.ts](src/Pipeline.ts) in .");
+  assert.equal(output, "See [FolderPath.tsx](src/FolderPath.tsx) in .");
 });
 
 void test("summarizeAgent produces finite zero aggregates when completed_task_count is 0", () => {
@@ -177,4 +226,57 @@ void test("benchmark-content addDetail handles Hermes runs without tool_calls", 
     },
   );
   assert.deepEqual(total, { freshInput: 50, cached: 120, output: 15, toolCalls: 3 });
+});
+
+void test("hermes benchmark stages isolated native plugin and codex stages hooks and plugin home", () => {
+  const dir = mkdtempSync(join(tmpdir(), "codemap-hermes-stage-"));
+  try {
+    const fakeBin = join(dir, "codemap-bin");
+    writeFileSync(fakeBin, "#!/bin/sh\nexit 0\n", "utf8");
+    const profileDir = join(dir, "profile");
+    mkdirSync(profileDir, { recursive: true });
+
+    const staged = stageHermesPlugin(profileDir, join(REPO_ROOT, "hermes", "ast-codemap"), fakeBin);
+    assert.equal(staged, join(profileDir, "plugins", "ast-codemap"));
+    assert.equal(existsSync(join(staged, "plugin.yaml")), true);
+    assert.equal(existsSync(join(staged, "__init__.py")), true);
+    assert.equal(existsSync(join(staged, "desktop", "plugin.js")), true);
+    assert.equal(existsSync(join(staged, "skills", "ast-codemap", "SKILL.md")), true);
+    assert.equal(existsSync(join(staged, "scripts", "codemap-bin")), true);
+    assert.equal(existsSync(join(staged, "plugin.json")), false);
+    assert.equal(existsSync(join(staged, "mcp.json")), false);
+
+    if (spawnSync("hermes", ["--version"], { stdio: "ignore" }).status === 0) {
+      execFileSync("hermes", ["plugins", "validate", staged], { stdio: "pipe" });
+    }
+
+    const codexHome = join(dir, "codex-home");
+    mkdirSync(codexHome, { recursive: true });
+    const stagedCodex = stageCodexPluginHome(
+      codexHome,
+      join(REPO_ROOT, "codex", "ast-codemap"),
+      fakeBin,
+    );
+    assert.equal(stagedCodex, join(codexHome, "plugins", "ast-codemap"));
+    assert.equal(existsSync(join(codexHome, "hooks.json")), true);
+    assert.equal(existsSync(join(stagedCodex, "scripts", "codemap-bin")), true);
+
+    for (const tool of CLAUDE_READONLY_ALLOWED_TOOLS) {
+      assert.equal(CLAUDE_BENCH_DISALLOWED_TOOLS.includes(tool), false);
+    }
+    for (const blocked of ["Bash", "PowerShell", "Write", "Edit", "Agent", "Workflow"]) {
+      assert.equal(CLAUDE_BENCH_DISALLOWED_TOOLS.includes(blocked), true);
+    }
+
+    const defaultCfg = buildHermesProfileConfig({ provider: "zai", model: "glm-5.3" }, "default");
+    const codemapCfg = buildHermesProfileConfig({ provider: "zai", model: "glm-5.3" }, "codemap");
+    assert.equal(defaultCfg.includes("mcp_servers: {}"), true);
+    assert.equal(defaultCfg.includes("enabled: []"), true);
+    assert.equal(codemapCfg.includes("mcp_servers: {}"), true);
+    assert.equal(codemapCfg.includes("- ast-codemap"), true);
+    assert.deepEqual(DEFAULT_BENCH_AGENTS, ["claude", "antigravity", "hermes"]);
+    assert.equal(ANTIGRAVITY_ISOLATION_SETTINGS.includes("mcp(ast-grep/*)"), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -101,7 +101,7 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
     args = ["mcp"]
     ```
 
-    To configure lifecycle hooks in `.codex/hooks.json` or `~/.codex/hooks.json`, use `--agent codex` with the same matchers as `codex/ast-codemap/hooks/hooks.json`: exact literal `apply_patch` on `PreToolUse` and `PostToolUse`, plus `Bash` and `^mcp__.*$` on `PostToolUse` for writes that name no file. See [Upstream compatibility](/upstream-compatibility#verified-missing-native-upstream-capabilities) for Codex matcher and `apply_patch` Lark grammar details:
+    To configure lifecycle hooks in `.codex/hooks.json` or `~/.codex/hooks.json`, use `--agent codex` matching `codex/ast-codemap/hooks/hooks.json`: exact literal `apply_patch`, `Bash`, and `spawn_agent` plus `^mcp__.*$` on `PreToolUse` (`onFailure: "block"`), `apply_patch`, `Bash`, and `^mcp__.*$` on `PostToolUse` (`onFailure: "block"`), resident `mcp_tool` (`server: "ast-codemap"`, `tool: "hook_evaluate"`) on `UserPromptSubmit`, `SubagentStart`, `PreCompact`, and `PostCompact`, and `command` hooks on `SessionStart` and `SessionEnd`. See [Upstream compatibility](/upstream-compatibility#verified-missing-native-upstream-capabilities) for Codex matcher, `tool_target_is_remote`, `mcp_tool`, and `apply_patch` Lark grammar details:
 
     ```json .codex/hooks.json
     {
@@ -113,11 +113,43 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
             ]
           }
         ],
+        "UserPromptSubmit": [
+          {
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex user-prompt-submit", "timeout": 15 }
+            ]
+          }
+        ],
+        "SubagentStart": [
+          {
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex subagent-start", "timeout": 15 }
+            ]
+          }
+        ],
         "PreToolUse": [
           {
             "matcher": "apply_patch",
             "hooks": [
-              { "type": "command", "command": "codemap hook --agent codex pre-edit", "timeout": 15 }
+              { "type": "command", "command": "codemap hook --agent codex pre-edit", "timeout": 15, "onFailure": "block" }
+            ]
+          },
+          {
+            "matcher": "Bash",
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex pre-edit", "timeout": 15, "onFailure": "block" }
+            ]
+          },
+          {
+            "matcher": "spawn_agent",
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex pre-edit", "timeout": 15, "onFailure": "block" }
+            ]
+          },
+          {
+            "matcher": "^mcp__.*$",
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex pre-edit", "timeout": 15, "onFailure": "block" }
             ]
           }
         ],
@@ -141,6 +173,20 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
             ]
           }
         ],
+        "PreCompact": [
+          {
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex pre-compact", "timeout": 10 }
+            ]
+          }
+        ],
+        "PostCompact": [
+          {
+            "hooks": [
+              { "type": "command", "command": "codemap hook --agent codex post-compact", "timeout": 10 }
+            ]
+          }
+        ],
         "SessionEnd": [
           {
             "hooks": [
@@ -157,7 +203,7 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
   <Tab title="Google Antigravity">
     ### Option A: Antigravity plugin install (recommended)
 
-    `ast-codemap` ships an isolated Antigravity plugin directory at `antigravity/ast-codemap/` (`plugin.json`, `mcp_config.json`, `hooks.json`, `assets/logo.svg`, `skills/ast-codemap/SKILL.md`, and `scripts/codemap`). Validate strictly and install with `agy`:
+    `ast-codemap` ships an isolated Antigravity plugin directory at `antigravity/ast-codemap/` (`plugin.json`, `mcp_config.json`, `hooks.json`, `rules/AGENTS.md`, `assets/logo.svg`, `skills/ast-codemap/SKILL.md`, and `scripts/codemap`). Validate strictly and install with `agy`:
 
     ```bash
     git clone --depth 1 {{repository}}.git
@@ -167,14 +213,16 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
     agy plugin list
     ```
 
-    Once enabled, Antigravity exposes every `ast-codemap` MCP tool via `mcp_config.json`, loads `/ast-codemap` (`SKILL.md`), and runs `hooks.json` with `--agent antigravity`:
+    Once enabled, Antigravity exposes every `ast-codemap` MCP tool via `mcp_config.json`, loads the always-on `rules/AGENTS.md` structural rule and `/ast-codemap` (`SKILL.md`), and runs `hooks.json` with `--agent antigravity`:
 
-    - `SessionStart` injects the repository briefing as a system message.
-    - `PostToolUse` re-indexes files edited by `edit_file` or `write_file` (queueing newly introduced import or boundary diagnostics) and re-syncs the tree after `run_command`, `call_mcp_tool`, and `^mcp_.*$`.
-    - `PostInvocation` drains queued diagnostics into `injectSteps` `systemMessage` so the agent sees them.
+    - `SessionStart` injects the repository briefing as a system message and seeds `PreInvocation` state.
+    - `PreInvocation` debounces atomically per conversation (`invocationNum == 0` for turn-start checks), refreshes orientation and resets `hook_seen` after compaction or `HEAD`/config changes, injects canonical-owner context for tracked repo files and exported symbols named in `lastUserInput`, and drains any queued notes via `injectSteps` `systemMessage`.
+    - `PreToolUse` matches `edit_file`, `write_file`, `run_command`, `call_mcp_tool`, `invoke_subagent`, and `^mcp_.*$`: fails closed (`{"decision":"deny","reason":"..."}`) on invalid `.codemap.toml`, parse errors, boundary/cycle violations, duplicate symbols/body clones, `[[single_owner]]` breaches, dynamic shell write targets, or malformed/hook runtime errors across TypeScript/JavaScript, Rust, Python, and Go, and otherwise queues deduplicated blast-radius or subagent owner notes and returns `{"decision":"allow"}`.
+    - `PostToolUse` runs `sync_tracking_changes` across all disk-changed files after `edit_file`, `write_file`, `run_command`, `call_mcp_tool`, and `^mcp_.*$` and queues newly introduced structural or duplicate diagnostics.
+    - `PostInvocation` drains queued notes and diagnostics into `injectSteps` `systemMessage` so the agent sees them.
 
     :::note[Antigravity ignores a hook that fails before it replies]
-    `codemap hook --agent antigravity` exits `0` with typed JSON and reports its own errors inside `SessionStart` or `PostInvocation` `systemMessage`. Antigravity logs and ignores any hook that exits nonzero, so a missing binary, crash, or timeout does not reach the agent (see [Upstream compatibility](/upstream-compatibility#verified-missing-native-upstream-capabilities)).
+    `codemap hook --agent antigravity` exits `0` with typed JSON and reports its own errors inside `SessionStart`, `PreInvocation`, or `PostInvocation` `systemMessage`. Antigravity logs and ignores any hook that exits nonzero, so a missing binary, crash, or timeout does not reach the agent (see [Upstream compatibility](/upstream-compatibility#verified-missing-native-upstream-capabilities)).
     :::
 
     ### Option B: Standalone global MCP (`~/.gemini/config/mcp_config.json`)
@@ -193,14 +241,15 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
   </Tab>
 
   <Tab title="Hermes Agent">
-    ### Option A: Portable Agent Plugins v1 install (recommended)
+    ### Option A: Native unified Hermes v2 plugin install (recommended)
 
-    `ast-codemap` ships a strict **Agent Plugins v1.0.0** folder at `hermes/ast-codemap/` (`plugin.json`, `mcp.json`, and `skills/ast-codemap/SKILL.md`). Hermes scans only the named `owner/repo/path` folder, and portable plugins install disabled until you enable them:
+    `ast-codemap` ships a native unified Hermes v2 plugin at `hermes/ast-codemap/` (`plugin.yaml` with `manifest_version: 2` and `api_version: 1`, `__init__.py`, `desktop/plugin.js`, `skills/ast-codemap/SKILL.md`, and `scripts/codemap`). It registers 8 native `codemap_*` tools, 7 lifecycle hooks (`pre_tool_call`, `transform_tool_result`, `pre_llm_call`, `post_compaction`, `on_session_start`, `on_session_end`, `on_session_reset`), 2 middleware stages (`tool_request`, `tool_execution`), `@codemap:` / `@impact:` / `@symbol:` context reference providers, `/codemap` slash command, `hermes codemap` CLI subcommand, RPC endpoints (`plugin.ast-codemap.diagnostics`, `plugin.ast-codemap.repo_map`), and a Hermes Desktop pane, status bar chip, and command palette action:
 
     ```bash
     hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap
     hermes plugins enable ast-codemap
-    hermes plugins list
+    hermes plugins validate ~/.hermes/plugins/ast-codemap
+    hermes plugins doctor ~/.hermes/plugins/ast-codemap --ci
     ```
 
     ### Option B: Standalone MCP in `~/.hermes/config.yaml`
@@ -217,10 +266,6 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
     ```bash
     hermes import-agent claude-code
     ```
-
-    :::note[Why Hermes shell hooks are omitted]
-    Hermes shell hooks in `~/.hermes/config.yaml` pass untyped `dict` payloads with no published JSON Schema or SDK wire types. `ast-codemap` therefore integrates with Hermes through the typed **Agent Plugins v1.0.0** MCP server and skill contract.
-    :::
 
   </Tab>
 </Tabs>
@@ -244,25 +289,25 @@ Install the `codemap` CLI and your agent plugin once at the **user level** by de
 
 ### Feature support by harness
 
-| Feature                            | Claude Code                                                           | OpenAI Codex                                                | Google Antigravity                                                               | Hermes Agent                               |
-| ---------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------ |
-| **Plugin install**                 | `claude plugin install` or `--plugin-dir`                             | `codex plugin marketplace add` + `add`                      | `agy plugin install ./antigravity/ast-codemap`                                   | `hermes plugins install` + `enable`        |
-| **Read-only MCP tools**            | Yes (`mcpServers` in `claude/ast-codemap/.claude-plugin/plugin.json`) | Yes (`mcp.json` or `codex mcp add`)                         | Yes (`antigravity/ast-codemap/mcp_config.json`)                                  | Yes (`mcp.json` or `config.yaml`)          |
-| **Progressive skill (`SKILL.md`)** | Auto-loaded (`skills/ast-codemap/`)                                   | Auto-loaded (`skills/ast-codemap/`)                         | Auto-loaded (`/ast-codemap`)                                                     | Auto-loaded (`skills_list`)                |
-| **SessionStart briefing**          | `additionalContext` + `watchPaths`                                    | `additionalContext` (generated Codex schema)                | `injectSteps` system message (`hooks.json`)                                      | Not wired in shell hooks (use MCP + skill) |
-| **Edit-loop hooks**                | `PreToolUse` + `PostToolUse` (`Edit\|Write\|NotebookEdit`)            | `PreToolUse` + `PostToolUse` (`apply_patch`) + `SessionEnd` | `PostToolUse` (`edit_file`, `write_file`, `run_command`, MCP) + `PostInvocation` | Not wired in shell hooks                   |
-| **Workspace root resolution**      | `CLAUDE_PROJECT_DIR` (automatic)                                      | `PLUGIN_ROOT` guard -> pass `repo` arg                      | `PLUGIN_ROOT` guard -> pass `repo` arg                                           | `PLUGIN_ROOT` guard -> pass `repo` arg     |
+| Feature                            | Claude Code                                                                                                 | OpenAI Codex                                                                                                        | Google Antigravity                                                                                                | Hermes Agent                                                                                                                                                      |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Plugin install**                 | `claude plugin install` or `--plugin-dir`                                                                   | `codex plugin marketplace add` + `add`                                                                              | `agy plugin install ./antigravity/ast-codemap`                                                                    | `hermes plugins install` + `enable`                                                                                                                               |
+| **Read-only tools**                | Yes (`mcpServers` in `claude/ast-codemap/.claude-plugin/plugin.json`)                                       | Yes (`mcp.json` or `codex mcp add`)                                                                                 | Yes (`antigravity/ast-codemap/mcp_config.json`)                                                                   | Yes (8 native `codemap_*` tools in `__init__.py`, or standalone MCP)                                                                                              |
+| **Progressive skill (`SKILL.md`)** | Auto-loaded (`skills/ast-codemap/`)                                                                         | Auto-loaded (`skills/ast-codemap/`)                                                                                 | Auto-loaded (`/ast-codemap`)                                                                                      | Auto-loaded via `ctx.register_skill()` (`skills/ast-codemap/`)                                                                                                    |
+| **SessionStart briefing**          | `additionalContext` + `watchPaths`                                                                          | `additionalContext` (generated Codex schema)                                                                        | `injectSteps` system message (`hooks.json`)                                                                       | `register_system_prompt_section()` + `on_session_start` (`codemap hook --agent hermes`)                                                                           |
+| **Lifecycle hooks**                | 16 events (`SessionStart`..`SessionEnd`, `UserPromptExpansion`), resident `mcp_tool` + `onFailure: "block"` | 8 events (`SessionStart`..`SessionEnd`), `apply_patch`/`Bash`/`spawn_agent`/MCP + resident `mcp_tool` + `onFailure` | 5 events (`SessionStart`, `PreInvocation`, `PreToolUse` incl. `invoke_subagent`, `PostToolUse`, `PostInvocation`) | 7 native hooks + 2 middleware stages (`pre_tool_call` fail-closed, `transform_tool_result`, `pre_llm_call`, `post_compaction`, session hooks) + Desktop pane/chip |
+| **Workspace root resolution**      | `CLAUDE_PROJECT_DIR` (automatic)                                                                            | `PLUGIN_ROOT` guard -> pass `repo` arg                                                                              | `PLUGIN_ROOT` guard -> pass `repo` arg                                                                            | Automatic (`CODEMAP_PROJECT_DIR` / active `cwd`)                                                                                                                  |
 
 ### Verified CLI and SDK versions
 
 CI validates every manifest, wire schema, and hook contract against these platform releases (for detailed upstream schema and Windows `commandWindows` notes, see [Upstream compatibility](/upstream-compatibility)):
 
-| Platform               | Verified CLI / Runtime                                                        | Applicable SDK / Spec                                                                                           | Manifests shipped in `ast-codemap`                                                                                                                                                                                       |
-| ---------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Claude Code**        | `claude {{claude_code_version}}`                                              | `@anthropic-ai/claude-agent-sdk@{{claude_sdk_version}}`                                                         | `.claude-plugin/marketplace.json`, `claude/ast-codemap/.claude-plugin/plugin.json`, `claude/ast-codemap/hooks/hooks.json`, `claude/ast-codemap/skills/ast-codemap/SKILL.md`                                              |
-| **OpenAI Codex**       | `codex-cli {{codex_sdk_version}}` (`@openai/codex-sdk@{{codex_sdk_version}}`) | **Agent Plugins v1.0.0** (`extensions["com.openai"]`) + Codex hook JSON Schemas (`rust-v{{codex_sdk_version}}`) | `.agents/plugins/marketplace.json`, `codex/ast-codemap/plugin.json`, `codex/ast-codemap/mcp.json`, `codex/ast-codemap/hooks/hooks.json`, `codex/ast-codemap/skills/ast-codemap/SKILL.md`                                 |
-| **Google Antigravity** | Antigravity `v2.38.0` / `agy 1.5.30`                                          | `https://antigravity.google/schemas/v1/plugin.json`                                                             | `antigravity/ast-codemap/plugin.json`, `antigravity/ast-codemap/mcp_config.json`, `antigravity/ast-codemap/hooks.json`, `antigravity/ast-codemap/assets/logo.svg`, `antigravity/ast-codemap/skills/ast-codemap/SKILL.md` |
-| **Nous Hermes Agent**  | Hermes Agent `v1.0.3`                                                         | Portable **Agent Plugins v1.0.0** (`agent-plugins.org`)                                                         | `hermes/ast-codemap/plugin.json`, `hermes/ast-codemap/mcp.json`, `hermes/ast-codemap/skills/ast-codemap/SKILL.md`                                                                                                        |
+| Platform               | Verified CLI / Runtime                                                        | Applicable SDK / Spec                                                                                                 | Manifests shipped in `ast-codemap`                                                                                                                                                                                       |
+| ---------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Claude Code**        | `claude {{claude_code_version}}`                                              | `@anthropic-ai/claude-agent-sdk@{{claude_sdk_version}}`                                                               | `.claude-plugin/marketplace.json`, `claude/ast-codemap/.claude-plugin/plugin.json`, `claude/ast-codemap/hooks/hooks.json`, `claude/ast-codemap/skills/ast-codemap/SKILL.md`                                              |
+| **OpenAI Codex**       | `codex-cli {{codex_sdk_version}}` (`@openai/codex-sdk@{{codex_sdk_version}}`) | **Agent Plugins v1.0.0** (`extensions["com.openai"]`) + Codex hook JSON Schemas (`rust-v{{codex_sdk_version}}`)       | `.agents/plugins/marketplace.json`, `codex/ast-codemap/plugin.json`, `codex/ast-codemap/mcp.json`, `codex/ast-codemap/hooks/hooks.json`, `codex/ast-codemap/skills/ast-codemap/SKILL.md`                                 |
+| **Google Antigravity** | Antigravity `v2.38.0` / `agy 1.5.30`                                          | `https://antigravity.google/schemas/v1/plugin.json`                                                                   | `antigravity/ast-codemap/plugin.json`, `antigravity/ast-codemap/mcp_config.json`, `antigravity/ast-codemap/hooks.json`, `antigravity/ast-codemap/assets/logo.svg`, `antigravity/ast-codemap/skills/ast-codemap/SKILL.md` |
+| **Nous Hermes Agent**  | Hermes Agent `v1.0.4`                                                         | Native Hermes Plugin Public API (`manifest_version: 2`, `api_version: 1`) + Desktop Plugin SDK (`@hermes/plugin-sdk`) | `hermes/ast-codemap/plugin.yaml`, `hermes/ast-codemap/__init__.py`, `hermes/ast-codemap/desktop/plugin.js`, `hermes/ast-codemap/skills/ast-codemap/SKILL.md`                                                             |
 
 ## Repository manifest layout
 
@@ -273,8 +318,8 @@ Every agent harness reads its own isolated manifest folder in `ast-codemap` with
 <FileTree>
 
 - ast-codemap/
-  - plugin.json (Portable Agent Plugins v1.0.0 manifest; copied into `hermes/ast-codemap/`)
-  - mcp.json (Portable Agent Plugins v1.0.0 stdio MCP; copied into `codex/ast-codemap/` and `hermes/ast-codemap/`)
+  - plugin.json (Root Agent Plugins v1.0.0 manifest)
+  - mcp.json (Portable Agent Plugins v1.0.0 stdio MCP; copied into `codex/ast-codemap/`)
   - README.md (Shared plugin overview and docs)
   - assets/
     - logo.svg (1:1 square vector icon)
@@ -296,7 +341,7 @@ Every agent harness reads its own isolated manifest folder in `ast-codemap` with
         - plugin.json (Claude Code plugin manifest with `icon` and stdio MCP server in `mcpServers`)
         - icon.png (1024×1024 RGBA PNG icon for Claude Code Plugin Directory)
       - hooks/
-        - hooks.json (Claude Code lifecycle hooks; pre-edit matches `Edit|Write|NotebookEdit`; post-edit also matches `Bash|PowerShell|Monitor` and MCP tools)
+        - hooks.json (Claude Code lifecycle hooks: 16 events including `UserPromptExpansion` using resident `mcp_tool` `hook_evaluate` on hot-path gates with `onFailure: "block"`, plus `command` hooks for `SessionStart`, `DirectoryAdded`, `ConfigChange`, `FileChanged`, and `SessionEnd`)
       - skills/
         - ast-codemap/
           - SKILL.md (copy of the shared skill)
@@ -320,7 +365,9 @@ Every agent harness reads its own isolated manifest folder in `ast-codemap` with
     - ast-codemap/
       - plugin.json (Isolated Google Antigravity plugin manifest passing `agy plugin validate --strict`)
       - mcp_config.json (Antigravity stdio MCP)
-      - hooks.json (Antigravity lifecycle hooks: `SessionStart`, `PostToolUse`, and `PostInvocation`)
+      - hooks.json (Antigravity lifecycle hooks: `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, and `PostInvocation`)
+      - rules/
+        - AGENTS.md (Always-on Antigravity structural index rule)
       - README.md (Antigravity plugin overview)
       - assets/
         - logo.svg (1:1 square vector icon for Antigravity)
@@ -331,8 +378,10 @@ Every agent harness reads its own isolated manifest folder in `ast-codemap` with
         - codemap (copy of the POSIX launcher)
   - hermes/
     - ast-codemap/
-      - plugin.json (copy of the root Agent Plugins manifest)
-      - mcp.json (copy of the root stdio MCP config)
+      - plugin.yaml (Native Hermes v2 plugin manifest: `manifest_version: 2`, `api_version: 1`, 8 tools, 7 hooks, 2 middleware stages)
+      - **init**.py (Native Hermes Python plugin: tools, fail-closed hooks, middleware, `@codemap:`/`@impact:`/`@symbol:` context refs, RPC, CLI, slash command)
+      - desktop/
+        - plugin.js (Hermes Desktop pane, status bar chip, and command palette action via `@hermes/plugin-sdk`)
       - skills/
         - ast-codemap/
           - SKILL.md (copy of the shared skill)

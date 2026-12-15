@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CodexMarketplaceList",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["marketplaces"],
+  "properties": {
+    "marketplaces": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/JsonMarketplaceListEntry"
+      }
+    }
+  },
+  "definitions": {
+    "JsonMarketplaceListEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "root"],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "marketplaceSource": {
+          "$ref": "#/definitions/JsonMarketplaceSource"
+        }
+      }
+    },
+    "JsonMarketplaceSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceType", "source"],
+      "properties": {
+        "sourceType": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -49,13 +49,15 @@ import {
   STRONGEST_DEGREE_TEXT,
   STRONGEST_PAIR_TEXT,
   TARGET_NAME,
+  TARGET_STEM,
   TESTS,
   TESTS_FOUND,
   TESTS_RECALL,
   TESTS_SEARCH,
   TESTS_SEARCH_FOUND,
+  TESTS_SEARCH_METHOD,
   TESTS_SEARCH_RECALL,
-  TOKEN_CUT_RANGE,
+  TOKEN_CUT_HEADLINE,
   WIDGETS,
 } from "./data.ts";
 import {
@@ -129,7 +131,7 @@ export function buildCard01Anatomy() {
                 [
                   stepBox(
                     "Text search",
-                    `${COUNT.format(DEPENDENTS_GREP.candidate_count)} files name Pipeline`,
+                    `${COUNT.format(DEPENDENTS_GREP.candidate_count)} files name ${TARGET_STEM}`,
                   ),
                   stepBox(
                     `${COUNT.format(DEPENDENTS_GREP.false_positives)} False Hits`,
@@ -216,14 +218,16 @@ export function buildCard01Anatomy() {
         ],
       }),
       cardFooter(
-        `Dependents of ${TARGET_NAME} vs the TypeScript ${ORACLE.typescript_version} import graph`,
+        `Dependents of ${TARGET_NAME} vs TypeScript ${ORACLE.typescript_version} graph`,
         LINKS.repository,
+        18,
       ),
     ],
   });
 }
 
 export function buildCard02Scorecard() {
+  const stacked = AGENT_FIGS.length <= 3;
   return container({
     style: {
       width: 1600,
@@ -234,22 +238,26 @@ export function buildCard02Scorecard() {
       justifyContent: "space-between",
       paddingLeft: 56,
       paddingRight: 56,
-      paddingTop: 44,
-      paddingBottom: 38,
-      gap: 22,
+      paddingTop: stacked ? 38 : 44,
+      paddingBottom: stacked ? 34 : 38,
+      gap: stacked ? 18 : 22,
     },
     children: [
-      cardHeader(`${TOKEN_CUT_RANGE} fewer tokens · ${CUT_SCOPE}`, { titleSize: 46 }),
+      cardHeader(`${TOKEN_CUT_HEADLINE} · ${CUT_SCOPE}`, { titleSize: stacked ? 40 : 46 }),
       container({
-        style: { display: "flex", flexDirection: "column", gap: 22, flex: 1 },
-        children: AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, rowIndex) =>
-          container({
-            style: { display: "flex", gap: 24, flex: 1 },
-            children: AGENT_FIGS.slice(rowIndex * 2, rowIndex * 2 + 2).map((fig) =>
-              agentTile(fig, { icon: 40, cut: 44, pill: 20, bar: 20, padX: 30, padY: 30 }),
+        style: { display: "flex", flexDirection: "column", gap: stacked ? 16 : 22, flex: 1 },
+        children: stacked
+          ? AGENT_FIGS.map((fig) =>
+              agentTile(fig, { icon: 38, cut: 42, pill: 20, bar: 18, padX: 28, padY: 18 }),
+            )
+          : AGENT_FIGS.filter((_, index) => index % 2 === 0).map((_, rowIndex) =>
+              container({
+                style: { display: "flex", gap: 24, flex: 1 },
+                children: AGENT_FIGS.slice(rowIndex * 2, rowIndex * 2 + 2).map((fig) =>
+                  agentTile(fig, { icon: 40, cut: 44, pill: 20, bar: 20, padX: 30, padY: 30 }),
+                ),
+              }),
             ),
-          }),
-        ),
       }),
       cardFooter(`Default (gray) vs. ${LINKS.name} (orange)`, `${LINKS.site}/benchmarks`),
     ],
@@ -320,7 +328,7 @@ export function buildCard03DecisionMatrix() {
       cm: { dot: PALETTE.green, text: `${TESTS_FOUND} · ${SHARE.format(TESTS_RECALL)}` },
       grep: {
         dot: PALETTE.red,
-        text: `${TESTS_SEARCH_FOUND} · ${SHARE.format(TESTS_SEARCH_RECALL)} (file names)`,
+        text: `${TESTS_SEARCH_FOUND} · ${SHARE.format(TESTS_SEARCH_RECALL)} (${TESTS_SEARCH_METHOD})`,
       },
     },
     {
@@ -988,7 +996,7 @@ export function buildLinkedInSlide01() {
       ),
       statCard(
         TESTS_SEARCH_FOUND,
-        "Tests found by file name",
+        `Tests found by ${TESTS_SEARCH_METHOD}`,
         `${COUNT.format(TESTS_SEARCH.false_positives)} false hits · vs Jest lists`,
         TESTS_SEARCH_RECALL * 100,
         PALETTE.red,
@@ -1013,7 +1021,7 @@ export function buildLinkedInSlide02() {
   return portraitShell(
     2,
     4,
-    `${TOKEN_CUT_RANGE} fewer tokens: ${CUT_SCOPE}.`,
+    `${TOKEN_CUT_HEADLINE}: ${CUT_SCOPE}.`,
     AGENT_FIGS.map((fig) =>
       agentTile(fig, { icon: 38, cut: 42, pill: 21, bar: 18, padX: 28, padY: 22 }),
     ),

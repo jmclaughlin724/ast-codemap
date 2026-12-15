@@ -55,16 +55,24 @@ jobs:
             base=$(git rev-parse HEAD^)
           fi
           head=$(git rev-parse HEAD)
+          corpus_key() {
+            grep -E '^pub const [A-Z0-9_]+_(REPO|COMMIT):' benches/support/mod.rs 2>/dev/null || true
+          }
+          head_corpus=$(corpus_key)
           git -c advice.detachedHead=false checkout -q "$base"
-          if [ -f benches/instructions.rs ]; then
+          base_corpus=$(corpus_key)
+          if [ -f benches/instructions.rs ] && [ "$base_corpus" = "$head_corpus" ]; then
             cargo bench --locked --bench instructions -- --save-baseline=base
             echo "compare=true" >> "$GITHUB_OUTPUT"
-          else
+          elif [ ! -f benches/instructions.rs ]; then
             echo "::notice::$base has no benches/instructions.rs; this run records counts without a comparison"
+            echo "compare=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$base benchmarks a different corpus than $head; this run records counts without a baseline comparison"
             echo "compare=false" >> "$GITHUB_OUTPUT"
           fi
           git -c advice.detachedHead=false checkout -q "$head"
-          rm -f target/bench/react/.codemap/index-v*.sqlite3* target/bench/history-fixture/.codemap/index-v*.sqlite3*
+          rm -f target/bench/*/.codemap/index-v*.sqlite3*
       - name: Compare this commit's counts (a regression past the soft limit exits 3)
         env:
           COMPARE: ${{ steps.base.outputs.compare }}

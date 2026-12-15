@@ -74,7 +74,9 @@ $PluginJson = Join-Path $Root "plugin.json"
 if (-not (Test-Path -LiteralPath $PluginJson -PathType Leaf)) {
   $PluginJson = Join-Path $Root ".claude-plugin/plugin.json"
 }
+$PluginYaml = Join-Path $Root "plugin.yaml"
 $Manifest = $null
+$YamlVer = ""
 if (Test-Path -LiteralPath $PluginJson -PathType Leaf) {
   $Manifest = Get-Content -Raw -LiteralPath $PluginJson | ConvertFrom-Json
   if ($Manifest.repository -is [string]) {
@@ -82,11 +84,19 @@ if (Test-Path -LiteralPath $PluginJson -PathType Leaf) {
   } elseif ($null -ne $Manifest.repository -and $null -ne $Manifest.repository.url) {
     $RepoUrl = [string]$Manifest.repository.url
   }
-  if ($RepoUrl) {
-    $RepoUrl = $RepoUrl.TrimEnd("/")
-    if ($RepoUrl.EndsWith(".git")) {
-      $RepoUrl = $RepoUrl.Substring(0, $RepoUrl.Length - 4)
+} elseif (Test-Path -LiteralPath $PluginYaml -PathType Leaf) {
+  foreach ($line in (Get-Content -LiteralPath $PluginYaml)) {
+    if ($line.StartsWith("version:")) {
+      $YamlVer = $line.Substring(8).Trim().Trim('"').Trim("'")
+    } elseif ($line.StartsWith("homepage:")) {
+      $RepoUrl = $line.Substring(9).Trim().Trim('"').Trim("'")
     }
+  }
+}
+if ($RepoUrl) {
+  $RepoUrl = $RepoUrl.TrimEnd("/")
+  if ($RepoUrl.EndsWith(".git")) {
+    $RepoUrl = $RepoUrl.Substring(0, $RepoUrl.Length - 4)
   }
 }
 if (Test-Path -LiteralPath $CargoToml -PathType Leaf) {
@@ -121,6 +131,8 @@ if (Test-Path -LiteralPath $CargoToml -PathType Leaf) {
   }
 } elseif ($null -ne $Manifest) {
   $PkgVer = $Manifest.version
+} elseif ($YamlVer) {
+  $PkgVer = $YamlVer
 }
 
 function Get-WindowsTarget {

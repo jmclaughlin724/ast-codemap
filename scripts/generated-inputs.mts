@@ -26,7 +26,10 @@ import {
 } from "./validators.mts";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "..");
-export const REACT_CORPUS = join(REPO_ROOT, "target", "bench", "react");
+export const GRAFANA_CORPUS = join(REPO_ROOT, "target", "bench", "grafana");
+export const VSCODE_CORPUS = join(REPO_ROOT, "target", "bench", "vscode");
+export const VSCODE_REPO = "microsoft/vscode";
+export const VSCODE_COMMIT = "2d5ea84cb35cb9b98c2db8ce48f7eb68ef22192f";
 export const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const BENCH_PATH = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
 const WIDGETS_PATH = join(REPO_ROOT, "docs", "_generated", "visual-widgets.json");

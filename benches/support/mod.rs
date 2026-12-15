@@ -6,8 +6,8 @@ use std::{
 use anyhow::{Context, Result, bail};
 use codemap::repo;
 
-pub const REACT_REPO: &str = "facebook/react";
-pub const REACT_COMMIT: &str = "edae846a9a17442c00429f2b15375afbfa0376c9";
+pub const GRAFANA_REPO: &str = "grafana/grafana";
+pub const GRAFANA_COMMIT: &str = "f293200029fa95d6a11f2e41be737520e671df44";
 pub const HISTORY_COMMITS: usize = 60;
 pub const COUPLED_PAIRS: usize = 6;
 
@@ -33,8 +33,8 @@ fn git_line(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(stdout.trim_end().to_string())
 }
 
-pub fn react_corpus() -> Result<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench/react");
+pub fn grafana_corpus() -> Result<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench/grafana");
     if !dir.join(".git").is_dir() {
         std::fs::create_dir_all(&dir)?;
         git(&dir, &["init", "-q"])?;
@@ -45,8 +45,8 @@ pub fn react_corpus() -> Result<PathBuf> {
                 "-q",
                 "--depth",
                 "1",
-                &format!("https://github.com/{REACT_REPO}"),
-                REACT_COMMIT,
+                &format!("https://github.com/{GRAFANA_REPO}"),
+                GRAFANA_COMMIT,
             ],
         )?;
         git(
@@ -54,6 +54,12 @@ pub fn react_corpus() -> Result<PathBuf> {
             &[
                 "-c",
                 "advice.detachedHead=false",
+                "-c",
+                "filter.lfs.smudge=",
+                "-c",
+                "filter.lfs.process=",
+                "-c",
+                "filter.lfs.required=false",
                 "checkout",
                 "-q",
                 "FETCH_HEAD",
@@ -61,9 +67,9 @@ pub fn react_corpus() -> Result<PathBuf> {
         )?;
     }
     let head = git_line(&dir, &["rev-parse", "HEAD"])?;
-    if head != REACT_COMMIT {
+    if head != GRAFANA_COMMIT {
         bail!(
-            "{} is at {head}, not {REACT_COMMIT}; remove it so the pinned commit is fetched",
+            "{} is at {head}, not {GRAFANA_COMMIT}; remove it so the pinned commit is fetched",
             dir.display()
         );
     }

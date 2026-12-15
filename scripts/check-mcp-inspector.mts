@@ -22,6 +22,20 @@ const REQUIRED_ARGUMENTS = new Map([
   ["path", "src/graph.rs"],
   ["query", "Graph"],
 ]);
+const EXTRA_TOOL_ARGUMENTS = new Map<string, readonly string[]>([
+  [
+    "hook_evaluate",
+    [
+      "agent=claude",
+      "action=session-start",
+      `cwd=${REPO_ROOT}`,
+      "hook_event_name=SessionStart",
+      "session_id=mcp-inspector",
+      "source=startup",
+      "transcript_path=/tmp/mcp-inspector.jsonl",
+    ],
+  ],
+]);
 
 if (!existsSync(CODEMAP)) {
   throw new Error(
@@ -93,8 +107,18 @@ for (const name of published) {
   const output: unknown = JSON.parse(
     readFileSync(join(TOOLS_DIR, `${name}.output.schema.json`), "utf8"),
   );
-  const toolArgs = [`repo=${REPO_ROOT}`];
+  const toolArgs: string[] = [];
+  if (input.data.properties !== undefined && Object.hasOwn(input.data.properties, "repo")) {
+    toolArgs.push(`repo=${REPO_ROOT}`);
+  }
+  const extraToolArgs = EXTRA_TOOL_ARGUMENTS.get(name);
+  if (extraToolArgs !== undefined) {
+    toolArgs.push(...extraToolArgs);
+  }
   for (const key of input.data.required ?? []) {
+    if (toolArgs.some((arg) => arg.startsWith(`${key}=`))) {
+      continue;
+    }
     const value = REQUIRED_ARGUMENTS.get(key);
     if (value === undefined) {
       throw new Error(

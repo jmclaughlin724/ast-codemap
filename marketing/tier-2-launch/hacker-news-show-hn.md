@@ -24,26 +24,25 @@
 ```text
 Hi HN — I built ast-codemap (MIT, Rust + bundled SQLite WAL, `codemap` CLI) after watching Claude Code, Codex, and other coding agents burn turn after turn grepping around medium-to-large repos and still missing most downstream callers and tests.
 
-The concrete failure mode that motivated it: take `Entrypoint/Pipeline.ts` inside `facebook/react`. If an agent runs `Grep "Pipeline"`, most of the text matches are docs, comments, or unrelated packages, and it finds only a small share of the actual dependents. The other callers import through `Entrypoint/index.ts` barrels or workspace package exports without ever mentioning `"Pipeline"` in their source text. Similarly, `Glob "*pipeline*test*"` finds none of the covering test suites.
+The concrete failure mode that motivated it: take `public/app/features/alerting/unified/gma-rule-list/rule-row/FolderPath.tsx` inside `grafana/grafana`. If an agent runs `Grep "FolderPath"`, most of the text matches are unrelated Go/provisioning files, and it misses most of the actual TypeScript dependents because downstream views, pages, and routes import through intermediate components and barrels without ever mentioning `"FolderPath"`. Similarly, `Glob "*folderpath*test*"` misses almost every covering Jest suite.
 
 What ast-codemap does instead:
-- Parses TypeScript/JS (`oxc` + `oxc_resolver`), Rust, Python, and Go (`tree-sitter`) plus `CODEOWNERS` and rename-aware `.git` history (`gix`) for every tracked file into a local `.codemap/index-v8.sqlite3` file. Zero cloud calls, zero background daemon, `#![forbid(unsafe_code)]`.
-- Indexes `facebook/react` in one cold parallel pass; after that, a `stat`-based incremental resync skips every file whose `mtime` and size are unchanged.
-- Delivers context via 7 read-only stdio MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`), a diagnostics LSP (`codemap lsp`), and automatic lifecycle hooks for Claude Code (`SessionStart`/`PreToolUse`/`PostToolUse`/`FileChanged`/`SessionEnd`), OpenAI Codex (`SessionStart`/`PreToolUse`/`PostToolUse`/`SessionEnd`), and Google Antigravity (`SessionStart`/`PostToolUse`/`PostInvocation`) — plus a portable Agent Plugins v1 MCP + skill bundle for Nous Hermes Agent, any MCP client (Cursor, Windsurf, Zed), and CI.
+- Parses TypeScript/JS (`oxc` + `oxc_resolver`), Rust, Python, and Go (`tree-sitter`) plus `CODEOWNERS` and rename-aware `.git` history (`gix`) for every tracked file into a local `.codemap/index-v10.sqlite3` file. Zero cloud calls, zero background daemon, `#![forbid(unsafe_code)]`.
+- Indexes `grafana/grafana` (18,472 source files) and `microsoft/vscode` (17,365 source files) in one cold parallel pass; after that, a `stat`-based incremental resync skips every file whose `mtime` and size are unchanged.
+- Delivers context via 7 read-only stdio MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`), a diagnostics LSP (`codemap lsp`), and automatic lifecycle hooks for Claude Code (`SessionStart`/`PreToolUse`/`PostToolUse`/`FileChanged`/`SessionEnd`), OpenAI Codex (`SessionStart`/`PreToolUse`/`PostToolUse`/`SessionEnd`), and Google Antigravity (`SessionStart`/`PostToolUse`/`PostInvocation`, plus always-on `rules/AGENTS.md`) — plus a portable Agent Plugins v1 MCP + skill bundle for Nous Hermes Agent, any MCP client (Cursor, Windsurf, Zed), and CI.
 
-We also wrote a reproducible headless A/B harness (`scripts/bench-headless-agents.mts`) that runs 4 coding agent CLIs against a pinned `facebook/react` commit with and without ast-codemap:
-- Claude Code: far fewer turns, fewer total tokens, and faster.
-- Google Antigravity: fewer total tokens, with the largest cut on Blast Radius after we eliminated its disk spillovers.
-- Nous Hermes: fewer total tokens and faster.
-- OpenAI Codex: fewer total tokens (the largest cut on Blast Radius) and faster.
+We also wrote a reproducible headless A/B harness (`scripts/bench-headless-agents.mts`) that runs coding agent CLIs against a pinned `grafana/grafana` commit with and without ast-codemap (OpenAI Codex is also supported via `--only codex`):
+- Claude Code: far fewer turns, fewer total tokens, and much faster.
+- Google Antigravity: fewer total tokens, faster, zero disk spillovers, and complete oracle recall.
+- Nous Hermes: far fewer total tokens, faster, and higher oracle recall.
 
 Every figure, per agent and per task, with each CLI version and model: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
 Two unexpected engineering findings while benchmarking MCP wire behavior:
 1. Large MCP JSON responses cause some harnesses (Antigravity) to spill tool outputs to temp files and burn extra turns reading them back; bounding inline text with `max_chars` fixed all spillovers.
-2. OpenAI Codex serializes both `content` and `structuredContent` into model context, inflating wire tokens if you don't budget both.
+2. Eagerly disabling deferred ToolSearch in Claude Code or leaking unrelated global MCP servers in Hermes bloats turn-1 context before the agent makes a single call; symmetric deferred tool discovery and isolated profiles keep overhead minimal.
 
-You can reproduce the 5-task accuracy & payload benchmark on your own machine with `cargo run --release --example agent_vs_codemap` (auto-fetches the pinned React commit), or try it locally on any repo via `brew install jmclaughlin724/tap/ast-codemap` / `cargo install ast-codemap` and `codemap init --local` (gitignored, zero repo footprint).
+You can reproduce the 5-task accuracy & payload benchmark on your own machine with `cargo run --release --example agent_vs_codemap` (auto-fetches the pinned Grafana commit), or try it locally on any repo via `brew install jmclaughlin724/tap/ast-codemap` / `cargo install ast-codemap` and `codemap init --local` (gitignored, zero repo footprint).
 
 Docs & full benchmark tables: https://jmclaughlin724.github.io/ast-codemap/benchmarks
 
@@ -60,7 +59,7 @@ Happy to answer questions about the parser/resolver tradeoffs, barrel symbol fil
 
 ### Q2: "How does this differ from Aider's tree-sitter repo map?"
 
-> Aider pioneered the PageRank + stripped-skeleton repo map idea, and `codemap map` builds directly on that intuition. The main differences are: (1) real module resolution (`oxc_resolver` for `tsconfig` paths, ESM `.js`→`.ts` aliases, `package.json` `"exports"`/`#imports`, and pure barrel `index.ts` symbol filtering — even with no `node_modules`), rather than identifier-name co-occurrence; (2) persistent incremental SQLite WAL graph (`index-v8.sqlite3`, fast `stat` sync on React); (3) automatic lifecycle hooks, `codemap lsp`, and 7 read-only MCP tools; (4) `CODEOWNERS`, rename-aware `gix` co-changes, load-time vs. `import type` cycle separation, and `sqlx`/`include_str!`/`//go:embed` cross-language edges linking code to `.sql` and embedded assets.
+> Aider pioneered the PageRank + stripped-skeleton repo map idea, and `codemap map` builds directly on that intuition. The main differences are: (1) real module resolution (`oxc_resolver` for `tsconfig` paths, ESM `.js`→`.ts` aliases, `package.json` `"exports"`/`#imports`, and pure barrel `index.ts` symbol filtering — even with no `node_modules`), rather than identifier-name co-occurrence; (2) persistent incremental SQLite WAL graph (`index-v10.sqlite3`, fast `stat` sync on Grafana and VS Code); (3) automatic fail-closed lifecycle hooks, `codemap lsp`, and 9 read-only MCP tools; (4) `CODEOWNERS`, rename-aware `gix` co-changes, load-time vs. `import type` cycle separation, and `sqlx`/`include_str!`/`//go:embed` cross-language edges linking code to `.sql` and embedded assets.
 
 ### Q3: "What about dynamic imports, reflection, or metaprogramming?"
 
@@ -68,12 +67,12 @@ Happy to answer questions about the parser/resolver tradeoffs, barrel symbol fil
 
 ### Q4: "Why not embeddings / vector RAG / Sourcegraph?"
 
-> Embeddings are probabilistic — if you're refactoring `Pipeline.ts` and need _all_ covering test suites and _all_ dependents, top-K cosine similarity will reliably drop edge-case callers, and many teams can't upload proprietary repositories to a cloud RAG index. `ast-codemap` is deterministic, runs fully locally (zero cloud bytes), has no background daemon or GPU requirement, and fits `facebook/react`'s entire index in one small SQLite file (size in the corpus table: https://jmclaughlin724.github.io/ast-codemap/benchmarks#corpus-anatomy-and-sqlite-footprint).
+> Embeddings are probabilistic — if you're refactoring `FolderPath.tsx` and need _all_ covering test suites and _all_ dependents, top-K cosine similarity will reliably drop edge-case callers, and many teams can't upload proprietary repositories to a cloud RAG index. `ast-codemap` is deterministic, runs fully locally (zero cloud bytes), has no background daemon or GPU requirement, and fits `grafana/grafana`'s entire index in one local SQLite file (size in the corpus table: https://jmclaughlin724.github.io/ast-codemap/benchmarks#corpus-anatomy-and-sqlite-footprint).
 
 ### Q5: "Does indexing slow down every edit in huge monorepos?"
 
-> No. A single edited file re-indexes alone, a `stat` resync of an unchanged tree re-parses no file, repeat `PreToolUse` hooks short-circuit via `hook_seen`, and `PostToolUse` runs an incremental broken-import + boundary check (with full load-time cycle checks in `codemap diagnostics`). The Criterion medians for each of these on `facebook/react` are in the engine microbenchmarks: https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks. Hooks also stay completely silent (zero disk/token overhead) in any repository without `.codemap.toml` or `.codemap/config.toml`.
+> No. A single edited file re-indexes alone, a `stat` resync of an unchanged tree re-parses no file, repeat `PreToolUse` hooks short-circuit via `hook_seen`, and `PostToolUse` runs an incremental broken-import + boundary check (with full load-time cycle checks in `codemap diagnostics`). The Criterion medians for each of these on `grafana/grafana` (and scaling numbers through `microsoft/vscode`) are in the engine microbenchmarks: https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks. Hooks also stay completely silent (zero disk/token overhead) in any repository without `.codemap.toml` or `.codemap/config.toml`.
 
 ### Q6: "Why does `ast-codemap` separate `import type` in cycle detection?"
 
-> `facebook/react` has many TypeScript `import type` statements. Naive graph checkers flag type-only cross-references as circular dependencies, drowning real runtime cycles in false positives. `oxc` lets us tag type-only edges cleanly (and similarly skip Python `if TYPE_CHECKING:` blocks), so Tarjan SCC checks only load-time edges.
+> Large TypeScript monorepos like `grafana/grafana` and `microsoft/vscode` contain thousands of `import type` statements. Naive graph checkers flag type-only cross-references as circular dependencies, drowning real runtime cycles in false positives. `oxc` lets us tag type-only edges cleanly (and similarly skip Python `if TYPE_CHECKING:` blocks), so Tarjan SCC checks only load-time edges.

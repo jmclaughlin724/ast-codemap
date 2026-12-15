@@ -1,18 +1,20 @@
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::UNIX_EPOCH,
 };
 
 use anyhow::{Context, Result, anyhow};
-use rayon::prelude::*;
+use rayon::iter::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    graph::Graph,
     lang::{js, tags},
-    repo::{self, Lang, Repo, rel_string},
+    owners::CodeOwners,
+    repo::{self, Lang, Repo, join_rel, rel_string},
     resolve::{go, python, rust},
     store::{ImportKind, Store, delete_meta, get_meta, set_meta},
 };
@@ -59,6 +61,7 @@ impl Lines {
     Debug,
     PartialEq,
     Eq,
+    Hash,
     Serialize,
     Deserialize,
     schemars::JsonSchema,
@@ -97,6 +100,120 @@ pub struct Symbol {
     pub end_line: u32,
     pub exported: bool,
     pub signature: String,
+    pub body_hash: String,
+}
+
+const MIN_NORMALIZED_BODY_BYTES: usize = 48;
+const MIN_NORMALIZED_TYPE_BODY_BYTES: usize = 96;
+
+pub fn normalized_body_hash(
+    src: &str,
+    decl_range: std::ops::Range<usize>,
+    name_range: std::ops::Range<usize>,
+    lang: Lang,
+    kind: SymbolKind,
+) -> String {
+    let Some(raw) = src.get(decl_range.clone()) else {
+        return String::new();
+    };
+    let mask_range = if name_range.start >= decl_range.start
+        && name_range.end <= decl_range.end
+        && name_range.start < name_range.end
+    {
+        Some((name_range.start - decl_range.start)..(name_range.end - decl_range.start))
+    } else {
+        None
+    };
+    let masked = match mask_range {
+        Some(range) => {
+            let mut buf = String::with_capacity(raw.len());
+            buf.push_str(raw.get(..range.start).unwrap_or_default());
+            buf.push_str("<SYM>");
+            buf.push_str(raw.get(range.end..).unwrap_or_default());
+            buf
+        }
+        None => raw.to_string(),
+    };
+    let bytes = masked.as_bytes();
+    let hash_comments = lang == Lang::Python;
+    let mut out = String::with_capacity(masked.len());
+    let mut i = 0usize;
+    let mut pending_space = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if matches!(b, b'"' | b'\'' | b'`') {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            let quote = b;
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            if let Some(seg) = masked.get(start..i) {
+                out.push_str(seg);
+            }
+            continue;
+        }
+        if hash_comments && b == b'#' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            pending_space = true;
+            continue;
+        }
+        if !hash_comments && b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            pending_space = true;
+            continue;
+        }
+        if !hash_comments && b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            pending_space = true;
+            continue;
+        }
+        if b.is_ascii_whitespace() {
+            pending_space = true;
+            i += 1;
+            continue;
+        }
+        if pending_space && !out.is_empty() {
+            out.push(' ');
+        }
+        pending_space = false;
+        let next = masked
+            .get(i..)
+            .and_then(|rest| rest.chars().next())
+            .map_or(1, char::len_utf8);
+        if let Some(ch) = masked.get(i..i + next) {
+            out.push_str(ch);
+        }
+        i += next;
+    }
+    let min_bytes = match kind {
+        SymbolKind::Type | SymbolKind::Interface => MIN_NORMALIZED_TYPE_BODY_BYTES,
+        _ => MIN_NORMALIZED_BODY_BYTES,
+    };
+    if out.len() < min_bytes {
+        return String::new();
+    }
+    blake3::hash(out.as_bytes()).to_hex().to_string()
 }
 
 #[derive(Debug)]
@@ -160,6 +277,41 @@ pub struct ParseError {
     pub reason: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Forwarder {
+    pub name: String,
+    pub line: u32,
+    pub callee: String,
+    pub specifier: Option<String>,
+}
+
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    strum::Display,
+    strum::EnumString,
+    strum::IntoStaticStr,
+)]
+#[strum(serialize_all = "snake_case")]
+pub enum IndirectionKind {
+    ReExport,
+    GlobImport,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Indirection {
+    pub kind: IndirectionKind,
+    pub name: String,
+    pub specifier: String,
+    pub line: u32,
+}
+
 pub struct Extracted {
     pub parsed: bool,
     pub unparsed_reason: Option<String>,
@@ -168,6 +320,8 @@ pub struct Extracted {
     pub go_is_main: bool,
     pub symbols: Vec<Symbol>,
     pub imports: Vec<Import>,
+    pub forwarders: Vec<Forwarder>,
+    pub indirections: Vec<Indirection>,
     pub skeleton: Option<String>,
     pub rust_items: Vec<RustItem>,
     pub python_items: Vec<PythonItem>,
@@ -184,6 +338,8 @@ impl Extracted {
             go_is_main: false,
             symbols: Vec::new(),
             imports: Vec::new(),
+            forwarders: Vec::new(),
+            indirections: Vec::new(),
             skeleton: None,
             rust_items: Vec::new(),
             python_items: Vec::new(),
@@ -693,6 +849,10 @@ impl Indexer {
         })
     }
 
+    pub fn extractors(&self) -> &Extractors {
+        &self.extractors
+    }
+
     pub fn synced_store(&self, repo: &Repo) -> Result<Store> {
         let mut store = Store::open(&repo.db_path)?;
         let _guard = self
@@ -714,11 +874,24 @@ fn acquire_sync_lock(repo: &Repo) -> Result<std::fs::File> {
 }
 
 pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncReport, Scan)> {
+    let (report, scan, _) = sync_tracking_changes(repo, store, ex)?;
+    Ok((report, scan))
+}
+
+pub fn sync_tracking_changes(
+    repo: &Repo,
+    store: &mut Store,
+    ex: &Extractors,
+) -> Result<(SyncReport, Scan, Vec<String>)> {
     let _lock = acquire_sync_lock(repo)?;
     sync_inner(repo, store, ex)
 }
 
-fn sync_inner(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncReport, Scan)> {
+fn sync_inner(
+    repo: &Repo,
+    store: &mut Store,
+    ex: &Extractors,
+) -> Result<(SyncReport, Scan, Vec<String>)> {
     repo::ensure_config_schema(&repo.root)?;
     let sync_dirty = get_meta(store.conn(), "sync_dirty")?.is_some();
     let scan = scan(repo)?;
@@ -860,6 +1033,7 @@ fn sync_inner(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRe
         ..SyncReport::default()
     };
     let mut touched_langs: HashSet<Lang> = HashSet::new();
+    let mut changed_paths: Vec<String> = Vec::new();
     let mut all_removed = removed.clone();
     let mut added_any = false;
     for lang in removed.iter().filter_map(|p| Lang::from_path(Path::new(p))) {
@@ -887,6 +1061,7 @@ fn sync_inner(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRe
                     if *is_new {
                         added_any = true;
                     }
+                    changed_paths.push(rel.clone());
                 }
                 Work::Vanished(rel) => {
                     tx.execute("DELETE FROM files WHERE path = ?1", [rel])?;
@@ -906,6 +1081,7 @@ fn sync_inner(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRe
                 } => {
                     write_file(tx, rel, *lang, *stamp, hash, extractor, x)?;
                     touched_langs.insert(*lang);
+                    changed_paths.push(rel.clone());
                     if *is_new {
                         added_any = true;
                     }
@@ -1064,7 +1240,9 @@ fn sync_inner(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncRe
             |r| r.get::<_, i64>(0),
         )?
         .try_into()?;
-    Ok((report, scan))
+    changed_paths.sort();
+    changed_paths.dedup();
+    Ok((report, scan, changed_paths))
 }
 
 pub fn extractor_identity() -> Result<&'static str> {
@@ -1166,6 +1344,7 @@ fn write_file(
     tx.execute("DELETE FROM rust_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM python_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM go_items WHERE file_id = ?1", [id])?;
+    tx.execute("DELETE FROM indirections WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM parse_errors WHERE file_id = ?1", [id])?;
     if matches!(lang, Lang::TypeScript | Lang::JavaScript) {
         tx.execute("DELETE FROM imports WHERE src = ?1", [id])?;
@@ -1175,7 +1354,7 @@ fn write_file(
     for e in &x.parse_errors {
         err.execute(params![id, e.line, e.reason])?;
     }
-    let mut sym = tx.prepare_cached("INSERT INTO symbols(file_id, name, kind, line, end_line, exported, signature) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+    let mut sym = tx.prepare_cached("INSERT INTO symbols(file_id, name, kind, line, end_line, exported, signature, body_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
     for s in &x.symbols {
         sym.execute(params![
             id,
@@ -1184,7 +1363,8 @@ fn write_file(
             s.line,
             s.end_line,
             s.exported,
-            s.signature
+            s.signature,
+            s.body_hash
         ])?;
     }
     let mut imp = tx.prepare_cached(
@@ -1238,6 +1418,18 @@ fn write_file(
     )?;
     for i in &x.go_items {
         gitem.execute(params![id, i.path, i.embed, i.line])?;
+    }
+    let mut indirection = tx.prepare_cached(
+        "INSERT INTO indirections(file_id, kind, name, specifier, line) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for i in &x.indirections {
+        indirection.execute(params![
+            id,
+            <&str>::from(i.kind),
+            i.name,
+            i.specifier,
+            i.line
+        ])?;
     }
     Ok(id)
 }
@@ -1658,7 +1850,7 @@ fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Problem {
     Unresolved { specifier: String },
     Boundary { rule: String, target: String },
@@ -1705,7 +1897,7 @@ pub fn file_problems(conn: &Connection, repo: &Repo, path: &str) -> Result<BTree
         let target_indexed: Option<i64> = r.get(5)?;
         match target {
             Some(t) if target_indexed.is_some() => {
-                for rule in repo.config.violated_rules(path, &t) {
+                for rule in repo.config.violated_rules(path, &t, kind.is_type_only()) {
                     out.insert(LineProblem {
                         problem: Problem::Boundary {
                             rule: rule.to_string(),
@@ -1737,6 +1929,2065 @@ pub fn file_problems(conn: &Connection, repo: &Repo, path: &str) -> Result<BTree
     Ok(out)
 }
 
+pub fn count_file_problems(
+    conn: &Connection,
+    repo: &Repo,
+    path: &str,
+) -> Result<HashMap<Problem, usize>> {
+    let mut counts: HashMap<Problem, usize> = HashMap::new();
+    for lp in file_problems(conn, repo, path)? {
+        *counts.entry(lp.problem).or_insert(0) += 1;
+    }
+    Ok(counts)
+}
+
+fn count_weighted_file_problems(
+    conn: &Connection,
+    repo: &Repo,
+    path: &str,
+) -> Result<HashMap<Problem, usize>> {
+    let mut counts: HashMap<Problem, usize> = HashMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT i.specifier, i.target, i.external, i.kind, i.weight, tf.id
+         FROM imports i
+         JOIN files f ON f.id = i.src
+         LEFT JOIN files tf ON tf.path = i.target
+         WHERE f.path = ?1",
+    )?;
+    let mut rows = stmt.query([path])?;
+    while let Some(r) = rows.next()? {
+        let target: Option<String> = r.get(1)?;
+        let external: bool = r.get(2)?;
+        let kind: ImportKind = r.get(3)?;
+        let weight: u32 = r.get(4)?;
+        let w = usize::try_from(weight.max(1)).unwrap_or(1);
+        let target_indexed: Option<i64> = r.get(5)?;
+        match target {
+            Some(t) if target_indexed.is_some() => {
+                for rule in repo.config.violated_rules(path, &t, kind.is_type_only()) {
+                    *counts
+                        .entry(Problem::Boundary {
+                            rule: rule.to_string(),
+                            target: t.clone(),
+                        })
+                        .or_insert(0) += w;
+                }
+            }
+            Some(_) if is_unresolved_import(kind) => {
+                *counts
+                    .entry(Problem::Unresolved {
+                        specifier: r.get(0)?,
+                    })
+                    .or_insert(0) += w;
+            }
+            None if !external && is_unresolved_import(kind) => {
+                *counts
+                    .entry(Problem::Unresolved {
+                        specifier: r.get(0)?,
+                    })
+                    .or_insert(0) += w;
+            }
+            _ => {}
+        }
+    }
+    Ok(counts)
+}
+
+pub fn file_problem_diff(
+    before_counts: &HashMap<Problem, usize>,
+    after: &BTreeSet<LineProblem>,
+) -> Vec<LineProblem> {
+    let mut remaining = before_counts.clone();
+    let mut added = Vec::new();
+    for lp in after {
+        if let Some(count) = remaining.get_mut(&lp.problem)
+            && *count > 0
+        {
+            *count -= 1;
+            continue;
+        }
+        added.push(lp.clone());
+    }
+    added
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CanonicalOwner {
+    pub path: String,
+    pub line: u32,
+    pub name: String,
+    pub kind: SymbolKind,
+    pub signature: String,
+    pub direct_dependents: usize,
+    pub pagerank: f64,
+    pub tests: Vec<String>,
+    pub codeowners: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FindingKind {
+    ParseError {
+        reason: String,
+    },
+    UnresolvedImport {
+        specifier: String,
+    },
+    Boundary {
+        rule: String,
+        target: String,
+        chain: Vec<String>,
+    },
+    Cycle {
+        cycle: Vec<String>,
+    },
+    DuplicateSymbol {
+        name: String,
+        kind: SymbolKind,
+        owners: Vec<CanonicalOwner>,
+    },
+    DuplicateBody {
+        name: String,
+        kind: SymbolKind,
+        owners: Vec<CanonicalOwner>,
+    },
+    SingleOwner {
+        rule: String,
+        owner: String,
+        name: String,
+        kind: SymbolKind,
+        owners: Vec<CanonicalOwner>,
+    },
+    IndirectImport {
+        name: String,
+        target: String,
+        owners: Vec<CanonicalOwner>,
+    },
+    PassThroughWrapper {
+        name: String,
+        callee: String,
+        target: String,
+    },
+    ReExport {
+        name: String,
+        specifier: String,
+        owners: Vec<CanonicalOwner>,
+    },
+    GlobImport {
+        specifier: String,
+        owners: Vec<CanonicalOwner>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProposedFinding {
+    pub path: String,
+    pub line: u32,
+    pub kind: FindingKind,
+}
+
+impl ProposedFinding {
+    pub fn rule_code(&self) -> &'static str {
+        match &self.kind {
+            FindingKind::ParseError { .. } => "codemap/parse-error",
+            FindingKind::UnresolvedImport { .. } => "codemap/unresolved-import",
+            FindingKind::Boundary { .. } => "codemap/boundary",
+            FindingKind::Cycle { .. } => "codemap/cycle",
+            FindingKind::DuplicateSymbol { .. } => "codemap/duplicate-symbol",
+            FindingKind::DuplicateBody { .. } => "codemap/duplicate-body",
+            FindingKind::SingleOwner { .. } => "codemap/single-owner",
+            FindingKind::IndirectImport { .. } => "codemap/indirect-import",
+            FindingKind::PassThroughWrapper { .. } => "codemap/pass-through-wrapper",
+            FindingKind::ReExport { .. } => "codemap/re-export",
+            FindingKind::GlobImport { .. } => "codemap/glob-import",
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match &self.kind {
+            FindingKind::ParseError { reason } => {
+                format!("{}:{}: syntax/parse error: {reason}", self.path, self.line)
+            }
+            FindingKind::UnresolvedImport { specifier } => format!(
+                "{}:{}: import {specifier:?} does not resolve to a file",
+                self.path, self.line
+            ),
+            FindingKind::Boundary {
+                rule,
+                target,
+                chain,
+            } => {
+                if chain.is_empty() {
+                    format!(
+                        "{}:{}: importing {target} breaks .codemap.toml boundary rule {rule:?}",
+                        self.path, self.line
+                    )
+                } else {
+                    format!(
+                        "{}:{}: transitively importing {target} breaks .codemap.toml boundary rule {rule:?} ({})",
+                        self.path,
+                        self.line,
+                        chain.join(" -> ")
+                    )
+                }
+            }
+            FindingKind::Cycle { cycle } => format!(
+                "{}:{}: introduces load-time import cycle: {}",
+                self.path,
+                self.line,
+                cycle.join(" -> ")
+            ),
+            FindingKind::DuplicateSymbol { name, kind, owners } => {
+                let first = owners.first().map(|o| {
+                    format!(
+                        "{}:{} (`{}`, {} direct dependents)",
+                        o.path, o.line, o.signature, o.direct_dependents
+                    )
+                });
+                match first {
+                    Some(target) => format!(
+                        "{}:{}: exported {kind} `{name}` duplicates canonical owner at {target}; import or extend the existing owner instead",
+                        self.path, self.line
+                    ),
+                    None => format!(
+                        "{}:{}: exported {kind} `{name}` duplicates an existing declaration",
+                        self.path, self.line
+                    ),
+                }
+            }
+            FindingKind::DuplicateBody { name, kind, owners } => {
+                let first = owners.first().map(|o| {
+                    format!(
+                        "{}:{} (`{}` / `{}`, {} direct dependents)",
+                        o.path, o.line, o.name, o.signature, o.direct_dependents
+                    )
+                });
+                match first {
+                    Some(target) => format!(
+                        "{}:{}: {kind} `{name}` duplicates the normalized implementation of {target}; reuse the existing owner instead",
+                        self.path, self.line
+                    ),
+                    None => format!(
+                        "{}:{}: {kind} `{name}` duplicates an existing implementation",
+                        self.path, self.line
+                    ),
+                }
+            }
+            FindingKind::SingleOwner {
+                rule,
+                owner,
+                name,
+                kind,
+                ..
+            } => format!(
+                "{}:{}: exported {kind} `{name}` violates single_owner rule {rule:?}; move or extend it under `{owner}`",
+                self.path, self.line
+            ),
+            FindingKind::IndirectImport {
+                name,
+                target,
+                owners,
+            } => match owners.first() {
+                Some(owner) => format!(
+                    "{}:{}: `{name}` is imported from `{target}`, which does not declare it; import it directly from `{}:{}`",
+                    self.path, self.line, owner.path, owner.line
+                ),
+                None => format!(
+                    "{}:{}: `{name}` is imported from `{target}`, which does not declare it; import it from its declaring module",
+                    self.path, self.line
+                ),
+            },
+            FindingKind::PassThroughWrapper {
+                name,
+                callee,
+                target,
+            } => format!(
+                "{}:{}: exported `{name}` only forwards its parameters to `{callee}` from `{target}`; delete the wrapper and call `{callee}` from `{target}` directly",
+                self.path, self.line
+            ),
+            FindingKind::ReExport {
+                name,
+                specifier,
+                owners,
+            } => {
+                let item = if name == "*" {
+                    "every export".to_string()
+                } else {
+                    format!("`{name}`")
+                };
+                match owners.first() {
+                    Some(owner) => format!(
+                        "{}:{}: re-exports {item} of `{specifier}`; delete the re-export and import each item by name from its declaring module `{}:{}` where it is used",
+                        self.path, self.line, owner.path, owner.line
+                    ),
+                    None => format!(
+                        "{}:{}: re-exports {item} of `{specifier}`; delete the re-export and import each item by name from `{specifier}` where it is used",
+                        self.path, self.line
+                    ),
+                }
+            }
+            FindingKind::GlobImport { specifier, owners } => match owners.first() {
+                Some(owner) => format!(
+                    "{}:{}: glob-imports `{specifier}`; import each used item by name from its declaring module `{}`",
+                    self.path, self.line, owner.path
+                ),
+                None => format!(
+                    "{}:{}: glob-imports `{specifier}`; import each used item by name from `{specifier}`",
+                    self.path, self.line
+                ),
+            },
+        }
+    }
+
+    pub fn related_owners(&self) -> &[CanonicalOwner] {
+        match &self.kind {
+            FindingKind::DuplicateSymbol { owners, .. }
+            | FindingKind::DuplicateBody { owners, .. }
+            | FindingKind::SingleOwner { owners, .. }
+            | FindingKind::IndirectImport { owners, .. }
+            | FindingKind::ReExport { owners, .. }
+            | FindingKind::GlobImport { owners, .. } => owners,
+            FindingKind::ParseError { .. }
+            | FindingKind::UnresolvedImport { .. }
+            | FindingKind::Boundary { .. }
+            | FindingKind::Cycle { .. }
+            | FindingKind::PassThroughWrapper { .. } => &[],
+        }
+    }
+}
+
+pub struct ProposedAnalysis {
+    pub findings: Vec<ProposedFinding>,
+    pub proposed_texts: HashMap<String, String>,
+}
+
+pub fn is_dedicated_test_path(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    if lower.starts_with("tests/")
+        || lower.starts_with("test/")
+        || lower.starts_with("benches/")
+        || lower.starts_with("examples/")
+        || lower.starts_with("fuzz/")
+        || lower.contains("/__tests__/")
+        || lower.contains("/tests/")
+        || lower.contains("/fixtures/")
+    {
+        return true;
+    }
+    let file = lower.rsplit('/').next().unwrap_or(&lower);
+    file.contains(".test.")
+        || file.contains(".spec.")
+        || file.contains(".cases.")
+        || file.ends_with("_test.go")
+        || file.ends_with("_test.py")
+        || file.starts_with("test_") && file.ends_with(".py")
+}
+
+fn is_js_framework_convention_file(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    let file = lower.rsplit('/').next().unwrap_or(&lower);
+    let stem = file.split('.').next().unwrap_or(file);
+    let stem = stem.strip_prefix('+').unwrap_or(stem);
+    matches!(
+        stem,
+        "page"
+            | "layout"
+            | "template"
+            | "default"
+            | "loading"
+            | "error"
+            | "global-error"
+            | "global-not-found"
+            | "not-found"
+            | "forbidden"
+            | "unauthorized"
+            | "route"
+            | "server"
+            | "opengraph-image"
+            | "twitter-image"
+            | "icon"
+            | "apple-icon"
+            | "sitemap"
+            | "robots"
+            | "manifest"
+            | "middleware"
+            | "proxy"
+            | "instrumentation"
+            | "instrumentation-client"
+            | "mdx-components"
+    ) || lower.starts_with("pages/")
+        || lower.contains("/pages/")
+        || lower.starts_with("routes/")
+        || lower.contains("/routes/")
+}
+
+fn is_framework_convention_export(rel: &str, lang: Lang, name: &str) -> bool {
+    if !matches!(lang, Lang::TypeScript | Lang::JavaScript) || !is_js_framework_convention_file(rel)
+    {
+        return false;
+    }
+    matches!(
+        name,
+        "dynamic"
+            | "dynamicParams"
+            | "revalidate"
+            | "fetchCache"
+            | "runtime"
+            | "preferredRegion"
+            | "maxDuration"
+            | "experimental_ppr"
+            | "instant"
+            | "prefetch"
+            | "metadata"
+            | "generateMetadata"
+            | "viewport"
+            | "generateViewport"
+            | "generateStaticParams"
+            | "generateSitemaps"
+            | "generateImageMetadata"
+            | "alt"
+            | "size"
+            | "contentType"
+            | "icon"
+            | "register"
+            | "onRequestError"
+            | "config"
+            | "middleware"
+            | "proxy"
+            | "getStaticProps"
+            | "getServerSideProps"
+            | "getStaticPaths"
+    )
+}
+
+fn is_duplicate_checked_symbol_parts(rel: &str, lang: Lang, name: &str, kind: SymbolKind) -> bool {
+    if matches!(kind, SymbolKind::Method | SymbolKind::Module) {
+        return false;
+    }
+    if matches!(
+        name,
+        "main"
+            | "init"
+            | "default"
+            | "GET"
+            | "POST"
+            | "PUT"
+            | "PATCH"
+            | "DELETE"
+            | "HEAD"
+            | "OPTIONS"
+    ) {
+        return false;
+    }
+    !is_framework_convention_export(rel, lang, name)
+}
+
+fn is_duplicate_checked_symbol(rel: &str, lang: Lang, sym: &Symbol) -> bool {
+    sym.exported && is_duplicate_checked_symbol_parts(rel, lang, &sym.name, sym.kind)
+}
+
+fn is_duplicate_body_checked(rel: &str, lang: Lang, sym: &Symbol) -> bool {
+    !sym.body_hash.is_empty()
+        && !(is_framework_convention_export(rel, lang, &sym.name)
+            && matches!(sym.kind, SymbolKind::Variable | SymbolKind::Constant))
+}
+
+fn resolve_js_overlay_specifier(
+    from_rel: &str,
+    specifier: &str,
+    overlay: &HashSet<String>,
+) -> Option<String> {
+    if !specifier.starts_with("./") && !specifier.starts_with("../") {
+        return None;
+    }
+    let base_dir = from_rel.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let joined = join_rel(base_dir, specifier)?;
+    if overlay.contains(&joined) {
+        return Some(joined);
+    }
+    let exts = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+    for ext in exts {
+        let candidate = format!("{joined}{ext}");
+        if overlay.contains(&candidate) {
+            return Some(candidate);
+        }
+    }
+    for (js_ext, ts_alts) in [
+        (".js", [".ts", ".tsx"].as_slice()),
+        (".jsx", [".tsx", ".ts"].as_slice()),
+        (".mjs", [".mts"].as_slice()),
+        (".cjs", [".cts"].as_slice()),
+    ] {
+        if let Some(stem) = joined.strip_suffix(js_ext) {
+            for ts_ext in ts_alts {
+                let candidate = format!("{stem}{ts_ext}");
+                if overlay.contains(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    for ext in exts {
+        let candidate = format!("{joined}/index{ext}");
+        if overlay.contains(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn proposed_rust_imports_batch(
+    repo: &Repo,
+    conn: &Connection,
+    overlay_rels: &HashSet<String>,
+    rust_overlay: &[(String, Vec<RustItem>)],
+) -> Result<HashMap<String, Vec<Import>>> {
+    let manifests = manifests_from_db(conn)?;
+    let cargo_manifest_dirs: Vec<String> = manifests
+        .iter()
+        .filter(|m| m.kind == ManifestKind::Cargo)
+        .map(|m| {
+            m.rel
+                .rsplit_once('/')
+                .map_or(String::new(), |(d, _)| d.to_string())
+        })
+        .collect();
+    let workspaces = match get_meta(conn, "cargo_workspaces")? {
+        Some(json) => serde_json::from_str(&json)?,
+        None => {
+            let cargo: Vec<&str> = manifests
+                .iter()
+                .filter(|m| m.kind == ManifestKind::Cargo)
+                .map(|m| m.rel.as_str())
+                .collect();
+            if cargo.is_empty() {
+                Vec::new()
+            } else {
+                rust::workspaces(&repo.root, &cargo).workspaces
+            }
+        }
+    };
+    let crates = rust::crates(&repo.root, &workspaces);
+    let mut files: HashSet<String> = conn
+        .prepare("SELECT path FROM files WHERE lang = ?1")?
+        .query_map([Lang::Rust], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut all_files: HashSet<String> = conn
+        .prepare("SELECT path FROM files")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for rel in overlay_rels {
+        all_files.insert(rel.clone());
+    }
+    let mut id_to_rel: HashMap<i64, String> = HashMap::new();
+    let mut items = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT f.id, f.path, r.kind, r.inline, r.text, r.line
+             FROM rust_items r
+             JOIN files f ON f.id = r.file_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let path: String = r.get(1)?;
+            if overlay_rels.contains(&path) {
+                continue;
+            }
+            let inline: String = r.get(3)?;
+            items.push(rust::Item {
+                file_id: r.get(0)?,
+                path,
+                item: RustItem {
+                    kind: r.get::<_, String>(2)?.parse()?,
+                    inline: serde_json::from_str(&inline)?,
+                    text: r.get(4)?,
+                    line: r.get(5)?,
+                },
+            });
+        }
+    }
+    for (idx, (rel, proposed_items)) in rust_overlay.iter().enumerate() {
+        files.insert(rel.clone());
+        let neg_id = -i64::try_from(idx + 1)?;
+        id_to_rel.insert(neg_id, rel.clone());
+        for item in proposed_items {
+            items.push(rust::Item {
+                file_id: neg_id,
+                path: rel.clone(),
+                item: RustItem {
+                    kind: item.kind,
+                    inline: item.inline.clone(),
+                    text: item.text.clone(),
+                    line: item.line,
+                },
+            });
+        }
+    }
+    let mut out: HashMap<String, Vec<Import>> = HashMap::new();
+    for edge in rust::link(&files, &all_files, &items, &crates, &cargo_manifest_dirs) {
+        if let Some(rel) = id_to_rel.get(&edge.src) {
+            out.entry(rel.clone()).or_default().push(edge.import);
+        }
+    }
+    Ok(out)
+}
+
+fn proposed_python_imports_batch(
+    conn: &Connection,
+    py_overlay: &[(String, Vec<PythonItem>)],
+) -> Result<HashMap<String, Vec<Import>>> {
+    let manifests = manifests_from_db(conn)?;
+    let py_manifests: Vec<&str> = manifests
+        .iter()
+        .filter(|m| m.kind == ManifestKind::Python)
+        .map(|m| m.rel.as_str())
+        .collect();
+    let mut files: HashSet<String> = conn
+        .prepare("SELECT path FROM files WHERE lang = ?1")?
+        .query_map([Lang::Python], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut id_to_rel: HashMap<i64, String> = HashMap::new();
+    let mut items = Vec::new();
+    for (idx, (rel, proposed_items)) in py_overlay.iter().enumerate() {
+        files.insert(rel.clone());
+        let neg_id = -i64::try_from(idx + 1)?;
+        id_to_rel.insert(neg_id, rel.clone());
+        for item in proposed_items {
+            items.push(python::Item {
+                file_id: neg_id,
+                path: rel.clone(),
+                item: PythonItem {
+                    module: item.module.clone(),
+                    names: item.names.clone(),
+                    level: item.level,
+                    type_only: item.type_only,
+                    line: item.line,
+                },
+            });
+        }
+    }
+    let mut out: HashMap<String, Vec<Import>> = HashMap::new();
+    for edge in python::link(&files, &items, &py_manifests) {
+        if let Some(rel) = id_to_rel.get(&edge.src) {
+            out.entry(rel.clone()).or_default().push(edge.import);
+        }
+    }
+    Ok(out)
+}
+
+fn proposed_go_imports_batch(
+    repo: &Repo,
+    conn: &Connection,
+    overlay_rels: &HashSet<String>,
+    go_overlay: &[(String, bool, Vec<GoItem>)],
+) -> Result<HashMap<String, Vec<Import>>> {
+    let manifests = manifests_from_db(conn)?;
+    let go_mods: Vec<&str> = manifests
+        .iter()
+        .filter(|m| m.kind == ManifestKind::Go && (m.rel == "go.mod" || m.rel.ends_with("/go.mod")))
+        .map(|m| m.rel.as_str())
+        .collect();
+    let go_works: Vec<&str> = manifests
+        .iter()
+        .filter(|m| {
+            m.kind == ManifestKind::Go && (m.rel == "go.work" || m.rel.ends_with("/go.work"))
+        })
+        .map(|m| m.rel.as_str())
+        .collect();
+    let modules = go::discover_modules(&repo.root, &go_mods, &go_works);
+    let mut files: Vec<(i64, String, bool)> = conn
+        .prepare("SELECT id, path, has_tests FROM files WHERE lang = ?1 ORDER BY path")?
+        .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|(_, p, _)| !overlay_rels.contains(p))
+        .collect();
+    let mut all_files: BTreeSet<String> = conn
+        .prepare("SELECT path FROM files")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for rel in overlay_rels {
+        all_files.insert(rel.clone());
+    }
+    let mut id_to_rel: HashMap<i64, String> = HashMap::new();
+    let mut items = Vec::new();
+    for (idx, (rel, has_tests, proposed_items)) in go_overlay.iter().enumerate() {
+        let neg_id = -i64::try_from(idx + 1)?;
+        id_to_rel.insert(neg_id, rel.clone());
+        files.push((neg_id, rel.clone(), *has_tests));
+        for g in proposed_items {
+            items.push(go::Item {
+                file_id: neg_id,
+                path: rel.clone(),
+                import_path: g.path.clone(),
+                embed: g.embed,
+                line: g.line,
+            });
+        }
+    }
+    files.sort_by(|a, b| a.1.cmp(&b.1));
+    let mut out: HashMap<String, Vec<Import>> = HashMap::new();
+    for edge in go::link(&files, &all_files, &items, &modules.modules) {
+        if let Some(rel) = id_to_rel.get(&edge.src) {
+            out.entry(rel.clone()).or_default().push(edge.import);
+        }
+    }
+    Ok(out)
+}
+
+struct OwnerLookup<'a> {
+    graph: &'a Graph,
+    pagerank: &'a [f64],
+    codeowners: Option<&'a CodeOwners>,
+    known_tests: &'a HashSet<String>,
+}
+
+impl OwnerLookup<'_> {
+    fn enrich(
+        &self,
+        path: String,
+        line: u32,
+        name: String,
+        kind: SymbolKind,
+        signature: String,
+    ) -> CanonicalOwner {
+        let (direct_dependents, pagerank, tests) = match self.graph.node(&path) {
+            Some(node) => {
+                let reach = self.graph.reverse_reachable(&[node]);
+                let mut tests: BTreeSet<String> = reach
+                    .iter()
+                    .map(|r| self.graph.paths[r.node].clone())
+                    .filter(|p| self.known_tests.contains(p))
+                    .collect();
+                if self.known_tests.contains(&path) {
+                    tests.insert(path.clone());
+                }
+                (
+                    self.graph.direct_importer_count(&path),
+                    self.pagerank.get(node).copied().unwrap_or(0.0),
+                    tests.into_iter().collect(),
+                )
+            }
+            None => (0, 0.0, Vec::new()),
+        };
+        let codeowners = self
+            .codeowners
+            .and_then(|c| c.owners_of(&path))
+            .map(|o| o.owners);
+        CanonicalOwner {
+            path,
+            line,
+            name,
+            kind,
+            signature,
+            direct_dependents,
+            pagerank,
+            tests,
+            codeowners,
+        }
+    }
+}
+
+fn is_js_lang(lang: Option<Lang>) -> bool {
+    matches!(lang, Some(Lang::TypeScript | Lang::JavaScript))
+}
+
+fn is_workspace_package_specifier(
+    specifier: &str,
+    workspaces: &HashMap<String, js::WorkspacePkg>,
+) -> bool {
+    workspaces.keys().any(|package| {
+        specifier == package
+            || specifier
+                .strip_prefix(package.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+fn db_existing_import_names(conn: &Connection, rel: &str) -> Result<HashSet<(String, String)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT i.target, i.symbols
+         FROM imports i
+         JOIN files f ON f.id = i.src
+         WHERE f.path = ?1 AND i.target IS NOT NULL",
+    )?;
+    let mut rows = stmt.query([rel])?;
+    let mut out = HashSet::new();
+    while let Some(r) = rows.next()? {
+        let target: String = r.get(0)?;
+        let symbols: String = r.get(1)?;
+        for name in symbols.lines() {
+            out.insert((target.clone(), name.to_string()));
+        }
+    }
+    Ok(out)
+}
+
+fn db_export_declaration(conn: &Connection, target: &str, name: &str) -> Result<Option<bool>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT f.parsed,
+                EXISTS (
+                    SELECT 1 FROM symbols s
+                    WHERE s.file_id = f.id AND s.name = ?2 AND s.exported = 1 AND s.kind <> 'method'
+                )
+         FROM files f
+         WHERE f.path = ?1",
+    )?;
+    let row: Option<(bool, bool)> = stmt
+        .query_row(params![target, name], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    Ok(row.and_then(|(parsed, declared)| parsed.then_some(declared)))
+}
+
+fn query_db_declaring_owners(
+    conn: &Connection,
+    name: &str,
+    excluded_paths: &HashSet<String>,
+    lookup: &OwnerLookup<'_>,
+) -> Result<Vec<CanonicalOwner>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT f.path, f.lang, s.line, s.name, s.kind, s.signature, f.generated
+         FROM symbols s
+         JOIN files f ON f.id = s.file_id
+         WHERE s.name = ?1
+           AND s.exported = 1
+           AND s.kind <> 'method'",
+    )?;
+    let mut rows = stmt.query([name])?;
+    let mut owners = Vec::new();
+    let mut generated_owners = Vec::new();
+    while let Some(r) = rows.next()? {
+        let path: String = r.get(0)?;
+        if excluded_paths.contains(&path)
+            || is_dedicated_test_path(&path)
+            || !is_js_lang(r.get::<_, Option<Lang>>(1)?)
+        {
+            continue;
+        }
+        let row_kind: SymbolKind = r.get::<_, String>(4)?.parse()?;
+        let owner = lookup.enrich(path, r.get(2)?, r.get(3)?, row_kind, r.get(5)?);
+        if r.get::<_, bool>(6)? {
+            generated_owners.push(owner);
+        } else {
+            owners.push(owner);
+        }
+    }
+    Ok(generated_first(generated_owners, owners))
+}
+
+struct ImportOwnership<'a> {
+    conn: &'a Connection,
+    overlay_exports: &'a HashMap<String, HashSet<String>>,
+    workspaces: &'a HashMap<String, js::WorkspacePkg>,
+    excluded_paths: &'a HashSet<String>,
+    lookup: &'a OwnerLookup<'a>,
+}
+
+impl ImportOwnership<'_> {
+    fn indirect_imports(&self, rel: &str, imports: &[Import]) -> Result<Vec<ProposedFinding>> {
+        let baseline = db_existing_import_names(self.conn, rel)?;
+        let mut findings = Vec::new();
+        for imp in imports {
+            let Some(target) = imp.target.as_deref() else {
+                continue;
+            };
+            if imp.external
+                || !is_js_lang(Lang::from_path(Path::new(target)))
+                || is_workspace_package_specifier(&imp.specifier, self.workspaces)
+            {
+                continue;
+            }
+            for name in imp.symbols.lines() {
+                if matches!(name, "" | "*" | "default")
+                    || baseline.contains(&(target.to_string(), name.to_string()))
+                {
+                    continue;
+                }
+                let declared = match self.overlay_exports.get(target) {
+                    Some(names) => Some(names.contains(name)),
+                    None => db_export_declaration(self.conn, target, name)?,
+                };
+                if declared != Some(false) {
+                    continue;
+                }
+                let owners =
+                    query_db_declaring_owners(self.conn, name, self.excluded_paths, self.lookup)?;
+                if owners.is_empty() {
+                    continue;
+                }
+                findings.push(ProposedFinding {
+                    path: rel.to_string(),
+                    line: imp.line,
+                    kind: FindingKind::IndirectImport {
+                        name: name.to_string(),
+                        target: target.to_string(),
+                        owners,
+                    },
+                });
+            }
+        }
+        Ok(findings)
+    }
+}
+
+fn pass_through_wrappers(
+    rel: &str,
+    lang: Lang,
+    (forwarders, symbols): (&[Forwarder], &[Symbol]),
+    imports: &[Import],
+    before_sym_keys: &HashSet<(String, SymbolKind)>,
+) -> Vec<ProposedFinding> {
+    let family = lang.family();
+    let mut findings = Vec::new();
+    for forwarder in forwarders {
+        let Some(sym) = symbols
+            .iter()
+            .find(|s| s.name == forwarder.name && s.line == forwarder.line && s.exported)
+        else {
+            continue;
+        };
+        if !is_duplicate_checked_symbol_parts(rel, lang, &sym.name, sym.kind)
+            || before_sym_keys.contains(&(
+                sym.name.to_ascii_lowercase(),
+                symbol_kind_conflict_bucket(sym.kind, family),
+            ))
+        {
+            continue;
+        }
+        let target = match &forwarder.specifier {
+            Some(specifier) => imports
+                .iter()
+                .find(|imp| &imp.specifier == specifier)
+                .and_then(|imp| imp.target.clone())
+                .unwrap_or_else(|| specifier.clone()),
+            None => rel.to_string(),
+        };
+        findings.push(ProposedFinding {
+            path: rel.to_string(),
+            line: forwarder.line,
+            kind: FindingKind::PassThroughWrapper {
+                name: forwarder.name.clone(),
+                callee: forwarder.callee.clone(),
+                target,
+            },
+        });
+    }
+    findings
+}
+
+fn generated_first(
+    mut generated: Vec<CanonicalOwner>,
+    mut written: Vec<CanonicalOwner>,
+) -> Vec<CanonicalOwner> {
+    rank_owners(&mut generated);
+    rank_owners(&mut written);
+    generated.append(&mut written);
+    generated
+}
+
+fn rank_owners(owners: &mut [CanonicalOwner]) {
+    owners.sort_by(|a, b| {
+        b.direct_dependents
+            .cmp(&a.direct_dependents)
+            .then_with(|| b.pagerank.total_cmp(&a.pagerank))
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.line.cmp(&b.line))
+    });
+}
+
+#[derive(Default)]
+struct BaselineSymbols {
+    names: HashSet<(String, SymbolKind)>,
+    body_hashes: HashSet<String>,
+}
+
+struct WorkingFileMeta {
+    file_id: i64,
+    lang: Option<Lang>,
+    parsed: bool,
+    unparsed_reason: Option<String>,
+    generated: bool,
+}
+
+fn symbol_kind_conflict_bucket(kind: SymbolKind, family: &str) -> SymbolKind {
+    if family == "js" {
+        return match kind {
+            SymbolKind::Variable | SymbolKind::Constant => SymbolKind::Function,
+            SymbolKind::Interface => SymbolKind::Type,
+            other => other,
+        };
+    }
+    kind
+}
+
+fn db_existing_symbol_keys(conn: &Connection, rel: &str, family: &str) -> Result<BaselineSymbols> {
+    let mut baseline = BaselineSymbols::default();
+    let mut stmt = conn.prepare(
+        "SELECT s.name, s.kind, s.exported, s.body_hash
+         FROM symbols s
+         JOIN files f ON f.id = s.file_id
+         WHERE f.path = ?1",
+    )?;
+    let mut rows = stmt.query([rel])?;
+    while let Some(r) = rows.next()? {
+        let name: String = r.get(0)?;
+        let kind_str: String = r.get(1)?;
+        let exported: bool = r.get(2)?;
+        let body_hash: String = r.get(3)?;
+        if exported {
+            let bucket = symbol_kind_conflict_bucket(kind_str.parse::<SymbolKind>()?, family);
+            baseline.names.insert((name.to_ascii_lowercase(), bucket));
+        }
+        if !body_hash.is_empty() {
+            baseline.body_hashes.insert(body_hash);
+        }
+    }
+    Ok(baseline)
+}
+
+fn db_existing_parse_errors(conn: &Connection, rel: &str) -> Result<HashMap<String, usize>> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT pe.reason
+         FROM parse_errors pe
+         JOIN files f ON f.id = pe.file_id
+         WHERE f.path = ?1",
+    )?;
+    let mut rows = stmt.query([rel])?;
+    while let Some(r) = rows.next()? {
+        let reason: String = r.get(0)?;
+        *counts.entry(reason).or_insert(0) += 1;
+    }
+    Ok(counts)
+}
+
+fn query_db_symbol_owners(
+    conn: &Connection,
+    name: &str,
+    kind: SymbolKind,
+    family: &str,
+    excluded_paths: &HashSet<String>,
+    lookup: &OwnerLookup<'_>,
+) -> Result<Vec<CanonicalOwner>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT f.path, f.lang, s.line, s.name, s.kind, s.signature, f.generated
+         FROM symbols s
+         JOIN files f ON f.id = s.file_id
+         WHERE s.name = ?1 COLLATE NOCASE
+           AND s.exported = 1",
+    )?;
+    let mut rows = stmt.query([name])?;
+    let mut owners = Vec::new();
+    let mut generated_owners = Vec::new();
+    while let Some(r) = rows.next()? {
+        let path: String = r.get(0)?;
+        if excluded_paths.contains(&path) || is_dedicated_test_path(&path) {
+            continue;
+        }
+        let Some(row_lang) = r.get::<_, Option<Lang>>(1)? else {
+            continue;
+        };
+        if row_lang.family() != family {
+            continue;
+        }
+        let row_kind: SymbolKind = r.get::<_, String>(4)?.parse()?;
+        if symbol_kind_conflict_bucket(row_kind, family)
+            != symbol_kind_conflict_bucket(kind, family)
+        {
+            continue;
+        }
+        let row_name: String = r.get(3)?;
+        if !is_duplicate_checked_symbol_parts(&path, row_lang, &row_name, row_kind) {
+            continue;
+        }
+        let owner = lookup.enrich(path, r.get(2)?, row_name, row_kind, r.get(5)?);
+        if r.get::<_, bool>(6)? {
+            generated_owners.push(owner);
+        } else {
+            owners.push(owner);
+        }
+    }
+    Ok(generated_first(generated_owners, owners))
+}
+
+fn query_db_body_owners(
+    conn: &Connection,
+    body_hash: &str,
+    family: &str,
+    excluded_paths: &HashSet<String>,
+    lookup: &OwnerLookup<'_>,
+) -> Result<Vec<CanonicalOwner>> {
+    if body_hash.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare_cached(
+        "SELECT f.path, f.lang, s.line, s.name, s.kind, s.signature, f.generated
+         FROM symbols s
+         JOIN files f ON f.id = s.file_id
+         WHERE s.body_hash = ?1",
+    )?;
+    let mut rows = stmt.query([body_hash])?;
+    let mut owners = Vec::new();
+    let mut generated_owners = Vec::new();
+    while let Some(r) = rows.next()? {
+        let path: String = r.get(0)?;
+        if excluded_paths.contains(&path) || is_dedicated_test_path(&path) {
+            continue;
+        }
+        let Some(row_lang) = r.get::<_, Option<Lang>>(1)? else {
+            continue;
+        };
+        if row_lang.family() != family {
+            continue;
+        }
+        let row_kind: SymbolKind = r.get::<_, String>(4)?.parse()?;
+        let row_name: String = r.get(3)?;
+        if is_framework_convention_export(&path, row_lang, &row_name)
+            && matches!(row_kind, SymbolKind::Variable | SymbolKind::Constant)
+        {
+            continue;
+        }
+        let owner = lookup.enrich(path, r.get(2)?, row_name, row_kind, r.get(5)?);
+        if r.get::<_, bool>(6)? {
+            generated_owners.push(owner);
+        } else {
+            owners.push(owner);
+        }
+    }
+    Ok(generated_first(generated_owners, owners))
+}
+
+fn known_test_paths_from_db(conn: &Connection) -> Result<HashSet<String>> {
+    let mut out: HashSet<String> = conn
+        .prepare("SELECT path FROM files WHERE has_tests = 1")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let all_paths: Vec<String> = conn
+        .prepare("SELECT path FROM files")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for p in all_paths {
+        if is_dedicated_test_path(&p) {
+            out.insert(p);
+        }
+    }
+    Ok(out)
+}
+
+fn declaring_owner(
+    conn: &Connection,
+    lookup: &OwnerLookup<'_>,
+    start: &str,
+    name: &str,
+) -> Result<Option<CanonicalOwner>> {
+    let mut declared = conn.prepare_cached(
+        "SELECT s.line, s.kind, s.signature
+         FROM symbols s
+         JOIN files f ON f.id = s.file_id
+         WHERE f.path = ?1 AND s.name = ?2 AND s.kind <> 'method'
+         ORDER BY s.exported DESC, s.line
+         LIMIT 1",
+    )?;
+    let mut onward = conn.prepare_cached(
+        "SELECT i.target, i.symbols
+         FROM imports i
+         JOIN files f ON f.id = i.src
+         WHERE f.path = ?1 AND i.target IS NOT NULL",
+    )?;
+    let mut queue = VecDeque::from([start.to_string()]);
+    let mut seen = HashSet::new();
+    while let Some(path) = queue.pop_front() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let row: Option<(u32, String, String)> = declared
+            .query_row(params![path, name], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        if let Some((line, kind, signature)) = row {
+            return Ok(Some(lookup.enrich(
+                path,
+                line,
+                name.to_string(),
+                kind.parse()?,
+                signature,
+            )));
+        }
+        let mut rows = onward.query([&path])?;
+        while let Some(r) = rows.next()? {
+            let symbols: String = r.get(1)?;
+            if symbols.lines().any(|s| s == name || s == "*") {
+                queue.push_back(r.get(0)?);
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn indirection_findings(
+    conn: &Connection,
+    lookup: &OwnerLookup<'_>,
+    rel: &str,
+    indirections: &[Indirection],
+    imports: &[Import],
+) -> Result<Vec<ProposedFinding>> {
+    let mut findings = Vec::with_capacity(indirections.len());
+    for indirection in indirections {
+        let specifier = indirection.specifier.trim_start_matches("::");
+        let target = imports
+            .iter()
+            .filter(|imp| imp.specifier == specifier)
+            .find_map(|imp| imp.target.as_deref());
+        let owners = match target {
+            None => Vec::new(),
+            Some(target) => {
+                let declared = match indirection.name.as_str() {
+                    "*" | "default" => None,
+                    name => declaring_owner(conn, lookup, target, name)?,
+                };
+                vec![declared.unwrap_or_else(|| {
+                    lookup.enrich(
+                        target.to_string(),
+                        1,
+                        target.to_string(),
+                        SymbolKind::Module,
+                        indirection.specifier.clone(),
+                    )
+                })]
+            }
+        };
+        let kind = match indirection.kind {
+            IndirectionKind::ReExport => FindingKind::ReExport {
+                name: indirection.name.clone(),
+                specifier: indirection.specifier.clone(),
+                owners,
+            },
+            IndirectionKind::GlobImport => FindingKind::GlobImport {
+                specifier: indirection.specifier.clone(),
+                owners,
+            },
+        };
+        findings.push(ProposedFinding {
+            path: rel.to_string(),
+            line: indirection.line,
+            kind,
+        });
+    }
+    Ok(findings)
+}
+
+fn db_indirections(conn: &Connection, file_id: i64) -> Result<Vec<Indirection>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT kind, name, specifier, line FROM indirections WHERE file_id = ?1 ORDER BY line, name",
+    )?;
+    let mut rows = stmt.query([file_id])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        out.push(Indirection {
+            kind: r.get::<_, String>(0)?.parse()?,
+            name: r.get(1)?,
+            specifier: r.get(2)?,
+            line: r.get(3)?,
+        });
+    }
+    Ok(out)
+}
+
+fn db_imports(conn: &Connection, file_id: i64) -> Result<Vec<Import>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT specifier, target, kind, line, external, weight, symbols FROM imports WHERE src = ?1",
+    )?;
+    let mut rows = stmt.query([file_id])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        out.push(Import {
+            specifier: r.get(0)?,
+            target: r.get(1)?,
+            kind: r.get(2)?,
+            line: r.get(3)?,
+            external: r.get(4)?,
+            weight: r.get(5)?,
+            symbols: r.get(6)?,
+        });
+    }
+    Ok(out)
+}
+
+pub fn analyze_proposed_edits(
+    repo: &Repo,
+    store: &Store,
+    ex: &Extractors,
+    proposed: &[(PathBuf, Vec<u8>)],
+    removed: &[PathBuf],
+) -> Result<ProposedAnalysis> {
+    let mut staged: Vec<(String, PathBuf, Lang, Vec<u8>)> = Vec::new();
+    let mut pos_by_rel: HashMap<String, usize> = HashMap::new();
+    for (abs, bytes) in proposed {
+        let Some(rel) = repo.relative_or_uncreated(abs) else {
+            continue;
+        };
+        let Some(lang) = Lang::from_path(abs) else {
+            continue;
+        };
+        let canonical_abs = repo.root.join(&rel);
+        if let Some(&idx) = pos_by_rel.get(&rel) {
+            staged[idx] = (rel, canonical_abs, lang, bytes.clone());
+        } else {
+            pos_by_rel.insert(rel.clone(), staged.len());
+            staged.push((rel, canonical_abs, lang, bytes.clone()));
+        }
+    }
+    if staged.is_empty() {
+        return Ok(ProposedAnalysis {
+            findings: Vec::new(),
+            proposed_texts: HashMap::new(),
+        });
+    }
+
+    let conn = store.conn();
+    let has_js = staged
+        .iter()
+        .any(|(_, _, lang, _)| matches!(lang, Lang::TypeScript | Lang::JavaScript));
+    let js_workspaces = if has_js {
+        build_js_workspaces_from_db(&repo.root, conn)?
+    } else {
+        HashMap::new()
+    };
+    ex.resolvers.clear_cache();
+
+    let mut overlay_rels: HashSet<String> = HashSet::with_capacity(staged.len());
+    let mut removed_rels: HashSet<String> = HashSet::with_capacity(removed.len());
+    let mut excluded_db_rels: HashSet<String> =
+        HashSet::with_capacity(staged.len() + removed.len());
+    for rem in removed {
+        if let Some(rel) = repo.relative_or_uncreated(rem) {
+            removed_rels.insert(rel.clone());
+            excluded_db_rels.insert(rel);
+        }
+    }
+    let mut proposed_texts: HashMap<String, String> = HashMap::with_capacity(staged.len());
+    let mut extracted: Vec<(String, Lang, Extracted)> = Vec::with_capacity(staged.len());
+    let mut worker = tags::Worker::default();
+    for (rel, abs, lang, bytes) in &staged {
+        overlay_rels.insert(rel.clone());
+        excluded_db_rels.insert(rel.clone());
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            proposed_texts.insert(rel.clone(), text.to_string());
+        }
+        let x = ex.extract(repo, *lang, abs, bytes, &js_workspaces, &mut worker)?;
+        extracted.push((rel.clone(), *lang, x));
+    }
+
+    let mut rust_overlay = Vec::new();
+    let mut py_overlay = Vec::new();
+    let mut go_overlay = Vec::new();
+    for (rel, lang, x) in &extracted {
+        match lang {
+            Lang::Rust => rust_overlay.push((
+                rel.clone(),
+                x.rust_items
+                    .iter()
+                    .map(|item| RustItem {
+                        kind: item.kind,
+                        inline: item.inline.clone(),
+                        text: item.text.clone(),
+                        line: item.line,
+                    })
+                    .collect(),
+            )),
+            Lang::Python => py_overlay.push((
+                rel.clone(),
+                x.python_items
+                    .iter()
+                    .map(|item| PythonItem {
+                        module: item.module.clone(),
+                        names: item.names.clone(),
+                        level: item.level,
+                        type_only: item.type_only,
+                        line: item.line,
+                    })
+                    .collect(),
+            )),
+            Lang::Go => go_overlay.push((
+                rel.clone(),
+                x.has_tests,
+                x.go_items
+                    .iter()
+                    .map(|item| GoItem {
+                        path: item.path.clone(),
+                        embed: item.embed,
+                        line: item.line,
+                    })
+                    .collect(),
+            )),
+            Lang::TypeScript | Lang::JavaScript => {}
+        }
+    }
+    let rust_imports = if rust_overlay.is_empty() {
+        HashMap::new()
+    } else {
+        proposed_rust_imports_batch(repo, conn, &overlay_rels, &rust_overlay)?
+    };
+    let py_imports = if py_overlay.is_empty() {
+        HashMap::new()
+    } else {
+        proposed_python_imports_batch(conn, &py_overlay)?
+    };
+    let go_imports = if go_overlay.is_empty() {
+        HashMap::new()
+    } else {
+        proposed_go_imports_batch(repo, conn, &overlay_rels, &go_overlay)?
+    };
+
+    let graph = Graph::load(conn)?;
+    let pagerank = graph.rank(&[], &repo.config.pagerank)?;
+    let codeowners = CodeOwners::load(&repo.root)?;
+    let known_tests = known_test_paths_from_db(conn)?;
+    let lookup = OwnerLookup {
+        graph: &graph,
+        pagerank: &pagerank,
+        codeowners: codeowners.as_ref(),
+        known_tests: &known_tests,
+    };
+
+    let mut findings = Vec::new();
+    let mut overlay_load_edges: HashMap<String, Vec<String>> = HashMap::new();
+    let mut overlay_all_edges: HashMap<String, Vec<(String, ImportKind, u32)>> = HashMap::new();
+    let mut batch_symbol_owners: HashMap<(String, String, SymbolKind), CanonicalOwner> =
+        HashMap::new();
+    let mut batch_body_owners: HashMap<(String, String), CanonicalOwner> = HashMap::new();
+    let overlay_exports: HashMap<String, HashSet<String>> = extracted
+        .iter()
+        .filter(|(_, lang, x)| x.parsed && is_js_lang(Some(*lang)))
+        .map(|(rel, _, x)| {
+            (
+                rel.clone(),
+                x.symbols
+                    .iter()
+                    .filter(|s| s.exported && s.kind != SymbolKind::Method)
+                    .map(|s| s.name.clone())
+                    .collect(),
+            )
+        })
+        .collect();
+    let import_ownership = ImportOwnership {
+        conn,
+        overlay_exports: &overlay_exports,
+        workspaces: &js_workspaces,
+        excluded_paths: &excluded_db_rels,
+        lookup: &lookup,
+    };
+
+    for (rel, lang, x) in extracted {
+        if !x.parsed {
+            findings.push(ProposedFinding {
+                path: rel.clone(),
+                line: 1,
+                kind: FindingKind::ParseError {
+                    reason: x
+                        .unparsed_reason
+                        .unwrap_or_else(|| "unparseable source".to_string()),
+                },
+            });
+            continue;
+        }
+        let mut before_parse = db_existing_parse_errors(conn, &rel)?;
+        for pe in &x.parse_errors {
+            if let Some(count) = before_parse.get_mut(&pe.reason)
+                && *count > 0
+            {
+                *count -= 1;
+                continue;
+            }
+            findings.push(ProposedFinding {
+                path: rel.clone(),
+                line: pe.line,
+                kind: FindingKind::ParseError {
+                    reason: pe.reason.clone(),
+                },
+            });
+        }
+
+        let imports: Vec<Import> = match lang {
+            Lang::TypeScript | Lang::JavaScript => x
+                .imports
+                .into_iter()
+                .map(|mut imp| {
+                    if imp.target.is_none()
+                        && !imp.external
+                        && let Some(resolved) =
+                            resolve_js_overlay_specifier(&rel, &imp.specifier, &overlay_rels)
+                    {
+                        imp.target = Some(resolved);
+                    }
+                    imp
+                })
+                .collect(),
+            Lang::Rust => rust_imports.get(&rel).map_or_else(Vec::new, |v| {
+                v.iter()
+                    .map(|i| Import {
+                        specifier: i.specifier.clone(),
+                        target: i.target.clone(),
+                        kind: i.kind,
+                        line: i.line,
+                        external: i.external,
+                        weight: i.weight,
+                        symbols: i.symbols.clone(),
+                    })
+                    .collect()
+            }),
+            Lang::Python => py_imports.get(&rel).map_or_else(Vec::new, |v| {
+                v.iter()
+                    .map(|i| Import {
+                        specifier: i.specifier.clone(),
+                        target: i.target.clone(),
+                        kind: i.kind,
+                        line: i.line,
+                        external: i.external,
+                        weight: i.weight,
+                        symbols: i.symbols.clone(),
+                    })
+                    .collect()
+            }),
+            Lang::Go => go_imports.get(&rel).map_or_else(Vec::new, |v| {
+                v.iter()
+                    .map(|i| Import {
+                        specifier: i.specifier.clone(),
+                        target: i.target.clone(),
+                        kind: i.kind,
+                        line: i.line,
+                        external: i.external,
+                        weight: i.weight,
+                        symbols: i.symbols.clone(),
+                    })
+                    .collect()
+            }),
+        };
+
+        let mut before_counts = count_weighted_file_problems(conn, repo, &rel)?;
+        let mut after_entries: Vec<(LineProblem, usize)> = Vec::new();
+        let mut load_targets = Vec::new();
+        let mut all_targets = Vec::new();
+        for imp in &imports {
+            let w = usize::try_from(imp.weight.max(1)).unwrap_or(1);
+            if let Some(target) = &imp.target {
+                if imp.kind.is_load_time() {
+                    load_targets.push(target.clone());
+                }
+                all_targets.push((target.clone(), imp.kind, imp.line));
+                for rule in repo
+                    .config
+                    .violated_rules(&rel, target, imp.kind.is_type_only())
+                {
+                    after_entries.push((
+                        LineProblem {
+                            problem: Problem::Boundary {
+                                rule: rule.to_string(),
+                                target: target.clone(),
+                            },
+                            line: imp.line,
+                        },
+                        w,
+                    ));
+                }
+            } else if !imp.external && is_unresolved_import(imp.kind) {
+                after_entries.push((
+                    LineProblem {
+                        problem: Problem::Unresolved {
+                            specifier: imp.specifier.clone(),
+                        },
+                        line: imp.line,
+                    },
+                    w,
+                ));
+            }
+        }
+        overlay_load_edges.insert(rel.clone(), load_targets);
+        overlay_all_edges.insert(rel.clone(), all_targets);
+        for (lp, w) in after_entries {
+            let existing = before_counts.get_mut(&lp.problem);
+            let added = match existing {
+                Some(rem) if *rem >= w => {
+                    *rem -= w;
+                    false
+                }
+                Some(rem) => {
+                    *rem = 0;
+                    true
+                }
+                None => true,
+            };
+            if !added {
+                continue;
+            }
+            match lp.problem {
+                Problem::Boundary { rule, target } => findings.push(ProposedFinding {
+                    path: rel.clone(),
+                    line: lp.line,
+                    kind: FindingKind::Boundary {
+                        rule,
+                        target,
+                        chain: Vec::new(),
+                    },
+                }),
+                Problem::Unresolved { specifier } => findings.push(ProposedFinding {
+                    path: rel.clone(),
+                    line: lp.line,
+                    kind: FindingKind::UnresolvedImport { specifier },
+                }),
+            }
+        }
+
+        findings.extend(indirection_findings(
+            conn,
+            &lookup,
+            &rel,
+            &x.indirections,
+            &imports,
+        )?);
+        if is_dedicated_test_path(&rel) {
+            continue;
+        }
+        let family = lang.family();
+        let before = db_existing_symbol_keys(conn, &rel, family)?;
+        let before_sym_keys = before.names;
+        let before_body_hashes = before.body_hashes;
+        if is_js_lang(Some(lang)) {
+            findings.extend(import_ownership.indirect_imports(&rel, &imports)?);
+            findings.extend(pass_through_wrappers(
+                &rel,
+                lang,
+                (&x.forwarders, &x.symbols),
+                &imports,
+                &before_sym_keys,
+            ));
+        }
+        for sym in &x.symbols {
+            if sym.exported {
+                for (rule_name, owner_pattern) in
+                    repo.config.violated_single_owner_rules(&rel, sym.kind)
+                {
+                    let owners = query_db_symbol_owners(
+                        conn,
+                        &sym.name,
+                        sym.kind,
+                        family,
+                        &excluded_db_rels,
+                        &lookup,
+                    )?;
+                    findings.push(ProposedFinding {
+                        path: rel.clone(),
+                        line: sym.line,
+                        kind: FindingKind::SingleOwner {
+                            rule: rule_name.to_string(),
+                            owner: owner_pattern.to_string(),
+                            name: sym.name.clone(),
+                            kind: sym.kind,
+                            owners,
+                        },
+                    });
+                }
+            }
+
+            if is_duplicate_checked_symbol(&rel, lang, sym) {
+                let bucket = symbol_kind_conflict_bucket(sym.kind, family);
+                let sym_key = (sym.name.to_ascii_lowercase(), bucket);
+                if !before_sym_keys.contains(&sym_key) {
+                    let mut owners = query_db_symbol_owners(
+                        conn,
+                        &sym.name,
+                        sym.kind,
+                        family,
+                        &excluded_db_rels,
+                        &lookup,
+                    )?;
+                    let batch_key = (family.to_string(), sym_key.0.clone(), bucket);
+                    if let Some(peer) = batch_symbol_owners.get(&batch_key)
+                        && peer.path != rel
+                    {
+                        owners.push(peer.clone());
+                        rank_owners(&mut owners);
+                    }
+                    if !owners.is_empty() {
+                        findings.push(ProposedFinding {
+                            path: rel.clone(),
+                            line: sym.line,
+                            kind: FindingKind::DuplicateSymbol {
+                                name: sym.name.clone(),
+                                kind: sym.kind,
+                                owners,
+                            },
+                        });
+                    } else {
+                        batch_symbol_owners.entry(batch_key).or_insert_with(|| {
+                            lookup.enrich(
+                                rel.clone(),
+                                sym.line,
+                                sym.name.clone(),
+                                sym.kind,
+                                sym.signature.clone(),
+                            )
+                        });
+                    }
+                }
+            }
+
+            if is_duplicate_body_checked(&rel, lang, sym)
+                && !before_body_hashes.contains(&sym.body_hash)
+            {
+                let mut owners =
+                    query_db_body_owners(conn, &sym.body_hash, family, &excluded_db_rels, &lookup)?;
+                let batch_key = (family.to_string(), sym.body_hash.clone());
+                if let Some(peer) = batch_body_owners.get(&batch_key)
+                    && peer.path != rel
+                {
+                    owners.push(peer.clone());
+                    rank_owners(&mut owners);
+                }
+                let already_dup_name = findings.iter().any(|f| {
+                    f.path == rel
+                        && f.line == sym.line
+                        && matches!(&f.kind, FindingKind::DuplicateSymbol { name, .. } if name == &sym.name)
+                });
+                if !owners.is_empty() && !already_dup_name {
+                    findings.push(ProposedFinding {
+                        path: rel.clone(),
+                        line: sym.line,
+                        kind: FindingKind::DuplicateBody {
+                            name: sym.name.clone(),
+                            kind: sym.kind,
+                            owners,
+                        },
+                    });
+                } else if owners.is_empty() {
+                    batch_body_owners.entry(batch_key).or_insert_with(|| {
+                        lookup.enrich(
+                            rel.clone(),
+                            sym.line,
+                            sym.name.clone(),
+                            sym.kind,
+                            sym.signature.clone(),
+                        )
+                    });
+                }
+            }
+        }
+    }
+
+    for cycle in graph.new_cycles_with_overlay(&overlay_load_edges) {
+        let anchor = cycle
+            .iter()
+            .find(|p| overlay_rels.contains(*p))
+            .cloned()
+            .unwrap_or_else(|| cycle.first().cloned().unwrap_or_default());
+        findings.push(ProposedFinding {
+            path: anchor,
+            line: 1,
+            kind: FindingKind::Cycle { cycle },
+        });
+    }
+
+    if repo.config.has_transitive_boundaries() {
+        for v in graph.new_transitive_boundary_violations_with_overlay(
+            &repo.config,
+            &overlay_all_edges,
+            &removed_rels,
+        ) {
+            findings.push(ProposedFinding {
+                path: v.from,
+                line: v.line,
+                kind: FindingKind::Boundary {
+                    rule: v.rule,
+                    target: v.to,
+                    chain: v.chain,
+                },
+            });
+        }
+    }
+
+    Ok(ProposedAnalysis {
+        findings,
+        proposed_texts,
+    })
+}
+
+fn head_symbols_for_path(
+    repo: &Repo,
+    ex: &Extractors,
+    js_workspaces: &HashMap<String, js::WorkspacePkg>,
+    rel: &str,
+    lang: Lang,
+) -> Result<BaselineSymbols> {
+    let git = repo.open_git()?;
+    let mut head_ref = git.head()?;
+    let Some(head_id) = head_ref.try_peel_to_id()? else {
+        return Ok(BaselineSymbols::default());
+    };
+    let commit = head_id.object()?.peel_to_commit()?;
+    let tree = commit.tree()?;
+    let Some(entry) = tree.lookup_entry_by_path(Path::new(rel))? else {
+        return Ok(BaselineSymbols::default());
+    };
+    let obj = entry.object()?;
+    let bytes = obj.data.as_slice();
+    let abs = repo.root.join(rel);
+    let x = ex.extract(
+        repo,
+        lang,
+        &abs,
+        bytes,
+        js_workspaces,
+        &mut tags::Worker::default(),
+    )?;
+    let family = lang.family();
+    let mut baseline = BaselineSymbols::default();
+    for sym in x.symbols {
+        if sym.exported {
+            let bucket = symbol_kind_conflict_bucket(sym.kind, family);
+            baseline
+                .names
+                .insert((sym.name.to_ascii_lowercase(), bucket));
+        }
+        if !sym.body_hash.is_empty() {
+            baseline.body_hashes.insert(sym.body_hash);
+        }
+    }
+    Ok(baseline)
+}
+
+pub fn analyze_working_tree_paths(
+    repo: &Repo,
+    store: &Store,
+    ex: &Extractors,
+    paths: &[String],
+) -> Result<Vec<ProposedFinding>> {
+    let target_set: HashSet<String> = paths
+        .iter()
+        .filter(|p| Lang::from_path(Path::new(p)).is_some())
+        .cloned()
+        .collect();
+    if target_set.is_empty() {
+        return Ok(Vec::new());
+    }
+    let conn = store.conn();
+    let graph = Graph::load(conn)?;
+    let pagerank = graph.rank(&[], &repo.config.pagerank)?;
+    let codeowners = CodeOwners::load(&repo.root)?;
+    let known_tests = known_test_paths_from_db(conn)?;
+    let lookup = OwnerLookup {
+        graph: &graph,
+        pagerank: &pagerank,
+        codeowners: codeowners.as_ref(),
+        known_tests: &known_tests,
+    };
+    let has_js = target_set.iter().any(|p| {
+        matches!(
+            Lang::from_path(Path::new(p)),
+            Some(Lang::TypeScript | Lang::JavaScript)
+        )
+    });
+    let js_workspaces = if has_js {
+        build_js_workspaces_from_db(&repo.root, conn)?
+    } else {
+        HashMap::new()
+    };
+
+    let mut findings = Vec::new();
+    let mut sorted_paths: Vec<String> = target_set.iter().cloned().collect();
+    sorted_paths.sort();
+
+    for rel in &sorted_paths {
+        let row: Option<WorkingFileMeta> = conn
+            .query_row(
+                "SELECT id, lang, parsed, unparsed_reason, generated FROM files WHERE path = ?1",
+                [rel],
+                |r| {
+                    Ok(WorkingFileMeta {
+                        file_id: r.get(0)?,
+                        lang: r.get(1)?,
+                        parsed: r.get(2)?,
+                        unparsed_reason: r.get(3)?,
+                        generated: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?;
+        let Some(WorkingFileMeta {
+            file_id,
+            lang: Some(lang),
+            parsed,
+            unparsed_reason,
+            generated,
+        }) = row
+        else {
+            continue;
+        };
+        if !parsed {
+            findings.push(ProposedFinding {
+                path: rel.clone(),
+                line: 1,
+                kind: FindingKind::ParseError {
+                    reason: unparsed_reason.unwrap_or_else(|| "unparseable source".to_string()),
+                },
+            });
+            continue;
+        }
+        {
+            let mut stmt = conn.prepare(
+                "SELECT line, reason FROM parse_errors WHERE file_id = ?1 ORDER BY line",
+            )?;
+            let mut rows = stmt.query([file_id])?;
+            while let Some(r) = rows.next()? {
+                findings.push(ProposedFinding {
+                    path: rel.clone(),
+                    line: r.get(0)?,
+                    kind: FindingKind::ParseError { reason: r.get(1)? },
+                });
+            }
+        }
+        for lp in file_problems(conn, repo, rel)? {
+            match lp.problem {
+                Problem::Boundary { rule, target } => findings.push(ProposedFinding {
+                    path: rel.clone(),
+                    line: lp.line,
+                    kind: FindingKind::Boundary {
+                        rule,
+                        target,
+                        chain: Vec::new(),
+                    },
+                }),
+                Problem::Unresolved { specifier } => findings.push(ProposedFinding {
+                    path: rel.clone(),
+                    line: lp.line,
+                    kind: FindingKind::UnresolvedImport { specifier },
+                }),
+            }
+        }
+        findings.extend(indirection_findings(
+            conn,
+            &lookup,
+            rel,
+            &db_indirections(conn, file_id)?,
+            &db_imports(conn, file_id)?,
+        )?);
+        if generated || is_dedicated_test_path(rel) {
+            continue;
+        }
+        let head = head_symbols_for_path(repo, ex, &js_workspaces, rel, lang)?;
+        let head_names = head.names;
+        let head_bodies = head.body_hashes;
+        let self_only: HashSet<String> = std::iter::once(rel.clone()).collect();
+        let family = lang.family();
+        let mut stmt = conn.prepare(
+            "SELECT name, kind, line, exported, signature, body_hash
+             FROM symbols
+             WHERE file_id = ?1
+             ORDER BY line, name",
+        )?;
+        let mut rows = stmt.query([file_id])?;
+        while let Some(r) = rows.next()? {
+            let name: String = r.get(0)?;
+            let kind_str: String = r.get(1)?;
+            let kind: SymbolKind = kind_str.parse()?;
+            let line: u32 = r.get(2)?;
+            let exported: bool = r.get(3)?;
+            let signature: String = r.get(4)?;
+            let body_hash: String = r.get(5)?;
+            let sym = Symbol {
+                name: name.clone(),
+                kind,
+                line,
+                end_line: line,
+                exported,
+                signature,
+                body_hash: body_hash.clone(),
+            };
+            if exported {
+                for (rule_name, owner_pattern) in repo.config.violated_single_owner_rules(rel, kind)
+                {
+                    let owners =
+                        query_db_symbol_owners(conn, &name, kind, family, &self_only, &lookup)?;
+                    findings.push(ProposedFinding {
+                        path: rel.clone(),
+                        line,
+                        kind: FindingKind::SingleOwner {
+                            rule: rule_name.to_string(),
+                            owner: owner_pattern.to_string(),
+                            name: name.clone(),
+                            kind,
+                            owners,
+                        },
+                    });
+                }
+            }
+            if is_duplicate_checked_symbol(rel, lang, &sym) {
+                let key = (
+                    name.to_ascii_lowercase(),
+                    symbol_kind_conflict_bucket(kind, family),
+                );
+                if !head_names.contains(&key) {
+                    let owners =
+                        query_db_symbol_owners(conn, &name, kind, family, &self_only, &lookup)?;
+                    if !owners.is_empty() {
+                        findings.push(ProposedFinding {
+                            path: rel.clone(),
+                            line,
+                            kind: FindingKind::DuplicateSymbol {
+                                name: name.clone(),
+                                kind,
+                                owners,
+                            },
+                        });
+                    }
+                }
+            }
+            if is_duplicate_body_checked(rel, lang, &sym) && !head_bodies.contains(&body_hash) {
+                let owners = query_db_body_owners(conn, &body_hash, family, &self_only, &lookup)?;
+                let already_dup_name = findings.iter().any(|f| {
+                    f.path == *rel
+                        && f.line == line
+                        && matches!(&f.kind, FindingKind::DuplicateSymbol { name: n, .. } if n == &name)
+                });
+                if !owners.is_empty() && !already_dup_name {
+                    findings.push(ProposedFinding {
+                        path: rel.clone(),
+                        line,
+                        kind: FindingKind::DuplicateBody { name, kind, owners },
+                    });
+                }
+            }
+        }
+    }
+
+    for cycle in graph.cycles() {
+        if let Some(anchor) = cycle.iter().find(|p| target_set.contains(*p)) {
+            findings.push(ProposedFinding {
+                path: anchor.clone(),
+                line: 1,
+                kind: FindingKind::Cycle { cycle },
+            });
+        }
+    }
+
+    if repo.config.has_transitive_boundaries() {
+        for v in graph.transitive_boundary_violations(&repo.config) {
+            if v.chain.iter().any(|p| target_set.contains(p)) {
+                findings.push(ProposedFinding {
+                    path: v.from,
+                    line: v.line,
+                    kind: FindingKind::Boundary {
+                        rule: v.rule,
+                        target: v.to,
+                        chain: v.chain,
+                    },
+                });
+            }
+        }
+    }
+
+    Ok(findings)
+}
+
 pub fn sync_file(
     repo: &Repo,
     store: &mut Store,
@@ -1752,7 +4003,7 @@ pub fn sync_file(
         .conn()
         .query_row("SELECT id FROM files WHERE path = ?1", [&rel], |r| r.get(0))
         .optional()?;
-    let before = file_problems(store.conn(), repo, &rel)?;
+    let before_counts = count_file_problems(store.conn(), repo, &rel)?;
     let file_name = abs.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let invalidates_graph = ManifestKind::from_name(file_name).is_some()
         || is_ts_config_name(file_name)
@@ -1841,11 +4092,7 @@ pub fn sync_file(
         }
     }
     let after = file_problems(store.conn(), repo, &rel)?;
-    let old: BTreeSet<&Problem> = before.iter().map(|p| &p.problem).collect();
-    Ok(after
-        .into_iter()
-        .filter(|p| !old.contains(&p.problem))
-        .collect())
+    Ok(file_problem_diff(&before_counts, &after))
 }
 
 pub fn reset(store: &mut Store) -> Result<()> {
@@ -1859,9 +4106,14 @@ pub fn reset(store: &mut Store) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use anyhow::Result;
 
-    use super::*;
+    use super::{
+        Lines, Symbol, SymbolKind, is_duplicate_body_checked, is_duplicate_checked_symbol,
+        normalized_body_hash,
+    };
+    use crate::repo::Lang;
+    use anyhow::bail;
 
     #[test]
     fn lines_map_offsets() -> Result<()> {
@@ -1884,6 +4136,60 @@ mod tests {
         let lc = Lines::new(crlf);
         if lc.text(crlf, 0) != "fn a() {}" || lc.text(crlf, 11) != "fn b() {}" {
             bail!("unexpected crlf line text");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn framework_convention_exports_are_scoped_to_route_files() -> Result<()> {
+        let mk_sym = |name: &str, kind: SymbolKind| Symbol {
+            name: name.to_string(),
+            kind,
+            line: 1,
+            end_line: 1,
+            exported: true,
+            signature: String::new(),
+            body_hash: "h".to_string(),
+        };
+        let dyn_sym = mk_sym("dynamic", SymbolKind::Variable);
+        let meta_sym = mk_sym("metadata", SymbolKind::Variable);
+        let domain_sym = mk_sym("calculateApr", SymbolKind::Function);
+        if is_duplicate_checked_symbol("src/app/embed/[slug]/page.tsx", Lang::TypeScript, &dyn_sym)
+            || is_duplicate_checked_symbol("src/app/api/ch/route.ts", Lang::TypeScript, &dyn_sym)
+            || is_duplicate_checked_symbol(
+                "src/app/embed/[slug]/page.tsx",
+                Lang::TypeScript,
+                &meta_sym,
+            )
+            || is_duplicate_body_checked(
+                "src/app/embed/[slug]/page.tsx",
+                Lang::TypeScript,
+                &meta_sym,
+            )
+        {
+            bail!("Next.js route convention exports should be exempt");
+        }
+        if !is_duplicate_checked_symbol(
+            "src/app/embed/[slug]/page.tsx",
+            Lang::TypeScript,
+            &domain_sym,
+        ) {
+            bail!("domain functions in route files must still be duplicate-checked");
+        }
+        if !is_duplicate_checked_symbol("src/lib/meta.ts", Lang::TypeScript, &meta_sym) {
+            bail!("non-route metadata export must still be duplicate-checked");
+        }
+        let tiny_type = "type Props = { readonly params: Promise<{ readonly slug: string }> }";
+        if !normalized_body_hash(
+            tiny_type,
+            0..tiny_type.len(),
+            5..10,
+            Lang::TypeScript,
+            SymbolKind::Type,
+        )
+        .is_empty()
+        {
+            bail!("short type alias should not produce a duplicate body hash");
         }
         Ok(())
     }

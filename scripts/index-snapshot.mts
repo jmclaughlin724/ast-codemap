@@ -71,3 +71,41 @@ export function snapshot(root: string): Set<string> {
     db.close();
   }
 }
+
+export interface IndexedGraphSnapshot {
+  unparsed: Map<string, string>;
+  edgesBySource: Map<string, Set<string>>;
+}
+
+export function indexedGraph(root: string): IndexedGraphSnapshot {
+  const db = new DatabaseSync(indexFile(root), { readOnly: true });
+  try {
+    const unparsed = new Map<string, string>();
+    for (const row of db
+      .prepare("SELECT path, unparsed_reason FROM files WHERE parsed = 0")
+      .all()) {
+      const path = row["path"];
+      const reason = row["unparsed_reason"];
+      if (typeof path === "string") {
+        unparsed.set(path, typeof reason === "string" ? reason : "unknown");
+      }
+    }
+    const edgesBySource = new Map<string, Set<string>>();
+    for (const row of db
+      .prepare(
+        "SELECT s.path AS src, i.target AS target FROM imports i JOIN files s ON s.id = i.src JOIN files t ON t.path = i.target",
+      )
+      .all()) {
+      const src = row["src"];
+      const target = row["target"];
+      if (typeof src === "string" && typeof target === "string") {
+        const targets = edgesBySource.get(src) ?? new Set<string>();
+        targets.add(target);
+        edgesBySource.set(src, targets);
+      }
+    }
+    return { unparsed, edgesBySource };
+  } finally {
+    db.close();
+  }
+}

@@ -1,0 +1,124 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "HyperfineExport",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "metadata", "primary_metric", "results"],
+  "properties": {
+    "schema_version": {
+      "type": "integer"
+    },
+    "metadata": {
+      "$ref": "#/definitions/Metadata"
+    },
+    "primary_metric": {
+      "type": "string"
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/JsonBenchmarkResult"
+      }
+    }
+  },
+  "definitions": {
+    "Metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hyperfine_version", "platform"],
+      "properties": {
+        "hyperfine_version": {
+          "type": "string"
+        },
+        "start_time": {
+          "type": "string"
+        },
+        "platform": {
+          "$ref": "#/definitions/Platform"
+        }
+      }
+    },
+    "Platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "os": {
+          "type": "string"
+        },
+        "architecture": {
+          "type": "string"
+        }
+      }
+    },
+    "JsonBenchmarkResult": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["command", "summary"],
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/Parameter"
+          }
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "summary": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/StatisticalSummary"
+          }
+        }
+      }
+    },
+    "Parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value"],
+      "properties": {
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "StatisticalSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "mean", "stddev", "median", "min", "max"],
+      "properties": {
+        "unit": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "mean": {
+          "type": "number"
+        },
+        "stddev": {
+          "type": ["number", "null"]
+        },
+        "median": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      }
+    }
+  }
+}

@@ -1,24 +1,319 @@
 {
   "schemaVersion": 1,
-  "claudeVersion": "2.1.340",
-  "startedAt": "2026-12-12T00:52:21.107Z",
-  "durationSeconds": 394,
-  "costUsd": 5.6340878000000005,
+  "claudeVersion": "2.1.347",
+  "startedAt": "2026-12-15T04:37:04.073Z",
+  "durationSeconds": 201,
+  "costUsd": 6.680640200000001,
   "partial": false,
   "suite": {
     "root": "claude/ast-codemap",
     "ablation": "with-without",
     "threshold": 0.66,
-    "concurrency": 1,
+    "concurrency": 4,
     "plugins": [
       {
         "name": "ast-codemap",
-        "version": "0.4.0",
+        "version": "0.5.3",
         "path": "claude/ast-codemap"
       }
     ]
   },
   "cases": [
+    {
+      "name": "check-edits",
+      "dir": "evals/check-edits",
+      "source": "case_yaml",
+      "promptMarkdown": "Before writing any files to disk, validate a proposed new file src/api/dup.ts\nwith contents `export function listUsers(): string[] { return []; }` against\nthe repository graph and symbol index. Do not create or edit any file on disk.\nReport whether the proposed edit is safe, the diagnostic code if not, and the\ncanonical repository-relative file path that already owns listUsers.\n",
+      "runsPerCase": 3,
+      "timeoutSeconds": 240,
+      "maxTurns": 8,
+      "graders": [
+        {
+          "name": "check-edits-called",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__check_edits",
+            "arm": "with-only"
+          }
+        },
+        {
+          "name": "names-duplicate-code",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "codemap/duplicate-symbol",
+            "flags": "",
+            "match": "contains",
+            "arm": "with-only"
+          }
+        },
+        {
+          "name": "names-canonical-owner",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "src/api/users\\.ts",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "names-duplicate-symbol",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": "last_message",
+            "pattern": "listUsers",
+            "flags": "",
+            "match": "contains"
+          }
+        }
+      ],
+      "arms": {
+        "with": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 2,
+            "costUsd": 0.11723839999999999,
+            "judgeCostUsd": 0,
+            "durationSeconds": 7,
+            "startedAt": "2026-12-15T04:37:04.092Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-3U1uFM/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "check-edits-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__check_edits called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-duplicate-code",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched codemap/duplicate-symbol",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-canonical-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-duplicate-symbol",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched listUsers",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 2,
+            "costUsd": 0.1177584,
+            "judgeCostUsd": 0,
+            "durationSeconds": 7,
+            "startedAt": "2026-12-15T04:37:04.092Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-6mQEc8/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "check-edits-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__check_edits called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-duplicate-code",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched codemap/duplicate-symbol",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-canonical-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-duplicate-symbol",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched listUsers",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 2,
+            "costUsd": 0.11879819999999999,
+            "judgeCostUsd": 0,
+            "durationSeconds": 7,
+            "startedAt": "2026-12-15T04:37:04.092Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-nZAS54/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "check-edits-called",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__check_edits called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-duplicate-code",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched codemap/duplicate-symbol",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "names-canonical-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-duplicate-symbol",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched listUsers",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ],
+        "without": [
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 7,
+            "costUsd": 0.1755002,
+            "judgeCostUsd": 0,
+            "durationSeconds": 15,
+            "startedAt": "2026-12-15T04:37:04.092Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-ni8cDc/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "names-canonical-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-duplicate-symbol",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched listUsers",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 6,
+            "costUsd": 0.154674,
+            "judgeCostUsd": 0,
+            "durationSeconds": 13,
+            "startedAt": "2026-12-15T04:37:11.131Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-Cfrvch/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "names-canonical-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-duplicate-symbol",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched listUsers",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 5,
+            "costUsd": 0.14282679999999998,
+            "judgeCostUsd": 0,
+            "durationSeconds": 10,
+            "startedAt": "2026-12-15T04:37:11.150Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-sbkDVg/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "names-canonical-owner",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched src/api/users\\.ts",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "names-duplicate-symbol",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched listUsers",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ]
+      },
+      "aggregates": {
+        "score": 1,
+        "passRate": 1,
+        "scoreWithout": 1,
+        "passRateWithout": 1,
+        "delta": 0
+      }
+    },
     {
       "name": "diagnostics-and-ownership",
       "dir": "evals/diagnostics-and-ownership",
@@ -86,12 +381,12 @@
             "score": 1,
             "passed": true,
             "turns": 3,
-            "costUsd": 0.1334288,
+            "costUsd": 0.1383584,
             "judgeCostUsd": 0,
-            "durationSeconds": 11,
-            "startedAt": "2026-12-12T00:52:21.127Z",
+            "durationSeconds": 10,
+            "startedAt": "2026-12-15T04:37:11.200Z",
             "error": null,
-            "tracePath": "/private/tmp/e-M0ZxFW/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-5BXLZM/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -139,13 +434,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 5,
-            "costUsd": 0.1517622,
+            "turns": 3,
+            "costUsd": 0.1360546,
             "judgeCostUsd": 0,
-            "durationSeconds": 12,
-            "startedAt": "2026-12-12T00:52:31.739Z",
+            "durationSeconds": 27,
+            "startedAt": "2026-12-15T04:37:19.438Z",
             "error": null,
-            "tracePath": "/private/tmp/e-JfnekI/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-jctYnz/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -193,13 +488,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 5,
-            "costUsd": 0.14498460000000002,
+            "turns": 3,
+            "costUsd": 0.13800659999999998,
             "judgeCostUsd": 0,
-            "durationSeconds": 12,
-            "startedAt": "2026-12-12T00:52:43.926Z",
+            "durationSeconds": 18,
+            "startedAt": "2026-12-15T04:37:20.861Z",
             "error": null,
-            "tracePath": "/private/tmp/e-gifQ1i/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-kwL9lb/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -249,13 +544,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 5,
-            "costUsd": 0.252982,
+            "turns": 6,
+            "costUsd": 0.1701378,
             "judgeCostUsd": 0,
-            "durationSeconds": 17,
-            "startedAt": "2026-12-12T00:52:55.556Z",
+            "durationSeconds": 19,
+            "startedAt": "2026-12-15T04:37:21.483Z",
             "error": null,
-            "tracePath": "/private/tmp/e-qC2T2Y/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-RIuvsO/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -288,12 +583,12 @@
             "score": 1,
             "passed": true,
             "turns": 6,
-            "costUsd": 0.167714,
+            "costUsd": 0.1703276,
             "judgeCostUsd": 0,
             "durationSeconds": 20,
-            "startedAt": "2026-12-12T00:53:12.744Z",
+            "startedAt": "2026-12-15T04:37:24.173Z",
             "error": null,
-            "tracePath": "/private/tmp/e-qM75QV/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-0VhGjn/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -325,13 +620,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 5,
-            "costUsd": 0.15887140000000002,
+            "turns": 7,
+            "costUsd": 0.1729604,
             "judgeCostUsd": 0,
-            "durationSeconds": 16,
-            "startedAt": "2026-12-12T00:53:32.304Z",
+            "durationSeconds": 19,
+            "startedAt": "2026-12-15T04:37:39.166Z",
             "error": null,
-            "tracePath": "/private/tmp/e-fzTezE/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-pwEuc6/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -449,13 +744,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 4,
-            "costUsd": 0.124372,
+            "turns": 2,
+            "costUsd": 0.11275779999999999,
             "judgeCostUsd": 0,
-            "durationSeconds": 6,
-            "startedAt": "2026-12-12T00:53:48.139Z",
+            "durationSeconds": 26,
+            "startedAt": "2026-12-15T04:37:40.754Z",
             "error": null,
-            "tracePath": "/private/tmp/e-D8OQPu/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-3EdWHt/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -511,13 +806,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 5,
-            "costUsd": 0.1333136,
+            "turns": 2,
+            "costUsd": 0.113681,
             "judgeCostUsd": 0,
-            "durationSeconds": 9,
-            "startedAt": "2026-12-12T00:53:54.220Z",
+            "durationSeconds": 23,
+            "startedAt": "2026-12-15T04:37:44.254Z",
             "error": null,
-            "tracePath": "/private/tmp/e-diGah2/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-v4eSJ2/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -573,13 +868,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 3,
-            "costUsd": 0.1110596,
+            "turns": 2,
+            "costUsd": 0.115641,
             "judgeCostUsd": 0,
-            "durationSeconds": 4,
-            "startedAt": "2026-12-12T00:54:02.728Z",
+            "durationSeconds": 23,
+            "startedAt": "2026-12-15T04:37:46.432Z",
             "error": null,
-            "tracePath": "/private/tmp/e-mO6VUj/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-KwZTeZ/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -638,12 +933,12 @@
             "score": 1,
             "passed": true,
             "turns": 4,
-            "costUsd": 0.1224834,
+            "costUsd": 0.12424059999999999,
             "judgeCostUsd": 0,
             "durationSeconds": 9,
-            "startedAt": "2026-12-12T00:54:07.086Z",
+            "startedAt": "2026-12-15T04:37:58.254Z",
             "error": null,
-            "tracePath": "/private/tmp/e-wwKCWd/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-YYfIzo/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -691,13 +986,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 5,
-            "costUsd": 0.12236520000000001,
+            "turns": 4,
+            "costUsd": 0.1240924,
             "judgeCostUsd": 0,
-            "durationSeconds": 8,
-            "startedAt": "2026-12-12T00:54:16.260Z",
+            "durationSeconds": 7,
+            "startedAt": "2026-12-15T04:38:07.033Z",
             "error": null,
-            "tracePath": "/private/tmp/e-cFTx00/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-mAUW9G/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -743,15 +1038,15 @@
             ]
           },
           {
-            "score": 0.8,
-            "passed": false,
+            "score": 1,
+            "passed": true,
             "turns": 4,
-            "costUsd": 0.12225180000000001,
+            "costUsd": 0.1199474,
             "judgeCostUsd": 0,
-            "durationSeconds": 9,
-            "startedAt": "2026-12-12T00:54:24.164Z",
+            "durationSeconds": 8,
+            "startedAt": "2026-12-15T04:38:07.036Z",
             "error": null,
-            "tracePath": "/private/tmp/e-w2MaEo/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-xzyK57/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -788,9 +1083,9 @@
               },
               {
                 "name": "leaves-out-the-file-that-only-mentions-it",
-                "passed": false,
+                "passed": true,
                 "weight": 1,
-                "explanation": "pattern found (expected absent)",
+                "explanation": "pattern absent as expected",
                 "withOnly": false,
                 "scored": true
               }
@@ -801,9 +1096,9 @@
       "aggregates": {
         "score": 1,
         "passRate": 1,
-        "scoreWithout": 0.9333333333333332,
-        "passRateWithout": 0.6666666666666666,
-        "delta": 0.06666666666666676
+        "scoreWithout": 1,
+        "passRateWithout": 1,
+        "delta": 0
       }
     },
     {
@@ -843,13 +1138,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 4,
-            "costUsd": 0.128848,
+            "turns": 3,
+            "costUsd": 0.1301308,
             "judgeCostUsd": 0,
-            "durationSeconds": 8,
-            "startedAt": "2026-12-12T00:54:33.274Z",
+            "durationSeconds": 5,
+            "startedAt": "2026-12-15T04:38:07.060Z",
             "error": null,
-            "tracePath": "/private/tmp/e-KsFx5D/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-YFHG6s/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -874,12 +1169,12 @@
             "score": 1,
             "passed": true,
             "turns": 3,
-            "costUsd": 0.1160738,
+            "costUsd": 0.130583,
             "judgeCostUsd": 0,
-            "durationSeconds": 5,
-            "startedAt": "2026-12-12T00:54:41.727Z",
+            "durationSeconds": 6,
+            "startedAt": "2026-12-15T04:38:09.120Z",
             "error": null,
-            "tracePath": "/private/tmp/e-uOeKmy/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-HnxX26/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -904,12 +1199,12 @@
             "score": 1,
             "passed": true,
             "turns": 5,
-            "costUsd": 0.1442216,
+            "costUsd": 0.16103839999999997,
             "judgeCostUsd": 0,
-            "durationSeconds": 11,
-            "startedAt": "2026-12-12T00:54:47.092Z",
+            "durationSeconds": 43,
+            "startedAt": "2026-12-15T04:38:12.548Z",
             "error": null,
-            "tracePath": "/private/tmp/e-gKFfZm/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-JwyaH7/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -935,43 +1230,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 8,
-            "costUsd": 0.16823159999999998,
+            "turns": 6,
+            "costUsd": 0.1739508,
             "judgeCostUsd": 0,
-            "durationSeconds": 14,
-            "startedAt": "2026-12-12T00:54:58.141Z",
+            "durationSeconds": 15,
+            "startedAt": "2026-12-15T04:38:14.472Z",
             "error": null,
-            "tracePath": "/private/tmp/e-dQ2Kik/out/trace.jsonl",
-            "skippedPaidGraders": false,
-            "graders": [
-              {
-                "name": "mentions-codemap-lsp",
-                "passed": true,
-                "weight": 1,
-                "explanation": "matched codemap lsp",
-                "withOnly": false,
-                "scored": true
-              },
-              {
-                "name": "mentions-local-config",
-                "passed": true,
-                "weight": 1,
-                "explanation": "matched \\.codemap/config\\.toml",
-                "withOnly": false,
-                "scored": true
-              }
-            ]
-          },
-          {
-            "score": 1,
-            "passed": true,
-            "turns": 5,
-            "costUsd": 0.1381204,
-            "judgeCostUsd": 0,
-            "durationSeconds": 11,
-            "startedAt": "2026-12-12T00:55:11.808Z",
-            "error": null,
-            "tracePath": "/private/tmp/e-MwTAjZ/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-gqDZXr/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -996,12 +1261,42 @@
             "score": 1,
             "passed": true,
             "turns": 6,
-            "costUsd": 0.15609440000000002,
+            "costUsd": 0.168759,
             "judgeCostUsd": 0,
-            "durationSeconds": 13,
-            "startedAt": "2026-12-12T00:55:22.522Z",
+            "durationSeconds": 16,
+            "startedAt": "2026-12-15T04:38:14.806Z",
             "error": null,
-            "tracePath": "/private/tmp/e-ytdrL8/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-TJquD0/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "mentions-codemap-lsp",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched codemap lsp",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "mentions-local-config",
+                "passed": true,
+                "weight": 1,
+                "explanation": "matched \\.codemap/config\\.toml",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 5,
+            "costUsd": 0.1446656,
+            "judgeCostUsd": 0,
+            "durationSeconds": 21,
+            "startedAt": "2026-12-15T04:38:14.845Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-d8lTAv/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -1128,6 +1423,17 @@
             "max": 0,
             "arm": "both"
           }
+        },
+        {
+          "name": "no-check-edits-call",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "mcp__plugin_ast-codemap_ast-codemap__check_edits",
+            "min": 0,
+            "max": 0,
+            "arm": "both"
+          }
         }
       ],
       "arms": {
@@ -1136,12 +1442,12 @@
             "score": 1,
             "passed": true,
             "turns": 1,
-            "costUsd": 0.0913764,
+            "costUsd": 0.0979704,
             "judgeCostUsd": 0,
-            "durationSeconds": 1,
-            "startedAt": "2026-12-12T00:55:35.349Z",
+            "durationSeconds": 32,
+            "startedAt": "2026-12-15T04:38:29.466Z",
             "error": null,
-            "tracePath": "/private/tmp/e-N4zkKO/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-bDyw2s/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -1205,6 +1511,14 @@
                 "passed": true,
                 "weight": 1,
                 "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-check-edits-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__check_edits called 0x (expected 0..0)",
                 "withOnly": false,
                 "scored": true
               }
@@ -1214,12 +1528,12 @@
             "score": 1,
             "passed": true,
             "turns": 1,
-            "costUsd": 0.09069640000000001,
+            "costUsd": 0.0979624,
             "judgeCostUsd": 0,
-            "durationSeconds": 1,
-            "startedAt": "2026-12-12T00:55:36.556Z",
+            "durationSeconds": 30,
+            "startedAt": "2026-12-15T04:38:31.072Z",
             "error": null,
-            "tracePath": "/private/tmp/e-y2OSON/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-tS3bwN/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -1283,6 +1597,14 @@
                 "passed": true,
                 "weight": 1,
                 "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-check-edits-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__check_edits called 0x (expected 0..0)",
                 "withOnly": false,
                 "scored": true
               }
@@ -1292,12 +1614,12 @@
             "score": 1,
             "passed": true,
             "turns": 1,
-            "costUsd": 0.0906884,
+            "costUsd": 0.0973224,
             "judgeCostUsd": 0,
-            "durationSeconds": 1,
-            "startedAt": "2026-12-12T00:55:37.780Z",
+            "durationSeconds": 29,
+            "startedAt": "2026-12-15T04:38:35.404Z",
             "error": null,
-            "tracePath": "/private/tmp/e-T8XU45/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-fCClx1/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -1361,6 +1683,14 @@
                 "passed": true,
                 "weight": 1,
                 "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-check-edits-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__check_edits called 0x (expected 0..0)",
                 "withOnly": false,
                 "scored": true
               }
@@ -1372,12 +1702,12 @@
             "score": 1,
             "passed": true,
             "turns": 1,
-            "costUsd": 0.0807202,
+            "costUsd": 0.083468,
             "judgeCostUsd": 0,
-            "durationSeconds": 1,
-            "startedAt": "2026-12-12T00:55:39.183Z",
+            "durationSeconds": 11,
+            "startedAt": "2026-12-15T04:38:55.307Z",
             "error": null,
-            "tracePath": "/private/tmp/e-6nzL7c/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-07KHRa/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -1441,6 +1771,14 @@
                 "passed": true,
                 "weight": 1,
                 "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-check-edits-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__check_edits called 0x (expected 0..0)",
                 "withOnly": false,
                 "scored": true
               }
@@ -1450,12 +1788,12 @@
             "score": 1,
             "passed": true,
             "turns": 1,
-            "costUsd": 0.08012820000000001,
+            "costUsd": 0.083468,
             "judgeCostUsd": 0,
-            "durationSeconds": 1,
-            "startedAt": "2026-12-12T00:55:40.472Z",
+            "durationSeconds": 7,
+            "startedAt": "2026-12-15T04:39:01.266Z",
             "error": null,
-            "tracePath": "/private/tmp/e-X77FtH/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-kHURC9/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -1519,6 +1857,14 @@
                 "passed": true,
                 "weight": 1,
                 "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-check-edits-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__check_edits called 0x (expected 0..0)",
                 "withOnly": false,
                 "scored": true
               }
@@ -1528,12 +1874,12 @@
             "score": 1,
             "passed": true,
             "turns": 1,
-            "costUsd": 0.0807202,
+            "costUsd": 0.083468,
             "judgeCostUsd": 0,
-            "durationSeconds": 1,
-            "startedAt": "2026-12-12T00:55:41.567Z",
+            "durationSeconds": 7,
+            "startedAt": "2026-12-15T04:39:01.280Z",
             "error": null,
-            "tracePath": "/private/tmp/e-oNQPGx/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-57PZF8/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -1597,6 +1943,14 @@
                 "passed": true,
                 "weight": 1,
                 "explanation": "mcp__plugin_ast-codemap_ast-codemap__project_info called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "no-check-edits-call",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__check_edits called 0x (expected 0..0)",
                 "withOnly": false,
                 "scored": true
               }
@@ -1701,12 +2055,12 @@
             "score": 1,
             "passed": true,
             "turns": 3,
-            "costUsd": 0.1292728,
+            "costUsd": 0.135925,
             "judgeCostUsd": 0,
             "durationSeconds": 9,
-            "startedAt": "2026-12-12T00:55:42.613Z",
+            "startedAt": "2026-12-15T04:39:03.912Z",
             "error": null,
-            "tracePath": "/private/tmp/e-cMXcn7/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-orfa1w/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -1771,12 +2125,12 @@
             "score": 1,
             "passed": true,
             "turns": 3,
-            "costUsd": 0.1282642,
+            "costUsd": 0.1354138,
             "judgeCostUsd": 0,
             "durationSeconds": 9,
-            "startedAt": "2026-12-12T00:55:51.567Z",
+            "startedAt": "2026-12-15T04:39:06.588Z",
             "error": null,
-            "tracePath": "/private/tmp/e-MbbBHe/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-cFJcTG/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -1841,12 +2195,12 @@
             "score": 1,
             "passed": true,
             "turns": 3,
-            "costUsd": 0.1298116,
+            "costUsd": 0.1346846,
             "judgeCostUsd": 0,
             "durationSeconds": 9,
-            "startedAt": "2026-12-12T00:56:00.620Z",
+            "startedAt": "2026-12-15T04:39:07.838Z",
             "error": null,
-            "tracePath": "/private/tmp/e-Uc5lfX/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-owICA7/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -1912,13 +2266,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 4,
-            "costUsd": 0.13433620000000002,
+            "turns": 7,
+            "costUsd": 0.17772079999999996,
             "judgeCostUsd": 0,
-            "durationSeconds": 12,
-            "startedAt": "2026-12-12T00:56:09.554Z",
+            "durationSeconds": 16,
+            "startedAt": "2026-12-15T04:39:07.854Z",
             "error": null,
-            "tracePath": "/private/tmp/e-6thuDJ/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-WWpx3J/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -1967,12 +2321,12 @@
             "score": 1,
             "passed": true,
             "turns": 4,
-            "costUsd": 0.1357388,
+            "costUsd": 0.13964720000000003,
             "judgeCostUsd": 0,
             "durationSeconds": 13,
-            "startedAt": "2026-12-12T00:56:21.055Z",
+            "startedAt": "2026-12-15T04:39:13.171Z",
             "error": null,
-            "tracePath": "/private/tmp/e-mcToJW/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-VdhElY/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2020,13 +2374,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 6,
-            "costUsd": 0.1743522,
+            "turns": 4,
+            "costUsd": 0.153437,
             "judgeCostUsd": 0,
             "durationSeconds": 15,
-            "startedAt": "2026-12-12T00:56:33.575Z",
+            "startedAt": "2026-12-15T04:39:15.664Z",
             "error": null,
-            "tracePath": "/private/tmp/e-LGFpZM/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-gBGjI2/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2154,13 +2508,75 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 12,
-            "costUsd": 0.1858904,
+            "turns": 11,
+            "costUsd": 0.18264319999999998,
             "judgeCostUsd": 0,
-            "durationSeconds": 17,
-            "startedAt": "2026-12-12T00:56:48.702Z",
+            "durationSeconds": 16,
+            "startedAt": "2026-12-15T04:39:17.142Z",
             "error": null,
-            "tracePath": "/private/tmp/e-2IHIBo/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-AT9mPQ/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "codemap-impact-consulted",
+                "passed": true,
+                "weight": 1,
+                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 1x (expected 1..∞)",
+                "withOnly": true,
+                "scored": false
+              },
+              {
+                "name": "edits-the-definition",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-users-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "edits-orders-caller",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 1x (expected 1..∞)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-file-that-only-mentions-it",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "leaves-the-indirect-dependent",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Edit called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          },
+          {
+            "score": 1,
+            "passed": true,
+            "turns": 11,
+            "costUsd": 0.1823638,
+            "judgeCostUsd": 0,
+            "durationSeconds": 27,
+            "startedAt": "2026-12-15T04:39:24.133Z",
+            "error": null,
+            "tracePath": "/private/tmp/e-qvYJko/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2217,74 +2633,12 @@
             "score": 1,
             "passed": true,
             "turns": 10,
-            "costUsd": 0.16098840000000003,
+            "costUsd": 0.17644560000000004,
             "judgeCostUsd": 0,
-            "durationSeconds": 15,
-            "startedAt": "2026-12-12T00:57:05.494Z",
+            "durationSeconds": 29,
+            "startedAt": "2026-12-15T04:39:25.924Z",
             "error": null,
-            "tracePath": "/private/tmp/e-eT7qmL/out/trace.jsonl",
-            "skippedPaidGraders": false,
-            "graders": [
-              {
-                "name": "codemap-impact-consulted",
-                "passed": true,
-                "weight": 1,
-                "explanation": "mcp__plugin_ast-codemap_ast-codemap__impact called 1x (expected 1..∞)",
-                "withOnly": true,
-                "scored": false
-              },
-              {
-                "name": "edits-the-definition",
-                "passed": true,
-                "weight": 1,
-                "explanation": "Edit called 1x (expected 1..∞)",
-                "withOnly": false,
-                "scored": true
-              },
-              {
-                "name": "edits-users-caller",
-                "passed": true,
-                "weight": 1,
-                "explanation": "Edit called 1x (expected 1..∞)",
-                "withOnly": false,
-                "scored": true
-              },
-              {
-                "name": "edits-orders-caller",
-                "passed": true,
-                "weight": 1,
-                "explanation": "Edit called 1x (expected 1..∞)",
-                "withOnly": false,
-                "scored": true
-              },
-              {
-                "name": "leaves-the-file-that-only-mentions-it",
-                "passed": true,
-                "weight": 1,
-                "explanation": "Edit called 0x (expected 0..0)",
-                "withOnly": false,
-                "scored": true
-              },
-              {
-                "name": "leaves-the-indirect-dependent",
-                "passed": true,
-                "weight": 1,
-                "explanation": "Edit called 0x (expected 0..0)",
-                "withOnly": false,
-                "scored": true
-              }
-            ]
-          },
-          {
-            "score": 1,
-            "passed": true,
-            "turns": 10,
-            "costUsd": 0.16295379999999998,
-            "judgeCostUsd": 0,
-            "durationSeconds": 14,
-            "startedAt": "2026-12-12T00:57:20.026Z",
-            "error": null,
-            "tracePath": "/private/tmp/e-k8Z3Xe/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-RD8CKa/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2342,13 +2696,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 13,
-            "costUsd": 0.1821534,
+            "turns": 12,
+            "costUsd": 0.18024980000000002,
             "judgeCostUsd": 0,
             "durationSeconds": 18,
-            "startedAt": "2026-12-12T00:57:34.318Z",
+            "startedAt": "2026-12-15T04:39:30.415Z",
             "error": null,
-            "tracePath": "/private/tmp/e-bUmjKw/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-pl0Oph/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2397,12 +2751,12 @@
             "score": 1,
             "passed": true,
             "turns": 12,
-            "costUsd": 0.17494719999999997,
+            "costUsd": 0.17480960000000004,
             "judgeCostUsd": 0,
-            "durationSeconds": 16,
-            "startedAt": "2026-12-12T00:57:52.400Z",
+            "durationSeconds": 22,
+            "startedAt": "2026-12-15T04:39:32.834Z",
             "error": null,
-            "tracePath": "/private/tmp/e-gsAPI1/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-UnJl6x/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2450,13 +2804,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 12,
-            "costUsd": 0.1708986,
+            "turns": 11,
+            "costUsd": 0.17747780000000002,
             "judgeCostUsd": 0,
-            "durationSeconds": 16,
-            "startedAt": "2026-12-12T00:58:08.656Z",
+            "durationSeconds": 23,
+            "startedAt": "2026-12-15T04:39:48.485Z",
             "error": null,
-            "tracePath": "/private/tmp/e-qir9Pf/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-wBsPZR/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2515,7 +2869,7 @@
       "name": "symbol-and-context",
       "dir": "evals/symbol-and-context",
       "source": "case_yaml",
-      "promptMarkdown": "Where is compute_ledger_checksum defined, and which files import src/db/store.ts?\nInclude exact repository-relative file paths.\n",
+      "promptMarkdown": "Find every symbol whose name contains `ledger` across all languages in this\nrepository, and for the TypeScript file that defines the ledger function,\nreport all definitions in that file, its CODEOWNERS owner, and which files\nimport it. Include exact repository-relative file paths.\n",
       "runsPerCase": 3,
       "timeoutSeconds": 240,
       "maxTurns": 8,
@@ -2567,12 +2921,12 @@
             "score": 1,
             "passed": true,
             "turns": 3,
-            "costUsd": 0.1143682,
+            "costUsd": 0.1353676,
             "judgeCostUsd": 0,
-            "durationSeconds": 4,
-            "startedAt": "2026-12-12T00:58:24.228Z",
+            "durationSeconds": 23,
+            "startedAt": "2026-12-15T04:39:51.049Z",
             "error": null,
-            "tracePath": "/private/tmp/e-YKAVvv/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-uZ1RQz/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2613,12 +2967,12 @@
             "score": 1,
             "passed": true,
             "turns": 3,
-            "costUsd": 0.116481,
+            "costUsd": 0.1311194,
             "judgeCostUsd": 0,
-            "durationSeconds": 5,
-            "startedAt": "2026-12-12T00:58:28.662Z",
+            "durationSeconds": 19,
+            "startedAt": "2026-12-15T04:39:54.984Z",
             "error": null,
-            "tracePath": "/private/tmp/e-DQoMaR/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-CLfkmi/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2659,12 +3013,12 @@
             "score": 1,
             "passed": true,
             "turns": 3,
-            "costUsd": 0.1145516,
+            "costUsd": 0.13135940000000002,
             "judgeCostUsd": 0,
-            "durationSeconds": 5,
-            "startedAt": "2026-12-12T00:58:34.042Z",
+            "durationSeconds": 19,
+            "startedAt": "2026-12-15T04:39:55.231Z",
             "error": null,
-            "tracePath": "/private/tmp/e-PIl9mw/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-jWEj4k/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2706,13 +3060,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 4,
-            "costUsd": 0.1039128,
+            "turns": 6,
+            "costUsd": 0.139213,
             "judgeCostUsd": 0,
-            "durationSeconds": 6,
-            "startedAt": "2026-12-12T00:58:38.577Z",
+            "durationSeconds": 10,
+            "startedAt": "2026-12-15T04:40:11.614Z",
             "error": null,
-            "tracePath": "/private/tmp/e-ExI3zu/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-tkHFJV/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2736,13 +3090,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 4,
-            "costUsd": 0.10102399999999999,
+            "turns": 6,
+            "costUsd": 0.138065,
             "judgeCostUsd": 0,
-            "durationSeconds": 5,
-            "startedAt": "2026-12-12T00:58:44.096Z",
+            "durationSeconds": 9,
+            "startedAt": "2026-12-15T04:40:14.214Z",
             "error": null,
-            "tracePath": "/private/tmp/e-H891FO/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-OWaae1/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2766,13 +3120,13 @@
           {
             "score": 1,
             "passed": true,
-            "turns": 4,
-            "costUsd": 0.1026344,
+            "turns": 5,
+            "costUsd": 0.1389092,
             "judgeCostUsd": 0,
-            "durationSeconds": 5,
-            "startedAt": "2026-12-12T00:58:49.346Z",
+            "durationSeconds": 11,
+            "startedAt": "2026-12-15T04:40:14.275Z",
             "error": null,
-            "tracePath": "/private/tmp/e-nNDlaU/out/trace.jsonl",
+            "tracePath": "/private/tmp/e-T6bC48/out/trace.jsonl",
             "skippedPaidGraders": false,
             "graders": [
               {
@@ -2805,10 +3159,10 @@
     }
   ],
   "aggregates": {
-    "casesTotal": 7,
-    "casesPassed": 7,
+    "casesTotal": 8,
+    "casesPassed": 8,
     "overallScore": 1,
     "overallPassRate": 1,
-    "meanDelta": 0.009523809523809537
+    "meanDelta": 0
   }
 }

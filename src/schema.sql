@@ -35,10 +35,13 @@ CREATE TABLE IF NOT EXISTS symbols (
     line      INTEGER NOT NULL,
     end_line  INTEGER NOT NULL,
     exported  INTEGER NOT NULL,
-    signature TEXT NOT NULL
+    signature TEXT NOT NULL,
+    body_hash TEXT NOT NULL DEFAULT ''
 ) STRICT;
 CREATE INDEX IF NOT EXISTS symbols_file ON symbols(file_id);
 CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name);
+CREATE INDEX IF NOT EXISTS symbols_exported_nocase ON symbols(name COLLATE NOCASE) WHERE exported = 1;
+CREATE INDEX IF NOT EXISTS symbols_body_hash ON symbols(body_hash) WHERE body_hash != '';
 
 CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
     name, content = 'symbols', content_rowid = 'id', tokenize = 'trigram'
@@ -94,6 +97,15 @@ CREATE TABLE IF NOT EXISTS go_items (
     line    INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS go_items_file ON go_items(file_id);
+
+CREATE TABLE IF NOT EXISTS indirections (
+    file_id   INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    kind      TEXT NOT NULL,
+    name      TEXT NOT NULL,
+    specifier TEXT NOT NULL,
+    line      INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS indirections_file ON indirections(file_id);
 
 CREATE TABLE IF NOT EXISTS file_revs (
     path       TEXT PRIMARY KEY,

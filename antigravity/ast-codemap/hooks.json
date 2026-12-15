@@ -8,6 +8,79 @@
       }
     ]
   },
+  "ast-codemap-pre-invocation": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./scripts/codemap hook --agent antigravity pre-invocation",
+        "timeout": 15
+      }
+    ]
+  },
+  "ast-codemap-pre-edit": {
+    "PreToolUse": [
+      {
+        "matcher": "edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/codemap hook --agent antigravity pre-edit",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/codemap hook --agent antigravity pre-edit",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/codemap hook --agent antigravity pre-edit",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "call_mcp_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/codemap hook --agent antigravity pre-edit",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "invoke_subagent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/codemap hook --agent antigravity pre-edit",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp_.*$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/codemap hook --agent antigravity pre-edit",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
   "ast-codemap-post-edit": {
     "PostToolUse": [
       {

@@ -40,7 +40,7 @@ questions:
   - id: index-location
     question: Where does ast-codemap store its index, and is it committed?
     expected:
-      - in the .codemap/ directory at the work-tree root, as a SQLite database (index-v8.sqlite3)
+      - in the .codemap/ directory at the work-tree root, as a SQLite database (index-v10.sqlite3)
       - .codemap/ has a .gitignore that ignores everything in it, so nothing is committed
     routes:
       - /configuration
@@ -115,10 +115,10 @@ questions:
       - /quickstart
       - /mcp-tools
       - /usage-guide
-  - id: benchmark-react-speed
-    question: How fast is ast-codemap on a large monorepo like facebook/react?
+  - id: benchmark-grafana-vscode-speed
+    question: How fast is ast-codemap on a large monorepo like grafana/grafana or microsoft/vscode?
     expected:
-      - the benchmarks page reads each Criterion median on facebook/react from docs/_generated/visual-widgets.json
+      - the benchmarks page reads each Criterion median on grafana/grafana from docs/_generated/visual-widgets.json
       - it lists the cold full sync, the unchanged resync, graph load and PageRank, SessionStart, the first and repeat pre-edit, and post-edit on an unchanged file
     routes:
       - /benchmarks

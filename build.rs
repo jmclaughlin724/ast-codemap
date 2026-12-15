@@ -13,6 +13,7 @@ const MANIFEST_HOOK_SCHEMAS: [&str; 3] = [
 ];
 
 fn main() {
+    println!("cargo::rerun-if-changed=schemas");
     println!("cargo::rerun-if-changed=schemas/package.json");
     if let Err(message) = generate() {
         for line in message.lines() {

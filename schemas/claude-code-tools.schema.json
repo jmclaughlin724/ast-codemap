@@ -1,6 +1,169 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
+    "AgentInput": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "effort": {
+          "enum": ["low", "medium", "high", "xhigh", "max"],
+          "type": "string"
+        },
+        "isolation": {
+          "enum": ["worktree", "remote"],
+          "type": "string"
+        },
+        "mode": {
+          "enum": ["acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan"],
+          "type": "string"
+        },
+        "model": {
+          "enum": ["sonnet", "opus", "haiku", "fable"],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "run_in_background": {
+          "type": "boolean"
+        },
+        "subagent_type": {
+          "type": "string"
+        },
+        "team_name": {
+          "type": "string"
+        }
+      },
+      "required": ["description", "prompt"],
+      "type": "object"
+    },
+    "AskUserQuestionInput": {
+      "properties": {
+        "annotations": {
+          "additionalProperties": {
+            "properties": {
+              "notes": {
+                "type": "string"
+              },
+              "preview": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "answers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "metadata": {
+          "properties": {
+            "source": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "questions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "properties": {
+              "header": {
+                "type": "string"
+              },
+              "multiSelect": {
+                "type": "boolean"
+              },
+              "options": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 4,
+                "items": {
+                  "properties": {
+                    "description": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "preview": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["label", "description"],
+                  "type": "object"
+                }
+              },
+              "question": {
+                "type": "string"
+              }
+            },
+            "required": ["question", "header", "options", "multiSelect"],
+            "type": "object"
+          }
+        }
+      },
+      "required": ["questions"],
+      "type": "object"
+    },
+    "BashInput": {
+      "properties": {
+        "allowed_domains": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "type": "string"
+        },
+        "dangerouslyDisableSandbox": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "run_in_background": {
+          "type": "boolean"
+        },
+        "timeout": {
+          "type": "number"
+        }
+      },
+      "required": ["command"],
+      "type": "object"
+    },
+    "ExitPlanModeInput": {
+      "additionalProperties": {},
+      "properties": {
+        "allowedPrompts": {
+          "items": {
+            "properties": {
+              "prompt": {
+                "type": "string"
+              },
+              "tool": {
+                "const": "Bash",
+                "type": "string"
+              }
+            },
+            "required": ["tool", "prompt"],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "FileEditInput": {
       "properties": {
         "file_path": {
@@ -31,6 +194,106 @@
       "required": ["file_path", "content"],
       "type": "object"
     },
+    "GlobInput": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        }
+      },
+      "required": ["pattern"],
+      "type": "object"
+    },
+    "GrepInput": {
+      "properties": {
+        "-A": {
+          "type": "number"
+        },
+        "-B": {
+          "type": "number"
+        },
+        "-C": {
+          "type": "number"
+        },
+        "-i": {
+          "type": "boolean"
+        },
+        "-n": {
+          "type": "boolean"
+        },
+        "-o": {
+          "type": "boolean"
+        },
+        "context": {
+          "type": "number"
+        },
+        "glob": {
+          "type": "string"
+        },
+        "head_limit": {
+          "type": "number"
+        },
+        "multiline": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "output_mode": {
+          "enum": ["content", "files_with_matches", "count"],
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": ["pattern"],
+      "type": "object"
+    },
+    "MonitorInput": {
+      "properties": {
+        "allowed_domains": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "timeout_ms": {
+          "type": "number"
+        },
+        "ws": {
+          "properties": {
+            "protocols": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": ["url"],
+          "type": "object"
+        }
+      },
+      "required": ["description", "timeout_ms"],
+      "type": "object"
+    },
     "NotebookEditInput": {
       "properties": {
         "cell_id": {
@@ -52,6 +315,33 @@
         }
       },
       "required": ["notebook_path", "new_source"],
+      "type": "object"
+    },
+    "WorkflowInput": {
+      "properties": {
+        "args": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "resumeFromRunId": {
+          "type": "string"
+        },
+        "script": {
+          "type": "string"
+        },
+        "scriptPath": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
       "type": "object"
     }
   }

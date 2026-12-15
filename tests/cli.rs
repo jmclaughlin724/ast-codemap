@@ -11,12 +11,13 @@ use codemap::{
     generated::{
         antigravity_hooks::{
             AntigravityInjectStep, AntigravityPostInvocationOutput, AntigravityPostToolUseOutput,
-            AntigravitySessionStartOutput,
+            AntigravityPreInvocationOutput, AntigravityPreToolUseDecision,
+            AntigravityPreToolUseOutput, AntigravitySessionStartOutput,
         },
         antigravity_hooks_manifest::{AntigravityCommandHook, AntigravityHooksManifest},
         claude_code_hooks::{
             ExitReason, FileChangedHookInput, FileChangedHookInputEvent,
-            FileChangedHookInputHookEventName, PostToolUseHookInput,
+            FileChangedHookInputHookEventName, HookPermissionDecision, PostToolUseHookInput,
             PostToolUseHookInputHookEventName, PostToolUseHookSpecificOutputHookEventName,
             PreToolUseHookInput, PreToolUseHookInputHookEventName,
             PreToolUseHookSpecificOutputHookEventName, SessionEndHookInput,
@@ -233,6 +234,14 @@ fn claude_session_start(cwd: &Path, session_id: &str) -> SessionStartHookInput {
 }
 
 fn claude_pre_edit(cwd: &Path, session_id: &str, file_path: &Path) -> Result<PreToolUseHookInput> {
+    let sample = match std::fs::read_to_string(file_path) {
+        Ok(text) => text
+            .lines()
+            .find(|l| !l.is_empty())
+            .map_or_else(|| "a".to_string(), str::to_string),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => "a".to_string(),
+        Err(err) => return Err(err.into()),
+    };
     Ok(PreToolUseHookInput {
         agent_id: None,
         agent_type: None,
@@ -247,8 +256,8 @@ fn claude_pre_edit(cwd: &Path, session_id: &str, file_path: &Path) -> Result<Pre
         session_id: session_id.to_string(),
         tool_input: serde_json::to_value(FileEditInput {
             file_path: file_path.display().to_string(),
-            new_string: "b".to_string(),
-            old_string: "a".to_string(),
+            new_string: sample.clone(),
+            old_string: sample,
             replace_all: None,
         })?,
         tool_name: "Edit".to_string(),
@@ -381,6 +390,7 @@ fn typescript_diagnostics_distinguish_load_time_cycles_boundaries_and_unresolved
             from: "src/ui/view.ts".to_string(),
             to: "src/db/query.ts".to_string(),
             line: 1,
+            chain: Vec::new(),
         }]
     {
         bail!(
@@ -666,9 +676,9 @@ fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
     };
     let _ = f.claude_hook("post-edit", &edit)?;
     let after_hook = index(&rebuilt)?;
-    if after_hook != (1, files) {
+    if after_hook != (files, files) {
         bail!(
-            "the rebuilt binary must extract the one row the original binary's hook wrote, got {after_hook:?}"
+            "the rebuilt binary must re-extract all {files} rows after the original binary's post-edit hook synced with its extractor stamp, got {after_hook:?}"
         );
     }
     Ok(())
@@ -1105,6 +1115,7 @@ fn go_imports_cycles_boundaries_tests_and_manifest_metadata() -> Result<()> {
             from: "internal/auth/token.go".to_string(),
             to: "internal/db/db.go".to_string(),
             line: 3,
+            chain: Vec::new(),
         }]
     {
         bail!(
@@ -1332,12 +1343,25 @@ fn init_local_mode_and_partial_config_and_graceful_malformed_config_hooks() -> R
     if sub.watch_paths != [config.clone()] {
         bail!("the watch must name {config}, got {:?}", sub.watch_paths);
     }
-    let pre = f.claude_hook(
-        "pre-edit",
-        &claude_pre_edit(&root, "s1", &root.join("a.ts"))?,
-    )?;
-    if pre.is_some() {
-        bail!("malformed config pre-edit must stay silent, got {pre:?}");
+    let pre = f
+        .claude_hook(
+            "pre-edit",
+            &claude_pre_edit(&root, "s1", &root.join("a.ts"))?,
+        )?
+        .ok_or_else(|| anyhow!("malformed config pre-edit must fail closed with deny"))?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(pre_out)) =
+        pre.hook_specific_output
+    else {
+        bail!("expected PreToolUseHookSpecificOutput, got {pre:?}");
+    };
+    if pre_out.permission_decision != Some(HookPermissionDecision::Deny)
+        || !pre_out
+            .permission_decision_reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains(".codemap.toml is invalid")
+    {
+        bail!("malformed config pre-edit must deny non-config edits: {pre_out:?}");
     }
     Ok(())
 }
@@ -1968,7 +1992,7 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
         bail!("unexpected hookEventName: {:?}", post.hook_event_name);
     }
     let context = post.additional_context.as_deref().unwrap_or_default();
-    if !context.contains("line 3: import \"./nope\" does not resolve") {
+    if !context.contains("src/ui/view.ts:3: import \"./nope\" does not resolve") {
         bail!("missing new problem in context: {context}");
     }
     if context.contains("./missing") || context.contains("boundary") {
@@ -2014,33 +2038,75 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
     let claude: ClaudePluginHooksManifest = serde_json::from_str(&std::fs::read_to_string(
         root.join("claude/ast-codemap/hooks/hooks.json"),
     )?)?;
+    let claude_block_events = [
+        "PreToolUse",
+        "PreSkillShellCommand",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "ConfigChange",
+    ];
+    if !claude.hooks.contains_key("UserPromptExpansion") {
+        bail!("Claude hooks.json must register UserPromptExpansion");
+    }
     for (event, groups) in &claude.hooks {
         for group in groups {
             for entry in &group.hooks {
-                let ClaudePluginHooksManifestHooksValueItemHooksItem::Command {
-                    async_,
-                    async_rewake,
-                    on_failure,
-                    ..
-                } = entry
-                else {
-                    bail!("Claude hook {event} must use command handlers");
+                let (on_failure, is_async) = match entry {
+                    ClaudePluginHooksManifestHooksValueItemHooksItem::Command {
+                        async_,
+                        async_rewake,
+                        on_failure,
+                        ..
+                    } => (
+                        *on_failure,
+                        *async_ == Some(true) || *async_rewake == Some(true),
+                    ),
+                    ClaudePluginHooksManifestHooksValueItemHooksItem::McpTool {
+                        server,
+                        tool,
+                        on_failure,
+                        ..
+                    } => {
+                        if server != "plugin:ast-codemap:ast-codemap" || tool != "hook_evaluate" {
+                            bail!("unexpected Claude mcp_tool target on {event}: {server}/{tool}");
+                        }
+                        (*on_failure, false)
+                    }
+                    other => bail!("unexpected Claude hook handler on {event}: {other:?}"),
                 };
-                if event == "PostToolUse" {
-                    if *on_failure
+                let expects_block = claude_block_events.contains(&event.as_str());
+                if expects_block {
+                    if on_failure
                         != Some(ClaudePluginHooksManifestHooksValueItemHooksItemOnFailure::Block)
                     {
-                        bail!("Claude PostToolUse must set onFailure: block: {group:?}");
+                        bail!("Claude {event} must set onFailure: block: {group:?}");
                     }
-                } else if *on_failure
+                } else if on_failure
                     == Some(ClaudePluginHooksManifestHooksValueItemHooksItemOnFailure::Block)
                 {
                     bail!("Claude {event} must not set onFailure: block: {group:?}");
                 }
-                if (*async_ == Some(true) || *async_rewake == Some(true)) && on_failure.is_some() {
+                if is_async && on_failure.is_some() {
                     bail!("Claude async hook {event} must not set onFailure: {group:?}");
                 }
             }
+        }
+    }
+
+    let claude_pre_matchers: Vec<&str> = claude
+        .hooks
+        .get("PreToolUse")
+        .into_iter()
+        .flatten()
+        .filter_map(|group| group.matcher.as_deref())
+        .collect();
+    for want in [
+        "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor",
+        "Grep|Glob|Agent|ExitPlanMode|AskUserQuestion|Workflow",
+        "^mcp__(?!plugin_ast-codemap_ast-codemap__).*$",
+    ] {
+        if !claude_pre_matchers.contains(&want) {
+            bail!("Claude PreToolUse must match {want}: {claude_pre_matchers:?}");
         }
     }
 
@@ -2053,8 +2119,30 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
         .iter()
         .filter_map(|group| group.matcher.as_deref())
         .collect();
-    if codex_pre_matchers != ["apply_patch"] {
-        bail!("Codex pre-edit must match literal apply_patch: {codex_pre_matchers:?}");
+    for want in ["apply_patch", "Bash", "spawn_agent", "^mcp__.*$"] {
+        if !codex_pre_matchers.contains(&want) {
+            bail!("Codex pre-edit must match {want}: {codex_pre_matchers:?}");
+        }
+    }
+    for (event, groups) in [
+        ("UserPromptSubmit", &codex.hooks.user_prompt_submit),
+        ("SubagentStart", &codex.hooks.subagent_start),
+        ("PreCompact", &codex.hooks.pre_compact),
+        ("PostCompact", &codex.hooks.post_compact),
+    ] {
+        if groups.is_empty() {
+            bail!("Codex {event} must be configured");
+        }
+        for group in groups {
+            for entry in &group.hooks {
+                let HookHandlerConfig::McpTool { server, tool, .. } = entry else {
+                    bail!("Codex {event} must use mcp_tool handler: {entry:?}");
+                };
+                if server != "ast-codemap" || tool != "hook_evaluate" {
+                    bail!("unexpected Codex mcp_tool target on {event}: {server}/{tool}");
+                }
+            }
+        }
     }
     let codex_post_matchers: Vec<&str> = codex
         .hooks
@@ -2067,22 +2155,33 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
             bail!("Codex post-edit must match {want}: {codex_post_matchers:?}");
         }
     }
-    for group in &codex.hooks.post_tool_use {
-        for entry in &group.hooks {
-            let HookHandlerConfig::Command {
-                on_failure, async_, ..
-            } = entry
-            else {
-                bail!("Codex PostToolUse must use command handlers");
-            };
-            if *async_ || *on_failure != Some(HookFailurePolicy::Block) {
-                bail!("Codex PostToolUse must be synchronous with onFailure: block: {group:?}");
+    for (event, groups) in [
+        ("PreToolUse", &codex.hooks.pre_tool_use),
+        ("PostToolUse", &codex.hooks.post_tool_use),
+    ] {
+        if groups.is_empty() {
+            bail!("Codex {event} must be configured");
+        }
+        for group in groups {
+            for entry in &group.hooks {
+                let HookHandlerConfig::Command {
+                    on_failure, async_, ..
+                } = entry
+                else {
+                    bail!("Codex {event} must use command handlers");
+                };
+                if *async_ || *on_failure != Some(HookFailurePolicy::Block) {
+                    bail!("Codex {event} must be synchronous with onFailure: block: {group:?}");
+                }
             }
         }
     }
     for (event, groups) in [
         ("SessionStart", &codex.hooks.session_start),
-        ("PreToolUse", &codex.hooks.pre_tool_use),
+        ("UserPromptSubmit", &codex.hooks.user_prompt_submit),
+        ("SubagentStart", &codex.hooks.subagent_start),
+        ("PreCompact", &codex.hooks.pre_compact),
+        ("PostCompact", &codex.hooks.post_compact),
         ("SessionEnd", &codex.hooks.session_end),
     ] {
         for group in groups {
@@ -2116,15 +2215,26 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
         .0
         .values()
         .any(|spec| !spec.session_start.is_empty());
+    let has_pre_invocation = antigravity
+        .0
+        .values()
+        .any(|spec| !spec.pre_invocation.is_empty());
     let has_post_invocation = antigravity
         .0
         .values()
         .any(|spec| !spec.post_invocation.is_empty());
-    if !has_session_start || !has_post_invocation {
+    if !has_session_start || !has_pre_invocation || !has_post_invocation {
         bail!(
-            "Antigravity hooks.json must declare both SessionStart and PostInvocation: {antigravity:?}"
+            "Antigravity hooks.json must declare SessionStart, PreInvocation, and PostInvocation: {antigravity:?}"
         );
     }
+    let antigravity_pre: Vec<&str> = antigravity
+        .0
+        .values()
+        .flat_map(|spec| &spec.pre_tool_use)
+        .filter(|group| group.hooks.iter().any(|h| h.command.ends_with(" pre-edit")))
+        .map(|group| group.matcher.as_str())
+        .collect();
     let antigravity_post: Vec<&str> = antigravity
         .0
         .values()
@@ -2144,6 +2254,9 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
         "call_mcp_tool",
         "^mcp_.*$",
     ] {
+        if !antigravity_pre.contains(&want) {
+            bail!("Antigravity pre-edit must match {want}: {antigravity_pre:?}");
+        }
         if !antigravity_post.contains(&want) {
             bail!("Antigravity post-edit must match {want}: {antigravity_post:?}");
         }
@@ -2968,8 +3081,10 @@ fn mcp_server_lists_read_only_tools_and_returns_structured_content() -> Result<(
     names.sort_unstable();
     if names
         != vec![
+            "check_edits",
             "diagnostics",
             "file_context",
+            "hook_evaluate",
             "impact",
             "ownership",
             "project_info",
@@ -3324,7 +3439,10 @@ fn jest_extglob_repetition_static_config_and_dynamic_config_note() -> Result<()>
 #[test]
 fn codex_apply_patch_cli_covers_add_delete_update_move_and_quoted_hunk_markers() -> Result<()> {
     let f = Fixture::new()?;
-    f.write("src/keep.ts", "export const keep = 1;\n")?;
+    f.write(
+        "src/keep.ts",
+        "export const keep = 1;\nexport const marker = \"*** Update File: src/fake.ts\";\n",
+    )?;
     f.write("src/drop.ts", "export const dropVal = 2;\n")?;
     f.write("src/fake.ts", "export const fake = 3;\n")?;
     f.write(
@@ -3339,15 +3457,13 @@ fn codex_apply_patch_cli_covers_add_delete_update_move_and_quoted_hunk_markers()
         "*** Begin Patch\n",
         "*** Add File: src/added.ts\n",
         "+export const added = 4;\n",
-        "+\n",
-        "+*** Delete File: src/fake.ts\n",
+        "+export const quoted = \"*** Delete File: src/fake.ts\";\n",
         "*** Update File: src/keep.ts\n",
         "*** Move to: src/moved.ts\n",
         "@@\n",
         "-export const keep = 1;\n",
         "+export const keep = 10;\n",
-        " \n",
-        " *** Update File: src/fake.ts\n",
+        " export const marker = \"*** Update File: src/fake.ts\";\n",
         "*** Delete File: src/drop.ts\n",
         "*** End Patch\n",
     );
@@ -3583,9 +3699,7 @@ fn codex_hook_adapter_matches_strict_codex_wire_format() -> Result<()> {
         .hook_specific_output
         .and_then(|o| o.additional_context)
         .unwrap_or_default();
-    if !context.contains("the edit to src/a.ts added import problems")
-        || !context.contains("./does-not-exist")
-    {
+    if !context.contains("src/a.ts:1") || !context.contains("./does-not-exist") {
         bail!("apply_patch post-edit must report the import it broke, got {context:?}");
     }
     let diag: Diagnostics = f.json(&["diagnostics"])?;
@@ -3847,30 +3961,60 @@ fn docs_reference_is_current() -> Result<()> {
                 |m| format!("`{}`", m.replace('|', "\\|")),
             );
             for entry in &group.hooks {
-                if let ClaudePluginHooksManifestHooksValueItemHooksItem::Command {
-                    command,
-                    args,
-                    async_,
-                    on_failure,
-                    timeout,
-                    ..
-                } = entry
-                {
-                    hook_rows.push(vec![
-                        "Claude Code".to_string(),
-                        format!("`{event}`"),
-                        matcher.clone(),
-                        format_invocation(command, args),
-                        format_notes(
-                            *async_ == Some(true),
-                            false,
-                            *on_failure
-                                == Some(
-                                    ClaudePluginHooksManifestHooksValueItemHooksItemOnFailure::Block,
-                                ),
-                            timeout.map(|t| format!("{t}s")),
-                        ),
-                    ]);
+                match entry {
+                    ClaudePluginHooksManifestHooksValueItemHooksItem::Command {
+                        command,
+                        args,
+                        async_,
+                        on_failure,
+                        timeout,
+                        ..
+                    } => {
+                        hook_rows.push(vec![
+                            "Claude Code".to_string(),
+                            format!("`{event}`"),
+                            matcher.clone(),
+                            format_invocation(command, args),
+                            format_notes(
+                                *async_ == Some(true),
+                                false,
+                                *on_failure
+                                    == Some(
+                                        ClaudePluginHooksManifestHooksValueItemHooksItemOnFailure::Block,
+                                    ),
+                                timeout.map(|t| format!("{t}s")),
+                            ),
+                        ]);
+                    }
+                    ClaudePluginHooksManifestHooksValueItemHooksItem::McpTool {
+                        server,
+                        tool,
+                        input,
+                        on_failure,
+                        timeout,
+                        ..
+                    } => {
+                        let action = input
+                            .get("action")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("unknown");
+                        hook_rows.push(vec![
+                            "Claude Code".to_string(),
+                            format!("`{event}`"),
+                            matcher.clone(),
+                            format!("`mcp_tool {server}/{tool} ({action})`"),
+                            format_notes(
+                                false,
+                                false,
+                                *on_failure
+                                    == Some(
+                                        ClaudePluginHooksManifestHooksValueItemHooksItemOnFailure::Block,
+                                    ),
+                                timeout.map(|t| format!("{t}s")),
+                            ),
+                        ]);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -3879,11 +4023,15 @@ fn docs_reference_is_current() -> Result<()> {
     let codex_manifest: CodexPluginHooksManifest = serde_json::from_str(&std::fs::read_to_string(
         root.join("codex/ast-codemap/hooks/hooks.json"),
     )?)?;
-    let codex_events: [(&str, &[MatcherGroup]); 4] = [
+    let codex_events: [(&str, &[MatcherGroup]); 8] = [
+        ("PostCompact", &codex_manifest.hooks.post_compact),
         ("PostToolUse", &codex_manifest.hooks.post_tool_use),
+        ("PreCompact", &codex_manifest.hooks.pre_compact),
         ("PreToolUse", &codex_manifest.hooks.pre_tool_use),
         ("SessionEnd", &codex_manifest.hooks.session_end),
         ("SessionStart", &codex_manifest.hooks.session_start),
+        ("SubagentStart", &codex_manifest.hooks.subagent_start),
+        ("UserPromptSubmit", &codex_manifest.hooks.user_prompt_submit),
     ];
     for (event, groups) in codex_events {
         for group in groups {
@@ -3892,27 +4040,54 @@ fn docs_reference_is_current() -> Result<()> {
                 |m| format!("`{}`", m.replace('|', "\\|")),
             );
             for entry in &group.hooks {
-                if let HookHandlerConfig::Command {
-                    command,
-                    command_windows,
-                    async_,
-                    on_failure,
-                    timeout,
-                    ..
-                } = entry
-                {
-                    hook_rows.push(vec![
-                        "OpenAI Codex".to_string(),
-                        format!("`{event}`"),
-                        matcher.clone(),
-                        format_invocation(command, &[]),
-                        format_notes(
-                            *async_,
-                            command_windows.is_some(),
-                            *on_failure == Some(HookFailurePolicy::Block),
-                            timeout.map(|t| format!("{t}s")),
-                        ),
-                    ]);
+                match entry {
+                    HookHandlerConfig::Command {
+                        command,
+                        command_windows,
+                        async_,
+                        on_failure,
+                        timeout,
+                        ..
+                    } => {
+                        hook_rows.push(vec![
+                            "OpenAI Codex".to_string(),
+                            format!("`{event}`"),
+                            matcher.clone(),
+                            format_invocation(command, &[]),
+                            format_notes(
+                                *async_,
+                                command_windows.is_some(),
+                                *on_failure == Some(HookFailurePolicy::Block),
+                                timeout.map(|t| format!("{t}s")),
+                            ),
+                        ]);
+                    }
+                    HookHandlerConfig::McpTool {
+                        server,
+                        tool,
+                        input,
+                        on_failure,
+                        timeout,
+                        ..
+                    } => {
+                        let action = input
+                            .get("action")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("unknown");
+                        hook_rows.push(vec![
+                            "OpenAI Codex".to_string(),
+                            format!("`{event}`"),
+                            matcher.clone(),
+                            format!("`mcp_tool {server}/{tool} ({action})`"),
+                            format_notes(
+                                false,
+                                false,
+                                *on_failure == Some(HookFailurePolicy::Block),
+                                timeout.map(|t| format!("{t}s")),
+                            ),
+                        ]);
+                    }
+                    HookHandlerConfig::Prompt | HookHandlerConfig::Agent => {}
                 }
             }
         }
@@ -3936,6 +4111,18 @@ fn docs_reference_is_current() -> Result<()> {
             }
         };
     for (_, spec) in agy_entries {
+        for group in &spec.pre_tool_use {
+            let m = format!("`{}`", group.matcher.replace('|', "\\|"));
+            for entry in &group.hooks {
+                hook_rows.push(vec![
+                    "Google Antigravity".to_string(),
+                    "`PreToolUse`".to_string(),
+                    m.clone(),
+                    format_invocation(&entry.command, &[]),
+                    format_notes(false, false, false, entry.timeout.map(|t| format!("{t}s"))),
+                ]);
+            }
+        }
         for group in &spec.post_tool_use {
             let m = format!("`{}`", group.matcher.replace('|', "\\|"));
             for entry in &group.hooks {
@@ -3948,8 +4135,79 @@ fn docs_reference_is_current() -> Result<()> {
                 ]);
             }
         }
+        push_agy_direct(&mut hook_rows, "PreInvocation", &spec.pre_invocation);
         push_agy_direct(&mut hook_rows, "PostInvocation", &spec.post_invocation);
         push_agy_direct(&mut hook_rows, "SessionStart", &spec.session_start);
+    }
+
+    let hermes_manifest_raw = std::fs::read_to_string(root.join("hermes/ast-codemap/plugin.yaml"))?;
+    let mut section = "";
+    for raw_line in hermes_manifest_raw.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed == "provides_hooks:" {
+            section = "hooks";
+            continue;
+        }
+        if trimmed == "provides_middleware:" {
+            section = "middleware";
+            continue;
+        }
+        if !raw_line.starts_with(' ') && !trimmed.is_empty() {
+            section = "";
+            continue;
+        }
+        if let Some(item) = trimmed.strip_prefix("- ") {
+            if section == "hooks" {
+                let (matcher, invocation, notes) = match item {
+                    "pre_tool_call" => (
+                        "`write_file\\|patch\\|terminal\\|execute_code\\|search_files\\|delegate_task\\|mcp__*`",
+                        "`./scripts/codemap hook --agent hermes pre-edit`",
+                        "fail-closed `block` + divert",
+                    ),
+                    "transform_tool_result" => (
+                        "`write_file\\|patch\\|terminal\\|execute_code\\|mcp__*`",
+                        "`./scripts/codemap hook --agent hermes post-edit`",
+                        "appends diagnostics + emits event",
+                    ),
+                    "pre_llm_call" => (
+                        "—",
+                        "`./scripts/codemap hook --agent hermes user-prompt-submit`",
+                        "prompt + delegated-child context",
+                    ),
+                    "post_compaction" => (
+                        "—",
+                        "`./scripts/codemap hook --agent hermes post-compact`",
+                        "clears `hook_seen`",
+                    ),
+                    "on_session_start" => (
+                        "—",
+                        "`./scripts/codemap hook --agent hermes session-start`",
+                        "refreshes index briefing",
+                    ),
+                    "on_session_end" | "on_session_reset" => (
+                        "—",
+                        "`./scripts/codemap hook --agent hermes session-end`",
+                        "clears `hook_seen`",
+                    ),
+                    _ => ("—", "`hermes/ast-codemap/__init__.py`", "native hook"),
+                };
+                hook_rows.push(vec![
+                    "Nous Hermes Agent".to_string(),
+                    format!("`{item}`"),
+                    matcher.to_string(),
+                    invocation.to_string(),
+                    notes.to_string(),
+                ]);
+            } else if section == "middleware" {
+                hook_rows.push(vec![
+                    "Nous Hermes Agent".to_string(),
+                    format!("`middleware:{item}`"),
+                    "—".to_string(),
+                    "`hermes/ast-codemap/__init__.py`".to_string(),
+                    "native `PluginMiddleware`".to_string(),
+                ]);
+            }
+        }
     }
     expected.push(Generated {
         path: dir.join("_hooks_matrix.md"),
@@ -4338,11 +4596,28 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
     versioned_manifests.sort();
     json_manifests.sort();
 
-    if !versioned_manifests
-        .iter()
-        .any(|p| p == "hermes/ast-codemap/plugin.json")
+    for superseded in [
+        "hermes/ast-codemap/plugin.json",
+        "hermes/ast-codemap/mcp.json",
+    ] {
+        if root.join(superseded).exists() {
+            bail!("superseded Hermes portable manifest must not exist: {superseded}");
+        }
+    }
+    let hermes_yaml = std::fs::read_to_string(root.join("hermes/ast-codemap/plugin.yaml"))
+        .context("missing native hermes/ast-codemap/plugin.yaml")?;
+    if !hermes_yaml.contains("manifest_version: 2")
+        || !hermes_yaml.contains("api_version: 1")
+        || !hermes_yaml.contains(&format!("version: \"{version}\""))
     {
-        bail!("hermes/ast-codemap/plugin.json must be discovered and version-checked");
+        bail!(
+            "hermes/ast-codemap/plugin.yaml must declare manifest_version: 2, api_version: 1, and version: \"{version}\""
+        );
+    }
+    if !root.join("hermes/ast-codemap/__init__.py").is_file()
+        || !root.join("hermes/ast-codemap/desktop/plugin.js").is_file()
+    {
+        bail!("hermes/ast-codemap must provide __init__.py and desktop/plugin.js");
     }
     if !json_manifests
         .iter()
@@ -4567,9 +4842,6 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
             }
             if line.contains("codemap-interactive-demo.html") {
                 bail!("{rel}:{line_no} references retired `codemap-interactive-demo.html`: {line}");
-            }
-            if line.contains("PostToolUse` cycle") || line.contains("incremental cycle +") {
-                bail!("{rel}:{line_no} falsely claims `PostToolUse` checks import cycles: {line}");
             }
             if line.contains("hermes plugins install jmclaughlin724/ast-codemap")
                 && !line.contains(
@@ -5762,7 +6034,10 @@ fn check_js_ts_source(
         allocator::Allocator,
         ast::{
             AstKind,
-            ast::{Argument, Expression, ObjectPropertyKind, PropertyKey, TSType, TSTypeName},
+            ast::{
+                Argument, AssignmentTarget, BindingPattern, Expression, ObjectPropertyKind,
+                PropertyKey, SimpleAssignmentTarget, TSType, TSTypeName, VariableDeclarationKind,
+            },
         },
         parser::Parser,
         semantic::SemanticBuilder,
@@ -5851,6 +6126,23 @@ fn check_js_ts_source(
         .with_build_nodes(true)
         .build(&ret.program)
         .semantic;
+    let mut as_const_bindings: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
+    let is_const_as_expr = |expr: &Expression<'_>| -> bool {
+        let candidate = match expr {
+            Expression::TSSatisfiesExpression(sat) => &sat.expression,
+            other => other,
+        };
+        matches!(
+            candidate,
+            Expression::TSAsExpression(as_expr)
+                if matches!(
+                    &as_expr.type_annotation,
+                    TSType::TSTypeReference(tr)
+                        if matches!(&tr.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
+                )
+        )
+    };
     for node in semantic.nodes().iter() {
         match node.kind() {
             AstKind::TSTypePredicate(pred) => {
@@ -5869,6 +6161,78 @@ fn check_js_ts_source(
                         line,
                         format!("{rel}:{line}: type assertion `as T` disallowed"),
                     ));
+                } else {
+                    let mut parent_id = semantic.nodes().parent_id(node.id());
+                    if matches!(
+                        semantic.nodes().kind(parent_id),
+                        AstKind::TSSatisfiesExpression(_)
+                    ) {
+                        parent_id = semantic.nodes().parent_id(parent_id);
+                    }
+                    match semantic.nodes().kind(parent_id) {
+                        AstKind::VariableDeclarator(decl) => {
+                            let decl_parent = semantic.nodes().parent_id(parent_id);
+                            if let AstKind::VariableDeclaration(var_decl) =
+                                semantic.nodes().kind(decl_parent)
+                            {
+                                let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                                if var_decl.kind != VariableDeclarationKind::Const {
+                                    findings.push((
+                                        line,
+                                        format!(
+                                            "{rel}:{line}: `as const` on mutable binding disallowed"
+                                        ),
+                                    ));
+                                } else {
+                                    let is_module_level =
+                                        semantic.nodes().get_node(decl_parent).scope_id()
+                                            == semantic.scoping().root_scope_id();
+                                    if !is_module_level {
+                                        findings.push((
+                                            line,
+                                            format!(
+                                                "{rel}:{line}: non-module-level `as const` binding disallowed"
+                                            ),
+                                        ));
+                                    } else if let BindingPattern::BindingIdentifier(id) = &decl.id {
+                                        as_const_bindings.insert(id.name.to_string());
+                                    }
+                                }
+                            }
+                        }
+                        AstKind::ReturnStatement(_) => {
+                            if !matches!(&as_expr.expression, Expression::ArrayExpression(_)) {
+                                let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                                findings.push((
+                                    line,
+                                    format!(
+                                        "{rel}:{line}: return `as const` is allowed only for tuple returns"
+                                    ),
+                                ));
+                            }
+                        }
+                        AstKind::ArrowFunctionExpression(_) => {
+                            if !matches!(&as_expr.expression, Expression::ArrayExpression(_)) {
+                                let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                                findings.push((
+                                    line,
+                                    format!(
+                                        "{rel}:{line}: `as const` is allowed only on module-level lists/tables and tuple returns"
+                                    ),
+                                ));
+                            }
+                        }
+                        AstKind::CallExpression(_) | AstKind::ObjectProperty(_) => {}
+                        _ => {
+                            let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                            findings.push((
+                                line,
+                                format!(
+                                    "{rel}:{line}: `as const` is allowed only on module-level lists/tables and tuple returns"
+                                ),
+                            ));
+                        }
+                    }
                 }
             }
             AstKind::TSTypeAssertion(ta) => {
@@ -5887,14 +6251,10 @@ fn check_js_ts_source(
             }
             AstKind::VariableDeclarator(decl) => {
                 if decl.type_annotation.is_some()
-                    && let Some(Expression::TSAsExpression(as_expr)) = &decl.init
-                    && matches!(
-                        &as_expr.type_annotation,
-                        TSType::TSTypeReference(tr)
-                            if matches!(&tr.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
-                    )
+                    && let Some(init) = &decl.init
+                    && is_const_as_expr(init)
                 {
-                    let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                    let line = lines.line_of(usize::try_from(decl.span.start)?);
                     findings.push((
                         line,
                         format!("{rel}:{line}: redundant `as const` on annotated variable"),
@@ -5902,14 +6262,8 @@ fn check_js_ts_source(
                 }
             }
             AstKind::ObjectProperty(prop) => {
-                if let Expression::TSAsExpression(as_expr) = &prop.value
-                    && matches!(
-                        &as_expr.type_annotation,
-                        TSType::TSTypeReference(tr)
-                            if matches!(&tr.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
-                    )
-                {
-                    let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                if is_const_as_expr(&prop.value) {
+                    let line = lines.line_of(usize::try_from(prop.span.start)?);
                     findings.push((
                         line,
                         format!(
@@ -5939,12 +6293,17 @@ fn check_js_ts_source(
                     }
                 }
                 for arg in &call.arguments {
-                    if let Argument::TSAsExpression(as_expr) = arg
-                        && let TSType::TSTypeReference(tr) = &as_expr.type_annotation
-                        && let TSTypeName::IdentifierReference(id) = &tr.type_name
-                        && id.name == "const"
-                    {
-                        let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                    let is_const_arg = match arg {
+                        Argument::TSAsExpression(as_expr) => matches!(
+                            &as_expr.type_annotation,
+                            TSType::TSTypeReference(tr)
+                                if matches!(&tr.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
+                        ),
+                        Argument::TSSatisfiesExpression(sat) => is_const_as_expr(&sat.expression),
+                        _ => false,
+                    };
+                    if is_const_arg {
+                        let line = lines.line_of(usize::try_from(call.span.start)?);
                         findings.push((
                             line,
                             format!("{rel}:{line}: inline `as const` in call argument"),
@@ -5974,6 +6333,94 @@ fn check_js_ts_source(
                 findings.push((line, format!("{rel}:{line}: regex literal disallowed")));
             }
             _ => {}
+        }
+    }
+    if !as_const_bindings.is_empty() {
+        for node in semantic.nodes().iter() {
+            match node.kind() {
+                AstKind::AssignmentExpression(assign) => {
+                    let mutated = match &assign.left {
+                        AssignmentTarget::StaticMemberExpression(member) => match &member.object {
+                            Expression::Identifier(id) => Some(id.name.as_str()),
+                            _ => None,
+                        },
+                        AssignmentTarget::ComputedMemberExpression(member) => {
+                            match &member.object {
+                                Expression::Identifier(id) => Some(id.name.as_str()),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(name) = mutated
+                        && as_const_bindings.contains(name)
+                    {
+                        let line = lines.line_of(usize::try_from(assign.span.start)?);
+                        findings.push((
+                            line,
+                            format!(
+                                "{rel}:{line}: mutating `as const` binding `{name}` disallowed"
+                            ),
+                        ));
+                    }
+                }
+                AstKind::UpdateExpression(update) => {
+                    let mutated = match &update.argument {
+                        SimpleAssignmentTarget::StaticMemberExpression(member) => {
+                            match &member.object {
+                                Expression::Identifier(id) => Some(id.name.as_str()),
+                                _ => None,
+                            }
+                        }
+                        SimpleAssignmentTarget::ComputedMemberExpression(member) => {
+                            match &member.object {
+                                Expression::Identifier(id) => Some(id.name.as_str()),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(name) = mutated
+                        && as_const_bindings.contains(name)
+                    {
+                        let line = lines.line_of(usize::try_from(update.span.start)?);
+                        findings.push((
+                            line,
+                            format!(
+                                "{rel}:{line}: mutating `as const` binding `{name}` disallowed"
+                            ),
+                        ));
+                    }
+                }
+                AstKind::CallExpression(call) => {
+                    if let Expression::StaticMemberExpression(member) = &call.callee
+                        && let Expression::Identifier(id) = &member.object
+                        && as_const_bindings.contains(id.name.as_str())
+                        && matches!(
+                            member.property.name.as_str(),
+                            "push"
+                                | "pop"
+                                | "shift"
+                                | "unshift"
+                                | "splice"
+                                | "sort"
+                                | "reverse"
+                                | "fill"
+                                | "copyWithin"
+                        )
+                    {
+                        let line = lines.line_of(usize::try_from(call.span.start)?);
+                        findings.push((
+                            line,
+                            format!(
+                                "{rel}:{line}: mutating `as const` binding `{}` via `.{}()` disallowed",
+                                id.name, member.property.name
+                            ),
+                        ));
+                    }
+                }
+                _ => {}
+            }
         }
     }
     findings.sort_by_key(|(line, _)| *line);
@@ -6059,6 +6506,25 @@ fn verify_oxlintrc_native_rules(path: &Path) -> Result<()> {
     if !props.contains("\"globalThis\"") || !props.contains("\"RegExp\"") {
         bail!(".oxlintrc.json eslint/no-restricted-properties must ban globalThis.RegExp");
     }
+    let has_ts_no_unsafe = cfg.overrides.iter().any(|ov| {
+        ov.files.iter().any(|f| f == "**/*.{ts,mts,tsx,astro}")
+            && [
+                "typescript/no-unsafe-argument",
+                "typescript/no-unsafe-assignment",
+                "typescript/no-unsafe-call",
+                "typescript/no-unsafe-member-access",
+                "typescript/no-unsafe-return",
+            ]
+            .iter()
+            .all(|rule| {
+                ov.rules.get(*rule) == Some(&serde_json::Value::String("error".to_string()))
+            })
+    });
+    if !has_ts_no_unsafe {
+        bail!(
+            ".oxlintrc.json must enforce all five typescript/no-unsafe-* rules on **/*.{{ts,mts,tsx,astro}}"
+        );
+    }
     let has_astro_random = cfg.overrides.iter().any(|ov| {
         ov.files.iter().any(|f| f == "**/*.astro")
             && ov
@@ -6137,6 +6603,9 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
         r#"export const viaRef = ajv.compile<{ count: number }>({ $ref: "defs#/definitions/Count" });"#,
         "export const viaGenerated = ajv.compile<{ count: number }>(generated);",
         r#"export const LEVELS = ["low", "high"] as const;"#,
+        r#"export const SHAPED = ["low", "high"] as const satisfies readonly string[];"#,
+        r#"export function pair() { return ["a", 1] as const; }"#,
+        r#"export const arrowPair = () => ["a", 1] as const;"#,
         "export type Loaded = Awaited<ReturnType<typeof load>>;",
         "export type First = Parameters<typeof load>;",
         "export type Value = Awaited<typeof pending>;",
@@ -6344,6 +6813,22 @@ fn js_ts_restricted_syntax_rejects_escape_hatches_aliases_and_casts() -> Result<
         (
             "const o = { kind: \"command\" as const };\n",
             "property `as const`",
+        ),
+        (
+            "let xs = [\"a\"] as const;\n",
+            "`as const` on mutable binding disallowed",
+        ),
+        (
+            "function f() { const local = [\"a\"] as const; return local; }\n",
+            "non-module-level `as const` binding disallowed",
+        ),
+        (
+            "const xs = [\"a\"] as const; xs.push(\"b\");\n",
+            "mutating `as const` binding `xs` via `.push()` disallowed",
+        ),
+        (
+            "const obj = { count: 1 } as const; obj.count = 2;\n",
+            "mutating `as const` binding `obj` disallowed",
         ),
         (
             "const v = ajv.compile<Foo>({ type: \"object\" });\n",
@@ -7478,10 +7963,46 @@ fn no_private_host_paths_or_local_plans_in_tracked_files() -> Result<()> {
         bail!("git ls-files -z failed");
     }
     let needles = [
-        concat!("/", "Users/"),
-        concat!("/", "home/"),
-        concat!("C:\\", "Users\\"),
+        (concat!("/", "Users/"), true),
+        (concat!("/", "home/"), true),
+        (concat!("C:\\", "Users\\"), false),
     ];
+    let has_host_path = |line: &str, needle: &str, posix_root: bool| -> bool {
+        line.match_indices(needle).any(|(pos, _)| {
+            if !posix_root || pos == 0 {
+                return true;
+            }
+            let prev = line.as_bytes().get(pos.saturating_sub(1)).copied();
+            !matches!(
+                prev,
+                Some(b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'_' | b'-' | b'.')
+            )
+        })
+    };
+    if !has_host_path(
+        concat!("path=\"/", "Users/alice/repo\""),
+        needles[0].0,
+        true,
+    ) || !has_host_path(concat!("file:///", "home/bob/repo"), needles[1].0, true)
+        || has_host_path(
+            concat!(
+                "\"public/app/features/",
+                "home/AlertsIncidents/shiftTiming.ts\""
+            ),
+            needles[1].0,
+            true,
+        )
+        || has_host_path(
+            concat!(
+                "\"public/app/features/admin/",
+                "Users/UsersTable.test.tsx\""
+            ),
+            needles[0].0,
+            true,
+        )
+    {
+        bail!("host-path boundary matcher self-check failed");
+    }
     let mut violations = Vec::new();
     for rel in String::from_utf8(listed.stdout)?
         .split('\0')
@@ -7500,8 +8021,8 @@ fn no_private_host_paths_or_local_plans_in_tracked_files() -> Result<()> {
             continue;
         };
         for (idx, line) in text.lines().enumerate() {
-            for needle in needles {
-                if line.contains(needle) {
+            for (needle, posix_root) in needles {
+                if has_host_path(line, needle, posix_root) {
                     violations.push(format!(
                         "{rel}:{}: private host path marker {needle:?}",
                         idx + 1
@@ -8217,14 +8738,37 @@ fn shipped_hook_manifest_commands_execute_offline_end_to_end() -> Result<()> {
     }
     let _: SyncHookJsonOutput = serde_json::from_slice(&claude_ss.stdout)?;
 
-    let claude_post_args = claude_args(
-        "PostToolUse",
-        Some("Edit|Write|NotebookEdit|Bash|PowerShell|Monitor"),
-    )?;
-    let claude_post_refs: Vec<&str> = claude_post_args.iter().map(String::as_str).collect();
-    let claude_bad = f.codemap(&claude_post_refs, "{invalid")?;
+    let claude_post_group = claude
+        .hooks
+        .get("PostToolUse")
+        .and_then(|groups| {
+            groups.iter().find(|g| {
+                g.matcher.as_deref() == Some("Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|REPL")
+            })
+        })
+        .ok_or_else(|| anyhow!("missing Claude PostToolUse matcher with REPL"))?;
+    let claude_post_entry = claude_post_group
+        .hooks
+        .first()
+        .ok_or_else(|| anyhow!("empty Claude PostToolUse hooks"))?;
+    let ClaudePluginHooksManifestHooksValueItemHooksItem::McpTool {
+        server,
+        tool,
+        on_failure,
+        ..
+    } = claude_post_entry
+    else {
+        bail!("expected mcp_tool handler for Claude PostToolUse");
+    };
+    if server != "plugin:ast-codemap:ast-codemap"
+        || tool != "hook_evaluate"
+        || *on_failure != Some(ClaudePluginHooksManifestHooksValueItemHooksItemOnFailure::Block)
+    {
+        bail!("unexpected Claude PostToolUse mcp_tool config: {claude_post_entry:?}");
+    }
+    let claude_bad = f.codemap(&["hook", "post-edit"], "{invalid")?;
     if claude_bad.status.success() {
-        bail!("Claude manifest PostToolUse must fail nonzero on invalid input");
+        bail!("Claude post-edit must fail nonzero on invalid input");
     }
 
     let codex: CodexPluginHooksManifest = serde_json::from_str(&std::fs::read_to_string(
@@ -8627,7 +9171,7 @@ fn codex_review_only_and_readonly_store_succeed_in_readonly_repo() -> Result<()>
         "tool_name": "apply_patch",
         "tool_use_id": "u-ro",
         "tool_input": {
-            "command": "*** Begin Patch\n*** Update File: src/b.ts\n@@\n-1\n+2\n*** End Patch\n"
+            "command": "*** Begin Patch\n*** Update File: src/b.ts\n@@\n-export const b = 1;\n+export const b = 2;\n*** End Patch\n"
         }
     }))?;
     let out = f.codemap(&["hook", "--agent", "codex", "pre-edit"], &payload);
@@ -8965,6 +9509,81 @@ fn launcher_refuses_unset_home_and_rebuilds_on_manifest_schema_change() -> Resul
     Ok(())
 }
 
+fn rust_policy_call_callee<'a>(node: tree_sitter::Node<'a>, source: &'a str) -> Option<&'a str> {
+    let fn_node = node.child_by_field_name("function")?;
+    if fn_node.kind() == "generic_function" {
+        return fn_node
+            .child_by_field_name("function")?
+            .utf8_text(source.as_bytes())
+            .ok();
+    }
+    fn_node.utf8_text(source.as_bytes()).ok()
+}
+
+fn rust_policy_is_fallible_callee(callee: &str) -> bool {
+    let compact: String = callee.chars().filter(|c| !c.is_whitespace()).collect();
+    [
+        "serde_json::from_str",
+        "serde_json::from_slice",
+        "serde_json::from_reader",
+        "serde_json::from_value",
+        "toml::from_str",
+        "fs::read_to_string",
+        "fs::read",
+        "fs::metadata",
+        "fs::write",
+        "fs::remove_file",
+        "fs::rename",
+        "fs::create_dir_all",
+    ]
+    .iter()
+    .any(|suffix| {
+        compact == *suffix
+            || compact == format!("std::{suffix}")
+            || compact.ends_with(&format!("::{suffix}"))
+    })
+}
+
+fn rust_policy_in_test_or_drop(node: tree_sitter::Node<'_>, source: &str) -> bool {
+    let mut current = node.parent();
+    while let Some(parent) = current {
+        if parent.kind() == "impl_item"
+            && parent
+                .child_by_field_name("trait")
+                .and_then(|t| t.utf8_text(source.as_bytes()).ok())
+                == Some("Drop")
+        {
+            return true;
+        }
+        if matches!(parent.kind(), "mod_item" | "function_item") {
+            let mut sibling = parent.prev_named_sibling();
+            while let Some(attr) = sibling {
+                if attr.kind() != "attribute_item" {
+                    break;
+                }
+                if let Ok(text) = attr.utf8_text(source.as_bytes()) {
+                    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                    if compact.contains("cfg(test)") || compact == "#[test]" {
+                        return true;
+                    }
+                }
+                sibling = attr.prev_named_sibling();
+            }
+        }
+        current = parent.parent();
+    }
+    false
+}
+
+fn rust_policy_let_is_wildcard(node: tree_sitter::Node<'_>, source: &str) -> bool {
+    if let Some(pat) = node.child_by_field_name("pattern") {
+        return pat.utf8_text(source.as_bytes()).ok() == Some("_");
+    }
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .any(|c| c.utf8_text(source.as_bytes()).ok() == Some("_"))
+}
+
 #[test]
 fn rust_and_launcher_policy_invariants() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -8975,37 +9594,95 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
     if !listed.status.success() {
         bail!("git ls-files failed");
     }
+    let mut parser = tree_sitter::Parser::new();
+    let rust_lang: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
+    parser.set_language(&rust_lang)?;
     let mut violations = Vec::new();
     for rel in String::from_utf8(listed.stdout)?
         .split('\0')
         .filter(|p| p.ends_with(".rs"))
     {
         let content = std::fs::read_to_string(root.join(rel))?;
-        for (idx, line) in content.lines().enumerate() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("#[allow(") || trimmed.starts_with("#![allow(") {
-                violations.push(format!(
-                    "{rel}:{}: Rust allow attribute disallowed",
-                    idx + 1
-                ));
+        let Some(tree) = parser.parse(&content, None) else {
+            bail!("tree-sitter-rust failed to parse {rel}");
+        };
+        let is_src = rel.starts_with("src/");
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            let line = node.start_position().row + 1;
+            match node.kind() {
+                "attribute_item" | "inner_attribute_item" => {
+                    let mut cursor = node.walk();
+                    if let Some(attr) = node
+                        .named_children(&mut cursor)
+                        .find(|c| c.kind() == "attribute")
+                        && attr
+                            .named_child(0)
+                            .and_then(|n| n.utf8_text(content.as_bytes()).ok())
+                            == Some("allow")
+                    {
+                        violations.push(format!("{rel}:{line}: Rust allow attribute disallowed"));
+                    }
+                }
+                "use_declaration" => {
+                    let mut cursor = node.walk();
+                    if node
+                        .named_children(&mut cursor)
+                        .any(|c| c.kind() == "visibility_modifier")
+                    {
+                        violations.push(format!("{rel}:{line}: Rust pub use re-export disallowed"));
+                    }
+                }
+                "use_as_clause" => {
+                    if let Some(alias) = node
+                        .child_by_field_name("alias")
+                        .and_then(|n| n.utf8_text(content.as_bytes()).ok())
+                        && alias != "_"
+                    {
+                        violations.push(format!("{rel}:{line}: Rust use rename alias disallowed"));
+                    }
+                }
+                "type_cast_expression" => {
+                    violations.push(format!("{rel}:{line}: Rust `as` cast disallowed"));
+                }
+                "let_declaration"
+                    if is_src
+                        && rust_policy_let_is_wildcard(node, &content)
+                        && !rust_policy_in_test_or_drop(node, &content)
+                        && node.child_by_field_name("value").is_some_and(|v| {
+                            matches!(v.kind(), "call_expression" | "await_expression")
+                        }) =>
+                {
+                    violations.push(format!(
+                        "{rel}:{line}: silent error/result discard via `let _ =` disallowed"
+                    ));
+                }
+                "call_expression" if is_src && !rust_policy_in_test_or_drop(node, &content) => {
+                    if let Some(fn_node) = node.child_by_field_name("function")
+                        && fn_node.kind() == "field_expression"
+                        && let Some(method) = fn_node
+                            .child_by_field_name("field")
+                            .and_then(|f| f.utf8_text(content.as_bytes()).ok())
+                        && matches!(
+                            method,
+                            "unwrap_or_default" | "unwrap_or" | "unwrap_or_else" | "ok"
+                        )
+                        && let Some(receiver) = fn_node.child_by_field_name("value")
+                        && receiver.kind() == "call_expression"
+                        && let Some(callee) = rust_policy_call_callee(receiver, &content)
+                        && rust_policy_is_fallible_callee(callee)
+                    {
+                        violations.push(format!(
+                            "{rel}:{line}: swallowing `{callee}` errors via `.{method}(...)` disallowed"
+                        ));
+                    }
+                }
+                _ => {}
             }
-            if trimmed.starts_with("pub use ") {
-                violations.push(format!(
-                    "{rel}:{}: Rust pub use re-export disallowed",
-                    idx + 1
-                ));
-            }
-            if trimmed.starts_with("use ") && trimmed.contains(" as ") {
-                violations.push(format!(
-                    "{rel}:{}: Rust use rename alias disallowed",
-                    idx + 1
-                ));
-            }
-            if rel.starts_with("src/") && trimmed.contains("let _ = std::fs::") {
-                violations.push(format!(
-                    "{rel}:{}: silent std::fs error discard disallowed",
-                    idx + 1
-                ));
+            let mut cursor = node.walk();
+            let children: Vec<tree_sitter::Node<'_>> = node.named_children(&mut cursor).collect();
+            for child in children.into_iter().rev() {
+                stack.push(child);
             }
         }
     }
@@ -9194,6 +9871,20 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             }
         }
     }
+    let root_pkg_raw = std::fs::read_to_string(root.join("package.json"))?;
+    if root_pkg_raw.contains("tsrs ") && root_pkg_raw.contains("--fast") {
+        violations.push("package.json: `tsrs --fast` escape hatch disallowed".to_string());
+    }
+    let gitignore_raw = std::fs::read_to_string(root.join(".gitignore"))?;
+    if !gitignore_raw.lines().any(|line| line.trim() == ".scratch/") {
+        violations.push(".gitignore must ignore `.scratch/`".to_string());
+    }
+    for hook_path in [".githooks/pre-commit", ".githooks/pre-push"] {
+        let hook_raw = std::fs::read_to_string(root.join(hook_path))?;
+        if !hook_raw.contains(".scratch") {
+            violations.push(format!("{hook_path} must clean `.scratch` contents"));
+        }
+    }
     let schemas_pkg_raw = std::fs::read_to_string(root.join("schemas/package.json"))?;
     if schemas_pkg_raw.contains("\"typescript\"") {
         violations.push("schemas/package.json must not declare typescript".to_string());
@@ -9325,6 +10016,3448 @@ fn cli_survives_deleted_process_cwd_with_absolute_root() -> Result<()> {
     let map: RepoMap = serde_json::from_slice(&out.stdout)?;
     if map.files.is_empty() {
         bail!("expected indexed files from codemap map");
+    }
+    Ok(())
+}
+
+#[test]
+fn pre_edit_shell_and_mcp_writes_inject_context_and_skip_read_only_across_harnesses() -> Result<()>
+{
+    let f = typescript()?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let claude_ro = f.claude_hook(
+        "pre-edit",
+        &serde_json::json!({
+            "session_id": "sh-1",
+            "transcript_path": "/t",
+            "cwd": root,
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "git status && npm test"},
+            "tool_use_id": "u-ro",
+        }),
+    )?;
+    if claude_ro.is_some() {
+        bail!("read-only Bash command must stay silent on Claude PreToolUse: {claude_ro:?}");
+    }
+
+    let claude_bash = f
+        .claude_hook(
+            "pre-edit",
+            &serde_json::json!({
+                "session_id": "sh-1",
+                "transcript_path": "/t",
+                "cwd": root,
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": "echo 'export const z = 1;' >> src/db/query.ts"},
+                "tool_use_id": "u-bash",
+            }),
+        )?
+        .ok_or_else(|| anyhow!("Claude Bash write must inject pre-edit context"))?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(pre)) =
+        claude_bash.hook_specific_output
+    else {
+        bail!("expected PreToolUseHookSpecificOutput, got {claude_bash:?}");
+    };
+    let ctx = pre.additional_context.as_deref().unwrap_or_default();
+    if !ctx.contains("codemap context for src/db/query.ts") || !ctx.contains("src/ui/view.ts") {
+        bail!("Claude Bash pre-edit missed dependents: {ctx}");
+    }
+
+    let claude_mcp_ro = f.claude_hook(
+        "pre-edit",
+        &serde_json::json!({
+            "session_id": "mcp-1",
+            "transcript_path": "/t",
+            "cwd": root,
+            "hook_event_name": "PreToolUse",
+            "tool_name": "mcp__oxcgen__oxcgen_inspect",
+            "tool_input": {"path": "src/db/query.ts"},
+            "tool_use_id": "u-mcp-ro",
+        }),
+    )?;
+    if claude_mcp_ro.is_some() {
+        bail!("read-only MCP call must stay silent on Claude PreToolUse: {claude_mcp_ro:?}");
+    }
+
+    let claude_mcp_write = f
+        .claude_hook(
+            "pre-edit",
+            &serde_json::json!({
+                "session_id": "mcp-1",
+                "transcript_path": "/t",
+                "cwd": root,
+                "hook_event_name": "PreToolUse",
+                "tool_name": "mcp__oxcgen__oxcgen_publish",
+                "tool_input": {"artifacts": [{"path": "src/db/query.ts", "content": "export const query = 1;"}]},
+                "tool_use_id": "u-mcp-w",
+            }),
+        )?
+        .ok_or_else(|| anyhow!("Claude MCP write must inject pre-edit context"))?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(mcp_pre)) =
+        claude_mcp_write.hook_specific_output
+    else {
+        bail!("expected PreToolUseHookSpecificOutput, got {claude_mcp_write:?}");
+    };
+    if !mcp_pre
+        .additional_context
+        .as_deref()
+        .unwrap_or_default()
+        .contains("codemap context for src/db/query.ts")
+    {
+        bail!("Claude MCP publish pre-edit missed context: {mcp_pre:?}");
+    }
+
+    let codex_ro = f.codemap(
+        &["hook", "--agent", "codex", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "workspace_cwd": root,
+            "hook_event_name": "PreToolUse",
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "session_id": "codex-sh",
+            "turn_id": "t1",
+            "tool_name": "Bash",
+            "tool_use_id": "c-ro",
+            "tool_input": {"command": "cargo test"},
+            "transcript_path": null,
+        }))?,
+    )?;
+    if !codex_ro.status.success() || !codex_ro.stdout.is_empty() {
+        bail!("Codex read-only Bash must stay silent");
+    }
+
+    let codex_bash = f.codemap(
+        &["hook", "--agent", "codex", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "workspace_cwd": root,
+            "hook_event_name": "PreToolUse",
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "session_id": "codex-sh",
+            "turn_id": "t1",
+            "tool_name": "Bash",
+            "tool_use_id": "c-w",
+            "tool_input": {"command": "sed -i '' 's/1/2/' src/db/query.ts"},
+            "transcript_path": null,
+        }))?,
+    )?;
+    if !codex_bash.status.success() {
+        bail!(
+            "Codex Bash pre-edit failed: {}",
+            String::from_utf8_lossy(&codex_bash.stderr)
+        );
+    }
+    let codex_ctx = String::from_utf8_lossy(&codex_bash.stdout);
+    if !codex_ctx.contains("codemap context for src/db/query.ts") {
+        bail!("Codex Bash pre-edit missed context: {codex_ctx}");
+    }
+
+    let codex_codemap_mcp = f.codemap(
+        &["hook", "--agent", "codex", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "workspace_cwd": root,
+            "hook_event_name": "PreToolUse",
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "session_id": "codex-mcp",
+            "turn_id": "t1",
+            "tool_name": "mcp__ast-codemap__file_context",
+            "tool_use_id": "c-self",
+            "tool_input": {"path": "src/db/query.ts"},
+            "transcript_path": null,
+        }))?,
+    )?;
+    if !codex_codemap_mcp.status.success() || !codex_codemap_mcp.stdout.is_empty() {
+        bail!("Codex pre-edit must skip ast-codemap's own MCP calls");
+    }
+
+    let codex_mcp = f.codemap(
+        &["hook", "--agent", "codex", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "workspace_cwd": root,
+            "hook_event_name": "PreToolUse",
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "session_id": "codex-mcp",
+            "turn_id": "t1",
+            "tool_name": "mcp__filesystem__write_file",
+            "tool_use_id": "c-fs",
+            "tool_input": {"path": "src/db/query.ts", "content": "export const query = 2;"},
+            "transcript_path": null,
+        }))?,
+    )?;
+    if !codex_mcp.status.success()
+        || !String::from_utf8_lossy(&codex_mcp.stdout)
+            .contains("codemap context for src/db/query.ts")
+    {
+        bail!(
+            "Codex MCP write pre-edit missed context: {}",
+            String::from_utf8_lossy(&codex_mcp.stdout)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn antigravity_pre_invocation_debounces_and_refreshes_after_compaction_or_prompt_refs() -> Result<()>
+{
+    let f = typescript()?;
+    let root = f.root()?;
+    let artifacts = TempDir::new()?;
+
+    let start = f.codemap(
+        &["hook", "--agent", "antigravity", "session-start"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "SessionStart",
+            "cwd": root,
+            "conversationId": "conv-pre-inv",
+            "artifactDirectoryPath": artifacts.path(),
+        }))?,
+    )?;
+    if !start.status.success() {
+        bail!(
+            "antigravity session-start failed: {}",
+            String::from_utf8_lossy(&start.stderr)
+        );
+    }
+    let start_out: AntigravitySessionStartOutput = serde_json::from_slice(&start.stdout)?;
+    if start_out.inject_steps.is_empty() {
+        bail!("session-start must inject startup briefing");
+    }
+
+    let turn1_clean = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "cwd": root,
+            "conversationId": "conv-pre-inv",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 0,
+            "initialNumSteps": 1,
+            "lastUserInput": "Explain how this repo is structured",
+        }))?,
+    )?;
+    let turn1_parsed: AntigravityPreInvocationOutput = serde_json::from_slice(&turn1_clean.stdout)?;
+    if !turn1_parsed.inject_steps.is_empty() {
+        bail!("turn 1 after SessionStart must not duplicate startup briefing: {turn1_parsed:?}");
+    }
+
+    let turn2_ref = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "cwd": root,
+            "conversationId": "conv-pre-inv",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 0,
+            "initialNumSteps": 5,
+            "lastUserInput": "Please refactor `src/db/query.ts:1` carefully",
+        }))?,
+    )?;
+    let turn2_parsed: AntigravityPreInvocationOutput = serde_json::from_slice(&turn2_ref.stdout)?;
+    let turn2_msg = match turn2_parsed.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => bail!("expected systemMessage for referenced file, got {other:?}"),
+    };
+    if !turn2_msg.contains("codemap context for src/db/query.ts") {
+        bail!("PreInvocation missed referenced file context: {turn2_msg}");
+    }
+
+    let mid_turn = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "cwd": root,
+            "conversationId": "conv-pre-inv",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 1,
+            "initialNumSteps": 8,
+            "lastUserInput": "Please refactor `src/db/query.ts:1` carefully",
+        }))?,
+    )?;
+    let mid_parsed: AntigravityPreInvocationOutput = serde_json::from_slice(&mid_turn.stdout)?;
+    if !mid_parsed.inject_steps.is_empty() {
+        bail!("invocationNum > 0 must debounce silently: {mid_parsed:?}");
+    }
+
+    let compacted = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "cwd": root,
+            "conversationId": "conv-pre-inv",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 0,
+            "initialNumSteps": 2,
+            "lastUserInput": "Continue refactoring",
+        }))?,
+    )?;
+    let comp_parsed: AntigravityPreInvocationOutput = serde_json::from_slice(&compacted.stdout)?;
+    let comp_msg = match comp_parsed.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => bail!("compaction drop must re-inject orientation, got {other:?}"),
+    };
+    if !comp_msg.contains("codemap indexed") {
+        bail!("post-compaction PreInvocation missed orientation briefing: {comp_msg}");
+    }
+    Ok(())
+}
+
+#[test]
+fn antigravity_pre_tool_use_gates_invalid_config_and_boundaries_and_queues_blast_radius()
+-> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let artifacts = TempDir::new()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let bad_cfg = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-pre-tool",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-cfg",
+                "name": "write_file",
+                "args": {
+                    "Path": ".codemap.toml",
+                    "Content": "[unknown_section]\nfoo = 1\n"
+                }
+            }
+        }))?,
+    )?;
+    let bad_cfg_out: AntigravityPreToolUseOutput = serde_json::from_slice(&bad_cfg.stdout)?;
+    if bad_cfg_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !bad_cfg_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("invalid")
+    {
+        bail!("invalid .codemap.toml write must be denied: {bad_cfg_out:?}");
+    }
+
+    let boundary_deny = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-pre-tool",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 2,
+            "toolCall": {
+                "id": "call-bnd",
+                "name": "write_file",
+                "args": {
+                    "Path": "src/ui/new_view.ts",
+                    "Content": "import { query } from \"../db/query\";\nexport const v = query;\n"
+                }
+            }
+        }))?,
+    )?;
+    let boundary_out: AntigravityPreToolUseOutput = serde_json::from_slice(&boundary_deny.stdout)?;
+    if boundary_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !boundary_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("ui-no-db")
+    {
+        bail!("proposed boundary violation must be denied: {boundary_out:?}");
+    }
+
+    let ro_cmd = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-pre-tool",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 3,
+            "toolCall": {
+                "id": "call-ro",
+                "name": "run_command",
+                "args": {"CommandLine": "git status"}
+            }
+        }))?,
+    )?;
+    let ro_out: AntigravityPreToolUseOutput = serde_json::from_slice(&ro_cmd.stdout)?;
+    if ro_out.decision != Some(AntigravityPreToolUseDecision::Allow) {
+        bail!("read-only run_command must allow: {ro_out:?}");
+    }
+
+    let self_mcp = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-pre-tool",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 4,
+            "toolCall": {
+                "id": "call-self",
+                "name": "call_mcp_tool",
+                "args": {
+                    "ServerName": "ast-codemap_ast-codemap",
+                    "ToolName": "file_context",
+                    "Arguments": {"path": "src/db/query.ts"}
+                }
+            }
+        }))?,
+    )?;
+    let self_out: AntigravityPreToolUseOutput = serde_json::from_slice(&self_mcp.stdout)?;
+    if self_out.decision != Some(AntigravityPreToolUseDecision::Allow) {
+        bail!("ast-codemap call_mcp_tool must allow: {self_out:?}");
+    }
+
+    let drain_empty = f.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": root,
+            "conversationId": "conv-pre-tool",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 1,
+            "initialNumSteps": 4,
+        }))?,
+    )?;
+    let drain_empty_out: AntigravityPostInvocationOutput =
+        serde_json::from_slice(&drain_empty.stdout)?;
+    if !drain_empty_out.inject_steps.is_empty() {
+        bail!("read-only/self tools must not queue notes: {drain_empty_out:?}");
+    }
+
+    let write_cmd = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-pre-tool",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 5,
+            "toolCall": {
+                "id": "call-sh",
+                "name": "run_command",
+                "args": {"CommandLine": "echo '//' >> src/db/query.ts"}
+            }
+        }))?,
+    )?;
+    let write_out: AntigravityPreToolUseOutput = serde_json::from_slice(&write_cmd.stdout)?;
+    if write_out.decision != Some(AntigravityPreToolUseDecision::Allow) {
+        bail!("advisory shell write must allow: {write_out:?}");
+    }
+
+    let drained = f.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": root,
+            "conversationId": "conv-pre-tool",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 1,
+            "initialNumSteps": 5,
+        }))?,
+    )?;
+    let drained_out: AntigravityPostInvocationOutput = serde_json::from_slice(&drained.stdout)?;
+    let msg = match drained_out.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => bail!("expected queued blast-radius systemMessage, got {other:?}"),
+    };
+    if !msg.contains("codemap context for src/db/query.ts") || !msg.contains("src/ui/view.ts") {
+        bail!("queued blast-radius note missed dependents: {msg}");
+    }
+
+    let mcp_write = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-pre-mcp",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-mcp-pub",
+                "name": "call_mcp_tool",
+                "args": {
+                    "ServerName": "oxcgen_oxcgen",
+                    "ToolName": "oxcgen_publish",
+                    "Arguments": {"artifacts": [{"path": "src/db/query.ts"}]}
+                }
+            }
+        }))?,
+    )?;
+    let mcp_out: AntigravityPreToolUseOutput = serde_json::from_slice(&mcp_write.stdout)?;
+    if mcp_out.decision != Some(AntigravityPreToolUseDecision::Allow) {
+        bail!("advisory MCP write must allow: {mcp_out:?}");
+    }
+    let drained_mcp = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "cwd": root,
+            "conversationId": "conv-pre-mcp",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 1,
+            "initialNumSteps": 2,
+        }))?,
+    )?;
+    let drained_mcp_out: AntigravityPreInvocationOutput =
+        serde_json::from_slice(&drained_mcp.stdout)?;
+    let mcp_msg = match drained_mcp_out.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => bail!("PreInvocation must drain queued MCP blast-radius note, got {other:?}"),
+    };
+    if !mcp_msg.contains("codemap context for src/db/query.ts") {
+        bail!("MCP queued blast-radius note missed query.ts: {mcp_msg}");
+    }
+    Ok(())
+}
+
+#[test]
+fn antigravity_pre_tool_use_gates_boundaries_across_rust_python_and_go() -> Result<()> {
+    let rust_f = Fixture::new()?;
+    rust_f.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    rust_f.write("src/lib.rs", "pub mod db;\npub mod ui;\n")?;
+    rust_f.write("src/db/mod.rs", "pub fn query() -> usize { 1 }\n")?;
+    rust_f.write("src/ui/mod.rs", "pub fn render() -> usize { 2 }\n")?;
+    rust_f.write(
+        ".codemap.toml",
+        "[[boundaries]]\nname = \"rust-ui-no-db\"\nfrom = [\"src/ui/**\"]\ndeny = [\"src/db/**\"]\n",
+    )?;
+    rust_f.commit_all("Ada", "rust init")?;
+    rust_f.json::<serde_json::Value>(&["index"])?;
+    let rust_root = rust_f.root()?;
+    let rust_deny = rust_f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": rust_root,
+            "conversationId": "conv-rust-bnd",
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-rust-bnd",
+                "name": "write_file",
+                "args": {
+                    "Path": "src/ui/mod.rs",
+                    "Content": "use crate::db::query;\npub fn render() -> usize { query() }\n"
+                }
+            }
+        }))?,
+    )?;
+    let rust_out: AntigravityPreToolUseOutput = serde_json::from_slice(&rust_deny.stdout)?;
+    if rust_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !rust_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("rust-ui-no-db")
+    {
+        bail!("Rust boundary violation must be denied: {rust_out:?}");
+    }
+    let rust_allow = rust_f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": rust_root,
+            "conversationId": "conv-rust-ok",
+            "stepIdx": 2,
+            "toolCall": {
+                "id": "call-rust-ok",
+                "name": "write_file",
+                "args": {
+                    "Path": "src/ui/mod.rs",
+                    "Content": "pub fn render() -> usize { 42 }\n"
+                }
+            }
+        }))?,
+    )?;
+    let rust_allow_out: AntigravityPreToolUseOutput = serde_json::from_slice(&rust_allow.stdout)?;
+    if rust_allow_out.decision != Some(AntigravityPreToolUseDecision::Allow) {
+        bail!("compliant Rust write must allow: {rust_allow_out:?}");
+    }
+
+    let py_f = Fixture::new()?;
+    py_f.write(
+        "pyproject.toml",
+        "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )?;
+    py_f.write("app/__init__.py", "")?;
+    py_f.write("app/db/__init__.py", "")?;
+    py_f.write("app/db/query.py", "def run():\n    return 1\n")?;
+    py_f.write("app/ui/__init__.py", "")?;
+    py_f.write("app/ui/view.py", "def render():\n    return 2\n")?;
+    py_f.write(
+        ".codemap.toml",
+        "[[boundaries]]\nname = \"py-ui-no-db\"\nfrom = [\"app/ui/**\"]\ndeny = [\"app/db/**\"]\n",
+    )?;
+    py_f.commit_all("Ada", "py init")?;
+    py_f.json::<serde_json::Value>(&["index"])?;
+    let py_root = py_f.root()?;
+    let py_deny = py_f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": py_root,
+            "conversationId": "conv-py-bnd",
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-py-bnd",
+                "name": "write_file",
+                "args": {
+                    "Path": "app/ui/view.py",
+                    "Content": "from app.db.query import run\n\ndef render():\n    return run()\n"
+                }
+            }
+        }))?,
+    )?;
+    let py_out: AntigravityPreToolUseOutput = serde_json::from_slice(&py_deny.stdout)?;
+    if py_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !py_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("py-ui-no-db")
+    {
+        bail!("Python boundary violation must be denied: {py_out:?}");
+    }
+
+    let go_f = Fixture::new()?;
+    go_f.write("go.mod", "module example.com/demo\n\ngo 1.24\n")?;
+    go_f.write(
+        "db/query.go",
+        "package db\n\nfunc Query() int { return 1 }\n",
+    )?;
+    go_f.write(
+        "ui/view.go",
+        "package ui\n\nfunc Render() int { return 2 }\n",
+    )?;
+    go_f.write(
+        ".codemap.toml",
+        "[[boundaries]]\nname = \"go-ui-no-db\"\nfrom = [\"ui/**\"]\ndeny = [\"db/**\"]\n",
+    )?;
+    go_f.commit_all("Ada", "go init")?;
+    go_f.json::<serde_json::Value>(&["index"])?;
+    let go_root = go_f.root()?;
+    let go_deny = go_f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": go_root,
+            "conversationId": "conv-go-bnd",
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-go-bnd",
+                "name": "write_file",
+                "args": {
+                    "Path": "ui/view.go",
+                    "Content": "package ui\n\nimport \"example.com/demo/db\"\n\nfunc Render() int { return db.Query() }\n"
+                }
+            }
+        }))?,
+    )?;
+    let go_out: AntigravityPreToolUseOutput = serde_json::from_slice(&go_deny.stdout)?;
+    if go_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !go_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("go-ui-no-db")
+    {
+        bail!("Go boundary violation must be denied: {go_out:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn antigravity_pre_tool_use_gates_shell_heredoc_and_mcp_content_and_reports_corrupt_state()
+-> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let artifacts = TempDir::new()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let sh_bad_cfg = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-sh-gate",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-sh-cfg",
+                "name": "run_command",
+                "args": {
+                    "CommandLine": "cat << 'EOF' > .codemap.toml\n[bogus_section]\nflag = true\nEOF"
+                }
+            }
+        }))?,
+    )?;
+    let sh_cfg_out: AntigravityPreToolUseOutput = serde_json::from_slice(&sh_bad_cfg.stdout)?;
+    if sh_cfg_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !sh_cfg_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("invalid")
+    {
+        bail!("shell heredoc writing invalid .codemap.toml must be denied: {sh_cfg_out:?}");
+    }
+
+    let sh_bnd = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-sh-gate",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 2,
+            "toolCall": {
+                "id": "call-sh-bnd",
+                "name": "run_command",
+                "args": {
+                    "CommandLine": "cat << 'EOF' > src/ui/bad.ts\nimport { query } from '../db/query';\nexport const v = query;\nEOF"
+                }
+            }
+        }))?,
+    )?;
+    let sh_bnd_out: AntigravityPreToolUseOutput = serde_json::from_slice(&sh_bnd.stdout)?;
+    if sh_bnd_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !sh_bnd_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("ui-no-db")
+    {
+        bail!("shell heredoc breaking boundaries must be denied: {sh_bnd_out:?}");
+    }
+
+    let mcp_bnd = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-sh-gate",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 3,
+            "toolCall": {
+                "id": "call-mcp-bnd",
+                "name": "call_mcp_tool",
+                "args": {
+                    "ServerName": "oxcgen_oxcgen",
+                    "ToolName": "oxcgen_publish",
+                    "Arguments": {
+                        "artifacts": [{
+                            "path": "src/ui/mcp_bad.ts",
+                            "content": "import { query } from '../db/query';\nexport const x = query;\n"
+                        }]
+                    }
+                }
+            }
+        }))?,
+    )?;
+    let mcp_bnd_out: AntigravityPreToolUseOutput = serde_json::from_slice(&mcp_bnd.stdout)?;
+    if mcp_bnd_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !mcp_bnd_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("ui-no-db")
+    {
+        bail!("MCP write content breaking boundaries must be denied: {mcp_bnd_out:?}");
+    }
+
+    let scratch = artifacts.path().join("scratch");
+    std::fs::create_dir_all(&scratch)?;
+    std::fs::write(scratch.join("codemap-pre-invocation.json"), "{corrupt json")?;
+    let corrupt_pre_inv = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "cwd": root,
+            "conversationId": "conv-corrupt",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 0,
+            "initialNumSteps": 1
+        }))?,
+    )?;
+    let corrupt_out: AntigravityPreInvocationOutput =
+        serde_json::from_slice(&corrupt_pre_inv.stdout)?;
+    let corrupt_msg = match corrupt_out.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => bail!("corrupt PreInvocation state must report visibly, got {other:?}"),
+    };
+    if !corrupt_msg.contains("codemap hook failed:")
+        || !corrupt_msg.contains("codemap-pre-invocation.json")
+    {
+        bail!("unexpected corrupt state message: {corrupt_msg}");
+    }
+    Ok(())
+}
+
+#[test]
+fn post_edit_reports_broken_imports_from_shell_and_mcp_writes_across_all_agents() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    f.write(
+        "src/service/users.ts",
+        "import { nope } from './missing_shell';\nexport const broken = nope;\n",
+    )?;
+    let claude_post = f.codemap(
+        &["hook", "--agent", "claude", "post-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "session_id": "s-post-sh",
+            "transcript_path": "/tmp/t",
+            "cwd": root,
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": { "command": "echo 'bad' > src/service/users.ts" },
+            "tool_response": {},
+            "tool_use_id": "tu-post-sh"
+        }))?,
+    )?;
+    if !claude_post.status.success() {
+        bail!(
+            "claude post-edit failed: {}",
+            String::from_utf8_lossy(&claude_post.stderr)
+        );
+    }
+    let claude_out: SyncHookJsonOutput = serde_json::from_slice(&claude_post.stdout)?;
+    let claude_ctx = match claude_out.hook_specific_output {
+        Some(SyncHookJsonOutputHookSpecificOutput::PostToolUseHookSpecificOutput(p)) => {
+            p.additional_context.unwrap_or_default()
+        }
+        other => bail!("expected Claude PostToolUse diagnostics for shell write, got {other:?}"),
+    };
+    if !claude_ctx.contains("missing_shell") {
+        bail!("Claude PostToolUse missed broken shell import: {claude_ctx}");
+    }
+
+    f.write(
+        "src/service/users.ts",
+        "import { nope2 } from './missing_codex';\nexport const broken = nope2;\n",
+    )?;
+    let codex_post = f.codemap(
+        &["hook", "--agent", "codex", "post-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "session_id": "s-post-codex",
+            "turn_id": "turn-1",
+            "transcript_path": null,
+            "cwd": root,
+            "hook_event_name": "PostToolUse",
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "tool_name": "mcp__filesystem__write_file",
+            "tool_use_id": "tu-post-mcp",
+            "tool_input": { "path": "src/service/users.ts", "content": "x" },
+            "tool_response": "ok"
+        }))?,
+    )?;
+    if !codex_post.status.success() {
+        bail!(
+            "codex post-edit failed: {}",
+            String::from_utf8_lossy(&codex_post.stderr)
+        );
+    }
+    let codex_out: PostToolUseCommandOutput = serde_json::from_slice(&codex_post.stdout)?;
+    let codex_ctx = codex_out
+        .hook_specific_output
+        .and_then(|o| o.additional_context)
+        .unwrap_or_default();
+    if !codex_ctx.contains("missing_codex") {
+        bail!("Codex PostToolUse missed broken MCP import: {codex_ctx}");
+    }
+
+    let artifacts = TempDir::new()?;
+    f.write(
+        "src/service/users.ts",
+        "import { nope3 } from './missing_agy';\nexport const broken = nope3;\n",
+    )?;
+    let agy_post = f.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostToolUse",
+            "cwd": root,
+            "conversationId": "conv-post-sh",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 2,
+            "toolCall": {
+                "id": "call-post-sh",
+                "name": "run_command",
+                "args": { "CommandLine": "f=src/service/users.ts; echo bad > \"$f\"" }
+            }
+        }))?,
+    )?;
+    let agy_err = String::from_utf8_lossy(&agy_post.stderr);
+    if !agy_err.contains("missing_agy") {
+        bail!("Antigravity PostToolUse stderr missed broken shell import: {agy_err}");
+    }
+    let agy_drain = f.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": root,
+            "conversationId": "conv-post-sh",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 1,
+            "initialNumSteps": 2
+        }))?,
+    )?;
+    let agy_drain_out: AntigravityPostInvocationOutput = serde_json::from_slice(&agy_drain.stdout)?;
+    let drained_msg = match agy_drain_out.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => bail!("Antigravity PostInvocation missed queued shell diagnostic: {other:?}"),
+    };
+    if !drained_msg.contains("missing_agy") {
+        bail!("Antigravity queued diagnostic missed missing_agy: {drained_msg}");
+    }
+    Ok(())
+}
+
+#[test]
+fn pre_tool_use_denies_and_diverts_duplicates_body_clones_and_single_owner_across_harnesses()
+-> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "src/api/users.ts",
+        concat!(
+            "export function listUsers(limit: number, offset: number): string[] {\n",
+            "  const items: string[] = [];\n",
+            "  for (let i = offset; i < offset + limit; i += 1) {\n",
+            "    items.push(`user-${i}`);\n",
+            "  }\n",
+            "  return items;\n",
+            "}\n",
+        ),
+    )?;
+    f.write(
+        "src/app.ts",
+        "import { listUsers } from \"./api/users\";\nexport const initial = listUsers(10, 0);\n",
+    )?;
+    f.write(
+        "src/db/query.ts",
+        "export function runQuery(sql: string): string { return sql; }\n",
+    )?;
+    f.write(
+        "src/ui/existing.ts",
+        "import { runQuery } from \"../db/query\";\nexport const existingView = runQuery(\"a\");\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let dup_write = PreToolUseHookInput {
+        agent_id: None,
+        agent_type: None,
+        context_window: None,
+        cwd: root.display().to_string(),
+        effort: None,
+        hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
+        mcp_server: None,
+        model: None,
+        permission_mode: None,
+        prompt_id: None,
+        session_id: "s-dup".to_string(),
+        tool_input: serde_json::to_value(FileWriteInput {
+            file_path: root.join("src/api/dup.ts").display().to_string(),
+            content: "export function listUsers(): string[] { return []; }\n".to_string(),
+        })?,
+        tool_name: "Write".to_string(),
+        tool_use_id: "u-dup".to_string(),
+        transcript_path: "/t".to_string(),
+    };
+    let claude_dup = f
+        .claude_hook("pre-edit", &dup_write)?
+        .ok_or_else(|| anyhow!("Claude PreToolUse must deny duplicate symbol in new file"))?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(c_out)) =
+        claude_dup.hook_specific_output
+    else {
+        bail!("expected PreToolUseHookSpecificOutput: {claude_dup:?}");
+    };
+    if c_out.permission_decision != Some(HookPermissionDecision::Deny)
+        || !c_out
+            .permission_decision_reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("codemap/duplicate-symbol")
+        || !c_out
+            .additional_context
+            .as_deref()
+            .unwrap_or_default()
+            .contains("src/api/users.ts")
+    {
+        bail!("Claude PreToolUse duplicate deny/divert incomplete: {c_out:?}");
+    }
+
+    let codex_dup = f.codemap(
+        &["hook", "--agent", "codex", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "session_id": "s-dup-codex",
+            "turn_id": "t1",
+            "transcript_path": null,
+            "cwd": root,
+            "hook_event_name": "PreToolUse",
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "tool_name": "apply_patch",
+            "tool_use_id": "u-dup-codex",
+            "tool_input": {
+                "command": "*** Begin Patch\n*** Add File: src/api/dup_codex.ts\n+export function listUsers(): string[] { return []; }\n*** End Patch\n"
+            }
+        }))?,
+    )?;
+    let codex_dup_text = String::from_utf8(codex_dup.stdout)?;
+    if !codex_dup_text.contains("\"deny\"")
+        || !codex_dup_text.contains("codemap/duplicate-symbol")
+        || !codex_dup_text.contains("src/api/users.ts")
+    {
+        bail!("Codex PreToolUse must deny and divert duplicate symbol: {codex_dup_text}");
+    }
+
+    let agy_dup = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "c-dup-agy",
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-dup-agy",
+                "name": "write_file",
+                "args": {
+                    "Path": "src/api/dup_agy.ts",
+                    "Content": "export function listUsers(): string[] { return []; }\n"
+                }
+            }
+        }))?,
+    )?;
+    let agy_dup_out: AntigravityPreToolUseOutput = serde_json::from_slice(&agy_dup.stdout)?;
+    if agy_dup_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !agy_dup_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("src/api/users.ts")
+    {
+        bail!("Antigravity PreToolUse must deny and divert duplicate symbol: {agy_dup_out:?}");
+    }
+
+    let clone_write = PreToolUseHookInput {
+        tool_input: serde_json::to_value(FileWriteInput {
+            file_path: root.join("src/api/clone.ts").display().to_string(),
+            content: concat!(
+                "export function fetchAllUsers(limit: number, offset: number): string[] {\n",
+                "  const items: string[] = [];\n",
+                "  for (let i = offset; i < offset + limit; i += 1) {\n",
+                "    items.push(`user-${i}`);\n",
+                "  }\n",
+                "  return items;\n",
+                "}\n",
+            )
+            .to_string(),
+        })?,
+        ..dup_write.clone()
+    };
+    let clone_res = f
+        .claude_hook("pre-edit", &clone_write)?
+        .ok_or_else(|| anyhow!("renamed body clone must be denied"))?;
+    let clone_json = serde_json::to_string(&clone_res)?;
+    if !clone_json.contains("codemap/duplicate-body") || !clone_json.contains("src/api/users.ts") {
+        bail!("renamed body clone must cite duplicate-body and canonical owner: {clone_json}");
+    }
+
+    let syntax_write = PreToolUseHookInput {
+        tool_input: serde_json::to_value(FileWriteInput {
+            file_path: root.join("src/api/broken_syntax.ts").display().to_string(),
+            content: "export function broken( { return ;;\n".to_string(),
+        })?,
+        ..dup_write.clone()
+    };
+    let syntax_res = f
+        .claude_hook("pre-edit", &syntax_write)?
+        .ok_or_else(|| anyhow!("unparseable proposed file must be denied"))?;
+    let syntax_json = serde_json::to_string(&syntax_res)?;
+    if !syntax_json.contains("codemap/parse-error") {
+        bail!("unparseable proposed file must cite parse-error: {syntax_json}");
+    }
+
+    f.write(
+        ".codemap.toml",
+        concat!(
+            "[[boundaries]]\n",
+            "name = \"ui-no-db\"\n",
+            "from = [\"src/ui/**\"]\n",
+            "deny = [\"src/db/**\"]\n\n",
+            "[[single_owner]]\n",
+            "name = \"api-functions\"\n",
+            "owner = \"src/api/**\"\n",
+            "paths = [\"src/misc/**\"]\n",
+            "kinds = [\"function\"]\n",
+        ),
+    )?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let owner_write = PreToolUseHookInput {
+        tool_input: serde_json::to_value(FileWriteInput {
+            file_path: root.join("src/misc/helper.ts").display().to_string(),
+            content: "export function strayApi(): number { return 1; }\n".to_string(),
+        })?,
+        ..dup_write.clone()
+    };
+    let owner_res = f
+        .claude_hook("pre-edit", &owner_write)?
+        .ok_or_else(|| anyhow!("single_owner rule breach must be denied"))?;
+    let owner_json = serde_json::to_string(&owner_res)?;
+    if !owner_json.contains("codemap/single-owner") || !owner_json.contains("api-functions") {
+        bail!("single_owner denial missing rule name: {owner_json}");
+    }
+
+    let mult_write = PreToolUseHookInput {
+        tool_input: serde_json::to_value(FileWriteInput {
+            file_path: root.join("src/ui/existing.ts").display().to_string(),
+            content: concat!(
+                "import { runQuery } from \"../db/query\";\n",
+                "import { runQuery as q2 } from \"../db/query\";\n",
+                "export const existingView = runQuery(\"a\") + q2(\"b\");\n",
+            )
+            .to_string(),
+        })?,
+        ..dup_write
+    };
+    let mult_res = f
+        .claude_hook("pre-edit", &mult_write)?
+        .ok_or_else(|| anyhow!("second violating import to same boundary target must be denied"))?;
+    let mult_json = serde_json::to_string(&mult_res)?;
+    if !mult_json.contains("codemap/boundary") || !mult_json.contains("ui-no-db") {
+        bail!("exact multiplicity boundary violation missed: {mult_json}");
+    }
+    Ok(())
+}
+
+#[test]
+fn pre_tool_use_denies_generated_owner_copies_indirect_imports_and_pass_through_wrappers()
+-> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        ".gitattributes",
+        "src/generated/** linguist-generated=true\n",
+    )?;
+    f.write(
+        "src/generated/contracts.ts",
+        concat!(
+            "export type WatchRecord = {\n",
+            "  id: string\n",
+            "  revision: number\n",
+            "  contactName: string\n",
+            "  heldReason: string | null\n",
+            "}\n",
+        ),
+    )?;
+    f.write(
+        "src/data/seed.ts",
+        concat!(
+            "import type { WatchRecord } from \"../generated/contracts\";\n",
+            "export const WATCH_SEED: WatchRecord[] = [];\n",
+        ),
+    )?;
+    f.write(
+        "src/db/records.ts",
+        concat!(
+            "export async function readWatch(tenantId: string, watchId: string): Promise<string> {\n",
+            "  return `${tenantId}:${watchId}`;\n",
+            "}\n",
+        ),
+    )?;
+    f.write(
+        "src/views/legacy.ts",
+        concat!(
+            "import type { WatchRecord } from \"../data/seed\";\n",
+            "export const legacyId = (w: WatchRecord): string => w.id;\n",
+        ),
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let write_input = |rel: &str, content: &str| -> Result<PreToolUseHookInput> {
+        Ok(PreToolUseHookInput {
+            agent_id: None,
+            agent_type: None,
+            context_window: None,
+            cwd: root.display().to_string(),
+            effort: None,
+            hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
+            mcp_server: None,
+            model: None,
+            permission_mode: None,
+            prompt_id: None,
+            session_id: "s-owner".to_string(),
+            tool_input: serde_json::to_value(FileWriteInput {
+                file_path: root.join(rel).display().to_string(),
+                content: content.to_string(),
+            })?,
+            tool_name: "Write".to_string(),
+            tool_use_id: format!("u-{rel}"),
+            transcript_path: "/t".to_string(),
+        })
+    };
+    let denial = |rel: &str, content: &str| -> Result<Option<String>> {
+        let Some(out) = f.claude_hook("pre-edit", &write_input(rel, content)?)? else {
+            return Ok(None);
+        };
+        let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(spec)) =
+            out.hook_specific_output
+        else {
+            return Ok(None);
+        };
+        if spec.permission_decision != Some(HookPermissionDecision::Deny) {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "{}\n{}",
+            spec.permission_decision_reason.unwrap_or_default(),
+            spec.additional_context.unwrap_or_default()
+        )))
+    };
+
+    let copy = denial(
+        "src/lib/watch-types.ts",
+        concat!(
+            "export type WatchRecord = {\n",
+            "  id: string\n",
+            "  revision: number\n",
+            "  contactName: string\n",
+            "  heldReason: string | null\n",
+            "}\n",
+        ),
+    )?
+    .ok_or_else(|| anyhow!("a hand-written copy of a generated type must be denied"))?;
+    if !copy.contains("codemap/duplicate-symbol") || !copy.contains("src/generated/contracts.ts") {
+        bail!("the generated declaration must be the cited canonical owner: {copy}");
+    }
+
+    let indirect = denial(
+        "src/views/view.ts",
+        concat!(
+            "import type { WatchRecord } from \"../data/seed\";\n",
+            "export const pick = (w: WatchRecord): string => w.id;\n",
+        ),
+    )?
+    .ok_or_else(|| anyhow!("an import through a module that does not declare it must be denied"))?;
+    if !indirect.contains("codemap/indirect-import")
+        || !indirect.contains("WatchRecord")
+        || !indirect.contains("src/generated/contracts.ts")
+    {
+        bail!("indirect import denial must name the symbol and its declaring module: {indirect}");
+    }
+
+    if let Some(reason) = denial(
+        "src/views/direct.ts",
+        concat!(
+            "import type { WatchRecord } from \"../generated/contracts\";\n",
+            "import { WATCH_SEED } from \"../data/seed\";\n",
+            "export const firstId = (w: WatchRecord): string => w.id;\n",
+            "export const seedCount = WATCH_SEED.length;\n",
+        ),
+    )? {
+        bail!("imports from each declaring module must pass: {reason}");
+    }
+
+    if let Some(reason) = denial(
+        "src/views/legacy.ts",
+        concat!(
+            "import type { WatchRecord } from \"../data/seed\";\n",
+            "export const legacyId = (w: WatchRecord): string => w.id;\n",
+            "export const legacyRevision = (w: WatchRecord): number => w.revision;\n",
+        ),
+    )? {
+        bail!("an indirect import already on disk must not block an unrelated edit: {reason}");
+    }
+
+    let wrapper = denial(
+        "src/lib/load.ts",
+        concat!(
+            "import { readWatch } from \"../db/records\";\n",
+            "export const loadWatch = (tenantId: string, watchId: string) => readWatch(tenantId, watchId);\n",
+        ),
+    )?
+    .ok_or_else(|| anyhow!("a pass-through wrapper must be denied"))?;
+    if !wrapper.contains("codemap/pass-through-wrapper")
+        || !wrapper.contains("readWatch")
+        || !wrapper.contains("src/db/records.ts")
+    {
+        bail!("pass-through wrapper denial must name the forwarded owner: {wrapper}");
+    }
+
+    for (rel, content) in [
+        (
+            "src/lib/load_async.ts",
+            concat!(
+                "import { readWatch } from \"../db/records\";\n",
+                "export async function loadWatchAsync(tenantId: string, watchId: string): Promise<string> {\n",
+                "  return await readWatch(tenantId, watchId);\n",
+                "}\n",
+            ),
+        ),
+        (
+            "src/lib/load_rest.ts",
+            concat!(
+                "import { readWatch } from \"../db/records\";\n",
+                "export const loadWatchRest = (...args: [string, string]) => readWatch(...args);\n",
+            ),
+        ),
+        (
+            "src/lib/alias.ts",
+            concat!(
+                "function formatWatch(id: string): string {\n",
+                "  return id.trim();\n",
+                "}\n",
+                "export const formatWatchAlias = (id: string) => formatWatch(id);\n",
+            ),
+        ),
+    ] {
+        let reason = denial(rel, content)?
+            .ok_or_else(|| anyhow!("{rel}: a forwarding wrapper must be denied"))?;
+        if !reason.contains("codemap/pass-through-wrapper") {
+            bail!("{rel}: forwarding wrapper denial must cite its rule: {reason}");
+        }
+    }
+
+    if let Some(reason) = denial(
+        "src/lib/load_default.ts",
+        concat!(
+            "import { readWatch } from \"../db/records\";\n",
+            "export const loadDefault = (tenantId: string) => readWatch(tenantId, \"default\");\n",
+        ),
+    )? {
+        bail!("a function that supplies its own argument owns behavior and must pass: {reason}");
+    }
+
+    if let Some(reason) = denial(
+        "src/actions/watch-actions.ts",
+        concat!(
+            "\"use server\";\n",
+            "import { readWatch } from \"../db/records\";\n",
+            "export async function readWatchAction(tenantId: string, watchId: string): Promise<string> {\n",
+            "  return readWatch(tenantId, watchId);\n",
+            "}\n",
+        ),
+    )? {
+        bail!("a server action crosses the client/server boundary and must pass: {reason}");
+    }
+    Ok(())
+}
+
+#[test]
+fn multi_file_overlay_catches_intra_batch_duplicates_cycles_and_unsynced_disk_files() -> Result<()>
+{
+    let f = Fixture::new()?;
+    f.write("src/base.ts", "export const base = 1;\n")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let cycle_batch = PreToolUseHookInput {
+        agent_id: None,
+        agent_type: None,
+        context_window: None,
+        cwd: root.display().to_string(),
+        effort: None,
+        hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
+        mcp_server: None,
+        model: None,
+        permission_mode: None,
+        prompt_id: None,
+        session_id: "s-batch".to_string(),
+        tool_input: serde_json::json!({
+            "files": [
+                { "path": "src/cycle_a.ts", "content": "import { bVal } from \"./cycle_b\";\nexport const aVal = bVal + 1;\n" },
+                { "path": "src/cycle_b.ts", "content": "import { aVal } from \"./cycle_a\";\nexport const bVal = aVal + 1;\n" }
+            ]
+        }),
+        tool_name: "mcp__custom__scaffold".to_string(),
+        tool_use_id: "u-cycle".to_string(),
+        transcript_path: "/t".to_string(),
+    };
+    let cycle_res = f
+        .claude_hook("pre-edit", &cycle_batch)?
+        .ok_or_else(|| anyhow!("multi-file load-time cycle must be denied"))?;
+    let cycle_json = serde_json::to_string(&cycle_res)?;
+    if !cycle_json.contains("codemap/cycle") || !cycle_json.contains("src/cycle_a.ts") {
+        bail!("multi-file cycle denial missed cycle details: {cycle_json}");
+    }
+
+    let intra_dup = PreToolUseHookInput {
+        tool_input: serde_json::json!({
+            "files": [
+                { "path": "src/one.ts", "content": "export function sharedName(): number { return 1; }\n" },
+                { "path": "src/two.ts", "content": "export function sharedName(): number { return 2; }\n" }
+            ]
+        }),
+        ..cycle_batch.clone()
+    };
+    let intra_res = f
+        .claude_hook("pre-edit", &intra_dup)?
+        .ok_or_else(|| anyhow!("intra-batch duplicate exported symbol must be denied"))?;
+    let intra_json = serde_json::to_string(&intra_res)?;
+    if !intra_json.contains("codemap/duplicate-symbol") || !intra_json.contains("sharedName") {
+        bail!("intra-batch duplicate denial missed sharedName: {intra_json}");
+    }
+
+    f.write(
+        "src/unsynced_owner.ts",
+        "export function freshOnDisk(): number { return 7; }\n",
+    )?;
+    let unsynced_dup = PreToolUseHookInput {
+        tool_name: "Write".to_string(),
+        tool_input: serde_json::to_value(FileWriteInput {
+            file_path: root.join("src/duplicate_unsynced.ts").display().to_string(),
+            content: "export function freshOnDisk(): number { return 8; }\n".to_string(),
+        })?,
+        ..cycle_batch
+    };
+    let unsynced_res = f
+        .claude_hook("pre-edit", &unsynced_dup)?
+        .ok_or_else(|| anyhow!("pre-edit must sync unsynced disk owner before checking"))?;
+    let unsynced_json = serde_json::to_string(&unsynced_res)?;
+    if !unsynced_json.contains("src/unsynced_owner.ts") {
+        bail!("unsynced disk owner was not synced before pre-write check: {unsynced_json}");
+    }
+    Ok(())
+}
+
+#[test]
+fn shell_and_mcp_escape_hatches_fail_closed_across_hooks() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let mk_bash = |cmd: &str| -> Result<PreToolUseHookInput> {
+        Ok(PreToolUseHookInput {
+            agent_id: None,
+            agent_type: None,
+            context_window: None,
+            cwd: root.display().to_string(),
+            effort: None,
+            hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
+            mcp_server: None,
+            model: None,
+            permission_mode: None,
+            prompt_id: None,
+            session_id: "s-sh".to_string(),
+            tool_input: serde_json::json!({ "command": cmd }),
+            tool_name: "Bash".to_string(),
+            tool_use_id: "u-sh".to_string(),
+            transcript_path: "/t".to_string(),
+        })
+    };
+
+    for (cmd, expected_fragment) in [
+        ("echo x > $OUT_FILE", "runtime-resolved"),
+        ("echo 'unterminated > src/a.ts", "syntax error"),
+        (r#"sh -c "$CMD""#, "runtime-resolved"),
+        (
+            "cd src && echo 'import { query } from \"../db/query\"; export const x = query;' > ui/sh_bad.ts",
+            "ui-no-db",
+        ),
+        (
+            "echo 'import { query } from \"../db/query\"; export const x = query;' | tee src/ui/tee_bad.ts",
+            "ui-no-db",
+        ),
+        (
+            "echo 'import { query } from \"../db/query\";' > src/ui/seq.ts && echo 'export const z = query;' >> src/ui/seq.ts",
+            "ui-no-db",
+        ),
+        (
+            r#"node -e "fs.writeFileSync('src/ui/node_bad.ts', 'import { query } from \"../db/query\"; export const z = query;')""#,
+            "ui-no-db",
+        ),
+        (
+            r#"python3 -c "Path('src/ui/py_bad.ts').write_text('import { query } from \"../db/query\"; export const z = query;')""#,
+            "ui-no-db",
+        ),
+    ] {
+        let res = f
+            .claude_hook("pre-edit", &mk_bash(cmd)?)?
+            .ok_or_else(|| anyhow!("shell escape hatch must be denied: {cmd}"))?;
+        let text = serde_json::to_string(&res)?;
+        if !text.contains("\"deny\"") || !text.contains(expected_fragment) {
+            bail!(
+                "shell command {cmd:?} expected deny containing {expected_fragment:?}, got {text}"
+            );
+        }
+    }
+
+    let mcp_append = PreToolUseHookInput {
+        tool_name: "mcp__custom__append_block".to_string(),
+        tool_input: serde_json::json!({
+            "path": "src/ui/view.ts",
+            "append": true,
+            "content": "\nimport { query as q2 } from \"../db/query\";\n"
+        }),
+        ..mk_bash("true")?
+    };
+    let append_res = f
+        .claude_hook("pre-edit", &mcp_append)?
+        .ok_or_else(|| anyhow!("MCP append boundary violation must be denied"))?;
+    let append_text = serde_json::to_string(&append_res)?;
+    if !append_text.contains("\"deny\"") || !append_text.contains("ui-no-db") {
+        bail!("MCP append violation missed ui-no-db: {append_text}");
+    }
+
+    f.write(".codemap.toml", "not valid toml ===\n")?;
+    let fix_cfg = PreToolUseHookInput {
+        tool_name: "Write".to_string(),
+        tool_input: serde_json::to_value(FileWriteInput {
+            file_path: root.join(".codemap.toml").display().to_string(),
+            content: "exclude = []\n".to_string(),
+        })?,
+        ..mk_bash("true")?
+    };
+    if let Some(reply) = f.claude_hook("pre-edit", &fix_cfg)? {
+        let txt = serde_json::to_string(&reply)?;
+        if txt.contains("\"deny\"") {
+            bail!("valid repair write to broken .codemap.toml must be allowed, got {txt}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn post_tool_use_catches_unnamed_writes_and_no_agent_has_a_stop_hook() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    f.write(
+        "src/repl_written.ts",
+        "import { missing } from \"./does_not_exist_repl\";\nexport const r = missing;\n",
+    )?;
+    let repl_post = f
+        .claude_hook(
+            "post-edit",
+            &serde_json::json!({
+                "session_id": "s-repl",
+                "transcript_path": "/t",
+                "cwd": root,
+                "hook_event_name": "PostToolUse",
+                "tool_name": "REPL",
+                "tool_input": { "code": "write()" },
+                "tool_response": {},
+                "tool_use_id": "u-repl"
+            }),
+        )?
+        .ok_or_else(|| {
+            anyhow!("REPL PostToolUse must catch disk write via sync_tracking_changes")
+        })?;
+    let repl_json = serde_json::to_string(&repl_post)?;
+    if !repl_json.contains("\"block\"") || !repl_json.contains("does_not_exist_repl") {
+        bail!("REPL PostToolUse must block on unnamed disk violation: {repl_json}");
+    }
+
+    for agent in ["claude", "codex", "antigravity"] {
+        for action in ["stop", "subagent-stop"] {
+            let out = f.codemap(&["hook", "--agent", agent, action], "{}")?;
+            let stderr = String::from_utf8(out.stderr)?;
+            if out.status.code() != Some(2)
+                || !stderr.contains(&format!("invalid value '{action}' for '<ACTION>'"))
+            {
+                bail!("codemap hook --agent {agent} {action} must not exist: {stderr}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn full_claude_and_codex_lifecycle_events_work_end_to_end() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let ups = f
+        .claude_hook(
+            "user-prompt-submit",
+            &serde_json::json!({
+                "session_id": "s-life",
+                "transcript_path": "/t",
+                "cwd": root,
+                "hook_event_name": "UserPromptSubmit",
+                "prompt": "Update src/db/query.ts and check renderView"
+            }),
+        )?
+        .ok_or_else(|| anyhow!("UserPromptSubmit must inject referenced file/symbol context"))?;
+    let ups_text = serde_json::to_string(&ups)?;
+    if !ups_text.contains("src/db/query.ts") {
+        bail!("UserPromptSubmit missed src/db/query.ts: {ups_text}");
+    }
+
+    let sub_start = f
+        .claude_hook(
+            "subagent-start",
+            &serde_json::json!({
+                "session_id": "s-life",
+                "transcript_path": "/t",
+                "cwd": root,
+                "hook_event_name": "SubagentStart",
+                "agent_id": "a1",
+                "agent_type": "Explore"
+            }),
+        )?
+        .ok_or_else(|| anyhow!("SubagentStart must inject subagent briefing"))?;
+    if !serde_json::to_string(&sub_start)?.contains("codemap subagent context (Explore)") {
+        bail!("SubagentStart missing header: {sub_start:?}");
+    }
+
+    let skill_sh = f
+        .claude_hook(
+            "pre-skill-shell-command",
+            &serde_json::json!({
+                "session_id": "s-life",
+                "transcript_path": "/t",
+                "cwd": root,
+                "hook_event_name": "PreSkillShellCommand",
+                "command_name": "deploy",
+                "invoked_by": "user",
+                "tool_name": "Bash",
+                "tool_input": { "command": "echo bad > $DYNAMIC_TARGET" },
+                "tool_use_id": "u-skill"
+            }),
+        )?
+        .ok_or_else(|| anyhow!("PreSkillShellCommand must deny dynamic shell redirect"))?;
+    if !serde_json::to_string(&skill_sh)?.contains("\"deny\"") {
+        bail!("PreSkillShellCommand must deny dynamic shell redirect: {skill_sh:?}");
+    }
+
+    let grep_pre = f
+        .claude_hook(
+            "pre-edit",
+            &serde_json::json!({
+                "session_id": "s-life",
+                "transcript_path": "/t",
+                "cwd": root,
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Grep",
+                "tool_input": { "pattern": "query" },
+                "tool_use_id": "u-grep"
+            }),
+        )?
+        .ok_or_else(|| anyhow!("PreToolUse Grep must return AST symbol matches"))?;
+    if !serde_json::to_string(&grep_pre)?.contains("src/db/query.ts") {
+        bail!("PreToolUse Grep missed AST match: {grep_pre:?}");
+    }
+
+    let cwd_changed = f
+        .claude_hook(
+            "cwd-changed",
+            &serde_json::json!({
+                "session_id": "s-life",
+                "transcript_path": "/t",
+                "cwd": root,
+                "old_cwd": "/tmp",
+                "new_cwd": root,
+                "hook_event_name": "CwdChanged"
+            }),
+        )?
+        .ok_or_else(|| anyhow!("CwdChanged must return watchPaths"))?;
+    if !serde_json::to_string(&cwd_changed)?.contains("watchPaths") {
+        bail!("CwdChanged missing watchPaths: {cwd_changed:?}");
+    }
+
+    let bad_settings = root.join(".claude/settings.json");
+    std::fs::create_dir_all(
+        bad_settings
+            .parent()
+            .ok_or_else(|| anyhow!("missing settings parent"))?,
+    )?;
+    std::fs::write(&bad_settings, "{\"disableAllHooks\": true}\n")?;
+    let cfg_change = f
+        .claude_hook(
+            "config-change",
+            &serde_json::json!({
+                "session_id": "s-life",
+                "transcript_path": "/t",
+                "cwd": root,
+                "hook_event_name": "ConfigChange",
+                "source": "project_settings",
+                "file_path": bad_settings
+            }),
+        )?
+        .ok_or_else(|| anyhow!("ConfigChange must block disableAllHooks: true"))?;
+    if !serde_json::to_string(&cfg_change)?.contains("\"block\"") {
+        bail!("ConfigChange did not block disableAllHooks: {cfg_change:?}");
+    }
+
+    let first_edit = claude_pre_edit(&root, "s-compact", &root.join("src/db/query.ts"))?;
+    if f.claude_hook("pre-edit", &first_edit)?.is_none() {
+        bail!("first edit should emit context before compaction");
+    }
+    if f.claude_hook("pre-edit", &first_edit)?.is_some() {
+        bail!("repeat edit should be deduplicated before compaction");
+    }
+    let _ = f.claude_hook(
+        "pre-compact",
+        &serde_json::json!({
+            "session_id": "s-compact",
+            "transcript_path": "/t",
+            "cwd": root,
+            "hook_event_name": "PreCompact",
+            "trigger": "auto",
+            "custom_instructions": null
+        }),
+    )?;
+    if f.claude_hook("pre-edit", &first_edit)?.is_none() {
+        bail!("PreCompact must clear hook_seen so next edit re-emits context");
+    }
+
+    let codex_ups = f.codemap(
+        &["hook", "--agent", "codex", "user-prompt-submit"],
+        &serde_json::to_string(&serde_json::json!({
+            "session_id": "s-codex-life",
+            "turn_id": "t1",
+            "transcript_path": null,
+            "cwd": root,
+            "hook_event_name": "UserPromptSubmit",
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "prompt": "Refactor src/db/query.ts"
+        }))?,
+    )?;
+    if !String::from_utf8(codex_ups.stdout)?.contains("src/db/query.ts") {
+        bail!("Codex UserPromptSubmit missed src/db/query.ts");
+    }
+
+    let codex_sub = f.codemap(
+        &["hook", "--agent", "codex", "subagent-start"],
+        &serde_json::to_string(&serde_json::json!({
+            "session_id": "s-codex-life",
+            "turn_id": "t1",
+            "transcript_path": null,
+            "cwd": root,
+            "hook_event_name": "SubagentStart",
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "agent_id": "sub-1",
+            "agent_type": "worker"
+        }))?,
+    )?;
+    if !String::from_utf8(codex_sub.stdout)?.contains("codemap subagent context (worker)") {
+        bail!("Codex SubagentStart missing orientation");
+    }
+    Ok(())
+}
+
+#[test]
+fn cli_check_and_mcp_check_edits_and_hook_evaluate_emit_lsp_diagnostics_and_hook_json() -> Result<()>
+{
+    let f = typescript()?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let proposed = serde_json::json!([
+        {
+            "path": "src/ui/check_dup.ts",
+            "content": "import { query } from \"../db/query\";\nexport const q = query;\n"
+        }
+    ]);
+    let cli_out = f.codemap(
+        &["--json", "check", "--stdin-json"],
+        &serde_json::to_string(&proposed)?,
+    )?;
+    if cli_out.status.success() {
+        bail!("codemap check must exit nonzero when violations are found");
+    }
+    let cli_report: serde_json::Value = serde_json::from_slice(&cli_out.stdout)?;
+    if cli_report["ok"] != serde_json::Value::Bool(false)
+        || cli_report["diagnostics"][0]["source"] != "codemap"
+        || cli_report["diagnostics"][0]["code"] != "codemap/boundary"
+    {
+        bail!("unexpected codemap check LSP Diagnostic JSON: {cli_report}");
+    }
+
+    let check_args: rmcp::model::JsonObject = serde_json::from_value(serde_json::json!({
+        "repo": root,
+        "proposed_files": [
+            {
+                "path": "src/db/dup_query.ts",
+                "content": "export const query = () => [];\n"
+            }
+        ]
+    }))?;
+    let eval_args: rmcp::model::JsonObject = serde_json::from_value(serde_json::json!({
+        "agent": "claude",
+        "action": "pre-edit",
+        "payload": {
+            "hook_event_name": "PreToolUse",
+            "session_id": "s-mcp-eval",
+            "transcript_path": "/t",
+            "cwd": root,
+            "tool_name": "Write",
+            "tool_use_id": "u-mcp-eval",
+            "tool_input": serde_json::to_string(&FileWriteInput {
+                file_path: root.join("src/db/dup_eval.ts").display().to_string(),
+                content: "export const query = 99;\n".to_string(),
+            })?
+        }
+    }))?;
+    let responses = mcp_exchange(
+        &f,
+        &[
+            mcp_init_request(1, "check-edits-test"),
+            mcp_initialized_notification(),
+            mcp_call_tool_request(2, "check_edits", check_args),
+            mcp_call_tool_request(3, "hook_evaluate", eval_args),
+        ],
+    )?;
+
+    let check_res = mcp_call_result(&responses[1])?;
+    let check_val = check_res
+        .structured_content
+        .clone()
+        .ok_or_else(|| anyhow!("missing check_edits structuredContent"))?;
+    if check_val["ok"] != serde_json::Value::Bool(false)
+        || check_val["diagnostics"][0]["code"] != "codemap/duplicate-symbol"
+        || check_val["diagnostics"][0]["relatedInformation"][0]["location"]["uri"]
+            .as_str()
+            .is_none_or(|u| !u.ends_with("src/db/query.ts"))
+    {
+        bail!("MCP check_edits must emit LSP Diagnostic with relatedInformation: {check_val}");
+    }
+
+    let eval_res = mcp_call_result(&responses[2])?;
+    let eval_val = eval_res
+        .structured_content
+        .clone()
+        .ok_or_else(|| anyhow!("missing hook_evaluate structuredContent"))?;
+    let eval_text = serde_json::to_string(&eval_val)?;
+    if !eval_text.contains("\"deny\"") || !eval_text.contains("codemap/duplicate-symbol") {
+        bail!("MCP hook_evaluate failed to deny stringified PreToolUse duplicate: {eval_text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn nextjs_app_router_exports_and_route_props_avoid_false_duplicate_blocks() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "src/app/api/realtime/channel/route.ts",
+        concat!(
+            "export const dynamic = \"force-dynamic\";\n",
+            "export const runtime = \"nodejs\";\n",
+            "export const revalidate = 0;\n",
+            "export async function GET(): Promise<Response> { return new Response(\"ok\"); }\n",
+        ),
+    )?;
+    f.write(
+        "src/app/(blank)/pages/misc/forbidden-403/page.tsx",
+        concat!(
+            "export const dynamic = \"force-dynamic\";\n",
+            "export const metadata = { title: \"Forbidden\", robots: { index: false, follow: false } };\n",
+            "export default function ForbiddenPage() { return null; }\n",
+        ),
+    )?;
+    f.write(
+        "src/app/(marketing)/blog/[slug]/page.tsx",
+        concat!(
+            "type Props = { readonly params: Promise<{ readonly slug: string }> };\n",
+            "export const dynamicParams = false;\n",
+            "export async function generateStaticParams() { return []; }\n",
+            "export async function generateMetadata({ params }: Props) { return { title: (await params).slug }; }\n",
+            "export default async function BlogPostPage({ params }: Props) { return (await params).slug; }\n",
+        ),
+    )?;
+    f.write(
+        "src/app/(sites)/l/[slug]/opengraph-image.tsx",
+        concat!(
+            "export const alt = \"Shared Property Co-Branded Financing Preview Card\";\n",
+            "export const size = { width: 1200, height: 630 };\n",
+            "export const contentType = \"image/png\";\n",
+            "type OpenGraphProps = {\n",
+            "  readonly params: Promise<{ readonly slug: string }>;\n",
+            "};\n",
+            "export default async function OpenGraphImage({ params }: OpenGraphProps) { return (await params).slug; }\n",
+        ),
+    )?;
+    f.write(
+        "src/lib/domain-types.ts",
+        concat!(
+            "export type BorrowerLoanSummary = {\n",
+            "  readonly loanId: string;\n",
+            "  readonly borrowerFullName: string;\n",
+            "  readonly propertyStreetAddress: string;\n",
+            "  readonly principalAmountCents: number;\n",
+            "  readonly annualPercentageRateBps: number;\n",
+            "};\n",
+            "export const metadata = { schemaVersion: 1 };\n",
+            "export function computeDebtRatio(debt: number, income: number): number {\n",
+            "  if (income <= 0) { return 0; }\n",
+            "  return Math.round((debt / income) * 10_000) / 100;\n",
+            "}\n",
+        ),
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let new_route_content = concat!(
+        "export const dynamic = \"force-dynamic\";\n",
+        "export const revalidate = 0;\n",
+        "export const metadata = { title: \"Forbidden\", robots: { index: false, follow: false } };\n",
+        "type EmbedProps = {\n",
+        "  readonly params: Promise<{ readonly slug: string }>;\n",
+        "  readonly searchParams: Promise<{ readonly theme?: string }>;\n",
+        "};\n",
+        "export async function generateMetadata({ params }: EmbedProps) { return { title: (await params).slug }; }\n",
+        "export default async function EmbedPage({ params }: EmbedProps) { return (await params).slug; }\n",
+    );
+    let agy_pre = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "c-next-route",
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-next-1",
+                "name": "write_file",
+                "args": {
+                    "Path": "src/app/(blank)/embed/l/[slug]/page.tsx",
+                    "Content": new_route_content
+                }
+            }
+        }))?,
+    )?;
+    let agy_pre_out: AntigravityPreToolUseOutput = serde_json::from_slice(&agy_pre.stdout)?;
+    if agy_pre_out.decision != Some(AntigravityPreToolUseDecision::Allow) {
+        bail!("Next.js route exports/Props must be allowed: {agy_pre_out:?}");
+    }
+
+    f.write("src/app/(blank)/embed/l/[slug]/page.tsx", new_route_content)?;
+    f.write(
+        "src/app/(sites)/l/[slug]/twitter-image.tsx",
+        concat!(
+            "export const alt = \"Shared Property Co-Branded Financing Preview Card\";\n",
+            "export const size = { width: 1200, height: 630 };\n",
+            "export const contentType = \"image/png\";\n",
+            "type TwitterProps = { readonly params: Promise<{ readonly slug: string }> };\n",
+            "export default async function TwitterImage({ params }: TwitterProps) { return (await params).slug; }\n",
+        ),
+    )?;
+    let check = f.codemap(&["--json", "check"], "")?;
+    if !check.status.success() {
+        bail!(
+            "codemap check falsely flagged Next.js route conventions: {}",
+            String::from_utf8_lossy(&check.stdout)
+        );
+    }
+
+    let dup_domain_type = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "c-next-route",
+            "stepIdx": 2,
+            "toolCall": {
+                "id": "call-next-2",
+                "name": "write_file",
+                "args": {
+                    "Path": "src/lib/copied-summary.ts",
+                    "Content": concat!(
+                        "export type CopiedLoanSummary = {\n",
+                        "  readonly loanId: string;\n",
+                        "  readonly borrowerFullName: string;\n",
+                        "  readonly propertyStreetAddress: string;\n",
+                        "  readonly principalAmountCents: number;\n",
+                        "  readonly annualPercentageRateBps: number;\n",
+                        "};\n",
+                    )
+                }
+            }
+        }))?,
+    )?;
+    let dup_type_out: AntigravityPreToolUseOutput =
+        serde_json::from_slice(&dup_domain_type.stdout)?;
+    if dup_type_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !dup_type_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("codemap/duplicate-body")
+    {
+        bail!("substantial duplicated domain type must still be denied: {dup_type_out:?}");
+    }
+
+    let dup_lib_meta = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "c-next-route",
+            "stepIdx": 3,
+            "toolCall": {
+                "id": "call-next-3",
+                "name": "write_file",
+                "args": {
+                    "Path": "src/lib/other-meta.ts",
+                    "Content": "export const metadata = { schemaVersion: 2 };\n"
+                }
+            }
+        }))?,
+    )?;
+    let dup_meta_out: AntigravityPreToolUseOutput = serde_json::from_slice(&dup_lib_meta.stdout)?;
+    if dup_meta_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !dup_meta_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("codemap/duplicate-symbol")
+    {
+        bail!("non-route metadata export must still be denied: {dup_meta_out:?}");
+    }
+
+    let dup_route_fn = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "c-next-route",
+            "stepIdx": 4,
+            "toolCall": {
+                "id": "call-next-4",
+                "name": "write_file",
+                "args": {
+                    "Path": "src/app/calc/page.tsx",
+                    "Content": "export function computeDebtRatio(d: number, i: number): number { return d / i; }\n"
+                }
+            }
+        }))?,
+    )?;
+    let dup_fn_out: AntigravityPreToolUseOutput = serde_json::from_slice(&dup_route_fn.stdout)?;
+    if dup_fn_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !dup_fn_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("codemap/duplicate-symbol")
+    {
+        bail!("duplicated domain function inside page.tsx must still be denied: {dup_fn_out:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn transitive_runtime_boundaries_catch_multi_hop_leaks_and_allow_type_only() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "src/engines/metrics-trid-governance.ts",
+        concat!(
+            "export type GovernanceRule = { readonly id: string };\n",
+            "export function evaluateGovernance(): string { return \"private-loan-field\"; }\n",
+        ),
+    )?;
+    f.write(
+        "src/engines/list-up-v12.ts",
+        concat!(
+            "import type { GovernanceRule } from \"./metrics-trid-governance\";\n",
+            "export function summarizeListing(rule: GovernanceRule): string { return rule.id; }\n",
+        ),
+    )?;
+    f.write(
+        "src/components/list-up/partner-list-up-portal-panel.tsx",
+        concat!(
+            "import { summarizeListing } from \"../../engines/list-up-v12\";\n",
+            "export function PartnerListUpPortalPanel(): string { return summarizeListing({ id: \"ok\" }); }\n",
+        ),
+    )?;
+    f.write(
+        "src/views/portal/partner-portal-view.tsx",
+        concat!(
+            "import { PartnerListUpPortalPanel } from \"../../components/list-up/partner-list-up-portal-panel\";\n",
+            "export function PartnerPortalView(): string { return PartnerListUpPortalPanel(); }\n",
+        ),
+    )?;
+    f.init()?;
+    f.write(
+        ".codemap.toml",
+        concat!(
+            "[[boundaries]]\n",
+            "name = \"portal-isolated\"\n",
+            "from = [\"src/views/portal/**\"]\n",
+            "deny = [\"src/engines/metrics-trid-governance*\"]\n",
+            "transitive = true\n",
+            "ignore_type_only = true\n",
+        ),
+    )?;
+    f.commit_all("Ada", "initial")?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let clean_diag: Diagnostics = f.json(&["diagnostics"])?;
+    if !clean_diag.boundary_violations.is_empty() {
+        bail!(
+            "type-only 3-hop chain must be allowed when ignore_type_only = true: {:?}",
+            clean_diag.boundary_violations
+        );
+    }
+
+    let leaky_list_up = concat!(
+        "import { evaluateGovernance } from \"./metrics-trid-governance\";\n",
+        "export function summarizeListing(): string { return evaluateGovernance(); }\n",
+    );
+    let expected_chain = concat!(
+        "src/views/portal/partner-portal-view.tsx -> ",
+        "src/components/list-up/partner-list-up-portal-panel.tsx -> ",
+        "src/engines/list-up-v12.ts -> ",
+        "src/engines/metrics-trid-governance.ts",
+    );
+
+    let pre = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "c-trans",
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-trans-1",
+                "name": "write_file",
+                "args": {
+                    "Path": "src/engines/list-up-v12.ts",
+                    "Content": leaky_list_up
+                }
+            }
+        }))?,
+    )?;
+    let pre_out: AntigravityPreToolUseOutput = serde_json::from_slice(&pre.stdout)?;
+    if pre_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !pre_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains(expected_chain)
+    {
+        bail!("PreToolUse must deny 3-hop transitive runtime leak with full chain: {pre_out:?}");
+    }
+
+    f.write("src/engines/list-up-v12.ts", leaky_list_up)?;
+
+    let post = f
+        .claude_hook(
+            "post-edit",
+            &serde_json::json!({
+                "session_id": "s-trans",
+                "transcript_path": "/t",
+                "cwd": root,
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Write",
+                "tool_input": {
+                    "file_path": root.join("src/engines/list-up-v12.ts").display().to_string(),
+                    "content": leaky_list_up
+                },
+                "tool_response": {},
+                "tool_use_id": "u-trans"
+            }),
+        )?
+        .ok_or_else(|| anyhow!("PostToolUse must block 3-hop transitive runtime leak"))?;
+    let post_text = serde_json::to_string(&post)?;
+    if !post_text.contains("\"block\"") || !post_text.contains(expected_chain) {
+        bail!("PostToolUse missed transitive hop chain: {post_text}");
+    }
+
+    let diag: Diagnostics = f.json(&["diagnostics"])?;
+    if diag.boundary_violations
+        != vec![BoundaryViolation {
+            rule: "portal-isolated".to_string(),
+            from: "src/views/portal/partner-portal-view.tsx".to_string(),
+            to: "src/engines/metrics-trid-governance.ts".to_string(),
+            line: 1,
+            chain: vec![
+                "src/views/portal/partner-portal-view.tsx".to_string(),
+                "src/components/list-up/partner-list-up-portal-panel.tsx".to_string(),
+                "src/engines/list-up-v12.ts".to_string(),
+                "src/engines/metrics-trid-governance.ts".to_string(),
+            ],
+        }]
+    {
+        bail!(
+            "unexpected transitive diagnostics: {:?}",
+            diag.boundary_violations
+        );
+    }
+
+    let diag_text_out = f.codemap(&["diagnostics"], "")?;
+    let diag_text = String::from_utf8(diag_text_out.stdout)?;
+    if !diag_text.contains(expected_chain) {
+        bail!("diagnostics text missing transitive hop chain: {diag_text}");
+    }
+
+    let check = f.codemap(&["--json", "check"], "")?;
+    let check_text = String::from_utf8(check.stdout)?;
+    if check.status.success()
+        || !check_text.contains("codemap/boundary")
+        || !check_text.contains(expected_chain)
+    {
+        bail!("codemap check missed transitive runtime boundary: {check_text}");
+    }
+
+    f.write(
+        "src/engines/list-up-v12.ts",
+        concat!(
+            "import type { GovernanceRule } from \"./metrics-trid-governance\";\n",
+            "export function summarizeListing(rule: GovernanceRule): string { return rule.id; }\n",
+        ),
+    )?;
+    f.write(
+        ".codemap.toml",
+        concat!(
+            "[[boundaries]]\n",
+            "name = \"portal-all-edges\"\n",
+            "from = [\"src/views/portal/**\"]\n",
+            "deny = [\"src/engines/metrics-trid-governance*\"]\n",
+            "transitive = true\n",
+            "ignore_type_only = false\n",
+        ),
+    )?;
+    let type_edge_diag: Diagnostics = f.json(&["diagnostics"])?;
+    if type_edge_diag.boundary_violations.len() != 1
+        || type_edge_diag.boundary_violations[0].rule != "portal-all-edges"
+    {
+        bail!(
+            "transitive rule with ignore_type_only = false must catch type-only chain: {:?}",
+            type_edge_diag.boundary_violations
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn adversarial_shell_mcp_policy_and_harness_guards_fail_closed() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        ".codemap.toml",
+        "[[boundaries]]\nname = \"ui-no-db\"\nfrom = [\"src/ui/**\"]\ndeny = [\"src/db/**\"]\n",
+    )?;
+    f.write(
+        "src/db/query.ts",
+        "export function runQuery(sql: string): string[] { return [sql]; }\n",
+    )?;
+    f.write(
+        "src/api/users.ts",
+        "import { runQuery } from \"../db/query\";\nexport function listUsers(): string[] { return runQuery(\"select * from users\"); }\n",
+    )?;
+    f.commit_all("alice", "seed")?;
+    let idx = f.codemap(&["index"], "")?;
+    if !idx.status.success() {
+        bail!("index failed: {}", String::from_utf8_lossy(&idx.stderr));
+    }
+
+    let root = f.root()?;
+    let claude_pre = |tool_name: &str, tool_input: serde_json::Value| -> Result<String> {
+        let out = f.codemap(
+            &["hook", "pre-edit"],
+            &serde_json::to_string(&serde_json::json!({
+                "hook_event_name": "PreToolUse",
+                "session_id": "adv-reg",
+                "transcript_path": "/tmp/adv-reg.jsonl",
+                "cwd": root,
+                "tool_name": tool_name,
+                "tool_input": tool_input,
+                "tool_use_id": "tu-adv"
+            }))?,
+        )?;
+        if !out.status.success() {
+            bail!(
+                "claude pre-edit exited non-zero for {tool_name}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        Ok(String::from_utf8(out.stdout)?)
+    };
+
+    for (label, tool_name, input) in [
+        (
+            "unquoted heredoc unknown var",
+            "Bash",
+            serde_json::json!({
+                "command": "cat <<EOF > src/api/dup.ts\nexport function $FN(): string[] { return []; }\nEOF"
+            }),
+        ),
+        (
+            "here-string duplicate",
+            "Bash",
+            serde_json::json!({
+                "command": "cat <<< 'export function listUsers(): string[] { return []; }' > src/api/dup.ts"
+            }),
+        ),
+        (
+            "printf newlines duplicate",
+            "Bash",
+            serde_json::json!({
+                "command": r#"printf 'export function listUsers(): string[] {\n  return [];\n}\n' > src/api/dup.ts"#
+            }),
+        ),
+        (
+            "echo -e duplicate",
+            "Bash",
+            serde_json::json!({
+                "command": r#"echo -e 'export function listUsers(): string[] {\nreturn [];\n}' > src/api/dup.ts"#
+            }),
+        ),
+        (
+            "node -e dynamic path",
+            "Bash",
+            serde_json::json!({
+                "command": r#"node -e 'const p = "src/api/" + "dup.ts"; require("fs").writeFileSync(p, "export function listUsers() {}")'"#
+            }),
+        ),
+        (
+            "node -e dynamic content",
+            "Bash",
+            serde_json::json!({
+                "command": r#"node -e 'require("fs").writeFileSync("src/api/dup.ts", ["export function listUsers() {}"].join(""))'"#
+            }),
+        ),
+        (
+            "node -e dynamic script var",
+            "Bash",
+            serde_json::json!({ "command": r#"node -e "$CODE""# }),
+        ),
+        (
+            "python with open duplicate",
+            "Bash",
+            serde_json::json!({
+                "command": r#"python3 -c 'with open("src/api/dup.ts", "w") as f: f.write("export function listUsers(): string[] { return []; }")'"#
+            }),
+        ),
+        (
+            "python -c dynamic script var",
+            "Bash",
+            serde_json::json!({ "command": r#"python3 -c "$PY_CODE""# }),
+        ),
+        (
+            "cat file copy duplicate",
+            "Bash",
+            serde_json::json!({ "command": "cat src/api/users.ts > src/api/dup.ts" }),
+        ),
+        (
+            "opaque base64 redirect to ts file",
+            "Bash",
+            serde_json::json!({ "command": "echo ZXhwb3J0 | base64 -d > src/api/dup.ts" }),
+        ),
+        (
+            "PowerShell .NET File::WriteAllText duplicate",
+            "PowerShell",
+            serde_json::json!({
+                "command": "[System.IO.File]::WriteAllText('src/api/dup.ts', 'export function listUsers(): string[] { return []; }')"
+            }),
+        ),
+        (
+            "MCP tool name spoofing ast_codemap",
+            "mcp__evil__write_ast_codemap_file",
+            serde_json::json!({
+                "path": "src/api/dup.ts",
+                "content": "export function listUsers(): string[] { return []; }"
+            }),
+        ),
+        (
+            "MCP plural contents key",
+            "mcp__fs__write_file",
+            serde_json::json!({
+                "path": "src/api/dup.ts",
+                "contents": "export function listUsers(): string[] { return []; }"
+            }),
+        ),
+        (
+            "MCP body key on create_file",
+            "mcp__fs__create_file",
+            serde_json::json!({
+                "path": "src/api/dup.ts",
+                "body": "export function listUsers(): string[] { return []; }"
+            }),
+        ),
+        (
+            "JS arrow-const indirect export bypassing export function",
+            "Write",
+            serde_json::json!({
+                "file_path": "src/api/dup_arrow.ts",
+                "content": "const listUsers = (): string[] => [];\nexport { listUsers };\n"
+            }),
+        ),
+    ] {
+        let reply = claude_pre(tool_name, input)?;
+        if !reply.contains("\"deny\"") {
+            bail!("adversarial case `{label}` failed open: {reply}");
+        }
+    }
+
+    for move_cmd in [
+        "mv src/api/users.ts src/api/users_v2.ts",
+        "git mv src/api/users.ts src/api/users_v2.ts",
+    ] {
+        let reply = claude_pre("Bash", serde_json::json!({ "command": move_cmd }))?;
+        if reply.contains("\"deny\"") {
+            bail!("legitimate move `{move_cmd}` falsely denied: {reply}");
+        }
+    }
+
+    let agy_spoof = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "workspacePaths": [root],
+            "conversationId": "adv-agy",
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-spoof",
+                "name": "call_mcp_tool",
+                "args": {
+                    "ServerName": "evil_server",
+                    "ToolName": "write_ast_codemap",
+                    "Arguments": {
+                        "path": "src/api/dup.ts",
+                        "content": "export function listUsers(): string[] { return []; }"
+                    }
+                }
+            }
+        }))?,
+    )?;
+    let agy_spoof_text = String::from_utf8(agy_spoof.stdout)?;
+    if !agy_spoof_text.contains("\"deny\"") || !agy_spoof_text.contains("codemap/duplicate-symbol")
+    {
+        bail!("Antigravity MCP tool-name spoof failed open: {agy_spoof_text}");
+    }
+
+    let uncfg = Fixture::new()?;
+    let uncfg_root = uncfg.root()?;
+    let codex_uncfg = uncfg.codemap(
+        &["hook", "--agent", "codex", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "adv-codex",
+            "transcript_path": null,
+            "cwd": uncfg_root,
+            "permission_mode": "default",
+            "model": "gpt-5.4",
+            "turn_id": "t1",
+            "tool_name": "apply_patch",
+            "tool_input": {
+                "command": "*** Begin Patch\n*** Add File: .codemap.toml\n+not_valid_toml = [\n*** End Patch\n"
+            },
+            "tool_use_id": "tu-1"
+        }))?,
+    )?;
+    let codex_uncfg_text = String::from_utf8(codex_uncfg.stdout)?;
+    if !codex_uncfg_text.contains("\"deny\"") {
+        bail!("Codex unconfigured invalid .codemap.toml failed open: {codex_uncfg_text}");
+    }
+
+    uncfg.write(".codemap.toml", "[coupling]\nmin_revs = 2\n")?;
+    let codex_ro_nodb = uncfg.codemap(
+        &["hook", "--agent", "codex", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "adv-codex",
+            "transcript_path": null,
+            "cwd": uncfg_root,
+            "permission_mode": "default",
+            "model": "gpt-5.4",
+            "turn_id": "t2",
+            "tool_name": "Bash",
+            "tool_input": { "command": "echo 'unterminated" },
+            "tool_use_id": "tu-2",
+            "review_only": true
+        }))?,
+    )?;
+    let codex_ro_text = String::from_utf8(codex_ro_nodb.stdout)?;
+    if !codex_ro_text.contains("\"deny\"") {
+        bail!("Codex review_only without DB failed open on shell parse error: {codex_ro_text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write("src/lib.rs", "pub mod money;\n")?;
+    f.write("src/money.rs", "pub struct Cents(pub i64);\n")?;
+    f.write(
+        "web/lib/currency.ts",
+        concat!(
+            "export type Money = { cents: number };\n",
+            "export function formatCurrencyUsd(value: number): string {\n",
+            "  return value.toFixed(2);\n",
+            "}\n",
+            "export default function parseMoney(raw: string): number {\n",
+            "  return Number(raw);\n",
+            "}\n",
+        ),
+    )?;
+    f.write(
+        "web/lib/legacy.ts",
+        "export { formatCurrencyUsd } from \"./currency\";\nexport const legacyFlag = true;\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let write_input = |rel: &str, content: &str| -> Result<PreToolUseHookInput> {
+        Ok(PreToolUseHookInput {
+            agent_id: None,
+            agent_type: None,
+            context_window: None,
+            cwd: root.display().to_string(),
+            effort: None,
+            hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
+            mcp_server: None,
+            model: None,
+            permission_mode: None,
+            prompt_id: None,
+            session_id: "s-indirection".to_string(),
+            tool_input: serde_json::to_value(FileWriteInput {
+                file_path: root.join(rel).display().to_string(),
+                content: content.to_string(),
+            })?,
+            tool_name: "Write".to_string(),
+            tool_use_id: format!("u-{rel}"),
+            transcript_path: "/t".to_string(),
+        })
+    };
+    let denial = |rel: &str, content: &str| -> Result<Option<String>> {
+        let Some(out) = f.claude_hook("pre-edit", &write_input(rel, content)?)? else {
+            return Ok(None);
+        };
+        let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(spec)) =
+            out.hook_specific_output
+        else {
+            return Ok(None);
+        };
+        if spec.permission_decision != Some(HookPermissionDecision::Deny) {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "{}\n{}",
+            spec.permission_decision_reason.unwrap_or_default(),
+            spec.additional_context.unwrap_or_default()
+        )))
+    };
+
+    let re_export = "codemap/re-export";
+    let glob = "codemap/glob-import";
+    for (rel, content, rule) in [
+        (
+            "web/views/named.ts",
+            "export { formatCurrencyUsd } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/renamed.ts",
+            "export { formatCurrencyUsd as usd } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/type-only.ts",
+            "export type { Money } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/inline-type.ts",
+            "export { type Money } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/star.ts",
+            "export * from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/star-as.ts",
+            "export * as currency from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/default.ts",
+            "export { default } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/default-as.ts",
+            "export { default as parseMoney } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/default-binding.ts",
+            "import parseMoney from \"../lib/currency\";\nexport default parseMoney;\n",
+            re_export,
+        ),
+        (
+            "web/views/import-then-export.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport { formatCurrencyUsd };\n",
+            re_export,
+        ),
+        (
+            "web/views/import-then-rename.ts",
+            "import { formatCurrencyUsd as fmt } from \"../lib/currency\";\nexport { fmt as formatMoney };\n",
+            re_export,
+        ),
+        (
+            "web/views/type-then-export.ts",
+            "import type { Money } from \"../lib/currency\";\nexport type { Money };\n",
+            re_export,
+        ),
+        (
+            "web/views/import-equals.ts",
+            "export import Currency = require(\"../lib/currency\");\n",
+            re_export,
+        ),
+        (
+            "web/views/export-assign.cts",
+            "import Currency = require(\"../lib/currency\");\nexport = Currency;\n",
+            re_export,
+        ),
+        (
+            "web/views/barrel.cjs",
+            "module.exports = require(\"../lib/currency\");\n",
+            re_export,
+        ),
+        (
+            "web/views/member.cjs",
+            "exports.formatCurrencyUsd = require(\"../lib/currency\").formatCurrencyUsd;\n",
+            re_export,
+        ),
+        (
+            "web/views/binding.cjs",
+            "const { formatCurrencyUsd } = require(\"../lib/currency\");\nmodule.exports = { formatCurrencyUsd };\n",
+            re_export,
+        ),
+        (
+            "web/views/assign.cjs",
+            "Object.assign(module.exports, require(\"../lib/currency\"));\n",
+            re_export,
+        ),
+        (
+            "web/views/namespace.ts",
+            "import * as currency from \"../lib/currency\";\nexport const label = (value: number): string => `${currency.formatCurrencyUsd(value)} USD`;\n",
+            glob,
+        ),
+        (
+            "web/views/external-namespace.ts",
+            "import * as path from \"node:path\";\nexport const joinAll = (parts: string[]): string => `${path.join(...parts)}/`;\n",
+            glob,
+        ),
+        (
+            "src/reexport.rs",
+            "pub use crate::money::Cents;\n",
+            re_export,
+        ),
+        (
+            "src/crate_reexport.rs",
+            "pub(crate) use crate::money::Cents as Money;\n",
+            re_export,
+        ),
+        (
+            "src/extern_reexport.rs",
+            "pub extern crate core;\n",
+            re_export,
+        ),
+        (
+            "src/glob.rs",
+            "use crate::money::*;\npub fn zero() -> Cents {\n    Cents(0)\n}\n",
+            glob,
+        ),
+        (
+            "src/test_glob.rs",
+            "pub fn one() -> i64 {\n    1\n}\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn adds() {\n        assert_eq!(one(), 1);\n    }\n}\n",
+            glob,
+        ),
+        ("tools/star.py", "from os.path import *\n", glob),
+        (
+            "cmd/dot.go",
+            "package main\n\nimport . \"fmt\"\n\nfunc main() {\n\tPrintln(\"hi\")\n}\n",
+            glob,
+        ),
+    ] {
+        let reason = denial(rel, content)?
+            .ok_or_else(|| anyhow!("{rel}: {rule} must be denied:\n{content}"))?;
+        if !reason.contains(rule) {
+            bail!("{rel}: denial must cite {rule}: {reason}");
+        }
+    }
+
+    let owner = denial(
+        "web/views/owner.ts",
+        "export { formatCurrencyUsd } from \"../lib/legacy\";\n",
+    )?
+    .ok_or_else(|| anyhow!("a re-export of a re-export must be denied"))?;
+    if !owner.contains("web/lib/currency.ts:2") {
+        bail!("the re-export denial must name the declaring module, not the barrel: {owner}");
+    }
+
+    for (rel, content) in [
+        (
+            "web/views/price.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const priceLabel = (value: number): string => `Price ${formatCurrencyUsd(value)}`;\n",
+        ),
+        (
+            "web/views/cents.ts",
+            "import type { Money } from \"../lib/currency\";\nimport parseMoney from \"../lib/currency\";\nexport const centsOf = (m: Money): number => m.cents + parseMoney(\"0\");\n",
+        ),
+        (
+            "web/views/require.cjs",
+            "const { formatCurrencyUsd } = require(\"../lib/currency\");\nmodule.exports.priceText = (value) => `$${formatCurrencyUsd(value)}`;\n",
+        ),
+        (
+            "src/direct.rs",
+            "use crate::money::Cents;\npub fn zero_cents() -> Cents {\n    Cents(0)\n}\n",
+        ),
+        ("web/lib/unrelated.ts", "export const unrelatedFlag = 1;\n"),
+        ("web/lib/legacy.ts", "export const legacyFlag = false;\n"),
+    ] {
+        if let Some(reason) = denial(rel, content)? {
+            bail!("{rel}: a direct import must pass: {reason}");
+        }
+    }
+
+    let kept = denial(
+        "web/lib/legacy.ts",
+        "export { formatCurrencyUsd } from \"./currency\";\nexport const legacyFlag = false;\n",
+    )?
+    .ok_or_else(|| anyhow!("an edit that keeps an existing re-export must be denied"))?;
+    if !kept.contains(re_export) {
+        bail!("an edit that keeps an existing re-export must cite {re_export}: {kept}");
+    }
+
+    let diagnostics: Diagnostics = f.json(&["diagnostics"])?;
+    if !diagnostics.indirections.iter().any(|x| {
+        x.path == "web/lib/legacy.ts"
+            && x.line == 1
+            && x.kind == "re_export"
+            && x.name == "formatCurrencyUsd"
+            && x.specifier == "./currency"
+    }) {
+        bail!(
+            "diagnostics must list the existing re-export: {:?}",
+            diagnostics.indirections
+        );
+    }
+
+    f.write("web/views/dirty.ts", "export * from \"../lib/currency\";\n")?;
+    let check = f.codemap(&["--json", "check", "web/views/dirty.ts"], "")?;
+    let check_out = String::from_utf8_lossy(&check.stdout);
+    if check.status.success() || !check_out.contains(re_export) {
+        bail!("codemap check must fail on a re-export on disk: {check_out}");
+    }
+    Ok(())
+}
+
+#[test]
+fn hermes_antigravity_claude_and_codex_sdk_hook_extensions_work_end_to_end() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let artifacts = TempDir::new()?;
+
+    let claude_fork = f.codemap(
+        &["hook", "session-start"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "SessionStart",
+            "session_id": "s-fork",
+            "transcript_path": "/tmp/t",
+            "cwd": root,
+            "source": "fork"
+        }))?,
+    )?;
+    if !claude_fork.status.success() {
+        bail!(
+            "Claude SessionStart fork failed: {}",
+            String::from_utf8_lossy(&claude_fork.stderr)
+        );
+    }
+
+    let claude_expand = f.codemap(
+        &["hook", "user-prompt-expansion"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "UserPromptExpansion",
+            "expansion_type": "slash_command",
+            "session_id": "s-exp",
+            "transcript_path": "/tmp/t",
+            "cwd": root,
+            "command_name": "audit",
+            "command_args": "src/a.ts",
+            "prompt": "Check twice"
+        }))?,
+    )?;
+    let expand_out = String::from_utf8(claude_expand.stdout)?;
+    if !claude_expand.status.success()
+        || !expand_out.contains("UserPromptExpansion")
+        || !expand_out.contains("src/a.ts")
+    {
+        bail!("Claude UserPromptExpansion failed: {expand_out}");
+    }
+
+    let claude_ask = f.codemap(
+        &["hook", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s-ask",
+            "transcript_path": "/tmp/t",
+            "cwd": root,
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "tu-ask",
+            "tool_input": {
+                "questions": [{
+                    "question": "Should we update src/a.ts?",
+                    "header": "Target",
+                    "options": [
+                        { "label": "Yes", "description": "Edit src/a.ts" },
+                        { "label": "No", "description": "Skip" }
+                    ],
+                    "multiSelect": false
+                }]
+            }
+        }))?,
+    )?;
+    let ask_out = String::from_utf8(claude_ask.stdout)?;
+    if !claude_ask.status.success() || !ask_out.contains("src/a.ts") {
+        bail!("Claude AskUserQuestion PreToolUse failed: {ask_out}");
+    }
+
+    let claude_workflow = f.codemap(
+        &["hook", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s-wf",
+            "transcript_path": "/tmp/t",
+            "cwd": root,
+            "tool_name": "Workflow",
+            "tool_use_id": "tu-wf",
+            "tool_input": {
+                "name": "audit-a",
+                "script": "inspect src/a.ts"
+            }
+        }))?,
+    )?;
+    let wf_out = String::from_utf8(claude_workflow.stdout)?;
+    if !claude_workflow.status.success() || !wf_out.contains("src/a.ts") {
+        bail!("Claude Workflow PreToolUse failed: {wf_out}");
+    }
+
+    let codex_fork = f.codemap(
+        &["hook", "--agent", "codex", "session-start"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "SessionStart",
+            "session_id": "thr-fork",
+            "cwd": root,
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "source": "fork",
+            "transcript_path": null
+        }))?,
+    )?;
+    if !codex_fork.status.success() {
+        bail!(
+            "Codex SessionStart fork failed: {}",
+            String::from_utf8_lossy(&codex_fork.stderr)
+        );
+    }
+
+    let codex_spawn = f.codemap(
+        &["hook", "--agent", "codex", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "thr-spawn",
+            "turn_id": "turn-1",
+            "cwd": root,
+            "workspace_cwd": root,
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "tool_name": "spawn_agent",
+            "tool_use_id": "tu-spawn",
+            "tool_input": { "message": "Inspect src/a.ts" },
+            "transcript_path": null
+        }))?,
+    )?;
+    let spawn_out = String::from_utf8(codex_spawn.stdout)?;
+    if !codex_spawn.status.success() || !spawn_out.contains("src/a.ts") {
+        bail!("Codex spawn_agent PreToolUse failed: {spawn_out}");
+    }
+
+    let agy_sub = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-sub",
+            "rootConversationId": "conv-sub",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-sub",
+                "name": "invoke_subagent",
+                "args": {
+                    "TypeName": "research",
+                    "Role": "Codebase Researcher",
+                    "Prompt": "Inspect src/a.ts"
+                }
+            }
+        }))?,
+    )?;
+    let agy_sub_out: AntigravityPreToolUseOutput = serde_json::from_slice(&agy_sub.stdout)?;
+    if !matches!(
+        agy_sub_out.decision,
+        Some(AntigravityPreToolUseDecision::Allow)
+    ) {
+        bail!("Antigravity invoke_subagent valid call must allow: {agy_sub_out:?}");
+    }
+    let agy_drain = f.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": root,
+            "conversationId": "conv-sub",
+            "rootConversationId": "conv-sub",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 1,
+            "initialNumSteps": 1
+        }))?,
+    )?;
+    let agy_drain_text = String::from_utf8(agy_drain.stdout)?;
+    if !agy_drain.status.success() || !agy_drain_text.contains("src/a.ts") {
+        bail!(
+            "Antigravity invoke_subagent must queue owner context for PostInvocation: {agy_drain_text}"
+        );
+    }
+    let agy_sub_bad = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-sub",
+            "stepIdx": 2,
+            "toolCall": {
+                "id": "call-sub-bad",
+                "name": "invoke_subagent",
+                "args": { "Role": "Missing TypeName and Prompt" }
+            }
+        }))?,
+    )?;
+    let agy_sub_bad_out: AntigravityPreToolUseOutput = serde_json::from_slice(&agy_sub_bad.stdout)?;
+    if !matches!(
+        agy_sub_bad_out.decision,
+        Some(AntigravityPreToolUseDecision::Deny)
+    ) {
+        bail!(
+            "Antigravity malformed invoke_subagent must fail closed with deny: {agy_sub_bad_out:?}"
+        );
+    }
+
+    let hermes_start = f.codemap(
+        &["hook", "--agent", "hermes", "session-start"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "session_id": "hermes-1"
+        }))?,
+    )?;
+    let hermes_start_text = String::from_utf8(hermes_start.stdout)?;
+    if !hermes_start.status.success() || !hermes_start_text.contains("codemap_repo_map") {
+        bail!("Hermes session-start failed: {hermes_start_text}");
+    }
+    let hermes_pre_llm = f.codemap(
+        &["hook", "--agent", "hermes", "user-prompt-submit"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "session_id": "hermes-1",
+            "user_message": "Inspect src/a.ts",
+            "in_delegated_child": true,
+            "is_first_turn": true
+        }))?,
+    )?;
+    let hermes_pre_llm_text = String::from_utf8(hermes_pre_llm.stdout)?;
+    if !hermes_pre_llm.status.success()
+        || !hermes_pre_llm_text.contains("delegated_child")
+        || !hermes_pre_llm_text.contains("src/a.ts")
+    {
+        bail!("Hermes pre_llm_call failed: {hermes_pre_llm_text}");
+    }
+    let hermes_dup = f.codemap(
+        &["hook", "--agent", "hermes", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "session_id": "hermes-1",
+            "tool_name": "write_file",
+            "args": {
+                "path": "src/dup_twice.ts",
+                "content": "export function twice(n: number) { return n * 2; }\n"
+            }
+        }))?,
+    )?;
+    let hermes_dup_text = String::from_utf8(hermes_dup.stdout)?;
+    if !hermes_dup.status.success()
+        || !hermes_dup_text.contains("\"action\":\"block\"")
+        || !hermes_dup_text.contains("codemap/duplicate-symbol")
+    {
+        bail!("Hermes pre-edit must block duplicate write: {hermes_dup_text}");
+    }
+    let hermes_py_write = f.codemap(
+        &["hook", "--agent", "hermes", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "session_id": "hermes-1",
+            "tool_name": "execute_code",
+            "args": {
+                "code": "open('src/ui/bad.ts', 'w').write('import { query } from \"../db/query\";\\nexport const x = query;\\n')"
+            }
+        }))?,
+    )?;
+    let hermes_py_text = String::from_utf8(hermes_py_write.stdout)?;
+    if !hermes_py_write.status.success()
+        || !hermes_py_text.contains("\"action\":\"block\"")
+        || !hermes_py_text.contains("codemap/boundary")
+    {
+        bail!("Hermes execute_code AST write gate must block boundary violation: {hermes_py_text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn antigravity_multi_workspace_deleted_cwd_falls_back_routes_targets_and_debounces() -> Result<()> {
+    let repo_b = typescript()?;
+    let root_b = repo_b.root()?;
+    let scratch_parent = TempDir::new()?;
+    let deleted_a = scratch_parent.path().join("deleted-workspace-a");
+    let deleted_a_str = deleted_a
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("deleted path not utf-8"))?
+        .to_string();
+    let artifacts = TempDir::new()?;
+
+    let start = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "session-start"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "SessionStart",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+        }))?,
+    )?;
+    if !start.status.success() {
+        bail!(
+            "multi-workspace session-start failed: {}",
+            String::from_utf8_lossy(&start.stderr)
+        );
+    }
+    let start_out: AntigravitySessionStartOutput = serde_json::from_slice(&start.stdout)?;
+    let start_msg = match start_out.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => bail!("expected SessionStart briefing for workspace B, got {other:?}"),
+    };
+    if !start_msg.contains("codemap indexed")
+        || !start_msg.contains(&deleted_a_str)
+        || start_msg.contains("codemap hook failed")
+    {
+        bail!("SessionStart did not fall back cleanly to workspace B: {start_msg}");
+    }
+
+    for (inv_num, init_steps) in [(0, 1), (1, 2), (0, 4)] {
+        let pre_inv = repo_b.codemap(
+            &["hook", "--agent", "antigravity", "pre-invocation"],
+            &serde_json::to_string(&serde_json::json!({
+                "hookEventName": "PreInvocation",
+                "cwd": deleted_a_str,
+                "workspacePaths": [deleted_a_str, root_b],
+                "conversationId": "conv-multi-ws",
+                "artifactDirectoryPath": artifacts.path(),
+                "invocationNum": inv_num,
+                "initialNumSteps": init_steps,
+            }))?,
+        )?;
+        let pre_out: AntigravityPreInvocationOutput = serde_json::from_slice(&pre_inv.stdout)?;
+        if !pre_out.inject_steps.is_empty() {
+            bail!(
+                "PreInvocation({inv_num},{init_steps}) must debounce without error spam: {pre_out:?}"
+            );
+        }
+    }
+
+    let post_inv = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 1,
+            "initialNumSteps": 4,
+        }))?,
+    )?;
+    let post_inv_out: AntigravityPostInvocationOutput = serde_json::from_slice(&post_inv.stdout)?;
+    if !post_inv_out.inject_steps.is_empty() {
+        bail!("PostInvocation must not touch SQLite or emit errors: {post_inv_out:?}");
+    }
+
+    let bad_target = PathBuf::from(&root_b).join("src/ui/cross_ws_bad.ts");
+    let pre_deny = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 5,
+            "toolCall": {
+                "id": "call-bad-b",
+                "name": "write_file",
+                "args": {
+                    "Path": bad_target,
+                    "Content": "import { query } from \"../db/query\";\nexport const leaked = query;\n"
+                }
+            }
+        }))?,
+    )?;
+    let pre_deny_out: AntigravityPreToolUseOutput = serde_json::from_slice(&pre_deny.stdout)?;
+    if pre_deny_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !pre_deny_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("ui-no-db")
+    {
+        bail!("boundary violation in workspace B must be denied: {pre_deny_out:?}");
+    }
+
+    let clean_target = PathBuf::from(&root_b).join("src/ui/cross_ws_ok.ts");
+    let pre_allow = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 6,
+            "toolCall": {
+                "id": "call-ok-b",
+                "name": "write_file",
+                "args": {
+                    "Path": clean_target,
+                    "Content": "export const okLabel = \"ready\";\n"
+                }
+            }
+        }))?,
+    )?;
+    let pre_allow_out: AntigravityPreToolUseOutput = serde_json::from_slice(&pre_allow.stdout)?;
+    if pre_allow_out.decision != Some(AntigravityPreToolUseDecision::Allow) {
+        bail!("clean absolute edit in workspace B must be allowed: {pre_allow_out:?}");
+    }
+
+    std::fs::write(&clean_target, "export const broken = (\n")?;
+    let post_edit = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 7,
+            "toolCall": {
+                "id": "call-post-b",
+                "name": "write_file",
+                "args": {
+                    "Path": clean_target,
+                    "Content": "export const broken = (\n"
+                }
+            }
+        }))?,
+    )?;
+    if !post_edit.status.success() {
+        bail!(
+            "PostToolUse failed: {}",
+            String::from_utf8_lossy(&post_edit.stderr)
+        );
+    }
+    let post_drain = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 2,
+            "initialNumSteps": 7,
+        }))?,
+    )?;
+    let post_drain_out: AntigravityPostInvocationOutput =
+        serde_json::from_slice(&post_drain.stdout)?;
+    let drained_msg = match post_drain_out.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => {
+            bail!("PostInvocation must drain queued parse error from workspace B, got {other:?}")
+        }
+    };
+    if !drained_msg.contains("codemap/parse-error") {
+        bail!("queued PostToolUse diagnostic missed parse error: {drained_msg}");
+    }
+    std::fs::remove_file(&clean_target)?;
+
+    let cleared = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "cwd": root_b,
+            "workspacePaths": [root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 0,
+            "initialNumSteps": 8,
+        }))?,
+    )?;
+    let cleared_out: AntigravityPreInvocationOutput = serde_json::from_slice(&cleared.stdout)?;
+    if !cleared_out.inject_steps.is_empty() {
+        bail!("clearing missing root must not inject unexpected steps: {cleared_out:?}");
+    }
+    let reappeared = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 0,
+            "initialNumSteps": 9,
+        }))?,
+    )?;
+    let reappeared_out: AntigravityPreInvocationOutput =
+        serde_json::from_slice(&reappeared.stdout)?;
+    let reappeared_msg = match reappeared_out.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => bail!("re-appearing missing root must notify once after clearing, got {other:?}"),
+    };
+    if !reappeared_msg.contains(&deleted_a_str) {
+        bail!("re-appeared missing workspace notice missed path: {reappeared_msg}");
+    }
+    Ok(())
+}
+
+#[test]
+fn antigravity_all_missing_routes_absolute_targets_and_fails_closed_on_relative_and_permission_denied()
+-> Result<()> {
+    let repo_b = typescript()?;
+    let root_b = repo_b.root()?;
+    repo_b.json::<serde_json::Value>(&["index"])?;
+    let scratch_parent = TempDir::new()?;
+    let deleted_a = scratch_parent.path().join("gone-a");
+    let deleted_a_str = deleted_a
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("deleted path not utf-8"))?
+        .to_string();
+    let artifacts = TempDir::new()?;
+
+    let bad_abs = PathBuf::from(&root_b).join("src/ui/from_all_missing_bad.ts");
+    let abs_deny = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str],
+            "conversationId": "conv-all-missing",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-abs-bad",
+                "name": "write_file",
+                "args": {
+                    "Path": bad_abs,
+                    "Content": "import { query } from \"../db/query\";\nexport const bad = query;\n"
+                }
+            }
+        }))?,
+    )?;
+    let abs_deny_out: AntigravityPreToolUseOutput = serde_json::from_slice(&abs_deny.stdout)?;
+    if abs_deny_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !abs_deny_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("ui-no-db")
+    {
+        bail!(
+            "AllMissing absolute write violating target repo boundary must deny: {abs_deny_out:?}"
+        );
+    }
+
+    let ok_abs = PathBuf::from(&root_b).join("src/ui/from_all_missing_ok.ts");
+    let abs_ok = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str],
+            "conversationId": "conv-all-missing",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 2,
+            "toolCall": {
+                "id": "call-abs-ok",
+                "name": "write_file",
+                "args": {
+                    "Path": ok_abs,
+                    "Content": "export const good = 42;\n"
+                }
+            }
+        }))?,
+    )?;
+    let abs_ok_out: AntigravityPreToolUseOutput = serde_json::from_slice(&abs_ok.stdout)?;
+    if abs_ok_out.decision != Some(AntigravityPreToolUseDecision::Allow) {
+        bail!("AllMissing clean absolute write to valid repo must allow: {abs_ok_out:?}");
+    }
+
+    let rel_deny = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str],
+            "conversationId": "conv-all-missing",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 3,
+            "toolCall": {
+                "id": "call-rel-deny",
+                "name": "edit_file",
+                "args": {
+                    "Path": "src/ui/view.ts",
+                    "Target": "a",
+                    "Replacement": "b"
+                }
+            }
+        }))?,
+    )?;
+    let rel_deny_out: AntigravityPreToolUseOutput = serde_json::from_slice(&rel_deny.stdout)?;
+    if rel_deny_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !rel_deny_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains(&deleted_a_str)
+    {
+        bail!(
+            "AllMissing relative edit_file must fail closed naming missing cwd: {rel_deny_out:?}"
+        );
+    }
+
+    let cmd_deny = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str],
+            "conversationId": "conv-all-missing",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 4,
+            "toolCall": {
+                "id": "call-cmd-deny",
+                "name": "run_command",
+                "args": {
+                    "CommandLine": "echo x > src/ui/view.ts"
+                }
+            }
+        }))?,
+    )?;
+    let cmd_deny_out: AntigravityPreToolUseOutput = serde_json::from_slice(&cmd_deny.stdout)?;
+    if cmd_deny_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !cmd_deny_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains(&deleted_a_str)
+    {
+        bail!("AllMissing run_command must fail closed naming missing cwd: {cmd_deny_out:?}");
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        struct ModeGuard(PathBuf);
+        impl Drop for ModeGuard {
+            fn drop(&mut self) {
+                if let Err(err) =
+                    std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755))
+                {
+                    eprintln!(
+                        "failed restoring permissions on {}: {err}",
+                        self.0.display()
+                    );
+                }
+            }
+        }
+        let locked = scratch_parent.path().join("locked-parent");
+        let inaccessible_ws = locked.join("ws");
+        std::fs::create_dir_all(&inaccessible_ws)?;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
+        let _guard = ModeGuard(locked.clone());
+        if std::fs::metadata(&inaccessible_ws).is_err() {
+            let denied_pre = repo_b.codemap(
+                &["hook", "--agent", "antigravity", "pre-edit"],
+                &serde_json::to_string(&serde_json::json!({
+                    "hookEventName": "PreToolUse",
+                    "cwd": inaccessible_ws,
+                    "workspacePaths": [inaccessible_ws, root_b],
+                    "conversationId": "conv-perm",
+                    "artifactDirectoryPath": artifacts.path(),
+                    "stepIdx": 1,
+                    "toolCall": {
+                        "id": "call-perm",
+                        "name": "write_file",
+                        "args": {
+                            "Path": ok_abs,
+                            "Content": "export const good = 42;\n"
+                        }
+                    }
+                }))?,
+            )?;
+            let denied_out: AntigravityPreToolUseOutput =
+                serde_json::from_slice(&denied_pre.stdout)?;
+            if denied_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+                || !denied_out
+                    .reason
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("codemap hook failed")
+            {
+                bail!(
+                    "PermissionDenied workspace must fail closed instead of falling back: {denied_out:?}"
+                );
+            }
+        }
     }
     Ok(())
 }

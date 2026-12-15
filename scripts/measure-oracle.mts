@@ -44,12 +44,13 @@ import type { CompilerOptions } from "tsrs/sync";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import { codemapVersion, contextOf, diagnosticsOf, indexFull } from "./codemap-queries.mts";
 import {
+  GRAFANA_CORPUS,
   MAX_OUTPUT_BYTES,
-  REACT_CORPUS,
   REPO_ROOT,
   readCodemapConfig,
   readVisualWidgets,
 } from "./generated-inputs.mts";
+import { indexedGraph } from "./index-snapshot.mts";
 import { ORACLE_FLOORS } from "./oracle-floors.mts";
 import {
   LOAD_TIME_KINDS,
@@ -85,7 +86,7 @@ import {
   validateSymbolSearch,
 } from "./validators.mts";
 
-const CORPUS = realpathSync(REACT_CORPUS);
+const CORPUS = realpathSync(GRAFANA_CORPUS);
 const CODEMAP = join(REPO_ROOT, "scripts", "codemap");
 const MAX_CHARS = String(MAX_OUTPUT_BYTES);
 const CONTEXT_CONCURRENCY = 8;
@@ -109,12 +110,10 @@ if (TARGET_SCOPE_END < 1) {
 }
 const TARGET_SCOPE = TARGET.slice(0, TARGET_SCOPE_END);
 
-for (const workspaceRoot of [CORPUS, join(CORPUS, "compiler")]) {
-  if (!existsSync(join(workspaceRoot, "node_modules"))) {
-    throw new Error(
-      `${workspaceRoot} has no node_modules; run \`npx yarn@1.22.22 install --frozen-lockfile --ignore-scripts --non-interactive\` there first`,
-    );
-  }
+if (!existsSync(join(CORPUS, "node_modules"))) {
+  throw new Error(
+    `${CORPUS} has no node_modules; run \`npx -y pnpm@12.28.0 install --frozen-lockfile --ignore-scripts\` there first`,
+  );
 }
 
 function corpusPath(absolutePath: string): string | undefined {
@@ -294,12 +293,29 @@ function impactOf(path: string): ImpactOutput {
 }
 
 function packageDirOf(path: string): string {
-  const packageJson = findUpInCorpus(dirname(join(CORPUS, path)), "package.json");
-  const packageDir = packageJson === undefined ? undefined : corpusPath(dirname(packageJson));
-  if (packageDir === undefined) {
+  let current = dirname(join(CORPUS, path));
+  let fallback: string | undefined;
+  while (insideCorpus(current)) {
+    const candidate = join(current, "package.json");
+    if (existsSync(candidate)) {
+      const rel = corpusPath(current);
+      if (rel !== undefined) {
+        if (existsSync(join(current, "node_modules", ".bin", "jest"))) {
+          return rel;
+        }
+        fallback ??= rel;
+      }
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  if (fallback === undefined) {
     throw new Error(`${path} has no package.json inside ${CORPUS}`);
   }
-  return packageDir;
+  return fallback;
 }
 
 interface JestListing {
@@ -319,11 +335,21 @@ function jestListing(packageDir: string): JestListing {
   const listing: JestListing = { version: null, listed: new Set<string>() };
   if (existsSync(jest)) {
     listing.version = execFileSync(jest, ["--version"], { cwd, encoding: "utf8" }).trim();
-    for (const line of execFileSync(jest, ["--listTests"], {
-      cwd,
-      encoding: "utf8",
-      maxBuffer: MAX_OUTPUT_BYTES,
-    }).split("\n")) {
+    const raw: unknown = JSON.parse(
+      execFileSync(jest, ["--listTests", "--json"], {
+        cwd,
+        encoding: "utf8",
+        maxBuffer: MAX_OUTPUT_BYTES,
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
+    );
+    if (!Array.isArray(raw)) {
+      throw new Error(`jest --listTests --json in ${packageDir} did not print a JSON array`);
+    }
+    for (const line of raw) {
+      if (typeof line !== "string") {
+        throw new Error(`jest --listTests --json in ${packageDir} printed a non-string entry`);
+      }
       if (line === "") {
         continue;
       }
@@ -740,13 +766,11 @@ const oracleEdges = new Set(
     [...direct].map((importer) => edgeKey(importer, target)),
   ),
 );
-const contexts = await mapPooled([...sourceFiles].toSorted(), CONTEXT_CONCURRENCY, (path) =>
-  contextOf(CORPUS, path),
-);
+const { unparsed: indexedUnparsed, edgesBySource } = indexedGraph(CORPUS);
 const unparsedSources = new Map(
-  contexts
-    .filter((context) => !context.parsed)
-    .map((context) => [context.path, context.unparsed_reason ?? "unknown"]),
+  [...sourceFiles]
+    .filter((path) => indexedUnparsed.has(path))
+    .map((path) => [path, indexedUnparsed.get(path) ?? "unknown"]),
 );
 for (const lookup of symbolQueries) {
   lookup.false_negatives_in_unparsed_files =
@@ -755,10 +779,10 @@ for (const lookup of symbolQueries) {
     );
 }
 const codemapEdges = new Set(
-  contexts.flatMap((context) =>
-    context.imports
-      .filter((dependency) => sourceFiles.has(dependency.path) && dependency.path !== context.path)
-      .map((dependency) => edgeKey(context.path, dependency.path)),
+  [...sourceFiles].flatMap((importer) =>
+    [...(edgesBySource.get(importer) ?? [])]
+      .filter((target) => sourceFiles.has(target) && target !== importer)
+      .map((target) => edgeKey(importer, target)),
   ),
 );
 
@@ -766,6 +790,23 @@ const sampledTargets = sampleBySha256(
   [...sourceFiles].filter((path) => importersOf(path).size > 0),
   SAMPLE_SIZE,
 );
+const sampledContexts = await mapPooled(sampledTargets, CONTEXT_CONCURRENCY, (path) =>
+  contextOf(CORPUS, path),
+);
+for (const context of sampledContexts) {
+  const expectedUnparsed = indexedUnparsed.get(context.path);
+  if (context.parsed !== (expectedUnparsed === undefined)) {
+    throw new Error(`SQLite parsed flag disagreed with codemap context for ${context.path}`);
+  }
+  const sqliteTargets = edgesBySource.get(context.path) ?? new Set<string>();
+  const cliTargets = new Set(context.imports.map((dependency) => dependency.path));
+  if (
+    sqliteTargets.size !== cliTargets.size ||
+    [...cliTargets].some((target) => !sqliteTargets.has(target))
+  ) {
+    throw new Error(`SQLite import edges disagreed with codemap context for ${context.path}`);
+  }
+}
 const targetSamples: OracleTargetSample[] = sampledTargets.map((target) => {
   const sampleImpact = impactOf(target);
   if (sampleImpact.truncated) {
@@ -959,7 +1000,7 @@ const report: OracleReport = {
     ),
     baselines: [
       compare(
-        `git ls-files -- ${HUB_FOCUS}: .ts and .js files outside __tests__ whose path contains "index" or "entrypoint", case-insensitive`,
+        `git ls-files -- ${HUB_FOCUS}: .ts, .tsx, .js and .jsx files outside tests whose path contains "index" or "entrypoint", case-insensitive`,
         rankedPaths,
         new Set(
           tracked.filter((path) => {
@@ -967,7 +1008,12 @@ const report: OracleReport = {
             return (
               path.startsWith(`${HUB_FOCUS}/`) &&
               !path.includes("/__tests__/") &&
-              (path.endsWith(".ts") || path.endsWith(".js")) &&
+              !folded.includes(".test.") &&
+              !folded.includes(".spec.") &&
+              (path.endsWith(".ts") ||
+                path.endsWith(".tsx") ||
+                path.endsWith(".js") ||
+                path.endsWith(".jsx")) &&
               (folded.includes("index") || folded.includes("entrypoint"))
             );
           }),
@@ -980,12 +1026,12 @@ const report: OracleReport = {
     .map(([path, reason]) => `${path} (${reason})`)
     .toSorted(),
   edges: compare(
-    "codemap context <file> --json: imports between oracle source files",
+    "codemap index (.codemap/index-v*.sqlite3, parity-checked with codemap context --json): imports between oracle source files",
     oracleEdges,
     codemapEdges,
   ),
   edges_parsed_importers: compare(
-    "codemap context <file> --json: imports between oracle source files, against the oracle's edges from importers codemap parsed",
+    "codemap index (.codemap/index-v*.sqlite3, parity-checked with codemap context --json): imports between oracle source files, against the oracle's edges from importers codemap parsed",
     new Set(
       [...oracleEdges].filter((edge) => !unparsedSources.has(edge.slice(0, edge.indexOf(" -> ")))),
     ),

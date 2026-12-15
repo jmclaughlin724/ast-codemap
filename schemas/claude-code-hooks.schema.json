@@ -1,37 +1,127 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
-    "BackgroundTaskSummary": {
+    "ConfigChangeHookInput": {
       "properties": {
+        "agent_id": {
+          "type": "string"
+        },
         "agent_type": {
           "type": "string"
         },
-        "command": {
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
+        },
+        "cwd": {
           "type": "string"
         },
-        "description": {
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": ["level"],
+          "type": "object"
+        },
+        "file_path": {
           "type": "string"
         },
-        "id": {
+        "hook_event_name": {
+          "const": "ConfigChange",
           "type": "string"
         },
-        "name": {
+        "model": {
           "type": "string"
         },
-        "server": {
+        "permission_mode": {
           "type": "string"
         },
-        "status": {
+        "prompt_id": {
           "type": "string"
         },
-        "tool": {
+        "session_id": {
           "type": "string"
         },
-        "type": {
+        "source": {
+          "enum": [
+            "user_settings",
+            "project_settings",
+            "local_settings",
+            "policy_settings",
+            "skills"
+          ],
+          "type": "string"
+        },
+        "transcript_path": {
           "type": "string"
         }
       },
-      "required": ["id", "type", "status", "description"],
+      "required": ["cwd", "hook_event_name", "session_id", "source", "transcript_path"],
+      "type": "object"
+    },
+    "CwdChangedHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": ["level"],
+          "type": "object"
+        },
+        "hook_event_name": {
+          "const": "CwdChanged",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "new_cwd": {
+          "type": "string"
+        },
+        "old_cwd": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": ["cwd", "hook_event_name", "new_cwd", "old_cwd", "session_id", "transcript_path"],
       "type": "object"
     },
     "CwdChangedHookSpecificOutput": {
@@ -50,6 +140,72 @@
       "required": ["hookEventName"],
       "type": "object",
       "additionalProperties": false
+    },
+    "DirectoryAddedHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "directory": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": ["level"],
+          "type": "object"
+        },
+        "hook_event_name": {
+          "const": "DirectoryAdded",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "source": {
+          "enum": ["slash_command", "register_repo_root"],
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "directory",
+        "hook_event_name",
+        "session_id",
+        "source",
+        "transcript_path"
+      ],
+      "type": "object"
     },
     "ElicitationHookSpecificOutput": {
       "properties": {
@@ -430,6 +586,72 @@
       "enum": ["userSettings", "projectSettings", "localSettings", "session", "cliArg"],
       "type": "string"
     },
+    "PostCompactHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "compact_summary": {
+          "type": "string"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": ["level"],
+          "type": "object"
+        },
+        "hook_event_name": {
+          "const": "PostCompact",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        },
+        "trigger": {
+          "enum": ["manual", "auto"],
+          "type": "string"
+        }
+      },
+      "required": [
+        "compact_summary",
+        "cwd",
+        "hook_event_name",
+        "session_id",
+        "transcript_path",
+        "trigger"
+      ],
+      "type": "object"
+    },
     "PostModelSwitchHookSpecificOutput": {
       "properties": {
         "additionalContext": {
@@ -444,6 +666,64 @@
       "type": "object",
       "additionalProperties": false
     },
+    "PostToolBatchHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": ["level"],
+          "type": "object"
+        },
+        "hook_event_name": {
+          "const": "PostToolBatch",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "tool_calls": {
+          "items": {
+            "$ref": "#/definitions/PostToolBatchToolCall"
+          },
+          "type": "array"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": ["cwd", "hook_event_name", "session_id", "tool_calls", "transcript_path"],
+      "type": "object"
+    },
     "PostToolBatchHookSpecificOutput": {
       "properties": {
         "additionalContext": {
@@ -457,6 +737,100 @@
       "required": ["hookEventName"],
       "type": "object",
       "additionalProperties": false
+    },
+    "PostToolBatchToolCall": {
+      "properties": {
+        "tool_input": {},
+        "tool_name": {
+          "type": "string"
+        },
+        "tool_response": {},
+        "tool_use_id": {
+          "type": "string"
+        }
+      },
+      "required": ["tool_name", "tool_input", "tool_use_id"],
+      "type": "object"
+    },
+    "PostToolUseFailureHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "duration_ms": {
+          "type": "number"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": ["level"],
+          "type": "object"
+        },
+        "error": {
+          "type": "string"
+        },
+        "hook_event_name": {
+          "const": "PostToolUseFailure",
+          "type": "string"
+        },
+        "is_interrupt": {
+          "type": "boolean"
+        },
+        "mcp_server": {
+          "$ref": "#/definitions/McpServerProvenance"
+        },
+        "model": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "tool_input": {},
+        "tool_name": {
+          "type": "string"
+        },
+        "tool_use_id": {
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "error",
+        "hook_event_name",
+        "session_id",
+        "tool_input",
+        "tool_name",
+        "tool_use_id",
+        "transcript_path"
+      ],
+      "type": "object"
     },
     "PostToolUseFailureHookSpecificOutput": {
       "properties": {
@@ -566,6 +940,72 @@
       "type": "object",
       "additionalProperties": false
     },
+    "PreCompactHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
+        },
+        "custom_instructions": {
+          "type": ["string", "null"]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": ["level"],
+          "type": "object"
+        },
+        "hook_event_name": {
+          "const": "PreCompact",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        },
+        "trigger": {
+          "enum": ["manual", "auto"],
+          "type": "string"
+        }
+      },
+      "required": [
+        "custom_instructions",
+        "cwd",
+        "hook_event_name",
+        "session_id",
+        "transcript_path",
+        "trigger"
+      ],
+      "type": "object"
+    },
     "PreModelSwitchHookSpecificOutput": {
       "properties": {
         "hookEventName": {
@@ -583,6 +1023,93 @@
       "required": ["hookEventName"],
       "type": "object",
       "additionalProperties": false
+    },
+    "PreSkillShellCommandHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "command_name": {
+          "type": "string"
+        },
+        "command_source": {
+          "type": "string"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": ["level"],
+          "type": "object"
+        },
+        "hook_event_name": {
+          "const": "PreSkillShellCommand",
+          "type": "string"
+        },
+        "invoked_by": {
+          "enum": ["user", "claude", "other"],
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "tool_input": {
+          "properties": {
+            "command": {
+              "type": "string"
+            }
+          },
+          "required": ["command"],
+          "type": "object"
+        },
+        "tool_name": {
+          "type": "string"
+        },
+        "tool_use_id": {
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command_name",
+        "cwd",
+        "hook_event_name",
+        "invoked_by",
+        "session_id",
+        "tool_input",
+        "tool_name",
+        "tool_use_id",
+        "transcript_path"
+      ],
+      "type": "object"
     },
     "PreSkillShellCommandHookSpecificOutput": {
       "properties": {
@@ -698,24 +1225,6 @@
       "required": ["hookEventName"],
       "type": "object",
       "additionalProperties": false
-    },
-    "SessionCronSummary": {
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "prompt": {
-          "type": "string"
-        },
-        "recurring": {
-          "type": "boolean"
-        },
-        "schedule": {
-          "type": "string"
-        }
-      },
-      "required": ["id", "schedule", "recurring", "prompt"],
-      "type": "object"
     },
     "SessionEndHookInput": {
       "properties": {
@@ -886,19 +1395,27 @@
       "type": "object",
       "additionalProperties": false
     },
-    "StopHookInput": {
+    "StopHookSpecificOutput": {
+      "properties": {
+        "additionalContext": {
+          "type": "string"
+        },
+        "hookEventName": {
+          "const": "Stop",
+          "type": "string"
+        }
+      },
+      "required": ["hookEventName"],
+      "type": "object",
+      "additionalProperties": false
+    },
+    "SubagentStartHookInput": {
       "properties": {
         "agent_id": {
           "type": "string"
         },
         "agent_type": {
           "type": "string"
-        },
-        "background_tasks": {
-          "items": {
-            "$ref": "#/definitions/BackgroundTaskSummary"
-          },
-          "type": "array"
         },
         "context_window": {
           "properties": {
@@ -922,10 +1439,7 @@
           "type": "object"
         },
         "hook_event_name": {
-          "const": "Stop",
-          "type": "string"
-        },
-        "last_assistant_message": {
+          "const": "SubagentStart",
           "type": "string"
         },
         "model": {
@@ -937,38 +1451,22 @@
         "prompt_id": {
           "type": "string"
         },
-        "session_crons": {
-          "items": {
-            "$ref": "#/definitions/SessionCronSummary"
-          },
-          "type": "array"
-        },
         "session_id": {
           "type": "string"
-        },
-        "stop_hook_active": {
-          "type": "boolean"
         },
         "transcript_path": {
           "type": "string"
         }
       },
-      "required": ["cwd", "hook_event_name", "session_id", "stop_hook_active", "transcript_path"],
+      "required": [
+        "agent_id",
+        "agent_type",
+        "cwd",
+        "hook_event_name",
+        "session_id",
+        "transcript_path"
+      ],
       "type": "object"
-    },
-    "StopHookSpecificOutput": {
-      "properties": {
-        "additionalContext": {
-          "type": "string"
-        },
-        "hookEventName": {
-          "const": "Stop",
-          "type": "string"
-        }
-      },
-      "required": ["hookEventName"],
-      "type": "object",
-      "additionalProperties": false
     },
     "SubagentStartHookSpecificOutput": {
       "properties": {
@@ -1099,6 +1597,83 @@
       "type": "object",
       "additionalProperties": false
     },
+    "UserPromptExpansionHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "command_args": {
+          "type": "string"
+        },
+        "command_name": {
+          "type": "string"
+        },
+        "command_source": {
+          "type": "string"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": ["level"],
+          "type": "object"
+        },
+        "expansion_type": {
+          "enum": ["slash_command", "mcp_prompt"],
+          "type": "string"
+        },
+        "hook_event_name": {
+          "const": "UserPromptExpansion",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command_args",
+        "command_name",
+        "cwd",
+        "expansion_type",
+        "hook_event_name",
+        "prompt",
+        "session_id",
+        "transcript_path"
+      ],
+      "type": "object"
+    },
     "UserPromptExpansionHookSpecificOutput": {
       "properties": {
         "additionalContext": {
@@ -1115,6 +1690,87 @@
       "required": ["hookEventName"],
       "type": "object",
       "additionalProperties": false
+    },
+    "UserPromptSubmitHookInput": {
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_type": {
+          "type": "string"
+        },
+        "attachments": {
+          "items": {
+            "properties": {
+              "file_path": {
+                "type": "string"
+              },
+              "media_type": {
+                "type": "string"
+              },
+              "type": {
+                "enum": ["image", "document"],
+                "type": "string"
+              }
+            },
+            "required": ["type"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "context_window": {
+          "properties": {
+            "context_window_size": {
+              "type": "number"
+            }
+          },
+          "required": ["context_window_size"],
+          "type": "object"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "effort": {
+          "properties": {
+            "level": {
+              "type": "string"
+            }
+          },
+          "required": ["level"],
+          "type": "object"
+        },
+        "hook_event_name": {
+          "const": "UserPromptSubmit",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "session_title": {
+          "type": "string"
+        },
+        "source": {
+          "enum": ["user", "sdk", "system", "loop_wakeup", "schedule_wakeup", "poll_event"],
+          "type": "string"
+        },
+        "transcript_path": {
+          "type": "string"
+        }
+      },
+      "required": ["cwd", "hook_event_name", "prompt", "session_id", "transcript_path"],
+      "type": "object"
     },
     "UserPromptSubmitHookSpecificOutput": {
       "properties": {

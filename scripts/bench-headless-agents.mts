@@ -9,12 +9,14 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { BUILTIN_TOOL_NAMES, query } from "@anthropic-ai/claude-agent-sdk";
 import type {
   ModelUsage,
   PreToolUseHookInput,
@@ -26,8 +28,8 @@ import { getEncoding } from "js-tiktoken";
 import { format } from "oxfmt";
 import packageLock from "../package-lock.json" with { type: "json" };
 import {
+  GRAFANA_CORPUS,
   MAX_OUTPUT_BYTES,
-  REACT_CORPUS,
   REPO_ROOT,
   readOracleReport,
   readPluginVersion,
@@ -50,6 +52,7 @@ import type {
   AgentId,
   AgyPluginList,
   AgyPrintResult,
+  AgyToolInfo,
   AgentTasks,
   BenchAgents,
   BenchReport,
@@ -67,15 +70,20 @@ if (!import.meta.filename.endsWith(".mts")) {
 
 const CODEMAP_BIN = process.env["CODEMAP_BIN"] ?? join(REPO_ROOT, "target", "release", "codemap");
 const WIDGETS = readVisualWidgets();
-const REACT_REPO = WIDGETS.corpus.repo;
-const REACT_COMMIT = WIDGETS.corpus.commit;
-const COMPILER_SRC = WIDGETS.hubs.focus;
-const PIPELINE_PATH = WIDGETS.blast_radius.path;
+const CORPUS_REPO = WIDGETS.corpus.repo;
+const CORPUS_COMMIT = WIDGETS.corpus.commit;
+const HUB_FOCUS = WIDGETS.hubs.focus;
+const TARGET_PATH = WIDGETS.blast_radius.path;
+const TARGET_STEM = basename(TARGET_PATH, extname(TARGET_PATH));
 const BENCH_TMP = join(REPO_ROOT, "target", "bench", "worktrees");
-const BASELINE_DIR = join(BENCH_TMP, "react-baseline");
-const CODEMAP_DIR = REACT_CORPUS;
+const BASELINE_DIR = join(BENCH_TMP, "grafana-baseline");
+const CODEMAP_DIR = GRAFANA_CORPUS;
 const OUT_FILE = join(REPO_ROOT, "docs", "_generated", "headless-agent-benchmarks.json");
-const SYMBOL_QUERY = "Environment";
+const firstSymbolQuery = WIDGETS.symbols[0]?.query;
+if (firstSymbolQuery === undefined) {
+  throw new Error("visual-widgets.json records no symbol query");
+}
+const SYMBOL_QUERY = firstSymbolQuery;
 
 interface BenchTask {
   id: TaskId;
@@ -92,13 +100,13 @@ const TASKS: BenchTask[] = [
     id: "blast_radius",
     label: "Blast Radius",
     short: "01 Blast Radius",
-    prompt: `Determine the blast radius of editing \`${PIPELINE_PATH}\`: (1) total count of files that depend on it directly or transitively, (2) its direct importer file paths, and (3) all test suite files covering it directly or indirectly. ${TOOL_GUIDANCE} Reply concisely with the counts and file paths.`,
+    prompt: `Determine the blast radius of editing \`${TARGET_PATH}\`: (1) total count of files that depend on it directly or transitively, (2) its direct importer file paths, and (3) all test suite files covering it directly or indirectly. ${TOOL_GUIDANCE} Reply concisely with the counts and file paths.`,
   },
   {
     id: "package_map",
     label: "Package Map",
     short: "02 Package Map",
-    prompt: `Identify the top 5 most central architectural hub modules (highest import authority / most depended upon by other files) inside \`${COMPILER_SRC}\` and list 2–3 key exported symbols for each. ${TOOL_GUIDANCE} Reply concisely.`,
+    prompt: `Identify the top 5 most central architectural hub modules (highest import authority / most depended upon by other files) inside \`${HUB_FOCUS}\` and list 2–3 key exported symbols for each. ${TOOL_GUIDANCE} Reply concisely with repo-relative file paths.`,
   },
   {
     id: "symbol_lookup",
@@ -148,6 +156,25 @@ const AGENT_META: AgentMeta[] = [
 ];
 
 const ALL_AGENTS: AgentId[] = AGENT_META.map((meta) => meta.id);
+export const DEFAULT_BENCH_AGENTS: readonly AgentId[] = ["claude", "antigravity", "hermes"];
+const HERMES_BENCH_PROFILES: { [mode in RunMode]: string } = {
+  default: "codemap-bench-default",
+  codemap: "codemap-bench-codemap",
+};
+export const ANTIGRAVITY_ISOLATION_SETTINGS: string = JSON.stringify({
+  permissions: {
+    deny: [
+      "mcp(ast-grep/*)",
+      "mcp(oxcgen/*)",
+      "mcp(oxcgen_oxcgen/*)",
+      "mcp(zod/*)",
+      "mcp(context7_context7/*)",
+      "mcp(supabase_mcp/*)",
+      "mcp(gemini-api_gemini-api-docs/*)",
+      "mcp(google-developer-knowledge_knowledge/*)",
+    ],
+  },
+});
 
 interface CliOptions {
   only: AgentId[] | null;
@@ -181,12 +208,12 @@ interface GroundTruth {
 
 const oracle = readOracleReport();
 if (
-  oracle.corpus_commit !== REACT_COMMIT ||
-  oracle.target !== PIPELINE_PATH ||
-  oracle.hubs.focus !== COMPILER_SRC
+  oracle.corpus_commit !== CORPUS_COMMIT ||
+  oracle.target !== TARGET_PATH ||
+  oracle.hubs.focus !== HUB_FOCUS
 ) {
   throw new Error(
-    `oracle-measurements.json measured ${oracle.target} and ${oracle.hubs.focus} at ${oracle.corpus_commit}, not ${PIPELINE_PATH} and ${COMPILER_SRC} at ${REACT_COMMIT}; run npm run bench:oracle`,
+    `oracle-measurements.json measured ${oracle.target} and ${oracle.hubs.focus} at ${oracle.corpus_commit}, not ${TARGET_PATH} and ${HUB_FOCUS} at ${CORPUS_COMMIT}; run npm run bench:oracle`,
   );
 }
 const symbolOracle = oracle.symbols.find((lookup) => lookup.query === SYMBOL_QUERY);
@@ -235,7 +262,7 @@ function readOptions(argv: string[]): CliOptions {
       tasks: { type: "string" },
       merge: { type: "boolean", default: false },
       "payloads-only": { type: "boolean", default: false },
-      "timeout-sec": { type: "string", default: "540" },
+      "timeout-sec": { type: "string", default: "720" },
     },
   });
   const seconds = Number(values["timeout-sec"]);
@@ -298,7 +325,7 @@ function agentVersion(agent: AgentId): string {
 
 function measureIndexedFiles(): number {
   const project: unknown = JSON.parse(
-    execFileSync(CODEMAP_BIN, ["project", "--json"], { cwd: REACT_CORPUS, encoding: "utf8" }),
+    execFileSync(CODEMAP_BIN, ["project", "--json"], { cwd: GRAFANA_CORPUS, encoding: "utf8" }),
   );
   if (!validateProjectInfo(project)) {
     throw new Error(
@@ -310,7 +337,7 @@ function measureIndexedFiles(): number {
 
 function measurePayloadBpe(): PayloadMetrics {
   console.log(
-    "\n[1/4] Measuring exact BPE token counts on deterministic facebook/react payloads...",
+    `\n[1/4] Measuring exact BPE token counts on deterministic ${CORPUS_REPO} payloads...`,
   );
   const encO200k = getEncoding("o200k_base");
   const encCl100k = getEncoding("cl100k_base");
@@ -321,13 +348,13 @@ function measurePayloadBpe(): PayloadMetrics {
     tokensCl100k: encCl100k.encode(text, []).length,
   });
 
-  const grepPipelineLines = execFileSync("git", ["-C", REACT_CORPUS, "grep", "-n", "Pipeline"], {
+  const grepTargetLines = execFileSync("git", ["-C", GRAFANA_CORPUS, "grep", "-n", TARGET_STEM], {
     encoding: "utf8",
     maxBuffer: MAX_OUTPUT_BYTES,
   });
 
   const editToolInput: FileEditInput = {
-    file_path: join(REACT_CORPUS, PIPELINE_PATH),
+    file_path: join(GRAFANA_CORPUS, TARGET_PATH),
     old_string: "a",
     new_string: "b",
   };
@@ -335,7 +362,7 @@ function measurePayloadBpe(): PayloadMetrics {
     hook_event_name: "PreToolUse",
     session_id: `bench-bpe-${String(process.pid)}`,
     transcript_path: "/tmp/bench-bpe-transcript",
-    cwd: REACT_CORPUS,
+    cwd: GRAFANA_CORPUS,
     tool_name: "Edit",
     tool_use_id: "u1",
     tool_input: editToolInput,
@@ -343,7 +370,7 @@ function measurePayloadBpe(): PayloadMetrics {
   const hookInput = JSON.stringify(preToolPayload);
 
   const hookOut = execFileSync(CODEMAP_BIN, ["hook", "pre-edit"], {
-    cwd: REACT_CORPUS,
+    cwd: GRAFANA_CORPUS,
     input: hookInput,
     encoding: "utf8",
   });
@@ -361,51 +388,55 @@ function measurePayloadBpe(): PayloadMetrics {
     }
   }
 
-  const brGrep = measure(grepPipelineLines);
+  const brGrep = measure(grepTargetLines);
   const brHook = measure(hookCtx);
 
-  const tracked = execFileSync("git", ["-C", REACT_CORPUS, "ls-files"], {
+  const tracked = execFileSync("git", ["-C", GRAFANA_CORPUS, "ls-files"], {
     encoding: "utf8",
     maxBuffer: MAX_OUTPUT_BYTES,
   }).split("\n");
-  const pkgFiles = tracked.filter(
-    (p) =>
-      p.startsWith(`${COMPILER_SRC}/`) &&
+  const pkgFiles = tracked.filter((p) => {
+    const folded = p.toLowerCase();
+    return (
+      p.startsWith(`${HUB_FOCUS}/`) &&
       !p.includes("/__tests__/") &&
-      (p.endsWith(".ts") || p.endsWith(".js")),
-  );
+      !folded.includes(".test.") &&
+      !folded.includes(".spec.") &&
+      (p.endsWith(".ts") || p.endsWith(".tsx") || p.endsWith(".js") || p.endsWith(".jsx"))
+    );
+  });
   const pkgRawParts: string[] = [];
   for (const rel of pkgFiles) {
-    pkgRawParts.push(readFileSync(join(REACT_CORPUS, rel), "utf8"));
+    pkgRawParts.push(readFileSync(join(GRAFANA_CORPUS, rel), "utf8"));
   }
   const pmRaw = measure(pkgRawParts.join("\n"));
 
-  const impactOut = execFileSync(CODEMAP_BIN, ["impact", PIPELINE_PATH], {
-    cwd: REACT_CORPUS,
+  const impactOut = execFileSync(CODEMAP_BIN, ["impact", TARGET_PATH], {
+    cwd: GRAFANA_CORPUS,
     encoding: "utf8",
   });
   const brImpact = measure(impactOut);
 
   const mapOut = execFileSync(
     CODEMAP_BIN,
-    ["map", "--focus", COMPILER_SRC, "--limit", String(WIDGETS.hubs.limit), "--max-chars", "10000"],
-    { cwd: REACT_CORPUS, encoding: "utf8" },
+    ["map", "--focus", HUB_FOCUS, "--limit", String(WIDGETS.hubs.limit), "--max-chars", "10000"],
+    { cwd: GRAFANA_CORPUS, encoding: "utf8" },
   );
   const pmCm = measure(mapOut);
 
-  const grepEnv = execFileSync("git", ["-C", REACT_CORPUS, "grep", "-n", SYMBOL_QUERY], {
+  const grepSymbol = execFileSync("git", ["-C", GRAFANA_CORPUS, "grep", "-n", SYMBOL_QUERY], {
     encoding: "utf8",
     maxBuffer: MAX_OUTPUT_BYTES,
   });
-  const slGrep = measure(grepEnv);
+  const slGrep = measure(grepSymbol);
 
   const symText = execFileSync(CODEMAP_BIN, ["symbols", SYMBOL_QUERY], {
-    cwd: REACT_CORPUS,
+    cwd: GRAFANA_CORPUS,
     encoding: "utf8",
   });
   const symJson: unknown = JSON.parse(
     execFileSync(CODEMAP_BIN, ["symbols", SYMBOL_QUERY, "--json"], {
-      cwd: REACT_CORPUS,
+      cwd: GRAFANA_CORPUS,
       encoding: "utf8",
     }),
   );
@@ -439,7 +470,7 @@ function measurePayloadBpe(): PayloadMetrics {
       codemap_tokens_cl100k: pmCm.tokensCl100k,
     },
     symbol_lookup: {
-      default_lines: grepEnv.split("\n").filter((l) => l.length > 0).length,
+      default_lines: grepSymbol.split("\n").filter((l) => l.length > 0).length,
       default_bytes: slGrep.bytes,
       default_tokens_o200k: slGrep.tokensO200k,
       default_tokens_cl100k: slGrep.tokensCl100k,
@@ -470,7 +501,7 @@ let savedGitExclude: string | null = null;
 let trackedCache: string[] | null = null;
 
 function trackedFiles(): string[] {
-  trackedCache ??= execFileSync("git", ["-C", REACT_CORPUS, "ls-files", "-z"], {
+  trackedCache ??= execFileSync("git", ["-C", GRAFANA_CORPUS, "ls-files", "-z"], {
     encoding: "utf8",
     maxBuffer: MAX_OUTPUT_BYTES,
   })
@@ -547,8 +578,69 @@ export function stageAntigravityPlugin(
   const agyPluginDir = antigravityPluginDir(targetRepoDir);
   mkdirSync(agyPluginDir, { recursive: true });
   cpSync(pluginSrcDir, agyPluginDir, { recursive: true });
-  cpSync(codemapBin, join(agyPluginDir, "scripts", "codemap-bin"));
+  const stagedBin = join(agyPluginDir, "scripts", "codemap-bin");
+  cpSync(codemapBin, stagedBin);
+  const binStat = statSync(codemapBin);
+  utimesSync(stagedBin, binStat.atime, binStat.mtime);
   return agyPluginDir;
+}
+
+export const CLAUDE_READONLY_ALLOWED_TOOLS: readonly string[] = [
+  "Read",
+  "Glob",
+  "Grep",
+  "ToolSearch",
+];
+
+export const CLAUDE_BENCH_DISALLOWED_TOOLS: readonly string[] = BUILTIN_TOOL_NAMES.filter(
+  (tool) => !CLAUDE_READONLY_ALLOWED_TOOLS.includes(tool),
+);
+
+export function stageCodexPluginHome(
+  codexHome: string,
+  pluginSrcDir: string,
+  codemapBin: string,
+): string {
+  const pluginDir = join(codexHome, "plugins", "ast-codemap");
+  rmSync(pluginDir, { recursive: true, force: true });
+  mkdirSync(pluginDir, { recursive: true });
+  cpSync(pluginSrcDir, pluginDir, { recursive: true });
+  const stagedBin = join(pluginDir, "scripts", "codemap-bin");
+  cpSync(codemapBin, stagedBin);
+  const binStat = statSync(codemapBin);
+  utimesSync(stagedBin, binStat.atime, binStat.mtime);
+  copyFileSync(join(pluginDir, "hooks", "hooks.json"), join(codexHome, "hooks.json"));
+  return pluginDir;
+}
+
+export function stageHermesPlugin(
+  profileDir: string,
+  pluginSrcDir: string,
+  codemapBin: string,
+): string {
+  const pluginDir = join(profileDir, "plugins", "ast-codemap");
+  rmSync(pluginDir, { recursive: true, force: true });
+  mkdirSync(pluginDir, { recursive: true });
+  cpSync(pluginSrcDir, pluginDir, { recursive: true });
+  const stagedBin = join(pluginDir, "scripts", "codemap-bin");
+  cpSync(codemapBin, stagedBin);
+  const binStat = statSync(codemapBin);
+  utimesSync(stagedBin, binStat.atime, binStat.mtime);
+  return pluginDir;
+}
+
+export function buildHermesProfileConfig(model: HermesModel, mode: RunMode): string {
+  const enabledBlock = mode === "codemap" ? "  enabled:\n    - ast-codemap\n" : "  enabled: []\n";
+  return [
+    "model:",
+    `  provider: ${JSON.stringify(model.provider)}`,
+    `  default: ${JSON.stringify(model.model)}`,
+    "mcp_servers: {}",
+    "plugins:",
+    `${enabledBlock}  disabled:`,
+    "    - google",
+    "",
+  ].join("\n");
 }
 
 export function cleanupBenchPluginDirs(repoDir: string): void {
@@ -570,6 +662,19 @@ export function assertAntigravityPluginState(plugins: AgyPluginList, mode: RunMo
   }
 }
 
+export function isAntigravityCodemapToolCall(toolInfo: AgyToolInfo): boolean {
+  if (toolInfo.name.toLowerCase().includes("codemap")) {
+    return true;
+  }
+  if (toolInfo.name === "call_mcp_tool") {
+    const serverName = toolInfo.parameters["ServerName"];
+    if (typeof serverName === "string" && serverName.toLowerCase().includes("codemap")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function assertAntigravityInitTools(tools: readonly string[], mode: RunMode): void {
   const codemapTools = tools.filter((tool) => tool.toLowerCase().includes("codemap"));
   if (mode === "default" && codemapTools.length > 0) {
@@ -577,9 +682,10 @@ export function assertAntigravityInitTools(tools: readonly string[], mode: RunMo
       `Antigravity default baseline exposed codemap tools in init.tools: ${codemapTools.join(", ")}`,
     );
   }
-  if (mode === "codemap" && codemapTools.length === 0) {
+  const hasLazyMcpDispatcher = tools.includes("call_mcp_tool");
+  if (mode === "codemap" && codemapTools.length === 0 && !hasLazyMcpDispatcher) {
     throw new Error(
-      "Antigravity codemap run exposed zero codemap tools in init.tools; staged .agents/plugins/ast-codemap plugin did not load.",
+      "Antigravity codemap run exposed neither codemap tools nor call_mcp_tool in init.tools; staged .agents/plugins/ast-codemap plugin did not load.",
     );
   }
 }
@@ -615,14 +721,28 @@ function setupWorktrees(): void {
 
   execFileSync(
     "git",
-    ["-C", REACT_CORPUS, "worktree", "add", "--detach", BASELINE_DIR, REACT_COMMIT],
+    [
+      "-C",
+      GRAFANA_CORPUS,
+      "-c",
+      "filter.lfs.smudge=",
+      "-c",
+      "filter.lfs.process=",
+      "-c",
+      "filter.lfs.required=false",
+      "worktree",
+      "add",
+      "--detach",
+      BASELINE_DIR,
+      CORPUS_COMMIT,
+    ],
     { stdio: "pipe" },
   );
 
   rmSync(join(BASELINE_DIR, ".codemap.toml"), { force: true });
   rmSync(join(BASELINE_DIR, ".codemap"), { recursive: true, force: true });
 
-  const excludePath = join(REACT_CORPUS, ".git", "info", "exclude");
+  const excludePath = join(GRAFANA_CORPUS, ".git", "info", "exclude");
   savedGitExclude = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "";
   const extraExcludes = EXTRA_GIT_EXCLUDES.filter((entry) => !savedGitExclude?.includes(entry));
   if (extraExcludes.length > 0) {
@@ -638,6 +758,7 @@ function setupWorktrees(): void {
   cpSync(join(REPO_ROOT, "skills", "ast-codemap", "SKILL.md"), join(codexSkillDir, "SKILL.md"));
 
   stageAntigravityPlugin(CODEMAP_DIR, join(REPO_ROOT, "antigravity", "ast-codemap"), CODEMAP_BIN);
+  execFileSync(CODEMAP_BIN, ["index"], { cwd: CODEMAP_DIR, stdio: "pipe" });
 
   console.log(`   Baseline worktree: ${BASELINE_DIR}`);
   console.log(`   Codemap corpus:    ${CODEMAP_DIR}`);
@@ -645,15 +766,15 @@ function setupWorktrees(): void {
 
 function cleanupWorktrees(): void {
   if (existsSync(BASELINE_DIR)) {
-    execFileSync("git", ["-C", REACT_CORPUS, "worktree", "remove", "--force", BASELINE_DIR], {
+    execFileSync("git", ["-C", GRAFANA_CORPUS, "worktree", "remove", "--force", BASELINE_DIR], {
       stdio: "pipe",
     });
   }
-  execFileSync("git", ["-C", REACT_CORPUS, "worktree", "prune"], { stdio: "pipe" });
+  execFileSync("git", ["-C", GRAFANA_CORPUS, "worktree", "prune"], { stdio: "pipe" });
   rmSync(BENCH_TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  cleanupBenchPluginDirs(REACT_CORPUS);
+  cleanupBenchPluginDirs(GRAFANA_CORPUS);
   if (savedGitExclude !== null) {
-    writeFileSync(join(REACT_CORPUS, ".git", "info", "exclude"), savedGitExclude);
+    writeFileSync(join(GRAFANA_CORPUS, ".git", "info", "exclude"), savedGitExclude);
     savedGitExclude = null;
   }
 }
@@ -661,8 +782,8 @@ function cleanupWorktrees(): void {
 async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Promise<RunMetrics> {
   const cwd = mode === "codemap" ? CODEMAP_DIR : BASELINE_DIR;
   const env: NodeJS.ProcessEnv = { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" };
+  delete env["ENABLE_TOOL_SEARCH"];
   if (mode === "codemap") {
-    env["ENABLE_TOOL_SEARCH"] = "false";
     env["CODEMAP_PROJECT_DIR"] = CODEMAP_DIR;
     env["PATH"] = `${dirname(CODEMAP_BIN)}${delimiter}${process.env["PATH"] ?? ""}`;
   }
@@ -684,20 +805,12 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
         abortController,
         cwd,
         env,
+        systemPrompt: { type: "preset", preset: "claude_code" },
+        settings: { disableClaudeAiConnectors: true },
         settingSources: [],
         persistSession: false,
         permissionMode: "plan",
-        disallowedTools: [
-          "Bash",
-          "Write",
-          "Edit",
-          "NotebookEdit",
-          "WebFetch",
-          "WebSearch",
-          "Agent",
-          "Task",
-        ],
-        extraArgs: { "disable-slash-commands": null },
+        disallowedTools: [...CLAUDE_BENCH_DISALLOWED_TOOLS],
         ...(mode === "codemap"
           ? { plugins: [{ type: "local", path: join(REPO_ROOT, "claude", "ast-codemap") }] }
           : { strictMcpConfig: true }),
@@ -806,7 +919,18 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
   if (existsSync(sourceAuth)) {
     copyFileSync(sourceAuth, join(codexHome, "auth.json"));
   }
-  const env = stringProcessEnv([["CODEX_HOME", codexHome]]);
+  const extraEnv: [string, string][] = [["CODEX_HOME", codexHome]];
+  if (mode === "codemap") {
+    const stagedPluginDir = stageCodexPluginHome(
+      codexHome,
+      join(REPO_ROOT, "codex", "ast-codemap"),
+      CODEMAP_BIN,
+    );
+    extraEnv.push(["PLUGIN_ROOT", stagedPluginDir]);
+    extraEnv.push(["CODEMAP_PROJECT_DIR", CODEMAP_DIR]);
+    extraEnv.push(["PATH", `${dirname(CODEMAP_BIN)}${delimiter}${process.env["PATH"] ?? ""}`]);
+  }
+  const env = stringProcessEnv(extraEnv);
   try {
     const codex = new Codex(
       mode === "codemap"
@@ -814,7 +938,7 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
             env,
             config: {
               mcp_servers: {
-                codemap: {
+                "ast-codemap": {
                   command: CODEMAP_BIN,
                   args: ["mcp"],
                   env: { CODEMAP_PROJECT_DIR: CODEMAP_DIR },
@@ -824,11 +948,20 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
           }
         : { env },
     );
-    const thread = codex.startThread({ sandboxMode: "read-only", workingDirectory: cwd });
+    const thread = codex.startThread({
+      sandboxMode: "read-only",
+      workingDirectory: cwd,
+      approvalPolicy: "never",
+      webSearchMode: "disabled",
+      networkAccessEnabled: false,
+      threadSource: "bench",
+    });
 
     let totalInputAll = 0;
     let cachedInput = 0;
+    let cacheWriteInput = 0;
     let outputTokens = 0;
+    let reasoningOutput = 0;
     let turns = 0;
     let toolCalls = 0;
     let codemapCalls = 0;
@@ -843,15 +976,21 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
         turns += 1;
         totalInputAll += ev.usage.input_tokens;
         cachedInput += ev.usage.cached_input_tokens;
+        cacheWriteInput += ev.usage.cache_write_input_tokens;
         outputTokens += ev.usage.output_tokens;
+        reasoningOutput += ev.usage.reasoning_output_tokens;
       } else if (ev.type === "turn.failed") {
         throw new Error(`codex [${mode}/${task.id}] turn failed: ${ev.error.message}`);
       } else if (ev.type === "error") {
         throw new Error(`codex [${mode}/${task.id}] stream error: ${ev.message}`);
       } else if (ev.type === "item.completed") {
         const item = ev.item;
-        if (item.type === "command_execution") {
+        if (item.type === "command_execution" || item.type === "web_search") {
           toolCalls += 1;
+        } else if (item.type === "file_change") {
+          throw new Error(
+            `codex [${mode}/${task.id}] unexpectedly mutated files in read-only benchmark: ${item.changes.map((c) => c.path).join(", ")}`,
+          );
         } else if (item.type === "mcp_tool_call") {
           toolCalls += 1;
           if (item.server.includes("codemap") || item.tool.includes("codemap")) {
@@ -872,6 +1011,11 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
     if (cachedInput > totalInputAll) {
       throw new Error(
         `codex [${mode}/${task.id}] reported ${String(cachedInput)} cached of ${String(totalInputAll)} input tokens`,
+      );
+    }
+    if (cacheWriteInput < 0 || reasoningOutput < 0) {
+      throw new Error(
+        `codex [${mode}/${task.id}] reported negative cache_write (${String(cacheWriteInput)}) or reasoning (${String(reasoningOutput)}) tokens`,
       );
     }
     if (lastMessage.length === 0) {
@@ -966,6 +1110,8 @@ async function runAntigravity(
       "-p",
       task.prompt,
       "--sandbox",
+      "--settings",
+      ANTIGRAVITY_ISOLATION_SETTINGS,
       "--output-format",
       "stream-json",
       "--print-timeout",
@@ -1001,7 +1147,7 @@ async function runAntigravity(
         }
         if (step.step_type === "tool" && step.tool_info !== undefined) {
           toolCalls += 1;
-          if (step.tool_info.name.toLowerCase().includes("codemap")) {
+          if (isAntigravityCodemapToolCall(step.tool_info)) {
             codemapCalls += 1;
           }
           if (step.tool_info.output?.includes("The output was large and was saved to:") === true) {
@@ -1018,6 +1164,16 @@ async function runAntigravity(
     throw new Error(`agy [${mode}/${task.id}] stream emitted no init event`);
   }
   assertAntigravityInitTools(initTools, mode);
+  if (mode === "default" && codemapCalls > 0) {
+    throw new Error(
+      `agy [default/${task.id}] unexpectedly invoked ${String(codemapCalls)} codemap tool calls`,
+    );
+  }
+  if (mode === "codemap" && codemapCalls === 0) {
+    throw new Error(
+      `agy [codemap/${task.id}] invoked zero codemap MCP tools (neither direct nor via call_mcp_tool)`,
+    );
+  }
   if (result === undefined) {
     throw new Error(`agy [${mode}/${task.id}] stream ended without a result event`);
   }
@@ -1027,19 +1183,16 @@ async function runAntigravity(
   const convId = result.conversation_id;
   const fullAnswer = sanitizeHostPaths(result.response);
   const usage = result.usage;
-  if (
-    usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
-    usage.cache_read_tokens > usage.input_tokens
-  ) {
+  if (usage.total_tokens !== usage.input_tokens + usage.output_tokens) {
     throw new Error(
-      `agy [${mode}/${task.id}] usage ${JSON.stringify(usage)} breaks headless.md's total = input + output with cache reads inside input`,
+      `agy [${mode}/${task.id}] usage ${JSON.stringify(usage)} breaks total = input + output`,
     );
   }
   const cachedInput = usage.cache_read_tokens;
   const outputTokens = usage.output_tokens;
-  const freshInput = usage.input_tokens - cachedInput;
-  const totalTokens = usage.total_tokens;
+  const freshInput = usage.input_tokens;
   const freshTokens = freshInput + outputTokens;
+  const totalTokens = freshTokens + cachedInput;
   const grade = gradeAnswer(task.id, fullAnswer);
 
   return {
@@ -1064,9 +1217,137 @@ async function runAntigravity(
   };
 }
 
-interface HermesModel {
+export interface HermesModel {
   provider: string;
   model: string;
+}
+
+function readStringField(obj: unknown, key: string): string | undefined {
+  if (typeof obj !== "object" || obj === null || Array.isArray(obj)) {
+    return undefined;
+  }
+  const entry = Object.entries(obj).find(([k]) => k === key);
+  return typeof entry?.[1] === "string" && entry[1].length > 0 ? entry[1] : undefined;
+}
+
+function resolveHermesBenchModel(): HermesModel {
+  const envProvider = process.env["HERMES_BENCH_PROVIDER"];
+  const envModel = process.env["HERMES_BENCH_MODEL"];
+  if (
+    envProvider !== undefined &&
+    envProvider.length > 0 &&
+    envModel !== undefined &&
+    envModel.length > 0
+  ) {
+    return { provider: envProvider, model: envModel };
+  }
+  const modelRaw: unknown = JSON.parse(
+    execFileSync("hermes", ["config", "get", "model", "--json"], {
+      encoding: "utf8",
+      timeout: 15_000,
+    }),
+  );
+  const primaryProvider = readStringField(modelRaw, "provider");
+  const primaryModel = readStringField(modelRaw, "default") ?? readStringField(modelRaw, "model");
+  if (
+    primaryProvider !== undefined &&
+    primaryModel !== undefined &&
+    primaryProvider !== "openai-codex"
+  ) {
+    return { provider: primaryProvider, model: primaryModel };
+  }
+  const fallbacksRaw: unknown = JSON.parse(
+    execFileSync("hermes", ["config", "get", "fallback_providers", "--json"], {
+      encoding: "utf8",
+      timeout: 15_000,
+    }),
+  );
+  if (Array.isArray(fallbacksRaw)) {
+    for (const item of fallbacksRaw) {
+      const provider = readStringField(item, "provider");
+      const model = readStringField(item, "model");
+      if (provider !== undefined && model !== undefined && provider !== "openai-codex") {
+        return { provider, model };
+      }
+    }
+  }
+  if (primaryProvider !== undefined && primaryModel !== undefined) {
+    return { provider: primaryProvider, model: primaryModel };
+  }
+  throw new Error(
+    "Could not resolve a Hermes provider and model from `hermes config get model/fallback_providers --json`",
+  );
+}
+
+function hermesProfileDir(profileName: string): string {
+  const baseHome = process.env["HERMES_HOME"] ?? join(homedir(), ".hermes");
+  return join(baseHome, "profiles", profileName);
+}
+
+function setupHermesBenchProfiles(model: HermesModel): void {
+  const modes: readonly RunMode[] = ["default", "codemap"];
+  for (const mode of modes) {
+    const profileName = HERMES_BENCH_PROFILES[mode];
+    try {
+      execFileSync("hermes", ["profile", "delete", "-y", profileName], {
+        stdio: "ignore",
+        timeout: 30_000,
+      });
+    } catch {
+      rmSync(hermesProfileDir(profileName), { recursive: true, force: true });
+    }
+    execFileSync("hermes", ["profile", "create", "--no-skills", "--no-alias", profileName], {
+      stdio: "pipe",
+      timeout: 30_000,
+    });
+    const profileDir = hermesProfileDir(profileName);
+    if (mode === "codemap") {
+      stageHermesPlugin(profileDir, join(REPO_ROOT, "hermes", "ast-codemap"), CODEMAP_BIN);
+    }
+    writeFileSync(join(profileDir, "config.yaml"), buildHermesProfileConfig(model, mode), "utf8");
+    const listed = execFileSync(
+      "hermes",
+      ["-p", profileName, "plugins", "list", "--plain", "--no-bundled"],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+    const enabledNames = listed
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("enabled "))
+      .map((line) => line.split(" ").findLast((part) => part.length > 0) ?? "");
+    const expected = mode === "codemap" ? ["ast-codemap"] : [];
+    if (
+      enabledNames.length !== expected.length ||
+      expected.some((name) => !enabledNames.includes(name))
+    ) {
+      throw new Error(
+        `Hermes profile ${profileName} has unexpected enabled plugins [${enabledNames.join(", ")}], expected [${expected.join(", ")}]`,
+      );
+    }
+  }
+}
+
+function cleanupHermesBenchProfiles(): void {
+  for (const profileName of Object.values(HERMES_BENCH_PROFILES)) {
+    try {
+      execFileSync("hermes", ["-p", profileName, "gateway", "stop"], {
+        stdio: "ignore",
+        timeout: 15_000,
+      });
+    } catch {
+      continue;
+    }
+  }
+  for (const profileName of Object.values(HERMES_BENCH_PROFILES)) {
+    try {
+      execFileSync("hermes", ["profile", "delete", "-y", profileName], {
+        stdio: "ignore",
+        timeout: 30_000,
+      });
+    } catch {
+      continue;
+    }
+  }
 }
 
 async function runHermes(
@@ -1075,32 +1356,34 @@ async function runHermes(
   timeoutMs: number,
   pinned: HermesModel | null,
 ): Promise<RunMetrics> {
+  if (pinned === null) {
+    throw new Error(`hermes [${mode}/${task.id}] requires a resolved provider and model`);
+  }
   const cwd = mode === "codemap" ? CODEMAP_DIR : BASELINE_DIR;
+  const profileName = HERMES_BENCH_PROFILES[mode];
   const usageFile = join(BENCH_TMP, `hermes-${mode}-${task.id}-${String(Date.now())}.json`);
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    PATH: `${dirname(CODEMAP_BIN)}${delimiter}${process.env["PATH"] ?? ""}`,
-  };
+  const env: NodeJS.ProcessEnv = { ...process.env };
   if (mode === "codemap") {
     env["CODEMAP_PROJECT_DIR"] = CODEMAP_DIR;
+    env["PATH"] = `${dirname(CODEMAP_BIN)}${delimiter}${process.env["PATH"] ?? ""}`;
   } else {
     env["CODEMAP_PROJECT_DIR"] = "";
   }
 
-  const prompt =
-    mode === "codemap"
-      ? `${task.prompt} (Target repository path for codemap MCP \`repo\` argument: \`${CODEMAP_DIR}\`.)`
-      : task.prompt;
-
-  const args = ["-z", prompt, "--usage-file", usageFile, "--in", cwd];
-  if (mode === "default") {
-    if (pinned === null) {
-      throw new Error(
-        `hermes [default/${task.id}] needs the provider and model of the codemap run`,
-      );
-    }
-    args.unshift("--safe-mode", "--provider", pinned.provider, "--model", pinned.model);
-  }
+  const args = [
+    "-p",
+    profileName,
+    "-z",
+    task.prompt,
+    "--provider",
+    pinned.provider,
+    "--model",
+    pinned.model,
+    "--usage-file",
+    usageFile,
+    "--in",
+    cwd,
+  ];
 
   const startedAt = performance.now();
   const { stdout } = await promisify(execFile)("hermes", args, {
@@ -1152,7 +1435,7 @@ async function runHermes(
     output_tokens: outputTokens,
     turns: report.api_calls,
     duration_ms: durationMs,
-    cost_usd: Number(costUsd.toFixed(4)),
+    cost_usd: costUsd === null ? null : Number(costUsd.toFixed(4)),
     ...grade,
     answer: fullAnswer,
     answer_preview: fullAnswer.slice(0, 260),
@@ -1173,8 +1456,9 @@ async function runWithRetry(
       typeof r.recall_pct === "number"
         ? `, recall=${String(r.recall_pct)}% (${r.accuracy_detail})`
         : "";
+    const modelNote = r.model === undefined ? "" : ` (${r.model})`;
     console.log(
-      `   ✓ ${label}: total=${r.total_tokens.toLocaleString()} tok, fresh=${r.fresh_tokens.toLocaleString()} tok, turns=${String(r.turns)}${cmNote}${spillNote}, ${(r.duration_ms / 1000).toFixed(1)}s${recNote} (${r.model})`,
+      `   ✓ ${label}: total=${r.total_tokens.toLocaleString()} tok, fresh=${r.fresh_tokens.toLocaleString()} tok, turns=${String(r.turns)}${cmNote}${spillNote}, ${(r.duration_ms / 1000).toFixed(1)}s${recNote}${modelNote}`,
     );
     return r;
   } catch (err: unknown) {
@@ -1247,8 +1531,10 @@ async function runAntigravityMode(
     pluginList = listAntigravityPlugins(targetCwd, process.env);
   }
   assertAntigravityPluginState(pluginList, mode);
-  await Promise.all(
-    tasks.map((task) => recordRun("antigravity", task, mode, timeoutMs, null, progress)),
+  await tasks.reduce<Promise<unknown>>(
+    (chain, task) =>
+      chain.then(() => recordRun("antigravity", task, mode, timeoutMs, null, progress)),
+    Promise.resolve(),
   );
 }
 
@@ -1257,36 +1543,20 @@ async function runAgentTasks(
   tasks: BenchTask[],
   timeoutMs: number,
   progress: BenchProgress,
+  hermesModel: HermesModel | null,
 ): Promise<void> {
   if (agent === "antigravity") {
     await runAntigravityMode("default", tasks, timeoutMs, progress);
     await runAntigravityMode("codemap", tasks, timeoutMs, progress);
     return;
   }
-  if (agent === "hermes") {
-    await Promise.all(
-      tasks.map(async (task) => {
-        const cmRun = await recordRun(agent, task, "codemap", timeoutMs, null, progress);
-        if (cmRun.provider === undefined || cmRun.model === undefined) {
-          throw new Error(`hermes / codemap / ${task.id} reported no provider or model`);
-        }
-        await recordRun(
-          agent,
-          task,
-          "default",
-          timeoutMs,
-          { provider: cmRun.provider, model: cmRun.model },
-          progress,
-        );
-      }),
-    );
-    return;
-  }
-  await Promise.all(
-    tasks.flatMap((task) => [
-      recordRun(agent, task, "default", timeoutMs, null, progress),
-      recordRun(agent, task, "codemap", timeoutMs, null, progress),
-    ]),
+  const pinned = agent === "hermes" ? hermesModel : null;
+  await tasks.reduce<Promise<unknown>>(
+    (chain, task) =>
+      chain
+        .then(() => recordRun(agent, task, "default", timeoutMs, pinned, progress))
+        .then(() => recordRun(agent, task, "codemap", timeoutMs, pinned, progress)),
+    Promise.resolve(),
   );
 }
 
@@ -1471,8 +1741,8 @@ async function writeCheckpoint({
   const output: BenchReport = {
     generated_at: new Date().toISOString(),
     corpus: {
-      repo: REACT_REPO,
-      commit: REACT_COMMIT,
+      repo: CORPUS_REPO,
+      commit: CORPUS_COMMIT,
       indexed_files: indexedFiles,
     },
     codemap,
@@ -1494,17 +1764,17 @@ async function main(): Promise<void> {
   if (!existsSync(CODEMAP_BIN)) {
     throw new Error(`Missing release binary at ${CODEMAP_BIN}. Run: cargo build --release`);
   }
-  if (!existsSync(join(REACT_CORPUS, ".git"))) {
+  if (!existsSync(join(GRAFANA_CORPUS, ".git"))) {
     throw new Error(
-      `Missing React corpus at ${REACT_CORPUS}. Run: cargo run --release --example agent_vs_codemap`,
+      `Missing ${CORPUS_REPO} corpus at ${GRAFANA_CORPUS}. Run: cargo run --release --example agent_vs_codemap`,
     );
   }
-  const corpusHead = execFileSync("git", ["-C", REACT_CORPUS, "rev-parse", "HEAD"], {
+  const corpusHead = execFileSync("git", ["-C", GRAFANA_CORPUS, "rev-parse", "HEAD"], {
     encoding: "utf8",
   }).trim();
-  if (corpusHead !== REACT_COMMIT) {
+  if (corpusHead !== CORPUS_COMMIT) {
     throw new Error(
-      `${REACT_CORPUS} is at ${corpusHead}, not the measured corpus commit ${REACT_COMMIT}`,
+      `${GRAFANA_CORPUS} is at ${corpusHead}, not the measured corpus commit ${CORPUS_COMMIT}`,
     );
   }
   const codemap = codemapBinary();
@@ -1539,7 +1809,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const selectedAgents = opts.only ?? ALL_AGENTS;
+  const selectedAgents = opts.only ?? [...DEFAULT_BENCH_AGENTS];
   const selectedTasks = opts.tasks ? TASKS.filter((t) => opts.tasks?.includes(t.id)) : TASKS;
 
   const versions = new Map<AgentId, string>(
@@ -1574,17 +1844,7 @@ async function main(): Promise<void> {
     selectedAgents,
   };
 
-  let hermesInstalled = false;
-  let hermesHadPlugin = false;
-  const hermesPluginsDir = join(
-    process.env["HERMES_HOME"] ?? join(homedir(), ".hermes"),
-    "plugins",
-  );
-  const hermesPluginDir = join(hermesPluginsDir, "ast-codemap");
-  const hermesMetaPath = join(hermesPluginsDir, ".install-metadata.json");
-  const hermesBackupDir = join(BENCH_TMP, "hermes-plugin-backup");
-  const hermesBackupPluginDir = join(hermesBackupDir, "ast-codemap");
-  const hermesBackupMetaPath = join(hermesBackupDir, ".install-metadata.json");
+  let hermesProfilesCreated = false;
   let initialAgyCodemapEnabled: boolean | null = null;
   if (selectedAgents.includes("antigravity")) {
     const initialPlugins = listAntigravityPlugins(REPO_ROOT, process.env);
@@ -1609,29 +1869,10 @@ async function main(): Promise<void> {
       }
     } finally {
       try {
-        if (hermesInstalled) {
-          execFileSync("hermes", ["plugins", "remove", "ast-codemap"], {
-            stdio: "pipe",
-            timeout: 30_000,
-          });
-          if (hermesHadPlugin) {
-            if (existsSync(hermesBackupPluginDir)) {
-              cpSync(hermesBackupPluginDir, hermesPluginDir, {
-                recursive: true,
-                verbatimSymlinks: true,
-              });
-            }
-            if (existsSync(hermesBackupMetaPath)) {
-              copyFileSync(hermesBackupMetaPath, hermesMetaPath);
-            }
-          }
-          execFileSync("hermes", ["gateway", "restart", "-y", "--detach"], {
-            stdio: "pipe",
-            timeout: 30_000,
-          });
+        if (hermesProfilesCreated) {
+          cleanupHermesBenchProfiles();
         }
       } finally {
-        rmSync(hermesBackupDir, { recursive: true, force: true });
         cleanupWorktrees();
       }
     }
@@ -1652,59 +1893,23 @@ async function main(): Promise<void> {
       `\n[3/4] Running headless benchmarks across [${selectedAgents.join(", ")}] on ${String(selectedTasks.length)} tasks...`,
     );
 
-    await Promise.all(
-      selectedAgents.map(async (agent) => {
-        try {
-          if (agent === "hermes") {
-            execFileSync("hermes", ["gateway", "ensure"], { stdio: "pipe", timeout: 30_000 });
-            const installed = execFileSync(
-              "hermes",
-              ["plugins", "list", "--plain", "--no-bundled"],
-              {
-                encoding: "utf8",
-                timeout: 30_000,
-              },
-            );
-            if (
-              installed
-                .split("\n")
-                .some(
-                  (line) => line.trim().endsWith(" ast-codemap") || line.trim() === "ast-codemap",
-                )
-            ) {
-              hermesHadPlugin = true;
-              rmSync(hermesBackupDir, { recursive: true, force: true });
-              mkdirSync(hermesBackupDir, { recursive: true });
-              if (existsSync(hermesPluginDir)) {
-                cpSync(hermesPluginDir, hermesBackupPluginDir, {
-                  recursive: true,
-                  verbatimSymlinks: true,
-                });
-              }
-              if (existsSync(hermesMetaPath)) {
-                copyFileSync(hermesMetaPath, hermesBackupMetaPath);
-              }
-              execFileSync("hermes", ["plugins", "remove", "ast-codemap"], {
-                stdio: "pipe",
-                timeout: 30_000,
-              });
+    await selectedAgents.reduce<Promise<void>>(
+      (chain, agent) =>
+        chain.then(async () => {
+          try {
+            let hermesModel: HermesModel | null = null;
+            if (agent === "hermes") {
+              hermesModel = resolveHermesBenchModel();
+              setupHermesBenchProfiles(hermesModel);
+              hermesProfilesCreated = true;
             }
-            execFileSync(
-              "hermes",
-              ["plugins", "install", "--enable", `file://${REPO_ROOT}#hermes/ast-codemap`],
-              { stdio: "pipe", timeout: 60_000 },
-            );
-            hermesInstalled = true;
-            execFileSync("hermes", ["gateway", "restart", "-y", "--detach"], {
-              stdio: "pipe",
-              timeout: 30_000,
-            });
+            await runAgentTasks(agent, selectedTasks, opts.timeoutMs, progress, hermesModel);
+          } catch (err: unknown) {
+            failures.push({ agent, error: err instanceof Error ? err.message : String(err) });
           }
-          await runAgentTasks(agent, selectedTasks, opts.timeoutMs, progress);
-        } catch (err: unknown) {
-          failures.push({ agent, error: err instanceof Error ? err.message : String(err) });
-        }
-      }),
+          return undefined;
+        }),
+      Promise.resolve(),
     );
   } finally {
     process.off("SIGINT", onSignal);

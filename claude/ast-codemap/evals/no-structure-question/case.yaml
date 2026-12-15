@@ -55,3 +55,9 @@ graders:
     min: 0
     max: 0
     arm: both
+  - name: no-check-edits-call
+    type: tool_used
+    tool: mcp__plugin_ast-codemap_ast-codemap__check_edits
+    min: 0
+    max: 0
+    arm: both

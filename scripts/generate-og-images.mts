@@ -76,9 +76,10 @@ function getBlastRadiusRows(): BlastRadiusRow[] {
       defTok: br.default.total_tokens,
       cmTok: br.codemap.total_tokens,
       pct: br.total_reduction_pct,
-      speed: MULTIPLE.format(
-        quotient(br.default.duration_ms, br.codemap.duration_ms, `${agent.id} blast_radius speed`),
-      ),
+      speed:
+        br.default.duration_ms >= br.codemap.duration_ms
+          ? `${MULTIPLE.format(quotient(br.default.duration_ms, br.codemap.duration_ms, `${agent.id} blast_radius speed`))}× faster`
+          : `${MULTIPLE.format(quotient(br.codemap.duration_ms, br.default.duration_ms, `${agent.id} blast_radius slowdown`))}× slower`,
     };
   }).toSorted((a, b) => b.pct - a.pct);
 }
@@ -186,7 +187,7 @@ function agentBarRow(row: BlastRadiusRow, opts: AgentBarOptions) {
               paddingBottom: 3,
             },
             children: [
-              text(`${change(row.pct)} · ${row.speed}×`, {
+              text(`${change(row.pct)} · ${row.speed}`, {
                 color: PALETTE.brandBright,
                 fontFamily: MONO,
                 fontSize: badgeSize,
@@ -434,7 +435,11 @@ function buildBenchmarksCard() {
     "package_map payload",
   );
 
-  const environment = oracleSymbols(ORACLE, "Environment").declarations;
+  const primarySymbolQuery = WIDGETS.symbols[0]?.query;
+  if (primarySymbolQuery === undefined) {
+    throw new Error("visual-widgets.json records no symbol query");
+  }
+  const primarySymbol = oracleSymbols(ORACLE, primarySymbolQuery).declarations;
   const accuracyTasks = [
     oracleRow(
       "Blast Radius",
@@ -443,7 +448,7 @@ function buildBenchmarksCard() {
     ),
     oracleRow("Covering Tests", ORACLE.covering_tests.codemap, ORACLE.covering_tests.baselines),
     oracleRow("Core Hubs", ORACLE.hubs.codemap, ORACLE.hubs.baselines),
-    oracleRow("Symbol Defs", environment.codemap, environment.baselines),
+    oracleRow("Symbol Defs", primarySymbol.codemap, primarySymbol.baselines),
   ];
   const recalls = accuracyTasks.map((task) => task.codemapRecall);
   const accuracyRange = `${SHARE.format(Math.min(...recalls))}–${SHARE.format(Math.max(...recalls))} found`;

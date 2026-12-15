@@ -328,9 +328,12 @@ pub fn link(files: &HashSet<String>, items: &[Item], manifests: &[&str]) -> Vec<
 
 #[cfg(test)]
 mod tests {
-    use anyhow::{Result, bail};
+    use std::collections::HashSet;
 
-    use super::*;
+    use super::{Item, link};
+    use crate::inventory::PythonItem;
+    use crate::store::ImportKind;
+    use anyhow::{Result, bail};
 
     #[test]
     fn resolves_absolute_relative_src_layout_type_checking_and_unresolved() -> Result<()> {

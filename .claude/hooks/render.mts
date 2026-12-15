@@ -1,21 +1,25 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { BUILTIN_TOOL_NAMES } from "@anthropic-ai/claude-agent-sdk";
 import { format } from "oxfmt";
+import type { AntigravityHooksManifest } from "../../docs/_generated/types/antigravity-hooks-manifest.schema.ts";
+import { ajvDraft07, validateAntigravityHooksManifest } from "../../scripts/validators.mts";
 import { identifier } from "./naming/identifier.mts";
-import { CODECS, PROJECT_ROOT } from "./protocol/event.mts";
+import { PROJECT_ROOT } from "./protocol/event.mts";
 import { EVENTS } from "./registry.generated.mts";
 
 const HOOKS_DIR = import.meta.dirname;
 const SETTINGS = join(PROJECT_ROOT, ".claude", "settings.json");
+const ANTIGRAVITY_HOOKS = join(PROJECT_ROOT, ".agents", "hooks.json");
+const ANTIGRAVITY_RUNNER = join(HOOKS_DIR, "antigravity", "index.mts");
 
 const NO_ON_FAILURE = new Set(["Stop", "SubagentStop", "TaskCompleted", "TeammateIdle"]);
 
-const STOP_EVENTS = new Set(["Stop", "SubagentStop"]);
-
 const TOOL_EVENT_TIMEOUT = 60;
+const POST_INVOCATION_TIMEOUT = 15;
 const OTHER_EVENT_TIMEOUT = 300;
+const ANTIGRAVITY_EDIT_MATCHERS: readonly string[] = ["edit_file", "write_file"];
 
 const { values } = parseArgs({
   options: {
@@ -74,9 +78,6 @@ function matcher(event: string, actions: RegisteredAction[]): string[] {
 }
 
 function runnerText(event: string, actions: RegisteredAction[]): string {
-  if (!Object.hasOwn(CODECS, event)) {
-    throw new Error(`${event}: protocol/event.mts has no codec for this event in CODECS.`);
-  }
   const misnamed = actions.filter(
     (action) => !existsSync(join(HOOKS_DIR, event, `${action.name}.mts`)),
   );
@@ -86,26 +87,35 @@ function runnerText(event: string, actions: RegisteredAction[]): string {
     );
   }
   const calls = `[${actions.map((action) => `...run(${identifier(action.name)}, event)`).join(", ")}]`;
-  const respond = `respond(${JSON.stringify(event)}, ${calls});`;
+  const codec = `validate${event}HookInput`;
   return [
-    `import { CODECS, readEvent, respond, run } from "../protocol/event.mts";`,
+    `import { ${codec} } from "../../../scripts/validators.mts";`,
+    `import { readEvent, respond, run } from "../protocol/event.mts";`,
     ...actions.map(
       (action) => `import { ${identifier(action.name)} } from "./${action.name}.mts";`,
     ),
     "",
-    `const event = readEvent(CODECS.${event});`,
-    ...(STOP_EVENTS.has(event) ? ["if (!event.stop_hook_active) {", respond, "}"] : [respond]),
+    `const event = readEvent(${codec});`,
+    `respond(${JSON.stringify(event)}, ${calls});`,
     "",
   ].join("\n");
 }
 
 function caseFiles(): [string, string][] {
-  return EVENTS.flatMap(({ event }) =>
+  const fromEvents = EVENTS.flatMap(({ event }) =>
     readdirSync(join(HOOKS_DIR, event))
       .filter((file) => file.endsWith(".cases.mts"))
       .toSorted()
       .map((file): [string, string] => [event, file.slice(0, -".cases.mts".length)]),
   );
+  const antigravityDir = join(HOOKS_DIR, "antigravity");
+  const fromAntigravity = existsSync(antigravityDir)
+    ? readdirSync(antigravityDir)
+        .filter((file) => file.endsWith(".cases.mts"))
+        .toSorted()
+        .map((file): [string, string] => ["antigravity", file.slice(0, -".cases.mts".length)])
+    : [];
+  return [...fromEvents, ...fromAntigravity];
 }
 
 function casesText(): string {
@@ -115,7 +125,7 @@ function casesText(): string {
       ([event, name]) => `import { ${identifier(name)}Cases } from "./${event}/${name}.cases.mts";`,
     ),
     "",
-    ...cases.map(([, name]) => `await ${identifier(name)}Cases();`),
+    `await Promise.all([${cases.map(([, name]) => `${identifier(name)}Cases()`).join(", ")}]);`,
     "",
   ].join("\n");
 }
@@ -165,11 +175,211 @@ async function formatted(file: string, text: string): Promise<string> {
   return result.code;
 }
 
+function antigravityRunnerText(): string {
+  const postToolEntry = EVENTS.find(({ event }) => event === "PostToolUse");
+  const postActions =
+    postToolEntry === undefined ? [] : ordered("PostToolUse", postToolEntry.actions);
+  const postCalls = `[${postActions.map((action) => `...run(${identifier(action.name)}, claudeEvent)`).join(", ")}]`;
+  return [
+    `import { createHash } from "node:crypto";`,
+    `import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";`,
+    `import { tmpdir } from "node:os";`,
+    `import { join } from "node:path";`,
+    `import { inspect } from "node:util";`,
+    `import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";`,
+    `import type {`,
+    `  AntigravityPostInvocationOutput,`,
+    `  AntigravityPostToolUseOutput,`,
+    `} from "../../../schemas/antigravity-hooks.ts";`,
+    `import {`,
+    `  ajvDraft07,`,
+    `  validateAntigravityEditFileArgs,`,
+    `  validateAntigravityPostInvocationInput,`,
+    `  validateAntigravityPostToolUseInput,`,
+    `  validateAntigravityWriteFileArgs,`,
+    `} from "../../../scripts/validators.mts";`,
+    `import { PROJECT_ROOT, formatReason, run } from "../protocol/event.mts";`,
+    ...postActions.map(
+      (action) => `import { ${identifier(action.name)} } from "../PostToolUse/${action.name}.mts";`,
+    ),
+    "",
+    `function notePath(conversationId: string): string {`,
+    `  const dir = join(`,
+    `    tmpdir(),`,
+    `    "ast-codemap-agy-hooks",`,
+    `    createHash("sha256").update(\`\${PROJECT_ROOT}\\0\${conversationId}\`).digest("hex").slice(0, 24),`,
+    `  );`,
+    `  mkdirSync(dir, { recursive: true, mode: 0o700 });`,
+    `  return join(dir, "notes.json");`,
+    `}`,
+    "",
+    `function readNotes(filePath: string): string[] {`,
+    `  if (!existsSync(filePath)) {`,
+    `    return [];`,
+    `  }`,
+    `  try {`,
+    `    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));`,
+    `    if (!Array.isArray(parsed)) {`,
+    `      return [];`,
+    `    }`,
+    `    const notes: string[] = [];`,
+    `    for (const item of parsed) {`,
+    `      if (typeof item === "string") {`,
+    `        notes.push(item);`,
+    `      }`,
+    `    }`,
+    `    return notes;`,
+    `  } catch {`,
+    `    return [];`,
+    `  }`,
+    `}`,
+    "",
+    `function queueNote(conversationId: string, note: string): void {`,
+    `  const filePath = notePath(conversationId);`,
+    `  const notes = [...readNotes(filePath), note];`,
+    `  writeFileSync(filePath, JSON.stringify(notes), { encoding: "utf8", mode: 0o600 });`,
+    `}`,
+    "",
+    `function drainNotes(conversationId: string): string[] {`,
+    `  const filePath = notePath(conversationId);`,
+    `  const notes = readNotes(filePath);`,
+    `  rmSync(filePath, { force: true });`,
+    `  return notes;`,
+    `}`,
+    "",
+    `function writeJson(payload: AntigravityPostToolUseOutput | AntigravityPostInvocationOutput): void {`,
+    `  process.stdout.write(\`\${JSON.stringify(payload)}\\n\`);`,
+    `}`,
+    "",
+    `function handlePostToolUse(input: unknown): void {`,
+    `  if (!validateAntigravityPostToolUseInput(input)) {`,
+    `    process.stderr.write(`,
+    `      \`antigravity PostToolUse input failed schema: \${ajvDraft07.errorsText(validateAntigravityPostToolUseInput.errors)}\\n\`,`,
+    `    );`,
+    `    writeJson({});`,
+    `    return;`,
+    `  }`,
+    `  let claudeEvent: PostToolUseHookInput | undefined;`,
+    `  if (input.toolCall.name === "edit_file" && validateAntigravityEditFileArgs(input.toolCall.args)) {`,
+    `    claudeEvent = {`,
+    `      session_id: input.conversationId ?? "antigravity",`,
+    `      transcript_path: input.transcriptPath ?? "/dev/null",`,
+    `      cwd: input.cwd,`,
+    `      hook_event_name: "PostToolUse",`,
+    `      tool_name: "Edit",`,
+    `      tool_input: { file_path: input.toolCall.args.Path, old_string: "", new_string: "" },`,
+    `      tool_response: {},`,
+    `      tool_use_id: input.toolCall.id,`,
+    `    };`,
+    `  } else if (input.toolCall.name === "write_file" && validateAntigravityWriteFileArgs(input.toolCall.args)) {`,
+    `    claudeEvent = {`,
+    `      session_id: input.conversationId ?? "antigravity",`,
+    `      transcript_path: input.transcriptPath ?? "/dev/null",`,
+    `      cwd: input.cwd,`,
+    `      hook_event_name: "PostToolUse",`,
+    `      tool_name: "Write",`,
+    `      tool_input: { file_path: input.toolCall.args.Path, content: input.toolCall.args.Content },`,
+    `      tool_response: {},`,
+    `      tool_use_id: input.toolCall.id,`,
+    `    };`,
+    `  }`,
+    `  if (claudeEvent !== undefined) {`,
+    `    const findings = ${postCalls};`,
+    `    if (findings.length > 0) {`,
+    `      queueNote(input.conversationId ?? "antigravity", formatReason("PostToolUse", findings));`,
+    `    }`,
+    `  }`,
+    `  writeJson({});`,
+    `}`,
+    "",
+    `function handlePostInvocation(input: unknown): void {`,
+    `  if (!validateAntigravityPostInvocationInput(input)) {`,
+    `    const output: AntigravityPostInvocationOutput = {`,
+    `      injectSteps: [`,
+    `        {`,
+    `          systemMessage: {`,
+    `            systemMessage: \`[PostInvocation/antigravity#schema] \${ajvDraft07.errorsText(validateAntigravityPostInvocationInput.errors)}\`,`,
+    `          },`,
+    `        },`,
+    `      ],`,
+    `    };`,
+    `    writeJson(output);`,
+    `    return;`,
+    `  }`,
+    `  const notes = drainNotes(input.conversationId ?? "antigravity");`,
+    `  if (notes.length === 0) {`,
+    `    writeJson({});`,
+    `    return;`,
+    `  }`,
+    `  const output: AntigravityPostInvocationOutput = {`,
+    `    injectSteps: [{ systemMessage: { systemMessage: notes.join("\\n\\n") } }],`,
+    `  };`,
+    `  writeJson(output);`,
+    `}`,
+    "",
+    `const eventName = process.argv[2];`,
+    `try {`,
+    `  const input: unknown = JSON.parse(readFileSync(0, "utf8"));`,
+    `  if (eventName === "PostToolUse") {`,
+    `    handlePostToolUse(input);`,
+    `  } else if (eventName === "PostInvocation") {`,
+    `    handlePostInvocation(input);`,
+    `  } else {`,
+    `    process.stderr.write(\`antigravity hook received unknown event: \${String(eventName)}\\n\`);`,
+    `    writeJson({});`,
+    `  }`,
+    `} catch (error) {`,
+    `  const detail = inspect(error);`,
+    `  if (eventName === "PostInvocation") {`,
+    `    writeJson({`,
+    `      injectSteps: [{ systemMessage: { systemMessage: \`[PostInvocation/antigravity#crashed] \${detail}\` } }],`,
+    `    });`,
+    `  } else {`,
+    `    process.stderr.write(\`antigravity hook error: \${detail}\\n\`);`,
+    `    writeJson({});`,
+    `  }`,
+    `}`,
+    "",
+  ].join("\n");
+}
+
+function antigravityHooksText(): string {
+  const manifest: AntigravityHooksManifest = {
+    "ast-codemap-repo": {
+      PostToolUse: ANTIGRAVITY_EDIT_MATCHERS.map((tool) => ({
+        matcher: tool,
+        hooks: [
+          {
+            type: "command",
+            command: "node ../.claude/hooks/antigravity/index.mts PostToolUse",
+            timeout: TOOL_EVENT_TIMEOUT,
+          },
+        ],
+      })),
+      PostInvocation: [
+        {
+          type: "command",
+          command: "node ../.claude/hooks/antigravity/index.mts PostInvocation",
+          timeout: POST_INVOCATION_TIMEOUT,
+        },
+      ],
+    },
+  };
+  if (!validateAntigravityHooksManifest(manifest)) {
+    throw new Error(
+      `.agents/hooks.json fails its Antigravity schema: ${ajvDraft07.errorsText(validateAntigravityHooksManifest.errors)}`,
+    );
+  }
+  return JSON.stringify(manifest);
+}
+
 const outputs = [
   ...EVENTS.map(({ event, actions }) => ({
     path: join(HOOKS_DIR, event, "index.mts"),
     text: runnerText(event, ordered(event, actions)),
   })),
+  { path: ANTIGRAVITY_RUNNER, text: antigravityRunnerText() },
+  { path: ANTIGRAVITY_HOOKS, text: antigravityHooksText() },
   { path: join(HOOKS_DIR, "cases.generated.mts"), text: casesText() },
   { path: join(HOOKS_DIR, "ACTIONS.generated.md"), text: tableText() },
 ];
@@ -203,6 +413,7 @@ if (values.check) {
       );
       continue;
     }
+    mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text, "utf8");
     process.stdout.write(`wrote ${path}\n`);
   }
