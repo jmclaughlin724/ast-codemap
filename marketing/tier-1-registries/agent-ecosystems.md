@@ -80,7 +80,7 @@ Full benchmark methodology & scripts: https://jmclaughlin724.github.io/ast-codem
 
 When Codex researches a large monorepo with read-only shell grep loops, indirect imports behind `index.ts` barrels and workspace packages force multi-turn scans that still miss most callers.
 
-`ast-codemap` parses TS/JS, Rust, Python, and Go plus git history for every tracked file into a local SQLite WAL index (`index-v8.sqlite3`, fast incremental resync) and ships an **Agent Plugins v1.0.0** `codex/ast-codemap/plugin.json` (`extensions["com.openai"]`) + `.agents/plugins/marketplace.json` bundle plus a generated `--agent codex` hook wire contract (with Unix `command` and Windows `commandWindows`).
+`ast-codemap` parses TS/JS, Rust, Python, and Go plus git history for every tracked file into a local SQLite WAL index (`index-v10.sqlite3`, fast incremental resync) and ships an **Agent Plugins v1.0.0** `codex/ast-codemap/plugin.json` (`extensions["com.openai"]`) + `.agents/plugins/marketplace.json` bundle plus a generated `--agent codex` hook wire contract (with Unix `command` and Windows `commandWindows`).
 
 **Why it fits `codex exec` on large TypeScript and polyglot monorepos (`grafana/grafana`, `microsoft/vscode`):**
 

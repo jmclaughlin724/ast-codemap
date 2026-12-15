@@ -34,7 +34,7 @@ Repository code map: import graph, ranked skeletons, impact, ownership, co-chang
 - `owners` — Hotspots, CODEOWNERS and commit ownership, and logically coupled files
 - `diagnostics` — Import cycles, boundary violations, unresolved imports, CODEOWNERS errors
 - `project` — Branch, changed files, languages, and manifests with scripts and entry points
-- `check` — Validate proposed edits or working-tree changes for structural, parse, cycle, boundary, duplicate, and single-owner violations, plus indirect imports and pass-through wrappers in proposed JS/TS edits (emits LSP Diagnostics with --json)
+- `check` — Validate proposed edits or working-tree changes for structural, parse, cycle, boundary, duplicate, single-owner, re-export, and glob-import violations, plus indirect imports and pass-through wrappers in proposed JS/TS edits (emits LSP Diagnostics with --json)
 - `mcp` — Serve the MCP tools over stdio
 - `lsp` — Serve a file's import problems to editors as Language Server Protocol diagnostics over stdio
 - `hook` — Handle an agent lifecycle hook event read from stdin
@@ -166,7 +166,7 @@ Branch, changed files, languages, and manifests with scripts and entry points
 
 ## `codemap check`
 
-Validate proposed edits or working-tree changes for structural, parse, cycle, boundary, duplicate, and single-owner violations, plus indirect imports and pass-through wrappers in proposed JS/TS edits (emits LSP Diagnostics with --json)
+Validate proposed edits or working-tree changes for structural, parse, cycle, boundary, duplicate, single-owner, re-export, and glob-import violations, plus indirect imports and pass-through wrappers in proposed JS/TS edits (emits LSP Diagnostics with --json)
 
 **Usage:** `codemap check [OPTIONS] [PATHS]...`
 
@@ -214,7 +214,7 @@ Handle an agent lifecycle hook event read from stdin
   - `pre-invocation`:
     PreInvocation (Antigravity): refresh stale index on turn start, inject debounced context for referenced paths/symbols or post-compaction state, and drain queued notes
   - `pre-edit`:
-    PreToolUse: fail-closed multi-file pre-write validation (config, boundaries, cycles, parse errors, duplicates, single-owner rules, indirect imports, pass-through wrappers, dynamic shell targets) plus blast-radius/divert context
+    PreToolUse: fail-closed multi-file pre-write validation (config, boundaries, cycles, parse errors, duplicates, single-owner rules, re-exports, glob imports, indirect imports, pass-through wrappers, dynamic shell targets) plus blast-radius/divert context
   - `pre-skill-shell-command`:
     PreSkillShellCommand (Claude Code): fail-closed AST validation of shell commands embedded inside skills and slash commands
   - `post-edit`:

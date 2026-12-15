@@ -224,6 +224,28 @@ fn format_divert_context(findings: &[ProposedFinding]) -> Option<String> {
                     finding.path, finding.line
                 ));
             }
+            FindingKind::ReExport {
+                name,
+                specifier,
+                owners,
+            } => {
+                lines.push(format!(
+                    "Divert for the re-export of `{name}` from `{specifier}` in {}:{} — delete it, and import each item by name from its declaring module in every file that uses it:",
+                    finding.path, finding.line
+                ));
+                for owner in owners.iter().take(3) {
+                    lines.push(format!("- {}", format_owner_related(owner)));
+                }
+            }
+            FindingKind::GlobImport { specifier, owners } => {
+                lines.push(format!(
+                    "Divert for the glob import of `{specifier}` in {}:{} — replace it with a named import of each item the file uses, from the module that declares it:",
+                    finding.path, finding.line
+                ));
+                for owner in owners.iter().take(3) {
+                    lines.push(format!("- {}", format_owner_related(owner)));
+                }
+            }
         }
     }
     if lines.is_empty() {

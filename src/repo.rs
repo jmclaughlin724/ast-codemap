@@ -14,6 +14,8 @@ use schemars::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::inventory::SymbolKind;
+
 pub const CONFIG_FILE: &str = ".codemap.toml";
 pub const LOCAL_CONFIG_FILE: &str = ".codemap/config.toml";
 pub const STATE_DIR: &str = ".codemap";
@@ -156,6 +158,24 @@ impl Repo {
         rel_string(rel)
     }
 
+    pub fn relative_or_uncreated(&self, abs: &Path) -> Option<String> {
+        if let Some(rel) = self.relative(abs) {
+            return Some(rel);
+        }
+        let mut cur = abs;
+        let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+        while !cur.exists() {
+            tail.push(cur.file_name()?);
+            cur = cur.parent()?;
+        }
+        let mut canonical = dunce::canonicalize(cur).ok()?;
+        for seg in tail.into_iter().rev() {
+            canonical.push(seg);
+        }
+        let rel = canonical.strip_prefix(&self.root).ok()?;
+        rel_string(rel)
+    }
+
     pub fn open_git(&self) -> Result<gix::Repository> {
         gix::open(&self.git_dir).with_context(|| format!("opening {}", self.git_dir.display()))
     }
@@ -287,7 +307,12 @@ fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
                 .into_generator()
                 .into_root_schema_for::<Config>(),
         )?;
-        if fs::read_to_string(&path).ok().as_deref() != Some(schema.as_str()) {
+        let existing = match fs::read_to_string(&path) {
+            Ok(text) => Some(text),
+            Err(err) if err.kind() == ErrorKind::NotFound => None,
+            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+        };
+        if existing.as_deref() != Some(schema.as_str()) {
             fs::write(&path, schema).with_context(|| format!("writing {}", path.display()))?;
         }
     }
@@ -355,6 +380,15 @@ impl Lang {
         }
     }
 
+    pub const fn family(self) -> &'static str {
+        match self {
+            Lang::TypeScript | Lang::JavaScript => "js",
+            Lang::Rust => "rust",
+            Lang::Python => "python",
+            Lang::Go => "go",
+        }
+    }
+
     pub fn from_path(path: &Path) -> Option<Lang> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match ext.as_str() {
@@ -382,12 +416,19 @@ pub struct Config {
         description = "Import rules: files matching `from` must not import files matching `deny`."
     )]
     pub boundaries: Vec<BoundaryRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(
+        description = "Domain ownership rules: exported declarations under `paths` must live in `owner`."
+    )]
+    pub single_owner: Vec<SingleOwnerRule>,
     pub coupling: Coupling,
     pub history: HistoryConfig,
     pub session_start: SessionStartConfig,
     pub pagerank: PageRankConfig,
     #[serde(skip)]
     compiled: Vec<CompiledBoundary>,
+    #[serde(skip)]
+    compiled_single_owner: Vec<CompiledSingleOwner>,
     #[serde(skip)]
     excluded_authors: Option<GlobSet>,
 }
@@ -406,6 +447,31 @@ pub struct BoundaryRule {
     pub from: Vec<String>,
     #[schemars(description = "Files those files must not import.")]
     pub deny: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(
+        description = "When true, check transitive reachability through intermediate imports rather than only direct imports."
+    )]
+    pub transitive: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(
+        description = "When true, ignore type-only imports (`import type` / Python `TYPE_CHECKING`) when checking this boundary."
+    )]
+    pub ignore_type_only: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SingleOwnerRule {
+    pub name: String,
+    #[schemars(description = "Files governed by this ownership domain.")]
+    pub paths: Vec<String>,
+    #[schemars(description = "Canonical owning file or directory glob for this domain.")]
+    pub owner: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(
+        description = "Optional symbol kinds constrained by this rule (empty means all exported declarations)."
+    )]
+    pub kinds: Vec<SymbolKind>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Clone, Copy)]
@@ -517,6 +583,24 @@ struct CompiledBoundary {
     name: String,
     from: GlobSet,
     deny: GlobSet,
+    transitive: bool,
+    ignore_type_only: bool,
+}
+
+pub struct CompiledBoundaryRule<'a> {
+    pub name: &'a str,
+    pub from: &'a GlobSet,
+    pub deny: &'a GlobSet,
+    pub ignore_type_only: bool,
+}
+
+#[derive(Debug)]
+struct CompiledSingleOwner {
+    name: String,
+    paths: GlobSet,
+    owner: GlobSet,
+    owner_pattern: String,
+    kinds: Vec<SymbolKind>,
 }
 
 fn globset(patterns: &[String]) -> Result<GlobSet> {
@@ -537,11 +621,13 @@ impl Config {
         Config {
             exclude: Vec::new(),
             boundaries: Vec::new(),
+            single_owner: Vec::new(),
             coupling: Coupling::default(),
             history: HistoryConfig::default(),
             session_start: SessionStartConfig::default(),
             pagerank: PageRankConfig::default(),
             compiled: Vec::new(),
+            compiled_single_owner: Vec::new(),
             excluded_authors: None,
         }
     }
@@ -576,8 +662,12 @@ impl Config {
             }
             Err(e) => return Err(e).with_context(|| format!("reading {}", primary.display())),
         };
+        Config::parse(&path, &text)
+    }
+
+    pub fn parse(path: &Path, text: &str) -> Result<Config> {
         let mut config: Config =
-            toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+            toml::from_str(text).with_context(|| format!("parsing {}", path.display()))?;
         if config.coupling.min_coupling > 100 {
             bail!(
                 "{}: coupling.min_coupling must be <= 100, got {}",
@@ -628,6 +718,28 @@ impl Config {
                     name: r.name.clone(),
                     from: globset(&r.from)?,
                     deny: globset(&r.deny)?,
+                    transitive: r.transitive,
+                    ignore_type_only: r.ignore_type_only,
+                })
+            })
+            .collect::<Result<_>>()?;
+        config.compiled_single_owner = config
+            .single_owner
+            .iter()
+            .map(|r| {
+                if r.owner.trim().is_empty() {
+                    bail!(
+                        "{}: single_owner.{}.owner must not be empty",
+                        path.display(),
+                        r.name
+                    );
+                }
+                Ok(CompiledSingleOwner {
+                    name: r.name.clone(),
+                    paths: globset(&r.paths)?,
+                    owner: globset(std::slice::from_ref(&r.owner))?,
+                    owner_pattern: r.owner.clone(),
+                    kinds: r.kinds.clone(),
                 })
             })
             .collect::<Result<_>>()?;
@@ -637,11 +749,41 @@ impl Config {
         Ok(config)
     }
 
-    pub fn violated_rules(&self, from: &str, to: &str) -> Vec<&str> {
+    pub fn has_transitive_boundaries(&self) -> bool {
+        self.compiled.iter().any(|r| r.transitive)
+    }
+
+    pub fn transitive_boundaries(&self) -> impl Iterator<Item = CompiledBoundaryRule<'_>> {
         self.compiled
             .iter()
-            .filter(|r| r.from.is_match(from) && r.deny.is_match(to))
+            .filter(|r| r.transitive)
+            .map(|r| CompiledBoundaryRule {
+                name: r.name.as_str(),
+                from: &r.from,
+                deny: &r.deny,
+                ignore_type_only: r.ignore_type_only,
+            })
+    }
+
+    pub fn violated_rules(&self, from: &str, to: &str, type_only: bool) -> Vec<&str> {
+        self.compiled
+            .iter()
+            .filter(|r| {
+                (!type_only || !r.ignore_type_only) && r.from.is_match(from) && r.deny.is_match(to)
+            })
             .map(|r| r.name.as_str())
+            .collect()
+    }
+
+    pub fn violated_single_owner_rules(&self, path: &str, kind: SymbolKind) -> Vec<(&str, &str)> {
+        self.compiled_single_owner
+            .iter()
+            .filter(|r| {
+                r.paths.is_match(path)
+                    && !r.owner.is_match(path)
+                    && (r.kinds.is_empty() || r.kinds.contains(&kind))
+            })
+            .map(|r| (r.name.as_str(), r.owner_pattern.as_str()))
             .collect()
     }
 
@@ -654,9 +796,10 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use anyhow::Result;
 
-    use super::*;
+    use super::{BoundaryRule, CONFIG_FILE, Config, Coupling};
+    use anyhow::bail;
 
     #[test]
     fn config_rejects_unknown_keys_and_defaults_omitted_keys() -> Result<()> {
@@ -698,23 +841,60 @@ mod tests {
             name: "ui-no-db".into(),
             from: vec!["src/ui/*".into()],
             deny: vec!["src/db/**".into()],
+            transitive: false,
+            ignore_type_only: false,
         });
         std::fs::write(dir.path().join(CONFIG_FILE), toml::to_string(&config)?)?;
         let c = Config::load(dir.path())?;
-        if c.violated_rules("src/ui/card.ts", "src/db/client.ts") != vec!["ui-no-db"] {
+        if c.violated_rules("src/ui/card.ts", "src/db/client.ts", false) != vec!["ui-no-db"] {
             bail!("expected ui-no-db violation");
         }
         if !c
-            .violated_rules("src/ui/nested/card.ts", "src/db/client.ts")
+            .violated_rules("src/ui/nested/card.ts", "src/db/client.ts", false)
             .is_empty()
         {
             bail!("single star should not cross directories");
         }
         if !c
-            .violated_rules("src/ui/card.ts", "src/api/client.ts")
+            .violated_rules("src/ui/card.ts", "src/api/client.ts", false)
             .is_empty()
         {
             bail!("unexpected violation on api import");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn boundary_rule_supports_transitive_and_ignore_type_only_flags() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(
+            dir.path().join(CONFIG_FILE),
+            concat!(
+                "[[boundaries]]\n",
+                "name = \"portal-runtime\"\n",
+                "from = [\"src/views/portal/**\"]\n",
+                "deny = [\"src/engines/metrics*\"]\n",
+                "transitive = true\n",
+                "ignore_type_only = true\n\n",
+                "[[boundaries]]\n",
+                "name = \"portal-all\"\n",
+                "from = [\"src/views/portal/**\"]\n",
+                "deny = [\"src/engines/metrics*\"]\n",
+            ),
+        )?;
+        let c = Config::load(dir.path())?;
+        if !c.has_transitive_boundaries() {
+            bail!("expected transitive boundary flag");
+        }
+        if c.violated_rules("src/views/portal/p.tsx", "src/engines/metrics.ts", true)
+            != vec!["portal-all"]
+        {
+            bail!("ignore_type_only rule should skip type-only imports");
+        }
+        if c.violated_rules("src/views/portal/p.tsx", "src/engines/metrics.ts", false)
+            != vec!["portal-runtime", "portal-all"]
+        {
+            bail!("runtime import should trigger both rules");
         }
         Ok(())
     }

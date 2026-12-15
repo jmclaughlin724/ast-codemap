@@ -12502,3 +12502,282 @@ fn adversarial_shell_mcp_policy_and_harness_guards_fail_closed() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write("src/lib.rs", "pub mod money;\n")?;
+    f.write("src/money.rs", "pub struct Cents(pub i64);\n")?;
+    f.write(
+        "web/lib/currency.ts",
+        concat!(
+            "export type Money = { cents: number };\n",
+            "export function formatCurrencyUsd(value: number): string {\n",
+            "  return value.toFixed(2);\n",
+            "}\n",
+            "export default function parseMoney(raw: string): number {\n",
+            "  return Number(raw);\n",
+            "}\n",
+        ),
+    )?;
+    f.write(
+        "web/lib/legacy.ts",
+        "export { formatCurrencyUsd } from \"./currency\";\nexport const legacyFlag = true;\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+
+    let write_input = |rel: &str, content: &str| -> Result<PreToolUseHookInput> {
+        Ok(PreToolUseHookInput {
+            agent_id: None,
+            agent_type: None,
+            context_window: None,
+            cwd: root.display().to_string(),
+            effort: None,
+            hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
+            mcp_server: None,
+            model: None,
+            permission_mode: None,
+            prompt_id: None,
+            session_id: "s-indirection".to_string(),
+            tool_input: serde_json::to_value(FileWriteInput {
+                file_path: root.join(rel).display().to_string(),
+                content: content.to_string(),
+            })?,
+            tool_name: "Write".to_string(),
+            tool_use_id: format!("u-{rel}"),
+            transcript_path: "/t".to_string(),
+        })
+    };
+    let denial = |rel: &str, content: &str| -> Result<Option<String>> {
+        let Some(out) = f.claude_hook("pre-edit", &write_input(rel, content)?)? else {
+            return Ok(None);
+        };
+        let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(spec)) =
+            out.hook_specific_output
+        else {
+            return Ok(None);
+        };
+        if spec.permission_decision != Some(HookPermissionDecision::Deny) {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "{}\n{}",
+            spec.permission_decision_reason.unwrap_or_default(),
+            spec.additional_context.unwrap_or_default()
+        )))
+    };
+
+    let re_export = "codemap/re-export";
+    let glob = "codemap/glob-import";
+    for (rel, content, rule) in [
+        (
+            "web/views/named.ts",
+            "export { formatCurrencyUsd } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/renamed.ts",
+            "export { formatCurrencyUsd as usd } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/type-only.ts",
+            "export type { Money } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/inline-type.ts",
+            "export { type Money } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/star.ts",
+            "export * from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/star-as.ts",
+            "export * as currency from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/default.ts",
+            "export { default } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/default-as.ts",
+            "export { default as parseMoney } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/views/default-binding.ts",
+            "import parseMoney from \"../lib/currency\";\nexport default parseMoney;\n",
+            re_export,
+        ),
+        (
+            "web/views/import-then-export.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport { formatCurrencyUsd };\n",
+            re_export,
+        ),
+        (
+            "web/views/import-then-rename.ts",
+            "import { formatCurrencyUsd as fmt } from \"../lib/currency\";\nexport { fmt as formatMoney };\n",
+            re_export,
+        ),
+        (
+            "web/views/type-then-export.ts",
+            "import type { Money } from \"../lib/currency\";\nexport type { Money };\n",
+            re_export,
+        ),
+        (
+            "web/views/import-equals.ts",
+            "export import Currency = require(\"../lib/currency\");\n",
+            re_export,
+        ),
+        (
+            "web/views/export-assign.cts",
+            "import Currency = require(\"../lib/currency\");\nexport = Currency;\n",
+            re_export,
+        ),
+        (
+            "web/views/barrel.cjs",
+            "module.exports = require(\"../lib/currency\");\n",
+            re_export,
+        ),
+        (
+            "web/views/member.cjs",
+            "exports.formatCurrencyUsd = require(\"../lib/currency\").formatCurrencyUsd;\n",
+            re_export,
+        ),
+        (
+            "web/views/binding.cjs",
+            "const { formatCurrencyUsd } = require(\"../lib/currency\");\nmodule.exports = { formatCurrencyUsd };\n",
+            re_export,
+        ),
+        (
+            "web/views/assign.cjs",
+            "Object.assign(module.exports, require(\"../lib/currency\"));\n",
+            re_export,
+        ),
+        (
+            "web/views/namespace.ts",
+            "import * as currency from \"../lib/currency\";\nexport const label = (value: number): string => `${currency.formatCurrencyUsd(value)} USD`;\n",
+            glob,
+        ),
+        (
+            "web/views/external-namespace.ts",
+            "import * as path from \"node:path\";\nexport const joinAll = (parts: string[]): string => `${path.join(...parts)}/`;\n",
+            glob,
+        ),
+        (
+            "src/reexport.rs",
+            "pub use crate::money::Cents;\n",
+            re_export,
+        ),
+        (
+            "src/crate_reexport.rs",
+            "pub(crate) use crate::money::Cents as Money;\n",
+            re_export,
+        ),
+        (
+            "src/extern_reexport.rs",
+            "pub extern crate core;\n",
+            re_export,
+        ),
+        (
+            "src/glob.rs",
+            "use crate::money::*;\npub fn zero() -> Cents {\n    Cents(0)\n}\n",
+            glob,
+        ),
+        (
+            "src/test_glob.rs",
+            "pub fn one() -> i64 {\n    1\n}\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn adds() {\n        assert_eq!(one(), 1);\n    }\n}\n",
+            glob,
+        ),
+        ("tools/star.py", "from os.path import *\n", glob),
+        (
+            "cmd/dot.go",
+            "package main\n\nimport . \"fmt\"\n\nfunc main() {\n\tPrintln(\"hi\")\n}\n",
+            glob,
+        ),
+    ] {
+        let reason = denial(rel, content)?
+            .ok_or_else(|| anyhow!("{rel}: {rule} must be denied:\n{content}"))?;
+        if !reason.contains(rule) {
+            bail!("{rel}: denial must cite {rule}: {reason}");
+        }
+    }
+
+    let owner = denial(
+        "web/views/owner.ts",
+        "export { formatCurrencyUsd } from \"../lib/legacy\";\n",
+    )?
+    .ok_or_else(|| anyhow!("a re-export of a re-export must be denied"))?;
+    if !owner.contains("web/lib/currency.ts:2") {
+        bail!("the re-export denial must name the declaring module, not the barrel: {owner}");
+    }
+
+    for (rel, content) in [
+        (
+            "web/views/price.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const priceLabel = (value: number): string => `Price ${formatCurrencyUsd(value)}`;\n",
+        ),
+        (
+            "web/views/cents.ts",
+            "import type { Money } from \"../lib/currency\";\nimport parseMoney from \"../lib/currency\";\nexport const centsOf = (m: Money): number => m.cents + parseMoney(\"0\");\n",
+        ),
+        (
+            "web/views/require.cjs",
+            "const { formatCurrencyUsd } = require(\"../lib/currency\");\nmodule.exports.priceText = (value) => `$${formatCurrencyUsd(value)}`;\n",
+        ),
+        (
+            "src/direct.rs",
+            "use crate::money::Cents;\npub fn zero_cents() -> Cents {\n    Cents(0)\n}\n",
+        ),
+        ("web/lib/unrelated.ts", "export const unrelatedFlag = 1;\n"),
+        ("web/lib/legacy.ts", "export const legacyFlag = false;\n"),
+    ] {
+        if let Some(reason) = denial(rel, content)? {
+            bail!("{rel}: a direct import must pass: {reason}");
+        }
+    }
+
+    let kept = denial(
+        "web/lib/legacy.ts",
+        "export { formatCurrencyUsd } from \"./currency\";\nexport const legacyFlag = false;\n",
+    )?
+    .ok_or_else(|| anyhow!("an edit that keeps an existing re-export must be denied"))?;
+    if !kept.contains(re_export) {
+        bail!("an edit that keeps an existing re-export must cite {re_export}: {kept}");
+    }
+
+    let diagnostics: Diagnostics = f.json(&["diagnostics"])?;
+    if !diagnostics.indirections.iter().any(|x| {
+        x.path == "web/lib/legacy.ts"
+            && x.line == 1
+            && x.kind == "re_export"
+            && x.name == "formatCurrencyUsd"
+            && x.specifier == "./currency"
+    }) {
+        bail!(
+            "diagnostics must list the existing re-export: {:?}",
+            diagnostics.indirections
+        );
+    }
+
+    f.write("web/views/dirty.ts", "export * from \"../lib/currency\";\n")?;
+    let check = f.codemap(&["--json", "check", "web/views/dirty.ts"], "")?;
+    let check_out = String::from_utf8_lossy(&check.stdout);
+    if check.status.success() || !check_out.contains(re_export) {
+        bail!("codemap check must fail on a re-export on disk: {check_out}");
+    }
+    Ok(())
+}

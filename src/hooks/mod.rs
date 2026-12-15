@@ -87,7 +87,7 @@ pub enum Action {
     )]
     PreInvocation,
     #[value(
-        help = "PreToolUse: fail-closed multi-file pre-write validation (config, boundaries, cycles, parse errors, duplicates, single-owner rules, indirect imports, pass-through wrappers, dynamic shell targets) plus blast-radius/divert context"
+        help = "PreToolUse: fail-closed multi-file pre-write validation (config, boundaries, cycles, parse errors, duplicates, single-owner rules, re-exports, glob imports, indirect imports, pass-through wrappers, dynamic shell targets) plus blast-radius/divert context"
     )]
     PreEdit,
     #[value(
@@ -374,13 +374,16 @@ pub fn run_raw_with_extractors(
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use std::path::{Path, PathBuf};
+
+    use anyhow::{Result, bail};
 
     use crate::generated::{
         antigravity_hooks::{
             AntigravityPostInvocationInput, AntigravityPostToolUseInput,
-            AntigravityPreInvocationInput, AntigravityPreToolUseInput,
-            AntigravitySessionStartInput,
+            AntigravityPreInvocationInput, AntigravityPreToolUseDecision,
+            AntigravityPreToolUseInput, AntigravityPreToolUseOutput, AntigravitySessionStartInput,
+            AntigravityStopOutput, AntigravityStopOutputDecision,
         },
         claude_code_hooks::{
             PostToolUseHookInput, PostToolUseHookSpecificOutput,
@@ -391,14 +394,16 @@ mod tests {
     };
 
     use super::{
+        Action, CONTEXT_LIMIT, HookAgent,
         antigravity_queue::{drain_diagnostics, queue_diagnostic},
+        bounded, bounded_text, is_config_file, joined,
         mcp_args::mcp_write_analysis,
+        parse, run,
         shell::{ShellProblem, powershell_write_analysis, shell_write_analysis},
         write_intent::{
             antigravity_edited_file, antigravity_write_intent, claude_edited_file,
             patched_relative_paths,
         },
-        *,
     };
 
     #[test]
@@ -627,13 +632,15 @@ mod tests {
         {
             bail!("a malformed PreInvocation input produced no error message: {pre_inv}");
         }
-        let pre = antigravity_reply(Action::PreEdit, "not json")?;
-        if pre.get("decision").and_then(serde_json::Value::as_str) != Some("deny") {
-            bail!("PreToolUse must fail closed with deny, got {pre}");
+        let pre: AntigravityPreToolUseOutput =
+            serde_json::from_value(antigravity_reply(Action::PreEdit, "not json")?)?;
+        if !matches!(pre.decision, Some(AntigravityPreToolUseDecision::Deny)) {
+            bail!("PreToolUse must fail closed with deny, got {pre:?}");
         }
-        let stop = antigravity_reply(Action::Stop, "not json")?;
-        if stop.get("decision").and_then(serde_json::Value::as_str) != Some("continue") {
-            bail!("Stop must fail closed with continue on parse error, got {stop}");
+        let stop: AntigravityStopOutput =
+            serde_json::from_value(antigravity_reply(Action::Stop, "not json")?)?;
+        if !matches!(stop.decision, Some(AntigravityStopOutputDecision::Continue)) {
+            bail!("Stop must fail closed with continue on parse error, got {stop:?}");
         }
         let post = antigravity_reply(Action::PostEdit, "not json")?;
         if post != serde_json::json!({}) {

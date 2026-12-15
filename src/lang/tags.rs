@@ -6,8 +6,8 @@ use tree_sitter_tags::{TagsConfiguration, TagsContext};
 
 use crate::{
     inventory::{
-        Extracted, GoItem, Lines, ParseError, PythonItem, RustInlineMod, RustItem, RustItemKind,
-        Symbol, SymbolKind, normalized_body_hash,
+        Extracted, GoItem, Indirection, IndirectionKind, Lines, ParseError, PythonItem,
+        RustInlineMod, RustItem, RustItemKind, Symbol, SymbolKind, normalized_body_hash,
     },
     repo::Lang,
 };
@@ -19,6 +19,7 @@ struct RustQueries {
     macro_inv: Query,
     string_lit: Query,
     attr_item: Query,
+    extern_crate: Query,
 }
 
 struct PythonQueries {
@@ -72,6 +73,10 @@ impl Configs {
             )?,
             string_lit: Query::new(&rust_lang, "(string_literal) @str")?,
             attr_item: Query::new(&rust_lang, "(attribute_item) @attr")?,
+            extern_crate: Query::new(
+                &rust_lang,
+                "(extern_crate_declaration name: (identifier) @name) @decl",
+            )?,
         };
         let python_queries = PythonQueries {
             import_stmt: Query::new(&python_lang, "(import_statement) @imp")?,
@@ -129,6 +134,12 @@ fn rust_is_public(node: Node<'_>, src: &str) -> bool {
         }
     }
     false
+}
+
+fn rust_has_visibility(node: Node<'_>) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .any(|child| child.kind() == "visibility_modifier")
 }
 
 fn rust_attribute<'t, 's>(attr_item: Node<'t>, src: &'s str) -> Option<(Node<'t>, &'s str)> {
@@ -518,19 +529,20 @@ pub fn extract(
     let mut rust_items = Vec::new();
     let mut python_items = Vec::new();
     let mut go_items = Vec::new();
+    let mut indirections = Vec::new();
     let mut has_tests = false;
     let mut go_is_main = false;
 
     match lang {
         Lang::Rust => {
-            extract_rust_queries(
+            has_tests = extract_rust_queries(
                 root,
                 src,
                 &lines,
                 &configs.rust_queries,
                 &mut worker.cursor,
                 &mut rust_items,
-                &mut has_tests,
+                &mut indirections,
             );
         }
         Lang::Python => {
@@ -543,6 +555,20 @@ pub fn extract(
                 &mut python_items,
                 &mut has_tests,
             );
+            for item in &python_items {
+                if item.names.iter().any(|name| name == "*") {
+                    indirections.push(Indirection {
+                        kind: IndirectionKind::GlobImport,
+                        name: "*".to_string(),
+                        specifier: format!(
+                            "{}{}",
+                            ".".repeat(usize::try_from(item.level)?),
+                            item.module
+                        ),
+                        line: item.line,
+                    });
+                }
+            }
         }
         Lang::Go => {
             go_is_main = extract_go_queries(
@@ -552,6 +578,7 @@ pub fn extract(
                 &configs.go_queries,
                 &mut worker.cursor,
                 &mut go_items,
+                &mut indirections,
             );
             has_tests = abs
                 .file_name()
@@ -586,6 +613,7 @@ pub fn extract(
         symbols,
         imports: Vec::new(),
         forwarders: Vec::new(),
+        indirections,
         skeleton,
         rust_items,
         python_items,
@@ -623,9 +651,33 @@ fn extract_rust_queries(
     queries: &RustQueries,
     cursor: &mut QueryCursor,
     rust_items: &mut Vec<RustItem>,
-    has_tests: &mut bool,
-) {
+    indirections: &mut Vec<Indirection>,
+) -> bool {
     let bytes = src.as_bytes();
+    let mut matches = cursor.matches(&queries.extern_crate, root, bytes);
+    while let Some(m) = matches.next() {
+        let mut name_node = None;
+        let mut decl_node = None;
+        for c in m.captures() {
+            match c.index {
+                0 => name_node = Some(c.node),
+                1 => decl_node = Some(c.node),
+                _ => {}
+            }
+        }
+        if let (Some(name), Some(decl)) = (name_node, decl_node)
+            && rust_has_visibility(decl)
+        {
+            let crate_name = slice(src, name).to_string();
+            indirections.push(Indirection {
+                kind: IndirectionKind::ReExport,
+                name: crate_name.clone(),
+                specifier: crate_name,
+                line: lines.line_of(decl.start_byte()),
+            });
+        }
+    }
+
     let mut matches = cursor.matches(&queries.mod_decl, root, bytes);
     while let Some(m) = matches.next() {
         let mut name_node = None;
@@ -663,13 +715,29 @@ fn extract_rust_queries(
             let arg = cap.node;
             let line = lines.line_of(arg.start_byte());
             let inline = rust_inline_ancestry(arg, src);
+            let reexport = arg.parent().is_some_and(rust_has_visibility);
             let mut paths = Vec::new();
             expand_use(arg, src, &[], &mut paths);
             for p in paths.into_iter().filter(|p| !p.is_empty()) {
+                let text = p.join("::");
+                if let Some(last) = p.last()
+                    && (reexport || last == "*")
+                {
+                    indirections.push(Indirection {
+                        kind: if reexport {
+                            IndirectionKind::ReExport
+                        } else {
+                            IndirectionKind::GlobImport
+                        },
+                        name: last.clone(),
+                        specifier: text.clone(),
+                        line,
+                    });
+                }
                 rust_items.push(RustItem {
                     kind: RustItemKind::Use,
                     inline: inline.clone(),
-                    text: p.join("::"),
+                    text,
                     line,
                 });
             }
@@ -783,10 +851,10 @@ fn extract_rust_queries(
         if let Some(cap) = m.captures().first()
             && rust_attr_is_test(cap.node, src)
         {
-            *has_tests = true;
-            break;
+            return true;
         }
     }
+    false
 }
 
 fn is_inside_use_declaration(mut node: Node<'_>) -> bool {
@@ -1028,6 +1096,7 @@ fn extract_go_queries(
     queries: &GoQueries,
     cursor: &mut QueryCursor,
     go_items: &mut Vec<GoItem>,
+    indirections: &mut Vec<Indirection>,
 ) -> bool {
     let bytes = src.as_bytes();
     let mut is_main = false;
@@ -1043,6 +1112,19 @@ fn extract_go_queries(
         if let Some(cap) = m.captures().first()
             && let Some(path) = go_unquote(slice(src, cap.node))
         {
+            if cap
+                .node
+                .parent()
+                .and_then(|spec| spec.child_by_field_name("name"))
+                .is_some_and(|name| name.kind() == "dot")
+            {
+                indirections.push(Indirection {
+                    kind: IndirectionKind::GlobImport,
+                    name: "*".to_string(),
+                    specifier: path.clone(),
+                    line: lines.line_of(cap.node.start_byte()),
+                });
+            }
             go_items.push(GoItem {
                 path,
                 embed: false,
@@ -1182,9 +1264,14 @@ fn parse_go_embed_patterns(rest: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use std::path::Path;
 
-    use super::*;
+    use anyhow::Result;
+
+    use super::{Configs, Worker, extract};
+    use crate::inventory::{Extracted, RustInlineMod, RustItem, RustItemKind};
+    use crate::repo::Lang;
+    use anyhow::bail;
 
     fn symbols(x: &Extracted) -> Vec<String> {
         x.symbols

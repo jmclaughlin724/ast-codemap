@@ -30,6 +30,10 @@ export interface BoundaryViolation {
   from: string;
   to: string;
   line: number;
+  /**
+   * Hop chain (`[from, ..., to]`) when the violation comes from a `transitive = true` boundary rule; omitted for direct 1-hop imports.
+   */
+  chain?: string[];
 }
 export interface UnresolvedImport {
   path: string;

@@ -419,7 +419,11 @@ fn diagnostics_counts(
         let target_indexed: Option<i64> = r.get(4)?;
         match target {
             Some(to) if target_indexed.is_some() => {
-                boundary_violations += ctx.repo.config.violated_rules(&from, &to).len();
+                boundary_violations += ctx
+                    .repo
+                    .config
+                    .violated_rules(&from, &to, kind.is_type_only())
+                    .len();
             }
             Some(_) if is_unresolved_import(kind) => {
                 unresolved_imports += 1;
@@ -429,6 +433,13 @@ fn diagnostics_counts(
             }
             _ => {}
         }
+    }
+    if ctx.repo.config.has_transitive_boundaries() {
+        boundary_violations += graph
+            .transitive_boundary_violations(&ctx.repo.config)
+            .into_iter()
+            .filter(|v| include(&v.from))
+            .count();
     }
     Ok((import_cycles, boundary_violations, unresolved_imports))
 }
@@ -445,6 +456,17 @@ pub struct UnresolvedImport {
     pub path: String,
     pub specifier: String,
     pub line: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct IndirectionOut {
+    pub path: String,
+    pub line: u32,
+    #[schemars(description = "`re_export` or `glob_import`.")]
+    pub kind: String,
+    #[schemars(description = "Name taken from the module, or `*` for every export.")]
+    pub name: String,
+    pub specifier: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -584,7 +606,33 @@ struct IndexedFile {
     has_tests: bool,
 }
 
+pub struct BatchContext {
+    pub graph: Graph,
+    pub known_tests: HashSet<String>,
+    pub codeowners: Option<CodeOwners>,
+}
+
+impl BatchContext {
+    pub fn load(ctx: &Ctx<'_>) -> Result<BatchContext> {
+        Ok(BatchContext {
+            graph: Graph::load(ctx.store.conn())?,
+            known_tests: test_files(ctx)?,
+            codeowners: CodeOwners::load(&ctx.repo.root)?,
+        })
+    }
+}
+
 pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Result<FileContext> {
+    let batch = BatchContext::load(ctx)?;
+    file_context_with_batch(ctx, &batch, path, max_chars)
+}
+
+pub fn file_context_with_batch(
+    ctx: &Ctx<'_>,
+    batch: &BatchContext,
+    path: &str,
+    max_chars: Option<usize>,
+) -> Result<FileContext> {
     let rel = normalize_path(ctx.repo, path)
         .with_context(|| format!("{path} is not inside {}", ctx.repo.root.display()))?;
     let conn = ctx.store.conn();
@@ -688,18 +736,17 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
             }
         }
     }
-    let graph = Graph::load(conn)?;
-    let reach = graph
+    let reach = batch
+        .graph
         .node(&rel)
-        .map(|n| graph.reverse_reachable(&[n]))
+        .map(|n| batch.graph.reverse_reachable(&[n]))
         .unwrap_or_default();
-    let known_tests = test_files(ctx)?;
     let mut tests: BTreeSet<String> = reach
         .iter()
-        .map(|r| graph.paths[r.node].clone())
-        .filter(|p| known_tests.contains(p))
+        .map(|r| batch.graph.paths[r.node].clone())
+        .filter(|p| batch.known_tests.contains(p))
         .collect();
-    if has_tests || known_tests.contains(&rel) {
+    if has_tests || batch.known_tests.contains(&rel) {
         tests.insert(rel.clone());
     }
     let symbols = {
@@ -717,7 +764,7 @@ pub fn file_context(ctx: &Ctx<'_>, path: &str, max_chars: Option<usize>) -> Resu
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?
     };
-    let codeowners = CodeOwners::load(&ctx.repo.root)?.and_then(|c| c.owners_of(&rel));
+    let codeowners = batch.codeowners.as_ref().and_then(|c| c.owners_of(&rel));
     let direct_dependents = dependents.len();
     let total_symbols = symbols.len();
     let mut out = FileContext {
@@ -1134,6 +1181,11 @@ pub struct BoundaryViolation {
     pub from: String,
     pub to: String,
     pub line: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(
+        description = "Hop chain (`[from, ..., to]`) when the violation comes from a `transitive = true` boundary rule; omitted for direct 1-hop imports."
+    )]
+    pub chain: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -1148,6 +1200,10 @@ pub struct Diagnostics {
         description = "Internal imports (relative JS/TS, TS path aliases, Python relative, Go intra-module) that do\nnot resolve to a file."
     )]
     pub unresolved_imports: Vec<UnresolvedImport>,
+    #[schemars(
+        description = "Re-exports (`export … from`, `export *`, `export { imported }`, `export default imported`,\nTypeScript `export import` and `export =`, CommonJS `module.exports = require(…)`, Rust `pub use`\nand `pub extern crate`) and glob imports (`import * as`, Rust `use …::*`, Python `from … import *`,\nGo `import .`). `PreToolUse`, `PostToolUse`, `Stop` and `codemap check` deny each one in a file\nthey check."
+    )]
+    pub indirections: Vec<IndirectionOut>,
     #[schemars(description = "Source files that failed to parse (`parsed = 0`), with the reason.")]
     pub unparsed_files: Vec<UnparsedFile>,
     #[schemars(
@@ -1211,12 +1267,17 @@ pub fn diagnostics(
             let target_indexed: Option<i64> = r.get(6)?;
             match target {
                 Some(to) if target_indexed.is_some() => {
-                    for rule in ctx.repo.config.violated_rules(&from, &to) {
+                    for rule in ctx
+                        .repo
+                        .config
+                        .violated_rules(&from, &to, kind.is_type_only())
+                    {
                         boundary_violations.push(BoundaryViolation {
                             rule: rule.to_string(),
                             from: from.clone(),
                             to: to.clone(),
                             line,
+                            chain: Vec::new(),
                         });
                     }
                 }
@@ -1235,6 +1296,49 @@ pub fn diagnostics(
                     });
                 }
                 _ => {}
+            }
+        }
+    }
+    if ctx.repo.config.has_transitive_boundaries() {
+        for v in graph.transitive_boundary_violations(&ctx.repo.config) {
+            if under(&v.from, pre) {
+                boundary_violations.push(BoundaryViolation {
+                    rule: v.rule,
+                    from: v.from,
+                    to: v.to,
+                    line: v.line,
+                    chain: v.chain,
+                });
+            }
+        }
+        boundary_violations.sort_by(|a, b| {
+            a.from
+                .cmp(&b.from)
+                .then_with(|| a.line.cmp(&b.line))
+                .then_with(|| a.rule.cmp(&b.rule))
+                .then_with(|| a.to.cmp(&b.to))
+                .then_with(|| a.chain.cmp(&b.chain))
+        });
+    }
+    let mut indirections = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT f.path, x.line, x.kind, x.name, x.specifier
+             FROM indirections x
+             JOIN files f ON f.id = x.file_id
+             ORDER BY f.path, x.line, x.name",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let path: String = r.get(0)?;
+            if under(&path, pre) {
+                indirections.push(IndirectionOut {
+                    path,
+                    line: r.get(1)?,
+                    kind: r.get(2)?,
+                    name: r.get(3)?,
+                    specifier: r.get(4)?,
+                });
             }
         }
     }
@@ -1276,6 +1380,7 @@ pub fn diagnostics(
         import_cycles,
         boundary_violations,
         unresolved_imports,
+        indirections,
         unparsed_files,
         parse_errors,
         codeowners_errors: CodeOwners::load(&ctx.repo.root)?
@@ -1292,6 +1397,7 @@ pub fn diagnostics(
             budget,
             vec![
                 &mut out.unresolved_imports,
+                &mut out.indirections,
                 &mut out.boundary_violations,
                 &mut out.unparsed_files,
                 &mut out.parse_errors,
@@ -1817,7 +1923,20 @@ impl fmt::Display for Diagnostics {
             &self
                 .boundary_violations
                 .iter()
-                .map(|v| format!("[{}] {}:{} imports {}", v.rule, v.from, v.line, v.to))
+                .map(|v| {
+                    if v.chain.is_empty() {
+                        format!("[{}] {}:{} imports {}", v.rule, v.from, v.line, v.to)
+                    } else {
+                        format!(
+                            "[{}] {}:{} transitively imports {} ({})",
+                            v.rule,
+                            v.from,
+                            v.line,
+                            v.to,
+                            v.chain.join(" -> ")
+                        )
+                    }
+                })
                 .collect::<Vec<_>>(),
         )?;
         list(
@@ -1827,6 +1946,20 @@ impl fmt::Display for Diagnostics {
                 .unresolved_imports
                 .iter()
                 .map(|u| format!("{}:{} {}", u.path, u.line, u.specifier))
+                .collect::<Vec<_>>(),
+        )?;
+        list(
+            f,
+            "re-exports and glob imports",
+            &self
+                .indirections
+                .iter()
+                .map(|x| {
+                    format!(
+                        "[{}] {}:{} {} from {}",
+                        x.kind, x.path, x.line, x.name, x.specifier
+                    )
+                })
                 .collect::<Vec<_>>(),
         )?;
         list(

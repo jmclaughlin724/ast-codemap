@@ -8,7 +8,7 @@ use rusqlite::{
 
 use crate::repo::Lang;
 
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 10;
 const BUSY_TIMEOUT_SECS: u64 = 30;
 
 pub struct Store {
@@ -46,7 +46,7 @@ impl Store {
         match open_readonly_attempt(path, flags) {
             Ok(store) => Ok(store),
             Err(err) if is_readonly_or_cannot_open(&err) => {
-                if has_non_empty_wal(path) {
+                if has_non_empty_wal(path)? {
                     return Ok(None);
                 }
                 let uri = immutable_file_uri(path)?;
@@ -128,10 +128,16 @@ fn is_readonly_or_cannot_open(err: &rusqlite::Error) -> bool {
     )
 }
 
-fn has_non_empty_wal(path: &Path) -> bool {
+fn has_non_empty_wal(path: &Path) -> Result<bool> {
     let mut wal = path.as_os_str().to_os_string();
     wal.push("-wal");
-    std::fs::metadata(wal).ok().is_some_and(|m| m.len() > 0)
+    match std::fs::metadata(&wal) {
+        Ok(m) => Ok(m.len() > 0),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => {
+            Err(err).with_context(|| format!("reading metadata of {}", Path::new(&wal).display()))
+        }
+    }
 }
 
 fn immutable_file_uri(path: &Path) -> Result<String> {
@@ -212,6 +218,10 @@ impl ImportKind {
         )
     }
 
+    pub fn is_type_only(self) -> bool {
+        matches!(self, ImportKind::Type | ImportKind::PythonType)
+    }
+
     pub fn propagates(self) -> bool {
         self != ImportKind::Mod
     }
@@ -249,9 +259,11 @@ impl FromSql for Lang {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use anyhow::Result;
 
-    use super::*;
+    use super::{ImportKind, Store, get_meta, set_meta};
+    use crate::repo::Lang;
+    use anyhow::bail;
 
     #[test]
     fn open_creates_schema_and_round_trips_enums() -> Result<()> {

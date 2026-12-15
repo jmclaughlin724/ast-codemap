@@ -282,9 +282,10 @@ impl CodeOwners {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use anyhow::Result;
 
-    use super::*;
+    use super::{CodeOwners, MAX_BYTES};
+    use anyhow::bail;
 
     const GITHUB_EXAMPLE: &str = "\
 # This is a comment.

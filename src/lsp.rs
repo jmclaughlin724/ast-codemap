@@ -12,14 +12,14 @@ use rusqlite::OptionalExtension;
 use tower_lsp_server::{
     Client, LanguageServer, LspService, Server,
     gen_lsp_types::{
-        Diagnostic, DiagnosticOptions, DiagnosticProvider, DiagnosticSeverity,
-        DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
+        Code, Diagnostic, DiagnosticOptions, DiagnosticProvider, DiagnosticRelatedInformation,
+        DiagnosticSeverity, DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
         DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
         DocumentDiagnosticParams, DocumentDiagnosticReport, FileSystemWatcher,
         FullDocumentDiagnosticReport, GlobPattern, InitializeParams, InitializeResult,
-        InitializedParams, LspErrorCodes, Message, MessageType, Position, Range, Registration,
-        RelatedFullDocumentDiagnosticReport, Save, SaveOptions, ServerCapabilities, ServerInfo,
-        TextDocumentSync, TextDocumentSyncOptions, Uri,
+        InitializedParams, Location, LspErrorCodes, Message, MessageType, Position, Range,
+        Registration, RelatedFullDocumentDiagnosticReport, Save, SaveOptions, ServerCapabilities,
+        ServerInfo, TextDocumentSync, TextDocumentSyncOptions, Uri,
     },
     jsonrpc,
 };
@@ -145,7 +145,7 @@ fn batch_diagnostics(
 
 const READ_ATTEMPTS: usize = 3;
 
-fn line_range(text: &str, line: u32) -> Option<Range> {
+pub(crate) fn line_range(text: &str, line: u32) -> Option<Range> {
     let before = usize::try_from(line).ok()?.checked_sub(1)?;
     let start = match before {
         0 => 0,
@@ -163,6 +163,54 @@ fn line_range(text: &str, line: u32) -> Option<Range> {
         Position::new(lsp_line, 0),
         Position::new(lsp_line, end),
     ))
+}
+
+pub fn file_uri(path: &Path) -> Option<Uri> {
+    Uri::from_file_path(path).ok()
+}
+
+pub struct DiagnosticRelatedTarget {
+    pub path: PathBuf,
+    pub line: u32,
+    pub message: String,
+}
+
+pub fn build_diagnostic(
+    text: Option<&str>,
+    line: u32,
+    code: &str,
+    message: String,
+    related: Vec<DiagnosticRelatedTarget>,
+    data: Option<serde_json::Value>,
+) -> Diagnostic {
+    let range = text
+        .and_then(|src| line_range(src, line))
+        .unwrap_or_else(|| {
+            let zero_line = line.saturating_sub(1);
+            Range::new(Position::new(zero_line, 0), Position::new(zero_line, 0))
+        });
+    let related_information: Vec<DiagnosticRelatedInformation> = related
+        .into_iter()
+        .filter_map(|item| {
+            let uri = file_uri(&item.path)?;
+            let zero_line = item.line.saturating_sub(1);
+            let rel_range = Range::new(Position::new(zero_line, 0), Position::new(zero_line, 0));
+            Some(DiagnosticRelatedInformation {
+                location: Location::new(uri, rel_range),
+                message: item.message,
+            })
+        })
+        .collect();
+    Diagnostic {
+        range,
+        severity: Some(DiagnosticSeverity::Error),
+        code: Some(Code::String(code.to_string())),
+        source: Some("codemap".to_string()),
+        message: Message::String(message),
+        related_information: (!related_information.is_empty()).then_some(related_information),
+        data,
+        ..Default::default()
+    }
 }
 
 struct Backend {
@@ -481,9 +529,10 @@ pub fn serve() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use anyhow::Result;
 
-    use super::*;
+    use super::line_range;
+    use anyhow::bail;
 
     fn span(text: &str, line: u32) -> Option<(u32, u32, u32)> {
         line_range(text, line).map(|r| (r.start.line, r.start.character, r.end.character))

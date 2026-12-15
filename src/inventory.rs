@@ -1,12 +1,12 @@
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::UNIX_EPOCH,
 };
 
 use anyhow::{Context, Result, anyhow};
-use rayon::prelude::*;
+use rayon::iter::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -285,6 +285,33 @@ pub struct Forwarder {
     pub specifier: Option<String>,
 }
 
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    strum::Display,
+    strum::EnumString,
+    strum::IntoStaticStr,
+)]
+#[strum(serialize_all = "snake_case")]
+pub enum IndirectionKind {
+    ReExport,
+    GlobImport,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Indirection {
+    pub kind: IndirectionKind,
+    pub name: String,
+    pub specifier: String,
+    pub line: u32,
+}
+
 pub struct Extracted {
     pub parsed: bool,
     pub unparsed_reason: Option<String>,
@@ -294,6 +321,7 @@ pub struct Extracted {
     pub symbols: Vec<Symbol>,
     pub imports: Vec<Import>,
     pub forwarders: Vec<Forwarder>,
+    pub indirections: Vec<Indirection>,
     pub skeleton: Option<String>,
     pub rust_items: Vec<RustItem>,
     pub python_items: Vec<PythonItem>,
@@ -311,6 +339,7 @@ impl Extracted {
             symbols: Vec::new(),
             imports: Vec::new(),
             forwarders: Vec::new(),
+            indirections: Vec::new(),
             skeleton: None,
             rust_items: Vec::new(),
             python_items: Vec::new(),
@@ -1315,6 +1344,7 @@ fn write_file(
     tx.execute("DELETE FROM rust_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM python_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM go_items WHERE file_id = ?1", [id])?;
+    tx.execute("DELETE FROM indirections WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM parse_errors WHERE file_id = ?1", [id])?;
     if matches!(lang, Lang::TypeScript | Lang::JavaScript) {
         tx.execute("DELETE FROM imports WHERE src = ?1", [id])?;
@@ -1388,6 +1418,18 @@ fn write_file(
     )?;
     for i in &x.go_items {
         gitem.execute(params![id, i.path, i.embed, i.line])?;
+    }
+    let mut indirection = tx.prepare_cached(
+        "INSERT INTO indirections(file_id, kind, name, specifier, line) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for i in &x.indirections {
+        indirection.execute(params![
+            id,
+            <&str>::from(i.kind),
+            i.name,
+            i.specifier,
+            i.line
+        ])?;
     }
     Ok(id)
 }
@@ -2025,6 +2067,15 @@ pub enum FindingKind {
         callee: String,
         target: String,
     },
+    ReExport {
+        name: String,
+        specifier: String,
+        owners: Vec<CanonicalOwner>,
+    },
+    GlobImport {
+        specifier: String,
+        owners: Vec<CanonicalOwner>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2046,6 +2097,8 @@ impl ProposedFinding {
             FindingKind::SingleOwner { .. } => "codemap/single-owner",
             FindingKind::IndirectImport { .. } => "codemap/indirect-import",
             FindingKind::PassThroughWrapper { .. } => "codemap/pass-through-wrapper",
+            FindingKind::ReExport { .. } => "codemap/re-export",
+            FindingKind::GlobImport { .. } => "codemap/glob-import",
         }
     }
 
@@ -2151,6 +2204,37 @@ impl ProposedFinding {
                 "{}:{}: exported `{name}` only forwards its parameters to `{callee}` from `{target}`; delete the wrapper and call `{callee}` from `{target}` directly",
                 self.path, self.line
             ),
+            FindingKind::ReExport {
+                name,
+                specifier,
+                owners,
+            } => {
+                let item = if name == "*" {
+                    "every export".to_string()
+                } else {
+                    format!("`{name}`")
+                };
+                match owners.first() {
+                    Some(owner) => format!(
+                        "{}:{}: re-exports {item} of `{specifier}`; delete the re-export and import each item by name from its declaring module `{}:{}` where it is used",
+                        self.path, self.line, owner.path, owner.line
+                    ),
+                    None => format!(
+                        "{}:{}: re-exports {item} of `{specifier}`; delete the re-export and import each item by name from `{specifier}` where it is used",
+                        self.path, self.line
+                    ),
+                }
+            }
+            FindingKind::GlobImport { specifier, owners } => match owners.first() {
+                Some(owner) => format!(
+                    "{}:{}: glob-imports `{specifier}`; import each used item by name from its declaring module `{}`",
+                    self.path, self.line, owner.path
+                ),
+                None => format!(
+                    "{}:{}: glob-imports `{specifier}`; import each used item by name from `{specifier}`",
+                    self.path, self.line
+                ),
+            },
         }
     }
 
@@ -2159,7 +2243,9 @@ impl ProposedFinding {
             FindingKind::DuplicateSymbol { owners, .. }
             | FindingKind::DuplicateBody { owners, .. }
             | FindingKind::SingleOwner { owners, .. }
-            | FindingKind::IndirectImport { owners, .. } => owners,
+            | FindingKind::IndirectImport { owners, .. }
+            | FindingKind::ReExport { owners, .. }
+            | FindingKind::GlobImport { owners, .. } => owners,
             FindingKind::ParseError { .. }
             | FindingKind::UnresolvedImport { .. }
             | FindingKind::Boundary { .. }
@@ -2987,6 +3073,146 @@ fn known_test_paths_from_db(conn: &Connection) -> Result<HashSet<String>> {
     Ok(out)
 }
 
+fn declaring_owner(
+    conn: &Connection,
+    lookup: &OwnerLookup<'_>,
+    start: &str,
+    name: &str,
+) -> Result<Option<CanonicalOwner>> {
+    let mut declared = conn.prepare_cached(
+        "SELECT s.line, s.kind, s.signature
+         FROM symbols s
+         JOIN files f ON f.id = s.file_id
+         WHERE f.path = ?1 AND s.name = ?2 AND s.kind <> 'method'
+         ORDER BY s.exported DESC, s.line
+         LIMIT 1",
+    )?;
+    let mut onward = conn.prepare_cached(
+        "SELECT i.target, i.symbols
+         FROM imports i
+         JOIN files f ON f.id = i.src
+         WHERE f.path = ?1 AND i.target IS NOT NULL",
+    )?;
+    let mut queue = VecDeque::from([start.to_string()]);
+    let mut seen = HashSet::new();
+    while let Some(path) = queue.pop_front() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let row: Option<(u32, String, String)> = declared
+            .query_row(params![path, name], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        if let Some((line, kind, signature)) = row {
+            return Ok(Some(lookup.enrich(
+                path,
+                line,
+                name.to_string(),
+                kind.parse()?,
+                signature,
+            )));
+        }
+        let mut rows = onward.query([&path])?;
+        while let Some(r) = rows.next()? {
+            let symbols: String = r.get(1)?;
+            if symbols.lines().any(|s| s == name || s == "*") {
+                queue.push_back(r.get(0)?);
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn indirection_findings(
+    conn: &Connection,
+    lookup: &OwnerLookup<'_>,
+    rel: &str,
+    indirections: &[Indirection],
+    imports: &[Import],
+) -> Result<Vec<ProposedFinding>> {
+    let mut findings = Vec::with_capacity(indirections.len());
+    for indirection in indirections {
+        let specifier = indirection.specifier.trim_start_matches("::");
+        let target = imports
+            .iter()
+            .filter(|imp| imp.specifier == specifier)
+            .find_map(|imp| imp.target.as_deref());
+        let owners = match target {
+            None => Vec::new(),
+            Some(target) => {
+                let declared = match indirection.name.as_str() {
+                    "*" | "default" => None,
+                    name => declaring_owner(conn, lookup, target, name)?,
+                };
+                vec![declared.unwrap_or_else(|| {
+                    lookup.enrich(
+                        target.to_string(),
+                        1,
+                        target.to_string(),
+                        SymbolKind::Module,
+                        indirection.specifier.clone(),
+                    )
+                })]
+            }
+        };
+        let kind = match indirection.kind {
+            IndirectionKind::ReExport => FindingKind::ReExport {
+                name: indirection.name.clone(),
+                specifier: indirection.specifier.clone(),
+                owners,
+            },
+            IndirectionKind::GlobImport => FindingKind::GlobImport {
+                specifier: indirection.specifier.clone(),
+                owners,
+            },
+        };
+        findings.push(ProposedFinding {
+            path: rel.to_string(),
+            line: indirection.line,
+            kind,
+        });
+    }
+    Ok(findings)
+}
+
+fn db_indirections(conn: &Connection, file_id: i64) -> Result<Vec<Indirection>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT kind, name, specifier, line FROM indirections WHERE file_id = ?1 ORDER BY line, name",
+    )?;
+    let mut rows = stmt.query([file_id])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        out.push(Indirection {
+            kind: r.get::<_, String>(0)?.parse()?,
+            name: r.get(1)?,
+            specifier: r.get(2)?,
+            line: r.get(3)?,
+        });
+    }
+    Ok(out)
+}
+
+fn db_imports(conn: &Connection, file_id: i64) -> Result<Vec<Import>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT specifier, target, kind, line, external, weight, symbols FROM imports WHERE src = ?1",
+    )?;
+    let mut rows = stmt.query([file_id])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        out.push(Import {
+            specifier: r.get(0)?,
+            target: r.get(1)?,
+            kind: r.get(2)?,
+            line: r.get(3)?,
+            external: r.get(4)?,
+            weight: r.get(5)?,
+            symbols: r.get(6)?,
+        });
+    }
+    Ok(out)
+}
+
 pub fn analyze_proposed_edits(
     repo: &Repo,
     store: &Store,
@@ -3312,6 +3538,13 @@ pub fn analyze_proposed_edits(
             }
         }
 
+        findings.extend(indirection_findings(
+            conn,
+            &lookup,
+            &rel,
+            &x.indirections,
+            &imports,
+        )?);
         if is_dedicated_test_path(&rel) {
             continue;
         }
@@ -3630,6 +3863,13 @@ pub fn analyze_working_tree_paths(
                 }),
             }
         }
+        findings.extend(indirection_findings(
+            conn,
+            &lookup,
+            rel,
+            &db_indirections(conn, file_id)?,
+            &db_imports(conn, file_id)?,
+        )?);
         if generated || is_dedicated_test_path(rel) {
             continue;
         }
@@ -3866,9 +4106,14 @@ pub fn reset(store: &mut Store) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::bail;
+    use anyhow::Result;
 
-    use super::*;
+    use super::{
+        Lines, Symbol, SymbolKind, is_duplicate_body_checked, is_duplicate_checked_symbol,
+        normalized_body_hash,
+    };
+    use crate::repo::Lang;
+    use anyhow::bail;
 
     #[test]
     fn lines_map_offsets() -> Result<()> {

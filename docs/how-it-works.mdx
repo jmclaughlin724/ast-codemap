@@ -11,11 +11,11 @@ related:
   - /mcp-tools
 ---
 
-`ast-codemap` (`codemap`) is a single local Rust binary with no background daemon. Every CLI command, Model Context Protocol (MCP) tool call, language server check, and edit hook updates only changed files in `.codemap/index-v8.sqlite3` before answering.
+`ast-codemap` (`codemap`) is a single local Rust binary with no background daemon. Every CLI command, Model Context Protocol (MCP) tool call, language server check, and edit hook updates only changed files in `.codemap/index-v10.sqlite3` before answering.
 
 ## What runs on your machine
 
-Inside an opted-in git repository, `codemap` stores all state in one local SQLite database using Write-Ahead Logging (WAL) mode at `.codemap/index-v8.sqlite3`. There is no daemon to start or keep alive, and no source code leaves your machine.
+Inside an opted-in git repository, `codemap` stores all state in one local SQLite database using Write-Ahead Logging (WAL) mode at `.codemap/index-v10.sqlite3`. There is no daemon to start or keep alive, and no source code leaves your machine.
 
 - **On demand in the caller's process:** CLI queries and hooks run in-process, sync any modified files, read SQLite, and exit.
 - **Resident stdio servers:** `codemap mcp` and `codemap lsp` stay alive for the editor or agent session, keeping the module resolver warm while running the same incremental sync before each response.
@@ -107,11 +107,11 @@ Edges in the `imports` table carry a `kind`, a `weight` (number of imported or r
 
 ## SQLite index layout
 
-All state lives in `.codemap/index-v8.sqlite3` in WAL mode with `STRICT` tables:
+All state lives in `.codemap/index-v10.sqlite3` in WAL mode with `STRICT` tables:
 
 | Table                                    | Purpose                                                                                                                                                                                                                                             |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `meta`                                   | Schema metadata, fingerprints, incremental `history_head` SHA, and per-conversation Antigravity `PostToolUse` diagnostic queues (`antigravity_post_edit:<conversation_id>`)                                                                         |
+| `meta`                                   | Schema metadata, fingerprints, incremental `history_head` SHA, and per-conversation Antigravity hook state (`antigravity_pre_invocation:<conversation_id>`, `antigravity_post_edit:<conversation_id>`)                                              |
 | `files`                                  | Non-ignored work-tree paths (including hidden files), nullable language (`NULL` for non-AST files), `(mtime_ns, size)`, `blake3` hash, parse status, `unparsed_reason`, `generated`, `has_tests`, owning manifest, and extractor binary fingerprint |
 | `parse_errors`                           | Syntax errors the parser recovered from in otherwise indexed files (`diagnostics.parse_errors`)                                                                                                                                                     |
 | `symbols`, `symbols_fts`                 | Extracted declarations plus a SQLite FTS5 full-text trigram index for substring search (`symbol_search`)                                                                                                                                            |
@@ -119,4 +119,4 @@ All state lives in `.codemap/index-v8.sqlite3` in WAL mode with `STRICT` tables:
 | `imports`                                | Resolved internal edges, external package imports, unresolved specifiers, edge `kind`, `weight`, and imported `symbols`                                                                                                                             |
 | `rust_items`, `python_items`, `go_items` | Per-file raw AST import and include records for cross-file re-resolution                                                                                                                                                                            |
 | `file_revs`, `author_revs`, `pair_revs`  | `code-maat` revision counts, per-author touches, and co-change pair counts                                                                                                                                                                          |
-| `hook_seen`                              | Per-session deduplication state (`session_id`, `path`, `with_history`) backing the `PreToolUse` repeat fast path (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `grafana/grafana`)                                              |
+| `hook_seen`                              | Per-session deduplication state (`session_id`, `path`, `with_history`) backing the `PreToolUse` and `PreInvocation` repeat fast path (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `grafana/grafana`)                          |

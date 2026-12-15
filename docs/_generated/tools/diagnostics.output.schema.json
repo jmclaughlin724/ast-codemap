@@ -35,6 +35,13 @@
         "$ref": "#/$defs/UnresolvedImport"
       }
     },
+    "indirections": {
+      "description": "Re-exports (`export … from`, `export *`, `export { imported }`, `export default imported`,\nTypeScript `export import` and `export =`, CommonJS `module.exports = require(…)`, Rust `pub use`\nand `pub extern crate`) and glob imports (`import * as`, Rust `use …::*`, Python `from … import *`,\nGo `import .`). `PreToolUse`, `PostToolUse`, `Stop` and `codemap check` deny each one in a file\nthey check.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/IndirectionOut"
+      }
+    },
     "unparsed_files": {
       "description": "Source files that failed to parse (`parsed = 0`), with the reason.",
       "type": "array",
@@ -71,6 +78,7 @@
     "import_cycles",
     "boundary_violations",
     "unresolved_imports",
+    "indirections",
     "unparsed_files",
     "parse_errors",
     "codeowners_errors",
@@ -93,6 +101,13 @@
         "line": {
           "type": "integer",
           "minimum": 0
+        },
+        "chain": {
+          "description": "Hop chain (`[from, ..., to]`) when the violation comes from a `transitive = true` boundary rule; omitted for direct 1-hop imports.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": ["rule", "from", "to", "line"]
@@ -112,6 +127,30 @@
         }
       },
       "required": ["path", "specifier", "line"]
+    },
+    "IndirectionOut": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "description": "`re_export` or `glob_import`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name taken from the module, or `*` for every export.",
+          "type": "string"
+        },
+        "specifier": {
+          "type": "string"
+        }
+      },
+      "required": ["path", "line", "kind", "name", "specifier"]
     },
     "UnparsedFile": {
       "type": "object",
