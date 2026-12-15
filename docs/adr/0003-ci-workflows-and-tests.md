@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-11.
+Accepted, 2026-12-11. The test layout of `tests/cli.rs` is superseded by [ADR-0017](0017-test-placement-and-repository-checks.md) (2026-12-15).
 
 ## Code
 

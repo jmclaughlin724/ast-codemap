@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-11 (updated 2026-12-11 to replace custom JS plugin `lint/comments.mts` with in-process `oxc_parser`).
+Accepted, 2026-12-11 (updated 2026-12-11 to replace custom JS plugin `lint/comments.mts` with in-process `oxc_parser`). The placement of these checks in `tests/cli.rs` is superseded by [ADR-0017](0017-test-placement-and-repository-checks.md) (2026-12-15).
 
 ## Code
 
