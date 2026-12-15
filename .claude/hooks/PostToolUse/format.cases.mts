@@ -27,11 +27,11 @@ interface CaseFile {
   text: string;
 }
 
-function formatted(
+async function formatted(
   files: CaseFile[],
   event: (paths: string[]) => PostToolUseHookInput,
   env?: NodeJS.ProcessEnv,
-): string[] {
+): Promise<string[]> {
   mkdirSync(DIR, { recursive: true });
   const paths = files.map(({ name, text }) => {
     const path = join(DIR, name);
@@ -39,7 +39,7 @@ function formatted(
     return path;
   });
   try {
-    const out = feed("PostToolUse", JSON.stringify(event(paths)), env);
+    const out = await feed("PostToolUse", JSON.stringify(event(paths)), env);
     if (out.status !== 0 || out.stdout !== "") {
       throw new Error(
         `expected no output; status ${String(out.status)}: ${out.stdout}${out.stderr}`,
@@ -76,110 +76,126 @@ function findOnPath(command: string): string {
 }
 
 export async function formatCases(): Promise<void> {
-  await test("format runs oxfmt on an edited TypeScript file", () => {
-    const [text] = formatted([{ name: "spaced.mts", text: UNFORMATTED_TS }], editOf);
-    if (text !== FORMATTED_TS) {
-      throw new Error(`oxfmt did not format the file: ${JSON.stringify(text)}`);
-    }
-  });
-
-  await test("format runs rustfmt with the crate's 2024 edition on an edited Rust file", () => {
-    const [text] = formatted([{ name: "chain.rs", text: UNFORMATTED_RS }], editOf);
-    if (text === undefined || !text.includes(FORMATTED_RS_CHAIN)) {
-      throw new Error(`rustfmt did not format the file with edition 2024: ${JSON.stringify(text)}`);
-    }
-  });
-
-  await test("format parses cargo metadata stdout cleanly when cargo emits stderr warnings", () => {
-    const realCargo = findOnPath("cargo");
-    const shimDir = mkdtempSync(join(tmpdir(), "codemap-cargo-stderr-"));
-    try {
-      const shimCargo = join(shimDir, "cargo");
-      writeFileSync(
-        shimCargo,
-        `#!/bin/sh\necho "warning: updating crates.io index" >&2\nexec ${JSON.stringify(realCargo)} "$@"\n`,
-        "utf8",
-      );
-      chmodSync(shimCargo, 0o755);
-      const env = {
-        ...process.env,
-        PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
-      };
-      const [text] = formatted([{ name: "stderr-chain.rs", text: UNFORMATTED_RS }], editOf, env);
-      if (text === undefined || !text.includes(FORMATTED_RS_CHAIN)) {
-        throw new Error(
-          `rustfmt failed when cargo wrote to stderr before stdout JSON: ${JSON.stringify(text)}`,
+  await test("PostToolUse format cases", { concurrency: true }, async (t) => {
+    await Promise.all([
+      t.test("format runs oxfmt on an edited TypeScript file", async () => {
+        const [text] = await formatted([{ name: "spaced.mts", text: UNFORMATTED_TS }], editOf);
+        if (text !== FORMATTED_TS) {
+          throw new Error(`oxfmt did not format the file: ${JSON.stringify(text)}`);
+        }
+      }),
+      t.test(
+        "format runs rustfmt with the crate's 2024 edition on an edited Rust file",
+        async () => {
+          const [text] = await formatted([{ name: "chain.rs", text: UNFORMATTED_RS }], editOf);
+          if (text === undefined || !text.includes(FORMATTED_RS_CHAIN)) {
+            throw new Error(
+              `rustfmt did not format the file with edition 2024: ${JSON.stringify(text)}`,
+            );
+          }
+        },
+      ),
+      t.test(
+        "format parses cargo metadata stdout cleanly when cargo emits stderr warnings",
+        async () => {
+          const realCargo = findOnPath("cargo");
+          const shimDir = mkdtempSync(join(tmpdir(), "codemap-cargo-stderr-"));
+          try {
+            const shimCargo = join(shimDir, "cargo");
+            writeFileSync(
+              shimCargo,
+              `#!/bin/sh\necho "warning: updating crates.io index" >&2\nexec ${JSON.stringify(realCargo)} "$@"\n`,
+              "utf8",
+            );
+            chmodSync(shimCargo, 0o755);
+            const env = {
+              ...process.env,
+              PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
+            };
+            const [text] = await formatted(
+              [{ name: "stderr-chain.rs", text: UNFORMATTED_RS }],
+              editOf,
+              env,
+            );
+            if (text === undefined || !text.includes(FORMATTED_RS_CHAIN)) {
+              throw new Error(
+                `rustfmt failed when cargo wrote to stderr before stdout JSON: ${JSON.stringify(text)}`,
+              );
+            }
+          } finally {
+            rmSync(shimDir, { recursive: true, force: true });
+          }
+        },
+      ),
+      t.test("format runs oxfmt and rustfmt on the files that bashEditDiff lists", async () => {
+        const [ts, rs] = await formatted(
+          [
+            { name: "bash-spaced.mts", text: UNFORMATTED_TS },
+            { name: "bash-chain.rs", text: UNFORMATTED_RS },
+          ],
+          (paths) =>
+            bashEvent(PROJECT_ROOT, {
+              stdout: "",
+              stderr: "",
+              interrupted: false,
+              bashEditDiff: { changedFiles: paths },
+            }),
         );
-      }
-    } finally {
-      rmSync(shimDir, { recursive: true, force: true });
-    }
-  });
-
-  await test("format runs oxfmt and rustfmt on the files that bashEditDiff lists", () => {
-    const [ts, rs] = formatted(
-      [
-        { name: "bash-spaced.mts", text: UNFORMATTED_TS },
-        { name: "bash-chain.rs", text: UNFORMATTED_RS },
-      ],
-      (paths) =>
-        bashEvent(PROJECT_ROOT, {
-          stdout: "",
-          stderr: "",
-          interrupted: false,
-          bashEditDiff: { changedFiles: paths },
-        }),
-    );
-    if (ts !== FORMATTED_TS) {
-      throw new Error(`oxfmt did not format the Bash-changed file: ${JSON.stringify(ts)}`);
-    }
-    if (rs === undefined || !rs.includes(FORMATTED_RS_CHAIN)) {
-      throw new Error(`rustfmt did not format the Bash-changed file: ${JSON.stringify(rs)}`);
-    }
-  });
-
-  await test("format ignores symlinks escaping the project root", () => {
-    const outsideDir = mkdtempSync(join(tmpdir(), "codemap-outside-"));
-    const outsideFile = join(outsideDir, "escape.mts");
-    writeFileSync(outsideFile, UNFORMATTED_TS, "utf8");
-    mkdirSync(DIR, { recursive: true });
-    const linkPath = join(DIR, "escape-link.mts");
-    rmSync(linkPath, { force: true });
-    symlinkSync(outsideFile, linkPath);
-    try {
-      const out = feed("PostToolUse", JSON.stringify(editEvent(PROJECT_ROOT, linkPath)));
-      if (out.status !== 0 || out.stdout !== "") {
-        throw new Error(`expected silent ignore on escaping symlink: ${out.stdout}${out.stderr}`);
-      }
-      const after = readFileSync(outsideFile, "utf8");
-      if (after !== UNFORMATTED_TS) {
-        throw new Error(`format modified file outside project via symlink: ${after}`);
-      }
-    } finally {
-      rmSync(linkPath, { force: true });
-      rmSync(outsideDir, { recursive: true, force: true });
-    }
-  });
-
-  await test("format accepts double-dot filenames inside the project root and dash-prefixed Rust files", () => {
-    const [dotTs, dashRs] = formatted(
-      [
-        { name: "..dotfile.mts", text: UNFORMATTED_TS },
-        { name: "-leading.rs", text: UNFORMATTED_RS },
-      ],
-      (paths) =>
-        bashEvent(PROJECT_ROOT, {
-          stdout: "",
-          stderr: "",
-          interrupted: false,
-          bashEditDiff: { changedFiles: paths },
-        }),
-    );
-    if (dotTs !== FORMATTED_TS) {
-      throw new Error(`oxfmt skipped ..dotfile.mts: ${JSON.stringify(dotTs)}`);
-    }
-    if (dashRs === undefined || !dashRs.includes(FORMATTED_RS_CHAIN)) {
-      throw new Error(`rustfmt failed on -leading.rs: ${JSON.stringify(dashRs)}`);
-    }
+        if (ts !== FORMATTED_TS) {
+          throw new Error(`oxfmt did not format the Bash-changed file: ${JSON.stringify(ts)}`);
+        }
+        if (rs === undefined || !rs.includes(FORMATTED_RS_CHAIN)) {
+          throw new Error(`rustfmt did not format the Bash-changed file: ${JSON.stringify(rs)}`);
+        }
+      }),
+      t.test("format ignores symlinks escaping the project root", async () => {
+        const outsideDir = mkdtempSync(join(tmpdir(), "codemap-outside-"));
+        const outsideFile = join(outsideDir, "escape.mts");
+        writeFileSync(outsideFile, UNFORMATTED_TS, "utf8");
+        mkdirSync(DIR, { recursive: true });
+        const linkPath = join(DIR, "escape-link.mts");
+        rmSync(linkPath, { force: true });
+        symlinkSync(outsideFile, linkPath);
+        try {
+          const out = await feed("PostToolUse", JSON.stringify(editEvent(PROJECT_ROOT, linkPath)));
+          if (out.status !== 0 || out.stdout !== "") {
+            throw new Error(
+              `expected silent ignore on escaping symlink: ${out.stdout}${out.stderr}`,
+            );
+          }
+          const after = readFileSync(outsideFile, "utf8");
+          if (after !== UNFORMATTED_TS) {
+            throw new Error(`format modified file outside project via symlink: ${after}`);
+          }
+        } finally {
+          rmSync(linkPath, { force: true });
+          rmSync(outsideDir, { recursive: true, force: true });
+        }
+      }),
+      t.test(
+        "format accepts double-dot filenames inside the project root and dash-prefixed Rust files",
+        async () => {
+          const [dotTs, dashRs] = await formatted(
+            [
+              { name: "..dotfile.mts", text: UNFORMATTED_TS },
+              { name: "-leading.rs", text: UNFORMATTED_RS },
+            ],
+            (paths) =>
+              bashEvent(PROJECT_ROOT, {
+                stdout: "",
+                stderr: "",
+                interrupted: false,
+                bashEditDiff: { changedFiles: paths },
+              }),
+          );
+          if (dotTs !== FORMATTED_TS) {
+            throw new Error(`oxfmt skipped ..dotfile.mts: ${JSON.stringify(dotTs)}`);
+          }
+          if (dashRs === undefined || !dashRs.includes(FORMATTED_RS_CHAIN)) {
+            throw new Error(`rustfmt failed on -leading.rs: ${JSON.stringify(dashRs)}`);
+          }
+        },
+      ),
+    ]);
   });
 }

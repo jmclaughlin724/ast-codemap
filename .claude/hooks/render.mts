@@ -125,7 +125,7 @@ function casesText(): string {
       ([event, name]) => `import { ${identifier(name)}Cases } from "./${event}/${name}.cases.mts";`,
     ),
     "",
-    ...cases.map(([, name]) => `await ${identifier(name)}Cases();`),
+    `await Promise.all([${cases.map(([, name]) => `${identifier(name)}Cases()`).join(", ")}]);`,
     "",
   ].join("\n");
 }

@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { Octokit } from "@octokit/rest";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
@@ -359,7 +369,25 @@ void test("release:verify executes every npm run script gated in .github/workflo
     cmdVerifyBody.includes("VERIFY_DOCS_COMMANDS.reduce("),
     "cmdVerify must execute every docs command in VERIFY_DOCS_COMMANDS",
   );
-  for (const directScript of ["types", "check:policy", "check:hooks", "check:mcp-inspector"]) {
+  assert.ok(
+    cmdVerifyBody.includes('"test", "--locked"'),
+    "cmdVerify must run cargo test --locked (covering check:policy, check:comments, and check:restricted-syntax)",
+  );
+  assert.equal(
+    cmdVerifyBody.includes('"check:policy"'),
+    false,
+    "cmdVerify must not duplicate check:policy after cargo test --locked already ran tests/cli.rs",
+  );
+  assert.equal(
+    cmdVerifyBody.includes('"hermes"'),
+    false,
+    "cmdVerify must run hermes validators once through verifyRepositoryFiles({ requireHermes: true })",
+  );
+  assert.ok(
+    cmdVerifyBody.includes("requireHermes: true"),
+    "cmdVerify must require hermes validation inside verifyRepositoryFiles",
+  );
+  for (const directScript of ["types", "check:hooks", "check:mcp-inspector"]) {
     assert.ok(
       cmdVerifyBody.includes(`"${directScript}"`),
       `cmdVerify must invoke npm script "${directScript}"`,
@@ -369,6 +397,155 @@ void test("release:verify executes every npm run script gated in .github/workflo
     cmdVerifyBody.includes('"shellcheck"'),
     "cmdVerify must run shellcheck on launcher/install scripts",
   );
+  assert.ok(
+    releaseSource.includes('["push", "--atomic", "origin", "master", `refs/tags/${tag}`]'),
+    "cmdCut must push master and the annotated release tag in one atomic push",
+  );
+});
+
+void test("pre-push hook skips redundantly only on clean matching release stamp, scopes Rust on docs-only pushes, and fails closed otherwise", () => {
+  const repo = mkdtempSync(join(tmpdir(), "codemap-pre-push-"));
+  const shimDir = mkdtempSync(join(tmpdir(), "codemap-pre-push-shims-"));
+  try {
+    const logFile = join(repo, ".invocations.log");
+    const makeShim = (name: string): void => {
+      const p = join(shimDir, name);
+      writeFileSync(
+        p,
+        `#!/bin/sh\nprintf '%s %s\\n' ${JSON.stringify(name)} "$*" >> ${JSON.stringify(logFile)}\nexit 0\n`,
+        "utf8",
+      );
+      chmodSync(p, 0o755);
+    };
+    makeShim("cargo");
+    makeShim("npm");
+
+    execFileSync("git", ["init", "-q", "-b", "master"], { cwd: repo });
+    execFileSync("git", ["config", "user.email", "test@ast-codemap.local"], { cwd: repo });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
+    mkdirSync(join(repo, ".githooks"), { recursive: true });
+    copyFileSync(join(REPO_ROOT, ".githooks", "pre-push"), join(repo, ".githooks", "pre-push"));
+    chmodSync(join(repo, ".githooks", "pre-push"), 0o755);
+    writeFileSync(join(repo, ".gitignore"), ".blume/\n.invocations.log\n.scratch/\n", "utf8");
+    mkdirSync(join(repo, "docs"), { recursive: true });
+    writeFileSync(join(repo, "docs", "a.mdx"), "# A\n", "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repo });
+    const baseSha = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: repo,
+      encoding: "utf8",
+    }).trim();
+
+    writeFileSync(join(repo, "docs", "a.mdx"), "# A updated\n", "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+    execFileSync("git", ["commit", "-q", "-m", "docs update"], { cwd: repo });
+    const headSha = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: repo,
+      encoding: "utf8",
+    }).trim();
+    const headTree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], {
+      cwd: repo,
+      encoding: "utf8",
+    }).trim();
+    execFileSync("git", ["tag", "-a", "v0.5.3", "-m", "Release v0.5.3"], { cwd: repo });
+    const tagOid = execFileSync("git", ["rev-parse", "refs/tags/v0.5.3"], {
+      cwd: repo,
+      encoding: "utf8",
+    }).trim();
+
+    const env = {
+      ...process.env,
+      PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
+    };
+    const runHook = (stdin: string): string => {
+      rmSync(logFile, { force: true });
+      const res = spawnSync(
+        join(repo, ".githooks", "pre-push"),
+        ["origin", "https://example.invalid/repo.git"],
+        {
+          cwd: repo,
+          env,
+          input: stdin,
+          encoding: "utf8",
+        },
+      );
+      assert.equal(res.status, 0, `pre-push failed: ${res.stdout}${res.stderr}`);
+      return readFileSync(logFile, { encoding: "utf8", flag: "a+" });
+    };
+
+    const docsLog = runHook(`refs/heads/master ${headSha} refs/heads/master ${baseSha}\n`);
+    assert.equal(docsLog.includes("cargo "), false, `docs-only push must skip cargo: ${docsLog}`);
+    assert.ok(docsLog.includes("npm run --silent check:repository"), docsLog);
+    assert.equal(
+      docsLog.includes("check:plugin-hooks:manifests"),
+      false,
+      "pre-push must not duplicate check:plugin-hooks:manifests outside check:repository",
+    );
+
+    mkdirSync(join(repo, ".blume"), { recursive: true });
+    writeFileSync(
+      join(repo, ".blume", "release-verified.json"),
+      JSON.stringify({
+        version: "0.5.3",
+        head_sha: headSha,
+        tree_sha: headTree,
+        dirty: false,
+        verified_at: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+    const stampedLog = runHook(
+      `refs/heads/master ${headSha} refs/heads/master ${baseSha}\nrefs/tags/v0.5.3 ${tagOid} refs/tags/v0.5.3 0000000000000000000000000000000000000000\n`,
+    );
+    assert.equal(
+      stampedLog,
+      "",
+      `clean matching release stamp must skip redundant re-run, got: ${stampedLog}`,
+    );
+
+    writeFileSync(join(repo, "docs", "untracked.mdx"), "dirty\n", "utf8");
+    const dirtyLog = runHook(`refs/heads/master ${headSha} refs/heads/master ${baseSha}\n`);
+    assert.ok(
+      dirtyLog.includes("cargo "),
+      `dirty tree must fail closed and run full gates: ${dirtyLog}`,
+    );
+    rmSync(join(repo, "docs", "untracked.mdx"), { force: true });
+
+    writeFileSync(
+      join(repo, ".blume", "release-verified.json"),
+      JSON.stringify({
+        version: "0.5.3",
+        head_sha: headSha,
+        tree_sha: "deadbeef",
+        dirty: false,
+        verified_at: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+    const badTreeLog = runHook(`refs/heads/master ${headSha} refs/heads/master ${baseSha}\n`);
+    assert.ok(
+      badTreeLog.includes("npm run --silent check:repository"),
+      `mismatched tree_sha must not reuse stamp: ${badTreeLog}`,
+    );
+
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, "src", "lib.rs"), "pub fn x() {}\n", "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+    execFileSync("git", ["commit", "-q", "-m", "rust change"], { cwd: repo });
+    const rustHead = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: repo,
+      encoding: "utf8",
+    }).trim();
+    const rustLog = runHook(`refs/heads/master ${rustHead} refs/heads/master ${headSha}\n`);
+    assert.ok(rustLog.includes("cargo clippy"), `Rust commit must run cargo track: ${rustLog}`);
+    assert.ok(
+      rustLog.includes("cargo test --locked"),
+      `Rust commit must run cargo test: ${rustLog}`,
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(shimDir, { recursive: true, force: true });
+  }
 });
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -560,6 +737,18 @@ void test("release.yml guards checkout-free gh release, crates.io 302 redirect, 
   assert.ok(
     ciYml.includes("needs.changes.outputs.rust_ast == 'true'"),
     "ci.yml must gate Rust toolchain installation and AST comment checks on changed Rust/JS/TS paths",
+  );
+  assert.ok(
+    ciYml.includes("npx --no-install blume build"),
+    "ci.yml docs job must invoke blume directly after npm run types instead of repeating npm run types four times",
+  );
+  assert.ok(
+    ciYml.includes('cargo publish --dry-run --locked --target-dir "$RUNNER_TEMP/publish-verify"'),
+    "ci.yml must run cargo publish --dry-run outside target/ so rust-cache does not archive duplicate build units",
+  );
+  assert.ok(
+    ciYml.includes("shared-key: msrv-${{ steps.msrv.outputs.toolchain }}"),
+    "ci.yml msrv job must cache directly under its declared rust-version toolchain instead of restoring the stable toolchain cache",
   );
   assert.equal(
     ciYml.includes("cargo build --release"),

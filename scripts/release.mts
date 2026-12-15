@@ -1181,7 +1181,7 @@ function readPackageMsrv(): string {
   return msrv;
 }
 
-function verifyRepositoryFiles(version: string): void {
+function verifyRepositoryFiles(version: string, opts: { requireHermes?: boolean } = {}): void {
   verifyNoJavaScriptFiles();
   validateChangelog(version);
   const hashes = readMarketingInputHashes();
@@ -1219,6 +1219,8 @@ function verifyRepositoryFiles(version: string): void {
   if (hasCommand("hermes")) {
     execFileSync("hermes", ["plugins", "validate", "hermes/ast-codemap"], INHERIT);
     execFileSync("hermes", ["plugins", "doctor", "hermes/ast-codemap", "--ci"], INHERIT);
+  } else if (opts.requireHermes === true) {
+    throw new Error("hermes CLI not found on PATH; install hermes before release verification.");
   }
   verifyBenchmarks(version);
 }
@@ -1231,7 +1233,7 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
     `Verifying ast-codemap v${version} (dirty=${String(dirty)}, allowDirty=${String(allowDirty)})`,
   );
 
-  verifyRepositoryFiles(version);
+  verifyRepositoryFiles(version, { requireHermes: true });
 
   execFileSync("npm", ["run", "types"], INHERIT);
   const generatedDrift = execFileSync(
@@ -1268,7 +1270,6 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
     }
     console.log(`✓ ./scripts/codemap --version -> ${verOut}`);
 
-    await runAsync("npm", ["run", "check:policy"]);
     await runAsync("npm", ["run", "check:hooks"]);
     await runAsync("npm", ["run", "check:mcp-inspector"]);
   })();
@@ -1290,8 +1291,6 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
     await Promise.all([
       ...VERIFY_PARALLEL_TS_SCRIPTS.map((script) => runAsync("npm", ["run", script])),
       runAsync("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"]),
-      runAsync("hermes", ["plugins", "validate", "hermes/ast-codemap"]),
-      runAsync("hermes", ["plugins", "doctor", "hermes/ast-codemap", "--ci"]),
       runAsync("mcp-publisher", ["validate"]),
       runAsync("actionlint", []),
       runAsync("zizmor", ["--persona", "pedantic", ".github/workflows"]),
@@ -1324,6 +1323,7 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
   const stamp: ReleaseStamp = {
     version,
     head_sha: execFileSync("git", ["rev-parse", "HEAD"], CAPTURE).trim(),
+    tree_sha: execFileSync("git", ["rev-parse", "HEAD^{tree}"], CAPTURE).trim(),
     dirty,
     verified_at: new Date().toISOString(),
   };
@@ -1513,6 +1513,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   }
 
   const head = execFileSync("git", ["rev-parse", "HEAD"], CAPTURE).trim();
+  const headTree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], CAPTURE).trim();
 
   const serverName = readServerRegistryName();
   const crateRelease = new Request(`https://crates.io/api/v1/crates/ast-codemap/${version}`, {
@@ -1590,7 +1591,12 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
         `${STAMP_PATH} fails its schema: ${ajv2020.errorsText(validateReleaseStamp.errors)} — delete it and run \`npm run release:verify\`.`,
       );
     }
-    if (stamp.head_sha === head && stamp.version === version && !stamp.dirty) {
+    if (
+      stamp.head_sha === head &&
+      stamp.tree_sha === headTree &&
+      stamp.version === version &&
+      !stamp.dirty
+    ) {
       alreadyVerified = true;
       console.log(
         `✓ Reusing fresh verification stamp for ${tag} @ ${head.slice(0, 7)} (${stamp.verified_at})`,
@@ -1603,8 +1609,6 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
 
   const cutStartMs = Date.now();
 
-  execFileSync("git", ["push", "origin", "master"], INHERIT);
-
   if (retagUnpublished || !localTagExists) {
     execFileSync("git", ["tag", "-a", tag, "-m", `Release ast-codemap ${tag}`], INHERIT);
   }
@@ -1614,7 +1618,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
       `Local tag ${tag} points to ${tagTarget}, not HEAD ${head}. Pass --retag-unpublished if unpublished.`,
     );
   }
-  execFileSync("git", ["push", "origin", tag], INHERIT);
+  execFileSync("git", ["push", "--atomic", "origin", "master", `refs/tags/${tag}`], INHERIT);
 
   const releaseRun = await waitForWorkflowRun({
     octokit,

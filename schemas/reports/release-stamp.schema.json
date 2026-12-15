@@ -11,6 +11,9 @@
         "head_sha": {
           "type": "string"
         },
+        "tree_sha": {
+          "type": "string"
+        },
         "verified_at": {
           "type": "string"
         },
@@ -18,7 +21,7 @@
           "type": "string"
         }
       },
-      "required": ["version", "head_sha", "dirty", "verified_at"],
+      "required": ["version", "head_sha", "tree_sha", "dirty", "verified_at"],
       "type": "object"
     }
   }

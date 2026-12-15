@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 
@@ -10,16 +10,41 @@ export interface RunnerResult {
   stderr: string;
 }
 
-export function feed(event: "PostToolUse", input: string, env?: NodeJS.ProcessEnv): RunnerResult {
-  const result = spawnSync(process.execPath, [join(HOOKS_DIR, event, "index.mts")], {
-    input,
-    encoding: "utf8",
-    ...(env === undefined ? {} : { env }),
+export function runNodeScript(
+  scriptPath: string,
+  args: string[],
+  input: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<RunnerResult> {
+  return new Promise((resolveResult, rejectResult) => {
+    const child = spawn(process.execPath, [scriptPath, ...args], {
+      ...(env === undefined ? {} : { env }),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.once("error", rejectResult);
+    child.once("close", (status) => {
+      resolveResult({ status, stdout, stderr });
+    });
+    child.stdin.end(input, "utf8");
   });
-  if (result.error !== undefined) {
-    throw result.error;
-  }
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+export function feed(
+  event: "PostToolUse",
+  input: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<RunnerResult> {
+  return runNodeScript(join(HOOKS_DIR, event, "index.mts"), [], input, env);
 }
 
 export function editEvent(cwd: string, filePath: string): PostToolUseHookInput {

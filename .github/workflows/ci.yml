@@ -131,13 +131,19 @@ jobs:
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
+          cache-key: rust-${{ matrix.os }}
           save-cache: ${{ github.ref_name == 'master' }}
+          tools: ${{ runner.os == 'Linux' && 'cargo-machete,cargo-deny' || '' }}
+          workspaces: |
+            .
+            fuzz
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "stable"
           cache: false
       - name: Check formatting
+        if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
@@ -146,11 +152,6 @@ jobs:
         run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked
-      - name: Install cargo-machete and cargo-deny
-        if: runner.os == 'Linux'
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: cargo-machete,cargo-deny
       - name: Check Rust dependency hygiene
         if: runner.os == 'Linux'
         run: |
@@ -158,7 +159,15 @@ jobs:
           cargo deny check bans advisories licenses sources
       - name: Verify crates.io package (dry-run)
         if: runner.os == 'Linux'
-        run: cargo publish --dry-run --locked --target-dir target/publish-verify
+        run: cargo publish --dry-run --locked --target-dir "$RUNNER_TEMP/publish-verify"
+      - name: Upload Linux debug binary for downstream checks
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: codemap-linux-debug
+          path: target/debug/codemap
+          retention-days: 1
+          if-no-files-found: error
       - name: Verify the PowerShell launchers and MCP stdio (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -204,22 +213,29 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
-        with:
-          save-cache: ${{ github.ref_name == 'master' }}
-      - name: Check with the rust-version Cargo.toml declares
+      - name: Install rust-version toolchain declared in Cargo.toml
+        id: msrv
+        shell: bash
         run: |
-          msrv=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "ast-codemap") | .rust_version')
-          if [ -z "$msrv" ] || [ "$msrv" = "null" ]; then
+          msrv=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["rust-version"])')
+          if [ -z "$msrv" ]; then
             echo "::error::Cargo.toml declares no rust-version"
             exit 1
           fi
-          rustup toolchain install "$msrv" --profile minimal
-          cargo "+$msrv" check --all-targets --locked
+          rustup toolchain install "$msrv" --profile minimal --no-self-update
+          echo "toolchain=${msrv}" >> "$GITHUB_OUTPUT"
+      - name: Cache MSRV dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: msrv-${{ steps.msrv.outputs.toolchain }}
+          save-if: ${{ github.ref_name == 'master' }}
+      - name: Check with the rust-version Cargo.toml declares
+        env:
+          MSRV: ${{ steps.msrv.outputs.toolchain }}
+        run: cargo "+$MSRV" check --all-targets --locked
 
-  docs:
-    name: Docs and release gate
+  ts:
+    name: TypeScript, schemas, and manifests
     needs: changes
     runs-on: ubuntu-latest
     steps:
@@ -228,11 +244,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Install Rust toolchain
-        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
-        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
-        with:
-          save-cache: ${{ github.ref_name == 'master' }}
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -254,9 +265,6 @@ jobs:
           npm run typecheck
           npm run check:deps
           npm run check:oxcgen
-      - name: Policy, comment, tsconfig, and restricted syntax AST gates
-        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
-        run: npm run check:policy
       - name: Schema, script, and eval integrity checks
         run: |
           npm run check:schemas
@@ -266,22 +274,116 @@ jobs:
         run: |
           sdk_claude=$(dirname "$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json')")")
           PATH="$sdk_claude:$PATH" npm run check:repository
-      - name: Project Claude Code hooks
-        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
+
+  hooks:
+    name: Project hooks
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain (rustfmt only, no cargo cache)
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        with:
+          restore-cache: false
+          save-cache: false
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Project Claude Code and Antigravity hooks
         run: npm run check:hooks
+
+  policy:
+    name: Rust AST policy (JS/TS-only changes)
+    needs: changes
+    if: needs.changes.outputs.rust == 'false' && needs.changes.outputs.rust_ast == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        with:
+          cache-key: rust-ubuntu-latest
+          save-cache: false
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Policy, comment, tsconfig, and restricted syntax AST gates
+        run: npm run check:policy
+      - name: Oracle unit cases
+        run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
+
+  docs:
+    name: Docs site, HTML5, and a11y
+    needs: changes
+    if: needs.changes.outputs.docs_site == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
       - name: Doctor, check, validate, build, audit, HTML5, and a11y docs checks
-        if: needs.changes.outputs.docs_site == 'true'
         run: |
-          npm run doctor && npm run check && npm run validate && npm run build && npm run audit
+          npm run types
+          npx --no-install blume doctor
+          npx --no-install blume check
+          npx --no-install blume validate
+          npx --no-install blume build
+          npx --no-install blume audit
           npm run check:html
           npx playwright install --with-deps chromium
           npm run check:docs-a11y
-      - name: Self-diagnostics
-        if: needs.changes.outputs.rust == 'true'
-        run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:diagnostics
-      - name: Oracle unit cases
-        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
-        run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
-      - name: MCP tools through the MCP Inspector, an independent client
-        if: needs.changes.outputs.rust == 'true'
-        run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:mcp-inspector
+
+  binary-checks:
+    name: Self-diagnostics, oracles, and MCP Inspector
+    needs: [changes, rust]
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Download Linux debug binary from Rust job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: codemap-linux-debug
+          path: target/debug
+      - name: Run self-diagnostics, oracle cases, and MCP Inspector
+        run: |
+          chmod +x target/debug/codemap
+          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:diagnostics
+          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
+          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:mcp-inspector

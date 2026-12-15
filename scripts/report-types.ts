@@ -218,6 +218,7 @@ export interface MarketingManifest extends MarketingInputHashes {
 export interface ReleaseStamp {
   version: string;
   head_sha: string;
+  tree_sha: string;
   dirty: boolean;
   verified_at: string;
 }
