@@ -1,7 +1,11 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { inspect } from "node:util";
-import type { PostToolUseHookInput, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  HookEvent,
+  PostToolUseHookInput,
+  SyncHookJSONOutput,
+} from "@anthropic-ai/claude-agent-sdk";
 import type { ValidateFunction } from "ajv";
 import { Diagnostic, DiagnosticSeverity, Range } from "vscode-languageserver-types";
 import {
@@ -10,19 +14,12 @@ import {
   validateFileEditInput,
   validateFileWriteInput,
   validateNotebookEditInput,
-  validatePostToolUseHookInput,
-  validateStopHookInput,
 } from "../../../scripts/validators.mts";
 
 export const PROJECT_ROOT = resolve(import.meta.dirname, "../../..");
 const REAL_PROJECT_ROOT = realpathSync(PROJECT_ROOT);
 
 const REASON_LIMIT = 10_000;
-
-export const CODECS = {
-  PostToolUse: validatePostToolUseHookInput,
-  Stop: validateStopHookInput,
-};
 
 function toolPaths(event: PostToolUseHookInput): string[] {
   const input = event.tool_input;
@@ -109,13 +106,13 @@ function line(event: string, diagnostic: Diagnostic): string {
   return `[${event}/${diagnostic.source ?? "unknown"}#${String(diagnostic.code ?? "unknown")}] ${message}`;
 }
 
-export function formatReason(event: "PostToolUse" | "Stop", findings: Diagnostic[]): string {
+export function formatReason(event: HookEvent, findings: Diagnostic[]): string {
   const text = findings.map((diagnostic) => line(event, diagnostic)).join("\n\n");
   const cut = "\n… (cut at 10,000 characters; run the command to see the rest)";
   return text.length > REASON_LIMIT ? `${text.slice(0, REASON_LIMIT - cut.length)}${cut}` : text;
 }
 
-export function respond(event: "PostToolUse" | "Stop", findings: Diagnostic[]): void {
+export function respond(event: HookEvent, findings: Diagnostic[]): void {
   if (findings.length === 0) {
     return;
   }

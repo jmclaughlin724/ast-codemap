@@ -3,26 +3,21 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspect } from "node:util";
-import type { PostToolUseHookInput, StopHookInput } from "@anthropic-ai/claude-agent-sdk";
+import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AntigravityPostInvocationOutput,
   AntigravityPostToolUseOutput,
-  AntigravityStopOutput,
 } from "../../../schemas/antigravity-hooks.ts";
 import {
   ajvDraft07,
   validateAntigravityEditFileArgs,
   validateAntigravityPostInvocationInput,
   validateAntigravityPostToolUseInput,
-  validateAntigravityStopInput,
   validateAntigravityWriteFileArgs,
 } from "../../../scripts/validators.mts";
 import { PROJECT_ROOT, formatReason, run } from "../protocol/event.mts";
 import { lint } from "../PostToolUse/lint.mts";
 import { format } from "../PostToolUse/format.mts";
-import { cargoCheck } from "../Stop/cargo-check.mts";
-import { policy } from "../Stop/policy.mts";
-import { typecheck } from "../Stop/typecheck.mts";
 
 function notePath(conversationId: string): string {
   const dir = join(
@@ -68,9 +63,7 @@ function drainNotes(conversationId: string): string[] {
   return notes;
 }
 
-function writeJson(
-  payload: AntigravityPostToolUseOutput | AntigravityPostInvocationOutput | AntigravityStopOutput,
-): void {
+function writeJson(payload: AntigravityPostToolUseOutput | AntigravityPostInvocationOutput): void {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
 }
 
@@ -143,42 +136,6 @@ function handlePostInvocation(input: unknown): void {
   writeJson(output);
 }
 
-function handleStop(input: unknown): void {
-  if (!validateAntigravityStopInput(input)) {
-    const output: AntigravityStopOutput = {
-      decision: "continue",
-      reason: `[Stop/antigravity#schema] ${ajvDraft07.errorsText(validateAntigravityStopInput.errors)}`,
-    };
-    writeJson(output);
-    return;
-  }
-  if (input.continuationActive === true) {
-    writeJson({});
-    return;
-  }
-  const claudeEvent: StopHookInput = {
-    session_id: input.conversationId ?? "antigravity",
-    transcript_path: input.transcriptPath ?? "/dev/null",
-    cwd: input.cwd,
-    hook_event_name: "Stop",
-    stop_hook_active: false,
-  };
-  const findings = [
-    ...run(cargoCheck, claudeEvent),
-    ...run(policy, claudeEvent),
-    ...run(typecheck, claudeEvent),
-  ];
-  if (findings.length === 0) {
-    writeJson({});
-    return;
-  }
-  const output: AntigravityStopOutput = {
-    decision: "continue",
-    reason: formatReason("Stop", findings),
-  };
-  writeJson(output);
-}
-
 const eventName = process.argv[2];
 try {
   const input: unknown = JSON.parse(readFileSync(0, "utf8"));
@@ -186,8 +143,6 @@ try {
     handlePostToolUse(input);
   } else if (eventName === "PostInvocation") {
     handlePostInvocation(input);
-  } else if (eventName === "Stop") {
-    handleStop(input);
   } else {
     process.stderr.write(`antigravity hook received unknown event: ${String(eventName)}\n`);
     writeJson({});
@@ -199,11 +154,6 @@ try {
       injectSteps: [
         { systemMessage: { systemMessage: `[PostInvocation/antigravity#crashed] ${detail}` } },
       ],
-    });
-  } else if (eventName === "Stop") {
-    writeJson({
-      decision: "continue",
-      reason: `[Stop/antigravity#crashed] ${detail}`,
     });
   } else {
     process.stderr.write(`antigravity hook error: ${detail}\n`);

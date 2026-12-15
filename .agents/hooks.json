@@ -28,13 +28,6 @@
         "command": "node ../.claude/hooks/antigravity/index.mts PostInvocation",
         "timeout": 15
       }
-    ],
-    "Stop": [
-      {
-        "type": "command",
-        "command": "node ../.claude/hooks/antigravity/index.mts Stop",
-        "timeout": 300
-      }
     ]
   }
 }
