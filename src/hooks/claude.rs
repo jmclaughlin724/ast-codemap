@@ -3,26 +3,30 @@ use std::{io::Write, path::Path};
 use anyhow::{Context, Result, bail};
 
 use crate::{
-    generated::claude_code_hooks::{
-        ConfigChangeHookInput, ConfigChangeHookInputSource, CwdChangedHookInput,
-        CwdChangedHookSpecificOutput, CwdChangedHookSpecificOutputHookEventName,
-        DirectoryAddedHookInput, FileChangedHookInput, HookPermissionDecision,
-        PostCompactHookInput, PostToolBatchHookInput, PostToolBatchHookSpecificOutput,
-        PostToolBatchHookSpecificOutputHookEventName, PostToolUseFailureHookInput,
-        PostToolUseFailureHookSpecificOutput, PostToolUseFailureHookSpecificOutputHookEventName,
-        PostToolUseHookInput, PostToolUseHookSpecificOutput,
-        PostToolUseHookSpecificOutputHookEventName, PreCompactHookInput,
-        PreSkillShellCommandHookInput, PreSkillShellCommandHookSpecificOutput,
-        PreSkillShellCommandHookSpecificOutputHookEventName, PreToolUseHookInput,
-        PreToolUseHookSpecificOutput, PreToolUseHookSpecificOutputHookEventName,
-        SessionEndHookInput, SessionStartHookInput, SessionStartHookInputSource,
-        SessionStartHookSpecificOutput, SessionStartHookSpecificOutputHookEventName,
-        SubagentStartHookInput, SubagentStartHookSpecificOutput,
-        SubagentStartHookSpecificOutputHookEventName, SyncHookJsonOutput,
-        SyncHookJsonOutputDecision, SyncHookJsonOutputHookSpecificOutput,
-        UserPromptExpansionHookInput, UserPromptExpansionHookSpecificOutput,
-        UserPromptExpansionHookSpecificOutputHookEventName, UserPromptSubmitHookInput,
-        UserPromptSubmitHookSpecificOutput, UserPromptSubmitHookSpecificOutputHookEventName,
+    generated::{
+        claude_code_hooks::{
+            ConfigChangeHookInput, ConfigChangeHookInputSource, CwdChangedHookInput,
+            CwdChangedHookSpecificOutput, CwdChangedHookSpecificOutputHookEventName,
+            DirectoryAddedHookInput, FileChangedHookInput, HookPermissionDecision,
+            PostCompactHookInput, PostToolBatchHookInput, PostToolBatchHookSpecificOutput,
+            PostToolBatchHookSpecificOutputHookEventName, PostToolUseFailureHookInput,
+            PostToolUseFailureHookSpecificOutput,
+            PostToolUseFailureHookSpecificOutputHookEventName, PostToolUseHookInput,
+            PostToolUseHookSpecificOutput, PostToolUseHookSpecificOutputHookEventName,
+            PreCompactHookInput, PreSkillShellCommandHookInput,
+            PreSkillShellCommandHookSpecificOutput,
+            PreSkillShellCommandHookSpecificOutputHookEventName, PreToolUseHookInput,
+            PreToolUseHookSpecificOutput, PreToolUseHookSpecificOutputHookEventName,
+            SessionEndHookInput, SessionStartHookInput, SessionStartHookInputSource,
+            SessionStartHookSpecificOutput, SessionStartHookSpecificOutputHookEventName,
+            SubagentStartHookInput, SubagentStartHookSpecificOutput,
+            SubagentStartHookSpecificOutputHookEventName, SyncHookJsonOutput,
+            SyncHookJsonOutputDecision, SyncHookJsonOutputHookSpecificOutput,
+            UserPromptExpansionHookInput, UserPromptExpansionHookSpecificOutput,
+            UserPromptExpansionHookSpecificOutputHookEventName, UserPromptSubmitHookInput,
+            UserPromptSubmitHookSpecificOutput, UserPromptSubmitHookSpecificOutputHookEventName,
+        },
+        claude_code_settings::ClaudeCodeSettings,
     },
     history,
     inventory::{self, Extractors},
@@ -607,13 +611,9 @@ pub(crate) fn run(
             {
                 let text = std::fs::read_to_string(file_path)
                     .with_context(|| format!("reading settings file {file_path}"))?;
-                let parsed: serde_json::Value = serde_json::from_str(&text)
+                let parsed: ClaudeCodeSettings = serde_json::from_str(&text)
                     .with_context(|| format!("parsing settings file {file_path}"))?;
-                if parsed
-                    .get("disableAllHooks")
-                    .and_then(serde_json::Value::as_bool)
-                    == Some(true)
-                {
+                if parsed.disable_all_hooks == Some(true) {
                     emit_json(
                         stdout,
                         &SyncHookJsonOutput {
