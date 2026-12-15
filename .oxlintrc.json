@@ -15,6 +15,17 @@
   },
   "rules": {
     "eslint/no-new-func": "error",
+    "eslint/no-restricted-exports": [
+      "error",
+      {
+        "restrictDefaultExports": {
+          "named": true,
+          "defaultFrom": true,
+          "namedFrom": true,
+          "namespaceFrom": true
+        }
+      }
+    ],
     "eslint/no-restricted-globals": [
       "error",
       {
