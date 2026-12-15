@@ -10,9 +10,10 @@ use oxc::{
     ast::{
         AstKind,
         ast::{
-            AssignmentTarget, Declaration, ExportDefaultDeclarationKind, Expression,
+            Argument, ArrowFunctionBody, AssignmentTarget, BindingPattern, Declaration,
+            ExportDefaultDeclarationKind, Expression, FormalParameters, FunctionBody,
             MethodDefinitionKind, ObjectPropertyKind, Program, PropertyKey, Statement,
-            TSAccessibility,
+            TSAccessibility, TSSignature, TSType, TSTypeName,
         },
     },
     codegen::{Codegen, CodegenOptions, CommentOptions, Context, Gen},
@@ -30,8 +31,10 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    inventory::{Extracted, Import, Lines, ParseError, Symbol, SymbolKind},
-    repo::{join_rel, rel_string},
+    inventory::{
+        Extracted, Forwarder, Import, Lines, ParseError, Symbol, SymbolKind, normalized_body_hash,
+    },
+    repo::{Lang, join_rel, rel_string},
     store::ImportKind,
 };
 
@@ -326,7 +329,9 @@ pub fn extract(
 
     let require_bindings = collect_require_bindings(&ret.program, root_require_allowed);
 
+    let server_actions_module = has_use_server_directive(&ret.program.directives);
     let mut symbols = Vec::new();
+    let mut forwarders = Vec::new();
     for (name, &symbol) in scoping.get_bindings(scoping.root_scope_id()) {
         let Some(kind) = kind_of(scoping.symbol_flags(symbol)) else {
             continue;
@@ -335,22 +340,73 @@ pub fn extract(
         if require_bindings.contains(name) && !exported.contains(name) {
             continue;
         }
-        let name_start = usize::try_from(scoping.symbol_span(symbol).start)?;
-        let decl_end = usize::try_from(semantic.symbol_declaration(symbol).kind().span().end)?;
+        let sym_span = scoping.symbol_span(symbol);
+        let name_start = usize::try_from(sym_span.start)?;
+        let name_end = usize::try_from(sym_span.end)?;
+        let decl_kind = semantic.symbol_declaration(symbol).kind();
+        let decl_span = decl_kind.span();
+        let decl_start = usize::try_from(decl_span.start)?;
+        let decl_end = usize::try_from(decl_span.end)?;
         let signature = signatures
             .get(name)
             .cloned()
             .unwrap_or_else(|| lines.text(src, name_start).trim().to_string());
+        let body_lang = if is_typescript {
+            Lang::TypeScript
+        } else {
+            Lang::JavaScript
+        };
+        let is_exported = exported.contains(name);
+        if is_exported
+            && !server_actions_module
+            && let Some(callee) = forwarded_callee_of_declaration(decl_kind)
+            && callee != name
+            && scoping.get_root_binding(callee.as_str().into()).is_some()
+        {
+            forwarders.push(Forwarder {
+                name: name.to_string(),
+                line: lines.line_of(name_start),
+                specifier: module
+                    .import_entries
+                    .iter()
+                    .find(|entry| entry.local_name.name.as_str() == callee)
+                    .map(|entry| entry.module_request.name.to_string()),
+                callee,
+            });
+        }
+        let body_hash = if is_trivial_ts_type_decl(decl_kind, is_exported) {
+            String::new()
+        } else {
+            normalized_body_hash(
+                src,
+                decl_start..decl_end,
+                name_start..name_end,
+                body_lang,
+                kind,
+            )
+        };
         symbols.push(Symbol {
             name: name.to_string(),
             kind,
             line: lines.line_of(name_start),
             end_line: lines.line_of(decl_end.saturating_sub(1).max(name_start)),
-            exported: exported.contains(name),
+            exported: is_exported,
             signature: truncate_signature(&signature, MAX_SYMBOL_SIGNATURE_CHARS),
+            body_hash,
         });
     }
-    collect_class_members(&semantic, src, &lines, &exported, &mut symbols)?;
+    collect_class_members(
+        &semantic,
+        src,
+        &lines,
+        &exported,
+        if is_typescript {
+            Lang::TypeScript
+        } else {
+            Lang::JavaScript
+        },
+        &mut symbols,
+    )?;
     symbols.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
 
     Ok(Extracted {
@@ -361,11 +417,111 @@ pub fn extract(
         go_is_main: false,
         symbols,
         imports,
+        forwarders,
         skeleton,
         rust_items: Vec::new(),
         python_items: Vec::new(),
         go_items: Vec::new(),
     })
+}
+
+fn has_use_server_directive(directives: &[oxc::ast::ast::Directive<'_>]) -> bool {
+    directives
+        .iter()
+        .any(|directive| directive.directive.as_str() == "use server")
+}
+
+fn single_returned_expression<'b, 'a>(body: &'b FunctionBody<'a>) -> Option<&'b Expression<'a>> {
+    if has_use_server_directive(&body.directives) {
+        return None;
+    }
+    let [Statement::ReturnStatement(returned)] = body.statements.as_slice() else {
+        return None;
+    };
+    returned.argument.as_ref()
+}
+
+fn forwarded_callee_of_declaration(decl: AstKind<'_>) -> Option<String> {
+    match decl {
+        AstKind::Function(function) => forwarded_callee(
+            &function.params,
+            single_returned_expression(function.body.as_ref()?)?,
+        ),
+        AstKind::VariableDeclarator(declarator) => match declarator.init.as_ref()? {
+            Expression::ArrowFunctionExpression(arrow) => {
+                let returned = match &arrow.body {
+                    ArrowFunctionBody::FunctionBody(body) => single_returned_expression(body)?,
+                    expression_body => expression_body.as_expression()?,
+                };
+                forwarded_callee(&arrow.params, returned)
+            }
+            Expression::FunctionExpression(function) => forwarded_callee(
+                &function.params,
+                single_returned_expression(function.body.as_ref()?)?,
+            ),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn forwarded_callee(params: &FormalParameters<'_>, returned: &Expression<'_>) -> Option<String> {
+    let mut expression = returned;
+    loop {
+        expression = match expression {
+            Expression::AwaitExpression(awaited) => &awaited.argument,
+            Expression::ParenthesizedExpression(inner) => &inner.expression,
+            _ => break,
+        };
+    }
+    let Expression::CallExpression(call) = expression else {
+        return None;
+    };
+    let Expression::Identifier(callee) = &call.callee else {
+        return None;
+    };
+    let mut names = Vec::with_capacity(params.items.len());
+    for item in &params.items {
+        let BindingPattern::BindingIdentifier(id) = &item.pattern else {
+            return None;
+        };
+        if item.initializer.is_some() {
+            return None;
+        }
+        names.push(id.name.as_str());
+    }
+    let rest = match &params.rest {
+        None => None,
+        Some(rest) => {
+            let BindingPattern::BindingIdentifier(id) = &rest.rest.argument else {
+                return None;
+            };
+            Some(id.name.as_str())
+        }
+    };
+    if call.arguments.len() != names.len() + usize::from(rest.is_some()) {
+        return None;
+    }
+    for (argument, name) in call.arguments.iter().zip(&names) {
+        let Some(Expression::Identifier(id)) = argument.as_expression() else {
+            return None;
+        };
+        if id.name.as_str() != *name {
+            return None;
+        }
+    }
+    if let Some(rest_name) = rest {
+        let Some(Argument::SpreadElement(spread)) = call.arguments.last() else {
+            return None;
+        };
+        let Expression::Identifier(id) = &spread.argument else {
+            return None;
+        };
+        if id.name.as_str() != rest_name {
+            return None;
+        }
+    }
+    Some(callee.name.to_string())
 }
 
 pub const JEST_DEFAULT_TEST_MATCH: [&str; 2] = [
@@ -914,6 +1070,7 @@ fn collect_class_members(
     src: &str,
     lines: &Lines,
     exported: &HashSet<String>,
+    lang: Lang,
     symbols: &mut Vec<Symbol>,
 ) -> Result<()> {
     let nodes = semantic.nodes();
@@ -952,6 +1109,8 @@ fn collect_class_members(
                 };
                 let start = usize::try_from(m.span.start)?;
                 let end = usize::try_from(m.span.end)?;
+                let key_start = usize::try_from(m.key.span().start)?;
+                let key_end = usize::try_from(m.key.span().end)?;
                 let member_exported =
                     is_exported && !matches!(m.accessibility, Some(TSAccessibility::Protected));
                 let sig = lines.text(src, start).trim().to_string();
@@ -962,6 +1121,13 @@ fn collect_class_members(
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
                     exported: member_exported,
                     signature: truncate_signature(&sig, MAX_SYMBOL_SIGNATURE_CHARS),
+                    body_hash: normalized_body_hash(
+                        src,
+                        start..end,
+                        key_start..key_end,
+                        lang,
+                        SymbolKind::Method,
+                    ),
                 });
             }
             AstKind::PropertyDefinition(p) => {
@@ -983,6 +1149,8 @@ fn collect_class_members(
                 };
                 let start = usize::try_from(p.span.start)?;
                 let end = usize::try_from(p.span.end)?;
+                let key_start = usize::try_from(p.key.span().start)?;
+                let key_end = usize::try_from(p.key.span().end)?;
                 let member_exported =
                     is_exported && !matches!(p.accessibility, Some(TSAccessibility::Protected));
                 let sig = lines.text(src, start).trim().to_string();
@@ -993,6 +1161,13 @@ fn collect_class_members(
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
                     exported: member_exported,
                     signature: truncate_signature(&sig, MAX_SYMBOL_SIGNATURE_CHARS),
+                    body_hash: normalized_body_hash(
+                        src,
+                        start..end,
+                        key_start..key_end,
+                        lang,
+                        SymbolKind::Method,
+                    ),
                 });
             }
             _ => {}
@@ -1002,6 +1177,72 @@ fn collect_class_members(
 }
 
 const MAX_SYMBOL_SIGNATURE_CHARS: usize = 240;
+
+fn is_trivial_ts_prop_members(members: &[TSSignature<'_>], is_exported: bool) -> bool {
+    if members.len() <= 1 {
+        return true;
+    }
+    if !is_exported && members.len() <= 2 {
+        return true;
+    }
+    if members.len() <= 3 {
+        return members.iter().all(|member| match member {
+            TSSignature::TSPropertySignature(prop) => prop
+                .key
+                .static_name()
+                .and_then(|n| n.into_cow_str())
+                .is_some_and(|name| {
+                    matches!(
+                        name.as_ref(),
+                        "params" | "searchParams" | "children" | "className" | "error" | "reset"
+                    )
+                }),
+            _ => false,
+        });
+    }
+    false
+}
+
+fn unwrap_trivial_ts_type<'a>(mut ty: &'a TSType<'a>) -> &'a TSType<'a> {
+    loop {
+        match ty {
+            TSType::TSParenthesizedType(inner) => ty = &inner.type_annotation,
+            TSType::TSTypeReference(reference) => {
+                let wrapper = match &reference.type_name {
+                    TSTypeName::IdentifierReference(id) => matches!(
+                        id.name.as_str(),
+                        "Readonly" | "Partial" | "Required" | "Promise"
+                    ),
+                    _ => false,
+                };
+                if wrapper
+                    && let Some(args) = &reference.type_arguments
+                    && let [single] = args.params.as_slice()
+                {
+                    ty = single;
+                } else {
+                    return ty;
+                }
+            }
+            _ => return ty,
+        }
+    }
+}
+
+fn is_trivial_ts_type_decl(decl_kind: AstKind<'_>, is_exported: bool) -> bool {
+    match decl_kind {
+        AstKind::TSTypeAliasDeclaration(alias) => {
+            match unwrap_trivial_ts_type(&alias.type_annotation) {
+                TSType::TSTypeLiteral(lit) => is_trivial_ts_prop_members(&lit.members, is_exported),
+                _ => false,
+            }
+        }
+        AstKind::TSInterfaceDeclaration(iface) => {
+            iface.extends.is_empty() && is_trivial_ts_prop_members(&iface.body.body, is_exported)
+        }
+        _ => false,
+    }
+}
 
 fn truncate_signature(raw: &str, max_chars: usize) -> String {
     let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");

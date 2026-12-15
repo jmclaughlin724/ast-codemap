@@ -126,6 +126,17 @@ pub enum Command {
         #[arg(long, value_name = "N")]
         max_chars: Option<usize>,
     },
+    #[command(
+        about = "Validate proposed edits or working-tree changes for structural, parse, cycle, boundary, duplicate, and single-owner violations, plus indirect imports and pass-through wrappers in proposed JS/TS edits (emits LSP Diagnostics with --json)"
+    )]
+    Check {
+        #[arg(
+            long,
+            help = "Read a JSON array of `{path, content}` proposed file edits from stdin"
+        )]
+        stdin_json: bool,
+        paths: Vec<String>,
+    },
     #[command(about = "Serve the MCP tools over stdio")]
     Mcp,
     #[command(

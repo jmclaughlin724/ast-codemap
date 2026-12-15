@@ -12,6 +12,7 @@ This document contains the help content for the `codemap` command-line program.
 - [`codemap owners`↴](#codemap-owners)
 - [`codemap diagnostics`↴](#codemap-diagnostics)
 - [`codemap project`↴](#codemap-project)
+- [`codemap check`↴](#codemap-check)
 - [`codemap mcp`↴](#codemap-mcp)
 - [`codemap lsp`↴](#codemap-lsp)
 - [`codemap hook`↴](#codemap-hook)
@@ -33,6 +34,7 @@ Repository code map: import graph, ranked skeletons, impact, ownership, co-chang
 - `owners` — Hotspots, CODEOWNERS and commit ownership, and logically coupled files
 - `diagnostics` — Import cycles, boundary violations, unresolved imports, CODEOWNERS errors
 - `project` — Branch, changed files, languages, and manifests with scripts and entry points
+- `check` — Validate proposed edits or working-tree changes for structural, parse, cycle, boundary, duplicate, and single-owner violations, plus indirect imports and pass-through wrappers in proposed JS/TS edits (emits LSP Diagnostics with --json)
 - `mcp` — Serve the MCP tools over stdio
 - `lsp` — Serve a file's import problems to editors as Language Server Protocol diagnostics over stdio
 - `hook` — Handle an agent lifecycle hook event read from stdin
@@ -162,6 +164,20 @@ Branch, changed files, languages, and manifests with scripts and entry points
 
 - `--max-chars <N>`
 
+## `codemap check`
+
+Validate proposed edits or working-tree changes for structural, parse, cycle, boundary, duplicate, and single-owner violations, plus indirect imports and pass-through wrappers in proposed JS/TS edits (emits LSP Diagnostics with --json)
+
+**Usage:** `codemap check [OPTIONS] [PATHS]...`
+
+### **Arguments:**
+
+- `<PATHS>`
+
+### **Options:**
+
+- `--stdin-json` — Read a JSON array of `{path, content}` proposed file edits from stdin
+
 ## `codemap mcp`
 
 Serve the MCP tools over stdio
@@ -189,14 +205,40 @@ Handle an agent lifecycle hook event read from stdin
     SessionStart: refresh the index and describe the repository
   - `history`:
     SessionStart (async): bring commit history up to date
+  - `user-prompt-submit`:
+    UserPromptSubmit: inject canonical owners and blast-radius context for paths and symbols referenced in the prompt
+  - `subagent-start`:
+    SubagentStart: inject repository map and canonical-owner orientation into subagents before their first prompt
+  - `subagent-stop`:
+    SubagentStop: verify working-tree structural and duplicate invariants before a subagent completes
+  - `pre-invocation`:
+    PreInvocation (Antigravity): refresh stale index on turn start, inject debounced context for referenced paths/symbols or post-compaction state, and drain queued notes
   - `pre-edit`:
-    PreToolUse (Write, Edit, NotebookEdit, apply_patch): once per file per session, note dependents, tests, owners, co-changes
+    PreToolUse: fail-closed multi-file pre-write validation (config, boundaries, cycles, parse errors, duplicates, single-owner rules, indirect imports, pass-through wrappers, dynamic shell targets) plus blast-radius/divert context
+  - `pre-skill-shell-command`:
+    PreSkillShellCommand (Claude Code): fail-closed AST validation of shell commands embedded inside skills and slash commands
   - `post-edit`:
-    PostToolUse (Write, Edit, NotebookEdit, apply_patch, edit_file, write_file): re-index the file and report problems the edit introduced. After a tool that names no file (Bash, PowerShell, Monitor, run_command, an MCP tool): re-sync the index
+    PostToolUse: re-sync changed files on disk and block on newly introduced structural, parse, or duplicate problems
+  - `post-tool-use-failure`:
+    PostToolUseFailure (Claude Code): re-sync after failed tool calls that may leave partial writes on disk and report introduced problems
+  - `post-tool-batch`:
+    PostToolBatch (Claude Code): single atomic multi-file sync and verification after a parallel tool batch completes
   - `post-invocation`:
     PostInvocation (Antigravity): inject queued post-edit diagnostics as a system message
+  - `pre-compact`:
+    PreCompact: clear hook_seen deduplication state before context compaction
+  - `post-compact`:
+    PostCompact: clear hook_seen deduplication state after context compaction
+  - `cwd-changed`:
+    CwdChanged (Claude Code): return updated FileChanged watchPaths for the new working directory
+  - `directory-added`:
+    DirectoryAdded (Claude Code): sync newly added repository directories
+  - `config-change`:
+    ConfigChange (Claude Code): block settings reloads that enable disableAllHooks
   - `file-changed`:
     FileChanged (async): re-sync after HEAD or a watched configuration file changes
+  - `stop`:
+    Stop: fail-closed turn-end working-tree verification blocking on unresolved boundary, cycle, unresolved-import, parse, or duplicate violations
   - `session-end`:
     SessionEnd: forget the session's PreToolUse notes
 
@@ -212,4 +254,4 @@ Handle an agent lifecycle hook event read from stdin
   - `codex`:
     OpenAI Codex CLI hook JSON wire format
   - `antigravity`:
-    Google Antigravity command hook JSON wire format (`session-start`, `post-edit`, and `post-invocation`)
+    Google Antigravity command hook JSON wire format (`session-start`, `pre-invocation`, `pre-edit`, `post-edit`, `post-invocation`, and `stop`)

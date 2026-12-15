@@ -7,7 +7,7 @@ use tree_sitter_tags::{TagsConfiguration, TagsContext};
 use crate::{
     inventory::{
         Extracted, GoItem, Lines, ParseError, PythonItem, RustInlineMod, RustItem, RustItemKind,
-        Symbol, SymbolKind,
+        Symbol, SymbolKind, normalized_body_hash,
     },
     repo::Lang,
 };
@@ -469,6 +469,13 @@ pub fn extract(
             end_line: lines.line_of(tag.range.end.saturating_sub(1).max(tag.range.start)),
             exported,
             signature,
+            body_hash: normalized_body_hash(
+                src,
+                tag.range.clone(),
+                tag.name_range.clone(),
+                lang,
+                kind,
+            ),
         };
         let include_in_skel = is_direct_declaration_member(lang, node)
             && !(lang == Lang::Rust && rust_in_test_mod(node, src));
@@ -578,6 +585,7 @@ pub fn extract(
         go_is_main,
         symbols,
         imports: Vec::new(),
+        forwarders: Vec::new(),
         skeleton,
         rust_items,
         python_items,
