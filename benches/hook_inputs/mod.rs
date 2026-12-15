@@ -137,29 +137,4 @@ impl HookInputs {
             }
         }
     }
-
-    pub fn batch_pre_edit_payload(&self, session_id: &str) -> Result<String> {
-        Ok(serde_json::to_string(&PreToolUseHookInput {
-            agent_id: None,
-            agent_type: None,
-            context_window: None,
-            cwd: self.cwd.clone(),
-            effort: None,
-            hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
-            mcp_server: None,
-            model: None,
-            permission_mode: None,
-            prompt_id: None,
-            session_id: session_id.to_string(),
-            tool_input: serde_json::json!({
-                "files": [
-                    { "path": EDITED_FILE, "content": "export const benchOne = 1;\n" },
-                    { "path": "public/app/features/alerting/unified/gma-rule-list/rule-row/BenchTwo.ts", "content": "export const benchTwo = 2;\n" }
-                ]
-            }),
-            tool_name: "mcp__oxcgen__oxcgen_publish".to_string(),
-            tool_use_id: "u-batch".to_string(),
-            transcript_path: "/t".to_string(),
-        })?)
-    }
 }

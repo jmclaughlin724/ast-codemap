@@ -11,6 +11,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use codemap::{
+    generated::claude_code_hooks::{PreToolUseHookInput, PreToolUseHookInputHookEventName},
     graph::Graph,
     history,
     hooks::Action,
@@ -147,6 +148,35 @@ fn hook(action: &str, input: &str) -> Result<()> {
     Ok(())
 }
 
+fn batch_pre_edit_payload(corpus: &Path, session_id: &str) -> Result<String> {
+    let cwd = dunce::canonicalize(corpus)
+        .context("resolving the corpus path")?
+        .display()
+        .to_string();
+    Ok(serde_json::to_string(&PreToolUseHookInput {
+        agent_id: None,
+        agent_type: None,
+        context_window: None,
+        cwd,
+        effort: None,
+        hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
+        mcp_server: None,
+        model: None,
+        permission_mode: None,
+        prompt_id: None,
+        session_id: session_id.to_string(),
+        tool_input: serde_json::json!({
+            "files": [
+                { "path": hook_inputs::EDITED_FILE, "content": "export const benchOne = 1;\n" },
+                { "path": "public/app/features/alerting/unified/gma-rule-list/rule-row/BenchTwo.ts", "content": "export const benchTwo = 2;\n" }
+            ]
+        }),
+        tool_name: "mcp__oxcgen__oxcgen_publish".to_string(),
+        tool_use_id: "u-batch".to_string(),
+        transcript_path: "/t".to_string(),
+    })?)
+}
+
 fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
     let inputs = hook_inputs::HookInputs::new(corpus, "bench")?;
     let session_start = inputs.payload(Action::SessionStart, "bench")?;
@@ -172,7 +202,7 @@ fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
     bench_steps(&mut group, "pre_edit_repeat", || {
         timed(|| hook("pre-edit", &pre_edit))
     })?;
-    let pre_edit_batch = inputs.batch_pre_edit_payload("bench-batch")?;
+    let pre_edit_batch = batch_pre_edit_payload(corpus, "bench-batch")?;
     bench_steps(&mut group, "pre_edit_batch", || {
         timed(|| hook("pre-edit", &pre_edit_batch))
     })?;
