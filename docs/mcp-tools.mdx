@@ -1,6 +1,6 @@
 ---
 title: MCP server tools reference
-description: "The 7 read-only Model Context Protocol (MCP) tools served by codemap mcp over stdio: arguments, output schemas, locks, and response budgets."
+description: "The 9 read-only Model Context Protocol (MCP) tools served by codemap mcp over stdio: arguments, output schemas, locks, and response budgets."
 icon: wrench
 sidebar:
   label: MCP tools
@@ -10,7 +10,7 @@ related:
   - /integrations
 ---
 
-Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**) exposes these 7 read-only Model Context Protocol (MCP) tools over stdio via `codemap mcp` with structured JSON output schemas.
+Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**) exposes these 9 read-only Model Context Protocol (MCP) tools over stdio via `codemap mcp` with structured JSON output schemas.
 
 <SpecStrip
   items={[
@@ -149,4 +149,37 @@ This summary table, as well as each tool's description, arguments, and result be
 <AutoTypeTable
   path="./docs/_generated/types/project_info.output.schema.ts"
   name="ProjectInfoOutput"
+/>
+
+## `check_edits`
+
+<include>./_generated/tools/_check_edits.md</include>
+
+### Arguments
+
+<AutoTypeTable path="./docs/_generated/types/check_edits.input.schema.ts" name="CheckEditsInput" />
+
+### Result
+
+<AutoTypeTable
+  path="./docs/_generated/types/check_edits.output.schema.ts"
+  name="CheckEditsOutput"
+/>
+
+## `hook_evaluate`
+
+<include>./_generated/tools/_hook_evaluate.md</include>
+
+### Arguments
+
+<AutoTypeTable
+  path="./docs/_generated/types/hook_evaluate.input.schema.ts"
+  name="HookEvaluateInput"
+/>
+
+### Result
+
+<AutoTypeTable
+  path="./docs/_generated/types/hook_evaluate.output.schema.ts"
+  name="HookEvaluateOutput"
 />

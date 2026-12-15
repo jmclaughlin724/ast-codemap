@@ -20,7 +20,7 @@ fuzz_target!(|text: &str| {
         "writing the config file",
     );
     if let Ok(config) = Config::load(root) {
-        let _ = config.violated_rules("src/a.ts", "src/b.ts");
+        let _ = config.violated_rules("src/a.ts", "src/b.ts", false);
         let _ = config.author_excluded("Ada <ada@example.com>");
     }
 });

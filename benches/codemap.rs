@@ -172,6 +172,10 @@ fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
     bench_steps(&mut group, "pre_edit_repeat", || {
         timed(|| hook("pre-edit", &pre_edit))
     })?;
+    let pre_edit_batch = inputs.batch_pre_edit_payload("bench-batch")?;
+    bench_steps(&mut group, "pre_edit_batch", || {
+        timed(|| hook("pre-edit", &pre_edit_batch))
+    })?;
     bench_steps(&mut group, "post_edit_unchanged", || {
         timed(|| hook("post-edit", &post_edit))
     })?;

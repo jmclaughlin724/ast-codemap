@@ -122,11 +122,6 @@
         }
       }
     ],
-    "typescript/no-unsafe-argument": "error",
-    "typescript/no-unsafe-assignment": "error",
-    "typescript/no-unsafe-call": "error",
-    "typescript/no-unsafe-member-access": "error",
-    "typescript/no-unsafe-return": "error",
     "typescript/no-unsafe-type-assertion": "error",
     "typescript/no-var-requires": "error",
     "typescript/only-throw-error": "error",
@@ -136,6 +131,16 @@
     "unicorn/no-abusive-eslint-disable": "error"
   },
   "overrides": [
+    {
+      "files": ["**/*.{ts,mts,tsx,astro}"],
+      "rules": {
+        "typescript/no-unsafe-argument": "error",
+        "typescript/no-unsafe-assignment": "error",
+        "typescript/no-unsafe-call": "error",
+        "typescript/no-unsafe-member-access": "error",
+        "typescript/no-unsafe-return": "error"
+      }
+    },
     {
       "files": ["**/*.astro"],
       "rules": {

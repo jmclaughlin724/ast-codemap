@@ -1,4 +1,26 @@
 /**
+ * What a definition declares. Its text form is the `kind` column of `symbols` and the value that
+ * the `kind` filter of `symbols` and `symbol_search` accepts.
+ */
+export type SymbolKind =
+  | (
+      | "class"
+      | "function"
+      | "method"
+      | "interface"
+      | "type"
+      | "enum"
+      | "namespace"
+      | "variable"
+      | "struct"
+      | "union"
+      | "trait"
+      | "module"
+      | "macro"
+    )
+  | "constant";
+
+/**
  * `.codemap.toml` (or gitignored `.codemap/config.toml`) at the work-tree root. Omitted keys fall
  * back to the recommended values; unknown keys are an error.
  */
@@ -11,6 +33,10 @@ export interface Config {
    * Import rules: files matching `from` must not import files matching `deny`.
    */
   boundaries?: BoundaryRule[];
+  /**
+   * Domain ownership rules: exported declarations under `paths` must live in `owner`.
+   */
+  single_owner?: SingleOwnerRule[];
   coupling?: Coupling;
   history?: HistoryConfig;
   session_start?: SessionStartConfig;
@@ -26,6 +52,29 @@ export interface BoundaryRule {
    * Files those files must not import.
    */
   deny: string[];
+  /**
+   * When true, check transitive reachability through intermediate imports rather than only direct imports.
+   */
+  transitive?: boolean;
+  /**
+   * When true, ignore type-only imports (`import type` / Python `TYPE_CHECKING`) when checking this boundary.
+   */
+  ignore_type_only?: boolean;
+}
+export interface SingleOwnerRule {
+  name: string;
+  /**
+   * Files governed by this ownership domain.
+   */
+  paths: string[];
+  /**
+   * Canonical owning file or directory glob for this domain.
+   */
+  owner: string;
+  /**
+   * Optional symbol kinds constrained by this rule (empty means all exported declarations).
+   */
+  kinds?: SymbolKind[];
 }
 /**
  * Logical-coupling thresholds, as code-maat's `coupling` analysis defines them.

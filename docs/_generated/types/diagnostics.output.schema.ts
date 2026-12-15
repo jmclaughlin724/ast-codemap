@@ -11,6 +11,14 @@ export interface DiagnosticsOutput {
    */
   unresolved_imports: UnresolvedImport[];
   /**
+   * Re-exports (`export … from`, `export *`, `export { imported }`, `export default imported`,
+   * TypeScript `export import` and `export =`, CommonJS `module.exports = require(…)`, Rust `pub use`
+   * and `pub extern crate`) and glob imports (`import * as`, Rust `use …::*`, Python `from … import *`,
+   * Go `import .`). `PreToolUse`, `PostToolUse` and `codemap check` deny each one in a file they
+   * check.
+   */
+  indirections: IndirectionOut[];
+  /**
    * Source files that failed to parse (`parsed = 0`), with the reason.
    */
   unparsed_files: UnparsedFile[];
@@ -39,6 +47,19 @@ export interface UnresolvedImport {
   path: string;
   specifier: string;
   line: number;
+}
+export interface IndirectionOut {
+  path: string;
+  line: number;
+  /**
+   * `re_export` or `glob_import`.
+   */
+  kind: string;
+  /**
+   * Name taken from the module, or `*` for every export.
+   */
+  name: string;
+  specifier: string;
 }
 export interface UnparsedFile {
   path: string;

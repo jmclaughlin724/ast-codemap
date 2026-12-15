@@ -20,6 +20,13 @@
         "$ref": "#/$defs/BoundaryRule"
       }
     },
+    "single_owner": {
+      "description": "Domain ownership rules: exported declarations under `paths` must live in `owner`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SingleOwnerRule"
+      }
+    },
     "coupling": {
       "$ref": "#/$defs/Coupling",
       "default": {
@@ -73,10 +80,74 @@
           "items": {
             "type": "string"
           }
+        },
+        "transitive": {
+          "description": "When true, check transitive reachability through intermediate imports rather than only direct imports.",
+          "type": "boolean"
+        },
+        "ignore_type_only": {
+          "description": "When true, ignore type-only imports (`import type` / Python `TYPE_CHECKING`) when checking this boundary.",
+          "type": "boolean"
         }
       },
       "required": ["name", "from", "deny"],
       "additionalProperties": false
+    },
+    "SingleOwnerRule": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "paths": {
+          "description": "Files governed by this ownership domain.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "owner": {
+          "description": "Canonical owning file or directory glob for this domain.",
+          "type": "string"
+        },
+        "kinds": {
+          "description": "Optional symbol kinds constrained by this rule (empty means all exported declarations).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SymbolKind"
+          }
+        }
+      },
+      "required": ["name", "paths", "owner"],
+      "additionalProperties": false
+    },
+    "SymbolKind": {
+      "description": "What a definition declares. Its text form is the `kind` column of `symbols` and the value that\nthe `kind` filter of `symbols` and `symbol_search` accepts.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "class",
+            "function",
+            "method",
+            "interface",
+            "type",
+            "enum",
+            "namespace",
+            "variable",
+            "struct",
+            "union",
+            "trait",
+            "module",
+            "macro"
+          ]
+        },
+        {
+          "description": "A Python module-level constant (tree-sitter-python `tags.scm`).",
+          "type": "string",
+          "const": "constant"
+        }
+      ]
     },
     "Coupling": {
       "description": "Logical-coupling thresholds, as code-maat's `coupling` analysis defines them.",

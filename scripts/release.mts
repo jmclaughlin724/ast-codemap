@@ -24,6 +24,7 @@ import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { ValidateFunction } from "ajv";
 import { Octokit } from "@octokit/rest";
+import { parse } from "yaml";
 import packageJson from "../package.json" with { type: "json" };
 import schemasPackageJson from "../schemas/package.json" with { type: "json" };
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
@@ -213,16 +214,23 @@ export function verifyMarketingDocs(version: string): void {
   console.log(`✓ Verified marketing launch-kit release references (v${version})`);
 }
 
+const HERMES_DESKTOP_PLUGIN_ENTRY = "hermes/ast-codemap/desktop/plugin.js";
+
 function verifyNoJavaScriptFiles(): void {
   const found = execFileSync(
     "git",
     ["ls-files", "-co", "--exclude-standard", "--", "*.mjs", "*.cjs", "*.js", "*.jsx"],
     CAPTURE,
-  ).trim();
+  )
+    .trim()
+    .split("\n")
+    .filter((rel) => rel.length > 0 && rel !== HERMES_DESKTOP_PLUGIN_ENTRY);
   if (found.length > 0) {
-    throw new Error(`Scripts are .mts; found JavaScript files: ${found.split("\n").join(", ")}`);
+    throw new Error(`Scripts are .mts; found JavaScript files: ${found.join(", ")}`);
   }
-  console.log("✓ Verified zero JavaScript files in repository");
+  console.log(
+    `✓ Verified zero JavaScript files outside loader-mandated ${HERMES_DESKTOP_PLUGIN_ENTRY}`,
+  );
 }
 
 function validateChangelog(version: string): void {
@@ -376,7 +384,6 @@ function verifyUpstreamManifests(): void {
     { relPath: "plugin.json", validate: validateAgentPlugin, ajv: ajv2020 },
     { relPath: "mcp.json", validate: validateAgentPluginsMcp, ajv: ajv2020 },
     { relPath: "codex/ast-codemap/plugin.json", validate: validateAgentPlugin, ajv: ajv2020 },
-    { relPath: "hermes/ast-codemap/plugin.json", validate: validateAgentPlugin, ajv: ajv2020 },
     {
       relPath: "antigravity/ast-codemap/plugin.json",
       validate: validateAntigravityPlugin,
@@ -436,6 +443,41 @@ function verifyUpstreamManifests(): void {
     }
     console.log(`✓ ${relPath} parsed as non-empty JSON manifest`);
   }
+  const hermesRaw: unknown = parse(
+    readFileSync(join(REPO_ROOT, "hermes", "ast-codemap", "plugin.yaml"), "utf8"),
+  );
+  if (typeof hermesRaw !== "object" || hermesRaw === null || Array.isArray(hermesRaw)) {
+    throw new Error("hermes/ast-codemap/plugin.yaml must parse as a YAML mapping");
+  }
+  const hermesFields = new Map<string, unknown>(Object.entries(hermesRaw));
+  if (hermesFields.get("manifest_version") !== 2 || hermesFields.get("api_version") !== 1) {
+    throw new Error(
+      "hermes/ast-codemap/plugin.yaml must declare manifest_version: 2 and api_version: 1",
+    );
+  }
+  if (
+    hermesFields.get("name") !== "ast-codemap" ||
+    typeof hermesFields.get("version") !== "string"
+  ) {
+    throw new Error(
+      "hermes/ast-codemap/plugin.yaml must declare name: ast-codemap and a string version",
+    );
+  }
+  for (const key of ["provides_tools", "provides_hooks", "provides_middleware"]) {
+    const value = hermesFields.get(key);
+    if (!Array.isArray(value) || value.length === 0) {
+      throw new Error(`hermes/ast-codemap/plugin.yaml must declare non-empty ${key}`);
+    }
+  }
+  if (
+    existsSync(join(REPO_ROOT, "hermes", "ast-codemap", "plugin.json")) ||
+    existsSync(join(REPO_ROOT, "hermes", "ast-codemap", "mcp.json"))
+  ) {
+    throw new Error(
+      "hermes/ast-codemap must use native plugin.yaml only (remove superseded plugin.json/mcp.json)",
+    );
+  }
+  console.log("✓ hermes/ast-codemap/plugin.yaml matches native Hermes v2 plugin contract");
 }
 
 function hasWord(text: string, word: string): boolean {
@@ -506,7 +548,7 @@ function verifyManifestMetadata(version: string): void {
     "codex/ast-codemap/plugin.json",
     "antigravity/ast-codemap/plugin.json",
     "claude/ast-codemap/.claude-plugin/plugin.json",
-    "hermes/ast-codemap/plugin.json",
+    "hermes/ast-codemap/plugin.yaml",
     ".claude-plugin/marketplace.json",
   ];
   for (const relPath of manifestsToCheck) {
@@ -514,6 +556,21 @@ function verifyManifestMetadata(version: string): void {
     if (hasWord(content, "instant")) {
       throw new Error(`${relPath} contains unmeasured "instant" claim`);
     }
+  }
+  const hermesParsed: unknown = parse(
+    readFileSync(join(REPO_ROOT, "hermes", "ast-codemap", "plugin.yaml"), "utf8"),
+  );
+  const hermesVersion =
+    typeof hermesParsed === "object" &&
+    hermesParsed !== null &&
+    !Array.isArray(hermesParsed) &&
+    "version" in hermesParsed
+      ? hermesParsed.version
+      : undefined;
+  if (hermesVersion !== version) {
+    throw new Error(
+      `hermes/ast-codemap/plugin.yaml version is ${String(hermesVersion)}, expected ${version}`,
+    );
   }
   console.log(
     `✓ Verified release-pinned server.json icon, cargo package, README ownership token, and manifest wording (v${version})`,
@@ -593,8 +650,6 @@ const PLUGIN_COPIES: readonly (readonly [original: string, copy: string])[] = [
   ["scripts/codemap", "antigravity/ast-codemap/scripts/codemap"],
   ["skills/ast-codemap/SKILL.md", "antigravity/ast-codemap/skills/ast-codemap/SKILL.md"],
   ["assets/logo.svg", "antigravity/ast-codemap/assets/logo.svg"],
-  ["plugin.json", "hermes/ast-codemap/plugin.json"],
-  ["mcp.json", "hermes/ast-codemap/mcp.json"],
   ["scripts/codemap", "hermes/ast-codemap/scripts/codemap"],
   ["skills/ast-codemap/SKILL.md", "hermes/ast-codemap/skills/ast-codemap/SKILL.md"],
 ];
@@ -825,6 +880,20 @@ function prepareReleaseFiles(version: string): void {
     validateClaudeCodePlugin,
     version,
   );
+  replaceVersionInFile("hermes/ast-codemap/plugin.yaml", (raw) => {
+    let replaced = false;
+    const lines = raw.split("\n").map((line) => {
+      if (!replaced && line.startsWith('version: "') && line.endsWith('"')) {
+        replaced = true;
+        return `version: "${version}"`;
+      }
+      return line;
+    });
+    if (!replaced) {
+      throw new Error("hermes/ast-codemap/plugin.yaml missing top-level version line");
+    }
+    return lines.join("\n");
+  });
 
   writePluginCopies();
   syncMarketingDocsVersion(previousVersion, version);
@@ -1147,6 +1216,10 @@ function verifyRepositoryFiles(version: string): void {
     ["plugin", "validate", "--strict", ".claude-plugin/marketplace.json"],
     INHERIT,
   );
+  if (hasCommand("hermes")) {
+    execFileSync("hermes", ["plugins", "validate", "hermes/ast-codemap"], INHERIT);
+    execFileSync("hermes", ["plugins", "doctor", "hermes/ast-codemap", "--ci"], INHERIT);
+  }
   verifyBenchmarks(version);
 }
 
@@ -1217,6 +1290,8 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
     await Promise.all([
       ...VERIFY_PARALLEL_TS_SCRIPTS.map((script) => runAsync("npm", ["run", script])),
       runAsync("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"]),
+      runAsync("hermes", ["plugins", "validate", "hermes/ast-codemap"]),
+      runAsync("hermes", ["plugins", "doctor", "hermes/ast-codemap", "--ci"]),
       runAsync("mcp-publisher", ["validate"]),
       runAsync("actionlint", []),
       runAsync("zizmor", ["--persona", "pedantic", ".github/workflows"]),
@@ -1225,6 +1300,7 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
         "scripts/codemap",
         "scripts/install.sh",
         ".githooks/pre-commit",
+        ".githooks/pre-push",
       ]),
     ]);
     await VERIFY_DOCS_COMMANDS.reduce(

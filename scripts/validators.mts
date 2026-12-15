@@ -1,4 +1,4 @@
-import type { PostToolUseHookInput, StopHookInput } from "@anthropic-ai/claude-agent-sdk";
+import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import type {
   FileEditInput,
   FileWriteInput,
@@ -20,13 +20,18 @@ import type { AgentPluginsManifest } from "../docs/_generated/types/agent-plugin
 import type { AgentPluginsMCPConfiguration } from "../docs/_generated/types/agent-plugins-mcp.schema.ts";
 import type { AntigravityHooksManifest } from "../docs/_generated/types/antigravity-hooks-manifest.schema.ts";
 import type {
+  AntigravityCallMcpToolArgs,
   AntigravityEditFileArgs,
+  AntigravityInvokeSubagentArgs,
   AntigravityPostInvocationInput,
   AntigravityPostInvocationOutput,
   AntigravityPostToolUseInput,
   AntigravityPostToolUseOutput,
-  AntigravityStopInput,
-  AntigravityStopOutput,
+  AntigravityPreInvocationInput,
+  AntigravityPreInvocationOutput,
+  AntigravityPreToolUseInput,
+  AntigravityPreToolUseOutput,
+  AntigravityRunCommandArgs,
   AntigravityWriteFileArgs,
 } from "../schemas/antigravity-hooks.ts";
 import type { AntigravityPluginManifest } from "../docs/_generated/types/antigravity-plugin.schema.ts";
@@ -144,12 +149,36 @@ export const validateAntigravityEditFileArgs = ajvDraft07.compile<AntigravityEdi
 export const validateAntigravityWriteFileArgs = ajvDraft07.compile<AntigravityWriteFileArgs>({
   $ref: "antigravity-hooks#/definitions/AntigravityWriteFileArgs",
 });
+export const validateAntigravityRunCommandArgs = ajvDraft07.compile<AntigravityRunCommandArgs>({
+  $ref: "antigravity-hooks#/definitions/AntigravityRunCommandArgs",
+});
+export const validateAntigravityCallMcpToolArgs = ajvDraft07.compile<AntigravityCallMcpToolArgs>({
+  $ref: "antigravity-hooks#/definitions/AntigravityCallMcpToolArgs",
+});
+export const validateAntigravityInvokeSubagentArgs =
+  ajvDraft07.compile<AntigravityInvokeSubagentArgs>({
+    $ref: "antigravity-hooks#/definitions/AntigravityInvokeSubagentArgs",
+  });
+export const validateAntigravityPreToolUseInput = ajvDraft07.compile<AntigravityPreToolUseInput>({
+  $ref: "antigravity-hooks#/definitions/AntigravityPreToolUseInput",
+});
+export const validateAntigravityPreToolUseOutput = ajvDraft07.compile<AntigravityPreToolUseOutput>({
+  $ref: "antigravity-hooks#/definitions/AntigravityPreToolUseOutput",
+});
 export const validateAntigravityPostToolUseInput = ajvDraft07.compile<AntigravityPostToolUseInput>({
   $ref: "antigravity-hooks#/definitions/AntigravityPostToolUseInput",
 });
 export const validateAntigravityPostToolUseOutput =
   ajvDraft07.compile<AntigravityPostToolUseOutput>({
     $ref: "antigravity-hooks#/definitions/AntigravityPostToolUseOutput",
+  });
+export const validateAntigravityPreInvocationInput =
+  ajvDraft07.compile<AntigravityPreInvocationInput>({
+    $ref: "antigravity-hooks#/definitions/AntigravityPreInvocationInput",
+  });
+export const validateAntigravityPreInvocationOutput =
+  ajvDraft07.compile<AntigravityPreInvocationOutput>({
+    $ref: "antigravity-hooks#/definitions/AntigravityPreInvocationOutput",
   });
 export const validateAntigravityPostInvocationInput =
   ajvDraft07.compile<AntigravityPostInvocationInput>({
@@ -159,12 +188,6 @@ export const validateAntigravityPostInvocationOutput =
   ajvDraft07.compile<AntigravityPostInvocationOutput>({
     $ref: "antigravity-hooks#/definitions/AntigravityPostInvocationOutput",
   });
-export const validateAntigravityStopInput = ajvDraft07.compile<AntigravityStopInput>({
-  $ref: "antigravity-hooks#/definitions/AntigravityStopInput",
-});
-export const validateAntigravityStopOutput = ajvDraft07.compile<AntigravityStopOutput>({
-  $ref: "antigravity-hooks#/definitions/AntigravityStopOutput",
-});
 export const validateAntigravityHooksManifest = ajvDraft07.compile<AntigravityHooksManifest>(
   antigravityHooksManifestSchema,
 );
@@ -196,9 +219,6 @@ export const validateBashToolResponse =
   ajvDraft07.compile<BashToolResponse>(claudeBashResponseSchema);
 export const validatePostToolUseHookInput = ajvDraft07.compile<PostToolUseHookInput>({
   $ref: "hooks#/definitions/PostToolUseHookInput",
-});
-export const validateStopHookInput = ajvDraft07.compile<StopHookInput>({
-  $ref: "hooks#/definitions/StopHookInput",
 });
 export const validateFileEditInput = ajvDraft07.compile<FileEditInput>({
   $ref: "tools#/definitions/FileEditInput",

@@ -174,7 +174,9 @@ pub enum HookPayloadInput {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct HookEvaluateArgs {
-    #[schemars(description = "Agent harness wire format (`claude`, `codex`, or `antigravity`).")]
+    #[schemars(
+        description = "Agent harness wire format (`claude`, `codex`, `antigravity`, or `hermes`)."
+    )]
     pub agent: hooks::HookAgent,
     #[schemars(description = "Hook lifecycle action to evaluate.")]
     pub action: hooks::Action,
@@ -196,10 +198,7 @@ fn normalize_hook_field(key: &str, value: serde_json::Value) -> Result<serde_jso
                 return serde_json::from_str::<serde_json::Value>(&s)
                     .with_context(|| format!("parsing stringified JSON in hook field {key:?}"));
             }
-            if matches!(
-                key,
-                "stop_hook_active" | "review_only" | "tool_target_is_remote"
-            ) {
+            if matches!(key, "review_only" | "tool_target_is_remote") {
                 if s == "true" {
                     return Ok(serde_json::Value::Bool(true));
                 }

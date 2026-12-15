@@ -16,7 +16,7 @@
     "check:mcp-inspector": "oxnode ./scripts/check-mcp-inspector.mts",
     "bench:resources": "oxnode ./scripts/measure-resources.mts",
     "check:plugin-hooks": "cargo build --release --locked && oxnode ./scripts/check-plugin-hooks.mts",
-    "eval:plugin": "cargo build --release --locked && PATH=\"$PWD/target/release:$PATH\" claude plugin eval claude/ast-codemap --scaffold --trust-plugin --mocks off --concurrency 4 --allow-tools Read Glob Grep Edit Bash 'mcp__plugin_ast-codemap_ast-codemap__*' --runs 3 --threshold 0.66 --max-cost-usd 20 --no-publish --output-dir evals/claude-plugin/results --json evals/claude-plugin/results/latest.json --report evals/claude-plugin/results/report.html && oxnode ./scripts/check-evals.mts --sanitize",
+    "eval:plugin": "cargo build --release --locked && CODEMAP_BIN=\"$PWD/target/release/codemap\" PATH=\"$PWD/target/release:$PATH\" claude plugin eval claude/ast-codemap --scaffold --trust-plugin --mocks off --concurrency 4 --allow-tools Read Glob Grep Edit Bash 'mcp__plugin_ast-codemap_ast-codemap__*' --runs 3 --threshold 0.66 --max-cost-usd 20 --no-publish --output-dir evals/claude-plugin/results --json evals/claude-plugin/results/latest.json --report evals/claude-plugin/results/report.html && oxnode ./scripts/check-evals.mts --sanitize",
     "predev": "npm run types",
     "dev": "blume dev",
     "prebuild": "npm run types",
@@ -46,7 +46,7 @@
     "plugin-hooks:generate": "oxnode ./scripts/generate-plugin-hooks.mts",
     "check:plugin-hooks:manifests": "oxnode ./scripts/generate-plugin-hooks.mts --check",
     "check:policy": "cargo test --test cli -- js_ts_comments_and_restricted_syntax js_ts_restricted_syntax_rejects_escape_hatches_aliases_and_casts rust_and_launcher_policy_invariants docs_and_diagrams_match_engine_capabilities rust_comments_stay_within_the_comment_budget",
-    "typecheck": "tsrs -p . --noEmit --fast && tsrs -p tsconfig.strict.json --noEmit --fast && tsrs -p tsconfig.browser.json --noEmit --fast",
+    "typecheck": "tsrs -p . --noEmit && tsrs -p tsconfig.strict.json --noEmit && tsrs -p tsconfig.browser.json --noEmit",
     "check:javascript": "oxnode ./scripts/release.mts check-javascript",
     "check:plugin-copies": "oxnode ./scripts/release.mts check-plugin-copies",
     "write:plugin-copies": "oxnode ./scripts/release.mts write-plugin-copies",
@@ -65,7 +65,7 @@
     "oxc-transform-react": "^0.156.0"
   },
   "devDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.348",
     "@ast-grep/cli": "^0.51.4",
     "@axe-core/playwright": "^4.14.1",
     "@modelcontextprotocol/sdk": "^1.32.2",

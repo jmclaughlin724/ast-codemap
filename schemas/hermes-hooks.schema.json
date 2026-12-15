@@ -1,0 +1,249 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "HermesWriteFileArgs": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["path", "content"],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      }
+    },
+    "HermesPatchArgs": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "old_string": {
+          "type": "string"
+        },
+        "new_string": {
+          "type": "string"
+        },
+        "replace_all": {
+          "type": "boolean"
+        },
+        "patch": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        }
+      }
+    },
+    "HermesTerminalArgs": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["command"],
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "workdir": {
+          "type": "string"
+        }
+      }
+    },
+    "HermesExecuteCodeArgs": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["code"],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "reset": {
+          "type": "boolean"
+        }
+      }
+    },
+    "HermesSearchFilesArgs": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "pattern": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "file_glob": {
+          "type": "string"
+        }
+      }
+    },
+    "HermesDelegateTaskArgs": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "goal": {
+          "type": "string"
+        },
+        "context": {
+          "type": "string"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "goal": {
+                "type": "string"
+              },
+              "context": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "HermesPreToolCallInput": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["cwd", "tool_name", "args"],
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "tool_name": {
+          "type": "string"
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "HermesPreToolCallAction": {
+      "type": "string",
+      "enum": ["block"]
+    },
+    "HermesPreToolCallOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/HermesPreToolCallAction"
+        },
+        "message": {
+          "type": "string"
+        },
+        "additional_context": {
+          "type": "string"
+        }
+      }
+    },
+    "HermesPostToolCallInput": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["cwd", "tool_name", "args"],
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "tool_name": {
+          "type": "string"
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "result": {
+          "type": "string"
+        }
+      }
+    },
+    "HermesPostToolCallOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "additional_context": {
+          "type": "string"
+        },
+        "block_reason": {
+          "type": "string"
+        }
+      }
+    },
+    "HermesPreLlmCallInput": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["cwd"],
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "user_message": {
+          "type": "string"
+        },
+        "is_first_turn": {
+          "type": "boolean"
+        },
+        "in_delegated_child": {
+          "type": "boolean"
+        }
+      }
+    },
+    "HermesPreLlmCallOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "type": "string"
+        }
+      }
+    },
+    "HermesSessionEventInput": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["cwd"],
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        }
+      }
+    },
+    "HermesSessionStartOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

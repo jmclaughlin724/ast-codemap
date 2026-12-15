@@ -16,14 +16,19 @@ import {
   ajvDraft07,
   validateAgyPluginList,
   validateAgyStreamEvent,
+  validateAntigravityCallMcpToolArgs,
   validateAntigravityEditFileArgs,
   validateAntigravityHooksManifest,
+  validateAntigravityInvokeSubagentArgs,
   validateAntigravityPostInvocationInput,
   validateAntigravityPostInvocationOutput,
   validateAntigravityPostToolUseInput,
   validateAntigravityPostToolUseOutput,
-  validateAntigravityStopInput,
-  validateAntigravityStopOutput,
+  validateAntigravityPreInvocationInput,
+  validateAntigravityPreInvocationOutput,
+  validateAntigravityPreToolUseInput,
+  validateAntigravityPreToolUseOutput,
+  validateAntigravityRunCommandArgs,
   validateAntigravityWriteFileArgs,
   validateBashToolResponse,
   validateCargoLock,
@@ -165,25 +170,85 @@ await test("Antigravity edit_file schema accepts both single-edit and multi-edit
   );
   strictEqual(validateAntigravityWriteFileArgs({ Path: "src/a.ts", Content: "x" }), true);
   strictEqual(validateAntigravityWriteFileArgs({ Content: "x" }), false);
+  strictEqual(validateAntigravityRunCommandArgs({ CommandLine: "echo x > src/a.ts" }), true);
+  strictEqual(validateAntigravityRunCommandArgs({}), false);
   strictEqual(
-    validateAntigravityStopInput({
-      hookEventName: "Stop",
-      cwd: "/repo",
-      conversationId: "conv-1",
-      executionNum: 1,
-      terminationReason: "NO_TOOL_CALL",
-      fullyIdle: true,
-      continuationActive: false,
+    validateAntigravityCallMcpToolArgs({
+      ServerName: "oxcgen_oxcgen",
+      ToolName: "oxcgen_publish",
+      Arguments: { artifacts: [{ path: "src/a.ts" }] },
     }),
     true,
   );
-  strictEqual(validateAntigravityStopOutput({}), true);
+  strictEqual(validateAntigravityCallMcpToolArgs({ ServerName: "oxcgen_oxcgen" }), false);
   strictEqual(
-    validateAntigravityStopOutput({ decision: "continue", reason: "fix clippy errors" }),
+    validateAntigravityInvokeSubagentArgs({
+      TypeName: "research",
+      Role: "Codebase Researcher",
+      Prompt: "Inspect src/a.ts",
+    }),
     true,
   );
-  strictEqual(validateAntigravityStopOutput({ decision: "block", reason: "invalid" }), false);
-  strictEqual(validateAntigravityStopOutput({ decision: "continue", unknownKey: true }), false);
+  strictEqual(validateAntigravityInvokeSubagentArgs({ TypeName: "research" }), false);
+  strictEqual(
+    validateAntigravityPreToolUseInput({
+      hookEventName: "PreToolUse",
+      cwd: "/repo",
+      conversationId: "conv-1",
+      rootConversationId: "conv-1",
+      stepIdx: 2,
+      toolCall: {
+        id: "call_pre",
+        name: "run_command",
+        args: { CommandLine: "echo x > src/a.ts" },
+      },
+    }),
+    true,
+  );
+  strictEqual(validateAntigravityPreToolUseOutput({ decision: "allow" }), true);
+  strictEqual(
+    validateAntigravityPreToolUseOutput({
+      decision: "deny",
+      reason: "boundary violation",
+      permissionOverrides: ["read_file(/repo/src/a.ts)"],
+      overwrite: { CommandLine: "ls" },
+    }),
+    true,
+  );
+  strictEqual(validateAntigravityPreToolUseOutput({ decision: "auto_approve" }), true);
+  strictEqual(validateAntigravityPreToolUseOutput({ decision: "deny_unless_prior_grant" }), true);
+  strictEqual(validateAntigravityPreToolUseOutput({ decision: "block" }), false);
+  strictEqual(
+    validateAntigravityPreToolUseOutput({ decision: "allow", additionalContext: "invalid" }),
+    false,
+  );
+  strictEqual(
+    validateAntigravityPreInvocationInput({
+      hookEventName: "PreInvocation",
+      cwd: "/repo",
+      invocationNum: 0,
+      initialNumSteps: 0,
+      conversationId: "conv-1",
+      lastUserInput: "Refactor src/a.ts",
+    }),
+    true,
+  );
+  strictEqual(validateAntigravityPreInvocationOutput({}), true);
+  strictEqual(
+    validateAntigravityPreInvocationOutput({
+      injectSteps: [{ systemMessage: { systemMessage: "codemap context" } }],
+      terminationBehavior: "terminate",
+    }),
+    true,
+  );
+  strictEqual(
+    validateAntigravityPreInvocationOutput({ terminationBehavior: "force_continue" }),
+    false,
+  );
+  strictEqual(
+    validateAntigravityPreInvocationOutput({ additionalContext: "rejected by protojson" }),
+    false,
+  );
   strictEqual(
     validateSyncHookOutput({
       hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "ok" },
@@ -206,16 +271,36 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
   strictEqual(validateClaudePluginHooks(claudeRaw), true);
   strictEqual(JSON.stringify(claudeRaw), JSON.stringify(buildClaudeHooksManifest()));
   if (validateClaudePluginHooks(claudeRaw)) {
-    const disallowedClaudeBlock = new Set([
+    for (const event of ["Stop", "SubagentStop"]) {
+      strictEqual(
+        Object.hasOwn(claudeRaw.hooks, event),
+        false,
+        `the Claude plugin must register no ${event} hook`,
+      );
+    }
+    const claudeBlockEvents = new Set([
       "PreToolUse",
+      "PreSkillShellCommand",
+      "PostToolUse",
+      "PostToolUseFailure",
+      "ConfigChange",
+    ]);
+    const disallowedClaudeBlock = new Set([
       "SessionStart",
       "FileChanged",
       "SessionEnd",
-      "Stop",
-      "SubagentStop",
+      "PreCompact",
+      "PostCompact",
       "TaskCompleted",
       "TeammateIdle",
     ]);
+    const claudeExtraTools = new Set(["REPL"]);
+    const claudeConfigSources = new Set(["project_settings", "local_settings", "user_settings"]);
+    strictEqual(
+      Object.hasOwn(claudeRaw.hooks, "UserPromptExpansion"),
+      true,
+      "the Claude plugin must register UserPromptExpansion",
+    );
     for (const [event, groups] of Object.entries(claudeRaw.hooks)) {
       strictEqual(
         HOOK_EVENTS.some((known) => known === event),
@@ -224,26 +309,43 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
       );
       for (const group of groups) {
         if (group.matcher !== undefined && !group.matcher.startsWith("^mcp__")) {
-          for (const tool of group.matcher.split("|")) {
-            strictEqual(
-              BUILTIN_TOOL_NAMES.some((known) => known === tool),
-              true,
-              `unknown Claude builtin tool ${tool}`,
-            );
+          if (event === "ConfigChange") {
+            for (const src of group.matcher.split("|")) {
+              strictEqual(
+                claudeConfigSources.has(src),
+                true,
+                `unknown Claude ConfigChange source ${src}`,
+              );
+            }
+          } else {
+            for (const tool of group.matcher.split("|")) {
+              strictEqual(
+                BUILTIN_TOOL_NAMES.some((known) => known === tool) || claudeExtraTools.has(tool),
+                true,
+                `unknown Claude tool ${tool}`,
+              );
+            }
           }
         }
         for (const entry of group.hooks) {
-          strictEqual(entry.type, "command");
-          if (entry.type === "command") {
-            if (event === "PostToolUse") {
-              strictEqual(entry.onFailure, "block");
+          strictEqual(entry.type === "command" || entry.type === "mcp_tool", true);
+          if (entry.type === "mcp_tool") {
+            strictEqual(entry.server, "plugin:ast-codemap:ast-codemap");
+            strictEqual(entry.tool, "hook_evaluate");
+          }
+          if (entry.type === "command" || entry.type === "mcp_tool") {
+            if (claudeBlockEvents.has(event)) {
+              strictEqual(
+                entry.onFailure,
+                "block",
+                `${event} (${group.matcher ?? "*"}) must block on failure`,
+              );
             }
             if (
               disallowedClaudeBlock.has(event) ||
-              entry.async === true ||
-              entry.asyncRewake === true
+              (entry.type === "command" && (entry.async === true || entry.asyncRewake === true))
             ) {
-              strictEqual(entry.onFailure, undefined);
+              strictEqual(entry.onFailure, undefined, `${event} must not set onFailure`);
             }
           }
         }
@@ -289,14 +391,33 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
   strictEqual(validateCodexPluginHooks(codexRaw), true);
   strictEqual(JSON.stringify(codexRaw), JSON.stringify(buildCodexHooksManifest()));
   if (validateCodexPluginHooks(codexRaw)) {
-    const codexExactTools = new Set(["apply_patch", "Bash"]);
+    const codexPreExactTools = new Set(["apply_patch", "Bash", "spawn_agent"]);
+    const codexPostExactTools = new Set(["apply_patch", "Bash"]);
+    const codexPreMatchers = new Set(
+      (codexRaw.hooks.PreToolUse ?? []).map((group) => group.matcher ?? ""),
+    );
+    for (const want of ["apply_patch", "Bash", "spawn_agent", "^mcp__.*$"]) {
+      strictEqual(codexPreMatchers.has(want), true, `Codex PreToolUse missing ${want}`);
+    }
     for (const group of codexRaw.hooks.PreToolUse ?? []) {
-      strictEqual(group.matcher, "apply_patch");
+      const matcher = group.matcher ?? "";
+      strictEqual(
+        codexPreExactTools.has(matcher) || (matcher.startsWith("^") && matcher.endsWith("$")),
+        true,
+        `Codex PreToolUse matcher must be an exact tool literal or anchored regex, got ${matcher}`,
+      );
+      for (const entry of group.hooks ?? []) {
+        strictEqual(entry.type, "command");
+        if (entry.type === "command") {
+          strictEqual(entry.onFailure, "block");
+          strictEqual(entry.async ?? false, false);
+        }
+      }
     }
     for (const group of codexRaw.hooks.PostToolUse ?? []) {
       const matcher = group.matcher ?? "";
       strictEqual(
-        codexExactTools.has(matcher) || (matcher.startsWith("^") && matcher.endsWith("$")),
+        codexPostExactTools.has(matcher) || (matcher.startsWith("^") && matcher.endsWith("$")),
         true,
         `Codex matcher must be an exact tool literal or anchored regex, got ${matcher}`,
       );
@@ -309,8 +430,34 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
       }
     }
     for (const groups of [
+      codexRaw.hooks.UserPromptSubmit,
+      codexRaw.hooks.SubagentStart,
+      codexRaw.hooks.PreCompact,
+      codexRaw.hooks.PostCompact,
+    ]) {
+      strictEqual((groups ?? []).length > 0, true);
+      for (const group of groups ?? []) {
+        for (const entry of group.hooks ?? []) {
+          strictEqual(entry.type, "mcp_tool");
+          if (entry.type === "mcp_tool") {
+            strictEqual(entry.server, "ast-codemap");
+            strictEqual(entry.tool, "hook_evaluate");
+          }
+        }
+      }
+    }
+    strictEqual(codexRaw.hooks.Stop, undefined, "the Codex plugin must register no Stop hook");
+    strictEqual(
+      codexRaw.hooks.SubagentStop,
+      undefined,
+      "the Codex plugin must register no SubagentStop hook",
+    );
+    for (const groups of [
       codexRaw.hooks.SessionStart,
-      codexRaw.hooks.PreToolUse,
+      codexRaw.hooks.UserPromptSubmit,
+      codexRaw.hooks.SubagentStart,
+      codexRaw.hooks.PreCompact,
+      codexRaw.hooks.PostCompact,
       codexRaw.hooks.SessionEnd,
       codexRaw.hooks.PreModelRequest,
       codexRaw.hooks.PostModelRequest,
@@ -362,6 +509,14 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
       true,
     );
     strictEqual(
+      specs.some((spec) => (spec.PreInvocation?.length ?? 0) > 0),
+      true,
+    );
+    strictEqual(
+      specs.some((spec) => (spec.PreToolUse?.length ?? 0) > 0),
+      true,
+    );
+    strictEqual(
       specs.some((spec) => (spec.PostToolUse?.length ?? 0) > 0),
       true,
     );
@@ -369,7 +524,31 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
       specs.some((spec) => (spec.PostInvocation?.length ?? 0) > 0),
       true,
     );
+    strictEqual(
+      specs
+        .flatMap((spec) => spec.PreToolUse ?? [])
+        .some((group) => group.matcher === "invoke_subagent"),
+      true,
+      "the Antigravity plugin must register PreToolUse invoke_subagent",
+    );
+    strictEqual(
+      specs.some((spec) => spec.Stop !== undefined),
+      false,
+      "the Antigravity plugin must register no Stop hook",
+    );
   }
+  strictEqual(
+    readFileSync(join(REPO_ROOT, "schemas/hermes-hooks.schema.json"), "utf8").includes(
+      "HermesPreToolCallInput",
+    ),
+    true,
+  );
+  strictEqual(
+    readFileSync(join(REPO_ROOT, "schemas/codex-tools.schema.json"), "utf8").includes(
+      "CodexSpawnAgentToolInput",
+    ),
+    true,
+  );
   const repoAgyRaw: unknown = JSON.parse(
     readFileSync(join(REPO_ROOT, ".agents/hooks.json"), "utf8"),
   );
@@ -385,8 +564,9 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
       true,
     );
     strictEqual(
-      specs.some((spec) => (spec.Stop?.length ?? 0) > 0),
-      true,
+      specs.some((spec) => spec.Stop !== undefined),
+      false,
+      "this repository's Antigravity hooks must register no Stop hook",
     );
   }
   const agyFiles = [
@@ -394,6 +574,7 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
     "antigravity/ast-codemap/hooks.json",
     "antigravity/ast-codemap/plugin.json",
     "antigravity/ast-codemap/mcp_config.json",
+    "antigravity/ast-codemap/rules/AGENTS.md",
   ];
   for (const rel of agyFiles) {
     const text = readFileSync(join(REPO_ROOT, rel), "utf8");

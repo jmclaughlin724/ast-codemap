@@ -16,7 +16,7 @@ import {
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, extname, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { BUILTIN_TOOL_NAMES, query } from "@anthropic-ai/claude-agent-sdk";
 import type {
   ModelUsage,
   PreToolUseHookInput,
@@ -585,6 +585,34 @@ export function stageAntigravityPlugin(
   return agyPluginDir;
 }
 
+export const CLAUDE_READONLY_ALLOWED_TOOLS: readonly string[] = [
+  "Read",
+  "Glob",
+  "Grep",
+  "ToolSearch",
+];
+
+export const CLAUDE_BENCH_DISALLOWED_TOOLS: readonly string[] = BUILTIN_TOOL_NAMES.filter(
+  (tool) => !CLAUDE_READONLY_ALLOWED_TOOLS.includes(tool),
+);
+
+export function stageCodexPluginHome(
+  codexHome: string,
+  pluginSrcDir: string,
+  codemapBin: string,
+): string {
+  const pluginDir = join(codexHome, "plugins", "ast-codemap");
+  rmSync(pluginDir, { recursive: true, force: true });
+  mkdirSync(pluginDir, { recursive: true });
+  cpSync(pluginSrcDir, pluginDir, { recursive: true });
+  const stagedBin = join(pluginDir, "scripts", "codemap-bin");
+  cpSync(codemapBin, stagedBin);
+  const binStat = statSync(codemapBin);
+  utimesSync(stagedBin, binStat.atime, binStat.mtime);
+  copyFileSync(join(pluginDir, "hooks", "hooks.json"), join(codexHome, "hooks.json"));
+  return pluginDir;
+}
+
 export function stageHermesPlugin(
   profileDir: string,
   pluginSrcDir: string,
@@ -777,19 +805,12 @@ async function runClaude(task: BenchTask, mode: RunMode, timeoutMs: number): Pro
         abortController,
         cwd,
         env,
+        systemPrompt: { type: "preset", preset: "claude_code" },
+        settings: { disableClaudeAiConnectors: true },
         settingSources: [],
         persistSession: false,
         permissionMode: "plan",
-        disallowedTools: [
-          "Bash",
-          "Write",
-          "Edit",
-          "NotebookEdit",
-          "WebFetch",
-          "WebSearch",
-          "Agent",
-          "Task",
-        ],
+        disallowedTools: [...CLAUDE_BENCH_DISALLOWED_TOOLS],
         ...(mode === "codemap"
           ? { plugins: [{ type: "local", path: join(REPO_ROOT, "claude", "ast-codemap") }] }
           : { strictMcpConfig: true }),
@@ -898,7 +919,18 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
   if (existsSync(sourceAuth)) {
     copyFileSync(sourceAuth, join(codexHome, "auth.json"));
   }
-  const env = stringProcessEnv([["CODEX_HOME", codexHome]]);
+  const extraEnv: [string, string][] = [["CODEX_HOME", codexHome]];
+  if (mode === "codemap") {
+    const stagedPluginDir = stageCodexPluginHome(
+      codexHome,
+      join(REPO_ROOT, "codex", "ast-codemap"),
+      CODEMAP_BIN,
+    );
+    extraEnv.push(["PLUGIN_ROOT", stagedPluginDir]);
+    extraEnv.push(["CODEMAP_PROJECT_DIR", CODEMAP_DIR]);
+    extraEnv.push(["PATH", `${dirname(CODEMAP_BIN)}${delimiter}${process.env["PATH"] ?? ""}`]);
+  }
+  const env = stringProcessEnv(extraEnv);
   try {
     const codex = new Codex(
       mode === "codemap"
@@ -906,7 +938,7 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
             env,
             config: {
               mcp_servers: {
-                codemap: {
+                "ast-codemap": {
                   command: CODEMAP_BIN,
                   args: ["mcp"],
                   env: { CODEMAP_PROJECT_DIR: CODEMAP_DIR },
@@ -916,11 +948,20 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
           }
         : { env },
     );
-    const thread = codex.startThread({ sandboxMode: "read-only", workingDirectory: cwd });
+    const thread = codex.startThread({
+      sandboxMode: "read-only",
+      workingDirectory: cwd,
+      approvalPolicy: "never",
+      webSearchMode: "disabled",
+      networkAccessEnabled: false,
+      threadSource: "bench",
+    });
 
     let totalInputAll = 0;
     let cachedInput = 0;
+    let cacheWriteInput = 0;
     let outputTokens = 0;
+    let reasoningOutput = 0;
     let turns = 0;
     let toolCalls = 0;
     let codemapCalls = 0;
@@ -935,15 +976,21 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
         turns += 1;
         totalInputAll += ev.usage.input_tokens;
         cachedInput += ev.usage.cached_input_tokens;
+        cacheWriteInput += ev.usage.cache_write_input_tokens;
         outputTokens += ev.usage.output_tokens;
+        reasoningOutput += ev.usage.reasoning_output_tokens;
       } else if (ev.type === "turn.failed") {
         throw new Error(`codex [${mode}/${task.id}] turn failed: ${ev.error.message}`);
       } else if (ev.type === "error") {
         throw new Error(`codex [${mode}/${task.id}] stream error: ${ev.message}`);
       } else if (ev.type === "item.completed") {
         const item = ev.item;
-        if (item.type === "command_execution") {
+        if (item.type === "command_execution" || item.type === "web_search") {
           toolCalls += 1;
+        } else if (item.type === "file_change") {
+          throw new Error(
+            `codex [${mode}/${task.id}] unexpectedly mutated files in read-only benchmark: ${item.changes.map((c) => c.path).join(", ")}`,
+          );
         } else if (item.type === "mcp_tool_call") {
           toolCalls += 1;
           if (item.server.includes("codemap") || item.tool.includes("codemap")) {
@@ -964,6 +1011,11 @@ async function runCodex(task: BenchTask, mode: RunMode, timeoutMs: number): Prom
     if (cachedInput > totalInputAll) {
       throw new Error(
         `codex [${mode}/${task.id}] reported ${String(cachedInput)} cached of ${String(totalInputAll)} input tokens`,
+      );
+    }
+    if (cacheWriteInput < 0 || reasoningOutput < 0) {
+      throw new Error(
+        `codex [${mode}/${task.id}] reported negative cache_write (${String(cacheWriteInput)}) or reasoning (${String(reasoningOutput)}) tokens`,
       );
     }
     if (lastMessage.length === 0) {
@@ -1318,16 +1370,11 @@ async function runHermes(
     env["CODEMAP_PROJECT_DIR"] = "";
   }
 
-  const prompt =
-    mode === "codemap"
-      ? `${task.prompt} (Target repository path for ast-codemap MCP \`repo\` argument: \`${CODEMAP_DIR}\`.)`
-      : task.prompt;
-
   const args = [
     "-p",
     profileName,
     "-z",
-    prompt,
+    task.prompt,
     "--provider",
     pinned.provider,
     "--model",

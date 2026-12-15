@@ -19,12 +19,40 @@ export interface AntigravityToolCall {
   args: { [argument: string]: unknown };
 }
 
+export interface AntigravityPreToolUseInput extends AntigravityCommonInput {
+  hookEventName: "PreToolUse";
+  toolCall: AntigravityToolCall;
+  stepIdx: number;
+}
+
 export interface AntigravityPostToolUseInput extends AntigravityCommonInput {
   hookEventName: "PostToolUse";
   toolCall: AntigravityToolCall;
   stepIdx: number;
   result?: string;
   error?: string;
+}
+
+export interface AntigravityRunCommandArgs {
+  CommandLine: string;
+  WaitMsBeforeAsync?: number;
+  IsDaemon?: boolean;
+  NotificationTimeoutSeconds?: number;
+  toolSummary?: string;
+}
+
+export interface AntigravityCallMcpToolArgs {
+  ServerName: string;
+  ToolName: string;
+  Arguments?: { [argument: string]: unknown };
+}
+
+export interface AntigravityInvokeSubagentArgs {
+  TypeName: string;
+  Role: string;
+  Prompt: string;
+  Model?: string;
+  Workspace?: string;
 }
 
 export interface AntigravityWriteFileArgs {
@@ -48,19 +76,16 @@ export interface AntigravityEditFileArgs {
   ArtifactMetadata?: { [key: string]: unknown };
 }
 
-export interface AntigravityPostInvocationInput extends AntigravityCommonInput {
-  hookEventName: "PostInvocation";
+export interface AntigravityPreInvocationInput extends AntigravityCommonInput {
+  hookEventName: "PreInvocation";
   invocationNum: number;
   initialNumSteps: number;
 }
 
-export interface AntigravityStopInput extends AntigravityCommonInput {
-  hookEventName: "Stop";
-  executionNum?: number;
-  terminationReason?: string;
-  error?: string;
-  fullyIdle?: boolean;
-  continuationActive?: boolean;
+export interface AntigravityPostInvocationInput extends AntigravityCommonInput {
+  hookEventName: "PostInvocation";
+  invocationNum: number;
+  initialNumSteps: number;
 }
 
 export interface AntigravitySystemMessage {
@@ -81,18 +106,33 @@ export interface AntigravitySessionStartOutput {
   injectSteps?: AntigravityInjectStep[];
 }
 
+export type AntigravityPreToolUseDecision =
+  | "allow"
+  | "auto_approve"
+  | "deny"
+  | "ask"
+  | "force_ask"
+  | "deny_unless_prior_grant";
+
+export interface AntigravityPreToolUseOutput {
+  decision?: AntigravityPreToolUseDecision;
+  reason?: string;
+  permissionOverrides?: string[];
+  overwrite?: { [argument: string]: unknown };
+}
+
 export interface AntigravityPostToolUseOutput {
   overwriteResult?: string;
+}
+
+export interface AntigravityPreInvocationOutput {
+  injectSteps?: AntigravityInjectStep[];
+  terminationBehavior?: "" | "terminate";
 }
 
 export interface AntigravityPostInvocationOutput {
   injectSteps?: AntigravityInjectStep[];
   terminationBehavior?: "" | "force_continue" | "terminate";
-}
-
-export interface AntigravityStopOutput {
-  decision?: "" | "continue";
-  reason?: string;
 }
 
 export interface AntigravityCommandHook {

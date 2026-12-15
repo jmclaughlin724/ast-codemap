@@ -2039,15 +2039,17 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
         root.join("claude/ast-codemap/hooks/hooks.json"),
     )?)?;
     let claude_block_events = [
+        "PreToolUse",
         "PreSkillShellCommand",
         "PostToolUse",
         "PostToolUseFailure",
         "ConfigChange",
     ];
+    if !claude.hooks.contains_key("UserPromptExpansion") {
+        bail!("Claude hooks.json must register UserPromptExpansion");
+    }
     for (event, groups) in &claude.hooks {
         for group in groups {
-            let is_enrich_pre = event == "PreToolUse"
-                && group.matcher.as_deref() == Some("Grep|Glob|Agent|ExitPlanMode");
             for entry in &group.hooks {
                 let (on_failure, is_async) = match entry {
                     ClaudePluginHooksManifestHooksValueItemHooksItem::Command {
@@ -2072,8 +2074,7 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
                     }
                     other => bail!("unexpected Claude hook handler on {event}: {other:?}"),
                 };
-                let expects_block = claude_block_events.contains(&event.as_str())
-                    || (event == "PreToolUse" && !is_enrich_pre);
+                let expects_block = claude_block_events.contains(&event.as_str());
                 if expects_block {
                     if on_failure
                         != Some(ClaudePluginHooksManifestHooksValueItemHooksItemOnFailure::Block)
@@ -2101,7 +2102,7 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
         .collect();
     for want in [
         "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor",
-        "Grep|Glob|Agent|ExitPlanMode",
+        "Grep|Glob|Agent|ExitPlanMode|AskUserQuestion|Workflow",
         "^mcp__(?!plugin_ast-codemap_ast-codemap__).*$",
     ] {
         if !claude_pre_matchers.contains(&want) {
@@ -2118,9 +2119,29 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
         .iter()
         .filter_map(|group| group.matcher.as_deref())
         .collect();
-    for want in ["apply_patch", "Bash", "^mcp__.*$"] {
+    for want in ["apply_patch", "Bash", "spawn_agent", "^mcp__.*$"] {
         if !codex_pre_matchers.contains(&want) {
             bail!("Codex pre-edit must match {want}: {codex_pre_matchers:?}");
+        }
+    }
+    for (event, groups) in [
+        ("UserPromptSubmit", &codex.hooks.user_prompt_submit),
+        ("SubagentStart", &codex.hooks.subagent_start),
+        ("PreCompact", &codex.hooks.pre_compact),
+        ("PostCompact", &codex.hooks.post_compact),
+    ] {
+        if groups.is_empty() {
+            bail!("Codex {event} must be configured");
+        }
+        for group in groups {
+            for entry in &group.hooks {
+                let HookHandlerConfig::McpTool { server, tool, .. } = entry else {
+                    bail!("Codex {event} must use mcp_tool handler: {entry:?}");
+                };
+                if server != "ast-codemap" || tool != "hook_evaluate" {
+                    bail!("unexpected Codex mcp_tool target on {event}: {server}/{tool}");
+                }
+            }
         }
     }
     let codex_post_matchers: Vec<&str> = codex
@@ -2137,8 +2158,6 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
     for (event, groups) in [
         ("PreToolUse", &codex.hooks.pre_tool_use),
         ("PostToolUse", &codex.hooks.post_tool_use),
-        ("Stop", &codex.hooks.stop),
-        ("SubagentStop", &codex.hooks.subagent_stop),
     ] {
         if groups.is_empty() {
             bail!("Codex {event} must be configured");
@@ -4004,16 +4023,14 @@ fn docs_reference_is_current() -> Result<()> {
     let codex_manifest: CodexPluginHooksManifest = serde_json::from_str(&std::fs::read_to_string(
         root.join("codex/ast-codemap/hooks/hooks.json"),
     )?)?;
-    let codex_events: [(&str, &[MatcherGroup]); 10] = [
+    let codex_events: [(&str, &[MatcherGroup]); 8] = [
         ("PostCompact", &codex_manifest.hooks.post_compact),
         ("PostToolUse", &codex_manifest.hooks.post_tool_use),
         ("PreCompact", &codex_manifest.hooks.pre_compact),
         ("PreToolUse", &codex_manifest.hooks.pre_tool_use),
         ("SessionEnd", &codex_manifest.hooks.session_end),
         ("SessionStart", &codex_manifest.hooks.session_start),
-        ("Stop", &codex_manifest.hooks.stop),
         ("SubagentStart", &codex_manifest.hooks.subagent_start),
-        ("SubagentStop", &codex_manifest.hooks.subagent_stop),
         ("UserPromptSubmit", &codex_manifest.hooks.user_prompt_submit),
     ];
     for (event, groups) in codex_events {
@@ -4023,27 +4040,54 @@ fn docs_reference_is_current() -> Result<()> {
                 |m| format!("`{}`", m.replace('|', "\\|")),
             );
             for entry in &group.hooks {
-                if let HookHandlerConfig::Command {
-                    command,
-                    command_windows,
-                    async_,
-                    on_failure,
-                    timeout,
-                    ..
-                } = entry
-                {
-                    hook_rows.push(vec![
-                        "OpenAI Codex".to_string(),
-                        format!("`{event}`"),
-                        matcher.clone(),
-                        format_invocation(command, &[]),
-                        format_notes(
-                            *async_,
-                            command_windows.is_some(),
-                            *on_failure == Some(HookFailurePolicy::Block),
-                            timeout.map(|t| format!("{t}s")),
-                        ),
-                    ]);
+                match entry {
+                    HookHandlerConfig::Command {
+                        command,
+                        command_windows,
+                        async_,
+                        on_failure,
+                        timeout,
+                        ..
+                    } => {
+                        hook_rows.push(vec![
+                            "OpenAI Codex".to_string(),
+                            format!("`{event}`"),
+                            matcher.clone(),
+                            format_invocation(command, &[]),
+                            format_notes(
+                                *async_,
+                                command_windows.is_some(),
+                                *on_failure == Some(HookFailurePolicy::Block),
+                                timeout.map(|t| format!("{t}s")),
+                            ),
+                        ]);
+                    }
+                    HookHandlerConfig::McpTool {
+                        server,
+                        tool,
+                        input,
+                        on_failure,
+                        timeout,
+                        ..
+                    } => {
+                        let action = input
+                            .get("action")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("unknown");
+                        hook_rows.push(vec![
+                            "OpenAI Codex".to_string(),
+                            format!("`{event}`"),
+                            matcher.clone(),
+                            format!("`mcp_tool {server}/{tool} ({action})`"),
+                            format_notes(
+                                false,
+                                false,
+                                *on_failure == Some(HookFailurePolicy::Block),
+                                timeout.map(|t| format!("{t}s")),
+                            ),
+                        ]);
+                    }
+                    HookHandlerConfig::Prompt | HookHandlerConfig::Agent => {}
                 }
             }
         }
@@ -4094,7 +4138,76 @@ fn docs_reference_is_current() -> Result<()> {
         push_agy_direct(&mut hook_rows, "PreInvocation", &spec.pre_invocation);
         push_agy_direct(&mut hook_rows, "PostInvocation", &spec.post_invocation);
         push_agy_direct(&mut hook_rows, "SessionStart", &spec.session_start);
-        push_agy_direct(&mut hook_rows, "Stop", &spec.stop);
+    }
+
+    let hermes_manifest_raw = std::fs::read_to_string(root.join("hermes/ast-codemap/plugin.yaml"))?;
+    let mut section = "";
+    for raw_line in hermes_manifest_raw.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed == "provides_hooks:" {
+            section = "hooks";
+            continue;
+        }
+        if trimmed == "provides_middleware:" {
+            section = "middleware";
+            continue;
+        }
+        if !raw_line.starts_with(' ') && !trimmed.is_empty() {
+            section = "";
+            continue;
+        }
+        if let Some(item) = trimmed.strip_prefix("- ") {
+            if section == "hooks" {
+                let (matcher, invocation, notes) = match item {
+                    "pre_tool_call" => (
+                        "`write_file\\|patch\\|terminal\\|execute_code\\|search_files\\|delegate_task\\|mcp__*`",
+                        "`./scripts/codemap hook --agent hermes pre-edit`",
+                        "fail-closed `block` + divert",
+                    ),
+                    "transform_tool_result" => (
+                        "`write_file\\|patch\\|terminal\\|execute_code\\|mcp__*`",
+                        "`./scripts/codemap hook --agent hermes post-edit`",
+                        "appends diagnostics + emits event",
+                    ),
+                    "pre_llm_call" => (
+                        "—",
+                        "`./scripts/codemap hook --agent hermes user-prompt-submit`",
+                        "prompt + delegated-child context",
+                    ),
+                    "post_compaction" => (
+                        "—",
+                        "`./scripts/codemap hook --agent hermes post-compact`",
+                        "clears `hook_seen`",
+                    ),
+                    "on_session_start" => (
+                        "—",
+                        "`./scripts/codemap hook --agent hermes session-start`",
+                        "refreshes index briefing",
+                    ),
+                    "on_session_end" | "on_session_reset" => (
+                        "—",
+                        "`./scripts/codemap hook --agent hermes session-end`",
+                        "clears `hook_seen`",
+                    ),
+                    _ => ("—", "`hermes/ast-codemap/__init__.py`", "native hook"),
+                };
+                hook_rows.push(vec![
+                    "Nous Hermes Agent".to_string(),
+                    format!("`{item}`"),
+                    matcher.to_string(),
+                    invocation.to_string(),
+                    notes.to_string(),
+                ]);
+            } else if section == "middleware" {
+                hook_rows.push(vec![
+                    "Nous Hermes Agent".to_string(),
+                    format!("`middleware:{item}`"),
+                    "—".to_string(),
+                    "`hermes/ast-codemap/__init__.py`".to_string(),
+                    "native `PluginMiddleware`".to_string(),
+                ]);
+            }
+        }
     }
     expected.push(Generated {
         path: dir.join("_hooks_matrix.md"),
@@ -4483,11 +4596,28 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
     versioned_manifests.sort();
     json_manifests.sort();
 
-    if !versioned_manifests
-        .iter()
-        .any(|p| p == "hermes/ast-codemap/plugin.json")
+    for superseded in [
+        "hermes/ast-codemap/plugin.json",
+        "hermes/ast-codemap/mcp.json",
+    ] {
+        if root.join(superseded).exists() {
+            bail!("superseded Hermes portable manifest must not exist: {superseded}");
+        }
+    }
+    let hermes_yaml = std::fs::read_to_string(root.join("hermes/ast-codemap/plugin.yaml"))
+        .context("missing native hermes/ast-codemap/plugin.yaml")?;
+    if !hermes_yaml.contains("manifest_version: 2")
+        || !hermes_yaml.contains("api_version: 1")
+        || !hermes_yaml.contains(&format!("version: \"{version}\""))
     {
-        bail!("hermes/ast-codemap/plugin.json must be discovered and version-checked");
+        bail!(
+            "hermes/ast-codemap/plugin.yaml must declare manifest_version: 2, api_version: 1, and version: \"{version}\""
+        );
+    }
+    if !root.join("hermes/ast-codemap/__init__.py").is_file()
+        || !root.join("hermes/ast-codemap/desktop/plugin.js").is_file()
+    {
+        bail!("hermes/ast-codemap must provide __init__.py and desktop/plugin.js");
     }
     if !json_manifests
         .iter()
@@ -5904,7 +6034,10 @@ fn check_js_ts_source(
         allocator::Allocator,
         ast::{
             AstKind,
-            ast::{Argument, Expression, ObjectPropertyKind, PropertyKey, TSType, TSTypeName},
+            ast::{
+                Argument, AssignmentTarget, BindingPattern, Expression, ObjectPropertyKind,
+                PropertyKey, SimpleAssignmentTarget, TSType, TSTypeName, VariableDeclarationKind,
+            },
         },
         parser::Parser,
         semantic::SemanticBuilder,
@@ -5993,6 +6126,23 @@ fn check_js_ts_source(
         .with_build_nodes(true)
         .build(&ret.program)
         .semantic;
+    let mut as_const_bindings: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
+    let is_const_as_expr = |expr: &Expression<'_>| -> bool {
+        let candidate = match expr {
+            Expression::TSSatisfiesExpression(sat) => &sat.expression,
+            other => other,
+        };
+        matches!(
+            candidate,
+            Expression::TSAsExpression(as_expr)
+                if matches!(
+                    &as_expr.type_annotation,
+                    TSType::TSTypeReference(tr)
+                        if matches!(&tr.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
+                )
+        )
+    };
     for node in semantic.nodes().iter() {
         match node.kind() {
             AstKind::TSTypePredicate(pred) => {
@@ -6011,6 +6161,78 @@ fn check_js_ts_source(
                         line,
                         format!("{rel}:{line}: type assertion `as T` disallowed"),
                     ));
+                } else {
+                    let mut parent_id = semantic.nodes().parent_id(node.id());
+                    if matches!(
+                        semantic.nodes().kind(parent_id),
+                        AstKind::TSSatisfiesExpression(_)
+                    ) {
+                        parent_id = semantic.nodes().parent_id(parent_id);
+                    }
+                    match semantic.nodes().kind(parent_id) {
+                        AstKind::VariableDeclarator(decl) => {
+                            let decl_parent = semantic.nodes().parent_id(parent_id);
+                            if let AstKind::VariableDeclaration(var_decl) =
+                                semantic.nodes().kind(decl_parent)
+                            {
+                                let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                                if var_decl.kind != VariableDeclarationKind::Const {
+                                    findings.push((
+                                        line,
+                                        format!(
+                                            "{rel}:{line}: `as const` on mutable binding disallowed"
+                                        ),
+                                    ));
+                                } else {
+                                    let is_module_level =
+                                        semantic.nodes().get_node(decl_parent).scope_id()
+                                            == semantic.scoping().root_scope_id();
+                                    if !is_module_level {
+                                        findings.push((
+                                            line,
+                                            format!(
+                                                "{rel}:{line}: non-module-level `as const` binding disallowed"
+                                            ),
+                                        ));
+                                    } else if let BindingPattern::BindingIdentifier(id) = &decl.id {
+                                        as_const_bindings.insert(id.name.to_string());
+                                    }
+                                }
+                            }
+                        }
+                        AstKind::ReturnStatement(_) => {
+                            if !matches!(&as_expr.expression, Expression::ArrayExpression(_)) {
+                                let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                                findings.push((
+                                    line,
+                                    format!(
+                                        "{rel}:{line}: return `as const` is allowed only for tuple returns"
+                                    ),
+                                ));
+                            }
+                        }
+                        AstKind::ArrowFunctionExpression(_) => {
+                            if !matches!(&as_expr.expression, Expression::ArrayExpression(_)) {
+                                let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                                findings.push((
+                                    line,
+                                    format!(
+                                        "{rel}:{line}: `as const` is allowed only on module-level lists/tables and tuple returns"
+                                    ),
+                                ));
+                            }
+                        }
+                        AstKind::CallExpression(_) | AstKind::ObjectProperty(_) => {}
+                        _ => {
+                            let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                            findings.push((
+                                line,
+                                format!(
+                                    "{rel}:{line}: `as const` is allowed only on module-level lists/tables and tuple returns"
+                                ),
+                            ));
+                        }
+                    }
                 }
             }
             AstKind::TSTypeAssertion(ta) => {
@@ -6029,14 +6251,10 @@ fn check_js_ts_source(
             }
             AstKind::VariableDeclarator(decl) => {
                 if decl.type_annotation.is_some()
-                    && let Some(Expression::TSAsExpression(as_expr)) = &decl.init
-                    && matches!(
-                        &as_expr.type_annotation,
-                        TSType::TSTypeReference(tr)
-                            if matches!(&tr.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
-                    )
+                    && let Some(init) = &decl.init
+                    && is_const_as_expr(init)
                 {
-                    let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                    let line = lines.line_of(usize::try_from(decl.span.start)?);
                     findings.push((
                         line,
                         format!("{rel}:{line}: redundant `as const` on annotated variable"),
@@ -6044,14 +6262,8 @@ fn check_js_ts_source(
                 }
             }
             AstKind::ObjectProperty(prop) => {
-                if let Expression::TSAsExpression(as_expr) = &prop.value
-                    && matches!(
-                        &as_expr.type_annotation,
-                        TSType::TSTypeReference(tr)
-                            if matches!(&tr.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
-                    )
-                {
-                    let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                if is_const_as_expr(&prop.value) {
+                    let line = lines.line_of(usize::try_from(prop.span.start)?);
                     findings.push((
                         line,
                         format!(
@@ -6081,12 +6293,17 @@ fn check_js_ts_source(
                     }
                 }
                 for arg in &call.arguments {
-                    if let Argument::TSAsExpression(as_expr) = arg
-                        && let TSType::TSTypeReference(tr) = &as_expr.type_annotation
-                        && let TSTypeName::IdentifierReference(id) = &tr.type_name
-                        && id.name == "const"
-                    {
-                        let line = lines.line_of(usize::try_from(as_expr.span.start)?);
+                    let is_const_arg = match arg {
+                        Argument::TSAsExpression(as_expr) => matches!(
+                            &as_expr.type_annotation,
+                            TSType::TSTypeReference(tr)
+                                if matches!(&tr.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
+                        ),
+                        Argument::TSSatisfiesExpression(sat) => is_const_as_expr(&sat.expression),
+                        _ => false,
+                    };
+                    if is_const_arg {
+                        let line = lines.line_of(usize::try_from(call.span.start)?);
                         findings.push((
                             line,
                             format!("{rel}:{line}: inline `as const` in call argument"),
@@ -6116,6 +6333,94 @@ fn check_js_ts_source(
                 findings.push((line, format!("{rel}:{line}: regex literal disallowed")));
             }
             _ => {}
+        }
+    }
+    if !as_const_bindings.is_empty() {
+        for node in semantic.nodes().iter() {
+            match node.kind() {
+                AstKind::AssignmentExpression(assign) => {
+                    let mutated = match &assign.left {
+                        AssignmentTarget::StaticMemberExpression(member) => match &member.object {
+                            Expression::Identifier(id) => Some(id.name.as_str()),
+                            _ => None,
+                        },
+                        AssignmentTarget::ComputedMemberExpression(member) => {
+                            match &member.object {
+                                Expression::Identifier(id) => Some(id.name.as_str()),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(name) = mutated
+                        && as_const_bindings.contains(name)
+                    {
+                        let line = lines.line_of(usize::try_from(assign.span.start)?);
+                        findings.push((
+                            line,
+                            format!(
+                                "{rel}:{line}: mutating `as const` binding `{name}` disallowed"
+                            ),
+                        ));
+                    }
+                }
+                AstKind::UpdateExpression(update) => {
+                    let mutated = match &update.argument {
+                        SimpleAssignmentTarget::StaticMemberExpression(member) => {
+                            match &member.object {
+                                Expression::Identifier(id) => Some(id.name.as_str()),
+                                _ => None,
+                            }
+                        }
+                        SimpleAssignmentTarget::ComputedMemberExpression(member) => {
+                            match &member.object {
+                                Expression::Identifier(id) => Some(id.name.as_str()),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(name) = mutated
+                        && as_const_bindings.contains(name)
+                    {
+                        let line = lines.line_of(usize::try_from(update.span.start)?);
+                        findings.push((
+                            line,
+                            format!(
+                                "{rel}:{line}: mutating `as const` binding `{name}` disallowed"
+                            ),
+                        ));
+                    }
+                }
+                AstKind::CallExpression(call) => {
+                    if let Expression::StaticMemberExpression(member) = &call.callee
+                        && let Expression::Identifier(id) = &member.object
+                        && as_const_bindings.contains(id.name.as_str())
+                        && matches!(
+                            member.property.name.as_str(),
+                            "push"
+                                | "pop"
+                                | "shift"
+                                | "unshift"
+                                | "splice"
+                                | "sort"
+                                | "reverse"
+                                | "fill"
+                                | "copyWithin"
+                        )
+                    {
+                        let line = lines.line_of(usize::try_from(call.span.start)?);
+                        findings.push((
+                            line,
+                            format!(
+                                "{rel}:{line}: mutating `as const` binding `{}` via `.{}()` disallowed",
+                                id.name, member.property.name
+                            ),
+                        ));
+                    }
+                }
+                _ => {}
+            }
         }
     }
     findings.sort_by_key(|(line, _)| *line);
@@ -6201,6 +6506,25 @@ fn verify_oxlintrc_native_rules(path: &Path) -> Result<()> {
     if !props.contains("\"globalThis\"") || !props.contains("\"RegExp\"") {
         bail!(".oxlintrc.json eslint/no-restricted-properties must ban globalThis.RegExp");
     }
+    let has_ts_no_unsafe = cfg.overrides.iter().any(|ov| {
+        ov.files.iter().any(|f| f == "**/*.{ts,mts,tsx,astro}")
+            && [
+                "typescript/no-unsafe-argument",
+                "typescript/no-unsafe-assignment",
+                "typescript/no-unsafe-call",
+                "typescript/no-unsafe-member-access",
+                "typescript/no-unsafe-return",
+            ]
+            .iter()
+            .all(|rule| {
+                ov.rules.get(*rule) == Some(&serde_json::Value::String("error".to_string()))
+            })
+    });
+    if !has_ts_no_unsafe {
+        bail!(
+            ".oxlintrc.json must enforce all five typescript/no-unsafe-* rules on **/*.{{ts,mts,tsx,astro}}"
+        );
+    }
     let has_astro_random = cfg.overrides.iter().any(|ov| {
         ov.files.iter().any(|f| f == "**/*.astro")
             && ov
@@ -6279,6 +6603,9 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
         r#"export const viaRef = ajv.compile<{ count: number }>({ $ref: "defs#/definitions/Count" });"#,
         "export const viaGenerated = ajv.compile<{ count: number }>(generated);",
         r#"export const LEVELS = ["low", "high"] as const;"#,
+        r#"export const SHAPED = ["low", "high"] as const satisfies readonly string[];"#,
+        r#"export function pair() { return ["a", 1] as const; }"#,
+        r#"export const arrowPair = () => ["a", 1] as const;"#,
         "export type Loaded = Awaited<ReturnType<typeof load>>;",
         "export type First = Parameters<typeof load>;",
         "export type Value = Awaited<typeof pending>;",
@@ -6486,6 +6813,22 @@ fn js_ts_restricted_syntax_rejects_escape_hatches_aliases_and_casts() -> Result<
         (
             "const o = { kind: \"command\" as const };\n",
             "property `as const`",
+        ),
+        (
+            "let xs = [\"a\"] as const;\n",
+            "`as const` on mutable binding disallowed",
+        ),
+        (
+            "function f() { const local = [\"a\"] as const; return local; }\n",
+            "non-module-level `as const` binding disallowed",
+        ),
+        (
+            "const xs = [\"a\"] as const; xs.push(\"b\");\n",
+            "mutating `as const` binding `xs` via `.push()` disallowed",
+        ),
+        (
+            "const obj = { count: 1 } as const; obj.count = 2;\n",
+            "mutating `as const` binding `obj` disallowed",
         ),
         (
             "const v = ajv.compile<Foo>({ type: \"object\" });\n",
@@ -9528,6 +9871,20 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             }
         }
     }
+    let root_pkg_raw = std::fs::read_to_string(root.join("package.json"))?;
+    if root_pkg_raw.contains("tsrs ") && root_pkg_raw.contains("--fast") {
+        violations.push("package.json: `tsrs --fast` escape hatch disallowed".to_string());
+    }
+    let gitignore_raw = std::fs::read_to_string(root.join(".gitignore"))?;
+    if !gitignore_raw.lines().any(|line| line.trim() == ".scratch/") {
+        violations.push(".gitignore must ignore `.scratch/`".to_string());
+    }
+    for hook_path in [".githooks/pre-commit", ".githooks/pre-push"] {
+        let hook_raw = std::fs::read_to_string(root.join(hook_path))?;
+        if !hook_raw.contains(".scratch") {
+            violations.push(format!("{hook_path} must clean `.scratch` contents"));
+        }
+    }
     let schemas_pkg_raw = std::fs::read_to_string(root.join("schemas/package.json"))?;
     if schemas_pkg_raw.contains("\"typescript\"") {
         violations.push("schemas/package.json must not declare typescript".to_string());
@@ -11186,8 +11543,7 @@ fn shell_and_mcp_escape_hatches_fail_closed_across_hooks() -> Result<()> {
 }
 
 #[test]
-fn post_tool_use_catches_unnamed_writes_and_stop_blocks_dirty_violations_across_harnesses()
--> Result<()> {
+fn post_tool_use_catches_unnamed_writes_and_no_agent_has_a_stop_hook() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;
     f.json::<serde_json::Value>(&["index"])?;
@@ -11218,71 +11574,16 @@ fn post_tool_use_catches_unnamed_writes_and_stop_blocks_dirty_violations_across_
         bail!("REPL PostToolUse must block on unnamed disk violation: {repl_json}");
     }
 
-    let claude_stop = f
-        .claude_hook(
-            "stop",
-            &serde_json::json!({
-                "session_id": "s-stop",
-                "transcript_path": "/t",
-                "cwd": root,
-                "hook_event_name": "Stop",
-                "stop_hook_active": false
-            }),
-        )?
-        .ok_or_else(|| anyhow!("Claude Stop must block dirty working-tree violation"))?;
-    let claude_stop_json = serde_json::to_string(&claude_stop)?;
-    if !claude_stop_json.contains("\"block\"") || !claude_stop_json.contains("does_not_exist_repl")
-    {
-        bail!("Claude Stop missed dirty violation: {claude_stop_json}");
-    }
-    let claude_stop_active = f.claude_hook(
-        "stop",
-        &serde_json::json!({
-            "session_id": "s-stop",
-            "transcript_path": "/t",
-            "cwd": root,
-            "hook_event_name": "Stop",
-            "stop_hook_active": true
-        }),
-    )?;
-    if claude_stop_active.is_some() {
-        bail!("Claude Stop with stop_hook_active=true must not loop: {claude_stop_active:?}");
-    }
-
-    let codex_stop = f.codemap(
-        &["hook", "--agent", "codex", "stop"],
-        &serde_json::to_string(&serde_json::json!({
-            "session_id": "s-stop-codex",
-            "turn_id": "t1",
-            "transcript_path": null,
-            "cwd": root,
-            "hook_event_name": "Stop",
-            "model": "gpt-5.4",
-            "permission_mode": "default",
-            "last_assistant_message": null,
-            "stop_hook_active": false
-        }))?,
-    )?;
-    let codex_stop_text = String::from_utf8(codex_stop.stdout)?;
-    if !codex_stop_text.contains("\"block\"") || !codex_stop_text.contains("does_not_exist_repl") {
-        bail!("Codex Stop missed dirty violation: {codex_stop_text}");
-    }
-
-    let agy_stop = f.codemap(
-        &["hook", "--agent", "antigravity", "stop"],
-        &serde_json::to_string(&serde_json::json!({
-            "hookEventName": "Stop",
-            "cwd": root,
-            "conversationId": "c-stop-agy",
-            "executionNum": 1,
-            "terminationReason": "NO_TOOL_CALL",
-            "fullyIdle": true,
-            "continuationActive": false
-        }))?,
-    )?;
-    let agy_stop_text = String::from_utf8(agy_stop.stdout)?;
-    if !agy_stop_text.contains("\"continue\"") || !agy_stop_text.contains("does_not_exist_repl") {
-        bail!("Antigravity Stop missed dirty violation: {agy_stop_text}");
+    for agent in ["claude", "codex", "antigravity"] {
+        for action in ["stop", "subagent-stop"] {
+            let out = f.codemap(&["hook", "--agent", agent, action], "{}")?;
+            let stderr = String::from_utf8(out.stderr)?;
+            if out.status.code() != Some(2)
+                || !stderr.contains(&format!("invalid value '{action}' for '<ACTION>'"))
+            {
+                bail!("codemap hook --agent {agent} {action} must not exist: {stderr}");
+            }
+        }
     }
     Ok(())
 }
@@ -11766,268 +12067,6 @@ fn nextjs_app_router_exports_and_route_props_avoid_false_duplicate_blocks() -> R
 }
 
 #[test]
-fn antigravity_stop_scopes_to_current_turn_edits_and_termination_reason() -> Result<()> {
-    let f = typescript()?;
-    let root = f.root()?;
-    f.json::<serde_json::Value>(&["index"])?;
-
-    f.write(
-        "src/other_session_broken.ts",
-        "import { missing } from \"./other_session_missing\";\nexport const broken = missing;\n",
-    )?;
-    f.write("src/clean_turn.ts", "export const cleanTurnValue = 42;\n")?;
-
-    let cancelled = f.codemap(
-        &["hook", "--agent", "antigravity", "stop"],
-        &serde_json::to_string(&serde_json::json!({
-            "hookEventName": "Stop",
-            "cwd": root,
-            "conversationId": "c-stop-scope",
-            "terminationReason": "USER_CANCELLED",
-            "continuationActive": false
-        }))?,
-    )?;
-    let cancelled_text = String::from_utf8(cancelled.stdout)?;
-    if cancelled_text.contains("\"continue\"") {
-        bail!("non-NO_TOOL_CALL termination must not block: {cancelled_text}");
-    }
-
-    let logs = tempfile::tempdir()?;
-    let transcript = logs.path().join("transcript.jsonl");
-    let full_transcript = logs.path().join("transcript_full.jsonl");
-
-    let readonly_lines = [
-        serde_json::json!({
-            "step_index": 0,
-            "type": "USER_INPUT",
-            "content": "earlier turn"
-        }),
-        serde_json::json!({
-            "step_index": 1,
-            "type": "PLANNER_RESPONSE",
-            "tool_calls": [
-                {
-                    "name": "write_file",
-                    "args": {
-                        "Path": serde_json::to_string(&root.join("src/other_session_broken.ts").display().to_string())?
-                    }
-                }
-            ]
-        }),
-        serde_json::json!({
-            "step_index": 2,
-            "type": "USER_INPUT",
-            "content": "read-only diagnostic question"
-        }),
-        serde_json::json!({
-            "step_index": 3,
-            "type": "PLANNER_RESPONSE",
-            "tool_calls": [
-                {
-                    "name": "read_file",
-                    "args": {
-                        "Path": serde_json::to_string(&root.join("src/clean_turn.ts").display().to_string())?
-                    }
-                },
-                {
-                    "name": "run_command",
-                    "args": {
-                        "CommandLine": serde_json::to_string("git status -sb")?
-                    }
-                }
-            ]
-        }),
-    ];
-    std::fs::write(
-        &transcript,
-        readonly_lines
-            .iter()
-            .map(serde_json::to_string)
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .join("\n"),
-    )?;
-    let readonly_stop = f.codemap(
-        &["hook", "--agent", "antigravity", "stop"],
-        &serde_json::to_string(&serde_json::json!({
-            "hookEventName": "Stop",
-            "cwd": root,
-            "conversationId": "c-stop-scope",
-            "transcriptPath": transcript,
-            "terminationReason": "NO_TOOL_CALL",
-            "continuationActive": false
-        }))?,
-    )?;
-    let readonly_text = String::from_utf8(readonly_stop.stdout)?;
-    if readonly_text.contains("\"continue\"") {
-        bail!("read-only turn must not be blocked by dirty files: {readonly_text}");
-    }
-
-    let clean_turn_lines = [
-        serde_json::json!({
-            "step_index": 10,
-            "type": "CHECKPOINT",
-            "content": "compacted"
-        }),
-        serde_json::json!({
-            "step_index": 11,
-            "type": "PLANNER_RESPONSE",
-            "tool_calls": [
-                {
-                    "name": "edit_file",
-                    "args": {
-                        "Path": serde_json::to_string(&root.join("src/clean_turn.ts").display().to_string())?
-                    }
-                }
-            ]
-        }),
-    ];
-    std::fs::write(
-        &transcript,
-        clean_turn_lines
-            .iter()
-            .map(serde_json::to_string)
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .join("\n"),
-    )?;
-    let clean_stop = f.codemap(
-        &["hook", "--agent", "antigravity", "stop"],
-        &serde_json::to_string(&serde_json::json!({
-            "hookEventName": "Stop",
-            "cwd": root,
-            "conversationId": "c-stop-scope",
-            "transcriptPath": transcript,
-            "terminationReason": "NO_TOOL_CALL",
-            "continuationActive": false
-        }))?,
-    )?;
-    let clean_text = String::from_utf8(clean_stop.stdout)?;
-    if clean_text.contains("\"continue\"") {
-        bail!("turn editing only clean file must ignore unrelated dirty file: {clean_text}");
-    }
-
-    f.write(
-        "src/turn_broken.ts",
-        "import { nope } from \"./turn_missing\";\nexport const brokenTurn = nope;\n",
-    )?;
-    let broken_turn_lines = [
-        serde_json::json!({
-            "step_index": 20,
-            "type": "USER_INPUT",
-            "content": "edit src/turn_broken.ts"
-        }),
-        serde_json::json!({
-            "step_index": 21,
-            "type": "PLANNER_RESPONSE",
-            "tool_calls": [
-                {
-                    "name": "write_file",
-                    "args": {
-                        "Path": serde_json::to_string(&root.join("src/turn_broken.ts").display().to_string())?
-                    }
-                }
-            ]
-        }),
-    ];
-    std::fs::write(
-        &transcript,
-        broken_turn_lines
-            .iter()
-            .map(serde_json::to_string)
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .join("\n"),
-    )?;
-    let broken_stop = f.codemap(
-        &["hook", "--agent", "antigravity", "stop"],
-        &serde_json::to_string(&serde_json::json!({
-            "hookEventName": "Stop",
-            "cwd": root,
-            "conversationId": "c-stop-scope",
-            "transcriptPath": transcript,
-            "terminationReason": "NO_TOOL_CALL",
-            "continuationActive": false
-        }))?,
-    )?;
-    let broken_text = String::from_utf8(broken_stop.stdout)?;
-    if !broken_text.contains("\"continue\"")
-        || !broken_text.contains("turn_missing")
-        || broken_text.contains("other_session_missing")
-    {
-        bail!("scoped Stop must block only current turn's broken file: {broken_text}");
-    }
-
-    let truncated_lines = [
-        serde_json::json!({
-            "step_index": 30,
-            "type": "USER_INPUT",
-            "content": "shell write"
-        }),
-        serde_json::json!({
-            "step_index": 31,
-            "type": "PLANNER_RESPONSE",
-            "truncated_fields": ["tool_calls"],
-            "tool_calls": [
-                {
-                    "name": "run_command",
-                    "args": {
-                        "CommandLine": "\"echo hi\n<truncated 100 bytes>"
-                    }
-                }
-            ]
-        }),
-    ];
-    let full_lines = [serde_json::json!({
-        "step_index": 31,
-        "type": "PLANNER_RESPONSE",
-        "tool_calls": [
-            {
-                "name": "run_command",
-                "args": {
-                    "CommandLine": serde_json::to_string("echo 'export const x = 1;' > src/turn_broken.ts")?
-                }
-            }
-        ]
-    })];
-    std::fs::write(
-        &transcript,
-        truncated_lines
-            .iter()
-            .map(serde_json::to_string)
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .join("\n"),
-    )?;
-    std::fs::write(
-        &full_transcript,
-        full_lines
-            .iter()
-            .map(serde_json::to_string)
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .join("\n"),
-    )?;
-    let hydrated_stop = f.codemap(
-        &["hook", "--agent", "antigravity", "stop"],
-        &serde_json::to_string(&serde_json::json!({
-            "hookEventName": "Stop",
-            "cwd": root,
-            "conversationId": "c-stop-scope",
-            "transcriptPath": transcript,
-            "terminationReason": "NO_TOOL_CALL",
-            "continuationActive": false
-        }))?,
-    )?;
-    let hydrated_text = String::from_utf8(hydrated_stop.stdout)?;
-    if !hydrated_text.contains("\"continue\"") || !hydrated_text.contains("turn_missing") {
-        bail!("hydrated transcript_full.jsonl shell target must block: {hydrated_text}");
-    }
-
-    let cli_check = f.codemap(&["--json", "check"], "")?;
-    let cli_text = String::from_utf8(cli_check.stdout)?;
-    if cli_check.status.success() || !cli_text.contains("other_session_missing") {
-        bail!("codemap check CLI must still check full working tree: {cli_text}");
-    }
-    Ok(())
-}
-
-#[test]
 fn transitive_runtime_boundaries_catch_multi_hop_leaks_and_allow_type_only() -> Result<()> {
     let f = Fixture::new()?;
     f.write(
@@ -12180,51 +12219,6 @@ fn transitive_runtime_boundaries_catch_multi_hop_leaks_and_allow_type_only() -> 
         || !check_text.contains(expected_chain)
     {
         bail!("codemap check missed transitive runtime boundary: {check_text}");
-    }
-
-    let logs = tempfile::tempdir()?;
-    let transcript = logs.path().join("transcript.jsonl");
-    let stop_lines = [
-        serde_json::json!({
-            "step_index": 0,
-            "type": "USER_INPUT",
-            "content": "update engine"
-        }),
-        serde_json::json!({
-            "step_index": 1,
-            "type": "PLANNER_RESPONSE",
-            "tool_calls": [
-                {
-                    "name": "edit_file",
-                    "args": {
-                        "Path": serde_json::to_string(&root.join("src/engines/list-up-v12.ts").display().to_string())?
-                    }
-                }
-            ]
-        }),
-    ];
-    std::fs::write(
-        &transcript,
-        stop_lines
-            .iter()
-            .map(serde_json::to_string)
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .join("\n"),
-    )?;
-    let stop = f.codemap(
-        &["hook", "--agent", "antigravity", "stop"],
-        &serde_json::to_string(&serde_json::json!({
-            "hookEventName": "Stop",
-            "cwd": root,
-            "conversationId": "c-trans",
-            "transcriptPath": transcript,
-            "terminationReason": "NO_TOOL_CALL",
-            "continuationActive": false
-        }))?,
-    )?;
-    let stop_text = String::from_utf8(stop.stdout)?;
-    if !stop_text.contains("\"continue\"") || !stop_text.contains(expected_chain) {
-        bail!("Antigravity Stop scoped to intermediate hop must report chain: {stop_text}");
     }
 
     f.write(
@@ -12778,6 +12772,692 @@ fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
     let check_out = String::from_utf8_lossy(&check.stdout);
     if check.status.success() || !check_out.contains(re_export) {
         bail!("codemap check must fail on a re-export on disk: {check_out}");
+    }
+    Ok(())
+}
+
+#[test]
+fn hermes_antigravity_claude_and_codex_sdk_hook_extensions_work_end_to_end() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let artifacts = TempDir::new()?;
+
+    let claude_fork = f.codemap(
+        &["hook", "session-start"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "SessionStart",
+            "session_id": "s-fork",
+            "transcript_path": "/tmp/t",
+            "cwd": root,
+            "source": "fork"
+        }))?,
+    )?;
+    if !claude_fork.status.success() {
+        bail!(
+            "Claude SessionStart fork failed: {}",
+            String::from_utf8_lossy(&claude_fork.stderr)
+        );
+    }
+
+    let claude_expand = f.codemap(
+        &["hook", "user-prompt-expansion"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "UserPromptExpansion",
+            "expansion_type": "slash_command",
+            "session_id": "s-exp",
+            "transcript_path": "/tmp/t",
+            "cwd": root,
+            "command_name": "audit",
+            "command_args": "src/a.ts",
+            "prompt": "Check twice"
+        }))?,
+    )?;
+    let expand_out = String::from_utf8(claude_expand.stdout)?;
+    if !claude_expand.status.success()
+        || !expand_out.contains("UserPromptExpansion")
+        || !expand_out.contains("src/a.ts")
+    {
+        bail!("Claude UserPromptExpansion failed: {expand_out}");
+    }
+
+    let claude_ask = f.codemap(
+        &["hook", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s-ask",
+            "transcript_path": "/tmp/t",
+            "cwd": root,
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "tu-ask",
+            "tool_input": {
+                "questions": [{
+                    "question": "Should we update src/a.ts?",
+                    "header": "Target",
+                    "options": [
+                        { "label": "Yes", "description": "Edit src/a.ts" },
+                        { "label": "No", "description": "Skip" }
+                    ],
+                    "multiSelect": false
+                }]
+            }
+        }))?,
+    )?;
+    let ask_out = String::from_utf8(claude_ask.stdout)?;
+    if !claude_ask.status.success() || !ask_out.contains("src/a.ts") {
+        bail!("Claude AskUserQuestion PreToolUse failed: {ask_out}");
+    }
+
+    let claude_workflow = f.codemap(
+        &["hook", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s-wf",
+            "transcript_path": "/tmp/t",
+            "cwd": root,
+            "tool_name": "Workflow",
+            "tool_use_id": "tu-wf",
+            "tool_input": {
+                "name": "audit-a",
+                "script": "inspect src/a.ts"
+            }
+        }))?,
+    )?;
+    let wf_out = String::from_utf8(claude_workflow.stdout)?;
+    if !claude_workflow.status.success() || !wf_out.contains("src/a.ts") {
+        bail!("Claude Workflow PreToolUse failed: {wf_out}");
+    }
+
+    let codex_fork = f.codemap(
+        &["hook", "--agent", "codex", "session-start"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "SessionStart",
+            "session_id": "thr-fork",
+            "cwd": root,
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "source": "fork",
+            "transcript_path": null
+        }))?,
+    )?;
+    if !codex_fork.status.success() {
+        bail!(
+            "Codex SessionStart fork failed: {}",
+            String::from_utf8_lossy(&codex_fork.stderr)
+        );
+    }
+
+    let codex_spawn = f.codemap(
+        &["hook", "--agent", "codex", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "thr-spawn",
+            "turn_id": "turn-1",
+            "cwd": root,
+            "workspace_cwd": root,
+            "model": "gpt-5.4",
+            "permission_mode": "default",
+            "tool_name": "spawn_agent",
+            "tool_use_id": "tu-spawn",
+            "tool_input": { "message": "Inspect src/a.ts" },
+            "transcript_path": null
+        }))?,
+    )?;
+    let spawn_out = String::from_utf8(codex_spawn.stdout)?;
+    if !codex_spawn.status.success() || !spawn_out.contains("src/a.ts") {
+        bail!("Codex spawn_agent PreToolUse failed: {spawn_out}");
+    }
+
+    let agy_sub = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-sub",
+            "rootConversationId": "conv-sub",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-sub",
+                "name": "invoke_subagent",
+                "args": {
+                    "TypeName": "research",
+                    "Role": "Codebase Researcher",
+                    "Prompt": "Inspect src/a.ts"
+                }
+            }
+        }))?,
+    )?;
+    let agy_sub_out: AntigravityPreToolUseOutput = serde_json::from_slice(&agy_sub.stdout)?;
+    if !matches!(
+        agy_sub_out.decision,
+        Some(AntigravityPreToolUseDecision::Allow)
+    ) {
+        bail!("Antigravity invoke_subagent valid call must allow: {agy_sub_out:?}");
+    }
+    let agy_drain = f.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": root,
+            "conversationId": "conv-sub",
+            "rootConversationId": "conv-sub",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 1,
+            "initialNumSteps": 1
+        }))?,
+    )?;
+    let agy_drain_text = String::from_utf8(agy_drain.stdout)?;
+    if !agy_drain.status.success() || !agy_drain_text.contains("src/a.ts") {
+        bail!(
+            "Antigravity invoke_subagent must queue owner context for PostInvocation: {agy_drain_text}"
+        );
+    }
+    let agy_sub_bad = f.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": root,
+            "conversationId": "conv-sub",
+            "stepIdx": 2,
+            "toolCall": {
+                "id": "call-sub-bad",
+                "name": "invoke_subagent",
+                "args": { "Role": "Missing TypeName and Prompt" }
+            }
+        }))?,
+    )?;
+    let agy_sub_bad_out: AntigravityPreToolUseOutput = serde_json::from_slice(&agy_sub_bad.stdout)?;
+    if !matches!(
+        agy_sub_bad_out.decision,
+        Some(AntigravityPreToolUseDecision::Deny)
+    ) {
+        bail!(
+            "Antigravity malformed invoke_subagent must fail closed with deny: {agy_sub_bad_out:?}"
+        );
+    }
+
+    let hermes_start = f.codemap(
+        &["hook", "--agent", "hermes", "session-start"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "session_id": "hermes-1"
+        }))?,
+    )?;
+    let hermes_start_text = String::from_utf8(hermes_start.stdout)?;
+    if !hermes_start.status.success() || !hermes_start_text.contains("codemap_repo_map") {
+        bail!("Hermes session-start failed: {hermes_start_text}");
+    }
+    let hermes_pre_llm = f.codemap(
+        &["hook", "--agent", "hermes", "user-prompt-submit"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "session_id": "hermes-1",
+            "user_message": "Inspect src/a.ts",
+            "in_delegated_child": true,
+            "is_first_turn": true
+        }))?,
+    )?;
+    let hermes_pre_llm_text = String::from_utf8(hermes_pre_llm.stdout)?;
+    if !hermes_pre_llm.status.success()
+        || !hermes_pre_llm_text.contains("delegated_child")
+        || !hermes_pre_llm_text.contains("src/a.ts")
+    {
+        bail!("Hermes pre_llm_call failed: {hermes_pre_llm_text}");
+    }
+    let hermes_dup = f.codemap(
+        &["hook", "--agent", "hermes", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "session_id": "hermes-1",
+            "tool_name": "write_file",
+            "args": {
+                "path": "src/dup_twice.ts",
+                "content": "export function twice(n: number) { return n * 2; }\n"
+            }
+        }))?,
+    )?;
+    let hermes_dup_text = String::from_utf8(hermes_dup.stdout)?;
+    if !hermes_dup.status.success()
+        || !hermes_dup_text.contains("\"action\":\"block\"")
+        || !hermes_dup_text.contains("codemap/duplicate-symbol")
+    {
+        bail!("Hermes pre-edit must block duplicate write: {hermes_dup_text}");
+    }
+    let hermes_py_write = f.codemap(
+        &["hook", "--agent", "hermes", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "cwd": root,
+            "session_id": "hermes-1",
+            "tool_name": "execute_code",
+            "args": {
+                "code": "open('src/ui/bad.ts', 'w').write('import { query } from \"../db/query\";\\nexport const x = query;\\n')"
+            }
+        }))?,
+    )?;
+    let hermes_py_text = String::from_utf8(hermes_py_write.stdout)?;
+    if !hermes_py_write.status.success()
+        || !hermes_py_text.contains("\"action\":\"block\"")
+        || !hermes_py_text.contains("codemap/boundary")
+    {
+        bail!("Hermes execute_code AST write gate must block boundary violation: {hermes_py_text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn antigravity_multi_workspace_deleted_cwd_falls_back_routes_targets_and_debounces() -> Result<()> {
+    let repo_b = typescript()?;
+    let root_b = repo_b.root()?;
+    let scratch_parent = TempDir::new()?;
+    let deleted_a = scratch_parent.path().join("deleted-workspace-a");
+    let deleted_a_str = deleted_a
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("deleted path not utf-8"))?
+        .to_string();
+    let artifacts = TempDir::new()?;
+
+    let start = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "session-start"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "SessionStart",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+        }))?,
+    )?;
+    if !start.status.success() {
+        bail!(
+            "multi-workspace session-start failed: {}",
+            String::from_utf8_lossy(&start.stderr)
+        );
+    }
+    let start_out: AntigravitySessionStartOutput = serde_json::from_slice(&start.stdout)?;
+    let start_msg = match start_out.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => bail!("expected SessionStart briefing for workspace B, got {other:?}"),
+    };
+    if !start_msg.contains("codemap indexed")
+        || !start_msg.contains(&deleted_a_str)
+        || start_msg.contains("codemap hook failed")
+    {
+        bail!("SessionStart did not fall back cleanly to workspace B: {start_msg}");
+    }
+
+    for (inv_num, init_steps) in [(0, 1), (1, 2), (0, 4)] {
+        let pre_inv = repo_b.codemap(
+            &["hook", "--agent", "antigravity", "pre-invocation"],
+            &serde_json::to_string(&serde_json::json!({
+                "hookEventName": "PreInvocation",
+                "cwd": deleted_a_str,
+                "workspacePaths": [deleted_a_str, root_b],
+                "conversationId": "conv-multi-ws",
+                "artifactDirectoryPath": artifacts.path(),
+                "invocationNum": inv_num,
+                "initialNumSteps": init_steps,
+            }))?,
+        )?;
+        let pre_out: AntigravityPreInvocationOutput = serde_json::from_slice(&pre_inv.stdout)?;
+        if !pre_out.inject_steps.is_empty() {
+            bail!(
+                "PreInvocation({inv_num},{init_steps}) must debounce without error spam: {pre_out:?}"
+            );
+        }
+    }
+
+    let post_inv = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 1,
+            "initialNumSteps": 4,
+        }))?,
+    )?;
+    let post_inv_out: AntigravityPostInvocationOutput = serde_json::from_slice(&post_inv.stdout)?;
+    if !post_inv_out.inject_steps.is_empty() {
+        bail!("PostInvocation must not touch SQLite or emit errors: {post_inv_out:?}");
+    }
+
+    let bad_target = PathBuf::from(&root_b).join("src/ui/cross_ws_bad.ts");
+    let pre_deny = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 5,
+            "toolCall": {
+                "id": "call-bad-b",
+                "name": "write_file",
+                "args": {
+                    "Path": bad_target,
+                    "Content": "import { query } from \"../db/query\";\nexport const leaked = query;\n"
+                }
+            }
+        }))?,
+    )?;
+    let pre_deny_out: AntigravityPreToolUseOutput = serde_json::from_slice(&pre_deny.stdout)?;
+    if pre_deny_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !pre_deny_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("ui-no-db")
+    {
+        bail!("boundary violation in workspace B must be denied: {pre_deny_out:?}");
+    }
+
+    let clean_target = PathBuf::from(&root_b).join("src/ui/cross_ws_ok.ts");
+    let pre_allow = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 6,
+            "toolCall": {
+                "id": "call-ok-b",
+                "name": "write_file",
+                "args": {
+                    "Path": clean_target,
+                    "Content": "export const okLabel = \"ready\";\n"
+                }
+            }
+        }))?,
+    )?;
+    let pre_allow_out: AntigravityPreToolUseOutput = serde_json::from_slice(&pre_allow.stdout)?;
+    if pre_allow_out.decision != Some(AntigravityPreToolUseDecision::Allow) {
+        bail!("clean absolute edit in workspace B must be allowed: {pre_allow_out:?}");
+    }
+
+    std::fs::write(&clean_target, "export const broken = (\n")?;
+    let post_edit = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 7,
+            "toolCall": {
+                "id": "call-post-b",
+                "name": "write_file",
+                "args": {
+                    "Path": clean_target,
+                    "Content": "export const broken = (\n"
+                }
+            }
+        }))?,
+    )?;
+    if !post_edit.status.success() {
+        bail!(
+            "PostToolUse failed: {}",
+            String::from_utf8_lossy(&post_edit.stderr)
+        );
+    }
+    let post_drain = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "post-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PostInvocation",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 2,
+            "initialNumSteps": 7,
+        }))?,
+    )?;
+    let post_drain_out: AntigravityPostInvocationOutput =
+        serde_json::from_slice(&post_drain.stdout)?;
+    let drained_msg = match post_drain_out.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => {
+            bail!("PostInvocation must drain queued parse error from workspace B, got {other:?}")
+        }
+    };
+    if !drained_msg.contains("codemap/parse-error") {
+        bail!("queued PostToolUse diagnostic missed parse error: {drained_msg}");
+    }
+    std::fs::remove_file(&clean_target)?;
+
+    let cleared = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "cwd": root_b,
+            "workspacePaths": [root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 0,
+            "initialNumSteps": 8,
+        }))?,
+    )?;
+    let cleared_out: AntigravityPreInvocationOutput = serde_json::from_slice(&cleared.stdout)?;
+    if !cleared_out.inject_steps.is_empty() {
+        bail!("clearing missing root must not inject unexpected steps: {cleared_out:?}");
+    }
+    let reappeared = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-invocation"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str, root_b],
+            "conversationId": "conv-multi-ws",
+            "artifactDirectoryPath": artifacts.path(),
+            "invocationNum": 0,
+            "initialNumSteps": 9,
+        }))?,
+    )?;
+    let reappeared_out: AntigravityPreInvocationOutput =
+        serde_json::from_slice(&reappeared.stdout)?;
+    let reappeared_msg = match reappeared_out.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => bail!("re-appearing missing root must notify once after clearing, got {other:?}"),
+    };
+    if !reappeared_msg.contains(&deleted_a_str) {
+        bail!("re-appeared missing workspace notice missed path: {reappeared_msg}");
+    }
+    Ok(())
+}
+
+#[test]
+fn antigravity_all_missing_routes_absolute_targets_and_fails_closed_on_relative_and_permission_denied()
+-> Result<()> {
+    let repo_b = typescript()?;
+    let root_b = repo_b.root()?;
+    repo_b.json::<serde_json::Value>(&["index"])?;
+    let scratch_parent = TempDir::new()?;
+    let deleted_a = scratch_parent.path().join("gone-a");
+    let deleted_a_str = deleted_a
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("deleted path not utf-8"))?
+        .to_string();
+    let artifacts = TempDir::new()?;
+
+    let bad_abs = PathBuf::from(&root_b).join("src/ui/from_all_missing_bad.ts");
+    let abs_deny = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str],
+            "conversationId": "conv-all-missing",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 1,
+            "toolCall": {
+                "id": "call-abs-bad",
+                "name": "write_file",
+                "args": {
+                    "Path": bad_abs,
+                    "Content": "import { query } from \"../db/query\";\nexport const bad = query;\n"
+                }
+            }
+        }))?,
+    )?;
+    let abs_deny_out: AntigravityPreToolUseOutput = serde_json::from_slice(&abs_deny.stdout)?;
+    if abs_deny_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !abs_deny_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("ui-no-db")
+    {
+        bail!(
+            "AllMissing absolute write violating target repo boundary must deny: {abs_deny_out:?}"
+        );
+    }
+
+    let ok_abs = PathBuf::from(&root_b).join("src/ui/from_all_missing_ok.ts");
+    let abs_ok = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str],
+            "conversationId": "conv-all-missing",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 2,
+            "toolCall": {
+                "id": "call-abs-ok",
+                "name": "write_file",
+                "args": {
+                    "Path": ok_abs,
+                    "Content": "export const good = 42;\n"
+                }
+            }
+        }))?,
+    )?;
+    let abs_ok_out: AntigravityPreToolUseOutput = serde_json::from_slice(&abs_ok.stdout)?;
+    if abs_ok_out.decision != Some(AntigravityPreToolUseDecision::Allow) {
+        bail!("AllMissing clean absolute write to valid repo must allow: {abs_ok_out:?}");
+    }
+
+    let rel_deny = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str],
+            "conversationId": "conv-all-missing",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 3,
+            "toolCall": {
+                "id": "call-rel-deny",
+                "name": "edit_file",
+                "args": {
+                    "Path": "src/ui/view.ts",
+                    "Target": "a",
+                    "Replacement": "b"
+                }
+            }
+        }))?,
+    )?;
+    let rel_deny_out: AntigravityPreToolUseOutput = serde_json::from_slice(&rel_deny.stdout)?;
+    if rel_deny_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !rel_deny_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains(&deleted_a_str)
+    {
+        bail!(
+            "AllMissing relative edit_file must fail closed naming missing cwd: {rel_deny_out:?}"
+        );
+    }
+
+    let cmd_deny = repo_b.codemap(
+        &["hook", "--agent", "antigravity", "pre-edit"],
+        &serde_json::to_string(&serde_json::json!({
+            "hookEventName": "PreToolUse",
+            "cwd": deleted_a_str,
+            "workspacePaths": [deleted_a_str],
+            "conversationId": "conv-all-missing",
+            "artifactDirectoryPath": artifacts.path(),
+            "stepIdx": 4,
+            "toolCall": {
+                "id": "call-cmd-deny",
+                "name": "run_command",
+                "args": {
+                    "CommandLine": "echo x > src/ui/view.ts"
+                }
+            }
+        }))?,
+    )?;
+    let cmd_deny_out: AntigravityPreToolUseOutput = serde_json::from_slice(&cmd_deny.stdout)?;
+    if cmd_deny_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !cmd_deny_out
+            .reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains(&deleted_a_str)
+    {
+        bail!("AllMissing run_command must fail closed naming missing cwd: {cmd_deny_out:?}");
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        struct ModeGuard(PathBuf);
+        impl Drop for ModeGuard {
+            fn drop(&mut self) {
+                if let Err(err) =
+                    std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755))
+                {
+                    eprintln!(
+                        "failed restoring permissions on {}: {err}",
+                        self.0.display()
+                    );
+                }
+            }
+        }
+        let locked = scratch_parent.path().join("locked-parent");
+        let inaccessible_ws = locked.join("ws");
+        std::fs::create_dir_all(&inaccessible_ws)?;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
+        let _guard = ModeGuard(locked.clone());
+        if std::fs::metadata(&inaccessible_ws).is_err() {
+            let denied_pre = repo_b.codemap(
+                &["hook", "--agent", "antigravity", "pre-edit"],
+                &serde_json::to_string(&serde_json::json!({
+                    "hookEventName": "PreToolUse",
+                    "cwd": inaccessible_ws,
+                    "workspacePaths": [inaccessible_ws, root_b],
+                    "conversationId": "conv-perm",
+                    "artifactDirectoryPath": artifacts.path(),
+                    "stepIdx": 1,
+                    "toolCall": {
+                        "id": "call-perm",
+                        "name": "write_file",
+                        "args": {
+                            "Path": ok_abs,
+                            "Content": "export const good = 42;\n"
+                        }
+                    }
+                }))?,
+            )?;
+            let denied_out: AntigravityPreToolUseOutput =
+                serde_json::from_slice(&denied_pre.stdout)?;
+            if denied_out.decision != Some(AntigravityPreToolUseDecision::Deny)
+                || !denied_out
+                    .reason
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("codemap hook failed")
+            {
+                bail!(
+                    "PermissionDenied workspace must fail closed instead of falling back: {denied_out:?}"
+                );
+            }
+        }
     }
     Ok(())
 }

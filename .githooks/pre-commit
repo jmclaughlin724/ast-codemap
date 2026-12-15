@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 
+if [ -d .scratch ]; then
+  find .scratch -mindepth 1 -delete
+fi
+
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
 if [ -z "$staged" ]; then
   exit 0
@@ -13,12 +17,16 @@ has_plugin_hooks=0
 
 while IFS= read -r file; do
   case "$file" in
+    .scratch|.scratch/*)
+      echo "pre-commit: .scratch/ files must not be committed: $file" >&2
+      exit 1
+      ;;
     *.rs) has_rs=1 ;;
-    *.ts|*.tsx|*.mts|*.cts|*.astro) has_js=1 ;;
+    *.ts|*.tsx|*.mts|*.cts|*.js|*.astro) has_js=1 ;;
   esac
   case "$file" in
     .claude/hooks/*|.agents/hooks.json) has_hooks=1 ;;
-    claude/ast-codemap/hooks/hooks.json|codex/ast-codemap/hooks/hooks.json|antigravity/ast-codemap/hooks.json|scripts/generate-plugin-hooks.mts)
+    claude/ast-codemap/hooks/hooks.json|codex/ast-codemap/hooks/hooks.json|antigravity/ast-codemap/hooks/hooks.json|scripts/generate-plugin-hooks.mts)
       has_plugin_hooks=1
       ;;
   esac
@@ -26,21 +34,37 @@ done <<EOF
 $staged
 EOF
 
+pids=""
+
 if [ "$has_rs" -eq 1 ]; then
-  cargo fmt --all -- --check
+  cargo fmt --all -- --check &
+  pids="$pids $!"
 fi
 
-npm run --silent format:check
+npm run --silent format:check &
+pids="$pids $!"
 
 if [ "$has_js" -eq 1 ]; then
-  npm run --silent lint
-  npm run --silent typecheck
+  npm run --silent lint &
+  pids="$pids $!"
+  npm run --silent typecheck &
+  pids="$pids $!"
 fi
 
 if [ "$has_hooks" -eq 1 ]; then
-  npm run --silent hooks:generate -- --check
+  npm run --silent hooks:generate -- --check &
+  pids="$pids $!"
 fi
 
 if [ "$has_plugin_hooks" -eq 1 ]; then
-  npm run --silent check:plugin-hooks:manifests
+  npm run --silent check:plugin-hooks:manifests &
+  pids="$pids $!"
 fi
+
+failed=0
+for pid in $pids; do
+  if ! wait "$pid"; then
+    failed=1
+  fi
+done
+exit "$failed"

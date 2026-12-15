@@ -2,6 +2,7 @@ mod antigravity;
 mod antigravity_queue;
 mod claude;
 mod codex;
+mod hermes;
 mod mcp_args;
 pub mod policy;
 mod shell;
@@ -48,9 +49,13 @@ pub enum HookAgent {
     #[value(help = "OpenAI Codex CLI hook JSON wire format")]
     Codex,
     #[value(
-        help = "Google Antigravity command hook JSON wire format (`session-start`, `pre-invocation`, `pre-edit`, `post-edit`, `post-invocation`, and `stop`)"
+        help = "Google Antigravity command hook JSON wire format (`session-start`, `pre-invocation`, `pre-edit`, `post-edit`, and `post-invocation`)"
     )]
     Antigravity,
+    #[value(
+        help = "Hermes Agent native plugin hook JSON wire format (`session-start`, `user-prompt-submit`, `pre-edit`, `post-edit`, `pre-compact`, `post-compact`, and `session-end`)"
+    )]
+    Hermes,
 }
 
 #[derive(
@@ -75,13 +80,13 @@ pub enum Action {
     )]
     UserPromptSubmit,
     #[value(
+        help = "UserPromptExpansion (Claude Code): inject canonical owners and blast-radius context for expanded slash commands and MCP prompts"
+    )]
+    UserPromptExpansion,
+    #[value(
         help = "SubagentStart: inject repository map and canonical-owner orientation into subagents before their first prompt"
     )]
     SubagentStart,
-    #[value(
-        help = "SubagentStop: verify working-tree structural and duplicate invariants before a subagent completes"
-    )]
-    SubagentStop,
     #[value(
         help = "PreInvocation (Antigravity): refresh stale index on turn start, inject debounced context for referenced paths/symbols or post-compaction state, and drain queued notes"
     )]
@@ -128,10 +133,6 @@ pub enum Action {
         help = "FileChanged (async): re-sync after HEAD or a watched configuration file changes"
     )]
     FileChanged,
-    #[value(
-        help = "Stop: fail-closed turn-end working-tree verification blocking on unresolved boundary, cycle, unresolved-import, parse, or duplicate violations"
-    )]
-    Stop,
     #[value(help = "SessionEnd: forget the session's PreToolUse notes")]
     SessionEnd,
 }
@@ -200,12 +201,12 @@ pub(crate) enum Configured {
     },
 }
 
-pub(crate) fn configured(cwd: &str) -> Result<Configured> {
+pub(crate) fn configured(cwd: impl AsRef<Path>) -> Result<Configured> {
     configured_with(cwd, false)
 }
 
-pub(crate) fn configured_with(cwd: &str, readonly: bool) -> Result<Configured> {
-    let p = Path::new(cwd);
+pub(crate) fn configured_with(cwd: impl AsRef<Path>, readonly: bool) -> Result<Configured> {
+    let p = cwd.as_ref();
     let discovered = if readonly {
         Repo::discover_readonly(p)
     } else {
@@ -354,6 +355,7 @@ pub fn run_with_extractors(
         HookAgent::Claude => read.and_then(|()| claude::run(action, &raw, ex, stdout)),
         HookAgent::Codex => read.and_then(|()| codex::run(action, &raw, ex, stdout)),
         HookAgent::Antigravity => antigravity::run(action, read.map(|()| raw.as_str()), ex, stdout),
+        HookAgent::Hermes => read.and_then(|()| hermes::run(action, &raw, ex, stdout)),
     }
 }
 
@@ -368,6 +370,7 @@ pub fn run_raw_with_extractors(
         HookAgent::Claude => claude::run(action, raw, ex, &mut out)?,
         HookAgent::Codex => codex::run(action, raw, ex, &mut out)?,
         HookAgent::Antigravity => antigravity::run(action, Ok(raw), ex, &mut out)?,
+        HookAgent::Hermes => hermes::run(action, raw, ex, &mut out)?,
     }
     String::from_utf8(out).context("hook emitted non-UTF-8 output")
 }
@@ -383,7 +386,6 @@ mod tests {
             AntigravityPostInvocationInput, AntigravityPostToolUseInput,
             AntigravityPreInvocationInput, AntigravityPreToolUseDecision,
             AntigravityPreToolUseInput, AntigravityPreToolUseOutput, AntigravitySessionStartInput,
-            AntigravityStopOutput, AntigravityStopOutputDecision,
         },
         claude_code_hooks::{
             PostToolUseHookInput, PostToolUseHookSpecificOutput,
@@ -395,7 +397,9 @@ mod tests {
 
     use super::{
         Action, CONTEXT_LIMIT, HookAgent,
-        antigravity_queue::{drain_diagnostics, queue_diagnostic},
+        antigravity_queue::{
+            WorkspaceResolution, drain_diagnostics, queue_diagnostic, resolve_antigravity_workspace,
+        },
         bounded, bounded_text, is_config_file, joined,
         mcp_args::mcp_write_analysis,
         parse, run,
@@ -465,7 +469,7 @@ mod tests {
             let drainer = s.spawn(move || -> Result<Vec<String>> {
                 let mut seen = Vec::new();
                 for _ in 0..50 {
-                    if let Some(chunk) = drain_diagnostics("", Some(&art_r), Some("c"))? {
+                    if let Some(chunk) = drain_diagnostics(None, Some(&art_r), Some("c"))? {
                         seen.extend(chunk.lines().map(str::to_string));
                     }
                     std::thread::yield_now();
@@ -479,7 +483,7 @@ mod tests {
             Ok(())
         })?;
         let mut collected = rx.recv()?;
-        if let Some(rest) = drain_diagnostics("", Some(&art), Some("c"))? {
+        if let Some(rest) = drain_diagnostics(None, Some(&art), Some("c"))? {
             collected.extend(rest.lines().map(str::to_string));
         }
         let unique: std::collections::BTreeSet<String> = collected.iter().cloned().collect();
@@ -637,14 +641,254 @@ mod tests {
         if !matches!(pre.decision, Some(AntigravityPreToolUseDecision::Deny)) {
             bail!("PreToolUse must fail closed with deny, got {pre:?}");
         }
-        let stop: AntigravityStopOutput =
-            serde_json::from_value(antigravity_reply(Action::Stop, "not json")?)?;
-        if !matches!(stop.decision, Some(AntigravityStopOutputDecision::Continue)) {
-            bail!("Stop must fail closed with continue on parse error, got {stop:?}");
-        }
         let post = antigravity_reply(Action::PostEdit, "not json")?;
         if post != serde_json::json!({}) {
             bail!("PostToolUse must reply {{}}, got {post}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn antigravity_workspace_resolver_and_scratch_drain_handle_missing_and_denied() -> Result<()> {
+        if resolve_antigravity_workspace("", &[])? != WorkspaceResolution::Empty {
+            bail!("empty inputs must resolve to WorkspaceResolution::Empty");
+        }
+        let dir = tempfile::TempDir::new()?;
+        let deleted = dir.path().join("deleted-ws");
+        let valid = dir.path().join("valid-ws");
+        std::fs::create_dir(&valid)?;
+        let regular_file = dir.path().join("not-a-dir.txt");
+        std::fs::write(&regular_file, "x")?;
+
+        let deleted_str = deleted
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("deleted path not utf-8"))?
+            .to_string();
+        let valid_str = valid
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("valid path not utf-8"))?
+            .to_string();
+        let file_str = regular_file
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("file path not utf-8"))?;
+
+        let resolved =
+            resolve_antigravity_workspace(&deleted_str, &[deleted_str.clone(), valid_str.clone()])?;
+        if resolved
+            != (WorkspaceResolution::Active {
+                cwd: valid.clone(),
+                missing_roots: vec![deleted.clone()],
+            })
+        {
+            bail!("expected Active fallback to valid workspace, got {resolved:?}");
+        }
+
+        let all_missing =
+            resolve_antigravity_workspace(&deleted_str, std::slice::from_ref(&deleted_str))?;
+        if all_missing
+            != (WorkspaceResolution::AllMissing {
+                missing_roots: vec![deleted.clone()],
+            })
+        {
+            bail!("expected AllMissing, got {all_missing:?}");
+        }
+
+        if resolve_antigravity_workspace(file_str, &[]).is_ok() {
+            bail!("regular file workspace path must fail closed");
+        }
+
+        let artifacts = tempfile::TempDir::new()?;
+        let art_str = artifacts
+            .path()
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("artifact dir not utf-8"))?;
+        queue_diagnostic(Some(art_str), Some("conv-q"), None, "queued note")?;
+        let drained = drain_diagnostics(Some(&deleted), Some(art_str), Some("conv-q"))?;
+        if drained.as_deref() != Some("queued note") {
+            bail!("scratch drain failed with deleted cwd: {drained:?}");
+        }
+        if drain_diagnostics(Some(&deleted), Some(art_str), Some("conv-q"))?.is_some() {
+            bail!("second scratch drain must be empty");
+        }
+
+        let all_missing_start = antigravity_reply(
+            Action::SessionStart,
+            &serde_json::to_string(&serde_json::json!({
+                "hookEventName": "SessionStart",
+                "cwd": deleted_str,
+                "workspacePaths": [deleted_str],
+                "conversationId": "conv-missing",
+                "artifactDirectoryPath": art_str,
+            }))?,
+        )?;
+        let start_msg = all_missing_start
+            .pointer("/injectSteps/0/systemMessage/systemMessage")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if !start_msg.contains(&deleted_str) {
+            bail!("AllMissing SessionStart must name missing root: {all_missing_start}");
+        }
+        for (inv_num, init_steps) in [(0, 1), (1, 2), (0, 5)] {
+            let pre_inv = antigravity_reply(
+                Action::PreInvocation,
+                &serde_json::to_string(&serde_json::json!({
+                    "hookEventName": "PreInvocation",
+                    "cwd": deleted_str,
+                    "workspacePaths": [deleted_str],
+                    "conversationId": "conv-missing",
+                    "artifactDirectoryPath": art_str,
+                    "invocationNum": inv_num,
+                    "initialNumSteps": init_steps,
+                }))?,
+            )?;
+            if pre_inv.pointer("/injectSteps/0").is_some() {
+                bail!(
+                    "AllMissing PreInvocation({inv_num},{init_steps}) must stay debounced: {pre_inv}"
+                );
+            }
+        }
+        let post_inv = antigravity_reply(
+            Action::PostInvocation,
+            &serde_json::to_string(&serde_json::json!({
+                "hookEventName": "PostInvocation",
+                "cwd": deleted_str,
+                "workspacePaths": [deleted_str],
+                "conversationId": "conv-missing",
+                "artifactDirectoryPath": art_str,
+                "invocationNum": 1,
+                "initialNumSteps": 5,
+            }))?,
+        )?;
+        if post_inv.pointer("/injectSteps/0").is_some() {
+            bail!("AllMissing PostInvocation must not fail or spam: {post_inv}");
+        }
+        let compacted = antigravity_reply(
+            Action::PreInvocation,
+            &serde_json::to_string(&serde_json::json!({
+                "hookEventName": "PreInvocation",
+                "cwd": deleted_str,
+                "workspacePaths": [deleted_str],
+                "conversationId": "conv-missing",
+                "artifactDirectoryPath": art_str,
+                "invocationNum": 0,
+                "initialNumSteps": 1,
+            }))?,
+        )?;
+        let comp_msg = compacted
+            .pointer("/injectSteps/0/systemMessage/systemMessage")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if !comp_msg.contains(&deleted_str) {
+            bail!("compacted AllMissing PreInvocation must re-emit once: {compacted}");
+        }
+
+        let rel_write: AntigravityPreToolUseOutput = serde_json::from_value(antigravity_reply(
+            Action::PreEdit,
+            &serde_json::to_string(&serde_json::json!({
+                "hookEventName": "PreToolUse",
+                "cwd": deleted_str,
+                "workspacePaths": [deleted_str],
+                "conversationId": "conv-missing",
+                "artifactDirectoryPath": art_str,
+                "stepIdx": 1,
+                "toolCall": {
+                    "id": "call-rel",
+                    "name": "write_file",
+                    "args": { "Path": "src/a.ts", "Content": "export const x = 1;\n" }
+                }
+            }))?,
+        )?)?;
+        if rel_write.decision != Some(AntigravityPreToolUseDecision::Deny)
+            || !rel_write
+                .reason
+                .as_deref()
+                .unwrap_or_default()
+                .contains(&deleted_str)
+        {
+            bail!("AllMissing relative write must fail closed naming missing root: {rel_write:?}");
+        }
+
+        let missing_cmd: AntigravityPreToolUseOutput = serde_json::from_value(antigravity_reply(
+            Action::PreEdit,
+            &serde_json::to_string(&serde_json::json!({
+                "hookEventName": "PreToolUse",
+                "cwd": deleted_str,
+                "workspacePaths": [deleted_str],
+                "conversationId": "conv-missing",
+                "artifactDirectoryPath": art_str,
+                "stepIdx": 2,
+                "toolCall": {
+                    "id": "call-cmd",
+                    "name": "run_command",
+                    "args": { "CommandLine": "echo x > src/a.ts" }
+                }
+            }))?,
+        )?)?;
+        if missing_cmd.decision != Some(AntigravityPreToolUseDecision::Deny)
+            || !missing_cmd
+                .reason
+                .as_deref()
+                .unwrap_or_default()
+                .contains(&deleted_str)
+        {
+            bail!("AllMissing run_command must fail closed naming missing root: {missing_cmd:?}");
+        }
+
+        let readonly_mcp: AntigravityPreToolUseOutput = serde_json::from_value(antigravity_reply(
+            Action::PreEdit,
+            &serde_json::to_string(&serde_json::json!({
+                "hookEventName": "PreToolUse",
+                "cwd": deleted_str,
+                "workspacePaths": [deleted_str],
+                "conversationId": "conv-missing",
+                "artifactDirectoryPath": art_str,
+                "stepIdx": 3,
+                "toolCall": {
+                    "id": "call-ro-mcp",
+                    "name": "call_mcp_tool",
+                    "args": {
+                        "ServerName": "ast-codemap_ast-codemap",
+                        "ToolName": "file_context",
+                        "Arguments": { "path": "src/a.ts" }
+                    }
+                }
+            }))?,
+        )?)?;
+        if readonly_mcp.decision != Some(AntigravityPreToolUseDecision::Allow) {
+            bail!("AllMissing read-only MCP call must be allowed: {readonly_mcp:?}");
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            struct ModeGuard(PathBuf);
+            impl Drop for ModeGuard {
+                fn drop(&mut self) {
+                    if let Err(err) =
+                        std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755))
+                    {
+                        eprintln!(
+                            "failed restoring permissions on {}: {err}",
+                            self.0.display()
+                        );
+                    }
+                }
+            }
+            let locked = dir.path().join("locked");
+            let child = locked.join("ws");
+            std::fs::create_dir_all(&child)?;
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
+            let _guard = ModeGuard(locked.clone());
+            if std::fs::metadata(&child).is_err() {
+                let child_str = child
+                    .to_str()
+                    .ok_or_else(|| anyhow::anyhow!("child path not utf-8"))?;
+                if resolve_antigravity_workspace(child_str, &[valid_str]).is_ok() {
+                    bail!(
+                        "PermissionDenied workspace must fail closed, never fall back as NotFound"
+                    );
+                }
+            }
         }
         Ok(())
     }

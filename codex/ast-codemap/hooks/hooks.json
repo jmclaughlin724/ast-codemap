@@ -12,6 +12,59 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "ast-codemap",
+            "tool": "hook_evaluate",
+            "input": {
+              "agent": "codex",
+              "action": "user-prompt-submit",
+              "payload": {
+                "hook_event_name": "${hook_event_name}",
+                "session_id": "${session_id}",
+                "turn_id": "${turn_id}",
+                "transcript_path": "${transcript_path}",
+                "cwd": "${cwd}",
+                "model": "${model}",
+                "permission_mode": "${permission_mode}",
+                "prompt": "${prompt}"
+              }
+            },
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "ast-codemap",
+            "tool": "hook_evaluate",
+            "input": {
+              "agent": "codex",
+              "action": "subagent-start",
+              "payload": {
+                "hook_event_name": "${hook_event_name}",
+                "session_id": "${session_id}",
+                "turn_id": "${turn_id}",
+                "transcript_path": "${transcript_path}",
+                "cwd": "${cwd}",
+                "model": "${model}",
+                "permission_mode": "${permission_mode}",
+                "agent_id": "${agent_id}",
+                "agent_type": "${agent_type}"
+              }
+            },
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "apply_patch",
@@ -20,7 +73,44 @@
             "type": "command",
             "command": "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex pre-edit",
             "commandWindows": "pwsh -NoProfile -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex pre-edit",
-            "timeout": 15
+            "timeout": 15,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex pre-edit",
+            "commandWindows": "pwsh -NoProfile -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex pre-edit",
+            "timeout": 15,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "spawn_agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex pre-edit",
+            "commandWindows": "pwsh -NoProfile -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex pre-edit",
+            "timeout": 15,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__.*$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex pre-edit",
+            "commandWindows": "pwsh -NoProfile -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex pre-edit",
+            "timeout": 15,
+            "onFailure": "block"
           }
         ]
       }
@@ -59,6 +149,56 @@
             "commandWindows": "pwsh -NoProfile -File \"%PLUGIN_ROOT%\\scripts\\codemap.ps1\" hook --agent codex post-edit",
             "timeout": 15,
             "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "ast-codemap",
+            "tool": "hook_evaluate",
+            "input": {
+              "agent": "codex",
+              "action": "pre-compact",
+              "payload": {
+                "hook_event_name": "${hook_event_name}",
+                "session_id": "${session_id}",
+                "turn_id": "${turn_id}",
+                "transcript_path": "${transcript_path}",
+                "cwd": "${cwd}",
+                "model": "${model}",
+                "trigger": "${trigger}"
+              }
+            },
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "ast-codemap",
+            "tool": "hook_evaluate",
+            "input": {
+              "agent": "codex",
+              "action": "post-compact",
+              "payload": {
+                "hook_event_name": "${hook_event_name}",
+                "session_id": "${session_id}",
+                "turn_id": "${turn_id}",
+                "transcript_path": "${transcript_path}",
+                "cwd": "${cwd}",
+                "model": "${model}",
+                "trigger": "${trigger}"
+              }
+            },
+            "timeout": 10
           }
         ]
       }

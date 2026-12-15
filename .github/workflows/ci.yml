@@ -110,8 +110,8 @@ jobs:
           "$RUNNER_TEMP/actionlint/actionlint"
       - name: Audit workflows with zizmor
         run: zizmor --persona pedantic .github/workflows
-      - name: Check POSIX launcher, installer, and pre-commit hook with shellcheck
-        run: shellcheck --severity=warning scripts/codemap scripts/install.sh .githooks/pre-commit
+      - name: Check POSIX launcher, installer, and git hooks with shellcheck
+        run: shellcheck --severity=warning scripts/codemap scripts/install.sh .githooks/pre-commit .githooks/pre-push
 
   rust:
     name: Rust (${{ matrix.os }})

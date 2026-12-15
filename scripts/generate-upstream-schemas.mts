@@ -13,9 +13,10 @@ if (!import.meta.filename.endsWith(".mts")) {
 }
 
 const DRAFT_07 = "http://json-schema.org/draft-07/schema#";
-const MANIFESTS_DIR = join(REPO_ROOT, "schemas", "manifests");
+const SCHEMAS_DIR = join(REPO_ROOT, "schemas");
+const MANIFESTS_DIR = join(SCHEMAS_DIR, "manifests");
 const AST_GREP_BIN = join(REPO_ROOT, "node_modules", ".bin", "ast-grep");
-const DEFAULT_HERMES_TAG = "v1.0.3";
+const DEFAULT_HERMES_TAG = "v1.0.4";
 const DEFAULT_HYPERFINE_TAG = "v2.0.0";
 
 function asRecord(value: unknown): Map<string, unknown> | undefined {
@@ -61,14 +62,18 @@ function fetchText(url: string): string {
   });
 }
 
-async function writeSchema(fileName: string, schema: unknown): Promise<void> {
-  mkdirSync(MANIFESTS_DIR, { recursive: true });
-  const target = join(MANIFESTS_DIR, fileName);
+async function writeSchemaAt(dir: string, fileName: string, schema: unknown): Promise<void> {
+  mkdirSync(dir, { recursive: true });
+  const target = join(dir, fileName);
   const formatted = await format(target, JSON.stringify(schema, null, 2));
   if (formatted.errors.length > 0) {
     throw new Error(`oxfmt failed on ${target}: ${JSON.stringify(formatted.errors)}`);
   }
   writeFileSync(target, formatted.code, "utf8");
+}
+
+async function writeSchema(fileName: string, schema: unknown): Promise<void> {
+  await writeSchemaAt(MANIFESTS_DIR, fileName, schema);
 }
 
 function stripUintFormats(node: unknown): unknown {
@@ -338,6 +343,317 @@ async function generateHermesUsageSchema(): Promise<void> {
           estimated_cost_usd: { type: ["number", "null"] },
           total_tokens: { type: "number" },
           api_calls: { type: "number" },
+        },
+      },
+    },
+  });
+}
+
+interface HermesToolsAndHooksAst {
+  writeFileProps: string[];
+  patchProps: string[];
+  hasPatchV4aParam: boolean;
+  readFileProps: string[];
+  searchFilesProps: string[];
+  terminalProps: string[];
+  executeCodeProps: string[];
+  failClosedHooks: string[];
+  boundedHooks: string[];
+}
+
+function parseHermesToolsAndHooks(
+  filesToolSrc: string,
+  terminalToolSrc: string,
+  codeExecSrc: string,
+  dispatchSrc: string,
+): HermesToolsAndHooksAst {
+  const py = [
+    "import ast, json, sys",
+    "payload = json.loads(sys.stdin.read())",
+    "def dict_get(node, key):",
+    "    if not isinstance(node, ast.Dict):",
+    "        return None",
+    "    for k, v in zip(node.keys, node.values):",
+    "        if isinstance(k, ast.Constant) and k.value == key:",
+    "            return v",
+    "    return None",
+    "def prop_keys(schema_dict):",
+    "    params = dict_get(schema_dict, 'parameters')",
+    "    props = dict_get(params, 'properties') if params is not None else None",
+    "    if not isinstance(props, ast.Dict):",
+    "        return []",
+    "    out = []",
+    "    for k in props.keys:",
+    "        if isinstance(k, ast.Constant) and isinstance(k.value, str):",
+    "            out.append(k.value)",
+    "    return sorted(out)",
+    "def find_assign_value(tree, name):",
+    "    for node in tree.body:",
+    "        if isinstance(node, ast.Assign):",
+    "            for t in node.targets:",
+    "                if isinstance(t, ast.Name) and t.id == name:",
+    "                    return node.value",
+    "        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == name:",
+    "            return node.value",
+    "    return None",
+    "def str_set(node):",
+    "    if not isinstance(node, (ast.Set, ast.List, ast.Tuple)):",
+    "        return []",
+    "    return sorted(e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str))",
+    "files_tree = ast.parse(payload['files'])",
+    "term_tree = ast.parse(payload['terminal'])",
+    "code_tree = ast.parse(payload['code_exec'])",
+    "disp_tree = ast.parse(payload['dispatch'])",
+    "exec_props = []",
+    "for node in code_tree.body:",
+    "    if isinstance(node, ast.FunctionDef) and node.name == 'build_execute_code_schema':",
+    "        for sub in ast.walk(node):",
+    "            if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Dict):",
+    "                exec_props = prop_keys(sub.value)",
+    "print(json.dumps({",
+    "    'writeFileProps': prop_keys(find_assign_value(files_tree, 'WRITE_FILE_SCHEMA')),",
+    "    'patchProps': prop_keys(find_assign_value(files_tree, 'PATCH_SCHEMA')),",
+    "    'hasPatchV4aParam': find_assign_value(files_tree, '_PATCH_V4A_PARAM') is not None,",
+    "    'readFileProps': prop_keys(find_assign_value(files_tree, 'READ_FILE_SCHEMA')),",
+    "    'searchFilesProps': prop_keys(find_assign_value(files_tree, 'SEARCH_FILES_SCHEMA')),",
+    "    'terminalProps': prop_keys(find_assign_value(term_tree, 'TERMINAL_SCHEMA')),",
+    "    'executeCodeProps': exec_props,",
+    "    'failClosedHooks': str_set(find_assign_value(disp_tree, '_HOOK_TIMEOUT_FAIL_CLOSED_HOOKS')),",
+    "    'boundedHooks': str_set(find_assign_value(disp_tree, '_HOOK_TIMEOUT_BOUNDED_HOOKS')),",
+    "}))",
+  ].join("\n");
+  const raw = execFileSync("python3", ["-c", py], {
+    input: JSON.stringify({
+      files: filesToolSrc,
+      terminal: terminalToolSrc,
+      code_exec: codeExecSrc,
+      dispatch: dispatchSrc,
+    }),
+    encoding: "utf8",
+  });
+  const rec = requireRecord(JSON.parse(raw), "hermes tools/hooks AST");
+  const hasPatchV4aParam = rec.get("hasPatchV4aParam");
+  if (typeof hasPatchV4aParam !== "boolean") {
+    throw new Error("hermes AST: expected boolean hasPatchV4aParam");
+  }
+  return {
+    writeFileProps: requireStringArray(rec.get("writeFileProps"), "writeFileProps"),
+    patchProps: requireStringArray(rec.get("patchProps"), "patchProps"),
+    hasPatchV4aParam,
+    readFileProps: requireStringArray(rec.get("readFileProps"), "readFileProps"),
+    searchFilesProps: requireStringArray(rec.get("searchFilesProps"), "searchFilesProps"),
+    terminalProps: requireStringArray(rec.get("terminalProps"), "terminalProps"),
+    executeCodeProps: requireStringArray(rec.get("executeCodeProps"), "executeCodeProps"),
+    failClosedHooks: requireStringArray(rec.get("failClosedHooks"), "failClosedHooks"),
+    boundedHooks: requireStringArray(rec.get("boundedHooks"), "boundedHooks"),
+  };
+}
+
+function assertContainsAll(
+  actual: readonly string[],
+  required: readonly string[],
+  label: string,
+): void {
+  const actualSet = new Set(actual);
+  const missing = required.filter((item) => !actualSet.has(item));
+  if (missing.length > 0) {
+    throw new Error(
+      `${label} drifted upstream: missing [${missing.join(", ")}] from [${actual.join(", ")}]`,
+    );
+  }
+}
+
+async function generateHermesHooksSchema(): Promise<void> {
+  const tag = process.env["HERMES_TAG"] ?? DEFAULT_HERMES_TAG;
+  const base = `https://raw.githubusercontent.com/NousResearch/hermes-agent/${tag}`;
+  const ast = parseHermesToolsAndHooks(
+    fetchText(`${base}/tools/builtin/files/tool.py`),
+    fetchText(`${base}/tools/terminal_tool.py`),
+    fetchText(`${base}/tools/code_execution_tool.py`),
+    fetchText(`${base}/hermes_cli/plugins_dispatch.py`),
+  );
+
+  assertContainsAll(ast.writeFileProps, ["path", "content"], "hermes WRITE_FILE_SCHEMA");
+  assertContainsAll(
+    ast.patchProps,
+    ["path", "old_string", "new_string", "replace_all"],
+    "hermes PATCH_SCHEMA",
+  );
+  if (!ast.hasPatchV4aParam) {
+    throw new Error("hermes tools/builtin/files/tool.py missing _PATCH_V4A_PARAM");
+  }
+  assertContainsAll(ast.readFileProps, ["path", "offset", "limit"], "hermes READ_FILE_SCHEMA");
+  assertContainsAll(
+    ast.searchFilesProps,
+    ["pattern", "target", "path", "file_glob"],
+    "hermes SEARCH_FILES_SCHEMA",
+  );
+  assertContainsAll(ast.terminalProps, ["command", "workdir"], "hermes TERMINAL_SCHEMA");
+  assertContainsAll(ast.executeCodeProps, ["code", "reset"], "hermes EXECUTE_CODE_SCHEMA");
+  assertContainsAll(ast.failClosedHooks, ["pre_tool_call"], "hermes fail-closed hooks");
+  assertContainsAll(
+    ast.boundedHooks,
+    [
+      "transform_tool_result",
+      "pre_llm_call",
+      "post_compaction",
+      "on_session_start",
+      "on_session_end",
+    ],
+    "hermes bounded hooks",
+  );
+
+  await writeSchemaAt(SCHEMAS_DIR, "hermes-hooks.schema.json", {
+    $schema: DRAFT_07,
+    definitions: {
+      HermesWriteFileArgs: {
+        type: "object",
+        additionalProperties: true,
+        required: ["path", "content"],
+        properties: {
+          path: { type: "string" },
+          content: { type: "string" },
+        },
+      },
+      HermesPatchArgs: {
+        type: "object",
+        additionalProperties: true,
+        properties: {
+          path: { type: "string" },
+          old_string: { type: "string" },
+          new_string: { type: "string" },
+          replace_all: { type: "boolean" },
+          patch: { type: "string" },
+          mode: { type: "string" },
+        },
+      },
+      HermesTerminalArgs: {
+        type: "object",
+        additionalProperties: true,
+        required: ["command"],
+        properties: {
+          command: { type: "string" },
+          workdir: { type: "string" },
+        },
+      },
+      HermesExecuteCodeArgs: {
+        type: "object",
+        additionalProperties: true,
+        required: ["code"],
+        properties: {
+          code: { type: "string" },
+          reset: { type: "boolean" },
+        },
+      },
+      HermesSearchFilesArgs: {
+        type: "object",
+        additionalProperties: true,
+        properties: {
+          pattern: { type: "string" },
+          target: { type: "string" },
+          path: { type: "string" },
+          file_glob: { type: "string" },
+        },
+      },
+      HermesDelegateTaskArgs: {
+        type: "object",
+        additionalProperties: true,
+        properties: {
+          goal: { type: "string" },
+          context: { type: "string" },
+          tasks: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: true,
+              properties: {
+                goal: { type: "string" },
+                context: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+      HermesPreToolCallInput: {
+        type: "object",
+        additionalProperties: true,
+        required: ["cwd", "tool_name", "args"],
+        properties: {
+          cwd: { type: "string" },
+          session_id: { type: "string" },
+          task_id: { type: "string" },
+          tool_name: { type: "string" },
+          args: { type: "object", additionalProperties: true },
+        },
+      },
+      HermesPreToolCallAction: {
+        type: "string",
+        enum: ["block"],
+      },
+      HermesPreToolCallOutput: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          action: { $ref: "#/definitions/HermesPreToolCallAction" },
+          message: { type: "string" },
+          additional_context: { type: "string" },
+        },
+      },
+      HermesPostToolCallInput: {
+        type: "object",
+        additionalProperties: true,
+        required: ["cwd", "tool_name", "args"],
+        properties: {
+          cwd: { type: "string" },
+          session_id: { type: "string" },
+          task_id: { type: "string" },
+          tool_name: { type: "string" },
+          args: { type: "object", additionalProperties: true },
+          result: { type: "string" },
+        },
+      },
+      HermesPostToolCallOutput: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          additional_context: { type: "string" },
+          block_reason: { type: "string" },
+        },
+      },
+      HermesPreLlmCallInput: {
+        type: "object",
+        additionalProperties: true,
+        required: ["cwd"],
+        properties: {
+          cwd: { type: "string" },
+          session_id: { type: "string" },
+          user_message: { type: "string" },
+          is_first_turn: { type: "boolean" },
+          in_delegated_child: { type: "boolean" },
+        },
+      },
+      HermesPreLlmCallOutput: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          context: { type: "string" },
+        },
+      },
+      HermesSessionEventInput: {
+        type: "object",
+        additionalProperties: true,
+        required: ["cwd"],
+        properties: {
+          cwd: { type: "string" },
+          session_id: { type: "string" },
+          event: { type: "string" },
+        },
+      },
+      HermesSessionStartOutput: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          content: { type: "string" },
         },
       },
     },
@@ -692,8 +1008,9 @@ async function generateHyperfineExportSchema(): Promise<void> {
 
 await generateOxcgenInspectSchema();
 await generateHermesUsageSchema();
+await generateHermesHooksSchema();
 await generateCodexMarketplaceListSchema();
 await generateHyperfineExportSchema();
 console.log(
-  "✓ Generated 4 upstream schemas in schemas/manifests/ (oxcgen-inspect, hermes-usage, codex-marketplace-list, hyperfine-export)",
+  "✓ Generated 5 upstream schemas (oxcgen-inspect, hermes-usage, hermes-hooks, codex-marketplace-list, hyperfine-export)",
 );

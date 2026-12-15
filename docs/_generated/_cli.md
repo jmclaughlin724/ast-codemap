@@ -207,10 +207,10 @@ Handle an agent lifecycle hook event read from stdin
     SessionStart (async): bring commit history up to date
   - `user-prompt-submit`:
     UserPromptSubmit: inject canonical owners and blast-radius context for paths and symbols referenced in the prompt
+  - `user-prompt-expansion`:
+    UserPromptExpansion (Claude Code): inject canonical owners and blast-radius context for expanded slash commands and MCP prompts
   - `subagent-start`:
     SubagentStart: inject repository map and canonical-owner orientation into subagents before their first prompt
-  - `subagent-stop`:
-    SubagentStop: verify working-tree structural and duplicate invariants before a subagent completes
   - `pre-invocation`:
     PreInvocation (Antigravity): refresh stale index on turn start, inject debounced context for referenced paths/symbols or post-compaction state, and drain queued notes
   - `pre-edit`:
@@ -237,8 +237,6 @@ Handle an agent lifecycle hook event read from stdin
     ConfigChange (Claude Code): block settings reloads that enable disableAllHooks
   - `file-changed`:
     FileChanged (async): re-sync after HEAD or a watched configuration file changes
-  - `stop`:
-    Stop: fail-closed turn-end working-tree verification blocking on unresolved boundary, cycle, unresolved-import, parse, or duplicate violations
   - `session-end`:
     SessionEnd: forget the session's PreToolUse notes
 
@@ -254,4 +252,6 @@ Handle an agent lifecycle hook event read from stdin
   - `codex`:
     OpenAI Codex CLI hook JSON wire format
   - `antigravity`:
-    Google Antigravity command hook JSON wire format (`session-start`, `pre-invocation`, `pre-edit`, `post-edit`, `post-invocation`, and `stop`)
+    Google Antigravity command hook JSON wire format (`session-start`, `pre-invocation`, `pre-edit`, `post-edit`, and `post-invocation`)
+  - `hermes`:
+    Hermes Agent native plugin hook JSON wire format (`session-start`, `user-prompt-submit`, `pre-edit`, `post-edit`, `pre-compact`, `post-compact`, and `session-end`)

@@ -36,7 +36,7 @@
       }
     },
     "indirections": {
-      "description": "Re-exports (`export … from`, `export *`, `export { imported }`, `export default imported`,\nTypeScript `export import` and `export =`, CommonJS `module.exports = require(…)`, Rust `pub use`\nand `pub extern crate`) and glob imports (`import * as`, Rust `use …::*`, Python `from … import *`,\nGo `import .`). `PreToolUse`, `PostToolUse`, `Stop` and `codemap check` deny each one in a file\nthey check.",
+      "description": "Re-exports (`export … from`, `export *`, `export { imported }`, `export default imported`,\nTypeScript `export import` and `export =`, CommonJS `module.exports = require(…)`, Rust `pub use`\nand `pub extern crate`) and glob imports (`import * as`, Rust `use …::*`, Python `from … import *`,\nGo `import .`). `PreToolUse`, `PostToolUse` and `codemap check` deny each one in a file they\ncheck.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/IndirectionOut"

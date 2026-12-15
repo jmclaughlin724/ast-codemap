@@ -7,8 +7,10 @@ context:
   scaffold_script: scaffold.sh
 execution:
   prompt: |
-    Where is compute_ledger_checksum defined, and which files import src/db/store.ts?
-    Include exact repository-relative file paths.
+    Find every symbol whose name contains `ledger` across all languages in this
+    repository, and for the TypeScript file that defines the ledger function,
+    report all definitions in that file, its CODEOWNERS owner, and which files
+    import it. Include exact repository-relative file paths.
   max_turns: 8
   timeout_seconds: 240
 graders:

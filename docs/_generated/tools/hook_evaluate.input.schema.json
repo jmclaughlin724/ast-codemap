@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "agent": {
+      "description": "Agent harness wire format (`claude`, `codex`, `antigravity`, or `hermes`).",
+      "$ref": "#/$defs/HookAgent"
+    },
+    "action": {
+      "description": "Hook lifecycle action to evaluate.",
+      "$ref": "#/$defs/Action"
+    },
+    "payload": {
+      "description": "Hook event JSON payload as an object or JSON-encoded string; omitted keys fall back to additional top-level fields.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HookPayloadInput"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": ["agent", "action"],
+  "additionalProperties": true,
+  "$defs": {
+    "HookAgent": {
+      "type": "string",
+      "enum": ["claude", "codex", "antigravity", "hermes"]
+    },
+    "Action": {
+      "type": "string",
+      "enum": [
+        "session-start",
+        "history",
+        "user-prompt-submit",
+        "user-prompt-expansion",
+        "subagent-start",
+        "pre-invocation",
+        "pre-edit",
+        "pre-skill-shell-command",
+        "post-edit",
+        "post-tool-use-failure",
+        "post-tool-batch",
+        "post-invocation",
+        "pre-compact",
+        "post-compact",
+        "cwd-changed",
+        "directory-added",
+        "config-change",
+        "file-changed",
+        "session-end"
+      ]
+    },
+    "HookPayloadInput": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": true
+        },
+        {
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

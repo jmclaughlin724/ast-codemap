@@ -1201,7 +1201,7 @@ pub struct Diagnostics {
     )]
     pub unresolved_imports: Vec<UnresolvedImport>,
     #[schemars(
-        description = "Re-exports (`export … from`, `export *`, `export { imported }`, `export default imported`,\nTypeScript `export import` and `export =`, CommonJS `module.exports = require(…)`, Rust `pub use`\nand `pub extern crate`) and glob imports (`import * as`, Rust `use …::*`, Python `from … import *`,\nGo `import .`). `PreToolUse`, `PostToolUse`, `Stop` and `codemap check` deny each one in a file\nthey check."
+        description = "Re-exports (`export … from`, `export *`, `export { imported }`, `export default imported`,\nTypeScript `export import` and `export =`, CommonJS `module.exports = require(…)`, Rust `pub use`\nand `pub extern crate`) and glob imports (`import * as`, Rust `use …::*`, Python `from … import *`,\nGo `import .`). `PreToolUse`, `PostToolUse` and `codemap check` deny each one in a file they\ncheck."
     )]
     pub indirections: Vec<IndirectionOut>,
     #[schemars(description = "Source files that failed to parse (`parsed = 0`), with the reason.")]

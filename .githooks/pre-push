@@ -1,0 +1,50 @@
+#!/bin/sh
+set -eu
+
+if [ -d .scratch ]; then
+  find .scratch -mindepth 1 -delete
+fi
+
+pids=""
+
+(
+  cargo fmt --all -- --check
+  cargo clippy --all-targets -- -D warnings
+  cargo test --locked
+) &
+pids="$pids $!"
+
+npm run --silent format:check &
+pids="$pids $!"
+
+npm run --silent lint &
+pids="$pids $!"
+
+npm run --silent typecheck &
+pids="$pids $!"
+
+npm run --silent check:oxcgen &
+pids="$pids $!"
+
+npm run --silent check:schemas &
+pids="$pids $!"
+
+npm run --silent check:scripts &
+pids="$pids $!"
+
+npm run --silent check:hooks &
+pids="$pids $!"
+
+npm run --silent check:plugin-hooks:manifests &
+pids="$pids $!"
+
+npm run --silent check:repository &
+pids="$pids $!"
+
+failed=0
+for pid in $pids; do
+  if ! wait "$pid"; then
+    failed=1
+  fi
+done
+exit "$failed"

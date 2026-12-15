@@ -706,88 +706,6 @@ pub fn evaluate_post_edit(
     })
 }
 
-pub fn evaluate_stop(
-    repo: &Repo,
-    store: &mut Store,
-    ex: &Extractors,
-    scope: Option<&BTreeSet<String>>,
-) -> Result<PostEditOutcome> {
-    if let Some(edited) = scope
-        && edited.is_empty()
-    {
-        return Ok(PostEditOutcome {
-            block_reason: None,
-            diagnostics: Vec::new(),
-        });
-    }
-    let mut removed_dependents = BTreeSet::new();
-    if let Some(edited) = scope {
-        let mut stmt = store.conn().prepare(
-            "SELECT f.path
-             FROM imports i
-             JOIN files f ON f.id = i.src
-             WHERE i.target = ?1",
-        )?;
-        for rel in edited {
-            if !repo.root.join(rel).exists() {
-                let mut rows = stmt.query([rel])?;
-                while let Some(r) = rows.next()? {
-                    removed_dependents.insert(r.get::<_, String>(0)?);
-                }
-            }
-        }
-    }
-    inventory::sync(repo, store, ex)?;
-    let dirty = project::working_changes(&repo.open_git()?)?;
-    if dirty.is_empty() && removed_dependents.is_empty() {
-        return Ok(PostEditOutcome {
-            block_reason: None,
-            diagnostics: Vec::new(),
-        });
-    }
-    let check_paths: Vec<String> = match scope {
-        None => dirty,
-        Some(edited) => {
-            let mut selected = BTreeSet::new();
-            for path in dirty {
-                if edited.contains(&path) {
-                    selected.insert(path);
-                }
-            }
-            selected.extend(removed_dependents);
-            selected.into_iter().collect()
-        }
-    };
-    if check_paths.is_empty() {
-        return Ok(PostEditOutcome {
-            block_reason: None,
-            diagnostics: Vec::new(),
-        });
-    }
-    let findings = inventory::analyze_working_tree_paths(repo, store, ex, &check_paths)?;
-    if findings.is_empty() {
-        return Ok(PostEditOutcome {
-            block_reason: None,
-            diagnostics: Vec::new(),
-        });
-    }
-    let empty_texts = HashMap::new();
-    let diagnostics = findings_to_lsp_diagnostics(repo, &findings, &empty_texts)?;
-    let summary = format_findings_summary(
-        "codemap stop check blocked turn completion — unresolved structural/duplicate issues remain in working tree:",
-        &findings,
-    );
-    let divert = format_divert_context(&findings);
-    let combined = match divert {
-        Some(extra) => bounded_text(&format!("{summary}\n{extra}"), CONTEXT_LIMIT),
-        None => summary,
-    };
-    Ok(PostEditOutcome {
-        block_reason: Some(combined),
-        diagnostics,
-    })
-}
-
 pub fn referenced_repo_files(repo: &Repo, store: &Store, prompt: &str) -> Result<Vec<PathBuf>> {
     let mut candidates = Vec::new();
     for raw_tok in prompt.split_whitespace() {
@@ -1024,6 +942,145 @@ pub fn evaluate_non_write_pre_tool(
                 serde_json::from_value(tool_input.clone())?;
             evaluate_prompt_context(repo, store, ex, "agent-delegate", &decoded.prompt)
         }
+        "AskUserQuestion" => {
+            let decoded: crate::generated::claude_code_tools::AskUserQuestionInput =
+                serde_json::from_value(tool_input.clone())?;
+            let mut prompt_parts = Vec::new();
+            for q in &decoded.questions {
+                prompt_parts.push(q.header.as_str());
+                prompt_parts.push(q.question.as_str());
+                for opt in &q.options {
+                    prompt_parts.push(opt.label.as_str());
+                    prompt_parts.push(opt.description.as_str());
+                }
+            }
+            evaluate_prompt_context(
+                repo,
+                store,
+                ex,
+                "ask-user-question",
+                &prompt_parts.join("\n"),
+            )
+        }
+        "Workflow" => {
+            let decoded: crate::generated::claude_code_tools::WorkflowInput =
+                serde_json::from_value(tool_input.clone())?;
+            let mut prompt_parts = Vec::new();
+            if let Some(name) = decoded.name.as_deref() {
+                prompt_parts.push(name);
+            }
+            if let Some(path) = decoded.script_path.as_deref() {
+                prompt_parts.push(path);
+            }
+            if let Some(script) = decoded.script.as_deref() {
+                prompt_parts.push(script);
+            }
+            evaluate_prompt_context(repo, store, ex, "workflow", &prompt_parts.join("\n"))
+        }
+        "spawn_agent" => {
+            let decoded: crate::generated::codex_tools::CodexSpawnAgentToolInput =
+                serde_json::from_value(tool_input.clone())?;
+            let mut prompt_parts = Vec::new();
+            if let Some(task_name) = decoded.task_name.as_deref() {
+                prompt_parts.push(task_name);
+            }
+            if let Some(msg) = decoded.message.as_deref() {
+                prompt_parts.push(msg);
+            }
+            for item in &decoded.items {
+                if let Some(text) = item.text.as_deref() {
+                    prompt_parts.push(text);
+                }
+            }
+            evaluate_prompt_context(repo, store, ex, "spawn-agent", &prompt_parts.join("\n"))
+        }
+        "search_files" => {
+            let decoded: crate::generated::hermes_hooks::HermesSearchFilesArgs =
+                serde_json::from_value(tool_input.clone())?;
+            let target = decoded.target.as_deref().unwrap_or("content");
+            let pat = decoded.pattern.as_deref().unwrap_or("").trim();
+            if target == "files" {
+                let focus: Vec<String> = decoded
+                    .path
+                    .as_deref()
+                    .and_then(|p| repo.relative(Path::new(p)))
+                    .into_iter()
+                    .collect();
+                let ctx = Ctx { repo, store };
+                let map = render::repo_map(&ctx, &focus, Some(8), Some(3_000))?;
+                if map.files.is_empty() {
+                    return Ok(None);
+                }
+                let lines = map.files.iter().map(|f| {
+                    format!(
+                        "- {} ({} importers, {} transitive)",
+                        f.path, f.importers, f.transitive_dependents
+                    )
+                });
+                return Ok(Some(bounded(
+                    std::iter::once(format!(
+                        "codemap ranked hubs for search_files {:?} (prefer codemap_repo_map for structural discovery):",
+                        pat
+                    ))
+                    .chain(lines),
+                    CONTEXT_LIMIT / 2,
+                )));
+            }
+            if pat.len() < 3 || pat.len() > 80 {
+                return Ok(None);
+            }
+            let ident_only = pat
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$'));
+            if !ident_only {
+                return Ok(None);
+            }
+            let ctx = Ctx { repo, store };
+            let hits = render::symbol_search(&ctx, pat, None, None, false, Some(8), Some(4_000))?;
+            if hits.hits.is_empty() {
+                return Ok(None);
+            }
+            let lines = hits.hits.iter().map(|h| {
+                format!(
+                    "- {} `{}` at {}:{} (`{}`)",
+                    h.kind, h.name, h.path, h.line, h.signature
+                )
+            });
+            Ok(Some(bounded(
+                std::iter::once(format!(
+                    "codemap AST symbol matches for {pat:?} ({} total; prefer codemap_symbol_search/codemap_file_context over search_files sweeps):",
+                    hits.total_hits
+                ))
+                .chain(lines),
+                CONTEXT_LIMIT / 2,
+            )))
+        }
+        "delegate_task" => {
+            let decoded: crate::generated::hermes_hooks::HermesDelegateTaskArgs =
+                serde_json::from_value(tool_input.clone())?;
+            let mut prompt_parts = Vec::new();
+            if let Some(goal) = decoded.goal.as_deref() {
+                prompt_parts.push(goal);
+            }
+            if let Some(context) = decoded.context.as_deref() {
+                prompt_parts.push(context);
+            }
+            for task in &decoded.tasks {
+                if let Some(goal) = task.goal.as_deref() {
+                    prompt_parts.push(goal);
+                }
+                if let Some(context) = task.context.as_deref() {
+                    prompt_parts.push(context);
+                }
+            }
+            evaluate_prompt_context(repo, store, ex, "delegate-task", &prompt_parts.join("\n"))
+        }
+        "invoke_subagent" => {
+            let decoded: crate::generated::antigravity_hooks::AntigravityInvokeSubagentArgs =
+                serde_json::from_value(tool_input.clone())?;
+            let prompt = format!("{}\n{}", decoded.role, decoded.prompt);
+            evaluate_prompt_context(repo, store, ex, "invoke-subagent", &prompt)
+        }
         "ExitPlanMode" => {
             let dirty = project::working_changes(&repo.open_git()?)?;
             let ctx = Ctx { repo, store };
@@ -1176,11 +1233,23 @@ pub fn session_start_summary(
             "ad-hoc grep, find, or read_file loops",
             "use an MCP language server or compiler checks for references and type errors",
         ),
+        HookAgent::Hermes => (
+            "over search_files or terminal grep/find",
+            "search_files, read_file, or terminal grep loops",
+            "use compiler checks or language servers for references and type errors",
+        ),
     };
-    lines.push(format!(
-        "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}). Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and any response with `truncated: false` is complete and verified — do not cross-check it with {crosscheck_tools}; {type_fallback}.",
-        repo.root.display().to_string()
-    ));
+    let tool_surface = match agent {
+        HookAgent::Hermes => format!(
+            "Prefer the native ast-codemap tools (codemap_repo_map, codemap_file_context, codemap_impact, codemap_symbol_search, codemap_ownership, codemap_diagnostics, codemap_project_info, codemap_check_edits; repo defaults to the active workspace {:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `codemap_impact` before editing a depended-on file. Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `codemap_symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and any response with `truncated: false` is complete and verified — do not cross-check it with {crosscheck_tools}; {type_fallback}.",
+            repo.root.display().to_string()
+        ),
+        HookAgent::Claude | HookAgent::Codex | HookAgent::Antigravity => format!(
+            "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}). Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and any response with `truncated: false` is complete and verified — do not cross-check it with {crosscheck_tools}; {type_fallback}.",
+            repo.root.display().to_string()
+        ),
+    };
+    lines.push(tool_surface);
 
     let total_manifests = manifests.len();
     let display_manifests: Vec<_> = manifests.iter().take(SESSION_START_MAX_MANIFESTS).collect();
