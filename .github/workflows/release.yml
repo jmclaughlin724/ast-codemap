@@ -2,6 +2,11 @@ name: Release binaries
 
 on:
   push:
+    branches:
+      - master
+    paths:
+      - "Cargo.toml"
+      - "plugin.json"
     tags:
       - "v*"
   workflow_dispatch:
@@ -15,7 +20,7 @@ on:
 permissions: {} # Granted per job below
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -23,10 +28,12 @@ jobs:
     name: Verify tag & version
     runs-on: ubuntu-latest
     permissions:
-      contents: read # Read Cargo.toml at the release ref
+      contents: read # Read Cargo.toml, plugin.json, and existing tags
     outputs:
+      should_run: ${{ steps.verify.outputs.should_run }}
       checkout_ref: ${{ steps.resolve.outputs.checkout_ref }}
-      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      release_tag: ${{ steps.verify.outputs.release_tag }}
+      create_tag: ${{ steps.verify.outputs.create_tag }}
       version: ${{ steps.verify.outputs.version }}
     steps:
       - name: Resolve release ref
@@ -35,43 +42,99 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
         run: |
           tag="$INPUT_TAG"
           if [ -z "$tag" ] && [[ "$REF" == refs/tags/v* ]]; then
             tag="$REF_NAME"
           fi
           if [ -n "$tag" ]; then
-            echo "release_tag=${tag}" >> "$GITHUB_OUTPUT"
+            echo "requested_tag=${tag}" >> "$GITHUB_OUTPUT"
             echo "checkout_ref=refs/tags/${tag}" >> "$GITHUB_OUTPUT"
           else
-            echo "release_tag=" >> "$GITHUB_OUTPUT"
-            echo "checkout_ref=${REF}" >> "$GITHUB_OUTPUT"
+            echo "requested_tag=" >> "$GITHUB_OUTPUT"
+            echo "checkout_ref=${SHA}" >> "$GITHUB_OUTPUT"
           fi
       - name: Checkout target ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ steps.resolve.outputs.checkout_ref }}
           persist-credentials: false
-      - name: Verify Cargo.toml version matches release tag
+      - name: Verify Cargo.toml & plugin.json versions and release eligibility
         id: verify
         env:
-          RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+          REQUESTED_TAG: ${{ steps.resolve.outputs.requested_tag }}
         run: |
           ver=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "ast-codemap") | .version')
           if [ -z "$ver" ]; then
             echo "::error::Could not read ast-codemap package version from cargo metadata"
             exit 1
           fi
-          tag="$RELEASE_TAG"
-          if [ -n "$tag" ] && [ "$tag" != "v${ver}" ]; then
-            echo "::error::Release tag '${tag}' does not match Cargo.toml version 'v${ver}'"
+          plugin_ver=$(jq -r '.version // empty' plugin.json)
+          if [ -z "$plugin_ver" ]; then
+            echo "::error::Could not read version from plugin.json"
+            exit 1
+          fi
+          if [ "$ver" != "$plugin_ver" ]; then
+            echo "::error::Cargo.toml version '${ver}' does not match plugin.json version '${plugin_ver}'"
             exit 1
           fi
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
 
+          if [ -n "$REQUESTED_TAG" ]; then
+            if [ "$REQUESTED_TAG" != "v${ver}" ]; then
+              echo "::error::Release tag '${REQUESTED_TAG}' does not match Cargo.toml version 'v${ver}'"
+              exit 1
+            fi
+            {
+              echo "should_run=true"
+              echo "release_tag=${REQUESTED_TAG}"
+              echo "create_tag=false"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/master" ]; then
+            candidate_tag="v${ver}"
+            code=$(curl -sS -o /dev/null -w "%{http_code}" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${REPOSITORY}/git/ref/tags/${candidate_tag}")
+            if [ "$code" = "200" ]; then
+              echo "::notice::Tag ${candidate_tag} already exists on origin; skipping release build and publish."
+              {
+                echo "should_run=false"
+                echo "release_tag="
+                echo "create_tag=false"
+              } >> "$GITHUB_OUTPUT"
+            elif [ "$code" = "404" ]; then
+              echo "::notice::Tag ${candidate_tag} is missing on origin; running automated master release."
+              {
+                echo "should_run=true"
+                echo "release_tag=${candidate_tag}"
+                echo "create_tag=true"
+              } >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::GitHub answered HTTP ${code} checking tag refs/tags/${candidate_tag}"
+              exit 1
+            fi
+            exit 0
+          fi
+
+          {
+            echo "should_run=true"
+            echo "release_tag="
+            echo "create_tag=false"
+          } >> "$GITHUB_OUTPUT"
+
   test:
     name: Test the release ref
     needs: preflight
+    if: needs.preflight.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read # Checkout release ref to run Rust and repository checks
@@ -106,6 +169,7 @@ jobs:
   build:
     name: Build (${{ matrix.target }})
     needs: preflight
+    if: needs.preflight.outputs.should_run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -319,10 +383,10 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [preflight, test, build]
-    if: needs.preflight.outputs.release_tag != ''
+    if: needs.preflight.outputs.should_run == 'true' && needs.preflight.outputs.release_tag != ''
     runs-on: ubuntu-latest
     permissions:
-      contents: write # Create GitHub Release and upload release assets
+      contents: write # Create annotated release tag, GitHub Release, and upload release assets
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -341,6 +405,63 @@ jobs:
           fi
           sha256sum codemap-*.tar.gz codemap-*.zip > SHA256SUMS
           cat SHA256SUMS
+      - name: Create annotated release tag
+        if: needs.preflight.outputs.create_tag == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.preflight.outputs.release_tag }}
+          TARGET_SHA: ${{ needs.preflight.outputs.checkout_ref }}
+        run: |
+          ref_body="$RUNNER_TEMP/existing-tag-ref.json"
+          code=$(curl -sS -o "$ref_body" -w "%{http_code}" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GH_REPO}/git/ref/tags/${TAG}")
+          if [ "$code" = "200" ]; then
+            obj_type=$(jq -r '.object.type' "$ref_body")
+            obj_sha=$(jq -r '.object.sha' "$ref_body")
+            if [ "$obj_type" = "tag" ]; then
+              tag_obj=$(gh api "repos/${GH_REPO}/git/tags/${obj_sha}")
+              peeled_type=$(printf '%s' "$tag_obj" | jq -r '.object.type')
+              existing_commit=$(printf '%s' "$tag_obj" | jq -r '.object.sha')
+              if [ "$peeled_type" != "commit" ]; then
+                echo "::error::Existing annotated tag ${TAG} points to '${peeled_type}', expected commit"
+                exit 1
+              fi
+            elif [ "$obj_type" = "commit" ]; then
+              existing_commit="$obj_sha"
+            else
+              echo "::error::Existing tag ${TAG} has unexpected object type '${obj_type}'"
+              exit 1
+            fi
+            if [ "$existing_commit" != "$TARGET_SHA" ]; then
+              echo "::error::Tag ${TAG} already exists pointing to ${existing_commit}, expected ${TARGET_SHA}"
+              exit 1
+            fi
+            echo "::notice::Tag ${TAG} already points to ${TARGET_SHA}; reusing."
+          elif [ "$code" = "404" ]; then
+            tag_sha=$(gh api "repos/${GH_REPO}/git/tags" \
+              --method POST \
+              -f tag="$TAG" \
+              -f message="Release ast-codemap ${TAG}" \
+              -f object="$TARGET_SHA" \
+              -f type="commit" \
+              --jq '.sha')
+            if [ -z "$tag_sha" ]; then
+              echo "::error::GitHub Git Data API returned an empty tag object SHA for ${TAG}"
+              exit 1
+            fi
+            gh api "repos/${GH_REPO}/git/refs" \
+              --method POST \
+              -f ref="refs/tags/${TAG}" \
+              -f sha="$tag_sha" >/dev/null
+            echo "Created annotated tag ${TAG} (${tag_sha}) -> ${TARGET_SHA}"
+          else
+            echo "::error::GitHub answered HTTP ${code} checking existing tag ${TAG}"
+            cat "$ref_body" >&2
+            exit 1
+          fi
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -356,7 +477,7 @@ jobs:
   crates-io:
     name: Publish to crates.io
     needs: [preflight, test, build, release]
-    if: needs.preflight.outputs.release_tag != ''
+    if: needs.preflight.outputs.should_run == 'true' && needs.preflight.outputs.release_tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read # Checkout release ref for cargo publish
@@ -401,7 +522,7 @@ jobs:
   mcp-registry:
     name: Publish to Official MCP Registry
     needs: [preflight, test, build, crates-io]
-    if: needs.preflight.outputs.release_tag != ''
+    if: needs.preflight.outputs.should_run == 'true' && needs.preflight.outputs.release_tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read # Checkout release ref for server.json
@@ -469,7 +590,7 @@ jobs:
   sync-docs:
     name: Deploy docs after release
     needs: [preflight, release, crates-io, mcp-registry]
-    if: always() && needs.preflight.outputs.release_tag != '' && needs.release.result == 'success' && (needs.crates-io.result == 'success' || needs.crates-io.result == 'skipped') && (needs.mcp-registry.result == 'success' || needs.mcp-registry.result == 'skipped')
+    if: always() && needs.preflight.outputs.should_run == 'true' && needs.preflight.outputs.release_tag != '' && needs.release.result == 'success' && (needs.crates-io.result == 'success' || needs.crates-io.result == 'skipped') && (needs.mcp-registry.result == 'success' || needs.mcp-registry.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       actions: write # Dispatch docs.yml and installers.yml workflows

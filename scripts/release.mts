@@ -1688,10 +1688,13 @@ interface WaitWorkflowArgs {
   dispatchRef: string;
   dispatchInputs?: { [input: string]: string };
   minCreatedAtMs: number;
+  requiredJobName?: string;
   timeoutMs?: number;
   pollIntervalMs?: number;
   dispatchDelayMs?: number;
 }
+
+const RELEASE_PUBLISH_JOB_NAME = "Publish GitHub Release";
 
 export async function waitForWorkflowRun({
   octokit,
@@ -1700,6 +1703,7 @@ export async function waitForWorkflowRun({
   dispatchRef,
   dispatchInputs,
   minCreatedAtMs,
+  requiredJobName,
   timeoutMs = 25 * 60_000,
   pollIntervalMs = 10_000,
   dispatchDelayMs = 30_000,
@@ -1709,6 +1713,7 @@ export async function waitForWorkflowRun({
   let activeSha = sha;
   let activeRunId: number | null = null;
   let queuedSinceMs: number | null = null;
+  const skippedRunIds = new Set<number>();
   const dispatchRequest = {
     ...GITHUB,
     workflow_id: workflowFile,
@@ -1730,7 +1735,10 @@ export async function waitForWorkflowRun({
       per_page: 30,
     });
     const runs = listed.data.workflow_runs.filter(
-      (r) => Date.parse(r.created_at) >= minCreatedAtMs - 10_000 && r.conclusion !== "cancelled",
+      (r) =>
+        Date.parse(r.created_at) >= minCreatedAtMs - 10_000 &&
+        r.conclusion !== "cancelled" &&
+        !skippedRunIds.has(r.id),
     );
 
     let candidate =
@@ -1776,6 +1784,18 @@ export async function waitForWorkflowRun({
 
     if (runObj.status === "completed") {
       if (runObj.conclusion === "success") {
+        if (requiredJobName !== undefined) {
+          const requiredJob = jobs.find((j) => j.name === requiredJobName);
+          if (requiredJob === undefined || requiredJob.conclusion === "skipped") {
+            skippedRunIds.add(activeRunId);
+            activeRunId = null;
+            if (runs.length > 1) {
+              return poll();
+            }
+            await setTimeout(pollIntervalMs);
+            return poll();
+          }
+        }
         console.log(
           `✓ ${workflowFile} run ${String(activeRunId)} completed with success (${runObj.html_url})`,
         );
@@ -1818,10 +1838,64 @@ export async function waitForWorkflowRun({
   return poll();
 }
 
+export async function findExistingReleaseRun({
+  octokit,
+  head,
+  tag,
+  remoteHasTag,
+}: {
+  octokit: Octokit;
+  head: string;
+  tag: string;
+  remoteHasTag: boolean;
+}) {
+  const listed = await octokit.rest.actions.listWorkflowRuns({
+    ...GITHUB,
+    workflow_id: "release.yml",
+    head_sha: head,
+    per_page: 30,
+  });
+  const eligible = listed.data.workflow_runs.filter(
+    (r) => r.conclusion !== "cancelled" && r.conclusion !== "startup_failure",
+  );
+  const completedSuccessRuns = eligible.filter(
+    (r) => r.status === "completed" && r.conclusion === "success",
+  );
+  const completedChecks = await Promise.all(
+    completedSuccessRuns.map(async (run) => {
+      const jobs = (
+        await octokit.rest.actions.listJobsForWorkflowRun({
+          ...GITHUB,
+          run_id: run.id,
+          per_page: 50,
+        })
+      ).data.jobs;
+      const publishJob = jobs.find((j) => j.name === RELEASE_PUBLISH_JOB_NAME);
+      return publishJob !== undefined && publishJob.conclusion === "success" ? run : null;
+    }),
+  );
+  const completedPublishingRun = completedChecks.find((run) => run !== null);
+  if (completedPublishingRun !== undefined) {
+    return completedPublishingRun;
+  }
+  return (
+    eligible.find((r) => {
+      if (r.status !== "in_progress" && r.status !== "queued") {
+        return false;
+      }
+      if (remoteHasTag && r.event === "push" && r.head_branch === "master") {
+        return false;
+      }
+      return r.head_branch === "master" || r.head_branch === tag || r.event === "workflow_dispatch";
+    }) ?? null
+  );
+}
+
 export interface CutWorkflowInputs {
   head: string;
   cutStartMs: number;
   publishedAtMs: number;
+  retagUnpublished?: boolean;
 }
 
 export interface CutWorkflowTarget {
@@ -1837,7 +1911,10 @@ export interface CutWorkflowTargets {
 
 export function cutWorkflowPlan(inputs: CutWorkflowInputs): CutWorkflowTargets {
   return {
-    release: { sha: inputs.head, minCreatedAtMs: inputs.cutStartMs },
+    release: {
+      sha: inputs.head,
+      minCreatedAtMs: inputs.retagUnpublished === true ? inputs.cutStartMs : 0,
+    },
     docs: {
       sha: inputs.head,
       minCreatedAtMs: inputs.publishedAtMs,
@@ -1893,6 +1970,31 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
 
   const localTagExists =
     spawnSync("git", ["rev-parse", "-q", "--verify", `refs/tags/${tag}`], QUIET).status === 0;
+  let remoteHasTag =
+    execFileSync("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`], CAPTURE).trim()
+      .length > 0;
+
+  let existingReleaseRun = retagUnpublished
+    ? null
+    : await findExistingReleaseRun({ octokit, head, tag, remoteHasTag });
+
+  if (!retagUnpublished && existingReleaseRun === null && !remoteHasTag) {
+    const remoteMaster = await octokit.rest.repos.getCommit({ ...GITHUB, ref: "master" });
+    if (remoteMaster.data.sha === head) {
+      const pollAutoRelease = async (attempt: number): Promise<typeof existingReleaseRun> => {
+        console.log(
+          `… HEAD ${head.slice(0, 7)} is already on origin/master; checking for auto-triggered release.yml run (${String(attempt)}/2)…`,
+        );
+        await setTimeout(5_000);
+        const found = await findExistingReleaseRun({ octokit, head, tag, remoteHasTag });
+        if (found !== null || attempt >= 2) {
+          return found;
+        }
+        return pollAutoRelease(attempt + 1);
+      };
+      existingReleaseRun = await pollAutoRelease(1);
+    }
+  }
 
   if (retagUnpublished) {
     if (crateCheck.status === 200 || ghReleaseExists || mcpRegistryCheck.status === 200) {
@@ -1909,7 +2011,9 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
       per_page: 10,
     });
     const staleRuns = existing.data.workflow_runs.filter(
-      (r) => r.head_branch === tag && r.status !== "completed",
+      (r) =>
+        r.status !== "completed" &&
+        (r.head_branch === tag || (r.head_branch === "master" && r.head_sha === head)),
     );
     for (const r of staleRuns) {
       console.log(`  Cancelling stale release.yml run ${String(r.id)} (${r.status ?? "unknown"})…`);
@@ -1922,63 +2026,85 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
         }),
       ),
     );
-    const remoteHasTag =
-      execFileSync("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`], CAPTURE).trim()
-        .length > 0;
     if (remoteHasTag) {
       execFileSync("git", ["push", "origin", `:refs/tags/${tag}`], INHERIT);
+      remoteHasTag = false;
     }
     if (localTagExists) {
       execFileSync("git", ["tag", "-d", tag], INHERIT);
     }
   }
 
-  let alreadyVerified = false;
-  if (existsSync(STAMP_PATH)) {
-    const stamp: unknown = JSON.parse(readFileSync(STAMP_PATH, "utf8"));
-    if (!validateReleaseStamp(stamp)) {
-      throw new Error(
-        `${STAMP_PATH} fails its schema: ${ajv2020.errorsText(validateReleaseStamp.errors)} — delete it and run \`npm run release:verify\`.`,
-      );
+  if (existingReleaseRun === null) {
+    let alreadyVerified = false;
+    if (existsSync(STAMP_PATH)) {
+      const stamp: unknown = JSON.parse(readFileSync(STAMP_PATH, "utf8"));
+      if (!validateReleaseStamp(stamp)) {
+        throw new Error(
+          `${STAMP_PATH} fails its schema: ${ajv2020.errorsText(validateReleaseStamp.errors)} — delete it and run \`npm run release:verify\`.`,
+        );
+      }
+      if (
+        stamp.head_sha === head &&
+        stamp.tree_sha === headTree &&
+        stamp.version === version &&
+        !stamp.dirty
+      ) {
+        alreadyVerified = true;
+        console.log(
+          `✓ Reusing fresh verification stamp for ${tag} @ ${head.slice(0, 7)} (${stamp.verified_at})`,
+        );
+      }
     }
-    if (
-      stamp.head_sha === head &&
-      stamp.tree_sha === headTree &&
-      stamp.version === version &&
-      !stamp.dirty
-    ) {
-      alreadyVerified = true;
-      console.log(
-        `✓ Reusing fresh verification stamp for ${tag} @ ${head.slice(0, 7)} (${stamp.verified_at})`,
-      );
+    if (!alreadyVerified) {
+      await cmdVerify({ allowDirty: false });
     }
-  }
-  if (!alreadyVerified) {
-    await cmdVerify({ allowDirty: false });
+    if (!retagUnpublished) {
+      existingReleaseRun = await findExistingReleaseRun({ octokit, head, tag, remoteHasTag });
+    }
   }
 
   const cutStartMs = Date.now();
+  const reusingExistingRelease = existingReleaseRun !== null;
 
-  if (retagUnpublished || !localTagExists) {
-    execFileSync("git", ["tag", "-a", tag, "-m", `Release ast-codemap ${tag}`], INHERIT);
-  }
-  const tagTarget = execFileSync("git", ["rev-list", "-n", "1", tag], CAPTURE).trim();
-  if (tagTarget !== head) {
-    throw new Error(
-      `Local tag ${tag} points to ${tagTarget}, not HEAD ${head}. Pass --retag-unpublished if unpublished.`,
+  if (existingReleaseRun !== null) {
+    console.log(
+      `✓ Attaching to existing release.yml run ${String(existingReleaseRun.id)} (${existingReleaseRun.event} on ${existingReleaseRun.head_branch ?? "unknown"}) for ${tag} @ ${head.slice(0, 7)}`,
     );
+  } else {
+    if (retagUnpublished || !localTagExists) {
+      execFileSync("git", ["tag", "-a", tag, "-m", `Release ast-codemap ${tag}`], INHERIT);
+    }
+    const tagTarget = execFileSync("git", ["rev-list", "-n", "1", tag], CAPTURE).trim();
+    if (tagTarget !== head) {
+      throw new Error(
+        `Local tag ${tag} points to ${tagTarget}, not HEAD ${head}. Pass --retag-unpublished if unpublished.`,
+      );
+    }
+    execFileSync("git", ["push", "--atomic", "origin", "master", `refs/tags/${tag}`], INHERIT);
   }
-  execFileSync("git", ["push", "--atomic", "origin", "master", `refs/tags/${tag}`], INHERIT);
+
+  const initialPlan = cutWorkflowPlan({
+    head,
+    cutStartMs,
+    publishedAtMs: cutStartMs,
+    retagUnpublished: retagUnpublished || !reusingExistingRelease,
+  });
 
   const releaseRun = await waitForWorkflowRun({
     octokit,
     workflowFile: "release.yml",
-    sha: head,
+    sha: initialPlan.release.sha,
     dispatchRef: "master",
     dispatchInputs: { tag },
-    minCreatedAtMs: cutStartMs,
+    minCreatedAtMs: initialPlan.release.minCreatedAtMs,
+    requiredJobName: RELEASE_PUBLISH_JOB_NAME,
     timeoutMs: 30 * 60_000,
   });
+
+  if (reusingExistingRelease) {
+    execFileSync("git", ["fetch", "--tags", "origin"], INHERIT);
+  }
 
   const ghRelease = await octokit.rest.repos.getReleaseByTag({
     ...GITHUB,

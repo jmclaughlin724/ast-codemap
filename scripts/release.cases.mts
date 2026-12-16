@@ -22,6 +22,7 @@ import {
   codexMarketplaceAction,
   cutWorkflowPlan,
   expectedMarketplaces,
+  findExistingReleaseRun,
   mcpRegistryVersionUrl,
   promoteDraftChangelog,
   stampServerRegistryJson,
@@ -198,18 +199,225 @@ const SAMPLE_WIDGETS: VisualWidgets = {
   micro: [],
 };
 
-void test("cutWorkflowPlan waits on release HEAD for release.yml, docs.yml, and reuses existing ci.yml for exact HEAD", () => {
+void test("cutWorkflowPlan reuses auto-triggered release.yml and existing ci.yml for exact HEAD, and gates retagUnpublished on cutStartMs", () => {
   const plan = cutWorkflowPlan({
     head: "aaaa1111",
     cutStartMs: 1000,
     publishedAtMs: 2500,
   });
   assert.equal(plan.release.sha, "aaaa1111");
-  assert.equal(plan.release.minCreatedAtMs, 1000);
+  assert.equal(plan.release.minCreatedAtMs, 0);
   assert.equal(plan.docs.sha, "aaaa1111");
   assert.equal(plan.docs.minCreatedAtMs, 2500);
   assert.equal(plan.ci.sha, "aaaa1111");
   assert.equal(plan.ci.minCreatedAtMs, 0);
+
+  const retagPlan = cutWorkflowPlan({
+    head: "aaaa1111",
+    cutStartMs: 1000,
+    publishedAtMs: 2500,
+    retagUnpublished: true,
+  });
+  assert.equal(retagPlan.release.sha, "aaaa1111");
+  assert.equal(retagPlan.release.minCreatedAtMs, 1000);
+});
+
+void test("findExistingReleaseRun and waitForWorkflowRun reuse an auto-triggered push: master release.yml run without double-dispatching", async () => {
+  const headSha = "cccc3333cccc3333cccc3333cccc3333cccc3333";
+  let dispatched = false;
+  let polls = 0;
+  const createdBeforeCut = new Date(Date.now() - 300_000).toISOString();
+
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/actions/workflows/release.yml/runs")) {
+      polls += 1;
+      const status = polls >= 2 ? "completed" : "in_progress";
+      const conclusion = polls >= 2 ? "success" : null;
+      return jsonResponse({
+        workflow_runs: [
+          {
+            id: 951,
+            event: "push",
+            head_branch: "master",
+            head_sha: headSha,
+            status,
+            conclusion,
+            created_at: createdBeforeCut,
+            html_url: "https://example.test/runs/951",
+          },
+        ],
+      });
+    }
+    if (url.includes("/actions/workflows/release.yml/dispatches")) {
+      dispatched = true;
+      return new Response(null, { status: 204 });
+    }
+    if (url.includes("/actions/runs/951/jobs")) {
+      return jsonResponse({
+        jobs: [
+          { id: 1, name: "Verify tag & version", status: "completed", conclusion: "success" },
+          { id: 2, name: "Publish GitHub Release", status: "completed", conclusion: "success" },
+        ],
+      });
+    }
+    if (url.includes("/actions/runs/951")) {
+      return jsonResponse({
+        id: 951,
+        event: "push",
+        head_branch: "master",
+        head_sha: headSha,
+        status: "completed",
+        conclusion: "success",
+        created_at: createdBeforeCut,
+        html_url: "https://example.test/runs/951",
+      });
+    }
+    throw new Error(`Unexpected Octokit request URL: ${url}`);
+  };
+
+  const octokit = new Octokit({ auth: "test-token", request: { fetch: fakeFetch } });
+  const found = await findExistingReleaseRun({
+    octokit,
+    head: headSha,
+    tag: "v0.5.5",
+    remoteHasTag: false,
+  });
+  assert.ok(found !== null, "Expected active auto-triggered push: master release.yml run");
+  assert.equal(found.id, 951);
+
+  const plan = cutWorkflowPlan({
+    head: headSha,
+    cutStartMs: Date.now(),
+    publishedAtMs: Date.now() + 5_000,
+  });
+  const completed = await waitForWorkflowRun({
+    octokit,
+    workflowFile: "release.yml",
+    sha: plan.release.sha,
+    dispatchRef: "master",
+    dispatchInputs: { tag: "v0.5.5" },
+    minCreatedAtMs: plan.release.minCreatedAtMs,
+    requiredJobName: "Publish GitHub Release",
+    timeoutMs: 5_000,
+    pollIntervalMs: 10,
+    dispatchDelayMs: 0,
+  });
+  assert.equal(completed.id, 951);
+  assert.equal(
+    dispatched,
+    false,
+    "release.yml must not dispatch a second run when auto-triggered push: master run already covers HEAD",
+  );
+});
+
+void test("findExistingReleaseRun and waitForWorkflowRun ignore skipped no-op push: master runs and follow the real publishing run", async () => {
+  const headSha = "dddd4444dddd4444dddd4444dddd4444dddd4444";
+  let dispatched = false;
+  const nowIso = new Date().toISOString();
+
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/actions/workflows/release.yml/runs")) {
+      return jsonResponse({
+        workflow_runs: [
+          {
+            id: 960,
+            event: "push",
+            head_branch: "master",
+            head_sha: headSha,
+            status: "completed",
+            conclusion: "success",
+            created_at: nowIso,
+            html_url: "https://example.test/runs/960",
+          },
+          {
+            id: 961,
+            event: "push",
+            head_branch: "v0.5.5",
+            head_sha: headSha,
+            status: "completed",
+            conclusion: "success",
+            created_at: nowIso,
+            html_url: "https://example.test/runs/961",
+          },
+        ],
+      });
+    }
+    if (url.includes("/actions/workflows/release.yml/dispatches")) {
+      dispatched = true;
+      return new Response(null, { status: 204 });
+    }
+    if (url.includes("/actions/runs/960/jobs")) {
+      return jsonResponse({
+        jobs: [
+          { id: 1, name: "Verify tag & version", status: "completed", conclusion: "success" },
+          { id: 2, name: "Publish GitHub Release", status: "completed", conclusion: "skipped" },
+        ],
+      });
+    }
+    if (url.includes("/actions/runs/960")) {
+      return jsonResponse({
+        id: 960,
+        event: "push",
+        head_branch: "master",
+        head_sha: headSha,
+        status: "completed",
+        conclusion: "success",
+        created_at: nowIso,
+        html_url: "https://example.test/runs/960",
+      });
+    }
+    if (url.includes("/actions/runs/961/jobs")) {
+      return jsonResponse({
+        jobs: [
+          { id: 3, name: "Verify tag & version", status: "completed", conclusion: "success" },
+          { id: 4, name: "Publish GitHub Release", status: "completed", conclusion: "success" },
+        ],
+      });
+    }
+    if (url.includes("/actions/runs/961")) {
+      return jsonResponse({
+        id: 961,
+        event: "push",
+        head_branch: "v0.5.5",
+        head_sha: headSha,
+        status: "completed",
+        conclusion: "success",
+        created_at: nowIso,
+        html_url: "https://example.test/runs/961",
+      });
+    }
+    throw new Error(`Unexpected Octokit request URL: ${url}`);
+  };
+
+  const octokit = new Octokit({ auth: "test-token", request: { fetch: fakeFetch } });
+  const found = await findExistingReleaseRun({
+    octokit,
+    head: headSha,
+    tag: "v0.5.5",
+    remoteHasTag: true,
+  });
+  assert.ok(
+    found !== null,
+    "Expected real publishing tag run to be selected over skipped master run",
+  );
+  assert.equal(found.id, 961);
+
+  const completed = await waitForWorkflowRun({
+    octokit,
+    workflowFile: "release.yml",
+    sha: headSha,
+    dispatchRef: "master",
+    dispatchInputs: { tag: "v0.5.5" },
+    minCreatedAtMs: 0,
+    requiredJobName: "Publish GitHub Release",
+    timeoutMs: 5_000,
+    pollIntervalMs: 10,
+    dispatchDelayMs: 0,
+  });
+  assert.equal(completed.id, 961);
+  assert.equal(dispatched, false);
 });
 
 void test("waitForWorkflowRun reuses pre-existing passing ci.yml run for exact HEAD without dispatching a duplicate", async () => {
@@ -765,8 +973,43 @@ void test("verifyServerRegistryCargoOwnership enforces cargo package version and
   );
 });
 
-void test("release.yml guards checkout-free gh release, crates.io 302 redirect, and fast cross-platform builds", () => {
+void test("release.yml guards push-to-master auto-release, tag-after-build ordering, checkout-free gh release, crates.io 302 redirect, and fast cross-platform builds", () => {
   const releaseYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "release.yml"), "utf8");
+  assert.ok(
+    releaseYml.includes(
+      '    branches:\n      - master\n    paths:\n      - "Cargo.toml"\n      - "plugin.json"\n    tags:\n      - "v*"',
+    ),
+    "release.yml must trigger on push to master (Cargo.toml/plugin.json) alongside v* tags",
+  );
+  assert.ok(
+    releaseYml.includes("concurrency:\n  group: release\n  cancel-in-progress: false"),
+    "release.yml concurrency must prevent overlapping release runs across triggers",
+  );
+  assert.ok(
+    releaseYml.includes("should_run: ${{ steps.verify.outputs.should_run }}") &&
+      releaseYml.includes("create_tag: ${{ steps.verify.outputs.create_tag }}"),
+    "release.yml preflight must expose should_run and create_tag outputs",
+  );
+  assert.ok(
+    releaseYml.includes("if: needs.preflight.outputs.should_run == 'true'"),
+    "release.yml test and build jobs must gate on needs.preflight.outputs.should_run == 'true'",
+  );
+  assert.ok(
+    releaseYml.includes("needs: [preflight, test, build]"),
+    "release job must wait for preflight, test, and all 6 build jobs before creating tags or publishing",
+  );
+  const createTagIdx = releaseYml.indexOf("- name: Create annotated release tag");
+  const publishReleaseIdx = releaseYml.indexOf("- name: Publish release");
+  const releaseJobIdx = releaseYml.indexOf("  release:\n    name: Publish GitHub Release");
+  assert.ok(
+    releaseJobIdx >= 0 && createTagIdx > releaseJobIdx && publishReleaseIdx > createTagIdx,
+    "Annotated tag creation must run inside the release job after test/build and before Publish release",
+  );
+  assert.ok(
+    releaseYml.includes('gh api "repos/${GH_REPO}/git/tags"') &&
+      releaseYml.includes('gh api "repos/${GH_REPO}/git/refs"'),
+    "release.yml must create annotated tags via GitHub Git Data API using GITHUB_TOKEN",
+  );
   assert.ok(
     releaseYml.includes("GH_REPO: ${{ github.repository }}"),
     "Publish GitHub Release job has no checkout and must pass GH_REPO",
