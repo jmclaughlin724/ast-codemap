@@ -155,3 +155,48 @@ pub enum Command {
         action: hooks::Action,
     },
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{io::ErrorKind, path::Path};
+
+    use anyhow::{Context, Result, bail};
+
+    use super::Cli;
+
+    #[test]
+    fn docs_cli_reference_is_current() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/_generated/_cli.md");
+        let mut cli = clap_markdown::help_markdown_custom::<Cli>(
+            &clap_markdown::MarkdownOptions::new()
+                .title("codemap CLI reference".to_string())
+                .show_footer(false),
+        )
+        .replacen("# codemap CLI reference\n\n", "", 1)
+        .replace("\n###### ", "\n### ")
+        .replace("\n* ", "\n- ");
+        while cli.contains("\n\n\n") {
+            cli = cli.replace("\n\n\n", "\n\n");
+        }
+        let expected = format!("{}\n", cli.trim_end());
+        let on_disk = match std::fs::read_to_string(&path) {
+            Ok(text) => Some(text),
+            Err(err) if err.kind() == ErrorKind::NotFound => None,
+            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+        };
+        if on_disk.as_deref() != Some(expected.as_str()) {
+            if std::env::var_os("CODEMAP_UPDATE_DOCS").is_some() {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&path, expected)?;
+            } else {
+                bail!(
+                    "stale CLI reference doc {} (rerun with CODEMAP_UPDATE_DOCS=1)",
+                    path.display()
+                );
+            }
+        }
+        Ok(())
+    }
+}

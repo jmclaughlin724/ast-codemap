@@ -67,7 +67,7 @@ jobs:
             fi
           done
           if npx oxlint --rules --format=json | jq -e 'any(.[]; .value == "no-restricted-syntax")' >/dev/null; then
-            echo "::error::oxlint now ships no-restricted-syntax natively; migrate tests/cli.rs AST rules into .oxlintrc.json"
+            echo "::error::oxlint now ships no-restricted-syntax natively; migrate xtask/src/tidy.rs AST rules into .oxlintrc.json"
             exit 1
           fi
           if jq -e '(.properties | has("icon")) and (.properties | has("network")) and ([.. | objects | select(has("onFailure"))] | length > 0)' schemas/claude-code/plugin.schema.json >/dev/null; then
@@ -79,7 +79,7 @@ jobs:
             exit 1
           fi
           if npx oxlint --help | grep -Fq 'respect-oxlint-disable-directives'; then
-            echo "::error::oxlint now ships --respect-oxlint-disable-directives; simplify tests/cli.rs comment check"
+            echo "::error::oxlint now ships --respect-oxlint-disable-directives; simplify xtask/src/tidy.rs comment check"
             exit 1
           fi
           if jq -e '(.dependencies | has("typescript")) | not' node_modules/blume/package.json >/dev/null; then

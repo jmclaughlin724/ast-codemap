@@ -19,6 +19,8 @@ has_docs_ref=0
 has_types_gen=0
 has_blume_docs=0
 has_blume_check=0
+has_workflows=0
+has_shell_scripts=0
 
 while IFS= read -r file; do
   case "$file" in
@@ -40,7 +42,19 @@ while IFS= read -r file; do
       ;;
   esac
   case "$file" in
-    src/*|schemas/*|claude/*|codex/*|antigravity/*|hermes/*|skills/*|plugin.json|mcp.json|server.json|Cargo.toml|.codemap.toml|.githooks/*|.github/workflows/*)
+    .github/workflows/*)
+      has_workflows=1
+      has_staged_docs_gate=1
+      ;;
+  esac
+  case "$file" in
+    .githooks/*|scripts/codemap|scripts/install.sh)
+      has_shell_scripts=1
+      has_staged_docs_gate=1
+      ;;
+  esac
+  case "$file" in
+    src/*|schemas/*|claude/*|codex/*|antigravity/*|hermes/*|skills/*|plugin.json|mcp.json|server.json|Cargo.toml|.codemap.toml)
       has_staged_docs_gate=1
       has_docs_ref=1
       has_blume_docs=1
@@ -99,7 +113,10 @@ if [ "$has_plugin_hooks" -eq 1 ]; then
 fi
 
 if [ "$has_docs_ref" -eq 1 ]; then
-  cargo test --test cli --locked -- docs_reference_is_current docs_and_diagrams_match_engine_capabilities &
+  (
+    cargo test --lib --locked -- docs_
+    cargo test -p xtask --locked -- docs_
+  ) &
   pids="$pids $!"
 fi
 
@@ -117,6 +134,25 @@ if [ "$has_blume_docs" -eq 1 ]; then
     fi
   ) &
   pids="$pids $!"
+fi
+
+if [ "$has_workflows" -eq 1 ]; then
+  (
+    if command -v actionlint >/dev/null 2>&1; then
+      actionlint
+    fi
+    if command -v zizmor >/dev/null 2>&1; then
+      zizmor --persona pedantic .github/workflows
+    fi
+  ) &
+  pids="$pids $!"
+fi
+
+if [ "$has_shell_scripts" -eq 1 ]; then
+  if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck --severity=warning scripts/codemap scripts/install.sh .githooks/pre-commit .githooks/pre-push &
+    pids="$pids $!"
+  fi
 fi
 
 failed=0

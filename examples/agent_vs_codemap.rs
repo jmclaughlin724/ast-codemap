@@ -1,4 +1,4 @@
-#[path = "../benches/support/mod.rs"]
+#[path = "../benches/support.rs"]
 mod support;
 
 use std::{

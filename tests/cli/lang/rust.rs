@@ -1,0 +1,292 @@
+use crate::support::Fixture;
+use crate::support::codemap_bin;
+use anyhow::Result;
+use anyhow::anyhow;
+use anyhow::bail;
+use codemap::render::Dep;
+use codemap::render::FileContext;
+use codemap::render::Impact;
+use codemap::render::RepoMap;
+use codemap::render::SymbolHits;
+use std::path::Path;
+use std::process::Command;
+
+#[test]
+fn rust_inline_modules_place_their_file_modules_and_scope_super() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write(
+        "src/lib.rs",
+        "pub mod lang {\n    pub mod js;\n}\npub mod store;\n",
+    )?;
+    f.write(
+        "src/lang/js.rs",
+        "use crate::store::Store;\npub fn parse(_: Store) {}\n",
+    )?;
+    f.write(
+        "src/store.rs",
+        "pub struct Store;\n#[cfg(test)]\nmod tests {\n    use super::*;\n}\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+    let js: FileContext = f.json(&["context", "src/lang/js.rs"])?;
+    if !js.dependents.is_empty() || js.direct_dependents != 0 {
+        bail!(
+            "mod-only declaration must not inflate propagating js dependents: {:?}",
+            js.dependents
+        );
+    }
+    if js.imports
+        != vec![Dep {
+            path: "src/store.rs".to_string(),
+            kind: "use".to_string(),
+            line: 1,
+        }]
+    {
+        bail!("unexpected js imports: {:?}", js.imports);
+    }
+    let lib: FileContext = f.json(&["context", "src/lib.rs"])?;
+    if !lib
+        .imports
+        .iter()
+        .any(|d| d.path == "src/lang/js.rs" && d.kind == "mod" && d.line == 2)
+    {
+        bail!(
+            "expected lib.rs to declare mod src/lang/js.rs: {:?}",
+            lib.imports
+        );
+    }
+    if !lib.dependents.is_empty() {
+        bail!(
+            "`use super::*` in store.rs inline tests must not target lib.rs: {:?}",
+            lib.dependents
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_module_tree_and_use_edges() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write("src/lib.rs", "mod util;\npub use util::helper;\n")?;
+    f.write("src/util.rs", "pub fn helper() {}\nfn private() {}\n")?;
+    f.write(
+        "src/main.rs",
+        "use fixture::helper;\nfn main() {\n    helper();\n}\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+    let util: FileContext = f.json(&["context", "src/util.rs"])?;
+    if !util
+        .dependents
+        .iter()
+        .any(|d| d.path == "src/lib.rs" && d.kind == "use")
+    {
+        bail!("missing propagating use dependent: {:?}", util.dependents);
+    }
+    let lib: FileContext = f.json(&["context", "src/lib.rs"])?;
+    if !lib
+        .imports
+        .iter()
+        .any(|d| d.path == "src/util.rs" && d.kind == "mod")
+    {
+        bail!(
+            "missing mod edge from src/lib.rs to src/util.rs: {:?}",
+            lib.imports
+        );
+    }
+    let main: FileContext = f.json(&["context", "src/main.rs"])?;
+    let imports: Vec<&str> = main.imports.iter().map(|d| d.path.as_str()).collect();
+    if imports != vec!["src/lib.rs"] {
+        bail!("unexpected main imports: {imports:?}");
+    }
+    let hits: SymbolHits = f.json(&["symbols", "helper"])?;
+    if hits.hits.first().map(|h| (h.path.as_str(), h.exported)) != Some(("src/util.rs", true)) {
+        bail!("unexpected helper hits: {:?}", hits.hits);
+    }
+    let private: SymbolHits = f.json(&["symbols", "private"])?;
+    if private.hits.first().map(|h| h.exported) != Some(false) {
+        bail!("unexpected private hits: {:?}", private.hits);
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_mod_edges_do_not_inflate_impact_and_inline_tests_are_reported() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write(
+        "src/lib.rs",
+        "pub struct RootErr;\npub mod leaf;\npub mod caller;\n",
+    )?;
+    f.write(
+        "src/leaf.rs",
+        "pub fn leaf() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn ok() { super::leaf(); }\n}\n",
+    )?;
+    f.write(
+        "src/caller.rs",
+        "use crate::RootErr;\npub fn make() -> RootErr { RootErr }\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let imp: Impact = f.json(&["impact", "src/leaf.rs"])?;
+    if !imp.dependents.is_empty() {
+        bail!(
+            "mod leaf must not pull caller.rs into leaf.rs impact: {:?}",
+            imp.dependents
+        );
+    }
+    if imp.tests != vec!["src/leaf.rs".to_string()] {
+        bail!("unexpected inline tests: {:?}", imp.tests);
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_inline_mod_free_functions_are_functions_not_methods() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write(
+        "src/lib.rs",
+        "pub fn top_free() {}\npub mod inner {\n    pub fn mod_free() {}\n    pub struct Item;\n    impl Item {\n        pub fn impl_method(&self) {}\n    }\n    pub trait TraitItem {\n        fn trait_method(&self) {}\n    }\n}\n",
+    )?;
+    f.init()?;
+    let hits: SymbolHits = f.json(&["symbols", "_"])?;
+    for (name, want_kind) in [
+        ("top_free", "function"),
+        ("mod_free", "function"),
+        ("impl_method", "method"),
+        ("trait_method", "method"),
+    ] {
+        let found = hits
+            .hits
+            .iter()
+            .find(|h| h.name == name)
+            .ok_or_else(|| anyhow!("missing symbol {name} in {:?}", hits.hits))?;
+        if found.kind != want_kind {
+            bail!(
+                "{name} must be classified as {want_kind}, got {}",
+                found.kind
+            );
+        }
+    }
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let self_out = Command::new(codemap_bin())
+        .current_dir(repo_root)
+        .args(["symbols", "lines_map_offsets", "--json"])
+        .output()?;
+    if !self_out.status.success() {
+        bail!(
+            "self-repo symbol lookup failed: {}",
+            String::from_utf8_lossy(&self_out.stderr)
+        );
+    }
+    let self_hits: SymbolHits = serde_json::from_slice(&self_out.stdout)?;
+    let lmo = self_hits
+        .hits
+        .iter()
+        .find(|h| h.name == "lines_map_offsets")
+        .ok_or_else(|| anyhow!("lines_map_offsets missing from self repo"))?;
+    if lmo.kind != "function" {
+        bail!("lines_map_offsets must be a function, got {}", lmo.kind);
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_macro_export_and_inline_mod_skeleton_match_spec() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write(
+        "src/lib.rs",
+        "#[macro_export]\nmacro_rules! pub_mac { () => {}; }\nmacro_rules! priv_mac { () => {}; }\npub mod inline_m {\n    pub fn nested_fn() {}\n}\n",
+    )?;
+    f.init()?;
+    let ctx: FileContext = f.json(&["context", "src/lib.rs"])?;
+    let pub_mac = ctx
+        .symbols
+        .iter()
+        .find(|s| s.name == "pub_mac")
+        .ok_or_else(|| anyhow!("missing pub_mac"))?;
+    let priv_mac = ctx
+        .symbols
+        .iter()
+        .find(|s| s.name == "priv_mac")
+        .ok_or_else(|| anyhow!("missing priv_mac"))?;
+    if !pub_mac.exported || priv_mac.exported {
+        bail!(
+            "unexpected macro export flags: pub_mac={}, priv_mac={}",
+            pub_mac.exported,
+            priv_mac.exported
+        );
+    }
+    let map: RepoMap = f.json(&["map"])?;
+    let lib = map
+        .files
+        .iter()
+        .find(|m| m.path == "src/lib.rs")
+        .ok_or_else(|| anyhow!("missing src/lib.rs in map"))?;
+    if !lib.skeleton.contains("pub_mac") || !lib.skeleton.contains("pub mod inline_m") {
+        bail!(
+            "expected exported macro and inline mod header in skeleton: {}",
+            lib.skeleton
+        );
+    }
+    if lib.skeleton.contains("nested_fn") {
+        bail!(
+            "nested inline mod items must stay excluded from top-level skeleton: {}",
+            lib.skeleton
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_inline_module_path_attribute_resolves_nested_mods() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write("src/lib.rs", "mod a;\n")?;
+    f.write("src/a/mod.rs", "mod b;\n")?;
+    f.write(
+        "src/a/b.rs",
+        "#[path = \"thread_files\"]\nmod thread {\n    #[path = \"tls.rs\"]\n    mod local_data;\n    mod plain_child;\n}\n",
+    )?;
+    f.write("src/a/thread_files/tls.rs", "pub fn tls() {}\n")?;
+    f.write("src/a/thread_files/plain_child.rs", "pub fn child() {}\n")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let ctx: FileContext = f.json(&["context", "src/a/b.rs"])?;
+    for want in [
+        "src/a/thread_files/tls.rs",
+        "src/a/thread_files/plain_child.rs",
+    ] {
+        if !ctx.imports.iter().any(|i| i.path == want) {
+            bail!(
+                "expected inline #[path] mod edge to {want}: {:?}",
+                ctx.imports
+            );
+        }
+    }
+    Ok(())
+}

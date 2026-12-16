@@ -1878,4 +1878,61 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn oxc_jest_test_fn_names_match_pinned_upstream_source() -> Result<()> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let upstream = std::fs::read_to_string(root.join("schemas/oxc-linter-jest.upstream"))?;
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
+        let tree = parser.parse(&upstream, None).ok_or_else(|| {
+            anyhow::anyhow!("tree-sitter-rust failed to parse oxc-linter-jest.upstream")
+        })?;
+        let mut expected = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.kind() == "match_arm" {
+                let text = upstream.get(node.byte_range()).unwrap_or_default();
+                if (text.contains("JestGeneralFnKind::Describe")
+                    || text.contains("JestGeneralFnKind::Test"))
+                    && let Some(pat) = node.child_by_field_name("pattern")
+                {
+                    let mut pat_stack = vec![pat];
+                    while let Some(p) = pat_stack.pop() {
+                        if p.kind() == "string_literal" {
+                            let raw = upstream.get(p.byte_range()).unwrap_or_default();
+                            if let Some(s) = raw.strip_prefix('"').and_then(|r| r.strip_suffix('"'))
+                            {
+                                expected.push(s.to_string());
+                            }
+                        } else {
+                            let mut c = p.walk();
+                            let children: Vec<_> = p.children(&mut c).collect();
+                            for child in children.into_iter().rev() {
+                                pat_stack.push(child);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            let mut c = node.walk();
+            let children: Vec<_> = node.children(&mut c).collect();
+            for child in children.into_iter().rev() {
+                stack.push(child);
+            }
+        }
+        expected.sort();
+        let mut actual: Vec<String> = super::jest_test_fn_names()
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        actual.sort();
+        if actual.is_empty() || actual != expected {
+            bail!(
+                "compiled Jest test fn names {actual:?} differ from schemas/oxc-linter-jest.upstream {expected:?}"
+            );
+        }
+        Ok(())
+    }
 }

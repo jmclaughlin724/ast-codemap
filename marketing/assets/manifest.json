@@ -1,9 +1,8 @@
 {
-  "version": "0.5.4",
   "benchmarks_sha256": "67da291dda56a06cf15c6d625a21b39be6084398fa3ffcb8d398f70dfc951f16",
   "visual_widgets_sha256": "ea8899a79b248f88574399144fc36d4c5e855591e9473235ed772f431ba4a76b",
   "oracle_sha256": "af6a78d6870475861a8d680d996fc6717347c1b94cb17055937d9b25fa5ee5fb",
-  "config_sha256": "1052f98b005b0f42fbd98df20cebc2224a5102ec2f6498cfdad96749ba6704c6",
+  "config_sha256": "b6d476a25bb728c3f08ae25a02124c2c454a8ba83f44f2ce6d23721418a5da09",
   "images": [
     {
       "file": "images/01-anatomy-missed-blast-radius.png",
@@ -45,7 +44,7 @@
       "file": "images/07-terminal-shot-boundaries-toml.png",
       "width": 1600,
       "height": 900,
-      "bytes": 91599
+      "bytes": 93231
     },
     {
       "file": "images/linkedin-slide-01-hook.png",

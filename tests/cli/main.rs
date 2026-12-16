@@ -1,0 +1,9 @@
+mod hooks;
+mod index;
+mod install;
+mod lang;
+mod launcher;
+mod lsp;
+mod mcp;
+mod query;
+mod support;

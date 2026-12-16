@@ -636,7 +636,6 @@ export const VERIFY_NPM_SCRIPTS: readonly string[] = [
 function verifyStampedManifest<T extends OgManifest | MarketingManifest>(
   relPath: string,
   npmScript: string,
-  version: string,
   validate: ValidateFunction<T>,
   hashChecks: (manifest: T) => HashCheck[],
 ): T {
@@ -650,18 +649,13 @@ function verifyStampedManifest<T extends OgManifest | MarketingManifest>(
       `${relPath} fails its schema: ${ajv2020.errorsText(validate.errors)} — run \`npm run ${npmScript}\`.`,
     );
   }
-  if (manifest.version !== version) {
-    throw new Error(
-      `${relPath} version is ${manifest.version}, expected ${version} — run \`npm run ${npmScript}\`.`,
-    );
-  }
   const stale = hashChecks(manifest).filter(([, recorded, current]) => recorded !== current);
   if (stale.length > 0) {
     throw new Error(
       `${relPath} was built from other data (${stale.map(([field, recorded, current]) => `${field} ${recorded} != ${current}`).join("; ")}) — run \`npm run ${npmScript}\`.`,
     );
   }
-  console.log(`✓ Verified ${relPath} (v${version}, input hashes match)`);
+  console.log(`✓ Verified ${relPath} (input hashes match)`);
   return manifest;
 }
 
@@ -1242,7 +1236,11 @@ function prepareReleaseFiles(version: string): void {
 
   execFileSync("cargo", ["update", "--workspace"], INHERIT);
   execFileSync("cargo", ["update", "--manifest-path", "fuzz/Cargo.toml", "--workspace"], INHERIT);
-  execFileSync("cargo", ["test", "--test", "cli", "docs_reference_is_current"], {
+  execFileSync("cargo", ["test", "--lib", "--locked", "--", "docs_"], {
+    ...INHERIT,
+    env: { ...process.env, CODEMAP_UPDATE_DOCS: "1" },
+  });
+  execFileSync("cargo", ["test", "-p", "xtask", "--locked", "--", "docs_reference_is_current"], {
     ...INHERIT,
     env: { ...process.env, CODEMAP_UPDATE_DOCS: "1" },
   });
@@ -1252,15 +1250,26 @@ function prepareReleaseFiles(version: string): void {
   execFileSync("npx", ["oxfmt"], INHERIT);
 }
 
-async function cmdPrepare(version: string | undefined): Promise<void> {
+async function cmdPrepare(
+  version: string | undefined,
+  opts: { verify?: boolean } = {},
+): Promise<void> {
   if (!version || !isStrictSemver(version)) {
-    throw new Error("Usage: npm run release:prepare -- <X.Y.Z> (strict semver, e.g. 0.4.0)");
+    throw new Error(
+      "Usage: npm run release:prepare -- <X.Y.Z> [--verify] (strict semver, e.g. 0.4.0)",
+    );
   }
   prepareReleaseFiles(version);
 
-  await cmdVerify({ allowDirty: true });
+  if (opts.verify === true) {
+    await cmdVerify({ allowDirty: true });
+    console.log(
+      `✓ Release v${version} prepared and verified locally. Review \`git status\` and commit before running \`npm run release:verify\` or \`npm run release:cut\`.`,
+    );
+    return;
+  }
   console.log(
-    `✓ Release v${version} prepared and verified locally. Review \`git status\` and commit before running \`npm run release:cut\`.`,
+    `✓ Release v${version} prepared. Review \`git status\`, commit, then run \`npm run release:verify\` (or \`npm run release:cut\`).`,
   );
 }
 
@@ -1527,13 +1536,12 @@ function verifyRepositoryFiles(version: string, opts: { requireHermes?: boolean 
   verifyNoJavaScriptFiles();
   validateChangelog(version);
   const hashes = readMarketingInputHashes();
-  verifyStampedManifest("public/og/manifest.json", "og", version, validateOgManifest, (og) =>
+  verifyStampedManifest("public/og/manifest.json", "og", validateOgManifest, (og) =>
     sharedHashChecks(og, hashes),
   );
   const marketingManifest = verifyStampedManifest(
     "marketing/assets/manifest.json",
     "marketing:assets",
-    version,
     validateMarketingManifest,
     (marketing) => [
       ...sharedHashChecks(marketing, hashes),
@@ -1593,9 +1601,9 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
 
   const rustTrack = (async (): Promise<void> => {
     await runAsync("cargo", ["fmt", "--all", "--", "--check"]);
-    await runAsync("cargo", ["clippy", "--all-targets", "--", "-D", "warnings"]);
-    await runAsync("cargo", ["test", "--locked"]);
-    await runAsync("cargo", [`+${msrv}`, "check", "--all-targets", "--locked"]);
+    await runAsync("cargo", ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]);
+    await runAsync("cargo", ["test", "--workspace", "--locked"]);
+    await runAsync("cargo", [`+${msrv}`, "check", "--workspace", "--all-targets", "--locked"]);
     await runAsync("cargo", ["machete"]);
     await runAsync("cargo", ["deny", "check", "bans", "advisories", "licenses", "sources"]);
     await runAsync("cargo", ["build", "--release", "--locked"]);
@@ -1834,7 +1842,7 @@ export function cutWorkflowPlan(inputs: CutWorkflowInputs): CutWorkflowTargets {
       sha: inputs.head,
       minCreatedAtMs: inputs.publishedAtMs,
     },
-    ci: { sha: inputs.head, minCreatedAtMs: inputs.cutStartMs },
+    ci: { sha: inputs.head, minCreatedAtMs: 0 },
   };
 }
 
@@ -2398,7 +2406,7 @@ async function syncDogfoodTools(
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
   const [sub, ...rest] = process.argv.slice(2);
   if (sub === "prepare") {
-    await cmdPrepare(rest[0]);
+    await cmdPrepare(rest[0], { verify: rest.includes("--verify") });
   } else if (sub === "verify") {
     await cmdVerify({ allowDirty: rest.includes("--allow-dirty") });
   } else if (sub === "check-javascript") {

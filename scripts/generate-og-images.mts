@@ -1,6 +1,6 @@
 #!/usr/bin/env oxnode
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { render } from "takumi-js";
 import type { ContainerNode } from "takumi-js";
@@ -25,7 +25,6 @@ import {
   readBrandIcons,
   readInputHashes,
   readOracleReport,
-  readPluginVersion,
   readProductLinks,
   readVisualWidgets,
 } from "./generated-inputs.mts";
@@ -38,6 +37,7 @@ import {
   oracleSymbols,
 } from "./measurement-lookups.ts";
 import type { OgManifest, OracleComparison } from "./report-types.ts";
+import { validateOgManifest } from "./validators.mts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(`OG script must execute from a .mts module, got ${import.meta.filename}`);
@@ -45,7 +45,6 @@ if (!import.meta.filename.endsWith(".mts")) {
 
 const OUT_DIR = join(REPO_ROOT, "public", "og");
 
-const CRATE_VERSION = readPluginVersion();
 const BENCH = readBenchReport();
 const INPUT_HASHES = readInputHashes();
 const WIDGETS = readVisualWidgets();
@@ -692,6 +691,21 @@ function buildBenchmarksCard() {
 }
 
 async function main(): Promise<void> {
+  const manifestPath = join(OUT_DIR, "manifest.json");
+  if (!process.argv.includes("--force") && existsSync(manifestPath)) {
+    const existing: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
+    if (
+      validateOgManifest(existing) &&
+      existing.benchmarks_sha256 === INPUT_HASHES.benchmarks_sha256 &&
+      existing.visual_widgets_sha256 === INPUT_HASHES.visual_widgets_sha256 &&
+      existing.oracle_sha256 === INPUT_HASHES.oracle_sha256 &&
+      existing.cards.length === 3 &&
+      existing.cards.every((card) => existsSync(join(OUT_DIR, card.file)))
+    ) {
+      console.log(`✓ ${manifestPath} up to date (input hashes match; pass --force to re-render)`);
+      return;
+    }
+  }
   mkdirSync(OUT_DIR, { recursive: true });
   console.log("Loading Hanken Grotesk & IBM Plex Mono fonts via takumi-js...");
   const fonts = await googleFonts(FONT_FAMILIES);
@@ -734,14 +748,12 @@ async function main(): Promise<void> {
   );
 
   const manifest: OgManifest = {
-    version: CRATE_VERSION,
     ...INPUT_HASHES,
     cards: specs.map(({ file, width, height }) => ({ file, width, height })),
   };
-  const manifestPath = join(OUT_DIR, "manifest.json");
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   console.log(
-    `✓ Wrote ${manifestPath} (v${manifest.version}, benchmarks sha256=${INPUT_HASHES.benchmarks_sha256.slice(0, 12)}…)`,
+    `✓ Wrote ${manifestPath} (benchmarks sha256=${INPUT_HASHES.benchmarks_sha256.slice(0, 12)}…)`,
   );
 }
 

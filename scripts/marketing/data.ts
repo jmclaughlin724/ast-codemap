@@ -17,7 +17,6 @@ import {
   readCodemapConfig,
   readMarketingInputHashes,
   readOracleReport,
-  readPluginVersion,
   readProductLinks,
   readVisualWidgets,
 } from "../generated-inputs.mts";
@@ -36,7 +35,6 @@ import {
 } from "../measurement-lookups.ts";
 import type { AgentBenchSummary } from "../report-types.ts";
 
-export const CRATE_VERSION = readPluginVersion();
 const BENCH = readBenchReport();
 export const INPUT_HASHES = readMarketingInputHashes();
 export const WIDGETS = readVisualWidgets();

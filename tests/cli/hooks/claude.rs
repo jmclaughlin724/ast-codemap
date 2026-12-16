@@ -1,0 +1,529 @@
+use crate::support::Fixture;
+use crate::support::IndexOutput;
+use crate::support::codemap_bin;
+use crate::support::hook_input::claude_pre_edit;
+use crate::support::hook_input::claude_session_start;
+use crate::support::typescript;
+use anyhow::Result;
+use anyhow::anyhow;
+use anyhow::bail;
+use codemap::generated::claude_code_hooks::ExitReason;
+use codemap::generated::claude_code_hooks::FileChangedHookInput;
+use codemap::generated::claude_code_hooks::FileChangedHookInputEvent;
+use codemap::generated::claude_code_hooks::FileChangedHookInputHookEventName;
+use codemap::generated::claude_code_hooks::PostToolUseHookInput;
+use codemap::generated::claude_code_hooks::PostToolUseHookInputHookEventName;
+use codemap::generated::claude_code_hooks::PostToolUseHookSpecificOutputHookEventName;
+use codemap::generated::claude_code_hooks::PreToolUseHookSpecificOutputHookEventName;
+use codemap::generated::claude_code_hooks::SessionEndHookInput;
+use codemap::generated::claude_code_hooks::SessionEndHookInputHookEventName;
+use codemap::generated::claude_code_hooks::SessionStartHookSpecificOutputHookEventName;
+use codemap::generated::claude_code_hooks::SyncHookJsonOutput;
+use codemap::generated::claude_code_hooks::SyncHookJsonOutputHookSpecificOutput;
+use codemap::generated::claude_code_tools::FileWriteInput;
+use codemap::generated::codex_post_tool_use_input;
+use codemap::generated::codex_post_tool_use_input::PostToolUseCommandInput;
+use codemap::generated::codex_post_tool_use_input::PostToolUseCommandInputHookEventName;
+use codemap::generated::codex_post_tool_use_input::PostToolUseCommandInputPermissionMode;
+use std::io::Write;
+use std::process::Command;
+use std::process::Stdio;
+use tempfile::TempDir;
+
+#[test]
+fn concurrent_session_start_hooks_share_a_new_index() -> Result<()> {
+    for _ in 0..20 {
+        let f = typescript()?;
+        let input = serde_json::to_string(&claude_session_start(&f.root()?, "s1"))?;
+        let mut children = Vec::new();
+        for action in ["session-start", "history"] {
+            let mut child = f
+                .isolate(&mut Command::new(codemap_bin()))
+                .args(["hook", action])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            child
+                .stdin
+                .take()
+                .ok_or_else(|| anyhow!("missing stdin"))?
+                .write_all(input.as_bytes())?;
+            children.push(child);
+        }
+        let mut outputs = Vec::new();
+        for child in children {
+            let out = child.wait_with_output()?;
+            if !out.status.success() {
+                bail!("{}", String::from_utf8_lossy(&out.stderr));
+            }
+            outputs.push(out.stdout);
+        }
+        let briefing: SyncHookJsonOutput = serde_json::from_slice(
+            outputs
+                .first()
+                .ok_or_else(|| anyhow!("no session-start output"))?,
+        )?;
+        let Some(SyncHookJsonOutputHookSpecificOutput::SessionStartHookSpecificOutput(s)) =
+            briefing.hook_specific_output
+        else {
+            bail!("expected SessionStartHookSpecificOutput, got {briefing:?}");
+        };
+        let context = s.additional_context.unwrap_or_default();
+        if !context.contains("codemap indexed 8 source files") {
+            bail!("the concurrent session start briefed on a partial index: {context}");
+        }
+        let after: IndexOutput = f.json(&["index"])?;
+        if (after.index.files, after.index.extracted) != (8, 0) {
+            bail!(
+                "after concurrent hooks the index holds {} files and re-extracted {}",
+                after.index.files,
+                after.index.extracted
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn session_start_hook_describes_the_repo_and_watches_its_configuration() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let out = f
+        .claude_hook("session-start", &claude_session_start(&root, "s1"))?
+        .ok_or_else(|| anyhow!("missing session-start output"))?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::SessionStartHookSpecificOutput(s)) =
+        out.hook_specific_output
+    else {
+        bail!("expected SessionStartHookSpecificOutput, got {out:?}");
+    };
+    if s.hook_event_name != SessionStartHookSpecificOutputHookEventName::SessionStart {
+        bail!("unexpected hookEventName: {:?}", s.hook_event_name);
+    }
+    let context = s.additional_context.as_deref().unwrap_or_default();
+    if context.chars().count() > 10_000 {
+        bail!("context too long: {}", context.chars().count());
+    }
+    if !context.contains("codemap indexed 8 source files") {
+        bail!("missing count: {context}");
+    }
+    if !context
+        .contains("Import cycles: 1. Boundary violations: 1. Unresolved relative imports: 1.")
+    {
+        bail!("missing diag counts: {context}");
+    }
+    let watch: Vec<String> = s.watch_paths.iter().map(|w| w.replace('\\', "/")).collect();
+    for rel in [
+        ".git/HEAD",
+        ".codemap.toml",
+        ".github/CODEOWNERS",
+        ".gitattributes",
+        "package.json",
+    ] {
+        let expected = root.join(rel).display().to_string().replace('\\', "/");
+        if !watch.contains(&expected) {
+            bail!("{rel} not in {watch:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pre_edit_hook_notes_each_file_once_per_session() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let a_path = root.join("src/a.ts");
+    let first = f
+        .claude_hook("pre-edit", &claude_pre_edit(&root, "s1", &a_path)?)?
+        .ok_or_else(|| anyhow!("missing first pre-edit"))?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(pre)) =
+        first.hook_specific_output
+    else {
+        bail!("expected PreToolUseHookSpecificOutput, got {first:?}");
+    };
+    if pre.hook_event_name != PreToolUseHookSpecificOutputHookEventName::PreToolUse {
+        bail!("unexpected hookEventName: {:?}", pre.hook_event_name);
+    }
+    let context = pre.additional_context.as_deref().unwrap_or_default();
+    if !context.starts_with("codemap context for src/a.ts:") {
+        bail!("unexpected context prefix: {context}");
+    }
+    if !context.contains("tests that depend on it: src/a.test.ts") {
+        bail!("missing covering test in context: {context}");
+    }
+    if f.claude_hook("pre-edit", &claude_pre_edit(&root, "s1", &a_path)?)?
+        .is_some()
+    {
+        bail!("second edit in same session must be silent");
+    }
+    if f.claude_hook("pre-edit", &claude_pre_edit(&root, "s2", &a_path)?)?
+        .is_none()
+    {
+        bail!("another session must receive pre-edit context");
+    }
+    let end_input = SessionEndHookInput {
+        agent_id: None,
+        agent_type: None,
+        context_window: None,
+        cwd: root.display().to_string(),
+        effort: None,
+        hook_event_name: SessionEndHookInputHookEventName::SessionEnd,
+        model: None,
+        permission_mode: None,
+        prompt_id: None,
+        reason: ExitReason::Clear,
+        session_id: "s1".to_string(),
+        transcript_path: "/t".to_string(),
+    };
+    if f.claude_hook("session-end", &end_input)?.is_some() {
+        bail!("session-end must be silent");
+    }
+    if f.claude_hook("pre-edit", &claude_pre_edit(&root, "s1", &a_path)?)?
+        .is_none()
+    {
+        bail!("after SessionEnd, s1 must receive pre-edit context again");
+    }
+    Ok(())
+}
+
+#[test]
+fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let input = PostToolUseHookInput {
+        agent_id: None,
+        agent_type: None,
+        context_window: None,
+        cwd: root.display().to_string(),
+        duration_ms: None,
+        effort: None,
+        hook_event_name: PostToolUseHookInputHookEventName::PostToolUse,
+        mcp_server: None,
+        model: None,
+        permission_mode: None,
+        prompt_id: None,
+        session_id: "s1".to_string(),
+        tool_input: serde_json::to_value(FileWriteInput {
+            content: String::new(),
+            file_path: root.join("src/ui/view.ts").display().to_string(),
+        })?,
+        tool_name: "Write".to_string(),
+        tool_response: serde_json::Value::Object(serde_json::Map::new()),
+        tool_use_id: "u1".to_string(),
+        transcript_path: "/t".to_string(),
+    };
+    f.write(
+        "src/ui/view.ts",
+        "import { query } from \"../db/query\";\nimport { gone } from \"./missing\";\nimport { n } from \"./nope\";\nexport const view = [query, gone, n];\n",
+    )?;
+    let out = f
+        .claude_hook("post-edit", &input)?
+        .ok_or_else(|| anyhow!("missing post-edit output"))?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::PostToolUseHookSpecificOutput(post)) =
+        out.hook_specific_output
+    else {
+        bail!("expected PostToolUseHookSpecificOutput, got {out:?}");
+    };
+    if post.hook_event_name != PostToolUseHookSpecificOutputHookEventName::PostToolUse {
+        bail!("unexpected hookEventName: {:?}", post.hook_event_name);
+    }
+    let context = post.additional_context.as_deref().unwrap_or_default();
+    if !context.contains("src/ui/view.ts:3: import \"./nope\" does not resolve") {
+        bail!("missing new problem in context: {context}");
+    }
+    if context.contains("./missing") || context.contains("boundary") {
+        bail!("pre-existing problems should not be re-reported: {context}");
+    }
+    if f.claude_hook("post-edit", &input)?.is_some() {
+        bail!("nothing new on second post-edit run");
+    }
+    Ok(())
+}
+
+#[test]
+fn post_edit_hook_indexes_what_a_shell_command_wrote() -> Result<()> {
+    let f = typescript()?;
+    f.json::<serde_json::Value>(&["index"])?;
+    f.write("src/from_shell.ts", "export const fromShell = 1;\n")?;
+    let reply = f.claude_hook(
+        "post-edit",
+        &serde_json::json!({
+            "session_id": "s1",
+            "transcript_path": "/t",
+            "cwd": f.root()?,
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "echo 'export const fromShell = 1;' > src/from_shell.ts"},
+            "tool_response": {},
+            "tool_use_id": "u1",
+        }),
+    )?;
+    if reply.is_some() {
+        bail!("a shell write names no file, so the hook has nothing to report: {reply:?}");
+    }
+    let index: serde_json::Value = f.json(&["index"])?;
+    if index["index"]["extracted"] != 0 {
+        bail!("the hook left src/from_shell.ts for the next command to index: {index}");
+    }
+    Ok(())
+}
+
+#[test]
+fn post_edit_hooks_index_what_an_mcp_tool_wrote() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let cwd = root.display().to_string();
+    let claude = serde_json::json!({
+        "session_id": "s1",
+        "transcript_path": "/t",
+        "cwd": cwd,
+        "hook_event_name": "PostToolUse",
+        "tool_name": "mcp__filesystem__write_file",
+        "tool_input": {"path": "src/from_mcp.ts", "content": "export const x = 1;\n"},
+        "tool_response": {},
+        "tool_use_id": "u1",
+    });
+    let codex = PostToolUseCommandInput {
+        agent_id: None,
+        agent_type: None,
+        cwd: cwd.clone(),
+        hook_event_name: PostToolUseCommandInputHookEventName::PostToolUse,
+        model: "gpt-5.4".to_string(),
+        parent_tool_use_id: None,
+        permission_mode: PostToolUseCommandInputPermissionMode::Default,
+        session_id: "thr_1".to_string(),
+        tool_input: serde_json::json!({"path": "src/from_mcp.ts"}),
+        tool_name: "mcp__filesystem__write_file".to_string(),
+        tool_response: serde_json::Value::Object(serde_json::Map::new()),
+        tool_target_is_remote: Some(false),
+        tool_use_id: "call_1".to_string(),
+        transcript_path: codex_post_tool_use_input::NullableString(None),
+        turn_id: "turn_1".to_string(),
+        workspace_cwd: None,
+    };
+    let antigravity = |name: &str| {
+        serde_json::json!({
+            "toolCall": {"id": "t", "name": name, "args": {}},
+            "stepIdx": 0,
+            "hookEventName": "PostToolUse",
+            "cwd": cwd,
+        })
+    };
+    let calls: [(&[&str], String); 4] = [
+        (&["hook", "post-edit"], serde_json::to_string(&claude)?),
+        (
+            &["hook", "--agent", "codex", "post-edit"],
+            serde_json::to_string(&codex)?,
+        ),
+        (
+            &["hook", "--agent", "antigravity", "post-edit"],
+            serde_json::to_string(&antigravity("call_mcp_tool"))?,
+        ),
+        (
+            &["hook", "--agent", "antigravity", "post-edit"],
+            serde_json::to_string(&antigravity("mcp_filesystem_write_file"))?,
+        ),
+    ];
+    for (n, (args, input)) in calls.iter().enumerate() {
+        f.json::<serde_json::Value>(&["index"])?;
+        let written = format!("src/from_mcp_{n}.ts");
+        f.write(&written, "export const fromMcp = 1;\n")?;
+        let out = f.codemap(args, input)?;
+        if !out.status.success() {
+            bail!("{args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        let index: serde_json::Value = f.json(&["index"])?;
+        if index["index"]["extracted"] != 0 {
+            bail!("{args:?} left {written} for the next command to index: {index}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn hooks_do_nothing_outside_a_git_work_tree() -> Result<()> {
+    let f = Fixture::new()?;
+    let elsewhere = TempDir::new()?;
+    let out = f.claude_hook(
+        "session-start",
+        &claude_session_start(elsewhere.path(), "s1"),
+    )?;
+    if out.is_some() {
+        bail!("hook outside git repo must be silent, got {out:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn session_start_preserves_hubs_and_mcp_guidance_with_many_manifests() -> Result<()> {
+    let f = typescript()?;
+    for i in 0..30 {
+        f.write(
+            &format!("fixtures/demo-{i:02}/package.json"),
+            &format!(
+                r#"{{"name":"demo-{i:02}","scripts":{{"build":"echo {i}","test":"echo {i}"}}}}"#
+            ),
+        )?;
+    }
+    f.commit_all("Ada", "add 30 manifests")?;
+    let root = f.root()?;
+    let out = f
+        .claude_hook("session-start", &claude_session_start(&root, "s-fix"))?
+        .ok_or_else(|| anyhow!("missing session-start output"))?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::SessionStartHookSpecificOutput(s)) =
+        out.hook_specific_output
+    else {
+        bail!("expected SessionStartHookSpecificOutput: {out:?}");
+    };
+    let ctx = s.additional_context.as_deref().unwrap_or_default();
+    if ctx.chars().count() > 2_400 {
+        bail!(
+            "SessionStart must stay <= 2400 chars, got {}: {ctx}",
+            ctx.chars().count()
+        );
+    }
+    if !ctx.contains("Most depended-on files:")
+        || !ctx.contains("Import cycles: 1.")
+        || !ctx.contains("repo_map(")
+        || !ctx.contains("more manifests")
+    {
+        bail!("SessionStart missing expected sections: {ctx}");
+    }
+    Ok(())
+}
+
+#[test]
+fn claude_non_context_hooks_emit_empty_stdout_and_post_edit_fails_nonzero() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+
+    let fc_in = FileChangedHookInput {
+        agent_id: None,
+        agent_type: None,
+        context_window: None,
+        cwd: root.display().to_string(),
+        effort: None,
+        event: FileChangedHookInputEvent::Change,
+        file_path: root.join(".codemap.toml").display().to_string(),
+        hook_event_name: FileChangedHookInputHookEventName::FileChanged,
+        model: None,
+        permission_mode: None,
+        prompt_id: None,
+        session_id: "s-empty".to_string(),
+        transcript_path: "/tmp/t".to_string(),
+    };
+    let fc_out = f.codemap(&["hook", "file-changed"], &serde_json::to_string(&fc_in)?)?;
+    if !fc_out.status.success() || !fc_out.stdout.is_empty() {
+        bail!(
+            "Claude FileChanged must exit 0 with empty stdout, got status={:?} stdout={}",
+            fc_out.status.code(),
+            String::from_utf8_lossy(&fc_out.stdout)
+        );
+    }
+
+    let hist_out = f.codemap(
+        &["hook", "history"],
+        &serde_json::to_string(&claude_session_start(&root, "s-empty"))?,
+    )?;
+    if !hist_out.status.success() || !hist_out.stdout.is_empty() {
+        bail!(
+            "Claude History must exit 0 with empty stdout, got status={:?} stdout={}",
+            hist_out.status.code(),
+            String::from_utf8_lossy(&hist_out.stdout)
+        );
+    }
+
+    let end_in = SessionEndHookInput {
+        agent_id: None,
+        agent_type: None,
+        context_window: None,
+        cwd: root.display().to_string(),
+        effort: None,
+        hook_event_name: SessionEndHookInputHookEventName::SessionEnd,
+        model: None,
+        permission_mode: None,
+        prompt_id: None,
+        reason: ExitReason::Other,
+        session_id: "s-empty".to_string(),
+        transcript_path: "/tmp/t".to_string(),
+    };
+    let end_out = f.codemap(&["hook", "session-end"], &serde_json::to_string(&end_in)?)?;
+    if !end_out.status.success() || !end_out.stdout.is_empty() {
+        bail!(
+            "Claude SessionEnd must exit 0 with empty stdout, got status={:?} stdout={}",
+            end_out.status.code(),
+            String::from_utf8_lossy(&end_out.stdout)
+        );
+    }
+
+    let bad_claude_post = f.codemap(&["hook", "post-edit"], "{not json")?;
+    if bad_claude_post.status.success() {
+        bail!("Claude post-edit must exit nonzero on invalid input so onFailure: block triggers");
+    }
+    let bad_codex_post = f.codemap(&["hook", "--agent", "codex", "post-edit"], "{not json")?;
+    if bad_codex_post.status.success() {
+        bail!("Codex post-edit must exit nonzero on invalid input so onFailure: block triggers");
+    }
+    Ok(())
+}
+
+#[test]
+fn pre_edit_hook_emits_history_in_second_phase_once_history_arrives() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/b.ts", "export const b = 1;\n")?;
+    f.write(
+        "src/a.ts",
+        "import { b } from \"./b\";\nexport const a = b;\n",
+    )?;
+    f.commit_all("Ada", "c1")?;
+    f.init()?;
+    let root = f.root()?;
+    let first = f.claude_hook(
+        "pre-edit",
+        &claude_pre_edit(&root, "two-phase", &root.join("src/b.ts"))?,
+    )?;
+    let first_ctx = first
+        .and_then(|o| o.hook_specific_output)
+        .and_then(|h| match h {
+            SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(p) => {
+                p.additional_context
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
+    if !first_ctx.contains("src/a.ts") || first_ctx.contains("main developer") {
+        bail!("phase 1 pre-edit should include graph context without history: {first_ctx:?}");
+    }
+    let idx = f.codemap(&["index"], "")?;
+    if !idx.status.success() {
+        bail!("index failed: {}", String::from_utf8_lossy(&idx.stderr));
+    }
+    let second = f.claude_hook(
+        "pre-edit",
+        &claude_pre_edit(&root, "two-phase", &root.join("src/b.ts"))?,
+    )?;
+    let second_ctx = second
+        .and_then(|o| o.hook_specific_output)
+        .and_then(|h| match h {
+            SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(p) => {
+                p.additional_context
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
+    if !second_ctx.contains("main developer by commits: Ada") || second_ctx.contains("src/a.ts") {
+        bail!(
+            "phase 2 pre-edit should emit history-only note once history arrives: {second_ctx:?}"
+        );
+    }
+    let third = f.claude_hook(
+        "pre-edit",
+        &claude_pre_edit(&root, "two-phase", &root.join("src/b.ts"))?,
+    )?;
+    if third.is_some() {
+        bail!("phase 3 pre-edit should stay silent once history was reported: {third:?}");
+    }
+    Ok(())
+}

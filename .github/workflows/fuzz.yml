@@ -28,10 +28,27 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install pinned nightly and cargo-fuzz
-        run: |
-          rustup toolchain install "$NIGHTLY" --profile minimal
-          cargo "+$NIGHTLY" install cargo-fuzz --version 0.13.2 --locked
+      - name: Install pinned nightly toolchain
+        run: rustup toolchain install "$NIGHTLY" --profile minimal
+      - name: Cache cargo-fuzz binary
+        id: cargo-fuzz-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-${{ runner.os }}-${{ env.NIGHTLY }}-0.13.2
+      - name: Install cargo-fuzz
+        if: steps.cargo-fuzz-cache.outputs.cache-hit != 'true'
+        run: cargo "+$NIGHTLY" install cargo-fuzz --version 0.13.2 --locked
+      - name: Cache fuzz build dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.NIGHTLY }}
+        with:
+          workspaces: fuzz
+          shared-key: fuzz-${{ env.NIGHTLY }}
+          env-vars: NIGHTLY
+          cache-bin: false
+          save-if: ${{ matrix.target == 'codeowners' }}
       - name: Fuzz for two minutes
         env:
           TARGET: ${{ matrix.target }}

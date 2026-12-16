@@ -33,20 +33,11 @@
         "oracle_sha256": {
           "type": "string"
         },
-        "version": {
-          "type": "string"
-        },
         "visual_widgets_sha256": {
           "type": "string"
         }
       },
-      "required": [
-        "benchmarks_sha256",
-        "cards",
-        "oracle_sha256",
-        "version",
-        "visual_widgets_sha256"
-      ],
+      "required": ["benchmarks_sha256", "cards", "oracle_sha256", "visual_widgets_sha256"],
       "type": "object"
     }
   }
