@@ -1,0 +1,17 @@
+---
+title: 0.5.4
+description: "Pre-commit Blume docs and changelog freshness gate, mechanical docs-to-engine parity guards, and updated Blume docs, changelog, and setup prompts."
+type: changelog
+date: "2026-12-16T16:04:00Z"
+changelog:
+  version: 0.5.4
+  category: Improvements
+---
+
+A patch release wiring Blume documentation and changelog freshness checks directly into `.githooks/pre-commit`, adding mechanical docs-to-engine parity guards across Rust and TypeScript tests, and bringing the Blume docs site, `v0.5.3` release notes, interactive setup prompts, and launch kit into full alignment with the shipped engine and plugins.
+
+## Highlights
+
+- **Pre-commit Blume docs & changelog gate**: Wired staged changelog enforcement (`npm run check:staged-docs`), zero-mutation generated type verification (`npm run check:types-generated` via `scripts/generate-types.mts --check`), Rust reference and capability parity (`docs_reference_is_current`, `docs_and_diagrams_match_engine_capabilities`), and Blume site validation (`blume doctor`, `blume validate`, and `blume check --isolated`) directly into `.githooks/pre-commit`, with automatic `draft: true` changelog promotion in `scripts/release.mts` (`npm run release:prepare`).
+- **Mechanical docs-to-engine parity guards**: Extended `tests/cli.rs` and `scripts/release.cases.mts` to enforce non-draft active release changelogs, zero deleted repo-path citations in active docs/changelogs, zero unbackticked `__init__.py` bold-emphasis corruptions, complete `src/schema.sql` table coverage in `docs/how-it-works.mdx`, exact Hermes v2 `provides_hooks` parity in `docs/integrations.mdx` and `components/AgentSetupPrompt.astro`, schema-derived `diagnostics` and MCP tool counts, `clap`-derived CLI subcommand parity in `docs/cli.mdx`, and hook policy / `blume.config.ts` parity.
+- **Blume site, `v0.5.3` changelog, and Hermes v2 prompt alignment**: Backfilled `docs/changelog/v0-5-3.mdx` with all shipped `v0.5.3` features (removing stale single-file hook path references), updated `docs/hooks.mdx`, `docs/integrations.mdx`, `docs/upstream-compatibility.mdx`, `docs/how-it-works.mdx`, `docs/index.mdx`, `docs/cli.mdx`, `docs/usage-guide.mdx`, `docs/benchmarks.mdx`, `blume.config.ts`, `README.md`, and `marketing/`, and derived the Hermes badge in `components/AgentSetupPrompt.astro` directly from `hermes/ast-codemap/plugin.yaml`.

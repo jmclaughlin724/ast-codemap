@@ -4661,6 +4661,12 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
     if !changelog_raw.contains(&format!("version: {version}")) {
         bail!("{changelog_rel} frontmatter must declare `version: {version}`");
     }
+    if changelog_raw
+        .lines()
+        .any(|line| line.trim() == "draft: true")
+    {
+        bail!("{changelog_rel} must not set `draft: true` once v{version} is active");
+    }
     let desc = changelog_raw
         .lines()
         .find_map(|l| l.strip_prefix("description:"))
@@ -4730,6 +4736,8 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
         "docs/changelog/v{}.mdx",
         env!("CARGO_PKG_VERSION").replace('.', "-")
     );
+    let current_semver = parse_strict_semver(env!("CARGO_PKG_VERSION"))
+        .ok_or_else(|| anyhow!("invalid CARGO_PKG_VERSION"))?;
     let mut active_files: Vec<PathBuf> = [
         "README.md",
         "antigravity/ast-codemap/README.md",
@@ -4742,6 +4750,16 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
     .into_iter()
     .map(|p| root.join(p))
     .collect();
+    for entry in std::fs::read_dir(root.join("docs/changelog"))? {
+        let path = entry?.path();
+        if let Some(name) = path.file_name().and_then(|s| s.to_str())
+            && let Some(stem) = name.strip_prefix('v').and_then(|s| s.strip_suffix(".mdx"))
+            && let Some(ver) = parse_strict_semver(&stem.replace('-', "."))
+            && ver > current_semver
+        {
+            active_files.push(path);
+        }
+    }
     for (dir, exts) in [
         ("components", &["astro", "ts"][..]),
         ("docs", &["mdx"][..]),
@@ -4855,6 +4873,37 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
                     "{rel}:{line_no} references deleted `CodexCommandToolInput` (use `CodexApplyPatchToolInput`): {line}"
                 );
             }
+            if line.contains("**init**.py") {
+                bail!(
+                    "{rel}:{line_no} contains oxfmt-corrupted `**init**.py` (wrap in backticks `__init__.py`): {line}"
+                );
+            }
+            if line.contains("`src/hooks.rs`") {
+                bail!(
+                    "{rel}:{line_no} references deleted `src/hooks.rs` (split into `src/hooks/`): {line}"
+                );
+            }
+        }
+        if rel.starts_with("docs/changelog/v")
+            && let Some(missing_ref) = first_missing_repo_path_ref(root, &raw, true)?
+        {
+            bail!(
+                "{rel}:{} references non-existent repository path `{}`",
+                missing_ref.0,
+                missing_ref.1
+            );
+        }
+        if rel.starts_with("docs/")
+            && !rel.starts_with("docs/changelog/")
+            && rel.ends_with(".mdx")
+            && rel != "docs/upstream-compatibility.mdx"
+            && let Some(missing_ref) = first_missing_repo_path_ref(root, &raw, false)?
+        {
+            bail!(
+                "{rel}:{} references non-existent repository path `{}`",
+                missing_ref.0,
+                missing_ref.1
+            );
         }
     }
 
@@ -5066,7 +5115,247 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
             }
         }
     }
+
+    let schema_sql = std::fs::read_to_string(root.join("src/schema.sql"))?;
+    let how_it_works_doc = std::fs::read_to_string(root.join("docs/how-it-works.mdx"))?;
+    for line in schema_sql.lines() {
+        let trimmed = line.trim();
+        let rest = trimmed
+            .strip_prefix("CREATE TABLE IF NOT EXISTS ")
+            .or_else(|| trimmed.strip_prefix("CREATE VIRTUAL TABLE IF NOT EXISTS "));
+        if let Some(after) = rest
+            && let Some(table_name) = after.split([' ', '(']).next()
+            && !table_name.is_empty()
+            && !how_it_works_doc.contains(&format!("`{table_name}`"))
+        {
+            bail!(
+                "docs/how-it-works.mdx SQLite table layout is missing table `{table_name}` from src/schema.sql"
+            );
+        }
+    }
+
+    let hermes_yaml = std::fs::read_to_string(root.join("hermes/ast-codemap/plugin.yaml"))?;
+    let mut in_hermes_hooks = false;
+    let mut hermes_hooks: Vec<String> = Vec::new();
+    for line in hermes_yaml.lines() {
+        let trimmed = line.trim();
+        if trimmed == "provides_hooks:" {
+            in_hermes_hooks = true;
+            continue;
+        }
+        if in_hermes_hooks {
+            if let Some(item) = trimmed.strip_prefix("- ") {
+                hermes_hooks.push(item.trim().to_string());
+            } else if !trimmed.is_empty() {
+                in_hermes_hooks = false;
+            }
+        }
+    }
+    if hermes_hooks.is_empty() {
+        bail!("hermes/ast-codemap/plugin.yaml must declare non-empty provides_hooks");
+    }
+    let integrations_only = std::fs::read_to_string(root.join("docs/integrations.mdx"))?;
+    for hook in &hermes_hooks {
+        if !integrations_only.contains(&format!("`{hook}`")) {
+            bail!("docs/integrations.mdx must list Hermes hook `{hook}` from plugin.yaml");
+        }
+    }
+    if integrations_only.contains("on_session_start") {
+        bail!(
+            "docs/integrations.mdx must not reference non-existent Hermes hook `on_session_start`"
+        );
+    }
+    let prompt_component = std::fs::read_to_string(root.join("components/AgentSetupPrompt.astro"))?;
+    if prompt_component.contains("Agent Plugins v1")
+        || !prompt_component.contains("hermes/ast-codemap/plugin.yaml")
+    {
+        bail!(
+            "components/AgentSetupPrompt.astro must derive Hermes metadata from hermes/ast-codemap/plugin.yaml without stale `Agent Plugins v1`"
+        );
+    }
+    let readme_raw = std::fs::read_to_string(root.join("README.md"))?;
+    if readme_raw.contains("Agent Plugins v1") {
+        bail!("README.md must describe Hermes as native unified Hermes v2, not `Agent Plugins v1`");
+    }
+
+    let diag_schema_raw =
+        std::fs::read_to_string(root.join("docs/_generated/tools/diagnostics.output.schema.json"))?;
+    #[derive(Deserialize)]
+    struct SchemaPropType {
+        #[serde(default, rename = "type")]
+        prop_type: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct ObjectSchemaProps {
+        properties: std::collections::BTreeMap<String, SchemaPropType>,
+    }
+    let diag_schema: ObjectSchemaProps = serde_json::from_str(&diag_schema_raw)?;
+    let diag_count = diag_schema
+        .properties
+        .values()
+        .filter(|prop| prop.prop_type.as_deref() == Some("array"))
+        .count();
+    let index_doc = std::fs::read_to_string(root.join("docs/index.mdx"))?;
+    if !index_doc.contains(&format!("all {diag_count} health checks"))
+        || !index_doc.contains("`indirections`")
+    {
+        bail!(
+            "docs/index.mdx must document `all {diag_count} health checks` and `indirections` matching diagnostics.output.schema.json"
+        );
+    }
+
+    let mut mcp_tools: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(root.join("docs/_generated/tools"))? {
+        let path = entry?.path();
+        if let Some(name) = path.file_name().and_then(|s| s.to_str())
+            && let Some(tool) = name.strip_suffix(".input.schema.json")
+        {
+            mcp_tools.push(tool.to_string());
+        }
+    }
+    mcp_tools.sort();
+    for doc_rel in ["docs/index.mdx", "README.md"] {
+        let raw = std::fs::read_to_string(root.join(doc_rel))?;
+        if !raw.contains(&format!("{} read-only", mcp_tools.len())) {
+            bail!(
+                "{doc_rel} must reference `{} read-only` MCP tools matching docs/_generated/tools",
+                mcp_tools.len()
+            );
+        }
+        for tool in &mcp_tools {
+            if !raw.contains(&format!("`{tool}`")) {
+                bail!("{doc_rel} is missing MCP tool `{tool}`");
+            }
+        }
+    }
+
+    let cli_doc = std::fs::read_to_string(root.join("docs/cli.mdx"))?;
+    let cli_desc = cli_doc
+        .lines()
+        .find_map(|l| l.strip_prefix("description:"))
+        .ok_or_else(|| anyhow!("docs/cli.mdx missing description:"))?;
+    for sub in <codemap::cli::Cli as clap::CommandFactory>::command().get_subcommands() {
+        let name = sub.get_name();
+        if !contains_word(cli_desc, name) {
+            bail!("docs/cli.mdx description is missing CLI subcommand `{name}`");
+        }
+    }
+
+    let hooks_doc = std::fs::read_to_string(root.join("docs/hooks.mdx"))?;
+    if hooks_doc.contains("verify turn completion") {
+        bail!("docs/hooks.mdx must not claim `verify turn completion` (no Stop hook exists)");
+    }
+    for required in [
+        "codemap/re-export",
+        "codemap/glob-import",
+        "codemap/indirect-import",
+        "codemap/pass-through-wrapper",
+        "[[single_owner]]",
+        "workspacePaths",
+    ] {
+        if !hooks_doc.contains(required) {
+            bail!("docs/hooks.mdx must document `{required}`");
+        }
+    }
+
+    let blume_config_raw = std::fs::read_to_string(root.join("blume.config.ts"))?;
+    if !blume_config_raw.contains("Claude Code, Codex, Antigravity, and Hermes lifecycle hooks") {
+        bail!("blume.config.ts llmsTxt.details must include Hermes lifecycle hooks");
+    }
     Ok(())
+}
+
+fn parse_strict_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = raw.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn first_missing_repo_path_ref(
+    root: &Path,
+    markdown: &str,
+    include_generic_repo_dirs: bool,
+) -> Result<Option<(usize, String)>> {
+    let owned_prefixes: &[&str] = &[
+        "scripts/",
+        "claude/",
+        "codex/",
+        "antigravity/",
+        "hermes/",
+        "schemas/",
+        ".githooks/",
+        ".claude/",
+    ];
+    let generic_prefixes: &[&str] = &["src/", "docs/", ".github/"];
+    let mut in_fence = false;
+    for (idx, line) in markdown.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let mut rest = line;
+        while let Some(open) = rest.find('`') {
+            let after_open = &rest[open + 1..];
+            let Some(close) = after_open.find('`') else {
+                break;
+            };
+            let span = &after_open[..close];
+            rest = &after_open[close + 1..];
+            let matches_prefix = owned_prefixes.iter().any(|prefix| span.starts_with(prefix))
+                || (include_generic_repo_dirs
+                    && generic_prefixes
+                        .iter()
+                        .any(|prefix| span.starts_with(prefix)));
+            if !matches_prefix {
+                continue;
+            }
+            if span.contains(' ')
+                || span.contains('*')
+                || span.contains('<')
+                || span.contains('>')
+                || span.contains('{')
+                || span.contains('}')
+                || span.contains('$')
+                || span.contains('?')
+                || span.contains("...")
+                || span.contains("..")
+            {
+                continue;
+            }
+            let candidate = match span.split_once(':') {
+                Some((head, tail))
+                    if !tail.is_empty()
+                        && tail
+                            .chars()
+                            .all(|ch| ch.is_ascii_digit() || ch == '-' || ch == ',') =>
+                {
+                    head
+                }
+                _ => span,
+            };
+            let candidate = candidate.trim_end_matches('/');
+            if candidate.is_empty() {
+                continue;
+            }
+            match std::fs::symlink_metadata(root.join(candidate)) {
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(Some((idx + 1, candidate.to_string())));
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn thousands(n: usize) -> String {

@@ -49,6 +49,7 @@ import type {
 import {
   ajv2020,
   ajvDraft07,
+  pluginIdentity,
   validateAgentPlugin,
   validateAgentPluginsMcp,
   validateAgyPluginList,
@@ -233,17 +234,354 @@ function verifyNoJavaScriptFiles(): void {
   );
 }
 
-function validateChangelog(version: string): void {
-  const rel = `docs/changelog/v${version.replaceAll(".", "-")}.mdx`;
-  const full = join(REPO_ROOT, rel);
-  if (!existsSync(full)) {
+interface ChangelogFrontmatter {
+  version: string;
+  description: string;
+  draft: boolean;
+}
+
+function parseChangelogFilenameVersion(relPath: string): string | null {
+  const prefix = "docs/changelog/v";
+  const suffix = ".mdx";
+  if (!relPath.startsWith(prefix) || !relPath.endsWith(suffix)) {
+    return null;
+  }
+  const stem = relPath.slice(prefix.length, -suffix.length);
+  const candidate = stem.replaceAll("-", ".");
+  return isStrictSemver(candidate) ? candidate : null;
+}
+
+function parseChangelogFrontmatter(relPath: string, raw: string): ChangelogFrontmatter {
+  const normalized = raw.replaceAll("\r\n", "\n");
+  if (!normalized.startsWith("---\n")) {
+    throw new Error(`${relPath} must begin with YAML frontmatter (---)`);
+  }
+  const closingIndex = normalized.indexOf("\n---\n", 4);
+  const closingEnd = closingIndex >= 0 ? closingIndex : normalized.indexOf("\n---", 4);
+  if (closingEnd < 0) {
+    throw new Error(`${relPath} frontmatter is missing closing ---`);
+  }
+  const headerRaw = normalized.slice(4, closingEnd);
+  const parsed: unknown = parse(headerRaw);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`${relPath} frontmatter must parse as a YAML mapping`);
+  }
+  const fields = new Map<string, unknown>(Object.entries(parsed));
+  if (fields.get("type") !== "changelog") {
+    throw new Error(`${relPath} frontmatter must declare \`type: changelog\``);
+  }
+  const rawDate = fields.get("date");
+  if (!((typeof rawDate === "string" && rawDate.trim().length > 0) || rawDate instanceof Date)) {
+    throw new Error(`${relPath} frontmatter must declare a valid \`date\``);
+  }
+  const rawDesc = fields.get("description");
+  if (typeof rawDesc !== "string") {
+    throw new Error(`${relPath} frontmatter missing \`description\``);
+  }
+  const descLen = Array.from(rawDesc.trim()).length;
+  if (descLen < 70 || descLen > 155) {
     throw new Error(
-      `Missing changelog file ${rel}.\nCreate it first with frontmatter:\n` +
-        `---\ntitle: ${version}\ndescription: <70..155 char summary>\ntype: changelog\n` +
-        `date: "${new Date().toISOString()}"\nchangelog:\n  version: ${version}\n  category: Features\n---`,
+      `${relPath} description must be 70..155 chars for blume audit (got ${String(descLen)}): ${rawDesc}`,
     );
   }
-  console.log(`✓ Found ${rel}; \`cargo test\` and \`blume audit\` validate its frontmatter`);
+  const rawChangelog = fields.get("changelog");
+  if (typeof rawChangelog !== "object" || rawChangelog === null || Array.isArray(rawChangelog)) {
+    throw new Error(`${relPath} frontmatter must declare \`changelog:\` mapping`);
+  }
+  const changelogFields = new Map<string, unknown>(Object.entries(rawChangelog));
+  const declaredVersion = changelogFields.get("version");
+  if (typeof declaredVersion !== "string" || !isStrictSemver(declaredVersion)) {
+    throw new Error(
+      `${relPath} frontmatter \`changelog.version\` must be strict semver, got ${String(declaredVersion)}`,
+    );
+  }
+  const rawDraft = fields.get("draft");
+  if (rawDraft !== undefined && typeof rawDraft !== "boolean") {
+    throw new Error(`${relPath} frontmatter \`draft\` must be a boolean`);
+  }
+  return {
+    version: declaredVersion,
+    description: rawDesc.trim(),
+    draft: rawDraft === true,
+  };
+}
+
+export function validateChangelogFile(
+  relPath: string,
+  expectedVersion: string,
+  opts: { requireDraft?: boolean; forbidDraft?: boolean; repoRoot?: string } = {},
+): ChangelogFrontmatter {
+  const root = opts.repoRoot ?? REPO_ROOT;
+  const full = join(root, relPath);
+  if (!existsSync(full)) {
+    const draftLine = opts.requireDraft === true ? "draft: true\n" : "";
+    throw new Error(
+      `Missing changelog file ${relPath}.\nCreate it first with frontmatter:\n` +
+        `---\ntitle: ${expectedVersion}\ndescription: <70..155 char summary>\ntype: changelog\n` +
+        draftLine +
+        `date: "${new Date().toISOString()}"\nchangelog:\n  version: ${expectedVersion}\n  category: Features\n---`,
+    );
+  }
+  const meta = parseChangelogFrontmatter(relPath, readFileSync(full, "utf8"));
+  if (meta.version !== expectedVersion) {
+    throw new Error(
+      `${relPath} frontmatter declares version ${meta.version}, expected ${expectedVersion}`,
+    );
+  }
+  if (opts.forbidDraft === true && meta.draft) {
+    throw new Error(
+      `${relPath} must not set \`draft: true\` once v${expectedVersion} is active for release`,
+    );
+  }
+  if (opts.requireDraft === true && !meta.draft) {
+    throw new Error(
+      `${relPath} is ahead of the current published version and must set \`draft: true\` until \`npm run release:prepare -- ${expectedVersion}\``,
+    );
+  }
+  return meta;
+}
+
+export function promoteDraftChangelog(raw: string): string {
+  const normalized = raw.replaceAll("\r\n", "\n");
+  if (!normalized.startsWith("---\n")) {
+    return raw;
+  }
+  const closingIndex = normalized.indexOf("\n---\n", 4);
+  if (closingIndex < 0) {
+    return raw;
+  }
+  const headerLines = normalized
+    .slice(4, closingIndex)
+    .split("\n")
+    .filter((line) => line.trim() !== "draft: true");
+  return `---\n${headerLines.join("\n")}${normalized.slice(closingIndex)}`;
+}
+
+function validateChangelog(version: string): void {
+  const rel = `docs/changelog/v${version.replaceAll(".", "-")}.mdx`;
+  validateChangelogFile(rel, version, { forbidDraft: true });
+  console.log(`✓ Validated ${rel} frontmatter (v${version}, published)`);
+}
+
+const CHANGELOG_REQUIRED_PREFIXES: readonly string[] = [
+  "src/",
+  "claude/",
+  "codex/",
+  "antigravity/",
+  "hermes/",
+  "skills/",
+  "schemas/",
+  ".githooks/",
+  ".github/workflows/",
+];
+
+const CHANGELOG_REQUIRED_FILES: ReadonlySet<string> = new Set([
+  "plugin.json",
+  "mcp.json",
+  "server.json",
+  "Cargo.toml",
+  ".codemap.toml",
+]);
+
+const SUBSYSTEM_DOC_REMINDERS: readonly (readonly [prefix: string, docPath: string])[] = [
+  ["src/hooks/", "docs/hooks.mdx"],
+  ["claude/ast-codemap/hooks/", "docs/hooks.mdx"],
+  ["codex/ast-codemap/hooks/", "docs/hooks.mdx"],
+  ["antigravity/ast-codemap/hooks.json", "docs/hooks.mdx"],
+  ["scripts/generate-plugin-hooks.mts", "docs/hooks.mdx"],
+  ["src/mcp.rs", "docs/mcp-tools.mdx"],
+  ["src/cli.rs", "docs/cli.mdx"],
+  ["src/lsp.rs", "docs/lsp.mdx"],
+  ["src/schema.sql", "docs/how-it-works.mdx"],
+  ["hermes/ast-codemap/", "docs/integrations.mdx"],
+  ["claude/ast-codemap/.claude-plugin/", "docs/integrations.mdx"],
+  ["codex/ast-codemap/plugin.json", "docs/integrations.mdx"],
+  ["antigravity/ast-codemap/plugin.json", "docs/integrations.mdx"],
+];
+
+function pathRequiresChangelog(relPath: string): boolean {
+  return (
+    CHANGELOG_REQUIRED_FILES.has(relPath) ||
+    CHANGELOG_REQUIRED_PREFIXES.some((prefix) => relPath.startsWith(prefix))
+  );
+}
+
+function nextPatchVersion(version: string): string {
+  const parsed = parseSemver(version);
+  if (parsed === null) {
+    throw new Error(`Invalid plugin.json version: ${version}`);
+  }
+  return `${String(parsed[0])}.${String(parsed[1])}.${String(parsed[2] + 1)}`;
+}
+
+export interface StagedDocsCheckOptions {
+  stagedFiles: readonly string[];
+  deletedFiles?: readonly string[];
+  version?: string;
+  currentTagExists?: boolean;
+  repoRoot?: string;
+}
+
+export function verifyStagedDocsAndChangelog(opts: StagedDocsCheckOptions): string[] {
+  const repoRoot = opts.repoRoot ?? REPO_ROOT;
+  const stagedFiles = opts.stagedFiles.filter((file) => file.length > 0);
+  if (stagedFiles.length === 0) {
+    return [];
+  }
+  const deletedFiles = opts.deletedFiles ?? [];
+  const deletedSet = new Set(deletedFiles);
+  const version =
+    opts.version ??
+    pluginIdentity(JSON.parse(readFileSync(join(repoRoot, "plugin.json"), "utf8"))).version;
+  const currentSemver = parseSemver(version);
+  if (currentSemver === null) {
+    throw new Error(`Invalid current version "${version}"`);
+  }
+  const currentTagExists =
+    opts.currentTagExists ??
+    spawnSync("git", ["rev-parse", "-q", "--verify", `refs/tags/v${version}`], {
+      cwd: repoRoot,
+      stdio: "ignore",
+    }).status === 0;
+
+  const stagedChangelogEntries: {
+    relPath: string;
+    version: string;
+    semver: readonly [number, number, number];
+  }[] = [];
+  for (const relPath of stagedFiles) {
+    if (deletedSet.has(relPath)) {
+      continue;
+    }
+    if (!relPath.startsWith("docs/changelog/v") || !relPath.endsWith(".mdx")) {
+      continue;
+    }
+    const parsedVer = parseChangelogFilenameVersion(relPath);
+    if (parsedVer === null) {
+      throw new Error(
+        `Invalid changelog filename "${relPath}": expected docs/changelog/v<major>-<minor>-<patch>.mdx`,
+      );
+    }
+    const semver = parseSemver(parsedVer);
+    if (semver === null) {
+      throw new Error(`Invalid changelog semver in ${relPath}`);
+    }
+    const cmp = compareSemver(semver, currentSemver);
+    validateChangelogFile(relPath, parsedVer, {
+      requireDraft: cmp > 0,
+      forbidDraft: cmp <= 0,
+      repoRoot,
+    });
+    stagedChangelogEntries.push({ relPath, version: parsedVer, semver });
+  }
+
+  const triggeringFiles = stagedFiles.filter(pathRequiresChangelog);
+  if (triggeringFiles.length > 0) {
+    const qualifying = stagedChangelogEntries.filter(({ semver }) => {
+      const cmp = compareSemver(semver, currentSemver);
+      return currentTagExists ? cmp > 0 : cmp >= 0;
+    });
+    if (qualifying.length === 0) {
+      const targetVersion = currentTagExists ? nextPatchVersion(version) : version;
+      const targetFile = `docs/changelog/v${targetVersion.replaceAll(".", "-")}.mdx`;
+      const draftHint = currentTagExists
+        ? " (with `draft: true` in frontmatter so Blume keeps it unpublished until release)"
+        : "";
+      const sample = triggeringFiles.slice(0, 6).join(", ");
+      const more =
+        triggeringFiles.length > 6 ? ` (+${String(triggeringFiles.length - 6)} more)` : "";
+      throw new Error(
+        `Pre-commit changelog gate: staged changes in [${sample}${more}] require updating the Blume changelog.\n` +
+          `Stage an update in ${targetFile}${draftHint} alongside any applicable docs/*.mdx updates before committing.`,
+      );
+    }
+  }
+
+  if (deletedFiles.length > 0) {
+    const activeDocFiles = [
+      "README.md",
+      "blume.config.ts",
+      "skills/ast-codemap/SKILL.md",
+      ...globSync("docs/*.mdx", { cwd: repoRoot }),
+      ...globSync("docs/changelog/v*.mdx", { cwd: repoRoot }).filter((rel) => {
+        const ver = parseChangelogFilenameVersion(rel);
+        const parsed = ver === null ? null : parseSemver(ver);
+        return parsed !== null && compareSemver(parsed, currentSemver) >= 0;
+      }),
+    ].filter((rel) => existsSync(join(repoRoot, rel)));
+    const staleRefs: string[] = [];
+    for (const docRel of activeDocFiles) {
+      const text = readFileSync(join(repoRoot, docRel), "utf8");
+      for (const deleted of deletedFiles) {
+        if (text.includes(`\`${deleted}\``)) {
+          staleRefs.push(`${docRel} still references deleted \`${deleted}\``);
+        }
+      }
+    }
+    if (staleRefs.length > 0) {
+      throw new Error(
+        `Pre-commit docs gate: active Blume docs/changelog still reference deleted files:\n${staleRefs.join("\n")}`,
+      );
+    }
+  }
+
+  const stagedSet = new Set(stagedFiles);
+  const reminders = new Set<string>();
+  for (const [prefix, docPath] of SUBSYSTEM_DOC_REMINDERS) {
+    if (
+      stagedFiles.some((file) => file === prefix || file.startsWith(prefix)) &&
+      !stagedSet.has(docPath)
+    ) {
+      reminders.add(`${prefix} -> ${docPath}`);
+    }
+  }
+
+  if (
+    repoRoot === REPO_ROOT &&
+    stagedFiles.some(
+      (file) =>
+        file.startsWith("docs/") ||
+        file === "package.json" ||
+        file === "schemas/package.json" ||
+        file === "Cargo.lock" ||
+        file === "plugin.json",
+    )
+  ) {
+    verifyDocsBenchParity();
+  }
+
+  const reminderList = [...reminders].toSorted();
+  if (reminderList.length > 0) {
+    console.log(
+      `ℹ Blume docs reminder: confirm applicable docs stay current for staged subsystem edits (${reminderList.join("; ")})`,
+    );
+  }
+  console.log(
+    `✓ Staged Blume docs & changelog gate passed (${String(stagedChangelogEntries.length)} changelog file(s) checked)`,
+  );
+  return reminderList;
+}
+
+function cmdCheckStagedDocs(): void {
+  const stagedRaw = execFileSync(
+    "git",
+    ["diff", "--cached", "--name-only", "--diff-filter=ACMRD"],
+    CAPTURE,
+  );
+  const deletedRaw = execFileSync(
+    "git",
+    ["diff", "--cached", "--name-only", "--diff-filter=D"],
+    CAPTURE,
+  );
+  const stagedFiles = stagedRaw
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const deletedFiles = deletedRaw
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  verifyStagedDocsAndChangelog({ stagedFiles, deletedFiles });
 }
 
 type HashCheck = [string, string, string];
@@ -841,6 +1179,10 @@ function replaceServerRegistryVersion(relPath: string, version: string): void {
 }
 
 function prepareReleaseFiles(version: string): void {
+  const changelogRel = `docs/changelog/v${version.replaceAll(".", "-")}.mdx`;
+  if (existsSync(join(REPO_ROOT, changelogRel))) {
+    replaceVersionInFile(changelogRel, promoteDraftChangelog);
+  }
   validateChangelog(version);
   const currentPluginVersion = readPluginVersion();
   const latestTag = latestReleaseTag();
@@ -2069,6 +2411,8 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     verifySelfDiagnostics();
   } else if (sub === "check-repository") {
     verifyRepositoryFiles(readPluginVersion());
+  } else if (sub === "check-staged-docs") {
+    cmdCheckStagedDocs();
   } else if (sub === "check-benchmarks-fresh") {
     verifyFreshBenchmarks(readPluginVersion());
   } else if (sub === "cut") {
@@ -2079,7 +2423,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     await syncDogfoodTools({ updateNpm: rest.includes("--update-npm") });
   } else {
     throw new Error(
-      "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | check-repository | check-benchmarks-fresh | cut [--retag-unpublished] | ship <X.Y.Z> [--retag-unpublished] | dogfood-sync [--update-npm]>",
+      "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | check-repository | check-staged-docs | check-benchmarks-fresh | cut [--retag-unpublished] | ship <X.Y.Z> [--retag-unpublished] | dogfood-sync [--update-npm]>",
     );
   }
 }

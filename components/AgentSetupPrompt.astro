@@ -1,9 +1,11 @@
 ---
+import { parse } from "yaml";
 import { withBase } from "blume/components/islands/base-path.ts";
 import readmeSource from "../README.md?raw";
 import antigravityHooks from "../antigravity/ast-codemap/hooks.json";
 import claudeHooks from "../claude/ast-codemap/hooks/hooks.json";
 import codexHooks from "../codex/ast-codemap/hooks/hooks.json";
+import hermesManifestRaw from "../hermes/ast-codemap/plugin.yaml?raw";
 
 interface Props {
   compact?: boolean;
@@ -15,6 +17,19 @@ const uid = id ?? (compact ? "cmp-setup-compact" : "cmp-setup");
 const antigravityEventCount = new Set(
   Object.values(antigravityHooks).flatMap((group) => Object.keys(group)),
 ).size;
+const hermesParsed: unknown = parse(hermesManifestRaw);
+const hermesHooks =
+  typeof hermesParsed === "object" &&
+  hermesParsed !== null &&
+  !Array.isArray(hermesParsed) &&
+  "provides_hooks" in hermesParsed &&
+  Array.isArray(hermesParsed.provides_hooks)
+    ? hermesParsed.provides_hooks
+    : null;
+if (hermesHooks === null || hermesHooks.length === 0) {
+  throw new Error("hermes/ast-codemap/plugin.yaml must declare non-empty provides_hooks");
+}
+const hermesHookCount = hermesHooks.length;
 
 function readReadmePrompt(heading: string): string {
   const anchor = readmeSource.indexOf(heading);
@@ -76,7 +91,7 @@ const AGENTS: [AgentPromptItem, ...AgentPromptItem[]] = [
     id: "hermes",
     name: "Nous Hermes Agent",
     shortName: "Hermes Agent",
-    badge: "Agent Plugins v1",
+    badge: `Hermes v2 + ${String(hermesHookCount)} hooks`,
     icon: withBase("/agents/hermes.svg"),
     file: "setup-ast-codemap-hermes.prompt.txt",
     prompt: readReadmePrompt("<strong>Nous Hermes Agent</strong>"),

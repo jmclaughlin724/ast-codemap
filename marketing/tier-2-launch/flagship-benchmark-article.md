@@ -8,7 +8,7 @@ More often, the culprit is how we make the model explore repositories.
 
 Out of the box, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** research codebases with three primitives: `Glob` (filename guesses), `Grep` (raw regex text search), and `Read` (loading entire files into context). On a toy project, regex search looks fine. On a modern monorepo with `index.ts` re-export barrels, `tsconfig.json` path aliases, workspace `package.json` exports, `import type` edges, and `.sql` migrations, raw text search silently drops the exact dependencies that matter most.
 
-To quantify that failure mode — and verify whether a deterministic local AST + git graph actually saves tokens and wall-clock time across real agent loops — we built [**ast-codemap**](https://github.com/jmclaughlin724/ast-codemap) (`v0.5.3`, MIT, pure Rust + SQLite) and benchmarked it head-to-head against default agent search on **`grafana/grafana`** (plus scaling measurements across `psf/requests`, `BurntSushi/ripgrep`, `microsoft/vscode`, and `grafana/grafana`).
+To quantify that failure mode — and verify whether a deterministic local AST + git graph actually saves tokens and wall-clock time across real agent loops — we built [**ast-codemap**](https://github.com/jmclaughlin724/ast-codemap) (`v0.5.4`, MIT, pure Rust + SQLite) and benchmarked it head-to-head against default agent search on **`grafana/grafana`** (plus scaling measurements across `psf/requests`, `BurntSushi/ripgrep`, `microsoft/vscode`, and `grafana/grafana`).
 
 ---
 
@@ -129,7 +129,7 @@ cargo install ast-codemap
 codemap init --local && codemap index --full && codemap map
 ```
 
-Native plugins ship out of the box for **Claude Code** (`SessionStart`, `PreToolUse`, `PostToolUse`, `FileChanged`, `SessionEnd`), **OpenAI Codex** (`SessionStart`, `PreToolUse`, `PostToolUse`, `SessionEnd`), **Google Antigravity** (`SessionStart`, `PostToolUse`, `PostInvocation`), and **Nous Hermes Agent** (portable Agent Plugins v1 MCP + skill), plus standard stdio MCP (`codemap mcp`) for **Cursor, Windsurf, Cline, and Zed** and `codemap lsp` for editor import/boundary diagnostics.
+Native plugins ship out of the box for **Claude Code** (16 lifecycle hook events + resident `mcp_tool`), **OpenAI Codex** (8 hook events + `apply_patch`/`Bash`/`spawn_agent`), **Google Antigravity** (5 lifecycle hook events + always-on `rules/AGENTS.md`), and **Nous Hermes Agent** (native unified Hermes v2 plugin with 8 tools, 7 hooks, 2 middleware stages, and Desktop pane/chip), plus standard stdio MCP (`codemap mcp`) for **Cursor, Windsurf, Cline, and Zed** and `codemap lsp` for editor import/boundary diagnostics.
 
 To reproduce the `grafana/grafana` benchmarks on your own machine:
 

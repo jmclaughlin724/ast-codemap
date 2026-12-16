@@ -23,12 +23,15 @@ import {
   cutWorkflowPlan,
   expectedMarketplaces,
   mcpRegistryVersionUrl,
+  promoteDraftChangelog,
   stampServerRegistryJson,
   syncMarketingDocsVersion,
+  validateChangelogFile,
   verifyBenchmarks,
   verifyFreshBenchmarks,
   verifyMarketingDocs,
   verifyServerRegistryCargoOwnership,
+  verifyStagedDocsAndChangelog,
   waitForWorkflowRun,
 } from "./release.mts";
 import { validateServerRegistry } from "./validators.mts";
@@ -863,4 +866,198 @@ void test("dogfood:sync enforces fail-closed version checks across hosts and nev
     releaseScript.includes('"oxcgen@oxcgen"'),
     "dogfood:sync must sync oxcgen@oxcgen in Codex and Claude Code",
   );
+});
+
+void test("verifyStagedDocsAndChangelog enforces Blume changelog updates, draft hygiene, and deleted-path checks", () => {
+  const repo = mkdtempSync(join(tmpdir(), "codemap-staged-docs-"));
+  try {
+    mkdirSync(join(repo, "docs", "changelog"), { recursive: true });
+    writeFileSync(
+      join(repo, "plugin.json"),
+      JSON.stringify({
+        name: "ast-codemap",
+        version: "0.5.3",
+        homepage: "https://jmclaughlin724.github.io/ast-codemap",
+        repository: "https://github.com/jmclaughlin724/ast-codemap",
+      }),
+      "utf8",
+    );
+    const validDesc =
+      "A sufficiently detailed changelog description staying strictly between seventy and one hundred fifty five chars.";
+    const v053 = `---\ntitle: 0.5.3\ndescription: "${validDesc}"\ntype: changelog\ndate: "2026-12-15T23:15:06Z"\nchangelog:\n  version: 0.5.3\n  category: Improvements\n---\n\nPublished notes.\n`;
+    const v054Draft = `---\ntitle: 0.5.4\ndescription: "${validDesc}"\ntype: changelog\ndraft: true\ndate: "2026-12-15T23:50:00Z"\nchangelog:\n  version: 0.5.4\n  category: Improvements\n---\n\nUpcoming notes.\n`;
+    const v054Live = promoteDraftChangelog(v054Draft);
+    assert.equal(v054Live.includes("draft: true"), false);
+    writeFileSync(join(repo, "docs", "changelog", "v0-5-3.mdx"), v053, "utf8");
+    writeFileSync(join(repo, "docs", "changelog", "v0-5-4.mdx"), v054Draft, "utf8");
+    writeFileSync(join(repo, "docs", "hooks.mdx"), "Current hooks reference.\n", "utf8");
+
+    assert.throws(
+      () =>
+        verifyStagedDocsAndChangelog({
+          stagedFiles: ["src/hooks/antigravity.rs"],
+          version: "0.5.3",
+          currentTagExists: true,
+          repoRoot: repo,
+        }),
+      (err: unknown) =>
+        err instanceof Error &&
+        err.message.includes("docs/changelog/v0-5-4.mdx") &&
+        err.message.includes("draft: true"),
+    );
+
+    assert.throws(
+      () =>
+        verifyStagedDocsAndChangelog({
+          stagedFiles: ["src/hooks/antigravity.rs", "docs/changelog/v0-5-3.mdx"],
+          version: "0.5.3",
+          currentTagExists: true,
+          repoRoot: repo,
+        }),
+      (err: unknown) => err instanceof Error && err.message.includes("docs/changelog/v0-5-4.mdx"),
+    );
+
+    const reminders = verifyStagedDocsAndChangelog({
+      stagedFiles: ["src/hooks/antigravity.rs", "docs/changelog/v0-5-4.mdx"],
+      version: "0.5.3",
+      currentTagExists: true,
+      repoRoot: repo,
+    });
+    assert.deepEqual(reminders, ["src/hooks/ -> docs/hooks.mdx"]);
+
+    assert.doesNotThrow(() =>
+      verifyStagedDocsAndChangelog({
+        stagedFiles: ["docs/changelog/v0-5-3.mdx", "docs/hooks.mdx"],
+        version: "0.5.3",
+        currentTagExists: true,
+        repoRoot: repo,
+      }),
+    );
+
+    writeFileSync(join(repo, "docs", "changelog", "v0-5-4.mdx"), v054Live, "utf8");
+    assert.throws(
+      () =>
+        verifyStagedDocsAndChangelog({
+          stagedFiles: ["src/hooks/antigravity.rs", "docs/changelog/v0-5-4.mdx"],
+          version: "0.5.3",
+          currentTagExists: true,
+          repoRoot: repo,
+        }),
+      (err: unknown) => err instanceof Error && err.message.includes("must set `draft: true`"),
+    );
+
+    assert.doesNotThrow(() =>
+      verifyStagedDocsAndChangelog({
+        stagedFiles: ["src/hooks/antigravity.rs", "docs/changelog/v0-5-4.mdx"],
+        version: "0.5.4",
+        currentTagExists: false,
+        repoRoot: repo,
+      }),
+    );
+
+    writeFileSync(join(repo, "docs", "changelog", "v0-5-4.mdx"), v054Draft, "utf8");
+    assert.throws(
+      () =>
+        validateChangelogFile("docs/changelog/v0-5-4.mdx", "0.5.4", {
+          forbidDraft: true,
+          repoRoot: repo,
+        }),
+      (err: unknown) => err instanceof Error && err.message.includes("must not set `draft: true`"),
+    );
+
+    writeFileSync(join(repo, "docs", "hooks.mdx"), "Still cites `src/hooks.rs`.\n", "utf8");
+    assert.throws(
+      () =>
+        verifyStagedDocsAndChangelog({
+          stagedFiles: ["src/hooks.rs", "docs/changelog/v0-5-4.mdx"],
+          deletedFiles: ["src/hooks.rs"],
+          version: "0.5.3",
+          currentTagExists: true,
+          repoRoot: repo,
+        }),
+      (err: unknown) => err instanceof Error && err.message.includes("still references deleted"),
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+void test("pre-commit hook gates staged Blume docs, changelog, generated types, and .scratch exclusions", () => {
+  const repo = mkdtempSync(join(tmpdir(), "codemap-pre-commit-"));
+  const shimDir = mkdtempSync(join(tmpdir(), "codemap-pre-commit-shims-"));
+  try {
+    const logFile = join(repo, ".invocations.log");
+    const makeShim = (name: string): void => {
+      const p = join(shimDir, name);
+      writeFileSync(
+        p,
+        `#!/bin/sh\nprintf '%s %s\\n' ${JSON.stringify(name)} "$*" >> ${JSON.stringify(logFile)}\nexit 0\n`,
+        "utf8",
+      );
+      chmodSync(p, 0o755);
+    };
+    makeShim("cargo");
+    makeShim("npm");
+    makeShim("npx");
+
+    execFileSync("git", ["init", "-q", "-b", "master"], { cwd: repo });
+    execFileSync("git", ["config", "user.email", "test@ast-codemap.local"], { cwd: repo });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
+    mkdirSync(join(repo, ".githooks"), { recursive: true });
+    copyFileSync(join(REPO_ROOT, ".githooks", "pre-commit"), join(repo, ".githooks", "pre-commit"));
+    chmodSync(join(repo, ".githooks", "pre-commit"), 0o755);
+
+    const env = {
+      ...process.env,
+      PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
+    };
+    const runPreCommit = (): { status: number | null; stderr: string; log: string } => {
+      rmSync(logFile, { force: true });
+      const res = spawnSync(join(repo, ".githooks", "pre-commit"), [], {
+        cwd: repo,
+        env,
+        encoding: "utf8",
+      });
+      return {
+        status: res.status,
+        stderr: res.stderr,
+        log: readFileSync(logFile, { encoding: "utf8", flag: "a+" }),
+      };
+    };
+
+    mkdirSync(join(repo, ".scratch"), { recursive: true });
+    writeFileSync(join(repo, ".scratch", "tmp.txt"), "x\n", "utf8");
+    execFileSync("git", ["add", "-f", ".scratch/tmp.txt"], { cwd: repo });
+    const scratchRes = runPreCommit();
+    assert.equal(scratchRes.status, 1, "pre-commit must reject staged .scratch/ files");
+    assert.ok(scratchRes.stderr.includes(".scratch/"));
+    execFileSync("git", ["reset", "-q"], { cwd: repo });
+
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, "src", "lib.rs"), "pub fn a() {}\n", "utf8");
+    execFileSync("git", ["add", "src/lib.rs"], { cwd: repo });
+    const srcRes = runPreCommit();
+    assert.equal(srcRes.status, 0, srcRes.stderr);
+    assert.ok(srcRes.log.includes("npm run --silent check:staged-docs"), srcRes.log);
+    assert.ok(
+      srcRes.log.includes(
+        "cargo test --test cli --locked -- docs_reference_is_current docs_and_diagrams_match_engine_capabilities",
+      ),
+      srcRes.log,
+    );
+    assert.ok(srcRes.log.includes("npm run --silent check:types-generated"), srcRes.log);
+    assert.ok(srcRes.log.includes("npx --no-install blume doctor"), srcRes.log);
+    assert.ok(srcRes.log.includes("npx --no-install blume validate"), srcRes.log);
+    assert.equal(srcRes.log.includes("blume check --isolated"), false, srcRes.log);
+
+    mkdirSync(join(repo, "components"), { recursive: true });
+    writeFileSync(join(repo, "components", "X.astro"), "---\n---\n", "utf8");
+    execFileSync("git", ["add", "components/X.astro"], { cwd: repo });
+    const compRes = runPreCommit();
+    assert.equal(compRes.status, 0, compRes.stderr);
+    assert.ok(compRes.log.includes("npx --no-install blume check --isolated"), compRes.log);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(shimDir, { recursive: true, force: true });
+  }
 });

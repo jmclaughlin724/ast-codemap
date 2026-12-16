@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "types": "oxnode ./scripts/generate-types.mts && oxfmt docs/_generated/types",
+    "check:types-generated": "oxnode ./scripts/generate-types.mts --check",
     "og": "oxnode ./scripts/generate-og-images.mts",
     "marketing:assets": "oxnode ./scripts/generate-marketing-assets.mts",
     "marketing:receipt": "oxnode ./scripts/repo-receipt.mts",
@@ -52,6 +53,7 @@
     "write:plugin-copies": "oxnode ./scripts/release.mts write-plugin-copies",
     "check:diagnostics": "oxnode ./scripts/release.mts diagnostics",
     "check:repository": "oxnode ./scripts/release.mts check-repository",
+    "check:staged-docs": "oxnode ./scripts/release.mts check-staged-docs",
     "check:benchmarks:fresh": "oxnode ./scripts/release.mts check-benchmarks-fresh",
     "release:prepare": "oxnode ./scripts/release.mts prepare",
     "release:verify": "oxnode ./scripts/release.mts verify",
