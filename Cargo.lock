@@ -119,7 +119,7 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "ast-codemap"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4933,6 +4933,24 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "xtask"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "ast-codemap",
+ "clap",
+ "globset",
+ "oxc",
+ "serde",
+ "serde_json",
+ "strum",
+ "tempfile",
+ "toml",
+ "tree-sitter",
+ "tree-sitter-rust",
+]
 
 [[package]]
 name = "yoke"

@@ -23,12 +23,15 @@ import {
   cutWorkflowPlan,
   expectedMarketplaces,
   mcpRegistryVersionUrl,
+  promoteDraftChangelog,
   stampServerRegistryJson,
   syncMarketingDocsVersion,
+  validateChangelogFile,
   verifyBenchmarks,
   verifyFreshBenchmarks,
   verifyMarketingDocs,
   verifyServerRegistryCargoOwnership,
+  verifyStagedDocsAndChangelog,
   waitForWorkflowRun,
 } from "./release.mts";
 import { validateServerRegistry } from "./validators.mts";
@@ -195,7 +198,7 @@ const SAMPLE_WIDGETS: VisualWidgets = {
   micro: [],
 };
 
-void test("cutWorkflowPlan waits on release HEAD for release.yml, docs.yml, and ci.yml", () => {
+void test("cutWorkflowPlan waits on release HEAD for release.yml, docs.yml, and reuses existing ci.yml for exact HEAD", () => {
   const plan = cutWorkflowPlan({
     head: "aaaa1111",
     cutStartMs: 1000,
@@ -206,7 +209,72 @@ void test("cutWorkflowPlan waits on release HEAD for release.yml, docs.yml, and 
   assert.equal(plan.docs.sha, "aaaa1111");
   assert.equal(plan.docs.minCreatedAtMs, 2500);
   assert.equal(plan.ci.sha, "aaaa1111");
-  assert.equal(plan.ci.minCreatedAtMs, 1000);
+  assert.equal(plan.ci.minCreatedAtMs, 0);
+});
+
+void test("waitForWorkflowRun reuses pre-existing passing ci.yml run for exact HEAD without dispatching a duplicate", async () => {
+  const headSha = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222";
+  let dispatched = false;
+  const createdBeforeCut = new Date(Date.now() - 600_000).toISOString();
+
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/actions/workflows/ci.yml/runs")) {
+      return jsonResponse({
+        workflow_runs: [
+          {
+            id: 901,
+            status: "completed",
+            conclusion: "success",
+            created_at: createdBeforeCut,
+            html_url: "https://example.test/runs/901",
+          },
+        ],
+      });
+    }
+    if (url.includes("/actions/workflows/ci.yml/dispatches")) {
+      dispatched = true;
+      return new Response(null, { status: 204 });
+    }
+    if (url.includes("/actions/runs/901/jobs")) {
+      return jsonResponse({
+        jobs: [{ id: 1, name: "Rust", status: "completed", conclusion: "success" }],
+      });
+    }
+    if (url.includes("/actions/runs/901")) {
+      return jsonResponse({
+        id: 901,
+        status: "completed",
+        conclusion: "success",
+        created_at: createdBeforeCut,
+        html_url: "https://example.test/runs/901",
+      });
+    }
+    throw new Error(`Unexpected Octokit request URL: ${url}`);
+  };
+
+  const plan = cutWorkflowPlan({
+    head: headSha,
+    cutStartMs: Date.now(),
+    publishedAtMs: Date.now() + 5_000,
+  });
+  const octokit = new Octokit({ auth: "test-token", request: { fetch: fakeFetch } });
+  const run = await waitForWorkflowRun({
+    octokit,
+    workflowFile: "ci.yml",
+    sha: plan.ci.sha,
+    dispatchRef: "master",
+    minCreatedAtMs: plan.ci.minCreatedAtMs,
+    timeoutMs: 5_000,
+    pollIntervalMs: 10,
+    dispatchDelayMs: 0,
+  });
+  assert.equal(run.id, 901);
+  assert.equal(
+    dispatched,
+    false,
+    "ci.yml must not dispatch a duplicate run when exact HEAD already passed",
+  );
 });
 
 void test("both marketplaces use unpinned local plugin paths with no ref or sha", () => {
@@ -370,13 +438,13 @@ void test("release:verify executes every npm run script gated in .github/workflo
     "cmdVerify must execute every docs command in VERIFY_DOCS_COMMANDS",
   );
   assert.ok(
-    cmdVerifyBody.includes('"test", "--locked"'),
-    "cmdVerify must run cargo test --locked (covering check:policy, check:comments, and check:restricted-syntax)",
+    cmdVerifyBody.includes('"test", "--workspace", "--locked"'),
+    "cmdVerify must run cargo test --workspace --locked (covering lib, tests/cli, and xtask policy/comment/restricted-syntax checks)",
   );
   assert.equal(
     cmdVerifyBody.includes('"check:policy"'),
     false,
-    "cmdVerify must not duplicate check:policy after cargo test --locked already ran tests/cli.rs",
+    "cmdVerify must not duplicate check:policy after cargo test --workspace --locked already ran xtask",
   );
   assert.equal(
     cmdVerifyBody.includes('"hermes"'),
@@ -419,6 +487,10 @@ void test("pre-push hook skips redundantly only on clean matching release stamp,
     };
     makeShim("cargo");
     makeShim("npm");
+    makeShim("npx");
+    makeShim("actionlint");
+    makeShim("zizmor");
+    makeShim("shellcheck");
 
     execFileSync("git", ["init", "-q", "-b", "master"], { cwd: repo });
     execFileSync("git", ["config", "user.email", "test@ast-codemap.local"], { cwd: repo });
@@ -476,6 +548,8 @@ void test("pre-push hook skips redundantly only on clean matching release stamp,
     const docsLog = runHook(`refs/heads/master ${headSha} refs/heads/master ${baseSha}\n`);
     assert.equal(docsLog.includes("cargo "), false, `docs-only push must skip cargo: ${docsLog}`);
     assert.ok(docsLog.includes("npm run --silent check:repository"), docsLog);
+    assert.ok(docsLog.includes("npx --no-install blume doctor"), docsLog);
+    assert.ok(docsLog.includes("npx --no-install blume validate"), docsLog);
     assert.equal(
       docsLog.includes("check:plugin-hooks:manifests"),
       false,
@@ -537,10 +611,18 @@ void test("pre-push hook skips redundantly only on clean matching release stamp,
       encoding: "utf8",
     }).trim();
     const rustLog = runHook(`refs/heads/master ${rustHead} refs/heads/master ${headSha}\n`);
-    assert.ok(rustLog.includes("cargo clippy"), `Rust commit must run cargo track: ${rustLog}`);
     assert.ok(
-      rustLog.includes("cargo test --locked"),
-      `Rust commit must run cargo test: ${rustLog}`,
+      rustLog.includes("cargo clippy --workspace"),
+      `Rust commit must run workspace cargo clippy: ${rustLog}`,
+    );
+    assert.ok(
+      rustLog.includes("cargo test --workspace --locked"),
+      `Rust commit must run workspace cargo test: ${rustLog}`,
+    );
+    assert.equal(
+      rustLog.includes("npm run --silent check:repository"),
+      false,
+      `pure Rust push must skip redundant TS/plugin checks: ${rustLog}`,
     );
   } finally {
     rmSync(repo, { recursive: true, force: true });
@@ -712,7 +794,7 @@ void test("release.yml guards checkout-free gh release, crates.io 302 redirect, 
   assert.equal(
     releaseYml.includes("cargo test --locked --target"),
     false,
-    "Build matrix jobs must smoke-test unpacked archives directly without recompiling tests/cli.rs in test profile",
+    "Build matrix jobs must smoke-test unpacked archives directly without recompiling tests/cli/ in test profile",
   );
   assert.ok(
     releaseYml.includes("restore-cache: false"),
@@ -743,8 +825,17 @@ void test("release.yml guards checkout-free gh release, crates.io 302 redirect, 
     "ci.yml docs job must invoke blume directly after npm run types instead of repeating npm run types four times",
   );
   assert.ok(
-    ciYml.includes('cargo publish --dry-run --locked --target-dir "$RUNNER_TEMP/publish-verify"'),
-    "ci.yml must run cargo publish --dry-run outside target/ so rust-cache does not archive duplicate build units",
+    ciYml.includes("cache-key: publish-verify-linux"),
+    "ci.yml must isolate cargo publish --dry-run into its own cached parallel package job",
+  );
+  assert.ok(
+    ciYml.includes("npx playwright install --with-deps --only-shell chromium"),
+    "ci.yml docs job must install only chromium headless shell per Playwright CI guidance",
+  );
+  assert.equal(
+    ciYml.includes("binary-checks:"),
+    false,
+    "ci.yml must run Linux binary checks inside Rust (ubuntu-latest) instead of waiting on Windows",
   );
   assert.ok(
     ciYml.includes("shared-key: msrv-${{ steps.msrv.outputs.toolchain }}"),
@@ -759,6 +850,32 @@ void test("release.yml guards checkout-free gh release, crates.io 302 redirect, 
   assert.ok(
     docsYml.includes('      - "docs/**"'),
     "docs.yml push trigger must filter on docs-relevant paths to avoid redundant deploys on non-docs commits",
+  );
+  const instructionsYml = readFileSync(
+    join(REPO_ROOT, ".github", "workflows", "instructions.yml"),
+    "utf8",
+  );
+  assert.ok(
+    instructionsYml.includes("gungraun-master-"),
+    "instructions.yml must cache and reuse the master Gungraun baseline on PRs",
+  );
+  const fuzzYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "fuzz.yml"), "utf8");
+  assert.ok(
+    fuzzYml.includes("cargo-fuzz-cache") && fuzzYml.includes("Swatinem/rust-cache@"),
+    "fuzz.yml must cache the cargo-fuzz binary and fuzz workspace build dependencies",
+  );
+  const oraclesYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "oracles.yml"), "utf8");
+  assert.ok(
+    oraclesYml.includes("save-cache: true") && oraclesYml.includes("oracle-grafana-"),
+    "oracles.yml must save its Rust cache and cache the Grafana corpus and oracle tools",
+  );
+  const dependabotAutoMergeYml = readFileSync(
+    join(REPO_ROOT, ".github", "workflows", "dependabot-auto-merge.yml"),
+    "utf8",
+  );
+  assert.ok(
+    dependabotAutoMergeYml.includes('cron: "17 6,18 * * *"'),
+    "dependabot-auto-merge.yml must run twice daily aligned with dependabot.yml cadence",
   );
 });
 
@@ -863,4 +980,217 @@ void test("dogfood:sync enforces fail-closed version checks across hosts and nev
     releaseScript.includes('"oxcgen@oxcgen"'),
     "dogfood:sync must sync oxcgen@oxcgen in Codex and Claude Code",
   );
+});
+
+void test("verifyStagedDocsAndChangelog enforces Blume changelog updates, draft hygiene, and deleted-path checks", () => {
+  const repo = mkdtempSync(join(tmpdir(), "codemap-staged-docs-"));
+  try {
+    mkdirSync(join(repo, "docs", "changelog"), { recursive: true });
+    writeFileSync(
+      join(repo, "plugin.json"),
+      JSON.stringify({
+        name: "ast-codemap",
+        version: "0.5.3",
+        homepage: "https://jmclaughlin724.github.io/ast-codemap",
+        repository: "https://github.com/jmclaughlin724/ast-codemap",
+      }),
+      "utf8",
+    );
+    const validDesc =
+      "A sufficiently detailed changelog description staying strictly between seventy and one hundred fifty five chars.";
+    const v053 = `---\ntitle: 0.5.3\ndescription: "${validDesc}"\ntype: changelog\ndate: "2026-12-15T23:15:06Z"\nchangelog:\n  version: 0.5.3\n  category: Improvements\n---\n\nPublished notes.\n`;
+    const v054Draft = `---\ntitle: 0.5.4\ndescription: "${validDesc}"\ntype: changelog\ndraft: true\ndate: "2026-12-15T23:50:00Z"\nchangelog:\n  version: 0.5.4\n  category: Improvements\n---\n\nUpcoming notes.\n`;
+    const v054Live = promoteDraftChangelog(v054Draft);
+    assert.equal(v054Live.includes("draft: true"), false);
+    writeFileSync(join(repo, "docs", "changelog", "v0-5-3.mdx"), v053, "utf8");
+    writeFileSync(join(repo, "docs", "changelog", "v0-5-4.mdx"), v054Draft, "utf8");
+    writeFileSync(join(repo, "docs", "hooks.mdx"), "Current hooks reference.\n", "utf8");
+
+    assert.throws(
+      () =>
+        verifyStagedDocsAndChangelog({
+          stagedFiles: ["src/hooks/antigravity.rs"],
+          version: "0.5.3",
+          currentTagExists: true,
+          repoRoot: repo,
+        }),
+      (err: unknown) =>
+        err instanceof Error &&
+        err.message.includes("docs/changelog/v0-5-4.mdx") &&
+        err.message.includes("draft: true"),
+    );
+
+    assert.throws(
+      () =>
+        verifyStagedDocsAndChangelog({
+          stagedFiles: ["src/hooks/antigravity.rs", "docs/changelog/v0-5-3.mdx"],
+          version: "0.5.3",
+          currentTagExists: true,
+          repoRoot: repo,
+        }),
+      (err: unknown) => err instanceof Error && err.message.includes("docs/changelog/v0-5-4.mdx"),
+    );
+
+    const reminders = verifyStagedDocsAndChangelog({
+      stagedFiles: ["src/hooks/antigravity.rs", "docs/changelog/v0-5-4.mdx"],
+      version: "0.5.3",
+      currentTagExists: true,
+      repoRoot: repo,
+    });
+    assert.deepEqual(reminders, ["src/hooks/ -> docs/hooks.mdx"]);
+
+    assert.doesNotThrow(() =>
+      verifyStagedDocsAndChangelog({
+        stagedFiles: ["docs/changelog/v0-5-3.mdx", "docs/hooks.mdx"],
+        version: "0.5.3",
+        currentTagExists: true,
+        repoRoot: repo,
+      }),
+    );
+
+    writeFileSync(join(repo, "docs", "changelog", "v0-5-4.mdx"), v054Live, "utf8");
+    assert.throws(
+      () =>
+        verifyStagedDocsAndChangelog({
+          stagedFiles: ["src/hooks/antigravity.rs", "docs/changelog/v0-5-4.mdx"],
+          version: "0.5.3",
+          currentTagExists: true,
+          repoRoot: repo,
+        }),
+      (err: unknown) => err instanceof Error && err.message.includes("must set `draft: true`"),
+    );
+
+    assert.doesNotThrow(() =>
+      verifyStagedDocsAndChangelog({
+        stagedFiles: ["src/hooks/antigravity.rs", "docs/changelog/v0-5-4.mdx"],
+        version: "0.5.4",
+        currentTagExists: false,
+        repoRoot: repo,
+      }),
+    );
+
+    writeFileSync(join(repo, "docs", "changelog", "v0-5-4.mdx"), v054Draft, "utf8");
+    assert.throws(
+      () =>
+        validateChangelogFile("docs/changelog/v0-5-4.mdx", "0.5.4", {
+          forbidDraft: true,
+          repoRoot: repo,
+        }),
+      (err: unknown) => err instanceof Error && err.message.includes("must not set `draft: true`"),
+    );
+
+    writeFileSync(join(repo, "docs", "hooks.mdx"), "Still cites `src/hooks.rs`.\n", "utf8");
+    assert.throws(
+      () =>
+        verifyStagedDocsAndChangelog({
+          stagedFiles: ["src/hooks.rs", "docs/changelog/v0-5-4.mdx"],
+          deletedFiles: ["src/hooks.rs"],
+          version: "0.5.3",
+          currentTagExists: true,
+          repoRoot: repo,
+        }),
+      (err: unknown) => err instanceof Error && err.message.includes("still references deleted"),
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+void test("pre-commit hook gates staged Blume docs, changelog, generated types, and .scratch exclusions", () => {
+  const repo = mkdtempSync(join(tmpdir(), "codemap-pre-commit-"));
+  const shimDir = mkdtempSync(join(tmpdir(), "codemap-pre-commit-shims-"));
+  try {
+    const logFile = join(repo, ".invocations.log");
+    const makeShim = (name: string): void => {
+      const p = join(shimDir, name);
+      writeFileSync(
+        p,
+        `#!/bin/sh\nprintf '%s %s\\n' ${JSON.stringify(name)} "$*" >> ${JSON.stringify(logFile)}\nexit 0\n`,
+        "utf8",
+      );
+      chmodSync(p, 0o755);
+    };
+    makeShim("cargo");
+    makeShim("npm");
+    makeShim("npx");
+    makeShim("actionlint");
+    makeShim("zizmor");
+    makeShim("shellcheck");
+    makeShim("npx");
+
+    execFileSync("git", ["init", "-q", "-b", "master"], { cwd: repo });
+    execFileSync("git", ["config", "user.email", "test@ast-codemap.local"], { cwd: repo });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
+    mkdirSync(join(repo, ".githooks"), { recursive: true });
+    copyFileSync(join(REPO_ROOT, ".githooks", "pre-commit"), join(repo, ".githooks", "pre-commit"));
+    chmodSync(join(repo, ".githooks", "pre-commit"), 0o755);
+
+    const env = {
+      ...process.env,
+      PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
+    };
+    const runPreCommit = (): { status: number | null; stderr: string; log: string } => {
+      rmSync(logFile, { force: true });
+      const res = spawnSync(join(repo, ".githooks", "pre-commit"), [], {
+        cwd: repo,
+        env,
+        encoding: "utf8",
+      });
+      return {
+        status: res.status,
+        stderr: res.stderr,
+        log: readFileSync(logFile, { encoding: "utf8", flag: "a+" }),
+      };
+    };
+
+    mkdirSync(join(repo, ".scratch"), { recursive: true });
+    writeFileSync(join(repo, ".scratch", "tmp.txt"), "x\n", "utf8");
+    execFileSync("git", ["add", "-f", ".scratch/tmp.txt"], { cwd: repo });
+    const scratchRes = runPreCommit();
+    assert.equal(scratchRes.status, 1, "pre-commit must reject staged .scratch/ files");
+    assert.ok(scratchRes.stderr.includes(".scratch/"));
+    execFileSync("git", ["reset", "-q"], { cwd: repo });
+
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, "src", "lib.rs"), "pub fn a() {}\n", "utf8");
+    execFileSync("git", ["add", "src/lib.rs"], { cwd: repo });
+    const srcRes = runPreCommit();
+    assert.equal(srcRes.status, 0, srcRes.stderr);
+    assert.ok(srcRes.log.includes("npm run --silent check:staged-docs"), srcRes.log);
+    assert.ok(srcRes.log.includes("cargo test --lib --locked -- docs_"), srcRes.log);
+    assert.ok(srcRes.log.includes("cargo test -p xtask --locked -- docs_"), srcRes.log);
+    assert.ok(srcRes.log.includes("npm run --silent check:types-generated"), srcRes.log);
+    assert.ok(srcRes.log.includes("npx --no-install blume doctor"), srcRes.log);
+    assert.ok(srcRes.log.includes("npx --no-install blume validate"), srcRes.log);
+    assert.equal(srcRes.log.includes("blume check --isolated"), false, srcRes.log);
+
+    execFileSync("git", ["reset", "-q"], { cwd: repo });
+    mkdirSync(join(repo, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(repo, ".github", "workflows", "ci.yml"), "name: CI\n", "utf8");
+    execFileSync("git", ["add", ".github/workflows/ci.yml"], { cwd: repo });
+    const wfRes = runPreCommit();
+    assert.equal(wfRes.status, 0, wfRes.stderr);
+    assert.ok(wfRes.log.includes("actionlint"), wfRes.log);
+    assert.ok(wfRes.log.includes("zizmor --persona pedantic .github/workflows"), wfRes.log);
+    assert.equal(
+      wfRes.log.includes("blume validate"),
+      false,
+      `workflow-only commit must not run Blume docs checks: ${wfRes.log}`,
+    );
+    assert.equal(
+      wfRes.log.includes("cargo test -p xtask"),
+      false,
+      `workflow-only commit must not run Rust doc tests: ${wfRes.log}`,
+    );
+
+    mkdirSync(join(repo, "components"), { recursive: true });
+    writeFileSync(join(repo, "components", "X.astro"), "---\n---\n", "utf8");
+    execFileSync("git", ["add", "components/X.astro"], { cwd: repo });
+    const compRes = runPreCommit();
+    assert.equal(compRes.status, 0, compRes.stderr);
+    assert.ok(compRes.log.includes("npx --no-install blume check --isolated"), compRes.log);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(shimDir, { recursive: true, force: true });
+  }
 });

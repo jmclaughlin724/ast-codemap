@@ -1,7 +1,15 @@
 #!/usr/bin/env oxnode
 
 import { createHash } from "node:crypto";
-import { copyFileSync, globSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  globSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { render } from "takumi-js";
 import { googleFonts } from "takumi-js/helpers";
@@ -20,7 +28,7 @@ import {
   buildLinkedInSlide03,
   buildLinkedInSlide04,
 } from "./marketing/cards.ts";
-import { CRATE_VERSION, INPUT_HASHES, RACE_DEFAULT_SEC } from "./marketing/data.ts";
+import { INPUT_HASHES, RACE_DEFAULT_SEC } from "./marketing/data.ts";
 import { buildJpegCarouselPdf } from "./marketing/pdf.ts";
 import {
   encodeMp4ToGif,
@@ -43,6 +51,7 @@ import type {
   MarketingManifest,
   MarketingVideo,
 } from "./report-types.ts";
+import { validateMarketingManifest } from "./validators.mts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(
@@ -89,7 +98,57 @@ interface VideoSpec {
   buildFrames: () => SlideFrame[];
 }
 
+function marketingAssetsUpToDate(): boolean {
+  if (!existsSync(MANIFEST_PATH)) {
+    return false;
+  }
+  const parsed: unknown = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
+  if (!validateMarketingManifest(parsed)) {
+    return false;
+  }
+  if (
+    parsed.benchmarks_sha256 !== INPUT_HASHES.benchmarks_sha256 ||
+    parsed.visual_widgets_sha256 !== INPUT_HASHES.visual_widgets_sha256 ||
+    parsed.oracle_sha256 !== INPUT_HASHES.oracle_sha256 ||
+    parsed.config_sha256 !== INPUT_HASHES.config_sha256
+  ) {
+    return false;
+  }
+  const declared = [
+    ...parsed.images.map((entry) => entry.file),
+    ...parsed.videos.map((entry) => entry.file),
+    ...parsed.gifs.map((entry) => entry.file),
+    ...parsed.documents.map((entry) => entry.file),
+  ];
+  if (declared.some((rel) => !existsSync(join(ASSETS_DIR, rel)))) {
+    return false;
+  }
+  for (const doc of parsed.documents) {
+    const bytes = readFileSync(join(ASSETS_DIR, doc.file));
+    if (
+      bytes.byteLength !== doc.bytes ||
+      createHash("sha256").update(bytes).digest("hex") !== doc.sha256
+    ) {
+      return false;
+    }
+  }
+  const receiptFiles = globSync("*", { cwd: RECEIPTS_DIR })
+    .filter((name) => statSync(join(RECEIPTS_DIR, name)).isFile())
+    .map((name) => `receipts/${name}`);
+  const docFiles = new Set(parsed.documents.map((entry) => entry.file));
+  if (receiptFiles.some((rel) => !docFiles.has(rel))) {
+    return false;
+  }
+  return true;
+}
+
 async function main(): Promise<void> {
+  if (!process.argv.includes("--force") && marketingAssetsUpToDate()) {
+    console.log(
+      `✓ ${MANIFEST_PATH} up to date (input hashes and assets match; pass --force to re-render)`,
+    );
+    return;
+  }
   mkdirSync(IMG_DIR, { recursive: true });
   mkdirSync(VID_DIR, { recursive: true });
   mkdirSync(GIF_DIR, { recursive: true });
@@ -349,7 +408,6 @@ async function main(): Promise<void> {
   ];
 
   const manifest: MarketingManifest = {
-    version: CRATE_VERSION,
     ...INPUT_HASHES,
     images: imageManifest,
     videos: videoManifest,

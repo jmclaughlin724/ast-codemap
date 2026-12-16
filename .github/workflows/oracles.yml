@@ -26,6 +26,8 @@ jobs:
         uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           components: rust-analyzer
+          cache-key: oracles-release
+          save-cache: true
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -41,29 +43,69 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Setup Python
+        id: setup-python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - name: Install dependencies and oracle tools
+      - name: Resolve Grafana corpus metadata
+        id: corpus
+        run: |
+          repo=$(node -p "require('./docs/_generated/visual-widgets.json').corpus.repo")
+          commit=$(node -p "require('./docs/_generated/visual-widgets.json').corpus.commit")
+          echo "repo=${repo}" >> "$GITHUB_OUTPUT"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+      - name: Cache oracle tools and Python venv
+        id: oracle-tools-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/bench/venv
+            target/bench/tools
+          key: oracle-tools-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-ruff0.15.22-codemaat1.0.4-codeowners1.2.1-${{ hashFiles('scripts/oracle-requirements.txt') }}
+      - name: Install dependencies and build codemap
         run: |
           npm ci
           cargo build --release --locked
+          echo "$GITHUB_WORKSPACE/target/bench/venv/bin" >> "$GITHUB_PATH"
+      - name: Install oracle tools
+        if: steps.oracle-tools-cache.outputs.cache-hit != 'true'
+        run: |
           python -m venv target/bench/venv
           target/bench/venv/bin/python -m pip install -r scripts/oracle-requirements.txt ruff==0.15.22
-          echo "$GITHUB_WORKSPACE/target/bench/venv/bin" >> "$GITHUB_PATH"
           mkdir -p target/bench/tools
           curl -fsSL -o target/bench/tools/code-maat-1.0.4-standalone.jar https://github.com/adamtornhill/code-maat/releases/download/v1.0.4/code-maat-1.0.4-standalone.jar
           echo "4287ae2034901844450f769547bc4497a0da1a6d1c7fa6fadc858705e6743b5f  target/bench/tools/code-maat-1.0.4-standalone.jar" | sha256sum --check
           GOBIN="$GITHUB_WORKSPACE/target/bench/tools" go install github.com/hmarr/codeowners/cmd/codeowners@v1.2.1
+      - name: Cache Grafana corpus and workspaces
+        id: grafana-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/bench/grafana
+          key: oracle-grafana-${{ runner.os }}-${{ steps.corpus.outputs.commit }}-pnpm12.28.0
       - name: Fetch the Grafana corpus and install its workspaces
+        if: steps.grafana-cache.outputs.cache-hit != 'true'
+        env:
+          REPO: ${{ steps.corpus.outputs.repo }}
+          COMMIT: ${{ steps.corpus.outputs.commit }}
         run: |
-          repo=$(node -p "require('./docs/_generated/visual-widgets.json').corpus.repo")
-          commit=$(node -p "require('./docs/_generated/visual-widgets.json').corpus.commit")
           git init -q target/bench/grafana
-          git -C target/bench/grafana fetch -q --depth 1 "https://github.com/$repo" "$commit"
+          git -C target/bench/grafana fetch -q --depth 1 "https://github.com/$REPO" "$COMMIT"
           git -C target/bench/grafana -c advice.detachedHead=false -c filter.lfs.smudge= -c filter.lfs.process= -c filter.lfs.required=false checkout -q FETCH_HEAD
-          ./scripts/codemap init --root target/bench/grafana
           (cd target/bench/grafana && npx -y pnpm@12.28.0 install --frozen-lockfile --ignore-scripts)
+      - name: Ensure Grafana codemap config exists
+        run: |
+          if [ ! -f target/bench/grafana/.codemap.toml ]; then
+            ./scripts/codemap init --root target/bench/grafana
+          fi
+      - name: Cache language and history oracle corpora
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/bench/requests
+            target/bench/fzf
+            target/bench/ripgrep
+            target/bench/gh-cli
+          key: oracle-corpora-${{ runner.os }}-${{ hashFiles('scripts/corpora.mts') }}
       - name: Oracle unit cases
         run: npm run check:oracles
       - name: TypeScript oracle on grafana/grafana

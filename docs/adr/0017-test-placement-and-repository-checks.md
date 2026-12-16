@@ -2,11 +2,11 @@
 
 ## Status
 
-Accepted, 2026-12-15. Supersedes the decisions of [ADR-0003](0003-ci-workflows-and-tests.md), [ADR-0014](0014-comment-budget.md) and [ADR-0016](0016-restricted-syntax.md) that place repository checks in `tests/cli.rs`.
+Accepted, 2026-12-15 (implemented 2026-12-16). Supersedes the decisions of [ADR-0003](0003-ci-workflows-and-tests.md), [ADR-0014](0014-comment-budget.md) and [ADR-0016](0016-restricted-syntax.md) that place repository checks in `tests/cli.rs`.
 
 ## Code
 
-`tests/cli.rs`, `tests/cli/`, `xtask/`, `Cargo.toml`, `clippy.toml`, `package.json`, `.github/workflows/ci.yml`, `src/cli.rs`, `src/mcp.rs`, `src/repo.rs`, `src/lang/js.rs`
+`tests/cli/`, `xtask/`, `Cargo.toml`, `clippy.toml`, `package.json`, `.github/workflows/ci.yml`, `src/cli.rs`, `src/mcp.rs`, `src/repo.rs`, `src/lang/js.rs`, `src/hooks.rs`, `benches/support.rs`, `benches/hook_inputs.rs`
 
 ## Context
 

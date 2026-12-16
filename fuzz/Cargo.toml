@@ -1,3 +1,5 @@
+[workspace]
+
 [package]
 name = "ast-codemap-fuzz"
 version = "0.0.0"
@@ -69,6 +71,7 @@ cast_precision_loss = "deny"
 cast_sign_loss = "deny"
 enum_glob_use = "deny"
 expect_used = "deny"
+mod_module_files = "deny"
 panic = "deny"
 pub_use = "deny"
 todo = "deny"

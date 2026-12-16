@@ -171,7 +171,6 @@ export interface InputHashes {
 }
 
 export interface OgManifest extends InputHashes {
-  version: string;
   cards: OgCard[];
 }
 
@@ -208,7 +207,6 @@ export interface MarketingInputHashes extends InputHashes {
 }
 
 export interface MarketingManifest extends MarketingInputHashes {
-  version: string;
   images: MarketingImage[];
   videos: MarketingVideo[];
   gifs: MarketingGif[];

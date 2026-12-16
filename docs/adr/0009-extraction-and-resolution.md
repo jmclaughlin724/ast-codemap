@@ -37,4 +37,4 @@ codemap extracts symbols and imports with upstream parsers (oxc for JS and TS, t
 ### Manifests
 
 - `src/project.rs` parses `package.json` with `nodejs_package_json` (which models `packageManager` and leniently skips invalid optional fields) and parses `deno_package_json` lazily only when `v.other_fields.contains_key("bin")` holds on the parsed manifest (because `nodejs_package_json 0.5.0` omits typed `bin`, while `deno_package_json 0.63.0` models `bin` and both array/object `workspaces` at `lib.rs:664-691` but omits `packageManager`). A `bin` that `deno_package_json` refuses (a string `bin` without `name`) is that manifest's error; the rest of the manifest is still read.
-- `SymbolKind` keeps only variants emitted by an active extractor (verified exhaustively by `tests/cli.rs` `every_symbol_kind_variant_is_emitted_by_an_extractor`).
+- `SymbolKind` keeps only variants emitted by an active extractor (verified exhaustively by `tests/cli/index.rs` `every_symbol_kind_variant_is_emitted_by_an_extractor`).

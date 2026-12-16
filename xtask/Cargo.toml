@@ -1,0 +1,27 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+publish = false
+edition = "2024"
+rust-version = "1.98.0"
+
+[dev-dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6", features = ["derive"] }
+codemap = { package = "ast-codemap", path = ".." }
+globset = "0.4"
+oxc = { version = "0.162", default-features = false, features = [
+  "codegen",
+  "isolated_declarations",
+  "semantic",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+strum = { version = "0.28", features = ["derive"] }
+tempfile = "3.27"
+toml = "1.2"
+tree-sitter = "0.27"
+tree-sitter-rust = "0.24"
+
+[lints]
+workspace = true

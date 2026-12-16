@@ -5,7 +5,7 @@ if [ -d .scratch ]; then
   find .scratch -mindepth 1 -delete
 fi
 
-staged=$(git diff --cached --name-only --diff-filter=ACMR)
+staged=$(git diff --cached --name-only --diff-filter=ACMRD)
 if [ -z "$staged" ]; then
   exit 0
 fi
@@ -14,6 +14,13 @@ has_rs=0
 has_js=0
 has_hooks=0
 has_plugin_hooks=0
+has_staged_docs_gate=0
+has_docs_ref=0
+has_types_gen=0
+has_blume_docs=0
+has_blume_check=0
+has_workflows=0
+has_shell_scripts=0
 
 while IFS= read -r file; do
   case "$file" in
@@ -21,18 +28,62 @@ while IFS= read -r file; do
       echo "pre-commit: .scratch/ files must not be committed: $file" >&2
       exit 1
       ;;
+  esac
+  case "$file" in
     *.rs) has_rs=1 ;;
     *.ts|*.tsx|*.mts|*.cts|*.js|*.astro) has_js=1 ;;
   esac
   case "$file" in
     .claude/hooks/*|.agents/hooks.json) has_hooks=1 ;;
+  esac
+  case "$file" in
     claude/ast-codemap/hooks/hooks.json|codex/ast-codemap/hooks/hooks.json|antigravity/ast-codemap/hooks/hooks.json|scripts/generate-plugin-hooks.mts)
       has_plugin_hooks=1
+      ;;
+  esac
+  case "$file" in
+    .github/workflows/*)
+      has_workflows=1
+      has_staged_docs_gate=1
+      ;;
+  esac
+  case "$file" in
+    .githooks/*|scripts/codemap|scripts/install.sh)
+      has_shell_scripts=1
+      has_staged_docs_gate=1
+      ;;
+  esac
+  case "$file" in
+    src/*|schemas/*|claude/*|codex/*|antigravity/*|hermes/*|skills/*|plugin.json|mcp.json|server.json|Cargo.toml|.codemap.toml)
+      has_staged_docs_gate=1
+      has_docs_ref=1
+      has_blume_docs=1
+      ;;
+  esac
+  case "$file" in
+    docs/*|components/*|public/*|blume.config.ts|components.ts|README.md|marketing/*|evals.yaml|package.json|schemas/package.json|Cargo.lock)
+      has_staged_docs_gate=1
+      has_docs_ref=1
+      has_blume_docs=1
+      ;;
+  esac
+  case "$file" in
+    docs/_generated/*.schema.json|scripts/generate-types.mts|src/*|schemas/*)
+      has_types_gen=1
+      ;;
+  esac
+  case "$file" in
+    components/*|blume.config.ts|components.ts|docs/_generated/types/*)
+      has_blume_check=1
       ;;
   esac
 done <<EOF
 $staged
 EOF
+
+if [ "$has_staged_docs_gate" -eq 1 ]; then
+  npm run --silent check:staged-docs
+fi
 
 pids=""
 
@@ -59,6 +110,49 @@ fi
 if [ "$has_plugin_hooks" -eq 1 ]; then
   npm run --silent check:plugin-hooks:manifests &
   pids="$pids $!"
+fi
+
+if [ "$has_docs_ref" -eq 1 ]; then
+  (
+    cargo test --lib --locked -- docs_
+    cargo test -p xtask --locked -- docs_
+  ) &
+  pids="$pids $!"
+fi
+
+if [ "$has_types_gen" -eq 1 ]; then
+  npm run --silent check:types-generated &
+  pids="$pids $!"
+fi
+
+if [ "$has_blume_docs" -eq 1 ]; then
+  (
+    npx --no-install blume doctor
+    npx --no-install blume validate
+    if [ "$has_blume_check" -eq 1 ]; then
+      npx --no-install blume check --isolated
+    fi
+  ) &
+  pids="$pids $!"
+fi
+
+if [ "$has_workflows" -eq 1 ]; then
+  (
+    if command -v actionlint >/dev/null 2>&1; then
+      actionlint
+    fi
+    if command -v zizmor >/dev/null 2>&1; then
+      zizmor --persona pedantic .github/workflows
+    fi
+  ) &
+  pids="$pids $!"
+fi
+
+if [ "$has_shell_scripts" -eq 1 ]; then
+  if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck --severity=warning scripts/codemap scripts/install.sh .githooks/pre-commit .githooks/pre-push &
+    pids="$pids $!"
+  fi
 fi
 
 failed=0

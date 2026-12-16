@@ -288,6 +288,14 @@ pub fn portable_schema_settings() -> SchemaSettings {
         .with_transform(RecursiveTransform(nullable_to_any_of))
 }
 
+pub fn config_schema_json() -> Result<String> {
+    Ok(serde_json::to_string_pretty(
+        &portable_schema_settings()
+            .into_generator()
+            .into_root_schema_for::<Config>(),
+    )?)
+}
+
 fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
     let dir = root.join(STATE_DIR);
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -302,11 +310,7 @@ fn prepare_state_dir(root: &Path, write_schema: bool) -> Result<PathBuf> {
     }
     let path = dir.join(CONFIG_SCHEMA_FILE);
     if write_schema || !path.is_file() {
-        let schema = serde_json::to_string_pretty(
-            &portable_schema_settings()
-                .into_generator()
-                .into_root_schema_for::<Config>(),
-        )?;
+        let schema = config_schema_json()?;
         let existing = match fs::read_to_string(&path) {
             Ok(text) => Some(text),
             Err(err) if err.kind() == ErrorKind::NotFound => None,
@@ -796,10 +800,11 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::Result;
+    use std::{io::ErrorKind, path::Path};
+
+    use anyhow::{Context, Result, bail};
 
     use super::{BoundaryRule, CONFIG_FILE, Config, Coupling};
-    use anyhow::bail;
 
     #[test]
     fn config_rejects_unknown_keys_and_defaults_omitted_keys() -> Result<()> {
@@ -921,6 +926,39 @@ mod tests {
             std::fs::write(dir.path().join(CONFIG_FILE), raw)?;
             if Config::load(dir.path()).is_ok() {
                 bail!("expected Config::load to reject:\n{raw}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn docs_config_schema_is_current() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/_generated/config.schema.json");
+        let expected = format!("{}\n", super::config_schema_json()?);
+        let on_disk = match std::fs::read_to_string(&path) {
+            Ok(text) => Some(text),
+            Err(err) if err.kind() == ErrorKind::NotFound => None,
+            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+        };
+        let matches = match on_disk.as_deref() {
+            Some(disk) => {
+                let a: serde_json::Value = serde_json::from_str(disk)?;
+                let b: serde_json::Value = serde_json::from_str(&expected)?;
+                a == b
+            }
+            None => false,
+        };
+        if !matches {
+            if std::env::var_os("CODEMAP_UPDATE_DOCS").is_some() {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&path, expected)?;
+            } else {
+                bail!(
+                    "stale config schema {} (rerun with CODEMAP_UPDATE_DOCS=1)",
+                    path.display()
+                );
             }
         }
         Ok(())

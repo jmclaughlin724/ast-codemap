@@ -13,7 +13,7 @@
 ````markdown
 I got tired of watching Claude Code burn turn after turn of `Glob`/`Grep`/`Read` figuring out what breaks when editing a file — and still missing indirect callers behind intermediate layers and many of the relevant test suites.
 
-So I built **ast-codemap** (`v0.5.3`, MIT, pure Rust + local SQLite WAL) as a native Claude Code marketplace plugin with **7 read-only MCP tools** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`, `FileChanged`, `SessionEnd`).
+So I built **ast-codemap** (`v0.5.4`, MIT, pure Rust + local SQLite WAL) as a native Claude Code marketplace plugin with **7 read-only MCP tools** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`, `FileChanged`, `SessionEnd`).
 
 ### What happens on a real monorepo (`grafana/grafana`)
 
@@ -58,11 +58,11 @@ Supports **TypeScript, JavaScript, Rust, Python, and Go** (plus `sqlx::query_fil
 ## 2. `r/rust`
 
 - **Best Media:** `marketing/assets/images/04-ecosystem-architecture.png`
-- **Title:** `ast-codemap v0.5.3: Building a fast polyglot AST, LSP diagnostics, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
+- **Title:** `ast-codemap v0.5.4: Building a fast polyglot AST, LSP diagnostics, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
 - **Body:**
 
 ```markdown
-I just tagged **v0.5.3** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), diagnostics LSP (`codemap lsp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, and Go repositories (plus `CODEOWNERS` and git co-changes for every tracked file) into a single local SQLite WAL database (`index-v10.sqlite3`) so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
+I just tagged **v0.5.4** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), diagnostics LSP (`codemap lsp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, and Go repositories (plus `CODEOWNERS` and git co-changes for every tracked file) into a single local SQLite WAL database (`index-v10.sqlite3`) so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
 
 I wanted to share the Rust architecture and a few fun crate/systems details from building it:
 
@@ -132,7 +132,7 @@ The agent table lists the Hermes version, its model, and every figure: https://j
 
 The payload table lists the bytes and tokens of each call: https://jmclaughlin724.github.io/ast-codemap/benchmarks#1-single-call-payload-footprint-bytes--bpe-tokens
 
-Ships natively as a portable Agent Plugins v1 package for Hermes (`hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap && hermes plugins enable ast-codemap`), plus standard stdio MCP (`codemap mcp`) for any local agent harness.
+Ships natively as a unified Hermes v2 plugin for Hermes (`hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap && hermes plugins enable ast-codemap`), plus standard stdio MCP (`codemap mcp`) for any local agent harness.
 
 Repo & reproducible benchmarks: https://github.com/jmclaughlin724/ast-codemap · https://jmclaughlin724.github.io/ast-codemap/benchmarks
 ```
@@ -164,7 +164,7 @@ Every count, ratio, and timing: https://jmclaughlin724.github.io/ast-codemap/ben
 
 Per-agent figures: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end-to-end-headless-multi-agent-session-benchmarks
 
-Works with **Cursor, Windsurf, Cline, Zed** via standard stdio MCP (`codemap mcp`) and `codemap lsp`, and ships native plugins for **Claude Code**, **OpenAI Codex**, and **Google Antigravity** (with lifecycle hooks) plus **Nous Hermes Agent** (portable Agent Plugins v1 MCP + skill). Indexes TS/JS, Rust, Python, and Go (plus `.sql` and config embeds/co-changes), fully locally (zero cloud bytes).
+Works with **Cursor, Windsurf, Cline, Zed** via standard stdio MCP (`codemap mcp`) and `codemap lsp`, and ships native plugins with fail-closed lifecycle hooks for **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** (unified Hermes v2 plugin). Indexes TS/JS, Rust, Python, and Go (plus `.sql` and config embeds/co-changes), fully locally (zero cloud bytes).
 
 One-line CLI install (no Rust needed):
 

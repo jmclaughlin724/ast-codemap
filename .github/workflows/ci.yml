@@ -65,13 +65,13 @@ jobs:
           docs_site_hit="false"
           while IFS= read -r path; do
             case "$path" in
-              src/*|tests/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|scripts/codemap.ps1|Cargo.toml|Cargo.lock|build.rs|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|lint/*)
+              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|scripts/codemap.ps1|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*)
                 rust_hit="true"
                 rust_ast_hit="true"
                 ;;
             esac
             case "$path" in
-              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|scripts/*|components/*|.claude/*|.agents/hooks.json|schemas/*|lint/*|tsconfig*.json|.oxlintrc.json|package.json|package-lock.json|docs/*.mdx|README.md|evals.yaml|.github/workflows/ci.yml)
+              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|scripts/*|components/*|.claude/*|.agents/hooks.json|schemas/*|skills/*|lint/*|tsconfig*.json|.oxlintrc.json|package.json|package-lock.json|docs/*.mdx|README.md|evals.yaml|.github/workflows/ci.yml)
                 rust_ast_hit="true"
                 ;;
             esac
@@ -146,28 +146,32 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Clippy (fuzz crate)
         if: runner.os == 'Linux'
         run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --locked
+        run: cargo test --workspace --locked
       - name: Check Rust dependency hygiene
         if: runner.os == 'Linux'
         run: |
           cargo machete
           cargo deny check bans advisories licenses sources
-      - name: Verify crates.io package (dry-run)
+      - name: Setup Node (Linux binary checks)
         if: runner.os == 'Linux'
-        run: cargo publish --dry-run --locked --target-dir "$RUNNER_TEMP/publish-verify"
-      - name: Upload Linux debug binary for downstream checks
-        if: runner.os == 'Linux'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          name: codemap-linux-debug
-          path: target/debug/codemap
-          retention-days: 1
-          if-no-files-found: error
+          node-version-file: package.json
+          cache: npm
+      - name: Install dependencies (Linux binary checks)
+        if: runner.os == 'Linux'
+        run: npm ci
+      - name: Run self-diagnostics, oracles, and MCP Inspector (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:diagnostics
+          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
+          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:mcp-inspector
       - name: Verify the PowerShell launchers and MCP stdio (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -178,13 +182,16 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $ver.StartsWith('codemap ')) {
             throw "codemap.ps1 --version failed: $ver"
           }
-          $toolsJson = (& npx -y @modelcontextprotocol/inspector@2.18.0 --cli -e "CODEMAP_BIN=$env:CODEMAP_BIN" pwsh -NoProfile -File ./scripts/codemap.ps1 mcp --method tools/list --strict | Out-String)
-          if ($LASTEXITCODE -ne 0 -or -not $toolsJson.Contains('"file_context"')) {
-            throw "Windows MCP tools/list via codemap.ps1 failed ($LASTEXITCODE): $toolsJson"
-          }
-          $callJson = (& npx -y @modelcontextprotocol/inspector@2.18.0 --cli -e "CODEMAP_BIN=$env:CODEMAP_BIN" pwsh -NoProfile -File ./scripts/codemap.ps1 mcp --method tools/call --tool-name file_context --tool-arg "repo=$PWD" path=src/graph.rs | Out-String)
-          if ($LASTEXITCODE -ne 0 -or -not $callJson.Contains('"src/graph.rs"')) {
-            throw "Windows MCP file_context via codemap.ps1 failed ($LASTEXITCODE): $callJson"
+          $repoJson = ($PWD.Path | ConvertTo-Json)
+          $mcpReq = @(
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ci-windows","version":"1"}}}'
+            '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}'
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+            "{`"jsonrpc`":`"2.0`",`"id`":3,`"method`":`"tools/call`",`"params`":{`"name`":`"file_context`",`"arguments`":{`"repo`":$repoJson,`"path`":`"src/graph.rs`"}}}"
+          ) -join "`n"
+          $mcpOut = ($mcpReq | & pwsh -NoProfile -File ./scripts/codemap.ps1 mcp | Out-String)
+          if ($LASTEXITCODE -ne 0 -or -not $mcpOut.Contains('"file_context"') -or -not $mcpOut.Contains('"src/graph.rs"') -or $mcpOut.Contains('"isError":true')) {
+            throw "Windows MCP stdio round-trip via codemap.ps1 failed ($LASTEXITCODE): $mcpOut"
           }
           Remove-Item Env:CODEMAP_BIN -ErrorAction SilentlyContinue
           $env:CODEMAP_NO_DOWNLOAD = "1"
@@ -202,6 +209,24 @@ jobs:
             throw "scripts/install.ps1 must enforce Tls12 and RuntimeInformation.OSArchitecture"
           }
           exit 0
+
+  package:
+    name: Verify crates.io package
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        with:
+          cache-key: publish-verify-linux
+          save-cache: ${{ github.ref_name == 'master' }}
+      - name: Verify crates.io package (dry-run)
+        run: cargo publish --dry-run --locked
 
   msrv:
     name: Rust (rust-version)
@@ -232,10 +257,10 @@ jobs:
       - name: Check with the rust-version Cargo.toml declares
         env:
           MSRV: ${{ steps.msrv.outputs.toolchain }}
-        run: cargo "+$MSRV" check --all-targets --locked
+        run: cargo "+$MSRV" check --workspace --all-targets --locked
 
   ts:
-    name: TypeScript, schemas, and manifests
+    name: TypeScript, schemas, manifests, and hooks
     needs: changes
     runs-on: ubuntu-latest
     steps:
@@ -244,6 +269,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Ensure rustfmt is available for hook checks
+        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
+        run: rustfmt --version || rustup component add rustfmt
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -265,40 +293,18 @@ jobs:
           npm run typecheck
           npm run check:deps
           npm run check:oxcgen
-      - name: Schema, script, and eval integrity checks
+      - name: Schema, script, eval, and project hook checks
         run: |
           npm run check:schemas
           npm run check:scripts
           npm run check:evals
+      - name: Project Claude Code and Antigravity hooks
+        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
+        run: npm run check:hooks
       - name: Manifests, plugin copies, marketplaces, and Claude Code validators
         run: |
           sdk_claude=$(dirname "$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json')")")
           PATH="$sdk_claude:$PATH" npm run check:repository
-
-  hooks:
-    name: Project hooks
-    needs: changes
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Install Rust toolchain (rustfmt only, no cargo cache)
-        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
-        with:
-          restore-cache: false
-          save-cache: false
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version-file: package.json
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Project Claude Code and Antigravity hooks
-        run: npm run check:hooks
 
   policy:
     name: Rust AST policy (JS/TS-only changes)
@@ -325,6 +331,8 @@ jobs:
         run: npm ci
       - name: Policy, comment, tsconfig, and restricted syntax AST gates
         run: npm run check:policy
+      - name: Build codemap binary for oracle unit cases
+        run: cargo build --locked --bin codemap
       - name: Oracle unit cases
         run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
 
@@ -355,35 +363,5 @@ jobs:
           npx --no-install blume build
           npx --no-install blume audit
           npm run check:html
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps --only-shell chromium
           npm run check:docs-a11y
-
-  binary-checks:
-    name: Self-diagnostics, oracles, and MCP Inspector
-    needs: [changes, rust]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version-file: package.json
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Download Linux debug binary from Rust job
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: codemap-linux-debug
-          path: target/debug
-      - name: Run self-diagnostics, oracle cases, and MCP Inspector
-        run: |
-          chmod +x target/debug/codemap
-          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:diagnostics
-          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
-          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:mcp-inspector
