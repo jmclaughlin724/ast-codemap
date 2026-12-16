@@ -1,4 +1,3 @@
-use crate::support::Fixture;
 use crate::support::codemap_bin;
 use crate::support::mcp::first_text_content;
 use crate::support::mcp::mcp_call_result;
@@ -13,21 +12,8 @@ use anyhow::anyhow;
 use anyhow::bail;
 use codemap::generated::claude_code_tools::FileWriteInput;
 use codemap::render::Diagnostics;
-use codemap::render::FileContext;
-use rmcp::model::CallToolRequest;
-use rmcp::model::CallToolRequestParams;
-use rmcp::model::CallToolResult;
-use rmcp::model::ClientCapabilities;
-use rmcp::model::ClientJsonRpcMessage;
-use rmcp::model::ClientNotification;
-use rmcp::model::ClientRequest;
-use rmcp::model::Implementation;
-use rmcp::model::InitializeRequest;
-use rmcp::model::InitializeRequestParams;
-use rmcp::model::InitializedNotification;
 use rmcp::model::JsonObject;
 use rmcp::model::JsonRpcResponse;
-use rmcp::model::RequestId;
 use rmcp::model::ServerJsonRpcMessage;
 use rmcp::model::ServerResult;
 use std::io::BufRead;
@@ -35,7 +21,6 @@ use std::io::BufReader;
 use std::io::Write;
 use std::process::Command;
 use std::process::Stdio;
-use tempfile::TempDir;
 
 #[test]
 fn mcp_server_lists_read_only_tools_and_returns_structured_content() -> Result<()> {
@@ -201,6 +186,15 @@ fn mcp_requires_explicit_repo_when_spawned_inside_plugin_root() -> Result<()> {
 #[cfg(unix)]
 #[test]
 fn mcp_survives_deleted_process_cwd() -> Result<()> {
+    use crate::support::Fixture;
+    use codemap::render::FileContext;
+    use rmcp::model::{
+        CallToolRequest, CallToolRequestParams, CallToolResult, ClientCapabilities,
+        ClientJsonRpcMessage, ClientNotification, ClientRequest, Implementation, InitializeRequest,
+        InitializeRequestParams, InitializedNotification, RequestId,
+    };
+    use tempfile::TempDir;
+
     let f = Fixture::new()?;
     f.write("src/b.ts", "export const b = 1;\n")?;
     f.write(
