@@ -697,12 +697,7 @@ const { values } = parseArgs({
   strict: true,
 });
 
-const codemapBin = join(
-  REPO_ROOT,
-  "target",
-  "release",
-  process.platform === "win32" ? "codemap.exe" : "codemap",
-);
+const codemapBin = join(REPO_ROOT, "target", "release", "codemap");
 runOfflineManifestChecks(codemapBin);
 
 if (!values.offline) {

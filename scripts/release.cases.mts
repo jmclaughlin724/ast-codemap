@@ -1028,7 +1028,7 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
   );
   assert.ok(
     releaseYml.includes("cargo publish --locked --no-verify"),
-    "crates-io publish should use --no-verify after preflight, test, and 6-target builds",
+    "crates-io publish should use --no-verify after preflight, test, and 4-target builds",
   );
   assert.ok(
     releaseYml.includes("defaults:\n      run:\n        shell: bash"),
@@ -1047,6 +1047,11 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
     releaseYml.includes("macos-15-intel"),
     false,
     "release.yml must cross-compile x86_64-apple-darwin on macos-latest instead of legacy macos-15-intel",
+  );
+  assert.equal(
+    releaseYml.includes("windows-"),
+    false,
+    "release.yml must not run Windows build runners (POSIX macOS and Linux only)",
   );
   const cargoToml = readFileSync(join(REPO_ROOT, "Cargo.toml"), "utf8");
   assert.equal(
@@ -1078,7 +1083,12 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
   assert.equal(
     ciYml.includes("binary-checks:"),
     false,
-    "ci.yml must run Linux binary checks inside Rust (ubuntu-latest) instead of waiting on Windows",
+    "ci.yml must run Linux binary checks inside Rust (ubuntu-latest) without a downstream artifact hop",
+  );
+  assert.equal(
+    ciYml.includes("windows-"),
+    false,
+    "ci.yml must not run Windows runners (POSIX macOS and Linux only)",
   );
   assert.ok(
     ciYml.includes("shared-key: msrv-${{ steps.msrv.outputs.toolchain }}"),

@@ -67,7 +67,7 @@ if [ ! -t 0 ]; then
         continue
       fi
       case "$path" in
-        src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|scripts/codemap.ps1|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|lint/*)
+        src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|lint/*)
           need_rust=1
           ;;
       esac

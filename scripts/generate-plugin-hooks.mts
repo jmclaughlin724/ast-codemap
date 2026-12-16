@@ -118,7 +118,6 @@ function codexCommand(
   return {
     type: "command",
     command: `"$PLUGIN_ROOT/scripts/codemap" hook --agent codex ${action}`,
-    commandWindows: `pwsh -NoProfile -File "%PLUGIN_ROOT%\\scripts\\codemap.ps1" hook --agent codex ${action}`,
     timeout,
     ...(onFailure === undefined ? {} : { onFailure }),
   };

@@ -975,7 +975,6 @@ const PLUGIN_COPIES: readonly (readonly [original: string, copy: string])[] = [
   ["skills/ast-codemap/SKILL.md", "claude/ast-codemap/skills/ast-codemap/SKILL.md"],
   ["assets/icon.png", "claude/ast-codemap/.claude-plugin/icon.png"],
   ["scripts/codemap", "codex/ast-codemap/scripts/codemap"],
-  ["scripts/codemap.ps1", "codex/ast-codemap/scripts/codemap.ps1"],
   ["skills/ast-codemap/SKILL.md", "codex/ast-codemap/skills/ast-codemap/SKILL.md"],
   ["mcp.json", "codex/ast-codemap/mcp.json"],
   ["assets/icon.png", "codex/ast-codemap/assets/icon.png"],

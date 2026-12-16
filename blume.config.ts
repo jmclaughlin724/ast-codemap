@@ -113,7 +113,7 @@ export default defineConfig({
     },
     software: {
       license: "MIT",
-      operatingSystem: "macOS, Linux, Windows",
+      operatingSystem: "macOS, Linux",
       price: 0,
       sameAs: [repository],
     },

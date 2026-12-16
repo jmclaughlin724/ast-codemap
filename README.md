@@ -101,7 +101,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
 
 1. Install the `codemap` CLI onto PATH at the user level if `codemap --version` is not already available:
    - If `brew` is installed (macOS/Linux): run `brew install jmclaughlin724/tap/ast-codemap`; or if `cargo` is installed: run `cargo install ast-codemap`.
-   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
+   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin`.
 
 2. Enable the `ast-codemap` Claude Code plugin at **user-level** scope (install once; lifecycle hooks stay silent in uninitialized repos), unless I asked for project-committed team scope:
    - Run `claude plugin marketplace add jmclaughlin724/ast-codemap && claude plugin install --scope user ast-codemap@ast-codemap`.
@@ -123,7 +123,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
 
 1. Install the `codemap` CLI onto PATH at the user level if `codemap --version` is not already available:
    - If `brew` is installed (macOS/Linux): run `brew install jmclaughlin724/tap/ast-codemap`; or if `cargo` is installed: run `cargo install ast-codemap`.
-   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
+   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin`.
 
 2. Enable the `ast-codemap` OpenAI Codex plugin at **user-level** scope (`~/.codex/`, install once; lifecycle hooks stay silent in uninitialized repos), unless I asked for project-committed team scope:
    - Run `codex plugin marketplace add jmclaughlin724/ast-codemap && codex plugin add ast-codemap@ast-codemap`.
@@ -145,7 +145,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
 
 1. Install the `codemap` CLI onto PATH at the user level if `codemap --version` is not already available:
    - If `brew` is installed (macOS/Linux): run `brew install jmclaughlin724/tap/ast-codemap`; or if `cargo` is installed: run `cargo install ast-codemap`.
-   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
+   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin`.
 
 2. Install the `ast-codemap` Antigravity plugin into your **user-level** profile (`~/.gemini/config/plugins/`, install once):
    - Clone the repository with `git clone --depth 1 https://github.com/jmclaughlin724/ast-codemap.git ~/.local/share/ast-codemap` (remove an older clone first), then run `agy plugin validate ~/.local/share/ast-codemap/antigravity/ast-codemap --strict && agy plugin install ~/.local/share/ast-codemap/antigravity/ast-codemap`.
@@ -167,7 +167,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
 
 1. Install the `codemap` CLI onto PATH at the user level if `codemap --version` is not already available:
    - If `brew` is installed (macOS/Linux): run `brew install jmclaughlin724/tap/ast-codemap`; or if `cargo` is installed: run `cargo install ast-codemap`.
-   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
+   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin`.
 
 2. Install and enable the native unified Hermes v2 `ast-codemap` plugin at the **user level** (`~/.hermes/`, install once — registers 8 native `codemap_*` tools, 7 lifecycle hooks, 2 middleware stages, and a Desktop pane/chip):
    - Run `hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap && hermes plugins enable ast-codemap`.
@@ -189,7 +189,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
 
 1. Install the `codemap` CLI onto PATH at the user level if `codemap --version` is not already available:
    - If `brew` is installed (macOS/Linux): run `brew install jmclaughlin724/tap/ast-codemap`; or if `cargo` is installed: run `cargo install ast-codemap`.
-   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin` (or `%USERPROFILE%\.local\bin` on Windows).
+   - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin`.
 
 2. Register `ast-codemap` as a **user-level** stdio MCP server in your coding agent's MCP configuration (install once; `ast-codemap` activates only in initialized repositories), unless I asked for a project-committed MCP config:
    - Command: `codemap`, Args: `["mcp"]` (for example `{ "mcpServers": { "ast-codemap": { "command": "codemap", "args": ["mcp"] } } }`).
@@ -205,7 +205,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
 
 ### Manual CLI and plugin install
 
-Install the CLI and plugin once at the user level. Hooks stay silent in repositories without `.codemap.toml` or `.codemap/config.toml`. Prebuilt binaries for macOS, Linux, and Windows (`x86_64` and `aarch64`) ship on [GitHub Releases](https://github.com/jmclaughlin724/ast-codemap/releases) with `SHA256SUMS` (no Rust toolchain required). On Windows, use `install.ps1` with standalone `"command": "codemap"` MCP or Codex `hooks.json` (`commandWindows`); see [Upstream compatibility](https://jmclaughlin724.github.io/ast-codemap/upstream-compatibility) for single-command plugin limits. Browse tool schemas on [Glama (`jmclaughlin724/ast-codemap`)](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap).
+Install the CLI and plugin once at the user level. Hooks stay silent in repositories without `.codemap.toml` or `.codemap/config.toml`. Prebuilt binaries for macOS and Linux (`x86_64` and `aarch64`) ship on [GitHub Releases](https://github.com/jmclaughlin724/ast-codemap/releases) with `SHA256SUMS` (no Rust toolchain required). Browse tool schemas on [Glama (`jmclaughlin724/ast-codemap`)](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap).
 
 ```bash
 # Homebrew (macOS / Linux)
@@ -213,9 +213,6 @@ brew install jmclaughlin724/tap/ast-codemap
 
 # Standalone installer (macOS / Linux)
 curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
-
-# Windows PowerShell
-# irm https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.ps1 | iex
 
 # Cargo / cargo-binstall
 cargo install ast-codemap

@@ -65,7 +65,7 @@ jobs:
           docs_site_hit="false"
           while IFS= read -r path; do
             case "$path" in
-              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|scripts/codemap.ps1|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*)
+              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*)
                 rust_hit="true"
                 rust_ast_hit="true"
                 ;;
@@ -120,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -172,43 +172,6 @@ jobs:
           CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:diagnostics
           CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
           CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:mcp-inspector
-      - name: Verify the PowerShell launchers and MCP stdio (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          cargo build --locked --bin codemap
-          $env:CODEMAP_BIN = Join-Path $PWD "target\debug\codemap.exe"
-          $ver = (& ./scripts/codemap.ps1 --version).Trim()
-          if ($LASTEXITCODE -ne 0 -or -not $ver.StartsWith('codemap ')) {
-            throw "codemap.ps1 --version failed: $ver"
-          }
-          $repoJson = ($PWD.Path | ConvertTo-Json)
-          $mcpReq = @(
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ci-windows","version":"1"}}}'
-            '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}'
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
-            "{`"jsonrpc`":`"2.0`",`"id`":3,`"method`":`"tools/call`",`"params`":{`"name`":`"file_context`",`"arguments`":{`"repo`":$repoJson,`"path`":`"src/graph.rs`"}}}"
-          ) -join "`n"
-          $mcpOut = ($mcpReq | & pwsh -NoProfile -File ./scripts/codemap.ps1 mcp | Out-String)
-          if ($LASTEXITCODE -ne 0 -or -not $mcpOut.Contains('"file_context"') -or -not $mcpOut.Contains('"src/graph.rs"') -or $mcpOut.Contains('"isError":true')) {
-            throw "Windows MCP stdio round-trip via codemap.ps1 failed ($LASTEXITCODE): $mcpOut"
-          }
-          Remove-Item Env:CODEMAP_BIN -ErrorAction SilentlyContinue
-          $env:CODEMAP_NO_DOWNLOAD = "1"
-          $env:PLUGIN_DATA = Join-Path $env:RUNNER_TEMP "codemap-plugin-data"
-          $out = (& pwsh -NoProfile -File ./codex/ast-codemap/scripts/codemap.ps1 --version 2>&1 | Out-String)
-          if ($LASTEXITCODE -ne 1 -or -not $out.Contains("binary for this plugin") -or -not $out.Contains("/releases/tag/v")) {
-            throw "codex/ast-codemap/scripts/codemap.ps1 must stop with exit 1 and name the release, got $LASTEXITCODE`: $out"
-          }
-          $psContent = Get-Content -Raw -LiteralPath ./scripts/codemap.ps1
-          if ($psContent.Contains("cmd.exe")) {
-            throw "scripts/codemap.ps1 must not invoke cmd.exe /c"
-          }
-          $installPsContent = Get-Content -Raw -LiteralPath ./scripts/install.ps1
-          if (-not $installPsContent.Contains("Tls12") -or -not $installPsContent.Contains("OSArchitecture")) {
-            throw "scripts/install.ps1 must enforce Tls12 and RuntimeInformation.OSArchitecture"
-          }
-          exit 0
 
   package:
     name: Verify crates.io package

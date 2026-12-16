@@ -54,9 +54,6 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks exi
     # macOS / Linux standalone installer (SHA-256-verified binary, no Rust required)
     curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
 
-    # Windows PowerShell
-    # irm https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.ps1 | iex
-
     # Cargo / cargo-binstall
     cargo install ast-codemap
     # cargo binstall ast-codemap
@@ -68,7 +65,7 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks exi
     - `CODEMAP_INSTALL_DIR`: overrides the default `$HOME/.local/bin` target directory.
     - `CODEMAP_RELEASE_BASE_URL`: downloads archives and `SHA256SUMS` from a mirror instead of GitHub Releases.
 
-    `codemap` reads git history in-process with `gix`, so it needs no `git` executable. It calls `cargo metadata` only when indexing a Rust workspace, so put `cargo` on `PATH` for Rust repos. Native agent plugin launchers (`scripts/codemap` and `scripts/codemap.ps1`) also download and SHA-256-verify the matching release binary automatically with no Rust toolchain required.
+    `codemap` reads git history in-process with `gix`, so it needs no `git` executable. It calls `cargo metadata` only when indexing a Rust workspace, so put `cargo` on `PATH` for Rust repos. The native agent plugin launcher (`scripts/codemap`) also downloads and SHA-256-verifies the matching release binary automatically with no Rust toolchain required.
 
   </Step>
 

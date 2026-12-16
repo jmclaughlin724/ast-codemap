@@ -22,7 +22,7 @@ paths:
 - `antigravity/ast-codemap/mcp_config.json` is `mcp.json` without each server's `type`, which `agy plugin validate --strict` refuses; `release:prepare` writes it, and `npm run check:plugin-copies` checks it.
 - Antigravity ignores a hook that exits nonzero, so the Antigravity handler always exits `0` with typed protojson JSON and covers five events: `SessionStart` (`session-start`), `PreInvocation` (`pre-invocation`, debounced per `conversationId` with atomic temp+rename writes, turn-start orientation/referenced-path/symbol lookup gated on `invocationNum == 0`, compaction reset, and queue draining), `PreToolUse` (`pre-edit`, fail-closed `deny` with divert reason or `allow` + queued blast-radius notes), `PostToolUse` (`post-edit`, syncing all disk-changed files and queueing diagnostics), and `PostInvocation` (`post-invocation`, draining queued notes/diagnostics via `injectSteps`).
 - Antigravity runs a plugin hook with the plugin root as its working directory, so its commands use `./scripts/codemap`. Codex and Claude Code use `$PLUGIN_ROOT` and `${CLAUDE_PLUGIN_ROOT}`.
-- No manifest names a `scripts/codemap.cmd`: Codex runs `codemap.ps1` through `commandWindows`, and every other manifest runs `scripts/codemap`. Add a `.cmd` launcher only together with a manifest that runs it.
+- Every manifest runs the POSIX `scripts/codemap` launcher (macOS and Linux only; no `.ps1`, `.cmd`, or `commandWindows` entries).
 
 ## This repository's own Claude Code, Antigravity, and git hooks
 

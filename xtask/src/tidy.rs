@@ -413,7 +413,6 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         "assets/logo.svg",
         "assets/icon.png",
         "scripts/codemap",
-        "scripts/codemap.ps1",
         "skills/ast-codemap/SKILL.md",
         "antigravity/ast-codemap/plugin.json",
     ] {
@@ -867,11 +866,6 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
         std::fs::read_to_string(root.join("docs/integrations.mdx"))?,
         std::fs::read_to_string(root.join("docs/upstream-compatibility.mdx"))?,
     );
-    if !integrations_doc.contains("commandWindows") {
-        bail!(
-            "docs/integrations.mdx or docs/upstream-compatibility.mdx must document Windows plugin `commandWindows` parity"
-        );
-    }
 
     let lock_raw = std::fs::read_to_string(root.join("Cargo.lock"))?;
     let lock: CargoLock = toml::from_str(&lock_raw).context("Cargo.lock must be valid TOML")?;
@@ -2789,18 +2783,17 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
     if install_sh.contains("HOME:-/tmp") {
         violations.push("scripts/install.sh: unsafe /tmp HOME fallback".to_string());
     }
-    let codemap_ps1 = std::fs::read_to_string(root.join("scripts/codemap.ps1"))?;
-    if codemap_ps1.contains("cmd.exe") {
-        violations.push("scripts/codemap.ps1: cmd.exe shell interpolation disallowed".to_string());
-    }
-    if !codemap_ps1.contains("schemas\\manifests") {
-        violations.push(
-            "scripts/codemap.ps1: Test-FreshBinary must check schemas\\manifests".to_string(),
-        );
-    }
-    let install_ps1 = std::fs::read_to_string(root.join("scripts/install.ps1"))?;
-    if !install_ps1.contains("Tls12") || !install_ps1.contains("OSArchitecture") {
-        violations.push("scripts/install.ps1: must enforce Tls12 and OSArchitecture".to_string());
+    for rel in [
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/installers.yml",
+    ] {
+        let wf = std::fs::read_to_string(root.join(rel))?;
+        if wf.contains("windows-") || wf.contains("pc-windows") {
+            violations.push(format!(
+                "{rel}: Windows runners/targets are disallowed (POSIX macOS and Linux only)"
+            ));
+        }
     }
     let blume_config = std::fs::read_to_string(root.join("blume.config.ts"))?;
     if blume_config.contains("code lenses") {

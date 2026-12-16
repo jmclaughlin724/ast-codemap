@@ -190,14 +190,6 @@ jobs:
             target: aarch64-unknown-linux-gnu
             archive: tar.gz
             smoke_test: true
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            archive: zip
-            smoke_test: true
-          - os: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            archive: zip
-            smoke_test: true
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -238,18 +230,6 @@ jobs:
             echo "::error::Binary version mismatch: got '$got', expected '$expected'"
             exit 1
           fi
-      - name: Smoke-test native binary version (Windows)
-        if: matrix.archive == 'zip' && matrix.smoke_test
-        shell: pwsh
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.preflight.outputs.version }}
-        run: |
-          $got = (& ".\target\$env:TARGET\release\codemap.exe" --version).Trim()
-          $expected = "codemap $env:VERSION"
-          if ($got -ne $expected) {
-            throw "Binary version mismatch: got '$got', expected '$expected'"
-          }
       - name: Package tar.gz archive
         if: matrix.archive == 'tar.gz'
         shell: bash
@@ -261,17 +241,6 @@ jobs:
           cp "target/${TARGET}/release/codemap" "$stage/codemap"
           cp LICENSE README.md "$stage/"
           tar -czf "${stage}.tar.gz" "$stage"
-      - name: Package zip archive
-        if: matrix.archive == 'zip'
-        shell: pwsh
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          $stage = "codemap-$env:TARGET"
-          New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          Copy-Item "target/$env:TARGET/release/codemap.exe" "$stage/codemap.exe"
-          Copy-Item LICENSE, README.md "$stage/"
-          Compress-Archive -Path $stage -DestinationPath "${stage}.zip" -Force
       - name: Smoke-test packaged archive end-to-end (Unix)
         if: matrix.archive == 'tar.gz' && matrix.smoke_test
         shell: bash
@@ -319,61 +288,6 @@ jobs:
             '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
             | "$bin" mcp)
           printf '%s' "$mcp_out" | grep -Fq '"file_context"'
-      - name: Smoke-test packaged archive end-to-end (Windows)
-        if: matrix.archive == 'zip' && matrix.smoke_test
-        shell: pwsh
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.preflight.outputs.version }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $unpacked = Join-Path $env:RUNNER_TEMP "unpacked"
-          if (Test-Path $unpacked) { Remove-Item -Recurse -Force $unpacked }
-          Expand-Archive -Path "codemap-$env:TARGET.zip" -DestinationPath $unpacked -Force
-          $pkg = Join-Path $unpacked "codemap-$env:TARGET"
-          $bin = Join-Path $pkg "codemap.exe"
-          foreach ($required in @("codemap.exe", "LICENSE", "README.md")) {
-            if (-not (Test-Path (Join-Path $pkg $required))) {
-              throw "Archive codemap-$env:TARGET.zip missing $required"
-            }
-          }
-          $got = (& $bin --version).Trim()
-          $expected = "codemap $env:VERSION"
-          if ($LASTEXITCODE -ne 0 -or $got -ne $expected) {
-            throw "Packaged binary version mismatch: got '$got', expected '$expected' (exit $LASTEXITCODE)"
-          }
-          $repo = Join-Path $env:RUNNER_TEMP "smoke-repo"
-          if (Test-Path $repo) { Remove-Item -Recurse -Force $repo }
-          New-Item -ItemType Directory -Path (Join-Path $repo "src") -Force | Out-Null
-          Set-Content -Path (Join-Path $repo "src\lib.ts") -Value 'export function greet(name: string): string { return name; }'
-          Set-Content -Path (Join-Path $repo "src\main.ts") -Value 'import { greet } from "./lib.ts"; export const msg = greet("codemap");'
-          git -C $repo init -q
-          git -C $repo config user.email "release@ast-codemap.local"
-          git -C $repo config user.name "release"
-          git -C $repo add .
-          git -C $repo commit -q -m "init"
-          & $bin --root $repo init --local
-          if ($LASTEXITCODE -ne 0) { throw "codemap init failed ($LASTEXITCODE)" }
-          & $bin --root $repo index
-          if ($LASTEXITCODE -ne 0) { throw "codemap index failed ($LASTEXITCODE)" }
-          $mapJson = (& $bin --root $repo --json map | Out-String)
-          if ($LASTEXITCODE -ne 0 -or -not $mapJson.Contains("src/lib.ts")) {
-            throw "codemap map failed ($LASTEXITCODE): $mapJson"
-          }
-          $ctxJson = (& $bin --root $repo --json context src/lib.ts | Out-String)
-          if ($LASTEXITCODE -ne 0 -or -not $ctxJson.Contains("src/main.ts")) {
-            throw "codemap context failed ($LASTEXITCODE): $ctxJson"
-          }
-          & $bin --root $repo --json diagnostics | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "codemap diagnostics failed ($LASTEXITCODE)" }
-          $mcpReq = @(
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1"}}}'
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
-          ) -join "`n"
-          $mcpOut = ($mcpReq | & $bin mcp | Out-String)
-          if ($LASTEXITCODE -ne 0 -or -not $mcpOut.Contains('"file_context"')) {
-            throw "codemap mcp smoke check failed ($LASTEXITCODE): $mcpOut"
-          }
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -393,17 +307,17 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Verify all 6 platform archives & generate SHA-256 checksums
+      - name: Verify all 4 platform archives & generate SHA-256 checksums
         run: |
           cd dist
           shopt -s nullglob
-          archives=(codemap-*.tar.gz codemap-*.zip)
-          if [ "${#archives[@]}" -ne 6 ]; then
-            echo "::error::Expected 6 platform archives, found ${#archives[@]}"
+          archives=(codemap-*.tar.gz)
+          if [ "${#archives[@]}" -ne 4 ]; then
+            echo "::error::Expected 4 platform archives, found ${#archives[@]}"
             ls -la
             exit 1
           fi
-          sha256sum codemap-*.tar.gz codemap-*.zip > SHA256SUMS
+          sha256sum codemap-*.tar.gz > SHA256SUMS
           cat SHA256SUMS
       - name: Create annotated release tag
         if: needs.preflight.outputs.create_tag == 'true'
@@ -469,9 +383,9 @@ jobs:
           TAG: ${{ needs.preflight.outputs.release_tag }}
         run: |
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" --repo "$GH_REPO" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --clobber
+            gh release upload "$TAG" --repo "$GH_REPO" dist/*.tar.gz dist/SHA256SUMS --clobber
           else
-            gh release create "$TAG" --repo "$GH_REPO" --verify-tag dist/*.tar.gz dist/*.zip dist/SHA256SUMS --generate-notes
+            gh release create "$TAG" --repo "$GH_REPO" --verify-tag dist/*.tar.gz dist/SHA256SUMS --generate-notes
           fi
 
   crates-io:

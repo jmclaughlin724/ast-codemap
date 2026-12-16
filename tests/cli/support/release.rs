@@ -16,8 +16,6 @@ pub fn release_target() -> Result<&'static str> {
         ("macos", "x86_64") => "x86_64-apple-darwin",
         ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
         ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
-        ("windows", "x86_64") => "x86_64-pc-windows-msvc",
-        ("windows", "aarch64") => "aarch64-pc-windows-msvc",
         other => bail!("release.yml builds no archive for {other:?}"),
     })
 }
@@ -28,24 +26,14 @@ pub struct FakeRelease {
 }
 
 pub fn sha256_hex(path: &Path) -> Result<String> {
-    let out = if cfg!(windows) {
-        Command::new("pwsh")
-            .args(["-NoProfile", "-Command"])
-            .arg(format!(
-                "(Get-FileHash -Algorithm SHA256 -LiteralPath '{}').Hash.ToLowerInvariant()",
-                path.display()
-            ))
-            .output()?
-    } else {
-        Command::new("sh")
-            .args([
-                "-c",
-                "if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$1\"; else shasum -a 256 \"$1\"; fi",
-                "sh",
-            ])
-            .arg(path)
-            .output()?
-    };
+    let out = Command::new("sh")
+        .args([
+            "-c",
+            "if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$1\"; else shasum -a 256 \"$1\"; fi",
+            "sh",
+        ])
+        .arg(path)
+        .output()?;
     if !out.status.success() {
         bail!(
             "hashing {} failed: {}",
@@ -105,26 +93,12 @@ pub fn fake_release() -> Result<FakeRelease> {
     let stage_name = format!("codemap-{target}");
     let stage = dir.path().join(&stage_name);
     std::fs::create_dir_all(&stage)?;
-    let (exe, archive) = if cfg!(windows) {
-        ("codemap.exe", format!("{stage_name}.zip"))
-    } else {
-        ("codemap", format!("{stage_name}.tar.gz"))
-    };
+    let (exe, archive) = ("codemap", format!("{stage_name}.tar.gz"));
     std::fs::copy(codemap_bin(), stage.join(exe))?;
-    let packed = if cfg!(windows) {
-        Command::new("pwsh")
-            .current_dir(dir.path())
-            .args(["-NoProfile", "-Command"])
-            .arg(format!(
-                "Compress-Archive -Path '{stage_name}' -DestinationPath '{archive}' -Force"
-            ))
-            .output()?
-    } else {
-        Command::new("tar")
-            .current_dir(dir.path())
-            .args(["-czf", &archive, &stage_name])
-            .output()?
-    };
+    let packed = Command::new("tar")
+        .current_dir(dir.path())
+        .args(["-czf", &archive, &stage_name])
+        .output()?;
     if !packed.status.success() {
         bail!(
             "packing {archive} failed: {}",
