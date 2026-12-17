@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -28,7 +29,10 @@ use oxc::{
         symbol::{SymbolFlags, SymbolId},
     },
 };
-use oxc_resolver::{ResolveError, ResolveOptions, Resolver, TsconfigDiscovery};
+use oxc_resolver::{
+    FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, Resolver,
+    ResolverGeneric, ResolverImpl, TsconfigDiscovery,
+};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -66,6 +70,138 @@ impl Resolvers {
     pub fn clear_cache(&self) {
         self.import.clear_cache();
         self.require.clear_cache();
+    }
+}
+
+trait ResolverSet {
+    fn of(&self, kind: ImportKind) -> &ResolverImpl;
+}
+
+impl ResolverSet for Resolvers {
+    fn of(&self, kind: ImportKind) -> &ResolverImpl {
+        self.of(kind)
+    }
+}
+
+#[derive(Default)]
+struct OverlayFs {
+    root: PathBuf,
+    files: HashMap<PathBuf, Vec<u8>>,
+    directories: HashSet<PathBuf>,
+    removed: HashSet<PathBuf>,
+}
+
+impl OverlayFs {
+    fn with_files(root: &Path, proposed: &[(PathBuf, Vec<u8>)], removed: &[PathBuf]) -> OverlayFs {
+        let files: HashMap<PathBuf, Vec<u8>> = proposed.iter().cloned().collect();
+        let mut directories = HashSet::new();
+        for path in files.keys() {
+            for ancestor in path.ancestors().skip(1) {
+                if !ancestor.starts_with(root) {
+                    break;
+                }
+                directories.insert(ancestor.to_path_buf());
+            }
+        }
+        OverlayFs {
+            root: root.to_path_buf(),
+            files,
+            directories,
+            removed: removed.iter().cloned().collect(),
+        }
+    }
+
+    fn not_found(path: &Path) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{} is removed from the proposed overlay", path.display()),
+        )
+    }
+
+    fn metadata_impl(&self, path: &Path) -> io::Result<FileMetadata> {
+        if self.removed.contains(path) {
+            return Err(Self::not_found(path));
+        }
+        if self.files.contains_key(path) {
+            return Ok(FileMetadata::new(true, false, false));
+        }
+        if self.directories.contains(path) {
+            return Ok(FileMetadata::new(false, true, false));
+        }
+        fs::metadata(path).map(FileMetadata::from)
+    }
+}
+
+impl FileSystem for OverlayFs {
+    fn new() -> Self {
+        OverlayFs::default()
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        if self.removed.contains(path) {
+            return Err(Self::not_found(path));
+        }
+        if let Some(bytes) = self.files.get(path) {
+            return Ok(bytes.clone());
+        }
+        fs::read(path)
+    }
+
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        FileSystemOs::validate_string(self.read(path)?)
+    }
+
+    fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        self.metadata_impl(path)
+    }
+
+    fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        self.metadata_impl(path)
+    }
+
+    fn read_link(&self, path: &Path) -> Result<PathBuf, ResolveError> {
+        if self.files.contains_key(path) || self.removed.contains(path) {
+            return Err(ResolveError::PathNotSupported(path.to_path_buf()));
+        }
+        FileSystemOs.read_link(path)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        if path.starts_with(&self.root)
+            && (self.files.contains_key(path) || self.directories.contains(path))
+        {
+            return Ok(path.to_path_buf());
+        }
+        if self.removed.contains(path) {
+            return Err(Self::not_found(path));
+        }
+        fs::canonicalize(path)
+    }
+}
+
+pub struct OverlayResolvers {
+    import: ResolverGeneric<OverlayFs>,
+    require: ResolverGeneric<OverlayFs>,
+}
+
+impl OverlayResolvers {
+    pub fn new(root: &Path, proposed: &[(PathBuf, Vec<u8>)], removed: &[PathBuf]) -> Self {
+        let import = ResolverGeneric::new_with_file_system(
+            OverlayFs::with_files(root, proposed, removed),
+            resolve_options("import"),
+        );
+        let require = import.clone_with_options(resolve_options("require"));
+        OverlayResolvers { import, require }
+    }
+}
+
+impl ResolverSet for OverlayResolvers {
+    fn of(&self, kind: ImportKind) -> &ResolverImpl {
+        if kind == ImportKind::Require {
+            &self.require
+        } else {
+            &self.import
+        }
     }
 }
 
@@ -114,6 +250,26 @@ pub fn extract(
     root: &Path,
     src: &str,
     resolvers: &Resolvers,
+    workspaces: &HashMap<String, WorkspacePkg>,
+) -> Result<Extracted> {
+    extract_with_resolvers(abs, root, src, resolvers, workspaces)
+}
+
+pub fn extract_overlay(
+    abs: &Path,
+    root: &Path,
+    src: &str,
+    resolvers: &OverlayResolvers,
+    workspaces: &HashMap<String, WorkspacePkg>,
+) -> Result<Extracted> {
+    extract_with_resolvers(abs, root, src, resolvers, workspaces)
+}
+
+fn extract_with_resolvers<R: ResolverSet>(
+    abs: &Path,
+    root: &Path,
+    src: &str,
+    resolvers: &R,
     workspaces: &HashMap<String, WorkspacePkg>,
 ) -> Result<Extracted> {
     let mut source_type = match SourceType::from_path(abs) {
@@ -883,7 +1039,7 @@ fn kind_of(flags: SymbolFlags) -> Option<SymbolKind> {
     })
 }
 
-fn matches_tsconfig_alias(abs: &Path, spec: &str, resolver: &Resolver) -> bool {
+fn matches_tsconfig_alias(abs: &Path, spec: &str, resolver: &ResolverImpl) -> bool {
     let Ok(Some(tsconfig)) = resolver.find_tsconfig(abs) else {
         return false;
     };
@@ -904,7 +1060,7 @@ fn matches_tsconfig_alias(abs: &Path, spec: &str, resolver: &Resolver) -> bool {
 fn resolve_workspace_specifier(
     spec: &str,
     workspaces: &HashMap<String, WorkspacePkg>,
-    resolver: &Resolver,
+    resolver: &ResolverImpl,
 ) -> Option<oxc_resolver::Resolution> {
     if workspaces.is_empty() {
         return None;
@@ -942,7 +1098,7 @@ pub fn resolve_specifier(
     spec: &str,
     abs: &Path,
     root: &Path,
-    resolver: &Resolver,
+    resolver: &ResolverImpl,
     workspaces: &HashMap<String, WorkspacePkg>,
 ) -> (Option<String>, bool) {
     let internal_syntax = spec.starts_with('.')

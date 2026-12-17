@@ -14,7 +14,7 @@ use crate::{
     graph::Graph,
     lang::{js, tags},
     owners::CodeOwners,
-    repo::{self, Lang, Repo, join_rel, rel_string},
+    repo::{self, Lang, Repo, rel_string},
     resolve::{go, python, rust},
     store::{ImportKind, Store, delete_meta, get_meta, set_meta},
 };
@@ -93,6 +93,7 @@ pub enum SymbolKind {
     Constant,
 }
 
+#[derive(Clone)]
 pub struct Symbol {
     pub name: String,
     pub kind: SymbolKind,
@@ -2401,54 +2402,11 @@ fn is_duplicate_body_checked(rel: &str, lang: Lang, sym: &Symbol) -> bool {
             && matches!(sym.kind, SymbolKind::Variable | SymbolKind::Constant))
 }
 
-fn resolve_js_overlay_specifier(
-    from_rel: &str,
-    specifier: &str,
-    overlay: &HashSet<String>,
-) -> Option<String> {
-    if !specifier.starts_with("./") && !specifier.starts_with("../") {
-        return None;
-    }
-    let base_dir = from_rel.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let joined = join_rel(base_dir, specifier)?;
-    if overlay.contains(&joined) {
-        return Some(joined);
-    }
-    let exts = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
-    for ext in exts {
-        let candidate = format!("{joined}{ext}");
-        if overlay.contains(&candidate) {
-            return Some(candidate);
-        }
-    }
-    for (js_ext, ts_alts) in [
-        (".js", [".ts", ".tsx"].as_slice()),
-        (".jsx", [".tsx", ".ts"].as_slice()),
-        (".mjs", [".mts"].as_slice()),
-        (".cjs", [".cts"].as_slice()),
-    ] {
-        if let Some(stem) = joined.strip_suffix(js_ext) {
-            for ts_ext in ts_alts {
-                let candidate = format!("{stem}{ts_ext}");
-                if overlay.contains(&candidate) {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-    for ext in exts {
-        let candidate = format!("{joined}/index{ext}");
-        if overlay.contains(&candidate) {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
 fn proposed_rust_imports_batch(
     repo: &Repo,
     conn: &Connection,
     overlay_rels: &HashSet<String>,
+    removed_rels: &HashSet<String>,
     rust_overlay: &[(String, Vec<RustItem>)],
 ) -> Result<HashMap<String, Vec<Import>>> {
     let manifests = manifests_from_db(conn)?;
@@ -2481,10 +2439,12 @@ fn proposed_rust_imports_batch(
         .prepare("SELECT path FROM files WHERE lang = ?1")?
         .query_map([Lang::Rust], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    files.retain(|path| !removed_rels.contains(path));
     let mut all_files: HashSet<String> = conn
         .prepare("SELECT path FROM files")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    all_files.retain(|path| !removed_rels.contains(path));
     for rel in overlay_rels {
         all_files.insert(rel.clone());
     }
@@ -2499,7 +2459,7 @@ fn proposed_rust_imports_batch(
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             let path: String = r.get(1)?;
-            if overlay_rels.contains(&path) {
+            if overlay_rels.contains(&path) || removed_rels.contains(&path) {
                 continue;
             }
             let inline: String = r.get(3)?;
@@ -2543,6 +2503,7 @@ fn proposed_rust_imports_batch(
 
 fn proposed_python_imports_batch(
     conn: &Connection,
+    removed_rels: &HashSet<String>,
     py_overlay: &[(String, Vec<PythonItem>)],
 ) -> Result<HashMap<String, Vec<Import>>> {
     let manifests = manifests_from_db(conn)?;
@@ -2555,6 +2516,7 @@ fn proposed_python_imports_batch(
         .prepare("SELECT path FROM files WHERE lang = ?1")?
         .query_map([Lang::Python], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    files.retain(|path| !removed_rels.contains(path));
     let mut id_to_rel: HashMap<i64, String> = HashMap::new();
     let mut items = Vec::new();
     for (idx, (rel, proposed_items)) in py_overlay.iter().enumerate() {
@@ -2588,6 +2550,7 @@ fn proposed_go_imports_batch(
     repo: &Repo,
     conn: &Connection,
     overlay_rels: &HashSet<String>,
+    removed_rels: &HashSet<String>,
     go_overlay: &[(String, bool, Vec<GoItem>)],
 ) -> Result<HashMap<String, Vec<Import>>> {
     let manifests = manifests_from_db(conn)?;
@@ -2609,12 +2572,13 @@ fn proposed_go_imports_batch(
         .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
-        .filter(|(_, p, _)| !overlay_rels.contains(p))
+        .filter(|(_, p, _)| !overlay_rels.contains(p) && !removed_rels.contains(p))
         .collect();
     let mut all_files: BTreeSet<String> = conn
         .prepare("SELECT path FROM files")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    all_files.retain(|path| !removed_rels.contains(path));
     for rel in overlay_rels {
         all_files.insert(rel.clone());
     }
@@ -2787,6 +2751,7 @@ fn query_db_declaring_owners(
 struct ImportOwnership<'a> {
     conn: &'a Connection,
     overlay_exports: &'a HashMap<String, HashSet<String>>,
+    overlay_declarations: &'a HashMap<String, Vec<Symbol>>,
     workspaces: &'a HashMap<String, js::WorkspacePkg>,
     excluded_paths: &'a HashSet<String>,
     lookup: &'a OwnerLookup<'a>,
@@ -2797,6 +2762,9 @@ impl ImportOwnership<'_> {
         let baseline = db_existing_import_names(self.conn, rel)?;
         let mut findings = Vec::new();
         for imp in imports {
+            if imp.kind == ImportKind::ReExport {
+                continue;
+            }
             let Some(target) = imp.target.as_deref() else {
                 continue;
             };
@@ -2819,8 +2787,46 @@ impl ImportOwnership<'_> {
                 if declared != Some(false) {
                     continue;
                 }
-                let owners =
+                let mut owners =
                     query_db_declaring_owners(self.conn, name, self.excluded_paths, self.lookup)?;
+                for (path, declarations) in self.overlay_declarations {
+                    if path == target
+                        || is_dedicated_test_path(path)
+                        || !self
+                            .overlay_exports
+                            .get(path)
+                            .is_some_and(|exports| exports.contains(name))
+                    {
+                        continue;
+                    }
+                    owners.extend(
+                        declarations
+                            .iter()
+                            .filter(|symbol| {
+                                symbol.exported
+                                    && symbol.name == name
+                                    && symbol.kind != SymbolKind::Method
+                            })
+                            .map(|symbol| {
+                                self.lookup.enrich(
+                                    path.clone(),
+                                    symbol.line,
+                                    symbol.name.clone(),
+                                    symbol.kind,
+                                    symbol.signature.clone(),
+                                )
+                            }),
+                    );
+                }
+                owners.sort_by(|a, b| {
+                    a.path
+                        .cmp(&b.path)
+                        .then_with(|| a.line.cmp(&b.line))
+                        .then_with(|| {
+                            <&'static str>::from(a.kind).cmp(&<&'static str>::from(b.kind))
+                        })
+                });
+                owners.dedup_by(|a, b| a.path == b.path && a.name == b.name && a.kind == b.kind);
                 if owners.is_empty() {
                     continue;
                 }
@@ -3223,6 +3229,39 @@ fn db_imports(conn: &Connection, file_id: i64) -> Result<Vec<Import>> {
     Ok(out)
 }
 
+fn removed_target_findings(
+    conn: &Connection,
+    removed_rels: &HashSet<String>,
+    excluded_db_rels: &HashSet<String>,
+) -> Result<Vec<ProposedFinding>> {
+    if removed_rels.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT f.path, i.specifier, i.target, i.line
+         FROM imports i JOIN files f ON f.id = i.src
+         WHERE i.target IS NOT NULL
+         ORDER BY f.path, i.line, i.specifier",
+    )?;
+    let mut findings = Vec::new();
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let path: String = row.get(0)?;
+        let target: String = row.get(2)?;
+        if excluded_db_rels.contains(&path) || !removed_rels.contains(&target) {
+            continue;
+        }
+        findings.push(ProposedFinding {
+            path,
+            line: row.get(3)?,
+            kind: FindingKind::UnresolvedImport {
+                specifier: row.get(1)?,
+            },
+        });
+    }
+    Ok(findings)
+}
+
 pub fn analyze_proposed_edits(
     repo: &Repo,
     store: &Store,
@@ -3247,7 +3286,7 @@ pub fn analyze_proposed_edits(
             staged.push((rel, canonical_abs, lang, bytes.clone()));
         }
     }
-    if staged.is_empty() {
+    if staged.is_empty() && removed.is_empty() {
         return Ok(ProposedAnalysis {
             findings: Vec::new(),
             proposed_texts: HashMap::new(),
@@ -3276,6 +3315,8 @@ pub fn analyze_proposed_edits(
         }
     }
     let mut proposed_texts: HashMap<String, String> = HashMap::with_capacity(staged.len());
+    let overlay_resolvers =
+        has_js.then(|| js::OverlayResolvers::new(&repo.root, proposed, removed));
     let mut extracted: Vec<(String, Lang, Extracted)> = Vec::with_capacity(staged.len());
     let mut worker = tags::Worker::default();
     for (rel, abs, lang, bytes) in &staged {
@@ -3284,7 +3325,14 @@ pub fn analyze_proposed_edits(
         if let Ok(text) = std::str::from_utf8(bytes) {
             proposed_texts.insert(rel.clone(), text.to_string());
         }
-        let x = ex.extract(repo, *lang, abs, bytes, &js_workspaces, &mut worker)?;
+        let x = if matches!(lang, Lang::TypeScript | Lang::JavaScript)
+            && let Ok(src) = std::str::from_utf8(bytes)
+            && let Some(resolvers) = &overlay_resolvers
+        {
+            js::extract_overlay(abs, &repo.root, src, resolvers, &js_workspaces)?
+        } else {
+            ex.extract(repo, *lang, abs, bytes, &js_workspaces, &mut worker)?
+        };
         extracted.push((rel.clone(), *lang, x));
     }
 
@@ -3336,17 +3384,17 @@ pub fn analyze_proposed_edits(
     let rust_imports = if rust_overlay.is_empty() {
         HashMap::new()
     } else {
-        proposed_rust_imports_batch(repo, conn, &overlay_rels, &rust_overlay)?
+        proposed_rust_imports_batch(repo, conn, &overlay_rels, &removed_rels, &rust_overlay)?
     };
     let py_imports = if py_overlay.is_empty() {
         HashMap::new()
     } else {
-        proposed_python_imports_batch(conn, &py_overlay)?
+        proposed_python_imports_batch(conn, &removed_rels, &py_overlay)?
     };
     let go_imports = if go_overlay.is_empty() {
         HashMap::new()
     } else {
-        proposed_go_imports_batch(repo, conn, &overlay_rels, &go_overlay)?
+        proposed_go_imports_batch(repo, conn, &overlay_rels, &removed_rels, &go_overlay)?
     };
 
     let graph = Graph::load(conn)?;
@@ -3360,12 +3408,17 @@ pub fn analyze_proposed_edits(
         known_tests: &known_tests,
     };
 
-    let mut findings = Vec::new();
+    let mut findings = removed_target_findings(conn, &removed_rels, &excluded_db_rels)?;
     let mut overlay_load_edges: HashMap<String, Vec<String>> = HashMap::new();
     let mut overlay_all_edges: HashMap<String, Vec<(String, ImportKind, u32)>> = HashMap::new();
     let mut batch_symbol_owners: HashMap<(String, String, SymbolKind), CanonicalOwner> =
         HashMap::new();
     let mut batch_body_owners: HashMap<(String, String), CanonicalOwner> = HashMap::new();
+    let overlay_declarations: HashMap<String, Vec<Symbol>> = extracted
+        .iter()
+        .filter(|(_, lang, x)| x.parsed && is_js_lang(Some(*lang)))
+        .map(|(rel, _, x)| (rel.clone(), x.symbols.clone()))
+        .collect();
     let overlay_exports: HashMap<String, HashSet<String>> = extracted
         .iter()
         .filter(|(_, lang, x)| x.parsed && is_js_lang(Some(*lang)))
@@ -3383,6 +3436,7 @@ pub fn analyze_proposed_edits(
     let import_ownership = ImportOwnership {
         conn,
         overlay_exports: &overlay_exports,
+        overlay_declarations: &overlay_declarations,
         workspaces: &js_workspaces,
         excluded_paths: &excluded_db_rels,
         lookup: &lookup,
@@ -3419,20 +3473,7 @@ pub fn analyze_proposed_edits(
         }
 
         let imports: Vec<Import> = match lang {
-            Lang::TypeScript | Lang::JavaScript => x
-                .imports
-                .into_iter()
-                .map(|mut imp| {
-                    if imp.target.is_none()
-                        && !imp.external
-                        && let Some(resolved) =
-                            resolve_js_overlay_specifier(&rel, &imp.specifier, &overlay_rels)
-                    {
-                        imp.target = Some(resolved);
-                    }
-                    imp
-                })
-                .collect(),
+            Lang::TypeScript | Lang::JavaScript => x.imports,
             Lang::Rust => rust_imports.get(&rel).map_or_else(Vec::new, |v| {
                 v.iter()
                     .map(|i| Import {
@@ -4122,11 +4163,35 @@ mod tests {
     use anyhow::Result;
 
     use super::{
-        BodySyntax, Lines, Symbol, SymbolKind, is_duplicate_body_checked,
-        is_duplicate_checked_symbol,
+        BodySyntax, Extractors, Lines, Symbol, SymbolKind, analyze_proposed_edits,
+        is_duplicate_body_checked, is_duplicate_checked_symbol, sync,
     };
-    use crate::repo::Lang;
+    use crate::{
+        repo::{Lang, Repo},
+        store::Store,
+    };
     use anyhow::bail;
+
+    fn proposed_fixture(
+        files: &[(&str, &str)],
+    ) -> Result<(tempfile::TempDir, Repo, Store, Extractors)> {
+        let temp = tempfile::tempdir()?;
+        let _repository = gix::init(temp.path())?;
+        std::fs::write(temp.path().join(".codemap.toml"), "exclude = []\n")?;
+        for (rel, text) in files {
+            let path = temp.path().join(rel);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(path, text)?;
+        }
+        let repo = Repo::discover(temp.path())?
+            .ok_or_else(|| anyhow::anyhow!("fixture did not discover a repository"))?;
+        let mut store = Store::open(&repo.db_path)?;
+        let extractors = Extractors::new()?;
+        sync(&repo, &mut store, &extractors)?;
+        Ok((temp, repo, store, extractors))
+    }
 
     #[test]
     fn lines_map_offsets() -> Result<()> {
@@ -4149,6 +4214,81 @@ mod tests {
         let lc = Lines::new(crlf);
         if lc.text(crlf, 0) != "fn a() {}" || lc.text(crlf, 11) != "fn b() {}" {
             bail!("unexpected crlf line text");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn overlay_resolves_aliases_and_same_batch_declaring_owners() -> Result<()> {
+        let (_temp, repo, store, extractors) = proposed_fixture(&[
+            (
+                "tsconfig.json",
+                "{\"compilerOptions\":{\"baseUrl\":\".\",\"paths\":{\"@app/*\":[\"src/*\"]}}}",
+            ),
+            ("src/entry.ts", "export const base = 0;\n"),
+        ])?;
+        let proposed = vec![
+            (
+                repo.root.join("src/entry.ts"),
+                b"import { thing } from '@app/barrel';\nexport const out = thing;\n".to_vec(),
+            ),
+            (
+                repo.root.join("src/barrel.ts"),
+                b"export { thing } from './owner';\n".to_vec(),
+            ),
+            (
+                repo.root.join("src/owner.ts"),
+                b"export const thing = 1;\n".to_vec(),
+            ),
+        ];
+        let analysis = analyze_proposed_edits(&repo, &store, &extractors, &proposed, &[])?;
+        let indirect = analysis.findings.iter().find(|finding| {
+            matches!(
+                &finding.kind,
+                super::FindingKind::IndirectImport { owners, .. }
+                    if finding.path == "src/entry.ts"
+                        && owners.iter().any(|owner| owner.path == "src/owner.ts")
+            )
+        });
+        if indirect.is_none() {
+            bail!("aliased same-batch owner missing: {:?}", analysis.findings);
+        }
+        if analysis.findings.iter().any(|finding| {
+            finding.path == "src/barrel.ts"
+                && matches!(finding.kind, super::FindingKind::IndirectImport { .. })
+        }) {
+            bail!("re-export edge was double-flagged: {:?}", analysis.findings);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn delete_only_overlay_reports_indexed_importers() -> Result<()> {
+        let (_temp, repo, store, extractors) = proposed_fixture(&[
+            (
+                "src/entry.ts",
+                "import { gone } from './gone';\nexport const out = gone;\n",
+            ),
+            ("src/gone.ts", "export const gone = 1;\n"),
+        ])?;
+        let analysis = analyze_proposed_edits(
+            &repo,
+            &store,
+            &extractors,
+            &[],
+            &[repo.root.join("src/gone.ts")],
+        )?;
+        if !analysis.findings.iter().any(|finding| {
+            finding.path == "src/entry.ts"
+                && matches!(
+                    &finding.kind,
+                    super::FindingKind::UnresolvedImport { specifier } if specifier == "./gone"
+                )
+        }) {
+            bail!(
+                "delete-only overlay missed unresolved import: {:?}",
+                analysis.findings
+            );
         }
         Ok(())
     }
