@@ -1,4 +1,7 @@
-use std::path::Path;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result, bail};
 use rusqlite::{
@@ -10,6 +13,31 @@ use crate::repo::Lang;
 
 pub const SCHEMA_VERSION: u32 = 10;
 const BUSY_TIMEOUT_SECS: u64 = 30;
+
+pub fn acquire_file_lock(path: &Path) -> Result<std::fs::File> {
+    let file =
+        std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
+    let timeout = Duration::from_secs(BUSY_TIMEOUT_SECS);
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if start.elapsed() >= timeout {
+                    bail!(
+                        "timed out after {}s waiting for {}",
+                        BUSY_TIMEOUT_SECS,
+                        path.display()
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(std::fs::TryLockError::Error(error)) => {
+                return Err(error).with_context(|| format!("locking {}", path.display()));
+            }
+        }
+    }
+}
 
 pub struct Store {
     conn: Connection,
@@ -60,10 +88,7 @@ impl Store {
 
     fn initialize(&mut self, path: &Path) -> Result<()> {
         let lock_path = path.with_extension("lock");
-        let lock = std::fs::File::create(&lock_path)
-            .with_context(|| format!("creating {}", lock_path.display()))?;
-        lock.lock()
-            .with_context(|| format!("locking {}", lock_path.display()))?;
+        let _lock = acquire_file_lock(&lock_path)?;
         self.conn
             .pragma_update(None, "journal_mode", "WAL")
             .context("setting journal_mode = WAL")?;

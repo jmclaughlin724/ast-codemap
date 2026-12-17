@@ -1342,7 +1342,6 @@ pub fn check_edits_report(
     proposed: &[(PathBuf, Vec<u8>)],
     paths: &[String],
 ) -> Result<CheckReport> {
-    inventory::sync(repo, store, ex)?;
     if !proposed.is_empty() {
         let checked_paths: Vec<String> = proposed
             .iter()

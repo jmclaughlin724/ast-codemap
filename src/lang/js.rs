@@ -94,6 +94,10 @@ struct OverlayFs {
 impl OverlayFs {
     fn with_files(root: &Path, proposed: &[(PathBuf, Vec<u8>)], removed: &[PathBuf]) -> OverlayFs {
         let files: HashMap<PathBuf, Vec<u8>> = proposed.iter().cloned().collect();
+        let mut removed: HashSet<PathBuf> = removed.iter().cloned().collect();
+        for path in files.keys() {
+            removed.remove(path);
+        }
         let mut directories = HashSet::new();
         for path in files.keys() {
             for ancestor in path.ancestors().skip(1) {
@@ -107,7 +111,7 @@ impl OverlayFs {
             root: root.to_path_buf(),
             files,
             directories,
-            removed: removed.iter().cloned().collect(),
+            removed: removed.into_iter().collect(),
         }
     }
 

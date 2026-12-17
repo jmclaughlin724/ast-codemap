@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::UNIX_EPOCH,
 };
 
@@ -16,7 +16,7 @@ use crate::{
     owners::CodeOwners,
     repo::{self, Lang, Repo, rel_string},
     resolve::{go, python, rust},
-    store::{ImportKind, Store, delete_meta, get_meta, set_meta},
+    store::{ImportKind, Store, acquire_file_lock, delete_meta, get_meta, set_meta},
 };
 
 pub struct Lines {
@@ -849,14 +849,14 @@ pub fn cached_jest_configs(conn: &Connection) -> Result<Vec<js::JestRootConfig>>
 
 pub struct Indexer {
     extractors: Extractors,
-    sync: Mutex<()>,
+    sync: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
 }
 
 impl Indexer {
     pub fn new() -> Result<Indexer> {
         Ok(Indexer {
             extractors: Extractors::new()?,
-            sync: Mutex::new(()),
+            sync: Mutex::new(HashMap::new()),
         })
     }
 
@@ -866,10 +866,16 @@ impl Indexer {
 
     pub fn synced_store(&self, repo: &Repo) -> Result<Store> {
         let mut store = Store::open(&repo.db_path)?;
-        let _guard = self
-            .sync
+        let sync_lock = {
+            let mut locks = self
+                .sync
+                .lock()
+                .map_err(|_| anyhow!("the sync lock table is poisoned"))?;
+            Arc::clone(locks.entry(repo.root.clone()).or_default())
+        };
+        let _guard = sync_lock
             .lock()
-            .map_err(|_| anyhow!("a previous sync panicked"))?;
+            .map_err(|_| anyhow!("a previous sync panicked for {}", repo.root.display()))?;
         sync(repo, &mut store, &self.extractors)?;
         Ok(store)
     }
@@ -877,11 +883,7 @@ impl Indexer {
 
 fn acquire_sync_lock(repo: &Repo) -> Result<std::fs::File> {
     let lock_path = repo.db_path.with_extension("sync.lock");
-    let lock = std::fs::File::create(&lock_path)
-        .with_context(|| format!("creating {}", lock_path.display()))?;
-    lock.lock()
-        .with_context(|| format!("locking {}", lock_path.display()))?;
-    Ok(lock)
+    acquire_file_lock(&lock_path)
 }
 
 pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncReport, Scan)> {
@@ -1052,56 +1054,58 @@ fn sync_inner(
     }
     let structural = !removed.is_empty() || work.iter().any(|w| !matches!(w, Work::Touch { .. }));
     let needs_relink = structural || aux_changed || sync_dirty;
-    store.write(|tx| {
-        if needs_relink {
-            set_meta(tx, "sync_dirty", "1")?;
-        }
-        for path in &removed {
-            tx.execute("DELETE FROM files WHERE path = ?1", [path])?;
-        }
-        for w in &work {
-            match w {
-                Work::Touch { rel, stamp } => {
-                    tx.execute(
-                        "UPDATE files SET mtime_ns = ?2, size = ?3 WHERE path = ?1",
-                        params![rel, stamp.mtime_ns, stamp.size],
-                    )?;
-                }
-                Work::TrackNonCode { rel, stamp, is_new } => {
-                    write_non_code_file(tx, rel, *stamp)?;
-                    if *is_new {
-                        added_any = true;
+    if !removed.is_empty() || !work.is_empty() || needs_relink {
+        store.write(|tx| {
+            if needs_relink {
+                set_meta(tx, "sync_dirty", "1")?;
+            }
+            for path in &removed {
+                tx.execute("DELETE FROM files WHERE path = ?1", [path])?;
+            }
+            for w in &work {
+                match w {
+                    Work::Touch { rel, stamp } => {
+                        tx.execute(
+                            "UPDATE files SET mtime_ns = ?2, size = ?3 WHERE path = ?1",
+                            params![rel, stamp.mtime_ns, stamp.size],
+                        )?;
                     }
-                    changed_paths.push(rel.clone());
-                }
-                Work::Vanished(rel) => {
-                    tx.execute("DELETE FROM files WHERE path = ?1", [rel])?;
-                    if let Some(lang) = Lang::from_path(Path::new(rel)) {
-                        touched_langs.insert(lang);
+                    Work::TrackNonCode { rel, stamp, is_new } => {
+                        write_non_code_file(tx, rel, *stamp)?;
+                        if *is_new {
+                            added_any = true;
+                        }
+                        changed_paths.push(rel.clone());
                     }
-                    all_removed.push(rel.clone());
-                    report.removed += 1;
-                }
-                Work::Extract {
-                    rel,
-                    lang,
-                    stamp,
-                    hash,
-                    is_new,
-                    x,
-                } => {
-                    write_file(tx, rel, *lang, *stamp, hash, extractor, x)?;
-                    touched_langs.insert(*lang);
-                    changed_paths.push(rel.clone());
-                    if *is_new {
-                        added_any = true;
+                    Work::Vanished(rel) => {
+                        tx.execute("DELETE FROM files WHERE path = ?1", [rel])?;
+                        if let Some(lang) = Lang::from_path(Path::new(rel)) {
+                            touched_langs.insert(lang);
+                        }
+                        all_removed.push(rel.clone());
+                        report.removed += 1;
                     }
-                    report.extracted += 1;
+                    Work::Extract {
+                        rel,
+                        lang,
+                        stamp,
+                        hash,
+                        is_new,
+                        x,
+                    } => {
+                        write_file(tx, rel, *lang, *stamp, hash, extractor, x)?;
+                        touched_langs.insert(*lang);
+                        changed_paths.push(rel.clone());
+                        if *is_new {
+                            added_any = true;
+                        }
+                        report.extracted += 1;
+                    }
                 }
             }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        })?;
+    }
     report.removed += removed.len();
 
     if needs_relink {
@@ -1266,14 +1270,13 @@ pub fn extractor_identity() -> Result<&'static str> {
 
 fn read_extractor_identity() -> Result<String> {
     let exe = std::env::current_exe().context("locating the running codemap binary")?;
-    let meta = std::fs::metadata(&exe)
-        .with_context(|| format!("reading the metadata of {}", exe.display()))?;
-    let mtime = meta
-        .modified()
-        .with_context(|| format!("reading the modification time of {}", exe.display()))?
-        .duration_since(std::time::UNIX_EPOCH)
-        .with_context(|| format!("{} has a modification time before 1970", exe.display()))?;
-    Ok(format!("{}:{}", meta.len(), mtime.as_nanos()))
+    let bytes =
+        std::fs::read(&exe).with_context(|| format!("reading the executable {}", exe.display()))?;
+    Ok(format!(
+        "{}:{}",
+        env!("CARGO_PKG_VERSION"),
+        blake3::hash(&bytes).to_hex()
+    ))
 }
 
 pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
@@ -2614,7 +2617,8 @@ fn proposed_go_imports_batch(
 
 struct OwnerLookup<'a> {
     graph: &'a Graph,
-    pagerank: &'a [f64],
+    pagerank: &'a OnceLock<std::result::Result<Vec<f64>, String>>,
+    pagerank_config: &'a repo::PageRankConfig,
     codeowners: Option<&'a CodeOwners>,
     known_tests: &'a HashSet<String>,
 }
@@ -2627,7 +2631,7 @@ impl OwnerLookup<'_> {
         name: String,
         kind: SymbolKind,
         signature: String,
-    ) -> CanonicalOwner {
+    ) -> Result<CanonicalOwner> {
         let (direct_dependents, pagerank, tests) = match self.graph.node(&path) {
             Some(node) => {
                 let reach = self.graph.reverse_reachable(&[node]);
@@ -2639,9 +2643,18 @@ impl OwnerLookup<'_> {
                 if self.known_tests.contains(&path) {
                     tests.insert(path.clone());
                 }
+                let ranks = self.pagerank.get_or_init(|| {
+                    self.graph
+                        .rank(&[], self.pagerank_config)
+                        .map_err(|error| format!("{error:#}"))
+                });
+                let rank = match ranks {
+                    Ok(ranks) => ranks.get(node).copied().unwrap_or(0.0),
+                    Err(error) => return Err(anyhow!(error.clone())),
+                };
                 (
                     self.graph.direct_importer_count(&path),
-                    self.pagerank.get(node).copied().unwrap_or(0.0),
+                    rank,
                     tests.into_iter().collect(),
                 )
             }
@@ -2651,7 +2664,7 @@ impl OwnerLookup<'_> {
             .codeowners
             .and_then(|c| c.owners_of(&path))
             .map(|o| o.owners);
-        CanonicalOwner {
+        Ok(CanonicalOwner {
             path,
             line,
             name,
@@ -2661,7 +2674,7 @@ impl OwnerLookup<'_> {
             pagerank,
             tests,
             codeowners,
-        }
+        })
     }
 }
 
@@ -2742,7 +2755,7 @@ fn query_db_declaring_owners(
             continue;
         }
         let row_kind: SymbolKind = r.get::<_, String>(4)?.parse()?;
-        let owner = lookup.enrich(path, r.get(2)?, r.get(3)?, row_kind, r.get(5)?);
+        let owner = lookup.enrich(path, r.get(2)?, r.get(3)?, row_kind, r.get(5)?)?;
         if r.get::<_, bool>(6)? {
             generated_owners.push(owner);
         } else {
@@ -2803,31 +2816,31 @@ impl ImportOwnership<'_> {
                     {
                         continue;
                     }
-                    owners.extend(
-                        declarations
-                            .iter()
-                            .filter(|symbol| {
-                                symbol.exported
-                                    && symbol.name == name
-                                    && symbol.kind != SymbolKind::Method
-                            })
-                            .map(|symbol| {
-                                self.lookup.enrich(
-                                    path.clone(),
-                                    symbol.line,
-                                    symbol.name.clone(),
-                                    symbol.kind,
-                                    symbol.signature.clone(),
-                                )
-                            }),
-                    );
+                    let overlay_owners = declarations
+                        .iter()
+                        .filter(|symbol| {
+                            symbol.exported
+                                && symbol.name == name
+                                && symbol.kind != SymbolKind::Method
+                        })
+                        .map(|symbol| {
+                            self.lookup.enrich(
+                                path.clone(),
+                                symbol.line,
+                                symbol.name.clone(),
+                                symbol.kind,
+                                symbol.signature.clone(),
+                            )
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    owners.extend(overlay_owners);
                 }
                 owners.sort_by(|a, b| {
                     a.path
                         .cmp(&b.path)
                         .then_with(|| a.line.cmp(&b.line))
                         .then_with(|| {
-                            <&'static str>::from(a.kind).cmp(&<&'static str>::from(b.kind))
+                            <&'static str>::from(a.kind).cmp(<&'static str>::from(b.kind))
                         })
                 });
                 owners.dedup_by(|a, b| a.path == b.path && a.name == b.name && a.kind == b.kind);
@@ -3019,7 +3032,7 @@ fn query_db_symbol_owners(
         if !is_duplicate_checked_symbol_parts(&path, row_lang, &row_name, row_kind) {
             continue;
         }
-        let owner = lookup.enrich(path, r.get(2)?, row_name, row_kind, r.get(5)?);
+        let owner = lookup.enrich(path, r.get(2)?, row_name, row_kind, r.get(5)?)?;
         if r.get::<_, bool>(6)? {
             generated_owners.push(owner);
         } else {
@@ -3066,7 +3079,7 @@ fn query_db_body_owners(
         {
             continue;
         }
-        let owner = lookup.enrich(path, r.get(2)?, row_name, row_kind, r.get(5)?);
+        let owner = lookup.enrich(path, r.get(2)?, row_name, row_kind, r.get(5)?)?;
         if r.get::<_, bool>(6)? {
             generated_owners.push(owner);
         } else {
@@ -3131,7 +3144,7 @@ fn declaring_owner(
                 name.to_string(),
                 kind.parse()?,
                 signature,
-            )));
+            )?));
         }
         let mut rows = onward.query([&path])?;
         while let Some(r) = rows.next()? {
@@ -3165,15 +3178,17 @@ fn indirection_findings(
                     "*" | "default" => None,
                     name => declaring_owner(conn, lookup, target, name)?,
                 };
-                vec![declared.unwrap_or_else(|| {
-                    lookup.enrich(
+                let owner = match declared {
+                    Some(owner) => owner,
+                    None => lookup.enrich(
                         target.to_string(),
                         1,
                         target.to_string(),
                         SymbolKind::Module,
                         indirection.specifier.clone(),
-                    )
-                })]
+                    )?,
+                };
+                vec![owner]
             }
         };
         let kind = match indirection.kind {
@@ -3306,8 +3321,6 @@ pub fn analyze_proposed_edits(
     } else {
         HashMap::new()
     };
-    ex.resolvers.clear_cache();
-
     let mut overlay_rels: HashSet<String> = HashSet::with_capacity(staged.len());
     let mut removed_rels: HashSet<String> = HashSet::with_capacity(removed.len());
     let mut excluded_db_rels: HashSet<String> =
@@ -3340,6 +3353,9 @@ pub fn analyze_proposed_edits(
         extracted.push((rel.clone(), *lang, x));
     }
 
+    for rel in &overlay_rels {
+        removed_rels.remove(rel);
+    }
     let mut rust_overlay = Vec::new();
     let mut py_overlay = Vec::new();
     let mut go_overlay = Vec::new();
@@ -3402,12 +3418,13 @@ pub fn analyze_proposed_edits(
     };
 
     let graph = Graph::load(conn)?;
-    let pagerank = graph.rank(&[], &repo.config.pagerank)?;
+    let pagerank = OnceLock::new();
     let codeowners = CodeOwners::load(&repo.root)?;
     let known_tests = known_test_paths_from_db(conn)?;
     let lookup = OwnerLookup {
         graph: &graph,
         pagerank: &pagerank,
+        pagerank_config: &repo.config.pagerank,
         codeowners: codeowners.as_ref(),
         known_tests: &known_tests,
     };
@@ -3673,16 +3690,17 @@ pub fn analyze_proposed_edits(
                                 owners,
                             },
                         });
-                    } else {
-                        batch_symbol_owners.entry(batch_key).or_insert_with(|| {
-                            lookup.enrich(
-                                rel.clone(),
-                                sym.line,
-                                sym.name.clone(),
-                                sym.kind,
-                                sym.signature.clone(),
-                            )
-                        });
+                    } else if let std::collections::hash_map::Entry::Vacant(entry) =
+                        batch_symbol_owners.entry(batch_key)
+                    {
+                        let owner = lookup.enrich(
+                            rel.clone(),
+                            sym.line,
+                            sym.name.clone(),
+                            sym.kind,
+                            sym.signature.clone(),
+                        )?;
+                        entry.insert(owner);
                     }
                 }
             }
@@ -3714,16 +3732,18 @@ pub fn analyze_proposed_edits(
                             owners,
                         },
                     });
-                } else if owners.is_empty() {
-                    batch_body_owners.entry(batch_key).or_insert_with(|| {
-                        lookup.enrich(
-                            rel.clone(),
-                            sym.line,
-                            sym.name.clone(),
-                            sym.kind,
-                            sym.signature.clone(),
-                        )
-                    });
+                } else if owners.is_empty()
+                    && let std::collections::hash_map::Entry::Vacant(entry) =
+                        batch_body_owners.entry(batch_key)
+                {
+                    let owner = lookup.enrich(
+                        rel.clone(),
+                        sym.line,
+                        sym.name.clone(),
+                        sym.kind,
+                        sym.signature.clone(),
+                    )?;
+                    entry.insert(owner);
                 }
             }
         }
@@ -3768,32 +3788,23 @@ pub fn analyze_proposed_edits(
 
 fn head_symbols_for_path(
     repo: &Repo,
+    head_tree: Option<&gix::Tree<'_>>,
     ex: &Extractors,
     js_workspaces: &HashMap<String, js::WorkspacePkg>,
     rel: &str,
     lang: Lang,
+    worker: &mut tags::Worker,
 ) -> Result<BaselineSymbols> {
-    let git = repo.open_git()?;
-    let mut head_ref = git.head()?;
-    let Some(head_id) = head_ref.try_peel_to_id()? else {
+    let Some(tree) = head_tree else {
         return Ok(BaselineSymbols::default());
     };
-    let commit = head_id.object()?.peel_to_commit()?;
-    let tree = commit.tree()?;
     let Some(entry) = tree.lookup_entry_by_path(Path::new(rel))? else {
         return Ok(BaselineSymbols::default());
     };
     let obj = entry.object()?;
     let bytes = obj.data.as_slice();
     let abs = repo.root.join(rel);
-    let x = ex.extract(
-        repo,
-        lang,
-        &abs,
-        bytes,
-        js_workspaces,
-        &mut tags::Worker::default(),
-    )?;
+    let x = ex.extract(repo, lang, &abs, bytes, js_workspaces, worker)?;
     let family = lang.family();
     let mut baseline = BaselineSymbols::default();
     for sym in x.symbols {
@@ -3826,12 +3837,13 @@ pub fn analyze_working_tree_paths(
     }
     let conn = store.conn();
     let graph = Graph::load(conn)?;
-    let pagerank = graph.rank(&[], &repo.config.pagerank)?;
+    let pagerank = OnceLock::new();
     let codeowners = CodeOwners::load(&repo.root)?;
     let known_tests = known_test_paths_from_db(conn)?;
     let lookup = OwnerLookup {
         graph: &graph,
         pagerank: &pagerank,
+        pagerank_config: &repo.config.pagerank,
         codeowners: codeowners.as_ref(),
         known_tests: &known_tests,
     };
@@ -3850,6 +3862,17 @@ pub fn analyze_working_tree_paths(
     let mut findings = Vec::new();
     let mut sorted_paths: Vec<String> = target_set.iter().cloned().collect();
     sorted_paths.sort();
+    let git = repo.open_git()?;
+    let mut head_ref = git.head()?;
+    let head_commit = match head_ref.try_peel_to_id()? {
+        Some(id) => Some(id.object()?.peel_to_commit()?),
+        None => None,
+    };
+    let head_tree = match &head_commit {
+        Some(commit) => Some(commit.tree()?),
+        None => None,
+    };
+    let mut head_worker = tags::Worker::default();
 
     for rel in &sorted_paths {
         let row: Option<WorkingFileMeta> = conn
@@ -3931,7 +3954,15 @@ pub fn analyze_working_tree_paths(
         if generated {
             continue;
         }
-        let head = head_symbols_for_path(repo, ex, &js_workspaces, rel, lang)?;
+        let head = head_symbols_for_path(
+            repo,
+            head_tree.as_ref(),
+            ex,
+            &js_workspaces,
+            rel,
+            lang,
+            &mut head_worker,
+        )?;
         let head_names = head.names;
         let head_bodies = head.body_hashes;
         let self_only: HashSet<String> = std::iter::once(rel.clone()).collect();
@@ -4044,113 +4075,6 @@ pub fn analyze_working_tree_paths(
     }
 
     Ok(findings)
-}
-
-pub fn sync_file(
-    repo: &Repo,
-    store: &mut Store,
-    ex: &Extractors,
-    abs: &Path,
-) -> Result<Vec<LineProblem>> {
-    let _lock = acquire_sync_lock(repo)?;
-    let Some(rel) = repo.relative(abs) else {
-        return Ok(Vec::new());
-    };
-    let lang = Lang::from_path(abs);
-    let known: Option<i64> = store
-        .conn()
-        .query_row("SELECT id FROM files WHERE path = ?1", [&rel], |r| r.get(0))
-        .optional()?;
-    let before_counts = count_file_problems(store.conn(), repo, &rel)?;
-    let file_name = abs.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    let invalidates_graph = ManifestKind::from_name(file_name).is_some()
-        || is_ts_config_name(file_name)
-        || matches!(
-            file_name,
-            "pnpm-workspace.yaml" | ".codemap.toml" | "CODEOWNERS" | ".gitattributes"
-        )
-        || matches!(
-            rel.as_str(),
-            ".codemap/config.toml" | ".github/CODEOWNERS" | "docs/CODEOWNERS"
-        );
-    let needs_walk = known.is_none()
-        || invalidates_graph
-        || get_meta(store.conn(), "sync_dirty")?.is_some()
-        || (lang == Some(Lang::Rust) && get_meta(store.conn(), "cargo_workspaces")?.is_none())
-        || (lang == Some(Lang::Python) && get_meta(store.conn(), "python_fingerprint")?.is_none())
-        || (lang == Some(Lang::Go) && get_meta(store.conn(), "go_fingerprint")?.is_none());
-    if needs_walk {
-        sync_inner(repo, store, ex)?;
-    } else {
-        ex.resolvers.clear_cache();
-        match lang {
-            None => match std::fs::metadata(abs) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    sync_inner(repo, store, ex)?;
-                }
-                Err(e) => return Err(e).with_context(|| format!("reading metadata of {rel}")),
-                Ok(meta) => {
-                    let st = stamp(&meta)?;
-                    store.write(|tx| {
-                        write_non_code_file(tx, &rel, st)?;
-                        Ok(())
-                    })?;
-                    mark_generated(repo, store, Some(&rel))?;
-                }
-            },
-            Some(lang) => match std::fs::read(abs) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    sync_inner(repo, store, ex)?;
-                }
-                Err(e) => return Err(e).with_context(|| format!("reading {rel}")),
-                Ok(bytes) => {
-                    let st = stamp(&std::fs::metadata(abs)?)?;
-                    let hash = blake3::hash(&bytes).as_bytes().to_vec();
-                    let js_workspaces = if matches!(lang, Lang::TypeScript | Lang::JavaScript) {
-                        build_js_workspaces_from_db(&repo.root, store.conn())?
-                    } else {
-                        HashMap::<String, js::WorkspacePkg>::new()
-                    };
-                    let x = ex.extract(
-                        repo,
-                        lang,
-                        abs,
-                        &bytes,
-                        &js_workspaces,
-                        &mut tags::Worker::default(),
-                    )?;
-                    let extractor = extractor_identity()?;
-                    store.write(|tx| {
-                        set_meta(tx, "sync_dirty", "1")?;
-                        write_file(tx, &rel, lang, st, &hash, extractor, &x)
-                    })?;
-                    match lang {
-                        Lang::Rust => {
-                            let manifests = manifests_from_db(store.conn())?;
-                            link_rust(repo, store, &manifests, None)?;
-                        }
-                        Lang::Python => {
-                            let manifests = manifests_from_db(store.conn())?;
-                            let py_fp =
-                                get_meta(store.conn(), "python_fingerprint")?.unwrap_or_default();
-                            link_python(store, &manifests, &py_fp)?;
-                        }
-                        Lang::Go => {
-                            let manifests = manifests_from_db(store.conn())?;
-                            let go_fp =
-                                get_meta(store.conn(), "go_fingerprint")?.unwrap_or_default();
-                            link_go(repo, store, &manifests, &go_fp)?;
-                        }
-                        Lang::TypeScript | Lang::JavaScript => {}
-                    }
-                    mark_generated(repo, store, Some(&rel))?;
-                    store.write(|tx| delete_meta(tx, "sync_dirty"))?;
-                }
-            },
-        }
-    }
-    let after = file_problems(store.conn(), repo, &rel)?;
-    Ok(file_problem_diff(&before_counts, &after))
 }
 
 pub fn reset(store: &mut Store) -> Result<()> {

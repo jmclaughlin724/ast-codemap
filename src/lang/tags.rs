@@ -2,7 +2,7 @@ use std::{collections::HashMap, path::Path};
 
 use anyhow::{Context, Result};
 use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator};
-use tree_sitter_tags::{TagsConfiguration, TagsContext};
+use tree_sitter_tags::TagsConfiguration;
 
 use crate::{
     inventory::{
@@ -109,7 +109,6 @@ impl Configs {
 pub struct Worker {
     parser: Parser,
     cursor: QueryCursor,
-    tags_ctx: TagsContext,
 }
 
 impl Default for Worker {
@@ -117,7 +116,6 @@ impl Default for Worker {
         Worker {
             parser: Parser::new(),
             cursor: QueryCursor::new(),
-            tags_ctx: TagsContext::new(),
         }
     }
 }
@@ -449,21 +447,39 @@ pub fn extract(
     let root = tree.root_node();
     let body_syntax = collect_body_syntax(lang, root);
 
-    let (tags_iter, _had_err) = worker
-        .tags_ctx
-        .generate_tags(tags_cfg, src.as_bytes(), None)?;
+    let mut matches = worker.cursor.matches(&tags_cfg.query, root, src.as_bytes());
     let mut by_name_span: HashMap<(usize, usize), (SymbolKind, Symbol, bool)> = HashMap::new();
-    for tag_res in tags_iter {
-        let tag = tag_res?;
-        if !tag.is_definition {
-            continue;
+    while let Some(query_match) = matches.next() {
+        let mut name_node = None;
+        let mut definition = None;
+        for capture in query_match.captures() {
+            let capture_name = tags_cfg
+                .query
+                .capture_names()
+                .get(usize::try_from(capture.index)?)
+                .copied()
+                .unwrap_or_default();
+            if capture_name == "name" {
+                name_node = Some(capture.node);
+            } else if let Some(kind) = capture_name.strip_prefix("definition.") {
+                definition = Some((kind, capture.node));
+            }
         }
-        let Some(name) = src.get(tag.name_range.clone()) else {
+        let (Some(name_node), Some((raw_kind, definition_node))) = (name_node, definition) else {
             continue;
         };
-        let raw_kind = tags_cfg.syntax_type_name(tag.syntax_type_id);
+        if name_node.has_error() {
+            continue;
+        }
+        let name_range = name_node.byte_range();
+        let definition_range = definition_node.byte_range();
+        let range =
+            definition_range.start.min(name_range.start)..definition_range.end.max(name_range.end);
+        let Some(name) = src.get(name_range.clone()) else {
+            continue;
+        };
         let node = root
-            .descendant_for_byte_range(tag.range.start, tag.range.end)
+            .descendant_for_byte_range(range.start, range.end)
             .unwrap_or(root);
         let tagged = || {
             raw_kind.parse::<SymbolKind>().with_context(|| {
@@ -505,8 +521,16 @@ pub fn extract(
             Lang::Go => name.chars().next().is_some_and(char::is_uppercase),
             Lang::TypeScript | Lang::JavaScript => false,
         };
+        let line_start = src
+            .get(..name_range.start)
+            .and_then(|before| before.rfind('\n').map(|index| index + 1))
+            .unwrap_or(0);
+        let line_end = src
+            .get(name_range.end..)
+            .and_then(|after| after.find('\n').map(|index| name_range.end + index))
+            .unwrap_or(src.len());
         let signature = src
-            .get(tag.line_range.clone())
+            .get(line_start..line_end)
             .unwrap_or_default()
             .trim()
             .to_string();
@@ -514,23 +538,18 @@ pub fn extract(
         let sym = Symbol {
             name: name.to_string(),
             kind,
-            line: lines.line_of(tag.name_range.start),
-            end_line: lines.line_of(tag.range.end.saturating_sub(1).max(tag.range.start)),
+            line: lines.line_of(name_range.start),
+            end_line: lines.line_of(range.end.saturating_sub(1).max(range.start)),
             exported: exported && !test_only,
             signature,
             body_hash: if test_only {
                 String::new()
             } else {
-                body_syntax.normalized_body_hash(
-                    src,
-                    tag.range.clone(),
-                    tag.name_range.clone(),
-                    kind,
-                )
+                body_syntax.normalized_body_hash(src, range.clone(), name_range.clone(), kind)
             },
         };
         let include_in_skel = is_direct_declaration_member(lang, node) && !test_only;
-        let key = (tag.name_range.start, tag.name_range.end);
+        let key = (name_range.start, name_range.end);
         let replace = match by_name_span.get(&key) {
             None => true,
             Some((existing_kind, _, _)) => {

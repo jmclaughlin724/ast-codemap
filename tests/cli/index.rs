@@ -38,7 +38,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 #[test]
-fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
+fn identical_codemap_binary_copies_reuse_extraction() -> Result<()> {
     let f = typescript()?;
     let index = |binary: &Path| -> Result<(u64, u64)> {
         let out = f
@@ -71,8 +71,10 @@ fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
     let mtime = std::fs::metadata(built)?.modified()? + Duration::from_secs(60);
     copy_executable_with_mtime(built, &rebuilt, mtime)?;
     let again = index(&rebuilt)?;
-    if again != (files, files) {
-        bail!("a rebuilt binary must extract all {files} files again, got {again:?}");
+    if again != (0, files) {
+        bail!(
+            "an identical binary copy at another mtime must reuse all {files} extractions, got {again:?}"
+        );
     }
     if index(&rebuilt)? != (0, files) {
         bail!("the rebuilt binary's second run must extract nothing");
@@ -103,9 +105,9 @@ fn another_codemap_binary_extracts_every_file_again() -> Result<()> {
     };
     let _ = f.claude_hook("post-edit", &edit)?;
     let after_hook = index(&rebuilt)?;
-    if after_hook != (files, files) {
+    if after_hook != (0, files) {
         bail!(
-            "the rebuilt binary must re-extract all {files} rows after the original binary's post-edit hook synced with its extractor stamp, got {after_hook:?}"
+            "the identical binary copy must reuse the original binary's post-edit extractor stamp, got {after_hook:?}"
         );
     }
     Ok(())
@@ -879,7 +881,7 @@ fn every_symbol_kind_variant_is_emitted_by_an_extractor() -> Result<()> {
 }
 
 #[test]
-fn sync_file_on_manifest_or_config_re_resolves_graph() -> Result<()> {
+fn post_edit_manifest_or_config_re_resolves_graph() -> Result<()> {
     let f = Fixture::new()?;
     let root = f.root()?;
     f.write(

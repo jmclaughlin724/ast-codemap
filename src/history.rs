@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     repo::{Coupling, Repo},
-    store::{Store, delete_meta, get_meta, set_meta},
+    store::{Store, acquire_file_lock, delete_meta, get_meta, set_meta},
 };
 
 #[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
@@ -234,10 +234,7 @@ const MAX_CAS_ATTEMPTS: usize = 3;
 
 pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
     let lock_path = repo.db_path.with_extension("history.lock");
-    let lock = std::fs::File::create(&lock_path)
-        .with_context(|| format!("creating {}", lock_path.display()))?;
-    lock.lock()
-        .with_context(|| format!("locking {}", lock_path.display()))?;
+    let _lock = acquire_file_lock(&lock_path)?;
     let mut git = repo.open_git()?;
     let head = match git.head_id() {
         Ok(id) => id.detach(),
