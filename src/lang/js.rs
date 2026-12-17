@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -122,17 +122,17 @@ impl OverlayFs {
         )
     }
 
-    fn metadata_impl(&self, path: &Path) -> io::Result<FileMetadata> {
+    fn overlay_metadata(&self, path: &Path) -> io::Result<Option<FileMetadata>> {
         if self.removed.contains(path) {
             return Err(Self::not_found(path));
         }
         if self.files.contains_key(path) {
-            return Ok(FileMetadata::new(true, false, false));
+            return Ok(Some(FileMetadata::new(true, false, false)));
         }
         if self.directories.contains(path) {
-            return Ok(FileMetadata::new(false, true, false));
+            return Ok(Some(FileMetadata::new(false, true, false)));
         }
-        fs::metadata(path).map(FileMetadata::from)
+        Ok(None)
     }
 }
 
@@ -148,7 +148,7 @@ impl FileSystem for OverlayFs {
         if let Some(bytes) = self.files.get(path) {
             return Ok(bytes.clone());
         }
-        fs::read(path)
+        FileSystemOs.read(path)
     }
 
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
@@ -156,11 +156,17 @@ impl FileSystem for OverlayFs {
     }
 
     fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-        self.metadata_impl(path)
+        match self.overlay_metadata(path)? {
+            Some(metadata) => Ok(metadata),
+            None => FileSystemOs::metadata(path),
+        }
     }
 
     fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-        self.metadata_impl(path)
+        match self.overlay_metadata(path)? {
+            Some(metadata) => Ok(metadata),
+            None => FileSystemOs::symlink_metadata(path),
+        }
     }
 
     fn read_link(&self, path: &Path) -> Result<PathBuf, ResolveError> {
@@ -179,7 +185,7 @@ impl FileSystem for OverlayFs {
         if self.removed.contains(path) {
             return Err(Self::not_found(path));
         }
-        fs::canonicalize(path)
+        FileSystemOs::canonicalize(path)
     }
 }
 
@@ -569,6 +575,7 @@ fn extract_with_resolvers<R: ResolverSet>(
             line: lines.line_of(name_start),
             end_line: lines.line_of(decl_end.saturating_sub(1).max(name_start)),
             exported: is_exported,
+            test_only: false,
             signature: truncate_signature(&signature, MAX_SYMBOL_SIGNATURE_CHARS),
             body_hash,
         });
@@ -1296,6 +1303,7 @@ fn collect_class_members(
                     line: lines.line_of(start),
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
                     exported: member_exported,
+                    test_only: false,
                     signature: truncate_signature(&sig, MAX_SYMBOL_SIGNATURE_CHARS),
                     body_hash: body_syntax.normalized_body_hash(
                         src,
@@ -1335,6 +1343,7 @@ fn collect_class_members(
                     line: lines.line_of(start),
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
                     exported: member_exported,
+                    test_only: false,
                     signature: truncate_signature(&sig, MAX_SYMBOL_SIGNATURE_CHARS),
                     body_hash: body_syntax.normalized_body_hash(
                         src,
@@ -1855,10 +1864,11 @@ mod tests {
 
     use anyhow::Result;
 
-    use super::{JestMatcher, JestRootConfig, Resolvers, WorkspacePkg, extract};
+    use super::{JestMatcher, JestRootConfig, OverlayFs, Resolvers, WorkspacePkg, extract};
     use crate::inventory::{Extracted, Import};
     use crate::store::ImportKind;
     use anyhow::bail;
+    use oxc_resolver::FileSystem;
 
     struct File<'a> {
         path: &'a str,
@@ -1898,6 +1908,33 @@ mod tests {
             }
         }
         extract(&abs, &root, &src, &Resolvers::default(), &workspaces)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overlay_disk_fallback_preserves_symlink_metadata() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let target = temp.path().join("target.ts");
+        let link = temp.path().join("link.ts");
+        std::fs::write(&target, "export const target = 1;\n")?;
+        std::os::unix::fs::symlink(&target, &link)?;
+        let overlay = OverlayFs::with_files(temp.path(), &[], &[]);
+        let followed = overlay.metadata(&link)?;
+        let unfollowed = overlay.symlink_metadata(&link)?;
+        if !followed.is_file()
+            || followed.is_symlink()
+            || unfollowed.is_file()
+            || !unfollowed.is_symlink()
+        {
+            bail!(
+                "unexpected link metadata: followed file={} symlink={}, no-follow file={} symlink={}",
+                followed.is_file(),
+                followed.is_symlink(),
+                unfollowed.is_file(),
+                unfollowed.is_symlink()
+            );
+        }
+        Ok(())
     }
 
     #[test]

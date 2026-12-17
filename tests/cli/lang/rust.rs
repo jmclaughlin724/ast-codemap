@@ -154,6 +154,105 @@ fn rust_mod_edges_do_not_inflate_impact_and_inline_tests_are_reported() -> Resul
 }
 
 #[test]
+fn rust_inline_test_symbols_stay_searchable_without_becoming_policy_owners() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write("src/lib.rs", "pub mod owner;\npub mod tested;\n")?;
+    f.write(
+        "src/owner.rs",
+        "pub fn cloned(value: i64) -> i64 { value * 3 + value / 2 + 42 }\n",
+    )?;
+    let tested = "#[cfg(test)]\nmod tests {\n    pub fn inline_only(value: i64) -> i64 { value * 5 + value / 2 + 19 }\n    pub fn cloned(value: i64) -> i64 { value * 3 + value / 2 + 42 }\n}\n";
+    f.write("src/tested.rs", tested)?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let hits: SymbolHits = f.json(&["symbols", "inline_only", "--exported-only"])?;
+    if hits.total_hits != 1
+        || hits
+            .hits
+            .first()
+            .map(|hit| (hit.path.as_str(), hit.exported))
+            != Some(("src/tested.rs", true))
+    {
+        bail!("inline test symbol lost its exported search metadata: {hits:?}");
+    }
+    let conn = rusqlite::Connection::open(f.repo.path().join(".codemap/index-v11.sqlite3"))?;
+    let stored: (bool, bool, bool) = conn.query_row(
+        "SELECT s.exported, s.test_only, length(s.body_hash) > 0
+         FROM symbols s JOIN files f ON f.id = s.file_id
+         WHERE f.path = 'src/tested.rs' AND s.name = 'inline_only'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if stored != (true, true, true) {
+        bail!("unexpected inline test symbol storage: {stored:?}");
+    }
+
+    let allowed = f.codemap(
+        &["--json", "check", "--stdin-json"],
+        &serde_json::to_string(&serde_json::json!([{
+            "path": "src/inline_copy.rs",
+            "content": "pub fn inline_only(value: i64) -> i64 { value * 5 + value / 2 + 19 }\n"
+        }]))?,
+    )?;
+    if !allowed.status.success() {
+        bail!(
+            "test-only symbol became an overlay owner: {}{}",
+            String::from_utf8_lossy(&allowed.stdout),
+            String::from_utf8_lossy(&allowed.stderr)
+        );
+    }
+
+    let production_and_tests = format!(
+        "pub fn cloned(value: i64) -> i64 {{ value * 3 + value / 2 + 42 }}\npub fn clone_body(value: i64) -> i64 {{ value * 3 + value / 2 + 42 }}\n{tested}"
+    );
+    let deny_report = |out: &std::process::Output| -> Result<serde_json::Value> {
+        if out.status.success() {
+            bail!("production clone was not denied: {out:?}");
+        }
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        let diagnostics = report["diagnostics"]
+            .as_array()
+            .ok_or_else(|| anyhow!("missing diagnostics: {report}"))?;
+        let text = serde_json::to_string(diagnostics)?;
+        if !text.contains("codemap/duplicate-symbol") || !text.contains("codemap/duplicate-body") {
+            bail!("production clone missed name or body finding: {report}");
+        }
+        for diagnostic in diagnostics {
+            let related = diagnostic["relatedInformation"]
+                .as_array()
+                .ok_or_else(|| anyhow!("missing related owners: {report}"))?;
+            for owner in related {
+                let uri = owner["location"]["uri"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("missing owner URI: {report}"))?;
+                if !uri.ends_with("src/owner.rs") {
+                    bail!("inline test symbol leaked into owners: {report}");
+                }
+            }
+        }
+        Ok(report)
+    };
+    let proposed = f.codemap(
+        &["--json", "check", "--stdin-json"],
+        &serde_json::to_string(&serde_json::json!([{
+            "path": "src/tested.rs",
+            "content": &production_and_tests
+        }]))?,
+    )?;
+    deny_report(&proposed)?;
+
+    f.write("src/tested.rs", &production_and_tests)?;
+    let working = f.codemap(&["--json", "check", "src/tested.rs"], "")?;
+    deny_report(&working)?;
+    Ok(())
+}
+
+#[test]
 fn rust_inline_mod_free_functions_are_functions_not_methods() -> Result<()> {
     let f = Fixture::new()?;
     f.write(

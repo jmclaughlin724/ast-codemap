@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS symbols (
     line      INTEGER NOT NULL,
     end_line  INTEGER NOT NULL,
     exported  INTEGER NOT NULL,
+    test_only INTEGER NOT NULL DEFAULT 0,
     signature TEXT NOT NULL,
     body_hash TEXT NOT NULL DEFAULT ''
 ) STRICT;

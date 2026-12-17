@@ -100,6 +100,7 @@ pub struct Symbol {
     pub line: u32,
     pub end_line: u32,
     pub exported: bool,
+    pub test_only: bool,
     pub signature: String,
     pub body_hash: String,
 }
@@ -1374,7 +1375,7 @@ fn write_file(
     for e in &x.parse_errors {
         err.execute(params![id, e.line, e.reason])?;
     }
-    let mut sym = tx.prepare_cached("INSERT INTO symbols(file_id, name, kind, line, end_line, exported, signature, body_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
+    let mut sym = tx.prepare_cached("INSERT INTO symbols(file_id, name, kind, line, end_line, exported, test_only, signature, body_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")?;
     for s in &x.symbols {
         sym.execute(params![
             id,
@@ -1383,6 +1384,7 @@ fn write_file(
             s.line,
             s.end_line,
             s.exported,
+            s.test_only,
             s.signature,
             s.body_hash
         ])?;
@@ -2408,11 +2410,14 @@ fn is_duplicate_checked_symbol_parts(rel: &str, lang: Lang, name: &str, kind: Sy
 }
 
 fn is_duplicate_checked_symbol(rel: &str, lang: Lang, sym: &Symbol) -> bool {
-    sym.exported && is_duplicate_checked_symbol_parts(rel, lang, &sym.name, sym.kind)
+    !sym.test_only
+        && sym.exported
+        && is_duplicate_checked_symbol_parts(rel, lang, &sym.name, sym.kind)
 }
 
 fn is_duplicate_body_checked(rel: &str, lang: Lang, sym: &Symbol) -> bool {
-    !sym.body_hash.is_empty()
+    !sym.test_only
+        && !sym.body_hash.is_empty()
         && !(is_framework_convention_export(rel, lang, &sym.name)
             && matches!(sym.kind, SymbolKind::Variable | SymbolKind::Constant))
 }
@@ -2726,7 +2731,7 @@ fn db_export_declaration(conn: &Connection, target: &str, name: &str) -> Result<
         "SELECT f.parsed,
                 EXISTS (
                     SELECT 1 FROM symbols s
-                    WHERE s.file_id = f.id AND s.name = ?2 AND s.exported = 1 AND s.kind <> 'method'
+                    WHERE s.file_id = f.id AND s.name = ?2 AND s.exported = 1 AND s.test_only = 0 AND s.kind <> 'method'
                 )
          FROM files f
          WHERE f.path = ?1",
@@ -2749,6 +2754,7 @@ fn query_db_declaring_owners(
          JOIN files f ON f.id = s.file_id
          WHERE s.name = ?1
            AND s.exported = 1
+           AND s.test_only = 0
            AND s.kind <> 'method'",
     )?;
     let mut rows = stmt.query([name])?;
@@ -2966,7 +2972,7 @@ fn db_existing_symbol_keys(conn: &Connection, rel: &str, family: &str) -> Result
         "SELECT s.name, s.kind, s.exported, s.body_hash
          FROM symbols s
          JOIN files f ON f.id = s.file_id
-         WHERE f.path = ?1",
+         WHERE f.path = ?1 AND s.test_only = 0",
     )?;
     let mut rows = stmt.query([rel])?;
     while let Some(r) = rows.next()? {
@@ -3014,7 +3020,8 @@ fn query_db_symbol_owners(
          FROM symbols s
          JOIN files f ON f.id = s.file_id
          WHERE s.name = ?1 COLLATE NOCASE
-           AND s.exported = 1",
+           AND s.exported = 1
+           AND s.test_only = 0",
     )?;
     let mut rows = stmt.query([name])?;
     let mut owners = Vec::new();
@@ -3064,7 +3071,7 @@ fn query_db_body_owners(
         "SELECT f.path, f.lang, s.line, s.name, s.kind, s.signature, f.generated
          FROM symbols s
          JOIN files f ON f.id = s.file_id
-         WHERE s.body_hash = ?1",
+         WHERE s.body_hash = ?1 AND s.test_only = 0",
     )?;
     let mut rows = stmt.query([body_hash])?;
     let mut owners = Vec::new();
@@ -3124,7 +3131,7 @@ fn declaring_owner(
         "SELECT s.line, s.kind, s.signature
          FROM symbols s
          JOIN files f ON f.id = s.file_id
-         WHERE f.path = ?1 AND s.name = ?2 AND s.kind <> 'method'
+         WHERE f.path = ?1 AND s.name = ?2 AND s.test_only = 0 AND s.kind <> 'method'
          ORDER BY s.exported DESC, s.line
          LIMIT 1",
     )?;
@@ -3643,7 +3650,7 @@ pub fn analyze_proposed_edits(
             ));
         }
         for sym in &x.symbols {
-            if sym.exported {
+            if sym.exported && !sym.test_only {
                 for (rule_name, owner_pattern) in
                     repo.config.violated_single_owner_rules(&rel, sym.kind)
                 {
@@ -3816,6 +3823,9 @@ fn head_symbols_for_path(
     let family = lang.family();
     let mut baseline = BaselineSymbols::default();
     for sym in x.symbols {
+        if sym.test_only {
+            continue;
+        }
         if sym.exported {
             let bucket = symbol_kind_conflict_bucket(sym.kind, family);
             baseline
@@ -3981,7 +3991,7 @@ pub fn analyze_working_tree_paths(
         let self_only: HashSet<String> = std::iter::once(rel.clone()).collect();
         let family = lang.family();
         let mut stmt = conn.prepare(
-            "SELECT name, kind, line, exported, signature, body_hash
+            "SELECT name, kind, line, exported, test_only, signature, body_hash
              FROM symbols
              WHERE file_id = ?1
              ORDER BY line, name",
@@ -3993,18 +4003,20 @@ pub fn analyze_working_tree_paths(
             let kind: SymbolKind = kind_str.parse()?;
             let line: u32 = r.get(2)?;
             let exported: bool = r.get(3)?;
-            let signature: String = r.get(4)?;
-            let body_hash: String = r.get(5)?;
+            let test_only: bool = r.get(4)?;
+            let signature: String = r.get(5)?;
+            let body_hash: String = r.get(6)?;
             let sym = Symbol {
                 name: name.clone(),
                 kind,
                 line,
                 end_line: line,
                 exported,
+                test_only,
                 signature,
                 body_hash: body_hash.clone(),
             };
-            if exported {
+            if exported && !test_only {
                 for (rule_name, owner_pattern) in repo.config.violated_single_owner_rules(rel, kind)
                 {
                     let owners =
@@ -4242,6 +4254,7 @@ mod tests {
             line: 1,
             end_line: 1,
             exported: true,
+            test_only: false,
             signature: String::new(),
             body_hash: "h".to_string(),
         };

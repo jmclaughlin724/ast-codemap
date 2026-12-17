@@ -11,11 +11,11 @@ related:
   - /mcp-tools
 ---
 
-`ast-codemap` (`codemap`) is a single local Rust binary with no background daemon. Every CLI command, Model Context Protocol (MCP) tool call, language server check, and edit hook updates only changed files in `.codemap/index-v10.sqlite3` before answering.
+`ast-codemap` (`codemap`) is a single local Rust binary with no background daemon. Every CLI command, Model Context Protocol (MCP) tool call, language server check, and edit hook updates only changed files in `.codemap/index-v11.sqlite3` before answering.
 
 ## What runs on your machine
 
-Inside an opted-in configured Git or non-Git work tree, `codemap` stores all state in one local SQLite database using Write-Ahead Logging (WAL) mode at `.codemap/index-v10.sqlite3`. There is no daemon to start or keep alive, and no source code leaves your machine.
+Inside an opted-in configured Git or non-Git work tree, `codemap` stores all state in one local SQLite database using Write-Ahead Logging (WAL) mode at `.codemap/index-v11.sqlite3`. There is no daemon to start or keep alive, and no source code leaves your machine.
 
 - **On demand in the caller's process:** CLI queries and hooks run in-process, sync any modified files, read SQLite, and exit.
 - **Resident stdio servers:** `codemap mcp` and `codemap lsp` stay alive for the editor or agent session, keeping the module resolver warm while running the same incremental sync before each response.
@@ -107,7 +107,7 @@ Edges in the `imports` table carry a `kind`, a `weight` (number of imported or r
 
 ## SQLite index layout
 
-All state lives in `.codemap/index-v10.sqlite3` in WAL mode with `STRICT` tables:
+All state lives in `.codemap/index-v11.sqlite3` in WAL mode with `STRICT` tables:
 
 | Table                                    | Purpose                                                                                                                                                                                                                                             |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

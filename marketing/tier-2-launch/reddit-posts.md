@@ -62,7 +62,7 @@ Supports **TypeScript, JavaScript, Rust, Python, and Go** (plus `sqlx::query_fil
 - **Body:**
 
 ```markdown
-I just tagged **v0.5.4** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), diagnostics LSP (`codemap lsp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, and Go repositories (plus `CODEOWNERS` and git co-changes for every tracked file) into a single local SQLite WAL database (`index-v10.sqlite3`) so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
+I just tagged **v0.5.4** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), diagnostics LSP (`codemap lsp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, and Go repositories (plus `CODEOWNERS` and git co-changes for every tracked file) into a single local SQLite WAL database (`index-v11.sqlite3`) so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
 
 I wanted to share the Rust architecture and a few fun crate/systems details from building it:
 
@@ -74,7 +74,7 @@ I wanted to share the Rust architecture and a few fun crate/systems details from
   - **Rust / Python / Go:** `tree-sitter` grammars + `cargo_metadata` / `pyproject-toml` / `gomod-parser` (`go.mod`) manifests.
   - **Cross-language embeds & `.sql` tracking:** `.sql` and other non-code files are tracked without a brittle SQL parser — Rust `sqlx::query_file*!` / `include_str!` / `include_bytes!` and Go `//go:embed` link source files directly to embedded `.sql` and asset files in the blast-radius graph.
   - **Git history & coupling:** `gix` (pure-Rust gitoxide) chronological commit walk with rename preservation across `git mv` so `.rs`/`.ts` ↔ `.sql` co-changes survive refactors.
-  - **Graph & storage:** `petgraph` weighted PageRank + Tarjan SCC (load-time edges only — avoids false positives on TypeScript's `import type` statements), persisted in bundled `rusqlite` SQLite WAL (`index-v10.sqlite3`).
+  - **Graph & storage:** `petgraph` weighted PageRank + Tarjan SCC (load-time edges only — avoids false positives on TypeScript's `import type` statements), persisted in bundled `rusqlite` SQLite WAL (`index-v11.sqlite3`).
 
 ### Criterion 0.8.2 Benchmarks on `grafana/grafana`
 

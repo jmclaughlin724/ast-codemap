@@ -824,6 +824,7 @@ pub fn evaluate_prompt_context(
              JOIN files f ON f.id = s.file_id
              WHERE s.name = ?1 COLLATE NOCASE
                AND s.exported = 1
+               AND s.test_only = 0
                AND f.generated = 0
              ORDER BY f.path, s.line
              LIMIT 5",
