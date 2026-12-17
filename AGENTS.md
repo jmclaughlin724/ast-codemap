@@ -1,6 +1,6 @@
 # ast-codemap
 
-`ast-codemap` is a Rust binary, `codemap`, that indexes a git work tree into SQLite and serves the index to coding agents through a CLI, an MCP stdio server and lifecycle hooks. The TypeScript in this repository is the docs site, the release script and the benchmarks.
+`ast-codemap` is a Rust binary, `codemap`, that indexes a configured Git or non-Git work tree into SQLite and serves the index to coding agents through a CLI, an MCP stdio server and lifecycle hooks. The TypeScript in this repository is the docs site, the release script and the benchmarks.
 
 ## Checks
 

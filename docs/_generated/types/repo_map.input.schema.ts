@@ -8,7 +8,7 @@ export interface RepoMapInput {
    */
   limit?: number | null;
   /**
-   * Any path inside the target git repository.
+   * Any path inside the target configured work tree.
    */
   repo?: string | null;
   /**

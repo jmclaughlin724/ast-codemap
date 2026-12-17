@@ -19,7 +19,7 @@
       }
     },
     "repo": {
-      "description": "Any path inside the target git repository.",
+      "description": "Any path inside the target configured work tree.",
       "anyOf": [
         {
           "type": "string"

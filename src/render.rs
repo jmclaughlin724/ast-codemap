@@ -961,10 +961,13 @@ pub fn impact(
     }
     let mut changed: BTreeSet<String> = BTreeSet::new();
     if paths.is_empty() {
-        let git = ctx.repo.open_git()?;
-        changed.extend(project::working_changes(&git)?);
-        if let Some(b) = base {
-            changed.extend(project::changes_since(&git, b)?);
+        if let Some(git) = ctx.repo.open_git()? {
+            changed.extend(project::working_changes(&git)?);
+            if let Some(b) = base {
+                changed.extend(project::changes_since(&git, b)?);
+            }
+        } else if base.is_some() {
+            bail!("impact --base requires a git repository");
         }
     } else {
         for p in paths {

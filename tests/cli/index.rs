@@ -114,6 +114,42 @@ fn identical_codemap_binary_copies_reuse_extraction() -> Result<()> {
 }
 
 #[test]
+fn non_git_work_tree_indexes_checks_and_reports_empty_git_state() -> Result<()> {
+    let f = Fixture::new()?;
+    std::fs::remove_dir_all(f.repo.path().join(".git"))?;
+    f.write(".gitignore", "src/ignored.ts\n")?;
+    f.write("src/ignored.ts", "export const ignored = 1;\n")?;
+    f.write("src/a.ts", "export const a = 1;\n")?;
+    f.init()?;
+    let index: serde_json::Value = f.json(&["index"])?;
+    if index["index"]["files"] != 1 || index["history"]["commits"] != 0 {
+        bail!("unexpected non-git index: {index:?}");
+    }
+    let project: serde_json::Value = f.json(&["project"])?;
+    if project["git"]["branch"] != serde_json::Value::Null
+        || project["git"]["head"] != serde_json::Value::Null
+        || project["git"]["changed_files"] != serde_json::json!([])
+    {
+        bail!("unexpected non-git project state: {project}");
+    }
+    f.write(
+        "src/a.ts",
+        "import { missing } from './missing';\nexport const a = missing;\n",
+    )?;
+    let check = f.codemap(&["check", "--json", "src/a.ts"], "")?;
+    if check.status.success()
+        || !String::from_utf8_lossy(&check.stdout).contains("codemap/unresolved-import")
+    {
+        bail!("non-git check missed unresolved import: {check:?}");
+    }
+    let diagnostics: serde_json::Value = f.json(&["diagnostics"])?;
+    if diagnostics["unresolved_imports"][0]["specifier"] != "./missing" {
+        bail!("non-git diagnostics missed unresolved import: {diagnostics}");
+    }
+    Ok(())
+}
+
+#[test]
 fn init_writes_the_config_once_and_keeps_the_index_out_of_git() -> Result<()> {
     let f = Fixture::new()?;
     f.init()?;

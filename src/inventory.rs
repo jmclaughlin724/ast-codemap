@@ -520,8 +520,13 @@ pub fn scan(repo: &Repo) -> Result<Scan> {
             .add(&format!("!{pattern}"))
             .with_context(|| format!("invalid exclude pattern {pattern:?}"))?;
     }
+    let has_vcs_boundary = repo
+        .root
+        .ancestors()
+        .any(|dir| dir.join(".git").exists() || dir.join(".jj").exists());
     let walker = ignore::WalkBuilder::new(&repo.root)
         .hidden(false)
+        .require_git(has_vcs_boundary)
         .filter_entry(|entry| entry.file_name() != ".git")
         .overrides(overrides.build()?)
         .build();
@@ -622,10 +627,11 @@ fn fingerprint<'a>(parts: impl Iterator<Item = &'a str>) -> String {
 
 fn gitattributes_stamp(repo: &Repo) -> String {
     let mut s = String::new();
-    for p in [
-        repo.root.join(".gitattributes"),
-        repo.git_dir.join("info/attributes"),
-    ] {
+    let mut paths = vec![repo.root.join(".gitattributes")];
+    if let Some(git_dir) = &repo.git_dir {
+        paths.push(git_dir.join("info/attributes"));
+    }
+    for p in paths {
         if let Ok(m) = std::fs::metadata(&p)
             && let Ok(t) = stamp(&m)
         {
@@ -1830,7 +1836,9 @@ fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>
 
 fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<()> {
     use gix::attrs::StateRef;
-    let git = repo.open_git()?;
+    let Some(git) = repo.open_git()? else {
+        return Ok(());
+    };
     let index = git.index_or_empty()?;
     let mut stack = git.attributes_only(
         &index,
@@ -3863,9 +3871,14 @@ pub fn analyze_working_tree_paths(
     let mut sorted_paths: Vec<String> = target_set.iter().cloned().collect();
     sorted_paths.sort();
     let git = repo.open_git()?;
-    let mut head_ref = git.head()?;
-    let head_commit = match head_ref.try_peel_to_id()? {
-        Some(id) => Some(id.object()?.peel_to_commit()?),
+    let head_commit = match &git {
+        Some(git) => {
+            let mut head_ref = git.head()?;
+            match head_ref.try_peel_to_id()? {
+                Some(id) => Some(id.object()?.peel_to_commit()?),
+                None => None,
+            }
+        }
         None => None,
     };
     let head_tree = match &head_commit {

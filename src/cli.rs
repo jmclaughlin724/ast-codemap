@@ -19,7 +19,7 @@ pub struct Cli {
         long,
         global = true,
         value_name = "PATH",
-        help = "Any path inside the git work tree to use (default: the current directory)"
+        help = "Any path inside the configured work tree to use (default: the current directory)"
     )]
     pub root: Option<PathBuf>,
     #[arg(

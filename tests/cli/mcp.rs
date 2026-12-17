@@ -1,3 +1,4 @@
+use crate::support::Fixture;
 use crate::support::codemap_bin;
 use crate::support::mcp::first_text_content;
 use crate::support::mcp::mcp_call_result;
@@ -299,6 +300,35 @@ fn mcp_survives_deleted_process_cwd() -> Result<()> {
     let fc: FileContext = serde_json::from_value(val)?;
     if fc.path != "src/b.ts" || fc.direct_dependents != 1 {
         bail!("unexpected file_context after deleted CWD: {fc:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn mcp_reads_a_configured_non_git_work_tree() -> Result<()> {
+    let f = Fixture::new()?;
+    std::fs::remove_dir_all(f.repo.path().join(".git"))?;
+    f.write("src/a.ts", "export const a = 1;\n")?;
+    f.init()?;
+    let args: JsonObject = serde_json::from_value(serde_json::json!({
+        "repo": f.root()?,
+        "path_prefix": "src"
+    }))?;
+    let responses = mcp_exchange(
+        &f,
+        &[
+            mcp_init_request(1, "non-git-test"),
+            mcp_initialized_notification(),
+            mcp_call_tool_request(2, "diagnostics", args),
+        ],
+    )?;
+    let result = mcp_call_result(&responses[1])?;
+    let content = result
+        .structured_content
+        .clone()
+        .ok_or_else(|| anyhow!("missing non-git diagnostics content"))?;
+    if content["truncated"] != false || content["unresolved_imports"] != serde_json::json!([]) {
+        bail!("unexpected non-git MCP diagnostics: {content}");
     }
     Ok(())
 }

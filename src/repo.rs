@@ -23,7 +23,7 @@ const CONFIG_SCHEMA_FILE: &str = "config.schema.json";
 
 pub struct Repo {
     pub root: PathBuf,
-    pub git_dir: PathBuf,
+    pub git_dir: Option<PathBuf>,
     pub db_path: PathBuf,
     pub config: Config,
 }
@@ -75,18 +75,41 @@ fn work_tree_root(git: &gix::Repository) -> Result<Option<PathBuf>> {
         .transpose()
 }
 
+fn non_git_config_root(start: &Path) -> Result<Option<PathBuf>> {
+    let canonical =
+        dunce::canonicalize(start).with_context(|| format!("resolving {}", start.display()))?;
+    let dir = if canonical.is_file() {
+        canonical
+            .parent()
+            .ok_or_else(|| anyhow!("{} has no parent directory", canonical.display()))?
+            .to_path_buf()
+    } else {
+        canonical
+    };
+    for ancestor in dir.ancestors() {
+        if Config::find_path(ancestor).is_some() {
+            return Ok(Some(ancestor.to_path_buf()));
+        }
+    }
+    Ok(None)
+}
+
+fn configured_root(start: &Path) -> Result<Option<(PathBuf, Option<gix::Repository>)>> {
+    if let Some(git) = discover_git(start)? {
+        return Ok(work_tree_root(&git)?.map(|root| (root, Some(git))));
+    }
+    Ok(non_git_config_root(start)?.map(|root| (root, None)))
+}
+
 pub fn config_file(start: &Path) -> Result<Option<PathBuf>> {
-    let Some(git) = discover_git(start)? else {
+    let Some((root, _)) = configured_root(start)? else {
         return Ok(None);
     };
-    Ok(work_tree_root(&git)?.and_then(|root| Config::find_path(&root)))
+    Ok(Config::find_path(&root))
 }
 
 pub fn discover_existing_db(start: &Path) -> Result<Option<PathBuf>> {
-    let Some(git) = discover_git(start)? else {
-        return Ok(None);
-    };
-    let Some(root) = work_tree_root(&git)? else {
+    let Some((root, _)) = configured_root(start)? else {
         return Ok(None);
     };
     let db_path = root
@@ -96,10 +119,7 @@ pub fn discover_existing_db(start: &Path) -> Result<Option<PathBuf>> {
 }
 
 pub fn discover_writable_db(start: &Path) -> Result<Option<PathBuf>> {
-    let Some(git) = discover_git(start)? else {
-        return Ok(None);
-    };
-    let Some(root) = work_tree_root(&git)? else {
+    let Some((root, _)) = configured_root(start)? else {
         return Ok(None);
     };
     let state = prepare_state_dir(&root, false)?;
@@ -128,14 +148,16 @@ impl Repo {
     }
 
     fn discover_with_state(start: &Path, create_state: bool) -> Result<Option<Repo>> {
-        let Some(git) = discover_git(start)? else {
+        let Some((root, git)) = configured_root(start)? else {
             return Ok(None);
         };
-        let Some(root) = work_tree_root(&git)? else {
-            return Ok(None);
-        };
-        let git_dir = dunce::canonicalize(git.git_dir())
-            .with_context(|| format!("resolving {}", git.git_dir().display()))?;
+        let git_dir = git
+            .as_ref()
+            .map(|git| {
+                dunce::canonicalize(git.git_dir())
+                    .with_context(|| format!("resolving {}", git.git_dir().display()))
+            })
+            .transpose()?;
         let config = Config::load(&root)?;
         let state = if create_state {
             prepare_state_dir(&root, false)?
@@ -176,15 +198,32 @@ impl Repo {
         rel_string(rel)
     }
 
-    pub fn open_git(&self) -> Result<gix::Repository> {
-        gix::open(&self.git_dir).with_context(|| format!("opening {}", self.git_dir.display()))
+    pub fn open_git(&self) -> Result<Option<gix::Repository>> {
+        let Some(git_dir) = &self.git_dir else {
+            return Ok(None);
+        };
+        gix::open(git_dir)
+            .with_context(|| format!("opening {}", git_dir.display()))
+            .map(Some)
     }
 }
 
 pub fn init(start: &Path, local: bool) -> Result<PathBuf> {
-    let not_a_work_tree = || anyhow!("{} is not inside a git work tree", start.display());
-    let git = discover_git(start)?.ok_or_else(not_a_work_tree)?;
-    let root = work_tree_root(&git)?.ok_or_else(not_a_work_tree)?;
+    let root = if let Some(git) = discover_git(start)? {
+        work_tree_root(&git)?
+            .ok_or_else(|| anyhow!("{} is not inside a git work tree", start.display()))?
+    } else {
+        let canonical =
+            dunce::canonicalize(start).with_context(|| format!("resolving {}", start.display()))?;
+        if canonical.is_file() {
+            canonical
+                .parent()
+                .ok_or_else(|| anyhow!("{} has no parent directory", canonical.display()))?
+                .to_path_buf()
+        } else {
+            canonical
+        }
+    };
     prepare_state_dir(&root, true)?;
     let (path, schema_ref) = if local {
         (

@@ -235,7 +235,9 @@ const MAX_CAS_ATTEMPTS: usize = 3;
 pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
     let lock_path = repo.db_path.with_extension("history.lock");
     let _lock = acquire_file_lock(&lock_path)?;
-    let mut git = repo.open_git()?;
+    let Some(mut git) = repo.open_git()? else {
+        return Ok(HistoryReport::default());
+    };
     let head = match git.head_id() {
         Ok(id) => id.detach(),
         Err(_) if git.head()?.is_unborn() => return Ok(HistoryReport::default()),

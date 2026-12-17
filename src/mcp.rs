@@ -28,7 +28,7 @@ pub const MCP_DEFAULT_MAX_CHARS: usize = 16_000;
 pub const MCP_MAX_CHARS_CAP: usize = 25_000;
 
 const INSTRUCTIONS: &str = "\
-ast-codemap indexes a git work tree using deterministic Oxc/tree-sitter AST parsing and oxc_resolver module resolution \
+ast-codemap indexes a configured Git or non-Git work tree using deterministic Oxc/tree-sitter AST parsing and oxc_resolver module resolution \
 (TypeScript, JavaScript, Rust, Python, Go), plus metadata, CODEOWNERS, and commit history for every non-ignored file \
 (including SQL, docs, glossaries, schemas, and configs). Its SQLite index syncs automatically before every tool call; \
 when a response has `truncated: false`, treat it as the complete, verified structural answer — do not run follow-up \
@@ -63,7 +63,7 @@ pub struct RepoMapArgs {
     pub focus: Vec<String>,
     #[schemars(description = "Maximum number of ranked files to return (default 15 over MCP).")]
     pub limit: Option<usize>,
-    #[schemars(description = "Any path inside the target git repository.")]
+    #[schemars(description = "Any path inside the target configured work tree.")]
     pub repo: Option<String>,
     #[schemars(
         description = "Upper bound on structured result size in characters (default 10000; omit unless truncated)."
@@ -161,7 +161,7 @@ pub struct CheckEditsArgs {
     )]
     #[serde(default)]
     pub paths: Vec<String>,
-    #[schemars(description = "Any path inside the target git repository.")]
+    #[schemars(description = "Any path inside the target configured work tree.")]
     pub repo: Option<String>,
 }
 

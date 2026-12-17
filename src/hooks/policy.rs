@@ -669,7 +669,9 @@ pub fn evaluate_post_edit(
             candidate_rels.insert(rel);
         }
     }
-    candidate_rels.extend(project::working_changes(&repo.open_git()?)?);
+    if let Some(git) = repo.open_git()? {
+        candidate_rels.extend(project::working_changes(&git)?);
+    }
     let before_list: Vec<String> = candidate_rels.iter().cloned().collect();
     let before_findings = if before_list.is_empty() {
         Vec::new()
@@ -1091,7 +1093,10 @@ pub fn evaluate_non_write_pre_tool(
             evaluate_prompt_context(repo, store, ex, "invoke-subagent", &prompt)
         }
         "ExitPlanMode" => {
-            let dirty = project::working_changes(&repo.open_git()?)?;
+            let dirty = match repo.open_git()? {
+                Some(git) => project::working_changes(&git)?,
+                None => Vec::new(),
+            };
             let ctx = Ctx { repo, store };
             let diag = render::diagnostics(&ctx, None, None, Some(3_000))?;
             let mut lines = vec![format!(
@@ -1299,7 +1304,10 @@ pub fn session_start_summary(
 }
 
 pub fn watch_paths_for_repo(repo: &Repo, scan: &inventory::Scan) -> Vec<String> {
-    let mut watch: Vec<String> = vec![repo.git_dir.join("HEAD").display().to_string()];
+    let mut watch = Vec::new();
+    if let Some(git_dir) = &repo.git_dir {
+        watch.push(git_dir.join("HEAD").display().to_string());
+    }
     if let Some(cfg) = Config::find_path(&repo.root) {
         watch.push(cfg.display().to_string());
     } else {
@@ -1369,7 +1377,14 @@ pub fn check_edits_report(
     }
 
     let check_paths = if paths.is_empty() {
-        project::working_changes(&repo.open_git()?)?
+        match repo.open_git()? {
+            Some(git) => project::working_changes(&git)?,
+            None => store
+                .conn()
+                .prepare("SELECT path FROM files WHERE lang IS NOT NULL ORDER BY path")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?,
+        }
     } else {
         paths
             .iter()

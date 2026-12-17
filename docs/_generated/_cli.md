@@ -41,7 +41,7 @@ Repository code map: import graph, ranked skeletons, impact, ownership, co-chang
 
 ### **Options:**
 
-- `--root <PATH>` — Any path inside the git work tree to use (default: the current directory)
+- `--root <PATH>` — Any path inside the configured work tree to use (default: the current directory)
 - `--json` — Print JSON (the same schema as the MCP tools) instead of text
 
 ## `codemap init`

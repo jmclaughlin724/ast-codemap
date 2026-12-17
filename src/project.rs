@@ -349,7 +349,13 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
 }
 
 pub fn git_state(repo: &Repo) -> Result<GitState> {
-    let git = repo.open_git()?;
+    let Some(git) = repo.open_git()? else {
+        return Ok(GitState {
+            branch: None,
+            head: None,
+            changed_files: Vec::new(),
+        });
+    };
     let branch = git.head_name()?.map(|n| n.shorten().to_string());
     let head = git.head_id().ok().map(|id| id.shorten_or_id().to_string());
     Ok(GitState {
