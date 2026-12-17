@@ -335,6 +335,66 @@ fn post_edit_shell_deltas_preexisting_indirections() -> Result<()> {
 }
 
 #[test]
+fn post_edit_deltas_findings_of_files_only_the_sync_discovers() -> Result<()> {
+    let input = |cwd: &std::path::Path, tool: &str, id: &str| {
+        serde_json::json!({
+            "session_id": "sync-discovered-delta",
+            "transcript_path": "/t",
+            "cwd": cwd,
+            "hook_event_name": "PostToolUse",
+            "tool_name": tool,
+            "tool_input": {"command": "run-the-codemod"},
+            "tool_response": {},
+            "tool_use_id": id
+        })
+    };
+    let legacy = "import { gone } from \"./missing\";\nexport const legacy = gone;\n";
+    let touched = format!("{legacy}export const extra = 1;\n");
+    let broken = format!("{touched}import {{ n }} from \"./nope\";\nexport const more = n;\n");
+    let introduced_only = |f: &Fixture, tool: &str| -> Result<()> {
+        let Some(out) = f.claude_hook("post-edit", &input(f.repo.path(), tool, "new"))? else {
+            bail!("{tool}: a newly introduced unresolved import was not reported");
+        };
+        let text = serde_json::to_string(&out)?;
+        if !text.contains("./nope") || text.contains("./missing") {
+            bail!("{tool}: expected only the introduced finding: {text}");
+        }
+        Ok(())
+    };
+
+    let committed = typescript()?;
+    committed.write("src/legacy.ts", legacy)?;
+    committed.commit_all("Ada", "legacy")?;
+    committed.json::<serde_json::Value>(&["index"])?;
+    committed.write("src/legacy.ts", &touched)?;
+    committed.commit_all("Ada", "touched by the command")?;
+    if let Some(out) = committed.claude_hook(
+        "post-edit",
+        &input(committed.repo.path(), "Bash", "committed"),
+    )? {
+        bail!("a file the command committed re-reported its old findings: {out:?}");
+    }
+    committed.write("src/legacy.ts", &broken)?;
+    committed.commit_all("Ada", "broken by the command")?;
+    introduced_only(&committed, "Bash")?;
+
+    let plain = Fixture::new()?;
+    std::fs::remove_dir_all(plain.repo.path().join(".git"))?;
+    plain.write("src/legacy.ts", legacy)?;
+    plain.init()?;
+    plain.json::<serde_json::Value>(&["index"])?;
+    plain.write("src/legacy.ts", &touched)?;
+    if let Some(out) = plain.claude_hook(
+        "post-edit",
+        &input(plain.repo.path(), "mcp__codemod__run", "plain"),
+    )? {
+        bail!("a non-git file re-reported its old findings: {out:?}");
+    }
+    plain.write("src/legacy.ts", &broken)?;
+    introduced_only(&plain, "mcp__codemod__run")
+}
+
+#[test]
 fn post_edit_hooks_index_what_an_mcp_tool_wrote() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;

@@ -672,14 +672,17 @@ pub fn evaluate_post_edit(
     if let Some(git) = repo.open_git()? {
         candidate_rels.extend(project::working_changes(&git)?);
     }
-    let before_list: Vec<String> = candidate_rels.iter().cloned().collect();
-    let before_findings = if before_list.is_empty() {
-        Vec::new()
-    } else {
-        inventory::analyze_working_tree_paths(repo, store, ex, &before_list)?
-    };
-
-    let (_, _, synced_changed) = inventory::sync_tracking_changes(repo, store, ex)?;
+    let mut before_findings = Vec::new();
+    let (_, _, synced_changed) =
+        inventory::sync_tracking_changes(repo, store, ex, |unsynced, pending| {
+            let before_rels: BTreeSet<&String> = candidate_rels.iter().chain(pending).collect();
+            let before_list: Vec<String> = before_rels.into_iter().cloned().collect();
+            if !before_list.is_empty() {
+                before_findings =
+                    inventory::analyze_working_tree_paths(repo, unsynced, ex, &before_list)?;
+            }
+            Ok(())
+        })?;
     let mut inspect_rels = candidate_rels;
     for rel in synced_changed {
         inspect_rels.insert(rel);

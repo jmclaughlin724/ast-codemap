@@ -894,7 +894,7 @@ fn acquire_sync_lock(repo: &Repo) -> Result<std::fs::File> {
 }
 
 pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncReport, Scan)> {
-    let (report, scan, _) = sync_tracking_changes(repo, store, ex)?;
+    let (report, scan, _) = sync_tracking_changes(repo, store, ex, |_, _| Ok(()))?;
     Ok((report, scan))
 }
 
@@ -902,15 +902,17 @@ pub fn sync_tracking_changes(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
+    before_write: impl FnOnce(&Store, &[String]) -> Result<()>,
 ) -> Result<(SyncReport, Scan, Vec<String>)> {
     let _lock = acquire_sync_lock(repo)?;
-    sync_inner(repo, store, ex)
+    sync_inner(repo, store, ex, before_write)
 }
 
 fn sync_inner(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
+    before_write: impl FnOnce(&Store, &[String]) -> Result<()>,
 ) -> Result<(SyncReport, Scan, Vec<String>)> {
     repo::ensure_config_schema(&repo.root)?;
     let sync_dirty = get_meta(store.conn(), "sync_dirty")?.is_some();
@@ -1053,7 +1055,16 @@ fn sync_inner(
         ..SyncReport::default()
     };
     let mut touched_langs: HashSet<Lang> = HashSet::new();
-    let mut changed_paths: Vec<String> = Vec::new();
+    let mut changed_paths: Vec<String> = work
+        .iter()
+        .filter_map(|w| match w {
+            Work::TrackNonCode { rel, .. } | Work::Extract { rel, .. } => Some(rel.clone()),
+            Work::Touch { .. } | Work::Vanished(_) => None,
+        })
+        .collect();
+    changed_paths.sort();
+    changed_paths.dedup();
+    before_write(store, &changed_paths)?;
     let mut all_removed = removed.clone();
     let mut added_any = false;
     for lang in removed.iter().filter_map(|p| Lang::from_path(Path::new(p))) {
@@ -1082,7 +1093,6 @@ fn sync_inner(
                         if *is_new {
                             added_any = true;
                         }
-                        changed_paths.push(rel.clone());
                     }
                     Work::Vanished(rel) => {
                         tx.execute("DELETE FROM files WHERE path = ?1", [rel])?;
@@ -1102,7 +1112,6 @@ fn sync_inner(
                     } => {
                         write_file(tx, rel, *lang, *stamp, hash, extractor, x)?;
                         touched_langs.insert(*lang);
-                        changed_paths.push(rel.clone());
                         if *is_new {
                             added_any = true;
                         }
@@ -1262,8 +1271,6 @@ fn sync_inner(
             |r| r.get::<_, i64>(0),
         )?
         .try_into()?;
-    changed_paths.sort();
-    changed_paths.dedup();
     Ok((report, scan, changed_paths))
 }
 
