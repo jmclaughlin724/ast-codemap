@@ -3548,6 +3548,9 @@ pub fn analyze_proposed_edits(
             }
         }
 
+        if is_dedicated_test_path(&rel) {
+            continue;
+        }
         findings.extend(indirection_findings(
             conn,
             &lookup,
@@ -3555,9 +3558,6 @@ pub fn analyze_proposed_edits(
             &x.indirections,
             &imports,
         )?);
-        if is_dedicated_test_path(&rel) {
-            continue;
-        }
         let family = lang.family();
         let before = db_existing_symbol_keys(conn, &rel, family)?;
         let before_sym_keys = before.names;
@@ -3873,6 +3873,9 @@ pub fn analyze_working_tree_paths(
                 }),
             }
         }
+        if is_dedicated_test_path(rel) {
+            continue;
+        }
         findings.extend(indirection_findings(
             conn,
             &lookup,
@@ -3880,7 +3883,7 @@ pub fn analyze_working_tree_paths(
             &db_indirections(conn, file_id)?,
             &db_imports(conn, file_id)?,
         )?);
-        if generated || is_dedicated_test_path(rel) {
+        if generated {
             continue;
         }
         let head = head_symbols_for_path(repo, ex, &js_workspaces, rel, lang)?;

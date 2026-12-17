@@ -243,6 +243,36 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
 }
 
 #[test]
+fn post_edit_hook_ignores_preexisting_cycles_reexports_and_globs() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    f.write(
+        "src/a.ts",
+        "import { b } from \"./b\";\nimport * as namespace from \"./b\";\nexport { b } from \"./b\";\nexport const a = (): number => b;\nexport const namespaceView = namespace;\nexport function twice(): number {\n  return a() * 2;\n}\n",
+    )?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let path = root.join("src/a.ts");
+    f.write(
+        "src/a.ts",
+        "import { b } from \"./b\";\nimport * as namespace from \"./b\";\nexport { b } from \"./b\";\nexport const a = (): number => b;\nexport const namespaceView = namespace;\nexport function twice(): number {\n  return a() * 2;\n}\nexport const extra = 2;\n",
+    )?;
+    let input = serde_json::json!({
+        "session_id": "preexisting-findings",
+        "transcript_path": "/t",
+        "cwd": root,
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": path, "content": ""},
+        "tool_response": {},
+        "tool_use_id": "preexisting-findings-1"
+    });
+    if let Some(out) = f.claude_hook("post-edit", &input)? {
+        bail!("pre-existing findings were reported again: {out:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn post_edit_hook_indexes_what_a_shell_command_wrote() -> Result<()> {
     let f = typescript()?;
     f.json::<serde_json::Value>(&["index"])?;
@@ -266,6 +296,40 @@ fn post_edit_hook_indexes_what_a_shell_command_wrote() -> Result<()> {
     let index: serde_json::Value = f.json(&["index"])?;
     if index["index"]["extracted"] != 0 {
         bail!("the hook left src/from_shell.ts for the next command to index: {index}");
+    }
+    Ok(())
+}
+
+#[test]
+fn post_edit_shell_deltas_preexisting_indirections() -> Result<()> {
+    let f = typescript()?;
+    f.json::<serde_json::Value>(&["index"])?;
+    let input = |id: &str| {
+        serde_json::json!({
+            "session_id": "shell-indirection-delta",
+            "transcript_path": "/t",
+            "cwd": f.repo.path(),
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "write src/from_shell.ts"},
+            "tool_response": {},
+            "tool_use_id": id
+        })
+    };
+    f.write(
+        "src/from_shell.ts",
+        "export { query } from \"./db/query\";\n",
+    )?;
+    let first = f.claude_hook("post-edit", &input("shell-indirection-1"))?;
+    if first.is_none() {
+        bail!("new shell-written re-export was not reported");
+    }
+    f.write(
+        "src/from_shell.ts",
+        "export { query } from \"./db/query\";\nexport const extra = 1;\n",
+    )?;
+    if let Some(out) = f.claude_hook("post-edit", &input("shell-indirection-2"))? {
+        bail!("pre-existing shell-written re-export was reported again: {out:?}");
     }
     Ok(())
 }

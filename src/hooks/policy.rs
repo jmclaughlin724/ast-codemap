@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -11,7 +11,7 @@ use tower_lsp_server::gen_lsp_types::Diagnostic;
 
 use crate::{
     graph::Graph,
-    inventory::{self, CanonicalOwner, Extractors, FindingKind, Problem, ProposedFinding},
+    inventory::{self, CanonicalOwner, Extractors, FindingKind, ProposedFinding},
     lsp::{DiagnosticRelatedTarget, build_diagnostic},
     owners::LOCATIONS,
     project,
@@ -591,35 +591,94 @@ pub fn evaluate_pre_edit(
     })
 }
 
+fn finding_identity(finding: &ProposedFinding) -> String {
+    let path = &finding.path;
+    let rule = finding.rule_code();
+    match &finding.kind {
+        FindingKind::ParseError { reason } => format!("{rule}|{path}|{reason}"),
+        FindingKind::UnresolvedImport { specifier } => format!("{rule}|{path}|{specifier}"),
+        FindingKind::Boundary {
+            rule: name, target, ..
+        } => {
+            format!("{rule}|{path}|{name}|{target}")
+        }
+        FindingKind::Cycle { cycle } => {
+            let mut paths = cycle.clone();
+            paths.sort();
+            format!("{rule}|{}", paths.join("|"))
+        }
+        FindingKind::DuplicateSymbol { name, kind, .. }
+        | FindingKind::DuplicateBody { name, kind, .. } => {
+            format!("{rule}|{path}|{name}|{kind:?}")
+        }
+        FindingKind::SingleOwner {
+            rule: rule_name,
+            owner,
+            name: symbol_name,
+            kind,
+            ..
+        } => format!("{rule}|{path}|{rule_name}|{owner}|{symbol_name}|{kind:?}"),
+        FindingKind::IndirectImport { name, target, .. } => {
+            format!("{rule}|{path}|{name}|{target}")
+        }
+        FindingKind::PassThroughWrapper {
+            name,
+            callee,
+            target,
+        } => format!("{rule}|{path}|{name}|{callee}|{target}"),
+        FindingKind::ReExport {
+            name, specifier, ..
+        } => {
+            format!("{rule}|{path}|{name}|{specifier}")
+        }
+        FindingKind::GlobImport { specifier, .. } => format!("{rule}|{path}|{specifier}"),
+    }
+}
+
+fn introduced_findings(
+    before: Vec<ProposedFinding>,
+    after: Vec<ProposedFinding>,
+) -> Vec<ProposedFinding> {
+    let mut remaining: HashMap<String, usize> = HashMap::new();
+    for finding in before {
+        *remaining.entry(finding_identity(&finding)).or_default() += 1;
+    }
+    let mut introduced = Vec::new();
+    for finding in after {
+        let key = finding_identity(&finding);
+        if let Some(count) = remaining.get_mut(&key)
+            && *count > 0
+        {
+            *count -= 1;
+            continue;
+        }
+        introduced.push(finding);
+    }
+    introduced
+}
+
 pub fn evaluate_post_edit(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
     explicit_targets: &[PathBuf],
 ) -> Result<PostEditOutcome> {
-    let mut tracked_before: HashMap<String, HashMap<Problem, usize>> = HashMap::new();
-    let mut explicit_rels = BTreeSet::new();
+    let mut candidate_rels = BTreeSet::new();
     for file in explicit_targets {
         if let Some(rel) = repo.relative_or_uncreated(file) {
-            let counts = inventory::count_file_problems(store.conn(), repo, &rel)?;
-            tracked_before.insert(rel.clone(), counts);
-            explicit_rels.insert(rel);
+            candidate_rels.insert(rel);
         }
     }
-
-    let before_transitive: HashSet<(String, String, String)> =
-        if repo.config.has_transitive_boundaries() {
-            Graph::load(store.conn())?
-                .transitive_boundary_violations(&repo.config)
-                .into_iter()
-                .map(|v| (v.rule, v.from, v.to))
-                .collect()
-        } else {
-            HashSet::new()
-        };
+    candidate_rels.extend(project::working_changes(&repo.open_git()?)?);
+    let before_list: Vec<String> = candidate_rels.iter().cloned().collect();
+    let before_findings = if before_list.is_empty() {
+        Vec::new()
+    } else {
+        inventory::analyze_working_tree_paths(repo, store, ex, &before_list)?
+    };
 
     let (_, _, synced_changed) = inventory::sync_tracking_changes(repo, store, ex)?;
-    let mut inspect_rels = explicit_rels;
+    let mut inspect_rels = candidate_rels;
     for rel in synced_changed {
         inspect_rels.insert(rel);
     }
@@ -632,57 +691,7 @@ pub fn evaluate_post_edit(
 
     let inspect_list: Vec<String> = inspect_rels.into_iter().collect();
     let all_findings = inventory::analyze_working_tree_paths(repo, store, ex, &inspect_list)?;
-
-    let mut filtered = Vec::new();
-    for finding in all_findings {
-        match &finding.kind {
-            FindingKind::Boundary {
-                rule,
-                target,
-                chain,
-            } => {
-                if !chain.is_empty() {
-                    if before_transitive.contains(&(
-                        rule.clone(),
-                        finding.path.clone(),
-                        target.clone(),
-                    )) {
-                        continue;
-                    }
-                    filtered.push(finding);
-                    continue;
-                }
-                if let Some(before) = tracked_before.get_mut(&finding.path) {
-                    let key = Problem::Boundary {
-                        rule: rule.clone(),
-                        target: target.clone(),
-                    };
-                    if let Some(count) = before.get_mut(&key)
-                        && *count > 0
-                    {
-                        *count -= 1;
-                        continue;
-                    }
-                }
-                filtered.push(finding);
-            }
-            FindingKind::UnresolvedImport { specifier } => {
-                if let Some(before) = tracked_before.get_mut(&finding.path) {
-                    let key = Problem::Unresolved {
-                        specifier: specifier.clone(),
-                    };
-                    if let Some(count) = before.get_mut(&key)
-                        && *count > 0
-                    {
-                        *count -= 1;
-                        continue;
-                    }
-                }
-                filtered.push(finding);
-            }
-            _ => filtered.push(finding),
-        }
-    }
+    let filtered = introduced_findings(before_findings, all_findings);
 
     if filtered.is_empty() {
         return Ok(PostEditOutcome {
