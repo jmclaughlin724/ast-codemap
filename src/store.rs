@@ -86,6 +86,29 @@ impl Store {
         }
     }
 
+    pub fn open_snapshot(path: &Path) -> Result<Store> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let store = open_readonly_attempt(path, flags)
+            .with_context(|| format!("opening {} read-only", path.display()))?
+            .with_context(|| {
+                format!(
+                    "{} does not hold index schema {SCHEMA_VERSION}",
+                    path.display()
+                )
+            })?;
+        store
+            .conn
+            .execute_batch("BEGIN")
+            .context("starting the snapshot read transaction")?;
+        store
+            .conn
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .context("pinning the snapshot")?;
+        Ok(store)
+    }
+
     fn initialize(&mut self, path: &Path) -> Result<()> {
         let lock_path = path.with_extension("lock");
         let _lock = acquire_file_lock(&lock_path)?;
