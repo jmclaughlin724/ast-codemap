@@ -1841,18 +1841,22 @@ fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<
             stack
                 .at_entry(Path::new(&row.path), None)?
                 .matching_attributes(&mut outcome);
-            let mut explicit_true = false;
-            let mut explicit_false = false;
+            let mut attributes = [false, false];
             for m in outcome.iter_selected() {
+                let index = if m.assignment.name.as_str() == "linguist-generated" {
+                    0
+                } else {
+                    1
+                };
                 match m.assignment.state {
-                    StateRef::Set => explicit_true = true,
-                    StateRef::Value(v) if v.as_bstr() == "true" => explicit_true = true,
-                    StateRef::Unset => explicit_false = true,
-                    StateRef::Value(v) if v.as_bstr() == "false" => explicit_false = true,
+                    StateRef::Set => attributes[index] = true,
+                    StateRef::Value(v) if v.as_bstr() == "true" => attributes[index] = true,
+                    StateRef::Unset => attributes[index] = false,
+                    StateRef::Value(v) if v.as_bstr() == "false" => attributes[index] = false,
                     StateRef::Value(_) | StateRef::Unspecified => {}
                 }
             }
-            let generated = explicit_true && !explicit_false;
+            let generated = attributes.into_iter().any(|value| value);
             if generated != row.generated {
                 upd.execute(params![row.id, generated])?;
             }

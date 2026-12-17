@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -233,6 +233,11 @@ fn migrate_sqlite_renames(tx: &Transaction<'_>, renames: &[(String, String)]) ->
 const MAX_CAS_ATTEMPTS: usize = 3;
 
 pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
+    let lock_path = repo.db_path.with_extension("history.lock");
+    let lock = std::fs::File::create(&lock_path)
+        .with_context(|| format!("creating {}", lock_path.display()))?;
+    lock.lock()
+        .with_context(|| format!("locking {}", lock_path.display()))?;
     let mut git = repo.open_git()?;
     let head = match git.head_id() {
         Ok(id) => id.detach(),
@@ -453,7 +458,10 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
             });
         }
     }
-    Ok(HistoryReport::default())
+    bail!(
+        "history update for {} did not commit after {MAX_CAS_ATTEMPTS} compare-and-swap attempts",
+        repo.root.display()
+    )
 }
 
 pub fn degree(shared: i64, revs_a: i64, revs_b: i64) -> i64 {

@@ -69,8 +69,16 @@ fn lsp_server_answers_pulled_diagnostics_with_lsp_positions() -> Result<()> {
         })
         || unresolved["severity"] != 1
         || unresolved["source"] != "codemap"
+        || unresolved["code"] != "codemap/unresolved-import"
     {
         bail!("unexpected unresolved-import diagnostic: {unresolved}");
+    }
+    let boundary = items
+        .as_array()
+        .and_then(|array| array.iter().find(|item| item["message"] == VIEW_BOUNDARY))
+        .ok_or_else(|| anyhow!("missing the boundary diagnostic: {items}"))?;
+    if boundary["code"] != "codemap/boundary" {
+        bail!("unexpected boundary diagnostic: {boundary}");
     }
     let definition = client.request(
         3,

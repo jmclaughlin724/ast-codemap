@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use tower_lsp_server::gen_lsp_types::Diagnostic;
@@ -1320,6 +1320,21 @@ pub fn watch_paths_for_repo(repo: &Repo, scan: &inventory::Scan) -> Vec<String> 
     watch
 }
 
+fn validated_check_path(repo: &Repo, raw: &Path) -> Result<String> {
+    let abs = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        repo.root.join(raw)
+    };
+    repo.relative_or_uncreated(&abs).ok_or_else(|| {
+        anyhow!(
+            "{} is outside repository {}",
+            abs.display(),
+            repo.root.display()
+        )
+    })
+}
+
 pub fn check_edits_report(
     repo: &Repo,
     store: &mut Store,
@@ -1331,8 +1346,8 @@ pub fn check_edits_report(
     if !proposed.is_empty() {
         let checked_paths: Vec<String> = proposed
             .iter()
-            .filter_map(|(p, _)| repo.relative_or_uncreated(p))
-            .collect();
+            .map(|(path, _)| validated_check_path(repo, path))
+            .collect::<Result<_>>()?;
         let analysis = inventory::analyze_proposed_edits(repo, store, ex, proposed, &[])?;
         let diagnostics =
             findings_to_lsp_diagnostics(repo, &analysis.findings, &analysis.proposed_texts)?;
@@ -1359,16 +1374,8 @@ pub fn check_edits_report(
     } else {
         paths
             .iter()
-            .filter_map(|p| {
-                let raw = Path::new(p);
-                let abs = if raw.is_absolute() {
-                    raw.to_path_buf()
-                } else {
-                    repo.root.join(raw)
-                };
-                repo.relative_or_uncreated(&abs)
-            })
-            .collect()
+            .map(|path| validated_check_path(repo, Path::new(path)))
+            .collect::<Result<_>>()?
     };
     let findings = inventory::analyze_working_tree_paths(repo, store, ex, &check_paths)?;
     let empty_texts = HashMap::new();

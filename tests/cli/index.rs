@@ -363,7 +363,10 @@ fn code_links_to_non_code_files_with_owners_context_and_hooks() -> Result<()> {
         r#"{"name":"web","scripts":{"test":"vitest"}}"#,
     )?;
     f.write("package-lock.json", r#"{"lockfileVersion":3}"#)?;
-    f.write(".gitattributes", "package-lock.json linguist-generated\n")?;
+    f.write(
+        ".gitattributes",
+        "package-lock.json linguist-generated=true linguist-vendored=false\n",
+    )?;
     f.write(
         ".github/CODEOWNERS",
         "* @org/all\nglossary.md @org/docs\n/docs/ @org/domain-owners\n/db/ @org/data\n",

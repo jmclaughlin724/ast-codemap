@@ -67,9 +67,14 @@ fn file_diagnostics_with_store(
         .map(|p| {
             let range =
                 line_range(&text, p.line).ok_or_else(|| anyhow!("{rel} has no line {}", p.line))?;
+            let code = match &p.problem {
+                inventory::Problem::Unresolved { .. } => "codemap/unresolved-import",
+                inventory::Problem::Boundary { .. } => "codemap/boundary",
+            };
             Ok(Diagnostic {
                 range,
                 severity: Some(DiagnosticSeverity::Error),
+                code: Some(Code::String(code.to_string())),
                 source: Some("codemap".to_string()),
                 message: Message::String(p.problem.to_string()),
                 ..Default::default()
@@ -258,8 +263,11 @@ impl Backend {
         }
         match self.diagnostics(&uri).await {
             Ok(items) => {
-                let open = self.open.lock().await;
-                if open.get(&uri) == Some(&number) {
+                let current = {
+                    let open = self.open.lock().await;
+                    open.get(&uri) == Some(&number)
+                };
+                if current {
                     self.client.publish_diagnostics(uri, items, None).await;
                 }
             }
@@ -292,8 +300,11 @@ impl Backend {
             }
         }
         for (uri, number) in non_file {
-            let open = self.open.lock().await;
-            if open.get(&uri) == Some(&number) {
+            let current = {
+                let open = self.open.lock().await;
+                open.get(&uri) == Some(&number)
+            };
+            if current {
                 self.client.publish_diagnostics(uri, Vec::new(), None).await;
             }
         }
@@ -309,8 +320,11 @@ impl Backend {
                     };
                     match outcome {
                         Ok(items) => {
-                            let open = self.open.lock().await;
-                            if open.get(&uri) == Some(&number) {
+                            let current = {
+                                let open = self.open.lock().await;
+                                open.get(&uri) == Some(&number)
+                            };
+                            if current {
                                 self.client.publish_diagnostics(uri, items, None).await;
                             }
                         }
@@ -409,8 +423,10 @@ impl LanguageServer for Backend {
     async fn shutdown(&self) -> jsonrpc::Result<()> {
         self.shut_down.store(true, Ordering::Release);
         let push = self.support().await.is_some_and(|s| !s.pull);
-        let mut open = self.open.lock().await;
-        let uris = std::mem::take(&mut *open);
+        let uris = {
+            let mut open = self.open.lock().await;
+            std::mem::take(&mut *open)
+        };
         if push {
             for uri in uris.into_keys() {
                 self.client.publish_diagnostics(uri, Vec::new(), None).await;
@@ -436,8 +452,10 @@ impl LanguageServer for Backend {
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri;
         let push = self.support().await.is_some_and(|s| !s.pull);
-        let mut open = self.open.lock().await;
-        open.remove(&uri);
+        {
+            let mut open = self.open.lock().await;
+            open.remove(&uri);
+        }
         if push {
             self.client.publish_diagnostics(uri, Vec::new(), None).await;
         }

@@ -510,22 +510,26 @@ pub fn extract(
             .unwrap_or_default()
             .trim()
             .to_string();
+        let test_only = lang == Lang::Rust && rust_in_test_mod(node, src);
         let sym = Symbol {
             name: name.to_string(),
             kind,
             line: lines.line_of(tag.name_range.start),
             end_line: lines.line_of(tag.range.end.saturating_sub(1).max(tag.range.start)),
-            exported,
+            exported: exported && !test_only,
             signature,
-            body_hash: body_syntax.normalized_body_hash(
-                src,
-                tag.range.clone(),
-                tag.name_range.clone(),
-                kind,
-            ),
+            body_hash: if test_only {
+                String::new()
+            } else {
+                body_syntax.normalized_body_hash(
+                    src,
+                    tag.range.clone(),
+                    tag.name_range.clone(),
+                    kind,
+                )
+            },
         };
-        let include_in_skel = is_direct_declaration_member(lang, node)
-            && !(lang == Lang::Rust && rust_in_test_mod(node, src));
+        let include_in_skel = is_direct_declaration_member(lang, node) && !test_only;
         let key = (tag.name_range.start, tag.name_range.end);
         let replace = match by_name_span.get(&key) {
             None => true,
@@ -1737,6 +1741,18 @@ pub fn live_fn() {}
             bail!(
                 "rust_path_attr failed across intervening comments: {:?}",
                 x.rust_items
+            );
+        }
+        let test_symbol = x
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "should_not_leak")
+            .ok_or_else(|| anyhow::anyhow!("inline test symbol was not indexed"))?;
+        if test_symbol.exported || !test_symbol.body_hash.is_empty() {
+            bail!(
+                "inline test symbol participates in duplicate checks: exported={}, hash={}",
+                test_symbol.exported,
+                test_symbol.body_hash
             );
         }
         let skel = x.skeleton.as_deref().unwrap_or_default();

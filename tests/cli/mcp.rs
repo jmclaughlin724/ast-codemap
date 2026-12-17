@@ -304,6 +304,21 @@ fn mcp_survives_deleted_process_cwd() -> Result<()> {
 }
 
 #[test]
+fn cli_check_rejects_out_of_repository_paths() -> Result<()> {
+    let f = typescript()?;
+    f.json::<serde_json::Value>(&["index"])?;
+    let outside = tempfile::tempdir()?;
+    let outside_path = outside.path().join("outside.ts").display().to_string();
+    let output = f.codemap(&["check", "--json", &outside_path], "")?;
+    if output.status.success()
+        || !String::from_utf8_lossy(&output.stderr).contains("outside repository")
+    {
+        bail!("out-of-repository path was silently accepted: {output:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn cli_check_and_mcp_check_edits_and_hook_evaluate_emit_lsp_diagnostics_and_hook_json() -> Result<()>
 {
     let f = typescript()?;
