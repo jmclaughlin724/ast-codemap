@@ -2955,6 +2955,15 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
     if root_pkg_raw.contains("tsrs ") && root_pkg_raw.contains("--fast") {
         violations.push("package.json: `tsrs --fast` escape hatch disallowed".to_string());
     }
+    if root_pkg_raw
+        .split_whitespace()
+        .any(|token| token == "--no-ignore")
+    {
+        violations.push(
+            "package.json: bare `--no-ignore` walks dependency/build trees; use `--no-ignore=cli`"
+                .to_string(),
+        );
+    }
     let gitignore_raw = std::fs::read_to_string(root.join(".gitignore"))?;
     if !gitignore_raw.lines().any(|line| line.trim() == ".scratch/") {
         violations.push(".gitignore must ignore `.scratch/`".to_string());

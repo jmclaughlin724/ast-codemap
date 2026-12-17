@@ -13,7 +13,13 @@ const resolvedSrc = withBase(src);
 ---
 
 <figure class="not-prose my-6">
-  <div class={square ? "co-card mx-auto max-w-[540px] overflow-hidden p-2 sm:p-3" : "co-card overflow-hidden p-2 sm:p-3"}>
+  <div
+    class={
+      square
+        ? "co-card mx-auto max-w-[540px] overflow-hidden p-2 sm:p-3"
+        : "co-card overflow-hidden p-2 sm:p-3"
+    }
+  >
     <video
       src={resolvedSrc}
       data-cm-demo-video

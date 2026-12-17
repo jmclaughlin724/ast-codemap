@@ -15,10 +15,7 @@ const href = withBase(logo?.href ?? "/");
 const brandText = logo?.text ?? site.title ?? "ast-codemap";
 ---
 
-<a
-  href={href}
-  class="group inline-flex min-w-0 items-center gap-2.5 text-foreground no-underline"
->
+<a href={href} class="group inline-flex min-w-0 items-center gap-2.5 text-foreground no-underline">
   <svg
     viewBox="0 0 32 32"
     width="28"
@@ -28,15 +25,7 @@ const brandText = logo?.text ?? site.title ?? "ast-codemap";
     class="size-7 shrink-0"
   >
     <rect width="32" height="32" rx="8" fill="var(--mark)" />
-    <rect
-      x="0.5"
-      y="0.5"
-      width="31"
-      height="31"
-      rx="7.5"
-      stroke="#FFFFFF"
-      stroke-opacity="0.14"
-    />
+    <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" stroke="#FFFFFF" stroke-opacity="0.14" />
     <path
       d="M8.5 10.5 L14.5 16 L8.5 21.5"
       stroke="#FFFFFF"
@@ -63,7 +52,8 @@ const brandText = logo?.text ?? site.title ?? "ast-codemap";
     />
   </svg>
   <span class="truncate font-display text-[17px] font-[600] tracking-[-0.03em] text-foreground">
-    {brandText}<span class="sr-only"> home</span>
+    {brandText}
+    <span class="sr-only"> home</span>
   </span>
   {showVersion && (
     <span class="co-mono hidden rounded-[5px] bg-[rgb(from_var(--co-ink)_r_g_b/0.06)] px-1.5 py-0.5 text-[10.5px] text-dim sm:inline-block">

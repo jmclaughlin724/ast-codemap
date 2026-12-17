@@ -10,7 +10,7 @@ anyhow = "1.0.105"
 clap = { version = "4.6", features = ["derive"] }
 codemap = { package = "ast-codemap", path = ".." }
 globset = "0.4"
-oxc = { version = "0.162", default-features = false, features = [
+oxc = { version = "0.163", default-features = false, features = [
   "codegen",
   "isolated_declarations",
   "semantic",

@@ -69,16 +69,38 @@ const pairCount = COUNT.format(coupling.pairs);
       {sections.map((section) =>
         section.comparisons.map((comparison) => (
           <tr>
-            <td><strong>{section.task}</strong>: {section.truth}</td>
             <td>
-              {comparison === section.comparisons.at(-1) ? <strong><code>{comparison.candidate}</code></strong> : <code>{comparison.candidate}</code>}
+              <strong>{section.task}</strong>: {section.truth}
             </td>
-            <td><code>{COUNT.format(comparison.true_positives)} / {COUNT.format(comparison.oracle_count)}</code></td>
+            <td>
+              {comparison === section.comparisons.at(-1) ? (
+                <strong>
+                  <code>{comparison.candidate}</code>
+                </strong>
+              ) : (
+                <code>{comparison.candidate}</code>
+              )}
+            </td>
+            <td>
+              <code>
+                {COUNT.format(comparison.true_positives)} / {COUNT.format(comparison.oracle_count)}
+              </code>
+            </td>
             <td>{SHARE.format(measured(comparison.recall, `${comparison.candidate} recall`))}</td>
-            <td>{comparison.precision === null ? "returned nothing" : SHARE.format(comparison.precision)}</td>
+            <td>
+              {comparison.precision === null
+                ? "returned nothing"
+                : SHARE.format(comparison.precision)}
+            </td>
             <td>{COUNT.format(comparison.false_positives)}</td>
             <td>{COUNT.format(comparison.false_negatives)}</td>
-            <td>{comparison === section.comparisons.at(-1) ? <strong>{section.codemapTime}</strong> : "not timed"}</td>
+            <td>
+              {comparison === section.comparisons.at(-1) ? (
+                <strong>{section.codemapTime}</strong>
+              ) : (
+                "not timed"
+              )}
+            </td>
           </tr>
         )),
       )}
@@ -87,9 +109,9 @@ const pairCount = COUNT.format(coupling.pairs);
 </div>
 
 <p>
-  The co-change task has no oracle: its ground truth is the {pairCount} <code>.ts</code> ↔ <code>.sql</code> pairs that
-  the {COUNT.format(coupling.commits)}-commit history fixture plants, so its recall counts planted fixture pairs, not
-  oracle files.
+  The co-change task has no oracle: its ground truth is the {pairCount} <code>.ts</code> ↔{" "}
+  <code>.sql</code> pairs that the {COUNT.format(coupling.commits)}-commit history fixture plants,
+  so its recall counts planted fixture pairs, not oracle files.
 </p>
 
 <div class="blume-table-scroll" tabindex="0">
@@ -107,13 +129,25 @@ const pairCount = COUNT.format(coupling.pairs);
     </thead>
     <tbody>
       <tr>
-        <td><strong>05 Non-Code Co-Changes</strong>: {pairCount} planted fixture pairs</td>
-        <td><strong><code>codemap owners</code></strong></td>
-        <td><code>{COUNT.format(coupling.found_pairs)} / {pairCount}</code></td>
+        <td>
+          <strong>05 Non-Code Co-Changes</strong>: {pairCount} planted fixture pairs
+        </td>
+        <td>
+          <strong>
+            <code>codemap owners</code>
+          </strong>
+        </td>
+        <td>
+          <code>
+            {COUNT.format(coupling.found_pairs)} / {pairCount}
+          </code>
+        </td>
         <td>{PERCENT.format(coupling.recall_pct)}</td>
         <td>{COUNT.format(coupling.false_pairs)}</td>
         <td>{COUNT.format(coupling.pairs - coupling.found_pairs)}</td>
-        <td><strong>{MILLISECONDS.format(coupling.ownership_ms)}</strong> (render::ownership)</td>
+        <td>
+          <strong>{MILLISECONDS.format(coupling.ownership_ms)}</strong> (render::ownership)
+        </td>
       </tr>
     </tbody>
   </table>

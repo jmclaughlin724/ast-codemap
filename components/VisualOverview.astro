@@ -37,8 +37,7 @@ const idleStroke = (nodeId: string): string =>
   nodeId === "cm-vo-n-work" ? "var(--foreground)" : "var(--border)";
 const nodeStroke = (nodeId: string): string =>
   nodeId === selectedStage.hotNode ? "var(--brand)" : idleStroke(nodeId);
-const nodeStrokeWidth = (nodeId: string): string =>
-  nodeId === selectedStage.hotNode ? "2" : "1";
+const nodeStrokeWidth = (nodeId: string): string => (nodeId === selectedStage.hotNode ? "2" : "1");
 
 const dependents = oracle.transitive_dependents;
 const dependentsBaseline = bestBaseline(dependents.baselines, "transitive dependents");
@@ -91,7 +90,10 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
         </h2>
 
         <p class="co-body mt-4 max-w-[500px] text-[15px]">
-          ast-codemap is a local Rust + SQLite engine that absorbs TypeScript, JavaScript, Rust, Python, and Go ASTs, resolved imports, tests, manifests, CODEOWNERS, and git history. It pushes bounded structural briefings via hooks and serves 7 read-only Model Context Protocol (MCP) tools so agents skip grep loops and stop context rot.
+          ast-codemap is a local Rust + SQLite engine that absorbs TypeScript, JavaScript, Rust,
+          Python, and Go ASTs, resolved imports, tests, manifests, CODEOWNERS, and git history. It
+          pushes bounded structural briefings via hooks and serves 7 read-only Model Context
+          Protocol (MCP) tools so agents skip grep loops and stop context rot.
         </p>
 
         <div class="mt-6 flex flex-wrap items-center gap-2.5">
@@ -99,8 +101,12 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
             <span>Install in your agent</span>
             <span aria-hidden="true">&rarr;</span>
           </a>
-          <a href={howItWorksHref} class="co-btn co-btn-line">How it works</a>
-          <a href={benchmarksHref} class="co-btn co-btn-line">Benchmarks</a>
+          <a href={howItWorksHref} class="co-btn co-btn-line">
+            How it works
+          </a>
+          <a href={benchmarksHref} class="co-btn co-btn-line">
+            Benchmarks
+          </a>
           <button
             type="button"
             id="cm-vo-pause"
@@ -133,27 +139,50 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
           class="flex flex-1 flex-col"
         >
           <div class="flex items-center gap-2.5 border-b border-terminal-line px-4 py-3">
-            <span aria-hidden="true" class="co-mono text-[14px] text-brand">&gt;</span>
-            <span class="co-mono min-w-0 flex-1 truncate text-[13px] text-terminal-foreground" id="cm-vo-cmd" data-vo-query-fill="command">{selectedQuery.command}</span>
+            <span aria-hidden="true" class="co-mono text-[14px] text-brand">
+              &gt;
+            </span>
+            <span
+              class="co-mono min-w-0 flex-1 truncate text-[13px] text-terminal-foreground"
+              id="cm-vo-cmd"
+              data-vo-query-fill="command"
+            >
+              {selectedQuery.command}
+            </span>
             <span aria-hidden="true" class="co-caret h-3.5 w-[6px] shrink-0 bg-brand"></span>
           </div>
 
-          <div class="co-mono flex-1 space-y-1.5 px-4 py-4 text-[12.5px] leading-relaxed" id="cm-vo-out" aria-live="polite">
+          <div
+            class="co-mono flex-1 space-y-1.5 px-4 py-4 text-[12.5px] leading-relaxed"
+            id="cm-vo-out"
+            aria-live="polite"
+          >
             {selectedQuery.lines.map((line) => (
-              <p class:list={["m-0", lineClass[line.tone]]}>{linePrefix[line.tone]}{line.text}</p>
+              <p class:list={["m-0", lineClass[line.tone]]}>
+                {linePrefix[line.tone]}
+                {line.text}
+              </p>
             ))}
           </div>
         </div>
         {queries.map((query) => (
           <template data-vo-query-lines={query.id}>
             {query.lines.map((line) => (
-              <p class:list={["m-0", lineClass[line.tone]]}>{linePrefix[line.tone]}{line.text}</p>
+              <p class:list={["m-0", lineClass[line.tone]]}>
+                {linePrefix[line.tone]}
+                {line.text}
+              </p>
             ))}
           </template>
         ))}
 
         <div class="border-t border-terminal-line px-4 py-3">
-          <div class="flex flex-wrap gap-1.5" id="cm-vo-chips" role="tablist" aria-label="Sample codemap queries">
+          <div
+            class="flex flex-wrap gap-1.5"
+            id="cm-vo-chips"
+            role="tablist"
+            aria-label="Sample codemap queries"
+          >
             {queries.map((query) => (
               <button
                 type="button"
@@ -164,7 +193,9 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
                 data-vo-query={query.id}
                 data-command={query.command}
                 aria-selected={query.id === selectedQuery.id ? "true" : "false"}
-              >{query.chip}</button>
+              >
+                {query.chip}
+              </button>
             ))}
           </div>
           <p class="co-mono m-0 mt-2.5 text-[10.5px] text-terminal-muted" id="cm-vo-term-foot">
@@ -180,23 +211,36 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
       <div class="flex flex-col justify-between gap-2 p-5">
         <dt class="co-label flex items-center justify-between">
           <span>Blast Radius</span>
-          <span class="text-brand-ink">vs {COUNT.format(dependentsBaseline.true_positives)} / {COUNT.format(dependentsBaseline.oracle_count)} Grep</span>
+          <span class="text-brand-ink">
+            vs {COUNT.format(dependentsBaseline.true_positives)} /{" "}
+            {COUNT.format(dependentsBaseline.oracle_count)} Grep
+          </span>
         </dt>
         <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
-          {COUNT.format(dependents.codemap.true_positives)} / {COUNT.format(dependents.codemap.oracle_count)}
+          {COUNT.format(dependents.codemap.true_positives)} /{" "}
+          {COUNT.format(dependents.codemap.oracle_count)}
         </dd>
-        <dd class="m-0 text-[12.5px] text-muted-foreground">Dependents in the TypeScript {oracle.typescript_version} import graph; {COUNT.format(tests.true_positives)} / {COUNT.format(tests.oracle_count)} Jest test files; {COUNT.format(dependents.codemap.false_positives)} false hits</dd>
+        <dd class="m-0 text-[12.5px] text-muted-foreground">
+          Dependents in the TypeScript {oracle.typescript_version} import graph;{" "}
+          {COUNT.format(tests.true_positives)} / {COUNT.format(tests.oracle_count)} Jest test files;{" "}
+          {COUNT.format(dependents.codemap.false_positives)} false hits
+        </dd>
       </div>
 
       <div class="flex flex-col justify-between gap-2 p-5">
         <dt class="co-label flex items-center justify-between">
           <span>Context Footprint</span>
-          <span class="text-brand-ink">{hookTokens} tok &middot; {hookSize}</span>
+          <span class="text-brand-ink">
+            {hookTokens} tok &middot; {hookSize}
+          </span>
         </dt>
         <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
           {minTokenRatio}&times;&ndash;{maxTokenRatio}&times; fewer tokens
         </dd>
-        <dd class="m-0 text-[12.5px] text-muted-foreground">Compact MCP &amp; hook context vs raw grep/reads; {minReduction}%&ndash;{maxReduction}% lower agent session tokens</dd>
+        <dd class="m-0 text-[12.5px] text-muted-foreground">
+          Compact MCP &amp; hook context vs raw grep/reads; {minReduction}%&ndash;{maxReduction}%
+          lower agent session tokens
+        </dd>
       </div>
 
       <div class="flex flex-col justify-between gap-2 p-5">
@@ -207,18 +251,24 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
         <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
           {resyncLatency}
         </dd>
-        <dd class="m-0 text-[12.5px] text-muted-foreground">Stat check of the unchanged {corpus.repo} work tree (Criterion median)</dd>
+        <dd class="m-0 text-[12.5px] text-muted-foreground">
+          Stat check of the unchanged {corpus.repo} work tree (Criterion median)
+        </dd>
       </div>
 
       <div class="flex flex-col justify-between gap-2 p-5">
         <dt class="co-label flex items-center justify-between">
           <span>{agentCount}-Agent Savings</span>
-          <span class="text-brand-ink">{minSpeedup}&times;&ndash;{maxSpeedup}&times; faster</span>
+          <span class="text-brand-ink">
+            {minSpeedup}&times;&ndash;{maxSpeedup}&times; faster
+          </span>
         </dt>
         <dd class="m-0 font-display text-[30px] leading-none font-[560] tracking-[-0.04em] text-foreground">
           {minDeltaLabel} to {maxDeltaLabel}
         </dd>
-        <dd class="m-0 text-[12.5px] text-muted-foreground">Measured headless A/B session tokens across {agentCount} agents</dd>
+        <dd class="m-0 text-[12.5px] text-muted-foreground">
+          Measured headless A/B session tokens across {agentCount} agents
+        </dd>
       </div>
     </dl>
   </section>
@@ -264,7 +314,9 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
               data-default-value={stage.defaultMeasure?.value}
               data-default-bar-width={stage.defaultMeasure?.barWidth}
               data-default-note={stage.defaultNote}
-            >{stage.label}</button>
+            >
+              {stage.label}
+            </button>
           ))}
         </div>
       </div>
@@ -276,85 +328,355 @@ const maxSpeedup = MULTIPLE.format(Math.max(...speedups));
         tabindex="0"
         class="co-dots overflow-x-auto rounded-[12px] bg-background/60 p-3 shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.07)]"
       >
-        <svg viewBox="0 0 760 228" class="block h-auto w-full min-w-[580px]" role="img" aria-label="Agent turn trace comparing Glob/Grep detours against ast-codemap direct graph query">
-          <text x="12" y="20" class="cm-svg-mono" fill="var(--dim)">WITHOUT CODEMAP · GLOB / GREP / READ</text>
-          <text x="748" y="20" text-anchor="end" class="cm-svg-mono" fill="var(--warning)" id="cm-vo-t-def" data-vo-stage-fill="default-title">{selectedStage.defaultTitle}</text>
+        <svg
+          viewBox="0 0 760 228"
+          class="block h-auto w-full min-w-[580px]"
+          role="img"
+          aria-label="Agent turn trace comparing Glob/Grep detours against ast-codemap direct graph query"
+        >
+          <text x="12" y="20" class="cm-svg-mono" fill="var(--dim)">
+            WITHOUT CODEMAP · GLOB / GREP / READ
+          </text>
+          <text
+            x="748"
+            y="20"
+            text-anchor="end"
+            class="cm-svg-mono"
+            fill="var(--warning)"
+            id="cm-vo-t-def"
+            data-vo-stage-fill="default-title"
+          >
+            {selectedStage.defaultTitle}
+          </text>
 
-          <path d="M148 64 H206" fill="none" stroke="var(--foreground)" stroke-opacity="0.28" stroke-width="1.4" stroke-dasharray="4 4" />
-          <path d="M356 54 H390 V46 H420" fill="none" stroke="var(--warning)" stroke-width="1.5" stroke-dasharray="4 4" />
-          <path d="M356 74 H390 V84 H420" fill="none" stroke="var(--foreground)" stroke-opacity="0.28" stroke-width="1.3" stroke-dasharray="4 4" />
-          <path d="M568 46 H600 V64 H618" fill="none" stroke="var(--warning)" stroke-width="1.4" stroke-dasharray="4 4" />
+          <path
+            d="M148 64 H206"
+            fill="none"
+            stroke="var(--foreground)"
+            stroke-opacity="0.28"
+            stroke-width="1.4"
+            stroke-dasharray="4 4"
+          />
+          <path
+            d="M356 54 H390 V46 H420"
+            fill="none"
+            stroke="var(--warning)"
+            stroke-width="1.5"
+            stroke-dasharray="4 4"
+          />
+          <path
+            d="M356 74 H390 V84 H420"
+            fill="none"
+            stroke="var(--foreground)"
+            stroke-opacity="0.28"
+            stroke-width="1.3"
+            stroke-dasharray="4 4"
+          />
+          <path
+            d="M568 46 H600 V64 H618"
+            fill="none"
+            stroke="var(--warning)"
+            stroke-width="1.4"
+            stroke-dasharray="4 4"
+          />
 
-          <rect x="12" y="36" width="136" height="56" rx="10" fill="var(--popover)" stroke="var(--border)" />
-          <text x="80" y="60" text-anchor="middle" class="cm-svg-t">Edit Prompt</text>
-          <text x="80" y="77" text-anchor="middle" class="cm-svg-s">Guess pattern</text>
+          <rect
+            x="12"
+            y="36"
+            width="136"
+            height="56"
+            rx="10"
+            fill="var(--popover)"
+            stroke="var(--border)"
+          />
+          <text x="80" y="60" text-anchor="middle" class="cm-svg-t">
+            Edit Prompt
+          </text>
+          <text x="80" y="77" text-anchor="middle" class="cm-svg-s">
+            Guess pattern
+          </text>
 
-          <rect x="206" y="36" width="150" height="56" rx="10" fill="var(--popover)" stroke="var(--border)" />
-          <text x="281" y="60" text-anchor="middle" class="cm-svg-t">Glob &amp; Grep</text>
-          <text x="281" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-n2" data-vo-stage-fill="default-search">{selectedStage.defaultSearch}</text>
+          <rect
+            x="206"
+            y="36"
+            width="150"
+            height="56"
+            rx="10"
+            fill="var(--popover)"
+            stroke="var(--border)"
+          />
+          <text x="281" y="60" text-anchor="middle" class="cm-svg-t">
+            Glob &amp; Grep
+          </text>
+          <text
+            x="281"
+            y="77"
+            text-anchor="middle"
+            class="cm-svg-s"
+            id="cm-vo-def-n2"
+            data-vo-stage-fill="default-search"
+          >
+            {selectedStage.defaultSearch}
+          </text>
 
-          <rect x="420" y="29" width="148" height="32" rx="7" fill="var(--card)" stroke="var(--warning)" stroke-dasharray="3 3" />
-          <text x="494" y="49" text-anchor="middle" class="cm-svg-mono" fill="var(--foreground)" id="cm-vo-def-fp" data-vo-stage-fill="default-false-positives">{selectedStage.defaultFalsePositives}</text>
+          <rect
+            x="420"
+            y="29"
+            width="148"
+            height="32"
+            rx="7"
+            fill="var(--card)"
+            stroke="var(--warning)"
+            stroke-dasharray="3 3"
+          />
+          <text
+            x="494"
+            y="49"
+            text-anchor="middle"
+            class="cm-svg-mono"
+            fill="var(--foreground)"
+            id="cm-vo-def-fp"
+            data-vo-stage-fill="default-false-positives"
+          >
+            {selectedStage.defaultFalsePositives}
+          </text>
 
-          <rect x="420" y="68" width="148" height="32" rx="7" fill="var(--card)" stroke="var(--border)" stroke-dasharray="3 3" />
-          <text x="494" y="88" text-anchor="middle" class="cm-svg-mono" fill="var(--muted-foreground)" id="cm-vo-def-fn" data-vo-stage-fill="default-false-negatives">{selectedStage.defaultFalseNegatives}</text>
+          <rect
+            x="420"
+            y="68"
+            width="148"
+            height="32"
+            rx="7"
+            fill="var(--card)"
+            stroke="var(--border)"
+            stroke-dasharray="3 3"
+          />
+          <text
+            x="494"
+            y="88"
+            text-anchor="middle"
+            class="cm-svg-mono"
+            fill="var(--muted-foreground)"
+            id="cm-vo-def-fn"
+            data-vo-stage-fill="default-false-negatives"
+          >
+            {selectedStage.defaultFalseNegatives}
+          </text>
 
-          <rect x="618" y="36" width="130" height="56" rx="10" fill="var(--popover)" stroke="var(--warning)" />
-          <text x="683" y="60" text-anchor="middle" class="cm-svg-t" id="cm-vo-def-out" data-vo-stage-fill="default-outcome">{selectedStage.defaultOutcome}</text>
-          <text x="683" y="77" text-anchor="middle" class="cm-svg-s" id="cm-vo-def-sub" data-vo-stage-fill="default-outcome-detail">{selectedStage.defaultOutcomeDetail}</text>
+          <rect
+            x="618"
+            y="36"
+            width="130"
+            height="56"
+            rx="10"
+            fill="var(--popover)"
+            stroke="var(--warning)"
+          />
+          <text
+            x="683"
+            y="60"
+            text-anchor="middle"
+            class="cm-svg-t"
+            id="cm-vo-def-out"
+            data-vo-stage-fill="default-outcome"
+          >
+            {selectedStage.defaultOutcome}
+          </text>
+          <text
+            x="683"
+            y="77"
+            text-anchor="middle"
+            class="cm-svg-s"
+            id="cm-vo-def-sub"
+            data-vo-stage-fill="default-outcome-detail"
+          >
+            {selectedStage.defaultOutcomeDetail}
+          </text>
 
           <line x1="12" y1="114" x2="748" y2="114" stroke="var(--border)" />
 
-          <text x="12" y="136" class="cm-svg-mono" fill="var(--brand-ink)">WITH CODEMAP · AST + SQLITE GRAPH</text>
-          <text x="748" y="136" text-anchor="end" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-t-cm" data-vo-stage-fill="codemap-title">{selectedStage.codemapTitle}</text>
+          <text x="12" y="136" class="cm-svg-mono" fill="var(--brand-ink)">
+            WITH CODEMAP · AST + SQLITE GRAPH
+          </text>
+          <text
+            x="748"
+            y="136"
+            text-anchor="end"
+            class="cm-svg-mono"
+            fill="var(--brand-ink)"
+            id="cm-vo-t-cm"
+            data-vo-stage-fill="codemap-title"
+          >
+            {selectedStage.codemapTitle}
+          </text>
 
-          <path d="M148 182 H206" fill="none" stroke="var(--foreground)" stroke-opacity="0.4" stroke-width="1.6" />
+          <path
+            d="M148 182 H206"
+            fill="none"
+            stroke="var(--foreground)"
+            stroke-opacity="0.4"
+            stroke-width="1.6"
+          />
           <path d="M356 182 H414" fill="none" stroke="var(--brand)" stroke-width="1.8" />
           <path d="M564 182 H618" fill="none" stroke="var(--brand)" stroke-width="1.8" />
-          <path d="M148 182 H618" fill="none" stroke="var(--brand)" stroke-width="2" stroke-dasharray="6 26" class="co-travel" />
+          <path
+            d="M148 182 H618"
+            fill="none"
+            stroke="var(--brand)"
+            stroke-width="2"
+            stroke-dasharray="6 26"
+            class="co-travel"
+          />
 
-          <rect x="12" y="152" width="136" height="60" rx="10" fill="var(--popover)" stroke={nodeStroke("cm-vo-n-work")} stroke-width={nodeStrokeWidth("cm-vo-n-work")} id="cm-vo-n-work" data-vo-node data-idle-stroke={idleStroke("cm-vo-n-work")} />
-          <text x="80" y="176" text-anchor="middle" class="cm-svg-t">Work Tree</text>
-          <text x="80" y="194" text-anchor="middle" class="cm-svg-s">mtime {resyncLatency}</text>
+          <rect
+            x="12"
+            y="152"
+            width="136"
+            height="60"
+            rx="10"
+            fill="var(--popover)"
+            stroke={nodeStroke("cm-vo-n-work")}
+            stroke-width={nodeStrokeWidth("cm-vo-n-work")}
+            id="cm-vo-n-work"
+            data-vo-node
+            data-idle-stroke={idleStroke("cm-vo-n-work")}
+          />
+          <text x="80" y="176" text-anchor="middle" class="cm-svg-t">
+            Work Tree
+          </text>
+          <text x="80" y="194" text-anchor="middle" class="cm-svg-s">
+            mtime {resyncLatency}
+          </text>
 
-          <rect x="206" y="152" width="150" height="60" rx="10" fill="var(--popover)" stroke={nodeStroke("cm-vo-n-parse")} stroke-width={nodeStrokeWidth("cm-vo-n-parse")} id="cm-vo-n-parse" data-vo-node data-idle-stroke={idleStroke("cm-vo-n-parse")} />
-          <text x="281" y="176" text-anchor="middle" class="cm-svg-t">AST + gix</text>
-          <text x="281" y="194" text-anchor="middle" class="cm-svg-s">oxc · tree-sitter</text>
+          <rect
+            x="206"
+            y="152"
+            width="150"
+            height="60"
+            rx="10"
+            fill="var(--popover)"
+            stroke={nodeStroke("cm-vo-n-parse")}
+            stroke-width={nodeStrokeWidth("cm-vo-n-parse")}
+            id="cm-vo-n-parse"
+            data-vo-node
+            data-idle-stroke={idleStroke("cm-vo-n-parse")}
+          />
+          <text x="281" y="176" text-anchor="middle" class="cm-svg-t">
+            AST + gix
+          </text>
+          <text x="281" y="194" text-anchor="middle" class="cm-svg-s">
+            oxc · tree-sitter
+          </text>
 
-          <rect x="414" y="152" width="150" height="60" rx="10" fill="var(--popover)" stroke={nodeStroke("cm-vo-n-db")} stroke-width={nodeStrokeWidth("cm-vo-n-db")} id="cm-vo-n-db" data-vo-node data-idle-stroke={idleStroke("cm-vo-n-db")} />
-          <text x="489" y="176" text-anchor="middle" class="cm-svg-t">SQLite WAL</text>
-          <text x="489" y="194" text-anchor="middle" class="cm-svg-s">PageRank · barrels</text>
+          <rect
+            x="414"
+            y="152"
+            width="150"
+            height="60"
+            rx="10"
+            fill="var(--popover)"
+            stroke={nodeStroke("cm-vo-n-db")}
+            stroke-width={nodeStrokeWidth("cm-vo-n-db")}
+            id="cm-vo-n-db"
+            data-vo-node
+            data-idle-stroke={idleStroke("cm-vo-n-db")}
+          />
+          <text x="489" y="176" text-anchor="middle" class="cm-svg-t">
+            SQLite WAL
+          </text>
+          <text x="489" y="194" text-anchor="middle" class="cm-svg-s">
+            PageRank · barrels
+          </text>
 
-          <rect x="618" y="152" width="130" height="60" rx="10" fill="var(--popover)" stroke={nodeStroke("cm-vo-n-out")} stroke-width={nodeStrokeWidth("cm-vo-n-out")} id="cm-vo-n-out" data-vo-node data-idle-stroke={idleStroke("cm-vo-n-out")} />
+          <rect
+            x="618"
+            y="152"
+            width="130"
+            height="60"
+            rx="10"
+            fill="var(--popover)"
+            stroke={nodeStroke("cm-vo-n-out")}
+            stroke-width={nodeStrokeWidth("cm-vo-n-out")}
+            id="cm-vo-n-out"
+            data-vo-node
+            data-idle-stroke={idleStroke("cm-vo-n-out")}
+          />
           <rect x="626" y="160" width="6" height="6" fill="var(--success)" />
-          <text x="685" y="177" text-anchor="middle" class="cm-svg-t" id="cm-vo-cm-out" data-vo-stage-fill="codemap-outcome">{selectedStage.codemapOutcome}</text>
-          <text x="685" y="195" text-anchor="middle" class="cm-svg-mono" fill="var(--brand-ink)" id="cm-vo-cm-sub" data-vo-stage-fill="codemap-outcome-detail">{selectedStage.codemapOutcomeDetail}</text>
+          <text
+            x="685"
+            y="177"
+            text-anchor="middle"
+            class="cm-svg-t"
+            id="cm-vo-cm-out"
+            data-vo-stage-fill="codemap-outcome"
+          >
+            {selectedStage.codemapOutcome}
+          </text>
+          <text
+            x="685"
+            y="195"
+            text-anchor="middle"
+            class="cm-svg-mono"
+            fill="var(--brand-ink)"
+            id="cm-vo-cm-sub"
+            data-vo-stage-fill="codemap-outcome-detail"
+          >
+            {selectedStage.codemapOutcomeDetail}
+          </text>
         </svg>
       </div>
     </div>
 
     <div class="flex flex-col justify-between gap-5 rounded-[18px] bg-panel p-6 text-panel-foreground lg:col-span-4">
       <p class="co-label m-0 flex items-center justify-between text-panel-foreground/60">
-        <span id="cm-vo-stage-kicker" data-vo-stage-fill="kicker">{selectedStage.kicker}</span>
-        <span class="tracking-normal normal-case" id="cm-vo-stage-lat" data-vo-stage-fill="latency">{selectedStage.latency}</span>
+        <span id="cm-vo-stage-kicker" data-vo-stage-fill="kicker">
+          {selectedStage.kicker}
+        </span>
+        <span class="tracking-normal normal-case" id="cm-vo-stage-lat" data-vo-stage-fill="latency">
+          {selectedStage.latency}
+        </span>
       </p>
 
       <div>
-        <p class="m-0 font-display text-[44px] leading-none font-[560] tracking-[-0.045em] text-panel-foreground" id="cm-vo-stage-big" data-vo-stage-fill="headline">{selectedStage.headline}</p>
-        <p class="m-0 mt-2 text-[14px] leading-relaxed text-panel-foreground/75" id="cm-vo-stage-cm-note" data-vo-stage-fill="codemap-note">{selectedStage.codemapNote}</p>
+        <p
+          class="m-0 font-display text-[44px] leading-none font-[560] tracking-[-0.045em] text-panel-foreground"
+          id="cm-vo-stage-big"
+          data-vo-stage-fill="headline"
+        >
+          {selectedStage.headline}
+        </p>
+        <p
+          class="m-0 mt-2 text-[14px] leading-relaxed text-panel-foreground/75"
+          id="cm-vo-stage-cm-note"
+          data-vo-stage-fill="codemap-note"
+        >
+          {selectedStage.codemapNote}
+        </p>
       </div>
 
       <div class="space-y-2 border-t border-white/15 pt-4">
         <div id="cm-vo-stage-def-measure" class="space-y-2">
           <div class="flex items-center justify-between text-[12px]">
             <span class="co-mono text-panel-foreground/60">Default Glob/Grep</span>
-            <span class="co-mono text-warning" id="cm-vo-stage-def-val">{selectedMeasure.value}</span>
+            <span class="co-mono text-warning" id="cm-vo-stage-def-val">
+              {selectedMeasure.value}
+            </span>
           </div>
           <div class="h-1.5 overflow-hidden rounded-full bg-white/12">
-            <div id="cm-vo-stage-def-bar" class="h-full bg-warning transition-[width] duration-500" style={`width:${selectedMeasure.barWidth}`}></div>
+            <div
+              id="cm-vo-stage-def-bar"
+              class="h-full bg-warning transition-[width] duration-500"
+              style={`width:${selectedMeasure.barWidth}`}
+            ></div>
           </div>
         </div>
-        <p class="m-0 text-[12px] leading-snug text-panel-foreground/60" id="cm-vo-stage-def-note" data-vo-stage-fill="default-note">{selectedStage.defaultNote}</p>
+        <p
+          class="m-0 text-[12px] leading-snug text-panel-foreground/60"
+          id="cm-vo-stage-def-note"
+          data-vo-stage-fill="default-note"
+        >
+          {selectedStage.defaultNote}
+        </p>
       </div>
     </div>
   </section>

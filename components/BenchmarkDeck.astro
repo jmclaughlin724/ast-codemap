@@ -45,7 +45,10 @@ const micro = microRows();
 ---
 
 <div class="cm-rl-bd not-prose my-6 grid gap-5" id="cm-bd-root">
-  <section class="co-card grid gap-5 p-5 sm:p-6" aria-label="Interactive head-to-head accuracy benchmark">
+  <section
+    class="co-card grid gap-5 p-5 sm:p-6"
+    aria-label="Interactive head-to-head accuracy benchmark"
+  >
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <p class="co-label m-0 flex items-center gap-2">
@@ -77,7 +80,9 @@ const micro = microRows();
             data-codemap-score={task.withCodemap.score}
             data-codemap-description={task.withCodemap.description}
             data-codemap-bar-width={PERCENT.format(barPercent(task.withCodemap.pct, 2))}
-          >{task.label}</button>
+          >
+            {task.label}
+          </button>
         ))}
       </div>
     </div>
@@ -92,8 +97,17 @@ const micro = microRows();
       >
         {gridLines.map((line) => (
           <Fragment>
-            <line x1="48" y1={line.y} x2="884" y2={line.y} class="axis-line" stroke-dasharray={line.pct === 0 ? "0" : "3 4"} />
-            <text x="40" y={line.y + 4} text-anchor="end" class="axis-t">{line.pct}%</text>
+            <line
+              x1="48"
+              y1={line.y}
+              x2="884"
+              y2={line.y}
+              class="axis-line"
+              stroke-dasharray={line.pct === 0 ? "0" : "3 4"}
+            />
+            <text x="40" y={line.y + 4} text-anchor="end" class="axis-t">
+              {line.pct}%
+            </text>
           </Fragment>
         ))}
         {bars.map((bar) => (
@@ -105,11 +119,42 @@ const micro = microRows();
             aria-pressed={bar.task.id === selectedTask.id ? "true" : "false"}
           >
             <rect x={bar.x} y="10" width="150" height="208" rx="10" class="bar-bg" />
-            <text x={bar.x + 75} y="204" text-anchor="middle" class="cat-t">{bar.task.short}</text>
-            <rect x={bar.x + 22} y={chartBaseY - bar.defaultHeight} width="42" height={bar.defaultHeight} rx="4" fill="var(--muted-foreground)" fill-opacity="0.55" />
-            <text x={bar.x + 43} y={chartBaseY - bar.defaultHeight - 6} text-anchor="middle" class="val-def">{PERCENT.format(bar.task.withoutCodemap.pct)}</text>
-            <rect x={bar.x + 82} y={chartBaseY - bar.codemapHeight} width="42" height={bar.codemapHeight} rx="4" fill="var(--brand)" />
-            <text x={bar.x + 103} y={chartBaseY - bar.codemapHeight - 6} text-anchor="middle" class="val-cm">{PERCENT.format(bar.task.withCodemap.pct)}</text>
+            <text x={bar.x + 75} y="204" text-anchor="middle" class="cat-t">
+              {bar.task.short}
+            </text>
+            <rect
+              x={bar.x + 22}
+              y={chartBaseY - bar.defaultHeight}
+              width="42"
+              height={bar.defaultHeight}
+              rx="4"
+              fill="var(--muted-foreground)"
+              fill-opacity="0.55"
+            />
+            <text
+              x={bar.x + 43}
+              y={chartBaseY - bar.defaultHeight - 6}
+              text-anchor="middle"
+              class="val-def"
+            >
+              {PERCENT.format(bar.task.withoutCodemap.pct)}
+            </text>
+            <rect
+              x={bar.x + 82}
+              y={chartBaseY - bar.codemapHeight}
+              width="42"
+              height={bar.codemapHeight}
+              rx="4"
+              fill="var(--brand)"
+            />
+            <text
+              x={bar.x + 103}
+              y={chartBaseY - bar.codemapHeight - 6}
+              text-anchor="middle"
+              class="val-cm"
+            >
+              {PERCENT.format(bar.task.withCodemap.pct)}
+            </text>
           </g>
         ))}
       </svg>
@@ -124,17 +169,37 @@ const micro = microRows();
       <article class="flex flex-col justify-between gap-4 p-5">
         <div class="flex items-baseline justify-between gap-3">
           <span class="co-label">Default Agent &middot; Glob / Grep / Read</span>
-          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-muted-foreground" id="cm-bd-def-f1" data-bd-task-fill="default-score">{selectedTask.withoutCodemap.score}</strong>
+          <strong
+            class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-muted-foreground"
+            id="cm-bd-def-f1"
+            data-bd-task-fill="default-score"
+          >
+            {selectedTask.withoutCodemap.score}
+          </strong>
         </div>
-        <p class="co-body m-0 text-[13.5px]" id="cm-bd-def-desc" data-bd-task-fill="default-description">{selectedTask.withoutCodemap.description}</p>
+        <p
+          class="co-body m-0 text-[13.5px]"
+          id="cm-bd-def-desc"
+          data-bd-task-fill="default-description"
+        >
+          {selectedTask.withoutCodemap.description}
+        </p>
         <div class="h-1.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
-          <div id="cm-bd-def-bar" class="h-full bg-foreground/50 transition-[width] duration-500" data-bd-task-width="default-bar-width" style={`width:${PERCENT.format(barPercent(selectedTask.withoutCodemap.pct, 2))}`}></div>
+          <div
+            id="cm-bd-def-bar"
+            class="h-full bg-foreground/50 transition-[width] duration-500"
+            data-bd-task-width="default-bar-width"
+            style={`width:${PERCENT.format(barPercent(selectedTask.withoutCodemap.pct, 2))}`}
+          ></div>
         </div>
         {tasks.map((task) => (
           <div data-bd-task-stats={task.id} class:list={[{ hidden: task.id !== selectedTask.id }]}>
             <dl class="m-0 grid grid-cols-3 gap-3 border-t border-border pt-3">
               {task.withoutCodemap.stats.map((stat) => (
-                <div><dt>{stat.label}</dt><dd>{stat.value}</dd></div>
+                <div>
+                  <dt>{stat.label}</dt>
+                  <dd>{stat.value}</dd>
+                </div>
               ))}
             </dl>
           </div>
@@ -143,18 +208,40 @@ const micro = microRows();
 
       <article class="flex flex-col justify-between gap-4 bg-panel! p-5 text-panel-foreground">
         <div class="flex items-baseline justify-between gap-3">
-          <span class="co-label text-panel-foreground/65">With ast-codemap &middot; AST + SQLite</span>
-          <strong class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-panel-foreground" id="cm-bd-cm-f1" data-bd-task-fill="codemap-score">{selectedTask.withCodemap.score}</strong>
+          <span class="co-label text-panel-foreground/65">
+            With ast-codemap &middot; AST + SQLite
+          </span>
+          <strong
+            class="font-display text-[28px] leading-none font-[560] tracking-[-0.04em] text-panel-foreground"
+            id="cm-bd-cm-f1"
+            data-bd-task-fill="codemap-score"
+          >
+            {selectedTask.withCodemap.score}
+          </strong>
         </div>
-        <p class="m-0 text-[13.5px] leading-relaxed text-panel-foreground/80" id="cm-bd-cm-desc" data-bd-task-fill="codemap-description">{selectedTask.withCodemap.description}</p>
+        <p
+          class="m-0 text-[13.5px] leading-relaxed text-panel-foreground/80"
+          id="cm-bd-cm-desc"
+          data-bd-task-fill="codemap-description"
+        >
+          {selectedTask.withCodemap.description}
+        </p>
         <div class="h-1.5 overflow-hidden rounded-full bg-white/15">
-          <div id="cm-bd-cm-bar" class="h-full bg-brand transition-[width] duration-500" data-bd-task-width="codemap-bar-width" style={`width:${PERCENT.format(barPercent(selectedTask.withCodemap.pct, 2))}`}></div>
+          <div
+            id="cm-bd-cm-bar"
+            class="h-full bg-brand transition-[width] duration-500"
+            data-bd-task-width="codemap-bar-width"
+            style={`width:${PERCENT.format(barPercent(selectedTask.withCodemap.pct, 2))}`}
+          ></div>
         </div>
         {tasks.map((task) => (
           <div data-bd-task-stats={task.id} class:list={[{ hidden: task.id !== selectedTask.id }]}>
             <dl class="m-0 grid grid-cols-3 gap-3 border-t border-white/15 pt-3">
               {task.withCodemap.stats.map((stat) => (
-                <div><dt>{stat.label}</dt><dd>{stat.value}</dd></div>
+                <div>
+                  <dt>{stat.label}</dt>
+                  <dd>{stat.value}</dd>
+                </div>
               ))}
             </dl>
           </div>
@@ -163,7 +250,10 @@ const micro = microRows();
     </div>
   </section>
 
-  <section class="co-card grid gap-5 p-5 sm:p-6" aria-label="Context footprint tokens, bytes delivered, and headless AI agent consumption">
+  <section
+    class="co-card grid gap-5 p-5 sm:p-6"
+    aria-label="Context footprint tokens, bytes delivered, and headless AI agent consumption"
+  >
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div>
         <p class="co-label m-0 flex items-center gap-2">
@@ -181,19 +271,29 @@ const micro = microRows();
         {footprint.rows.map((row) => (
           <div class="grid gap-2.5 p-4 sm:grid-cols-[196px_1fr] sm:items-center sm:gap-4">
             <div>
-              <strong class="block font-display text-[14.5px] font-[600] text-foreground">{row.title}</strong>
+              <strong class="block font-display text-[14.5px] font-[600] text-foreground">
+                {row.title}
+              </strong>
               <span class="co-mono text-[11px] text-brand-ink">{row.ratio}</span>
             </div>
             <div class="space-y-2">
               <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
                 <span class="text-muted-foreground">{row.defaultLabel}</span>
-                <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
-                <output class="co-mono whitespace-nowrap text-right text-foreground">{row.defaultValue}</output>
+                <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
+                  <span class="block h-full bg-foreground/55" style="width: 100%"></span>
+                </div>
+                <output class="co-mono whitespace-nowrap text-right text-foreground">
+                  {row.defaultValue}
+                </output>
               </div>
               <div class="grid grid-cols-[112px_1fr_148px] items-center gap-2.5 text-[12px] sm:grid-cols-[128px_1fr_164px]">
                 <span class="text-muted-foreground">{row.codemapLabel}</span>
-                <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand" style={`width:${row.codemapBarWidth}`}></span></div>
-                <output class="co-mono whitespace-nowrap text-right text-brand-ink">{row.codemapValue}</output>
+                <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
+                  <span class="block h-full bg-brand" style={`width:${row.codemapBarWidth}`}></span>
+                </div>
+                <output class="co-mono whitespace-nowrap text-right text-brand-ink">
+                  {row.codemapValue}
+                </output>
               </div>
             </div>
           </div>
@@ -207,8 +307,13 @@ const micro = microRows();
               <span class="co-dot-brand" aria-hidden="true"></span>
               <span>Headless AI Agent Token Consumption</span>
             </p>
-            <p class="m-0 mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground" id="cm-bd-headless-note">
-              Measured live across isolated headless runs (native Glob/Grep/Read vs. ast-codemap MCP + hooks). Total includes cached prompt turns; Fresh isolates new context + output tokens.
+            <p
+              class="m-0 mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground"
+              id="cm-bd-headless-note"
+            >
+              Measured live across isolated headless runs (native Glob/Grep/Read vs. ast-codemap MCP
+              + hooks). Total includes cached prompt turns; Fresh isolates new context + output
+              tokens.
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
@@ -227,7 +332,9 @@ const micro = microRows();
                   tabindex={tab.id === selectedTaskTab.id ? 0 : -1}
                   data-bd-htask={tab.id}
                   aria-selected={tab.id === selectedTaskTab.id ? "true" : "false"}
-                >{tab.label}</button>
+                >
+                  {tab.label}
+                </button>
               ))}
             </div>
             <div
@@ -245,7 +352,9 @@ const micro = microRows();
                   tabindex={tab.id === selectedMetricTab.id ? 0 : -1}
                   data-bd-hmetric={tab.id}
                   aria-selected={tab.id === selectedMetricTab.id ? "true" : "false"}
-                >{tab.label}</button>
+                >
+                  {tab.label}
+                </button>
               ))}
             </div>
           </div>
@@ -256,79 +365,135 @@ const micro = microRows();
           role="tabpanel"
           aria-labelledby={`cm-bd-htask-tab-${selectedTaskTab.id} cm-bd-hmetric-tab-${selectedMetricTab.id}`}
         >
-        {panels.map((panel) => (
-          <div
-            data-bd-hpanel-task={panel.task}
-            data-bd-hpanel-metric={panel.metric}
-            class:list={[{ hidden: panel.task !== selectedTaskTab.id || panel.metric !== selectedMetricTab.id }]}
-          >
+          {panels.map((panel) => (
             <div
+              data-bd-hpanel-task={panel.task}
+              data-bd-hpanel-metric={panel.metric}
               class:list={[
-                "co-hairgrid mt-4 grid-cols-1",
-                panel.cards.length % 2 === 0 && "lg:grid-cols-2",
+                {
+                  hidden:
+                    panel.task !== selectedTaskTab.id || panel.metric !== selectedMetricTab.id,
+                },
               ]}
             >
-              {panel.cards.map((card) => (
-                <article class="flex flex-col justify-between gap-3 p-4">
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="flex items-center gap-2.5">
-                      <img src={card.logo} alt="" width="20" height="20" data-no-zoom class="size-5 shrink-0" />
-                      <div>
-                        <strong class="block font-display text-[14px] leading-tight font-[600] text-foreground">{card.name}</strong>
-                        <span class="co-mono text-[10.5px] text-muted-foreground">{card.subtitle}</span>
+              <div
+                class:list={[
+                  "co-hairgrid mt-4 grid-cols-1",
+                  panel.cards.length % 2 === 0 && "lg:grid-cols-2",
+                ]}
+              >
+                {panel.cards.map((card) => (
+                  <article class="flex flex-col justify-between gap-3 p-4">
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="flex items-center gap-2.5">
+                        <img
+                          src={card.logo}
+                          alt=""
+                          width="20"
+                          height="20"
+                          data-no-zoom
+                          class="size-5 shrink-0"
+                        />
+                        <div>
+                          <strong class="block font-display text-[14px] leading-tight font-[600] text-foreground">
+                            {card.name}
+                          </strong>
+                          <span class="co-mono text-[10.5px] text-muted-foreground">
+                            {card.subtitle}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                    {card.kind === "quota" ? (
-                      <span class="co-mono rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]">{card.badge}</span>
-                    ) : (
-                      <span class:list={["co-mono whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium", card.saved ? "text-brand-ink bg-[rgb(from_var(--brand)_r_g_b/0.12)]" : "text-muted-foreground bg-[rgb(from_var(--co-ink)_r_g_b/0.06)]"]}>{card.badge}</span>
-                    )}
-                  </div>
-                  {card.kind === "quota" ? (
-                    <div class="space-y-2">
-                      <div class="grid grid-cols-[106px_1fr_110px] items-center gap-2 text-[11.5px]">
-                        <span class="text-muted-foreground">Without ast-codemap</span>
-                        <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55" style="width:100%"></span></div>
-                        <output class="co-mono whitespace-nowrap text-right text-foreground">{card.defaultTokens}</output>
-                      </div>
-                      <p class="m-0 text-[11.5px] text-muted-foreground">
-                        {card.note}
-                        {" Select "}
-                        {tabChoice.formatToParts(card.completeTabs).map((part) =>
-                          part.type === "element" ? <strong>{part.value}</strong> : part.value,
-                        )}
-                        {` for full ${card.name} A/B numbers.`}
-                      </p>
-                    </div>
-                  ) : (
-                    <div class="space-y-2">
-                      <div class="grid grid-cols-[106px_1fr_118px] items-center gap-2 text-[11.5px]">
-                        <span class="text-muted-foreground">Without ast-codemap</span>
-                        <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-foreground/55 transition-[width] duration-300" style={`width:${card.defaultBarWidth}`}></span></div>
-                        <output class="co-mono whitespace-nowrap text-right text-foreground">{card.defaultTokens} <span class="text-muted-foreground">· {card.defaultSeconds}</span></output>
-                      </div>
-                      <div class="grid grid-cols-[106px_1fr_118px] items-center gap-2 text-[11.5px]">
-                        <span class="text-muted-foreground">With ast-codemap</span>
-                        <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><span class="block h-full bg-brand transition-[width] duration-300" style={`width:${card.codemapBarWidth}`}></span></div>
-                        <output class="co-mono whitespace-nowrap text-right text-brand-ink">{card.codemapTokens} <span class="text-muted-foreground">· {card.codemapSeconds}</span></output>
-                      </div>
-                      <dl class="m-0 grid grid-cols-3 gap-2 border-t border-border pt-2.5 text-[11px]">
-                        {card.breakdown.map((stat) => (
-                          <div><dt>{stat.label}</dt><dd class="!text-[11.5px] text-foreground">{stat.value}</dd></div>
-                        ))}
-                      </dl>
-                      {card.footnote === undefined ? (
-                        <p class="m-0 pt-0.5 co-mono text-[10.5px] text-muted-foreground">{card.turns}</p>
+                      {card.kind === "quota" ? (
+                        <span class="co-mono rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]">
+                          {card.badge}
+                        </span>
                       ) : (
-                        <p class="m-0 pt-0.5 text-[11px] leading-snug text-muted-foreground">{card.footnote}</p>
+                        <span
+                          class:list={[
+                            "co-mono whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium",
+                            card.saved
+                              ? "text-brand-ink bg-[rgb(from_var(--brand)_r_g_b/0.12)]"
+                              : "text-muted-foreground bg-[rgb(from_var(--co-ink)_r_g_b/0.06)]",
+                          ]}
+                        >
+                          {card.badge}
+                        </span>
                       )}
                     </div>
-                  )}
-                </article>
-              ))}
+                    {card.kind === "quota" ? (
+                      <div class="space-y-2">
+                        <div class="grid grid-cols-[106px_1fr_110px] items-center gap-2 text-[11.5px]">
+                          <span class="text-muted-foreground">Without ast-codemap</span>
+                          <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
+                            <span class="block h-full bg-foreground/55" style="width: 100%"></span>
+                          </div>
+                          <output class="co-mono whitespace-nowrap text-right text-foreground">
+                            {card.defaultTokens}
+                          </output>
+                        </div>
+                        <p class="m-0 text-[11.5px] text-muted-foreground">
+                          {card.note}
+                          {" Select "}
+                          {tabChoice
+                            .formatToParts(card.completeTabs)
+                            .map((part) =>
+                              part.type === "element" ? <strong>{part.value}</strong> : part.value,
+                            )}
+                          {` for full ${card.name} A/B numbers.`}
+                        </p>
+                      </div>
+                    ) : (
+                      <div class="space-y-2">
+                        <div class="grid grid-cols-[106px_1fr_118px] items-center gap-2 text-[11.5px]">
+                          <span class="text-muted-foreground">Without ast-codemap</span>
+                          <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
+                            <span
+                              class="block h-full bg-foreground/55 transition-[width] duration-300"
+                              style={`width:${card.defaultBarWidth}`}
+                            ></span>
+                          </div>
+                          <output class="co-mono whitespace-nowrap text-right text-foreground">
+                            {card.defaultTokens}{" "}
+                            <span class="text-muted-foreground">· {card.defaultSeconds}</span>
+                          </output>
+                        </div>
+                        <div class="grid grid-cols-[106px_1fr_118px] items-center gap-2 text-[11.5px]">
+                          <span class="text-muted-foreground">With ast-codemap</span>
+                          <div class="h-2 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
+                            <span
+                              class="block h-full bg-brand transition-[width] duration-300"
+                              style={`width:${card.codemapBarWidth}`}
+                            ></span>
+                          </div>
+                          <output class="co-mono whitespace-nowrap text-right text-brand-ink">
+                            {card.codemapTokens}{" "}
+                            <span class="text-muted-foreground">· {card.codemapSeconds}</span>
+                          </output>
+                        </div>
+                        <dl class="m-0 grid grid-cols-3 gap-2 border-t border-border pt-2.5 text-[11px]">
+                          {card.breakdown.map((stat) => (
+                            <div>
+                              <dt>{stat.label}</dt>
+                              <dd class="!text-[11.5px] text-foreground">{stat.value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                        {card.footnote === undefined ? (
+                          <p class="m-0 pt-0.5 co-mono text-[10.5px] text-muted-foreground">
+                            {card.turns}
+                          </p>
+                        ) : (
+                          <p class="m-0 pt-0.5 text-[11px] leading-snug text-muted-foreground">
+                            {card.footnote}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
         </div>
       </div>
     </div>
@@ -346,7 +511,9 @@ const micro = microRows();
         </h3>
       </div>
       <div class="w-full max-w-[300px]">
-        <label class="sr-only" for="cm-bd-filter">Filter Criterion benchmarks</label>
+        <label class="sr-only" for="cm-bd-filter">
+          Filter Criterion benchmarks
+        </label>
         <input
           class="co-field w-full"
           id="cm-bd-filter"
@@ -359,9 +526,18 @@ const micro = microRows();
       {micro.map((row) => (
         <div data-bd-micro={row.search}>
           <div class="grid items-center gap-2 sm:grid-cols-[230px_1fr_72px] sm:gap-3">
-            <div><code class="co-mono text-[12px] font-medium text-foreground">{row.name}</code></div>
-            <div class="h-2.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]"><div class="h-full rounded-full transition-[width] duration-300" style={`width:${row.barWidth};background:${row.fast ? "var(--brand)" : "var(--foreground)"}`}></div></div>
-            <output class="co-mono text-right text-[12px] font-medium text-brand-ink">{row.latency}</output>
+            <div>
+              <code class="co-mono text-[12px] font-medium text-foreground">{row.name}</code>
+            </div>
+            <div class="h-2.5 overflow-hidden rounded-full bg-[rgb(from_var(--co-ink)_r_g_b/0.08)]">
+              <div
+                class="h-full rounded-full transition-[width] duration-300"
+                style={`width:${row.barWidth};background:${row.fast ? "var(--brand)" : "var(--foreground)"}`}
+              ></div>
+            </div>
+            <output class="co-mono text-right text-[12px] font-medium text-brand-ink">
+              {row.latency}
+            </output>
           </div>
         </div>
       ))}
@@ -370,20 +546,52 @@ const micro = microRows();
 </div>
 
 <style is:global>
-  .cm-rl-bd .bar-group { cursor: pointer; }
-  .cm-rl-bd .bar-bg { fill: transparent; stroke: transparent; stroke-width: 1.2; transition: fill 0.2s, stroke 0.2s; }
+  .cm-rl-bd .bar-group {
+    cursor: pointer;
+  }
+  .cm-rl-bd .bar-bg {
+    fill: transparent;
+    stroke: transparent;
+    stroke-width: 1.2;
+    transition:
+      fill 0.2s,
+      stroke 0.2s;
+  }
   .cm-rl-bd .bar-group:hover .bar-bg,
   .cm-rl-bd .bar-group.is-sel .bar-bg {
     fill: rgb(from var(--co-ink) r g b / 0.04);
     stroke: var(--brand);
   }
-  .cm-rl-bd .axis-line { stroke: var(--border); stroke-width: 1; }
-  .cm-rl-bd .axis-t { font: 500 10.5px/1 var(--blume-font-mono); fill: var(--dim); }
-  .cm-rl-bd .cat-t { font: 600 12px/1 var(--blume-font-display); fill: var(--foreground); }
-  .cm-rl-bd .val-def { font: 500 11px/1 var(--blume-font-mono); fill: var(--muted-foreground); }
-  .cm-rl-bd .val-cm { font: 600 11px/1 var(--blume-font-mono); fill: var(--brand-ink); }
-  .cm-rl-bd dl dt { font: 500 10px/1.2 var(--blume-font-mono); text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.78; }
-  .cm-rl-bd dl dd { margin: 4px 0 0; font: 600 13.5px/1.2 var(--blume-font-mono); }
+  .cm-rl-bd .axis-line {
+    stroke: var(--border);
+    stroke-width: 1;
+  }
+  .cm-rl-bd .axis-t {
+    font: 500 10.5px/1 var(--blume-font-mono);
+    fill: var(--dim);
+  }
+  .cm-rl-bd .cat-t {
+    font: 600 12px/1 var(--blume-font-display);
+    fill: var(--foreground);
+  }
+  .cm-rl-bd .val-def {
+    font: 500 11px/1 var(--blume-font-mono);
+    fill: var(--muted-foreground);
+  }
+  .cm-rl-bd .val-cm {
+    font: 600 11px/1 var(--blume-font-mono);
+    fill: var(--brand-ink);
+  }
+  .cm-rl-bd dl dt {
+    font: 500 10px/1.2 var(--blume-font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    opacity: 0.78;
+  }
+  .cm-rl-bd dl dd {
+    margin: 4px 0 0;
+    font: 600 13.5px/1.2 var(--blume-font-mono);
+  }
 </style>
 
 <script src="./scripts/benchmark-deck.client.ts"></script>

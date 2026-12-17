@@ -31,7 +31,9 @@ const table = agentRunTable(agent);
     <tbody>
       {table.rows.map((row) => (
         <tr>
-          <td><strong>{row.task}</strong></td>
+          <td>
+            <strong>{row.task}</strong>
+          </td>
           <td>{row.strong ? <strong>{row.mode}</strong> : row.mode}</td>
           <td>{row.uncached}</td>
           <td>{row.cached}</td>

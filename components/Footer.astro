@@ -62,16 +62,14 @@ const platforms = [
 ];
 ---
 
-<footer
-  class="not-prose mx-auto w-full max-w-[1280px] px-4 pt-10 pb-8 md:px-6"
-  data-blume-footer
->
+<footer class="not-prose mx-auto w-full max-w-[1280px] px-4 pt-10 pb-8 md:px-6" data-blume-footer>
   <div class="grid gap-3 md:grid-cols-6 lg:grid-cols-12">
     <div class="co-card flex flex-col justify-between gap-8 p-6 md:col-span-3 lg:col-span-4">
       <div>
         <Logo site={{ title: "ast-codemap" }} showVersion={false} />
         <p class="co-body mt-3 max-w-[300px]">
-          Local Rust + SQLite context engine: indexes AST imports, symbols, tests, manifests, CODEOWNERS, and git history to stop agent context rot.
+          Local Rust + SQLite context engine: indexes AST imports, symbols, tests, manifests,
+          CODEOWNERS, and git history to stop agent context rot.
         </p>
       </div>
       <div class="flex flex-wrap gap-2">
@@ -108,9 +106,14 @@ const platforms = [
       <div>
         <div class="co-mono flex items-center justify-between gap-2 rounded-lg bg-background px-3.5 py-2.5 text-[12.5px] text-foreground shadow-[inset_0_0_0_1px_rgb(from_var(--co-ink)_r_g_b/0.08)]">
           <span class="flex min-w-0 items-center truncate">
-            <span class="mr-2 text-brand" aria-hidden="true">&rsaquo;</span>
+            <span class="mr-2 text-brand" aria-hidden="true">
+              &rsaquo;
+            </span>
             <span class="truncate">cargo install ast-codemap</span>
-            <span aria-hidden="true" class="co-caret ml-1 inline-block h-3.5 w-[6px] shrink-0 bg-brand"></span>
+            <span
+              aria-hidden="true"
+              class="co-caret ml-1 inline-block h-3.5 w-[6px] shrink-0 bg-brand"
+            ></span>
           </span>
           <button
             type="button"
@@ -121,10 +124,38 @@ const platforms = [
           </button>
         </div>
         <ul class="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px]">
-          <li><a href={withBase("/llms.txt")} class="text-muted-foreground transition-colors hover:text-foreground">llms.txt &nearr;</a></li>
-          <li><a href={withBase("/llms-full.txt")} class="text-muted-foreground transition-colors hover:text-foreground">llms-full.txt &nearr;</a></li>
-          <li><a href={withBase("/skill.md")} class="text-muted-foreground transition-colors hover:text-foreground">skill.md &nearr;</a></li>
-          <li><a href={withBase("/openapi.json")} class="text-muted-foreground transition-colors hover:text-foreground">openapi.json &nearr;</a></li>
+          <li>
+            <a
+              href={withBase("/llms.txt")}
+              class="text-muted-foreground transition-colors hover:text-foreground"
+            >
+              llms.txt &nearr;
+            </a>
+          </li>
+          <li>
+            <a
+              href={withBase("/llms-full.txt")}
+              class="text-muted-foreground transition-colors hover:text-foreground"
+            >
+              llms-full.txt &nearr;
+            </a>
+          </li>
+          <li>
+            <a
+              href={withBase("/skill.md")}
+              class="text-muted-foreground transition-colors hover:text-foreground"
+            >
+              skill.md &nearr;
+            </a>
+          </li>
+          <li>
+            <a
+              href={withBase("/openapi.json")}
+              class="text-muted-foreground transition-colors hover:text-foreground"
+            >
+              openapi.json &nearr;
+            </a>
+          </li>
         </ul>
       </div>
     </div>
@@ -144,7 +175,12 @@ const platforms = [
               class="group -mx-2 flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-[13px] text-panel-foreground/90 no-underline transition-colors hover:bg-white/10 hover:text-panel-foreground"
             >
               <span class="truncate">{p.label}</span>
-              <span class="text-brand opacity-70 transition-opacity group-hover:opacity-100" aria-hidden="true">&darr;</span>
+              <span
+                class="text-brand opacity-70 transition-opacity group-hover:opacity-100"
+                aria-hidden="true"
+              >
+                &darr;
+              </span>
             </a>
           </li>
         ))}
@@ -184,7 +220,9 @@ const platforms = [
     </nav>
 
     <div class="co-label flex flex-col gap-2 px-1 pt-2 sm:flex-row sm:items-center sm:justify-between md:col-span-6 lg:col-span-12">
-      {copyright !== undefined && <p class="m-0">{resolveLocalizable(copyright, Astro.props.locale)}</p>}
+      {copyright !== undefined && (
+        <p class="m-0">{resolveLocalizable(copyright, Astro.props.locale)}</p>
+      )}
     </div>
   </div>
 </footer>

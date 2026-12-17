@@ -16,25 +16,45 @@ const agents = measuredAgents(report);
     </thead>
     <tbody>
       <tr>
-        <td><strong>Toolchain &amp; build</strong></td>
-        <td>The Rust toolchain <code>rust-toolchain.toml</code> pins, <code>release</code> profile as <code>Cargo.toml</code> sets it</td>
+        <td>
+          <strong>Toolchain &amp; build</strong>
+        </td>
+        <td>
+          The Rust toolchain <code>rust-toolchain.toml</code> pins, <code>release</code> profile as{" "}
+          <code>Cargo.toml</code> sets it
+        </td>
       </tr>
       <tr>
-        <td><strong>Benchmark harnesses</strong></td>
-        <td><code>examples/agent_vs_codemap.rs</code>, <code>scripts/bench-headless-agents.mts</code>, Criterion (<code>benches/codemap.rs</code>)</td>
+        <td>
+          <strong>Benchmark harnesses</strong>
+        </td>
+        <td>
+          <code>examples/agent_vs_codemap.rs</code>, <code>scripts/bench-headless-agents.mts</code>,
+          Criterion (<code>benches/codemap.rs</code>)
+        </td>
       </tr>
       <tr>
-        <td><strong>Payload tokenizer</strong></td>
-        <td><code>js-tiktoken</code>: {report.payloads.tokenizer}</td>
+        <td>
+          <strong>Payload tokenizer</strong>
+        </td>
+        <td>
+          <code>js-tiktoken</code>: {report.payloads.tokenizer}
+        </td>
       </tr>
       <tr>
-        <td><strong>Headless agents tested</strong></td>
+        <td>
+          <strong>Headless agents tested</strong>
+        </td>
         <td>
           <ul>
             {agents.map((agent) => (
               <li>
-                {`${agent.name} `}<code>{agent.cli_version}</code>
-                {agent.model !== undefined && <Fragment> (<code>{agent.model}</code>)</Fragment>}
+                {`${agent.name} `}
+                <code>{agent.cli_version}</code>
+                {agent.model !== undefined && (
+                  <Fragment>
+                    (<code>{agent.model}</code>)</Fragment>
+                )}
               </li>
             ))}
           </ul>
@@ -42,21 +62,37 @@ const agents = measuredAgents(report);
       </tr>
       {report.codemap !== undefined && (
         <tr>
-          <td><strong>Headless benchmark binary</strong></td>
-          <td><code>{report.codemap.version}</code></td>
+          <td>
+            <strong>Headless benchmark binary</strong>
+          </td>
+          <td>
+            <code>{report.codemap.version}</code>
+          </td>
         </tr>
       )}
       <tr>
-        <td><strong>Agent report written</strong></td>
-        <td><code>{report.generated_at}</code></td>
+        <td>
+          <strong>Agent report written</strong>
+        </td>
+        <td>
+          <code>{report.generated_at}</code>
+        </td>
       </tr>
       <tr>
-        <td><strong>Primary corpus</strong></td>
-        <td><code>{widgets.corpus.repo}</code> at pinned commit <code>{widgets.corpus.commit}</code></td>
+        <td>
+          <strong>Primary corpus</strong>
+        </td>
+        <td>
+          <code>{widgets.corpus.repo}</code> at pinned commit <code>{widgets.corpus.commit}</code>
+        </td>
       </tr>
       <tr>
-        <td><strong>Secondary corpus</strong></td>
-        <td>A generated {COUNT.format(widgets.coupling.commits)}-commit <code>history-fixture</code></td>
+        <td>
+          <strong>Secondary corpus</strong>
+        </td>
+        <td>
+          A generated {COUNT.format(widgets.coupling.commits)}-commit <code>history-fixture</code>
+        </td>
       </tr>
     </tbody>
   </table>

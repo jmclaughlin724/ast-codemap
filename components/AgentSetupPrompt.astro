@@ -116,7 +116,9 @@ const initial = AGENTS[0];
   data-cm-prompt-root
   data-cm-uid={uid}
 >
-  {AGENTS.map((agent) => <template data-cm-prompt-text={agent.id}>{agent.prompt}</template>)}
+  {AGENTS.map((agent) => (
+    <template data-cm-prompt-text={agent.id}>{agent.prompt}</template>
+  ))}
 
   <div class="flex flex-wrap items-start justify-between gap-4">
     <div class="min-w-0 flex-1">
@@ -128,15 +130,12 @@ const initial = AGENTS[0];
         Copy the setup prompt for your coding agent
       </p>
       <p class="co-body m-0 mt-1.5 max-w-[62ch] text-[14px]">
-        Select your coding agent below to copy a tailored prompt that installs the codemap binary, enables its user-level integration, and initializes your repository.
+        Select your coding agent below to copy a tailored prompt that installs the codemap binary,
+        enables its user-level integration, and initializes your repository.
       </p>
     </div>
 
-    <button
-      type="button"
-      data-cm-prompt-copy
-      class="co-btn co-btn-ink shrink-0"
-    >
+    <button type="button" data-cm-prompt-copy class="co-btn co-btn-ink shrink-0">
       <img
         src={initial.icon}
         alt=""
@@ -180,11 +179,7 @@ const initial = AGENTS[0];
     </button>
   </div>
 
-  <div
-    role="tablist"
-    aria-label="Choose coding agent"
-    class="mt-4 flex flex-wrap gap-2"
-  >
+  <div role="tablist" aria-label="Choose coding agent" class="mt-4 flex flex-wrap gap-2">
     {AGENTS.map((agent, idx) => (
       <button
         type="button"
@@ -245,9 +240,7 @@ const initial = AGENTS[0];
         <span data-cm-prompt-summary-label>View {initial.shortName} prompt text</span>
       </summary>
 
-      <div
-        class="mt-3 overflow-hidden rounded-[12px] border border-terminal-line bg-terminal text-terminal-foreground shadow-[0_18px_40px_-28px_rgb(0_0_0/0.55)]"
-      >
+      <div class="mt-3 overflow-hidden rounded-[12px] border border-terminal-line bg-terminal text-terminal-foreground shadow-[0_18px_40px_-28px_rgb(0_0_0/0.55)]">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-terminal-line px-4 py-2">
           <span class="co-mono inline-flex min-w-0 items-center gap-2 text-[11.5px] text-terminal-foreground">
             <img
@@ -259,7 +252,9 @@ const initial = AGENTS[0];
               data-cm-prompt-term-icon
               class="pointer-events-none size-3.5 shrink-0 select-none"
             />
-            <span class="truncate" data-cm-prompt-file>{initial.file}</span>
+            <span class="truncate" data-cm-prompt-file>
+              {initial.file}
+            </span>
           </span>
           <div class="flex items-center gap-3">
             <span class="co-mono hidden text-[11px] text-terminal-muted sm:inline">
@@ -280,7 +275,9 @@ const initial = AGENTS[0];
           class="co-mono max-h-[280px] overflow-auto px-4 py-3.5 text-[12.5px] leading-[1.68] whitespace-pre-wrap text-terminal-foreground"
           tabindex="0"
           aria-label="Copyable AI agent setup prompt text"
-        >{initial.prompt}</section>
+        >
+          {initial.prompt}
+        </section>
       </div>
     </details>
   </div>
@@ -297,7 +294,9 @@ const initial = AGENTS[0];
   }
   .cm-agent-prompt .cm-agent-tab[aria-selected="true"] {
     background: var(--popover);
-    box-shadow: inset 0 0 0 1.5px var(--brand), 0 8px 20px -14px rgb(from var(--co-shadow) r g b / 0.45);
+    box-shadow:
+      inset 0 0 0 1.5px var(--brand),
+      0 8px 20px -14px rgb(from var(--co-shadow) r g b / 0.45);
   }
   .cm-agent-prompt .cm-agent-tab:focus-visible {
     outline: 2px solid var(--brand);

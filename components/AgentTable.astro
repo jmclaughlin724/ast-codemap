@@ -2,7 +2,9 @@
 import { agentSummaryRows } from "./scripts/benchmark-tables.ts";
 
 const rows = agentSummaryRows();
-const notes = rows.flatMap((row) => (row.note === undefined ? [] : [{ name: row.name, note: row.note }]));
+const notes = rows.flatMap((row) =>
+  row.note === undefined ? [] : [{ name: row.name, note: row.note }],
+);
 ---
 
 <div class="blume-table-scroll" tabindex="0">
@@ -23,14 +25,26 @@ const notes = rows.flatMap((row) => (row.note === undefined ? [] : [{ name: row.
     <tbody>
       {rows.map((row) => (
         <tr>
-          <td><strong>{row.name}</strong> <code>{row.version}</code>{row.model !== undefined && <Fragment> (<code>{row.model}</code>)</Fragment>}</td>
+          <td>
+            <strong>{row.name}</strong> <code>{row.version}</code>
+            {row.model !== undefined && (
+              <Fragment>
+                (<code>{row.model}</code>)</Fragment>
+            )}
+          </td>
           <td>{row.completed}</td>
           <td>{row.totalTokens}</td>
-          <td><strong>{row.totalChange}</strong></td>
+          <td>
+            <strong>{row.totalChange}</strong>
+          </td>
           <td>{row.freshTokens}</td>
-          <td><strong>{row.freshChange}</strong></td>
+          <td>
+            <strong>{row.freshChange}</strong>
+          </td>
           <td>{row.turns}</td>
-          <td>{row.wallTime} (<strong>{row.speed}</strong>)</td>
+          <td>
+            {row.wallTime} (<strong>{row.speed}</strong>)
+          </td>
           <td>{row.recall}</td>
         </tr>
       ))}
@@ -38,5 +52,7 @@ const notes = rows.flatMap((row) => (row.note === undefined ? [] : [{ name: row.
   </table>
 </div>
 {notes.map((entry) => (
-  <p><strong>{entry.name}:</strong> {entry.note}</p>
+  <p>
+    <strong>{entry.name}:</strong> {entry.note}
+  </p>
 ))}

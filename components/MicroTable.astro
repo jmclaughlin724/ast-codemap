@@ -15,8 +15,12 @@ const rows = microRows();
     <tbody>
       {rows.map((row) => (
         <tr>
-          <td><code>{row.name}</code></td>
-          <td><strong>{row.latency}</strong></td>
+          <td>
+            <code>{row.name}</code>
+          </td>
+          <td>
+            <strong>{row.latency}</strong>
+          </td>
         </tr>
       ))}
     </tbody>
