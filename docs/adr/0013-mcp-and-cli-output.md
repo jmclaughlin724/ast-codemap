@@ -21,7 +21,7 @@ Every query serves three surfaces: an MCP tool, the CLI's `--json` output and th
 - Over MCP, `repo_map` defaults to 10,000 characters and 15 files, the other tools to 16,000 characters, and a caller's `max_chars` is capped at 25,000, so one call cannot flood the context.
 - `repo_map` trims one file's skeleton at a line boundary, so one large types file cannot starve the lower-ranked hubs. It sets `omitted_files` before it measures the remaining budget, so a longer number cannot push the final JSON past the limit.
 - A path filter that cannot apply is an error that names the input. It never widens to the whole repository.
-- `symbol_search` lists exact name matches first, then matches in non-generated files, then exported definitions, then by BM25 rank.
+- `symbol_search` lists matches in non-generated files first, then exact name matches, exported definitions, and BM25 rank.
 - The CLI text output drops a directory prefix that at least 60% of four or more paths share when it is at least 15 characters long, so a long monorepo prefix is not repeated on every line.
 - The MCP server takes its default repository from `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR`, then from the working directory. Codex sets no project-directory variable and starts a plugin's server in `PLUGIN_ROOT` (`codex-mcp`, `agent_plugin_config.rs`), so a Codex caller passes `repo`.
 - The MCP server keeps one history lock per repository, so a cold history walk in one repository does not hold up another.

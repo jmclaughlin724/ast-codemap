@@ -65,7 +65,7 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks exi
     - `CODEMAP_INSTALL_DIR`: overrides the default `$HOME/.local/bin` target directory.
     - `CODEMAP_RELEASE_BASE_URL`: downloads archives and `SHA256SUMS` from a mirror instead of GitHub Releases.
 
-    `codemap` reads git history in-process with `gix`, so it needs no `git` executable. It calls `cargo metadata` only when indexing a Rust workspace, so put `cargo` on `PATH` for Rust repos. The native agent plugin launcher (`scripts/codemap`) also downloads and SHA-256-verifies the matching release binary automatically with no Rust toolchain required.
+    `codemap` reads git history in-process with `gix`, so it needs no `git` executable. It calls `cargo metadata` only when indexing a Rust workspace, so put `cargo` on `PATH` for Rust repos. Go workspaces with a `go.work` file call `go work edit -json`, so put `go` on `PATH` for those repos. The native agent plugin launcher (`scripts/codemap`) also downloads and SHA-256-verifies the matching release binary automatically with no Rust toolchain required.
 
   </Step>
 
@@ -105,7 +105,7 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks exi
   </Step>
 
   <Step title="Initialize a repository and run your first queries">
-    Activate `codemap` inside the git repository you want to index, then warm the index and run your first queries:
+    Activate `codemap` inside the Git or non-Git work tree you want to index, then warm the index and run your first queries:
 
     <Tabs>
       <Tab title="Local (gitignored)">

@@ -276,7 +276,7 @@ When Antigravity, Hermes, or Codex launches a plugin's stdio MCP server (`script
 
 ## Choosing user-level vs. project-level scope
 
-Install the `codemap` CLI and your agent plugin once at the **user level** by default. Because `ast-codemap` activates only in git work trees with `.codemap.toml` or `.codemap/config.toml`, hooks exit silently (`0` tokens, `0` indexing) everywhere else. Use project-level plugin or MCP config only when teammates cloning a repository should inherit the integration automatically.
+Install the `codemap` CLI and your agent plugin once at the **user level** by default. Because `ast-codemap` activates only in configured Git or non-Git work trees with `.codemap.toml` or `.codemap/config.toml`, hooks exit silently (`0` tokens, `0` indexing) everywhere else. Use project-level plugin or MCP config only when teammates cloning a repository should inherit the integration automatically.
 
 | Agent                  | User-level (install once, recommended)                                                                                        | Project-level (shared in git)                                                                                                                                             |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

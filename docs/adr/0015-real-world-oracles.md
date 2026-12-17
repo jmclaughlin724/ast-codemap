@@ -30,7 +30,7 @@ The first oracle graded one target file of a single corpus and failed on nothing
 ### What the oracles measure
 
 - `edges_parsed_importers` and `sampled.transitive_dependents_parsed_importers` grade only importers that codemap parsed (on `grafana/grafana`, codemap parses 100% of JS/TS files with 0 unparsed files). `codemap_unparsed_files` and each symbol query's `false_negatives_in_unparsed_files` name any unparsed files.
-- Covering tests are graded against each package's own `jest --listTests`; codemap applies Jest's default `testMatch` and reads no Jest configuration (`docs/usage-guide.mdx`), so a helper under `__tests__` that a package's `testPathIgnorePatterns` excludes counts against codemap.
+- Covering tests are graded against each package's own `jest --listTests`; codemap applies Jest's default `testMatch` and reads static JSON Jest configuration (`jest.config.json` and `package.json` `jest`), while dynamic `jest.config.*` files produce an index note (`docs/usage-guide.mdx`), so a helper under `__tests__` that a package's `testPathIgnorePatterns` excludes counts against codemap.
 - Coupling degrees differ by one where codemap follows renames (`git log --follow`) and code-maat does not; both compute `floor(200 * shared / (revs_a + revs_b))`.
 
 ### Incremental sync

@@ -100,7 +100,7 @@ Indexing `grafana/grafana` produces the following `.codemap/index-v10.sqlite3` i
 <CorpusTable />
 
 :::info[Polyglot TypeScript + Go monorepo and `tsconfig.json` resilience on Grafana]
-On `grafana/grafana` (`25,943` tracked files, `18,472` indexed source files across TypeScript, JavaScript, Go, Python, and Rust), ast-codemap resolves in-tree workspace packages via `package.json` `"exports"` / `"main"`, `tsconfig.json` `"paths"` and `"baseUrl"` (falling back cleanly when `"extends"` references uninstalled packages), relative imports, barrel `index.ts` re-exports, and `#imports` — all without `node_modules`. The companion scaling suite (`npm run bench:resources`) also tracks cold sync, unchanged resync, single-file resync, post-edit hook, peak RSS, and resident MCP latencies across `psf/requests`, `BurntSushi/ripgrep`, `microsoft/vscode` (`17,365` source files), and `grafana/grafana`.
+On `grafana/grafana` (`25,920` tracked files, `18,472` indexed source files across TypeScript, JavaScript, Go, Python, and Rust), ast-codemap resolves in-tree workspace packages via `package.json` `"exports"` / `"main"`, `tsconfig.json` `"paths"` and `"baseUrl"` (falling back cleanly when `"extends"` references uninstalled packages), relative imports, barrel `index.ts` re-exports, and `#imports` — all without `node_modules`. The companion scaling suite (`npm run bench:resources`) also tracks cold sync, unchanged resync, single-file resync, post-edit hook, peak RSS, and resident MCP latencies across `psf/requests`, `BurntSushi/ripgrep`, `microsoft/vscode` (`17,365` source files), and `grafana/grafana`.
 :::
 
 ## Test environment, isolation flags, and reproduction

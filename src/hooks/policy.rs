@@ -1218,7 +1218,7 @@ pub fn session_start_summary(
 
     let d = render::diagnostics(&ctx, Some(&graph), None, Some(usize::MAX))?;
     let mut diag_line = format!(
-        "Import cycles: {}. Boundary violations: {}. Unresolved relative imports: {}.",
+        "Import cycles: {}. Boundary violations: {}. Unresolved internal imports: {}.",
         d.import_cycles.len(),
         d.boundary_violations.len(),
         d.unresolved_imports.len()
@@ -1259,7 +1259,7 @@ pub fn session_start_summary(
             repo.root.display().to_string()
         ),
         HookAgent::Claude | HookAgent::Codex | HookAgent::Antigravity => format!(
-            "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}). Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and any response with `truncated: false` is complete and verified — do not cross-check it with {crosscheck_tools}; {type_fallback}.",
+            "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}), check_edits({{proposed_files?,paths?,repo?}}). Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and any response with `truncated: false` is complete and verified — do not cross-check it with {crosscheck_tools}; {type_fallback}.",
             repo.root.display().to_string()
         ),
     };

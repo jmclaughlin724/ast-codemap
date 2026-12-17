@@ -10,7 +10,7 @@ agy plugin install ./antigravity/ast-codemap
 
 ## Hooks
 
-`hooks.json` registers five hooks. All five run `./scripts/codemap hook --agent antigravity <action>` from the plugin root and act only in a git work tree that has a `.codemap.toml` (or `.codemap/config.toml`).
+`hooks.json` registers five hooks. All five run `./scripts/codemap hook --agent antigravity <action>` from the plugin root and act only in a configured Git or non-Git work tree that has a `.codemap.toml` (or `.codemap/config.toml`).
 
 - `ast-codemap-session` (`SessionStart`): refreshes the index, injects a system message that describes the repository (hub files, import cycles, boundary violations, and project manifests), and seeds `PreInvocation` state.
 - `ast-codemap-pre-invocation` (`PreInvocation`): debounces per conversation (`invocationNum == 0` for turn-start work), refreshes orientation after compaction or `HEAD`/config changes, injects context for tracked repo paths referenced in `lastUserInput`, and drains any queued notes via `injectSteps` `systemMessage`.

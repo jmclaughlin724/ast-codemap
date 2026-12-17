@@ -108,7 +108,7 @@ fn session_start_hook_describes_the_repo_and_watches_its_configuration() -> Resu
         bail!("missing count: {context}");
     }
     if !context
-        .contains("Import cycles: 1. Boundary violations: 1. Unresolved relative imports: 1.")
+        .contains("Import cycles: 1. Boundary violations: 1. Unresolved internal imports: 1.")
     {
         bail!("missing diag counts: {context}");
     }
