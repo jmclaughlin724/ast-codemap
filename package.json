@@ -83,7 +83,7 @@
     "js-tiktoken": "^1.0.21",
     "json-schema-to-typescript": "^16.0.0",
     "oxcgen": "^0.7.1",
-    "oxfmt": "^0.82.0",
+    "oxfmt": "^0.83.0",
     "oxlint": "^1.97.0",
     "smol-toml": "^1.9.1",
     "takumi-js": "^2.23.2",
