@@ -6,8 +6,8 @@ use tree_sitter_tags::{TagsConfiguration, TagsContext};
 
 use crate::{
     inventory::{
-        Extracted, GoItem, Indirection, IndirectionKind, Lines, ParseError, PythonItem,
-        RustInlineMod, RustItem, RustItemKind, Symbol, SymbolKind, normalized_body_hash,
+        BodySyntax, Extracted, GoItem, Indirection, IndirectionKind, Lines, ParseError, PythonItem,
+        RustInlineMod, RustItem, RustItemKind, Symbol, SymbolKind,
     },
     repo::Lang,
 };
@@ -389,6 +389,42 @@ fn is_direct_py_class_body(node: Node<'_>) -> bool {
         })
 }
 
+fn collect_body_syntax(lang: Lang, root: Node<'_>) -> BodySyntax {
+    let mut comments = Vec::new();
+    let mut literals = Vec::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let kind = node.kind();
+        let is_comment = match lang {
+            Lang::Rust => matches!(kind, "line_comment" | "block_comment"),
+            Lang::Python | Lang::Go => kind == "comment",
+            Lang::TypeScript | Lang::JavaScript => false,
+        };
+        if is_comment {
+            comments.push(node.byte_range());
+            continue;
+        }
+        let is_literal = match lang {
+            Lang::Rust => matches!(
+                kind,
+                "string_literal" | "raw_string_literal" | "char_literal"
+            ),
+            Lang::Python => kind == "string",
+            Lang::Go => matches!(
+                kind,
+                "raw_string_literal" | "interpreted_string_literal" | "rune_literal"
+            ),
+            Lang::TypeScript | Lang::JavaScript => false,
+        };
+        if is_literal {
+            literals.push(node.byte_range());
+        }
+        let mut cursor = node.walk();
+        pending.extend(node.children(&mut cursor));
+    }
+    BodySyntax::new(comments, literals)
+}
+
 pub fn extract(
     lang: Lang,
     abs: &Path,
@@ -411,6 +447,7 @@ pub fn extract(
     };
     let lines = Lines::new(src);
     let root = tree.root_node();
+    let body_syntax = collect_body_syntax(lang, root);
 
     let (tags_iter, _had_err) = worker
         .tags_ctx
@@ -480,11 +517,10 @@ pub fn extract(
             end_line: lines.line_of(tag.range.end.saturating_sub(1).max(tag.range.start)),
             exported,
             signature,
-            body_hash: normalized_body_hash(
+            body_hash: body_syntax.normalized_body_hash(
                 src,
                 tag.range.clone(),
                 tag.name_range.clone(),
-                lang,
                 kind,
             ),
         };
@@ -1280,6 +1316,25 @@ mod tests {
             .collect()
     }
 
+    fn assert_same_body_hash(x: &Extracted, first_name: &str, second_name: &str) -> Result<()> {
+        let first = x
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == first_name)
+            .map(|symbol| symbol.body_hash.as_str())
+            .unwrap_or_default();
+        let second = x
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == second_name)
+            .map(|symbol| symbol.body_hash.as_str())
+            .unwrap_or_default();
+        if first.is_empty() || first != second {
+            bail!("body normalization differs: first={first}, second={second}");
+        }
+        Ok(())
+    }
+
     fn rust_item(kind: RustItemKind, inline: &[&str], text: &str, line: u32) -> RustItem {
         RustItem {
             kind,
@@ -1339,6 +1394,37 @@ mod tests {
         if !skel.contains("pub type Id = usize;") || skel.contains("it_works") {
             bail!("unexpected skeleton: {skel}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn body_hashes_use_tree_sitter_comment_and_literal_nodes() -> Result<()> {
+        let rust = extract(
+            Lang::Rust,
+            Path::new("src/lib.rs"),
+            "pub fn first<'a>(value: &'a str) -> &'a str {\n let pattern = r#\"https?://example.com/a b\"#;\n /* outer /* nested */ outer */\n if value.len() > pattern.len() { value } else { \"a sufficiently long default\" }\n}\npub fn second<'a>(value: &'a str) -> &'a str {\n let pattern = r#\"https?://example.com/a b\"#;\n if value.len() > pattern.len() { value } else { \"a sufficiently long default\" }\n}\n",
+            &Configs::new()?,
+            &mut Worker::default(),
+        )?;
+        assert_same_body_hash(&rust, "first", "second")?;
+
+        let python = extract(
+            Lang::Python,
+            Path::new("src/a.py"),
+            "def first(value):\n    pattern = \"\"\"https?://example.com/a # b\"\"\"\n    # first comment\n    return value if len(value) > len(pattern) else \"a sufficiently long default\"\ndef second(value):\n    pattern = \"\"\"https?://example.com/a # b\"\"\"\n    return value if len(value) > len(pattern) else \"a sufficiently long default\"\n",
+            &Configs::new()?,
+            &mut Worker::default(),
+        )?;
+        assert_same_body_hash(&python, "first", "second")?;
+
+        let go = extract(
+            Lang::Go,
+            Path::new("src/a.go"),
+            "package sample\nfunc first(value string) string {\n pattern := `https://example.com/a\\b\\`\n // first comment\n if len(value) > len(pattern) { return value }\n return \"a sufficiently long default\"\n}\nfunc second(value string) string {\n pattern := `https://example.com/a\\b\\`\n if len(value) > len(pattern) { return value }\n return \"a sufficiently long default\"\n}\n",
+            &Configs::new()?,
+            &mut Worker::default(),
+        )?;
+        assert_same_body_hash(&go, "first", "second")?;
         Ok(())
     }
 

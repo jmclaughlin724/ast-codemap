@@ -34,10 +34,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     inventory::{
-        Extracted, Forwarder, Import, Indirection, IndirectionKind, Lines, ParseError, Symbol,
-        SymbolKind, normalized_body_hash,
+        BodySyntax, Extracted, Forwarder, Import, Indirection, IndirectionKind, Lines, ParseError,
+        Symbol, SymbolKind,
     },
-    repo::{Lang, join_rel, rel_string},
+    repo::{join_rel, rel_string},
     store::ImportKind,
 };
 
@@ -148,6 +148,32 @@ pub fn extract(
         .build(&ret.program)
         .semantic;
     let scoping = semantic.scoping();
+    let body_syntax = BodySyntax::new(
+        semantic
+            .comments()
+            .iter()
+            .map(|comment| {
+                Ok(usize::try_from(comment.span.start)?..usize::try_from(comment.span.end)?)
+            })
+            .collect::<Result<Vec<_>>>()?,
+        semantic
+            .nodes()
+            .iter()
+            .filter(|node| {
+                matches!(
+                    node.kind(),
+                    AstKind::StringLiteral(_)
+                        | AstKind::RegExpLiteral(_)
+                        | AstKind::TemplateLiteral(_)
+                        | AstKind::JSXText(_)
+                )
+            })
+            .map(|node| {
+                let span = node.kind().span();
+                Ok(usize::try_from(span.start)?..usize::try_from(span.end)?)
+            })
+            .collect::<Result<Vec<_>>>()?,
+    );
     let module = &ret.module_record;
 
     let mut symbols_by_spec: HashMap<&str, BTreeSet<String>> = HashMap::new();
@@ -354,11 +380,6 @@ pub fn extract(
             .get(name)
             .cloned()
             .unwrap_or_else(|| lines.text(src, name_start).trim().to_string());
-        let body_lang = if is_typescript {
-            Lang::TypeScript
-        } else {
-            Lang::JavaScript
-        };
         let is_exported = exported.contains(name);
         if is_exported
             && !server_actions_module
@@ -380,13 +401,7 @@ pub fn extract(
         let body_hash = if is_trivial_ts_type_decl(decl_kind, is_exported) {
             String::new()
         } else {
-            normalized_body_hash(
-                src,
-                decl_start..decl_end,
-                name_start..name_end,
-                body_lang,
-                kind,
-            )
+            body_syntax.normalized_body_hash(src, decl_start..decl_end, name_start..name_end, kind)
         };
         symbols.push(Symbol {
             name: name.to_string(),
@@ -400,14 +415,10 @@ pub fn extract(
     }
     collect_class_members(
         &semantic,
+        &body_syntax,
         src,
         &lines,
         &exported,
-        if is_typescript {
-            Lang::TypeScript
-        } else {
-            Lang::JavaScript
-        },
         &mut symbols,
     )?;
     symbols.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
@@ -1072,10 +1083,10 @@ fn collect_commonjs_exports(semantic: &Semantic<'_>, exported: &mut HashSet<Stri
 
 fn collect_class_members(
     semantic: &Semantic<'_>,
+    body_syntax: &BodySyntax,
     src: &str,
     lines: &Lines,
     exported: &HashSet<String>,
-    lang: Lang,
     symbols: &mut Vec<Symbol>,
 ) -> Result<()> {
     let nodes = semantic.nodes();
@@ -1126,11 +1137,10 @@ fn collect_class_members(
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
                     exported: member_exported,
                     signature: truncate_signature(&sig, MAX_SYMBOL_SIGNATURE_CHARS),
-                    body_hash: normalized_body_hash(
+                    body_hash: body_syntax.normalized_body_hash(
                         src,
                         start..end,
                         key_start..key_end,
-                        lang,
                         SymbolKind::Method,
                     ),
                 });
@@ -1166,11 +1176,10 @@ fn collect_class_members(
                     end_line: lines.line_of(end.saturating_sub(1).max(start)),
                     exported: member_exported,
                     signature: truncate_signature(&sig, MAX_SYMBOL_SIGNATURE_CHARS),
-                    body_hash: normalized_body_hash(
+                    body_hash: body_syntax.normalized_body_hash(
                         src,
                         start..end,
                         key_start..key_end,
-                        lang,
                         SymbolKind::Method,
                     ),
                 });
@@ -1729,6 +1738,33 @@ mod tests {
             }
         }
         extract(&abs, &root, &src, &Resolvers::default(), &workspaces)
+    }
+
+    #[test]
+    fn body_hashes_preserve_regex_literals_and_strip_real_comments() -> Result<()> {
+        let x = run(
+            &[file(
+                "src/a.ts",
+                "export function first(value: string) {\n  const url = /https?:\\/\\/example\\.com\\/a b/; // first comment\n  return url.test(value) && value.length > 3;\n}\nexport function second(value: string) {\n  const url = /https?:\\/\\/example\\.com\\/a b/;\n  /* second comment */\n  return url.test(value) && value.length > 3;\n}\n",
+            )],
+            "src/a.ts",
+        )?;
+        let first = x
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "first")
+            .map(|symbol| symbol.body_hash.as_str())
+            .unwrap_or_default();
+        let second = x
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "second")
+            .map(|symbol| symbol.body_hash.as_str())
+            .unwrap_or_default();
+        if first.is_empty() || first != second {
+            bail!("regex/comment normalization differs: first={first}, second={second}");
+        }
+        Ok(())
     }
 
     #[test]

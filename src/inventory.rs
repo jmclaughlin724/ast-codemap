@@ -106,114 +106,124 @@ pub struct Symbol {
 const MIN_NORMALIZED_BODY_BYTES: usize = 48;
 const MIN_NORMALIZED_TYPE_BODY_BYTES: usize = 96;
 
-pub fn normalized_body_hash(
-    src: &str,
-    decl_range: std::ops::Range<usize>,
-    name_range: std::ops::Range<usize>,
-    lang: Lang,
-    kind: SymbolKind,
-) -> String {
-    let Some(raw) = src.get(decl_range.clone()) else {
-        return String::new();
-    };
-    let mask_range = if name_range.start >= decl_range.start
-        && name_range.end <= decl_range.end
-        && name_range.start < name_range.end
-    {
-        Some((name_range.start - decl_range.start)..(name_range.end - decl_range.start))
-    } else {
-        None
-    };
-    let masked = match mask_range {
-        Some(range) => {
-            let mut buf = String::with_capacity(raw.len());
-            buf.push_str(raw.get(..range.start).unwrap_or_default());
-            buf.push_str("<SYM>");
-            buf.push_str(raw.get(range.end..).unwrap_or_default());
-            buf
+#[derive(Default)]
+pub struct BodySyntax {
+    comments: Vec<std::ops::Range<usize>>,
+    literals: Vec<std::ops::Range<usize>>,
+}
+
+impl BodySyntax {
+    pub fn new(
+        comments: Vec<std::ops::Range<usize>>,
+        mut literals: Vec<std::ops::Range<usize>>,
+    ) -> BodySyntax {
+        let mut comments = comments;
+        comments.sort_unstable_by_key(|range| range.start);
+        literals.sort_unstable_by(|a, b| a.start.cmp(&b.start).then_with(|| b.end.cmp(&a.end)));
+        let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(literals.len());
+        for range in literals.into_iter().filter(|range| range.start < range.end) {
+            if let Some(last) = merged.last_mut()
+                && range.start < last.end
+            {
+                last.end = last.end.max(range.end);
+                continue;
+            }
+            merged.push(range);
         }
-        None => raw.to_string(),
-    };
-    let bytes = masked.as_bytes();
-    let hash_comments = lang == Lang::Python;
-    let mut out = String::with_capacity(masked.len());
-    let mut i = 0usize;
-    let mut pending_space = false;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if matches!(b, b'"' | b'\'' | b'`') {
+        BodySyntax {
+            comments,
+            literals: merged,
+        }
+    }
+
+    fn range_at(
+        ranges: &[std::ops::Range<usize>],
+        offset: usize,
+    ) -> Option<&std::ops::Range<usize>> {
+        let next = ranges.partition_point(|range| range.start <= offset);
+        if next > 0 {
+            let previous = &ranges[next - 1];
+            if previous.end > offset {
+                return Some(previous);
+            }
+        }
+        ranges.get(next).filter(|range| range.start == offset)
+    }
+
+    pub fn normalized_body_hash(
+        &self,
+        src: &str,
+        decl_range: std::ops::Range<usize>,
+        name_range: std::ops::Range<usize>,
+        kind: SymbolKind,
+    ) -> String {
+        if src.get(decl_range.clone()).is_none() {
+            return String::new();
+        }
+        let mask_name = name_range.start >= decl_range.start
+            && name_range.end <= decl_range.end
+            && name_range.start < name_range.end;
+        let mut out = String::with_capacity(decl_range.len());
+        let mut i = decl_range.start;
+        let mut pending_space = false;
+        while i < decl_range.end {
+            if mask_name && i == name_range.start {
+                if pending_space && !out.is_empty() {
+                    out.push(' ');
+                }
+                pending_space = false;
+                out.push_str("<SYM>");
+                i = name_range.end;
+                continue;
+            }
+            if let Some(comment) = Self::range_at(&self.comments, i) {
+                i = comment.end.min(decl_range.end);
+                pending_space = true;
+                continue;
+            }
+            if let Some(literal) = Self::range_at(&self.literals, i) {
+                if pending_space && !out.is_empty() {
+                    out.push(' ');
+                }
+                pending_space = false;
+                let next_comment = self.comments.partition_point(|range| range.start <= i);
+                let end = self
+                    .comments
+                    .get(next_comment)
+                    .map_or(literal.end, |comment| literal.end.min(comment.start))
+                    .min(decl_range.end);
+                if end > i {
+                    out.push_str(src.get(i..end).unwrap_or_default());
+                    i = end;
+                    continue;
+                }
+            }
+            let b = src.as_bytes()[i];
+            if b.is_ascii_whitespace() {
+                pending_space = true;
+                i += 1;
+                continue;
+            }
             if pending_space && !out.is_empty() {
                 out.push(' ');
             }
             pending_space = false;
-            let quote = b;
-            let start = i;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            if let Some(seg) = masked.get(start..i) {
-                out.push_str(seg);
-            }
-            continue;
+            let next = src
+                .get(i..)
+                .and_then(|rest| rest.chars().next())
+                .map_or(1, char::len_utf8);
+            out.push_str(src.get(i..i + next).unwrap_or_default());
+            i += next;
         }
-        if hash_comments && b == b'#' {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            pending_space = true;
-            continue;
+        let min_bytes = match kind {
+            SymbolKind::Type | SymbolKind::Interface => MIN_NORMALIZED_TYPE_BODY_BYTES,
+            _ => MIN_NORMALIZED_BODY_BYTES,
+        };
+        if out.len() < min_bytes {
+            return String::new();
         }
-        if !hash_comments && b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            pending_space = true;
-            continue;
-        }
-        if !hash_comments && b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            pending_space = true;
-            continue;
-        }
-        if b.is_ascii_whitespace() {
-            pending_space = true;
-            i += 1;
-            continue;
-        }
-        if pending_space && !out.is_empty() {
-            out.push(' ');
-        }
-        pending_space = false;
-        let next = masked
-            .get(i..)
-            .and_then(|rest| rest.chars().next())
-            .map_or(1, char::len_utf8);
-        if let Some(ch) = masked.get(i..i + next) {
-            out.push_str(ch);
-        }
-        i += next;
+        blake3::hash(out.as_bytes()).to_hex().to_string()
     }
-    let min_bytes = match kind {
-        SymbolKind::Type | SymbolKind::Interface => MIN_NORMALIZED_TYPE_BODY_BYTES,
-        _ => MIN_NORMALIZED_BODY_BYTES,
-    };
-    if out.len() < min_bytes {
-        return String::new();
-    }
-    blake3::hash(out.as_bytes()).to_hex().to_string()
 }
 
 #[derive(Debug)]
@@ -4109,8 +4119,8 @@ mod tests {
     use anyhow::Result;
 
     use super::{
-        Lines, Symbol, SymbolKind, is_duplicate_body_checked, is_duplicate_checked_symbol,
-        normalized_body_hash,
+        BodySyntax, Lines, Symbol, SymbolKind, is_duplicate_body_checked,
+        is_duplicate_checked_symbol,
     };
     use crate::repo::Lang;
     use anyhow::bail;
@@ -4180,14 +4190,9 @@ mod tests {
             bail!("non-route metadata export must still be duplicate-checked");
         }
         let tiny_type = "type Props = { readonly params: Promise<{ readonly slug: string }> }";
-        if !normalized_body_hash(
-            tiny_type,
-            0..tiny_type.len(),
-            5..10,
-            Lang::TypeScript,
-            SymbolKind::Type,
-        )
-        .is_empty()
+        if !BodySyntax::default()
+            .normalized_body_hash(tiny_type, 0..tiny_type.len(), 5..10, SymbolKind::Type)
+            .is_empty()
         {
             bail!("short type alias should not produce a duplicate body hash");
         }
