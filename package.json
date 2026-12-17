@@ -84,7 +84,7 @@
     "json-schema-to-typescript": "^16.0.0",
     "oxcgen": "^0.7.1",
     "oxfmt": "^0.82.0",
-    "oxlint": "^1.97.0",
+    "oxlint": "^1.98.0",
     "smol-toml": "^1.9.1",
     "takumi-js": "^2.23.2",
     "tsrs": "^7.1.0-rc.4",
