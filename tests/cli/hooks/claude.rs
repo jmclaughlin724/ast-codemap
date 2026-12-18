@@ -243,7 +243,7 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
 }
 
 #[test]
-fn post_edit_hook_ignores_preexisting_cycles_reexports_and_globs() -> Result<()> {
+fn post_edit_hook_ignores_preexisting_cycles_and_reports_kept_reexports_and_globs() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;
     f.write(
@@ -266,8 +266,17 @@ fn post_edit_hook_ignores_preexisting_cycles_reexports_and_globs() -> Result<()>
         "tool_response": {},
         "tool_use_id": "preexisting-findings-1"
     });
-    if let Some(out) = f.claude_hook("post-edit", &input)? {
-        bail!("pre-existing findings were reported again: {out:?}");
+    let Some(out) = f.claude_hook("post-edit", &input)? else {
+        bail!("a write that keeps a re-export and a glob import in src/a.ts must be blocked");
+    };
+    let text = serde_json::to_string(&out)?;
+    if !text.contains("[codemap/re-export] src/a.ts:3")
+        || !text.contains("[codemap/glob-import] src/a.ts:2")
+        || text.contains("codemap/cycle")
+    {
+        bail!(
+            "the block must cite the kept re-export and glob import and no pre-existing cycle: {text}"
+        );
     }
     Ok(())
 }
@@ -330,6 +339,35 @@ fn post_edit_shell_deltas_preexisting_indirections() -> Result<()> {
     )?;
     if let Some(out) = f.claude_hook("post-edit", &input("shell-indirection-2"))? {
         bail!("pre-existing shell-written re-export was reported again: {out:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn post_edit_blocks_a_named_file_that_keeps_a_re_export() -> Result<()> {
+    let f = typescript()?;
+    f.write("src/legacy.ts", "export { query } from \"./db/query\";\n")?;
+    f.json::<serde_json::Value>(&["index"])?;
+    f.write(
+        "src/legacy.ts",
+        "export { query } from \"./db/query\";\nexport const extra = 1;\n",
+    )?;
+    let named = serde_json::json!({
+        "session_id": "named-kept-re-export",
+        "transcript_path": "/t",
+        "cwd": f.repo.path(),
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "printf 'export const extra = 1;\\n' >> src/legacy.ts"},
+        "tool_response": {},
+        "tool_use_id": "named-kept-re-export"
+    });
+    let Some(out) = f.claude_hook("post-edit", &named)? else {
+        bail!("a shell write that keeps a re-export in the file it names must be blocked");
+    };
+    let text = serde_json::to_string(&out)?;
+    if !text.contains("codemap/re-export") || !text.contains("src/legacy.ts") {
+        bail!("the block must cite the kept re-export: {text}");
     }
     Ok(())
 }

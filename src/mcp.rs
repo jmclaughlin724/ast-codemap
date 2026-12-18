@@ -441,7 +441,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Repository-level problems: load-time import cycles (`import_cycles`), .codemap.toml boundary-rule violations (`boundary_violations`), internal imports that do not resolve (`unresolved_imports`), unparsed source files (`unparsed_files`), recovered syntax errors (`parse_errors`), CODEOWNERS syntax errors (`codeowners_errors`), re-exports and glob imports (`indirections`), and index limitations (`index_notes`). Type errors come from the LSP tool.",
+        description = "Repository-level problems: load-time import cycles (`import_cycles`), .codemap.toml boundary-rule violations (`boundary_violations`), internal imports that do not resolve (`unresolved_imports`), unparsed source files (`unparsed_files`), recovered syntax errors (`parse_errors`), CODEOWNERS syntax errors (`codeowners_errors`), re-exports and glob imports (`indirections`), JS/TS imports of a name from a module that does not declare it (`indirect_imports`), and index limitations (`index_notes`). Type errors come from the LSP tool.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<PrefixArgs>(),
         output_schema = portable_output_schema::<render::Diagnostics>()

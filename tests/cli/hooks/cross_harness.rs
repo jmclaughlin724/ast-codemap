@@ -959,6 +959,29 @@ fn pre_tool_use_denies_generated_owner_copies_indirect_imports_and_pass_through_
             "export const legacyId = (w: WatchRecord): string => w.id;\n",
         ),
     )?;
+    f.write(
+        "package.json",
+        "{\n  \"name\": \"watch-app\",\n  \"private\": true,\n  \"workspaces\": [\"packages/*\"]\n}\n",
+    )?;
+    f.write(
+        "packages/ui/package.json",
+        "{\n  \"name\": \"@acme/ui\",\n  \"main\": \"src/index.ts\"\n}\n",
+    )?;
+    f.write(
+        "packages/ui/src/badge.ts",
+        "export function watchBadge(id: string): string {\n  return `#${id}`;\n}\n",
+    )?;
+    f.write(
+        "packages/ui/src/index.ts",
+        "export { watchBadge } from \"./badge\";\n",
+    )?;
+    f.write(
+        "src/lib/legacy_load.ts",
+        concat!(
+            "import { readWatch } from \"../db/records\";\n",
+            "export const legacyLoad = (tenantId: string, watchId: string) => readWatch(tenantId, watchId);\n",
+        ),
+    )?;
     f.init()?;
     f.commit_all("Ada", "initial")?;
     let root = f.root()?;
@@ -1048,15 +1071,53 @@ fn pre_tool_use_denies_generated_owner_copies_indirect_imports_and_pass_through_
         bail!("imports from each declaring module must pass: {reason}");
     }
 
-    if let Some(reason) = denial(
+    let kept = denial(
         "src/views/legacy.ts",
         concat!(
             "import type { WatchRecord } from \"../data/seed\";\n",
             "export const legacyId = (w: WatchRecord): string => w.id;\n",
             "export const legacyRevision = (w: WatchRecord): number => w.revision;\n",
         ),
+    )?
+    .ok_or_else(|| anyhow!("an edit that keeps an existing indirect import must be denied"))?;
+    if !kept.contains("codemap/indirect-import") || !kept.contains("src/generated/contracts.ts") {
+        bail!("a kept indirect import must cite its rule and declaring module: {kept}");
+    }
+
+    if let Some(reason) = denial(
+        "src/views/legacy.ts",
+        concat!(
+            "import type { WatchRecord } from \"../generated/contracts\";\n",
+            "export const legacyId = (w: WatchRecord): string => w.id;\n",
+        ),
     )? {
-        bail!("an indirect import already on disk must not block an unrelated edit: {reason}");
+        bail!("an edit that imports from the declaring module must pass: {reason}");
+    }
+
+    let workspace = denial(
+        "src/views/badge.ts",
+        concat!(
+            "import { watchBadge } from \"@acme/ui\";\n",
+            "export const badgeFor = (id: string): string => `${watchBadge(id)}!`;\n",
+        ),
+    )?
+    .ok_or_else(|| anyhow!("an import through a workspace package barrel must be denied"))?;
+    if !workspace.contains("codemap/indirect-import")
+        || !workspace.contains("packages/ui/src/badge.ts")
+    {
+        bail!("a workspace package indirect import must name the declaring module: {workspace}");
+    }
+
+    let test_indirect = denial(
+        "src/views/view.test.ts",
+        concat!(
+            "import type { WatchRecord } from \"../data/seed\";\n",
+            "export const sample = (w: WatchRecord): string => w.id;\n",
+        ),
+    )?
+    .ok_or_else(|| anyhow!("an indirect import in a test file must be denied"))?;
+    if !test_indirect.contains("codemap/indirect-import") {
+        bail!("a test file's indirect import must cite its rule: {test_indirect}");
     }
 
     let wrapper = denial(
@@ -1100,6 +1161,60 @@ fn pre_tool_use_denies_generated_owner_copies_indirect_imports_and_pass_through_
                 "export const formatWatchAlias = (id: string) => formatWatch(id);\n",
             ),
         ),
+        (
+            "src/lib/bare_alias.ts",
+            concat!(
+                "function trimWatch(id: string): string {\n",
+                "  return id.trim();\n",
+                "}\n",
+                "export const trimWatchAlias = trimWatch;\n",
+            ),
+        ),
+        (
+            "src/actions/watch-actions.ts",
+            concat!(
+                "\"use server\";\n",
+                "import { readWatch } from \"../db/records\";\n",
+                "export async function readWatchAction(tenantId: string, watchId: string): Promise<string> {\n",
+                "  return readWatch(tenantId, watchId);\n",
+                "}\n",
+            ),
+        ),
+        (
+            "src/actions/inline-action.ts",
+            concat!(
+                "import { readWatch } from \"../db/records\";\n",
+                "export async function readInline(tenantId: string, watchId: string): Promise<string> {\n",
+                "  \"use server\";\n",
+                "  return readWatch(tenantId, watchId);\n",
+                "}\n",
+            ),
+        ),
+        (
+            "src/app/api/watch/route.ts",
+            concat!(
+                "import { readWatch } from \"../../../db/records\";\n",
+                "export async function GET(tenantId: string, watchId: string): Promise<string> {\n",
+                "  return readWatch(tenantId, watchId);\n",
+                "}\n",
+            ),
+        ),
+        (
+            "src/lib/default_wrapper.ts",
+            concat!(
+                "import { readWatch } from \"../db/records\";\n",
+                "export default function load(tenantId: string, watchId: string): Promise<string> {\n",
+                "  return readWatch(tenantId, watchId);\n",
+                "}\n",
+            ),
+        ),
+        (
+            "src/lib/load.test.ts",
+            concat!(
+                "import { readWatch } from \"../db/records\";\n",
+                "export const loadForTest = (tenantId: string, watchId: string) => readWatch(tenantId, watchId);\n",
+            ),
+        ),
     ] {
         let reason = denial(rel, content)?
             .ok_or_else(|| anyhow!("{rel}: a forwarding wrapper must be denied"))?;
@@ -1119,16 +1234,44 @@ fn pre_tool_use_denies_generated_owner_copies_indirect_imports_and_pass_through_
     }
 
     if let Some(reason) = denial(
-        "src/actions/watch-actions.ts",
+        "src/actions/owned-action.ts",
         concat!(
             "\"use server\";\n",
             "import { readWatch } from \"../db/records\";\n",
-            "export async function readWatchAction(tenantId: string, watchId: string): Promise<string> {\n",
+            "export async function readOwnedWatch(tenantId: string, watchId: string): Promise<string> {\n",
+            "  if (tenantId.length === 0) {\n",
+            "    throw new Error(\"Unauthorized\");\n",
+            "  }\n",
             "  return readWatch(tenantId, watchId);\n",
             "}\n",
         ),
     )? {
-        bail!("a server action crosses the client/server boundary and must pass: {reason}");
+        bail!("a server action that checks its caller owns behavior and must pass: {reason}");
+    }
+
+    let diagnostics: Diagnostics = f.json(&["diagnostics"])?;
+    if !diagnostics.indirect_imports.iter().any(|x| {
+        x.path == "src/views/legacy.ts"
+            && x.line == 1
+            && x.name == "WatchRecord"
+            && x.target == "src/data/seed.ts"
+            && x.declared_in == ["src/generated/contracts.ts:1"]
+    }) {
+        bail!(
+            "diagnostics must list the existing indirect import: {:?}",
+            diagnostics.indirect_imports
+        );
+    }
+
+    for (rel, rule) in [
+        ("src/views/legacy.ts", "codemap/indirect-import"),
+        ("src/lib/legacy_load.ts", "codemap/pass-through-wrapper"),
+    ] {
+        let check = f.codemap(&["--json", "check", rel], "")?;
+        let out = String::from_utf8_lossy(&check.stdout);
+        if check.status.success() || !out.contains(rule) {
+            bail!("codemap check must fail on {rule} in {rel} on disk: {out}");
+        }
     }
     Ok(())
 }
@@ -1944,6 +2087,51 @@ fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
             re_export,
         ),
         (
+            "web/views/const-alias.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const formatMoney = formatCurrencyUsd;\n",
+            re_export,
+        ),
+        (
+            "web/views/cast-alias.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const formatMoney = formatCurrencyUsd as (value: number) => string;\n",
+            re_export,
+        ),
+        (
+            "web/views/chained-alias.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nconst fmt = formatCurrencyUsd;\nconst money = fmt;\nexport { money };\n",
+            re_export,
+        ),
+        (
+            "web/views/default-alias.ts",
+            "import parseMoney from \"../lib/currency\";\nconst parse = parseMoney;\nexport default parse;\n",
+            re_export,
+        ),
+        (
+            "web/views/type-alias.ts",
+            "import type { Money } from \"../lib/currency\";\nexport type Cash = Money;\n",
+            re_export,
+        ),
+        (
+            "web/views/star.test.ts",
+            "export * from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/__tests__/barrel.ts",
+            "export { formatCurrencyUsd } from \"../lib/currency\";\n",
+            re_export,
+        ),
+        (
+            "web/fixtures/namespace.ts",
+            "import * as currency from \"../lib/currency\";\nexport const fixtureLabel = currency.formatCurrencyUsd(1);\n",
+            glob,
+        ),
+        (
+            "tests/reexport.rs",
+            "pub use fixture::money::Cents;\n",
+            re_export,
+        ),
+        (
             "web/views/namespace.ts",
             "import * as currency from \"../lib/currency\";\nexport const label = (value: number): string => `${currency.formatCurrencyUsd(value)} USD`;\n",
             glob,
@@ -2019,6 +2207,14 @@ fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
             "use crate::money::Cents;\npub fn zero_cents() -> Cents {\n    Cents(0)\n}\n",
         ),
         ("web/lib/unrelated.ts", "export const unrelatedFlag = 1;\n"),
+        (
+            "web/views/wallet.ts",
+            "import type { Money } from \"../lib/currency\";\nexport type Wallet = Readonly<Money>;\n",
+        ),
+        (
+            "web/views/zero.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const zeroLabel = formatCurrencyUsd(0);\n",
+        ),
         ("web/lib/legacy.ts", "export const legacyFlag = false;\n"),
     ] {
         if let Some(reason) = denial(rel, content)? {
@@ -2054,6 +2250,16 @@ fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
     let check_out = String::from_utf8_lossy(&check.stdout);
     if check.status.success() || !check_out.contains(re_export) {
         bail!("codemap check must fail on a re-export on disk: {check_out}");
+    }
+
+    f.write(
+        "web/views/dirty.test.ts",
+        "export * from \"../lib/currency\";\n",
+    )?;
+    let test_check = f.codemap(&["--json", "check", "web/views/dirty.test.ts"], "")?;
+    let test_out = String::from_utf8_lossy(&test_check.stdout);
+    if test_check.status.success() || !test_out.contains(re_export) {
+        bail!("codemap check must fail on a re-export in a test file on disk: {test_out}");
     }
     Ok(())
 }

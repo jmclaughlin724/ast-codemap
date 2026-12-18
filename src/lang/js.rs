@@ -14,7 +14,8 @@ use oxc::{
             Argument, ArrowFunctionBody, AssignmentTarget, BindingPattern, Declaration,
             ExportDefaultDeclarationKind, Expression, FormalParameters, FunctionBody,
             MethodDefinitionKind, ObjectPropertyKind, Program, PropertyKey, Statement,
-            TSAccessibility, TSModuleReference, TSSignature, TSType, TSTypeName,
+            TSAccessibility, TSModuleReference, TSSignature, TSType, TSTypeAliasDeclaration,
+            TSTypeName, VariableDeclaration, VariableDeclarator,
         },
     },
     codegen::{Codegen, CodegenOptions, CommentOptions, Context, Gen},
@@ -524,7 +525,7 @@ fn extract_with_resolvers<R: ResolverSet>(
 
     let require_bindings = collect_require_bindings(&ret.program, root_require_allowed);
 
-    let server_actions_module = has_use_server_directive(&ret.program.directives);
+    let aliases = ModuleAliases::new(module, &ret.program);
     let mut symbols = Vec::new();
     let mut forwarders = Vec::new();
     for (name, &symbol) in scoping.get_bindings(scoping.root_scope_id()) {
@@ -548,8 +549,13 @@ fn extract_with_resolvers<R: ResolverSet>(
             .unwrap_or_else(|| lines.text(src, name_start).trim().to_string());
         let is_exported = exported.contains(name);
         if is_exported
-            && !server_actions_module
-            && let Some(callee) = forwarded_callee_of_declaration(decl_kind)
+            && let Some(callee) = match forwarded_callee_of_declaration(decl_kind) {
+                Some(Forwarded::Call(callee)) => Some(callee),
+                Some(Forwarded::Alias(callee)) => {
+                    aliases.imported(&callee).is_none().then_some(callee)
+                }
+                None => None,
+            }
             && callee != name
             && scoping.get_root_binding(callee.as_str().into()).is_some()
         {
@@ -589,7 +595,7 @@ fn extract_with_resolvers<R: ResolverSet>(
         &mut symbols,
     )?;
     symbols.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
-    let indirections = indirections(module, &ret.program, &lines, root_require_allowed)?;
+    let indirections = indirections(module, &ret.program, &aliases, &lines, root_require_allowed)?;
 
     Ok(Extracted {
         parsed: true,
@@ -608,42 +614,140 @@ fn extract_with_resolvers<R: ResolverSet>(
     })
 }
 
-fn has_use_server_directive(directives: &[oxc::ast::ast::Directive<'_>]) -> bool {
-    directives
-        .iter()
-        .any(|directive| directive.directive.as_str() == "use server")
-}
-
 fn single_returned_expression<'b, 'a>(body: &'b FunctionBody<'a>) -> Option<&'b Expression<'a>> {
-    if has_use_server_directive(&body.directives) {
-        return None;
-    }
     let [Statement::ReturnStatement(returned)] = body.statements.as_slice() else {
         return None;
     };
     returned.argument.as_ref()
 }
 
-fn forwarded_callee_of_declaration(decl: AstKind<'_>) -> Option<String> {
+enum Forwarded {
+    Call(String),
+    Alias(String),
+}
+
+fn variable_alias_target<'s>(declarator: &'s VariableDeclarator<'_>) -> Option<&'s str> {
+    let BindingPattern::BindingIdentifier(_) = &declarator.id else {
+        return None;
+    };
+    match declarator.init.as_ref()?.get_inner_expression() {
+        Expression::Identifier(target) => Some(target.name.as_str()),
+        _ => None,
+    }
+}
+
+fn type_alias_target<'s>(alias: &'s TSTypeAliasDeclaration<'_>) -> Option<&'s str> {
+    if alias.type_parameters.is_some() {
+        return None;
+    }
+    let TSType::TSTypeReference(reference) = &alias.type_annotation else {
+        return None;
+    };
+    if reference.type_arguments.is_some() {
+        return None;
+    }
+    match &reference.type_name {
+        TSTypeName::IdentifierReference(target) => Some(target.name.as_str()),
+        TSTypeName::QualifiedName(_) | TSTypeName::ThisExpression(_) => None,
+    }
+}
+
+struct ModuleAliases<'s> {
+    imports: HashMap<&'s str, (String, String)>,
+    locals: HashMap<&'s str, &'s str>,
+}
+
+impl<'s> ModuleAliases<'s> {
+    fn new(module: &'s ModuleRecord<'_>, program: &'s Program<'_>) -> ModuleAliases<'s> {
+        let mut imports: HashMap<&'s str, (String, String)> = module
+            .import_entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.local_name.name.as_str(),
+                    (
+                        entry.module_request.name.to_string(),
+                        import_entry_name(&entry.import_name),
+                    ),
+                )
+            })
+            .collect();
+        let mut locals = HashMap::new();
+        let mut record_variables = |declaration: &'s VariableDeclaration<'_>| {
+            for declarator in &declaration.declarations {
+                if let BindingPattern::BindingIdentifier(id) = &declarator.id
+                    && let Some(target) = variable_alias_target(declarator)
+                {
+                    locals.insert(id.name.as_str(), target);
+                }
+            }
+        };
+        let mut type_aliases = Vec::new();
+        for stmt in &program.body {
+            match stmt {
+                Statement::TSImportEqualsDeclaration(eq) => {
+                    if let Some(target) = module_reference_target(&eq.module_reference) {
+                        imports.insert(eq.id.name.as_str(), target);
+                    }
+                }
+                Statement::VariableDeclaration(declaration) => record_variables(declaration),
+                Statement::TSTypeAliasDeclaration(alias) => type_aliases.push(&**alias),
+                Statement::ExportDeclaration(export) => match &export.declaration {
+                    Declaration::VariableDeclaration(declaration) => record_variables(declaration),
+                    Declaration::TSTypeAliasDeclaration(alias) => type_aliases.push(&**alias),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        for alias in type_aliases {
+            if let Some(target) = type_alias_target(alias) {
+                locals.insert(alias.id.name.as_str(), target);
+            }
+        }
+        ModuleAliases { imports, locals }
+    }
+
+    fn imported(&self, local: &str) -> Option<&(String, String)> {
+        let mut name = local;
+        for _ in 0..=self.locals.len() {
+            if let Some(target) = self.imports.get(name) {
+                return Some(target);
+            }
+            name = self.locals.get(name)?;
+        }
+        None
+    }
+}
+
+fn forwarded_callee_of_declaration(decl: AstKind<'_>) -> Option<Forwarded> {
     match decl {
         AstKind::Function(function) => forwarded_callee(
             &function.params,
             single_returned_expression(function.body.as_ref()?)?,
-        ),
-        AstKind::VariableDeclarator(declarator) => match declarator.init.as_ref()? {
-            Expression::ArrowFunctionExpression(arrow) => {
-                let returned = match &arrow.body {
-                    ArrowFunctionBody::FunctionBody(body) => single_returned_expression(body)?,
-                    expression_body => expression_body.as_expression()?,
-                };
-                forwarded_callee(&arrow.params, returned)
+        )
+        .map(Forwarded::Call),
+        AstKind::VariableDeclarator(declarator) => {
+            match declarator.init.as_ref()?.get_inner_expression() {
+                Expression::ArrowFunctionExpression(arrow) => {
+                    let returned = match &arrow.body {
+                        ArrowFunctionBody::FunctionBody(body) => single_returned_expression(body)?,
+                        expression_body => expression_body.as_expression()?,
+                    };
+                    forwarded_callee(&arrow.params, returned).map(Forwarded::Call)
+                }
+                Expression::FunctionExpression(function) => forwarded_callee(
+                    &function.params,
+                    single_returned_expression(function.body.as_ref()?)?,
+                )
+                .map(Forwarded::Call),
+                _ => variable_alias_target(declarator)
+                    .map(|target| Forwarded::Alias(target.to_string())),
             }
-            Expression::FunctionExpression(function) => forwarded_callee(
-                &function.params,
-                single_returned_expression(function.body.as_ref()?)?,
-            ),
-            _ => None,
-        },
+        }
+        AstKind::TSTypeAliasDeclaration(alias) => {
+            type_alias_target(alias).map(|target| Forwarded::Alias(target.to_string()))
+        }
         _ => None,
     }
 }
@@ -1613,6 +1717,7 @@ fn commonjs_reexports(
 fn indirections(
     module: &ModuleRecord<'_>,
     program: &Program<'_>,
+    aliases: &ModuleAliases<'_>,
     lines: &Lines,
     root_require_allowed: bool,
 ) -> Result<Vec<Indirection>> {
@@ -1646,19 +1751,6 @@ fn indirections(
             line: line_of(entry.span.start)?,
         });
     }
-    let mut aliased: HashMap<&str, (String, String)> = module
-        .import_entries
-        .iter()
-        .map(|entry| {
-            (
-                entry.local_name.name.as_str(),
-                (
-                    entry.module_request.name.to_string(),
-                    import_entry_name(&entry.import_name),
-                ),
-            )
-        })
-        .collect();
     for entry in &module.import_entries {
         if matches!(entry.import_name, ImportImportName::NamespaceObject) {
             out.push(Indirection {
@@ -1670,25 +1762,16 @@ fn indirections(
         }
     }
     for stmt in &program.body {
-        match stmt {
-            Statement::TSImportEqualsDeclaration(eq) => {
-                if let Some(target) = module_reference_target(&eq.module_reference) {
-                    aliased.insert(eq.id.name.as_str(), target);
-                }
-            }
-            Statement::ExportDeclaration(decl) => {
-                if let Declaration::TSImportEqualsDeclaration(eq) = &decl.declaration
-                    && let Some((specifier, name)) = module_reference_target(&eq.module_reference)
-                {
-                    out.push(Indirection {
-                        kind: IndirectionKind::ReExport,
-                        name,
-                        specifier,
-                        line: line_of(eq.span.start)?,
-                    });
-                }
-            }
-            _ => {}
+        if let Statement::ExportDeclaration(decl) = stmt
+            && let Declaration::TSImportEqualsDeclaration(eq) = &decl.declaration
+            && let Some((specifier, name)) = module_reference_target(&eq.module_reference)
+        {
+            out.push(Indirection {
+                kind: IndirectionKind::ReExport,
+                name,
+                specifier,
+                line: line_of(eq.span.start)?,
+            });
         }
     }
     for entry in &module.local_export_entries {
@@ -1696,7 +1779,7 @@ fn indirections(
         else {
             continue;
         };
-        if let Some((specifier, name)) = aliased.get(local.name.as_str()) {
+        if let Some((specifier, name)) = aliases.imported(local.name.as_str()) {
             out.push(Indirection {
                 kind: IndirectionKind::ReExport,
                 name: name.clone(),
@@ -1708,7 +1791,7 @@ fn indirections(
     for stmt in &program.body {
         if let Statement::TSExportAssignment(assign) = stmt
             && let Expression::Identifier(id) = assign.expression.get_inner_expression()
-            && let Some((specifier, name)) = aliased.get(id.name.as_str())
+            && let Some((specifier, name)) = aliases.imported(id.name.as_str())
         {
             out.push(Indirection {
                 kind: IndirectionKind::ReExport,

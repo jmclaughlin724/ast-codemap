@@ -19,6 +19,12 @@ export interface DiagnosticsOutput {
    */
   indirections: IndirectionOut[];
   /**
+   * JS/TS imports of a name from a module that does not declare it, so the module passes on
+   * another module's declaration. `PreToolUse`, `PostToolUse` and `codemap check` deny each one in a
+   * file they check.
+   */
+  indirect_imports: IndirectImportOut[];
+  /**
    * Source files that failed to parse (`parsed = 0`), with the reason.
    */
   unparsed_files: UnparsedFile[];
@@ -60,6 +66,22 @@ export interface IndirectionOut {
    */
   name: string;
   specifier: string;
+}
+export interface IndirectImportOut {
+  path: string;
+  line: number;
+  /**
+   * Imported name that `target` does not declare.
+   */
+  name: string;
+  /**
+   * Module the import resolves to.
+   */
+  target: string;
+  /**
+   * `path:line` of each module that declares `name`; the import must name one of them.
+   */
+  declared_in: string[];
 }
 export interface UnparsedFile {
   path: string;

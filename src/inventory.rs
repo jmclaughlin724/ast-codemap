@@ -2695,37 +2695,6 @@ fn is_js_lang(lang: Option<Lang>) -> bool {
     matches!(lang, Some(Lang::TypeScript | Lang::JavaScript))
 }
 
-fn is_workspace_package_specifier(
-    specifier: &str,
-    workspaces: &HashMap<String, js::WorkspacePkg>,
-) -> bool {
-    workspaces.keys().any(|package| {
-        specifier == package
-            || specifier
-                .strip_prefix(package.as_str())
-                .is_some_and(|rest| rest.starts_with('/'))
-    })
-}
-
-fn db_existing_import_names(conn: &Connection, rel: &str) -> Result<HashSet<(String, String)>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT i.target, i.symbols
-         FROM imports i
-         JOIN files f ON f.id = i.src
-         WHERE f.path = ?1 AND i.target IS NOT NULL",
-    )?;
-    let mut rows = stmt.query([rel])?;
-    let mut out = HashSet::new();
-    while let Some(r) = rows.next()? {
-        let target: String = r.get(0)?;
-        let symbols: String = r.get(1)?;
-        for name in symbols.lines() {
-            out.insert((target.clone(), name.to_string()));
-        }
-    }
-    Ok(out)
-}
-
 fn db_export_declaration(conn: &Connection, target: &str, name: &str) -> Result<Option<bool>> {
     let mut stmt = conn.prepare_cached(
         "SELECT f.parsed,
@@ -2742,12 +2711,20 @@ fn db_export_declaration(conn: &Connection, target: &str, name: &str) -> Result<
     Ok(row.and_then(|(parsed, declared)| parsed.then_some(declared)))
 }
 
-fn query_db_declaring_owners(
+struct DeclaringRow {
+    path: String,
+    line: u32,
+    name: String,
+    kind: SymbolKind,
+    signature: String,
+    generated: bool,
+}
+
+fn db_declaring_rows(
     conn: &Connection,
     name: &str,
     excluded_paths: &HashSet<String>,
-    lookup: &OwnerLookup<'_>,
-) -> Result<Vec<CanonicalOwner>> {
+) -> Result<Vec<DeclaringRow>> {
     let mut stmt = conn.prepare_cached(
         "SELECT f.path, f.lang, s.line, s.name, s.kind, s.signature, f.generated
          FROM symbols s
@@ -2755,11 +2732,11 @@ fn query_db_declaring_owners(
          WHERE s.name = ?1
            AND s.exported = 1
            AND s.test_only = 0
-           AND s.kind <> 'method'",
+           AND s.kind <> 'method'
+         ORDER BY f.generated DESC, f.path, s.line",
     )?;
     let mut rows = stmt.query([name])?;
-    let mut owners = Vec::new();
-    let mut generated_owners = Vec::new();
+    let mut out = Vec::new();
     while let Some(r) = rows.next()? {
         let path: String = r.get(0)?;
         if excluded_paths.contains(&path)
@@ -2768,9 +2745,29 @@ fn query_db_declaring_owners(
         {
             continue;
         }
-        let row_kind: SymbolKind = r.get::<_, String>(4)?.parse()?;
-        let owner = lookup.enrich(path, r.get(2)?, r.get(3)?, row_kind, r.get(5)?)?;
-        if r.get::<_, bool>(6)? {
+        out.push(DeclaringRow {
+            path,
+            line: r.get(2)?,
+            name: r.get(3)?,
+            kind: r.get::<_, String>(4)?.parse()?,
+            signature: r.get(5)?,
+            generated: r.get(6)?,
+        });
+    }
+    Ok(out)
+}
+
+fn query_db_declaring_owners(
+    conn: &Connection,
+    name: &str,
+    excluded_paths: &HashSet<String>,
+    lookup: &OwnerLookup<'_>,
+) -> Result<Vec<CanonicalOwner>> {
+    let mut owners = Vec::new();
+    let mut generated_owners = Vec::new();
+    for row in db_declaring_rows(conn, name, excluded_paths)? {
+        let owner = lookup.enrich(row.path, row.line, row.name, row.kind, row.signature)?;
+        if row.generated {
             generated_owners.push(owner);
         } else {
             owners.push(owner);
@@ -2779,98 +2776,154 @@ fn query_db_declaring_owners(
     Ok(generated_first(generated_owners, owners))
 }
 
+struct UndeclaredImport<'i> {
+    line: u32,
+    name: &'i str,
+    target: &'i str,
+}
+
+fn undeclared_imports<'i>(
+    conn: &Connection,
+    overlay_exports: &HashMap<String, HashSet<String>>,
+    imports: &'i [Import],
+) -> Result<Vec<UndeclaredImport<'i>>> {
+    let mut out = Vec::new();
+    for imp in imports {
+        if imp.kind == ImportKind::ReExport || imp.external {
+            continue;
+        }
+        let Some(target) = imp.target.as_deref() else {
+            continue;
+        };
+        if !is_js_lang(Lang::from_path(Path::new(target))) {
+            continue;
+        }
+        for name in imp.symbols.lines() {
+            if matches!(name, "" | "*" | "default") {
+                continue;
+            }
+            let declared = match overlay_exports.get(target) {
+                Some(names) => Some(names.contains(name)),
+                None => db_export_declaration(conn, target, name)?,
+            };
+            if declared == Some(false) {
+                out.push(UndeclaredImport {
+                    line: imp.line,
+                    name,
+                    target,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub struct IndexedIndirectImport {
+    pub path: String,
+    pub line: u32,
+    pub name: String,
+    pub target: String,
+    pub declared_in: Vec<String>,
+}
+
+pub fn indexed_indirect_imports(conn: &Connection) -> Result<Vec<IndexedIndirectImport>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, path FROM files WHERE parsed = 1 AND lang IS NOT NULL ORDER BY path",
+    )?;
+    let files: Vec<(i64, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let no_overlay = HashMap::new();
+    let no_exclusions = HashSet::new();
+    let mut out = Vec::new();
+    for (file_id, path) in files {
+        if !is_js_lang(Lang::from_path(Path::new(&path))) {
+            continue;
+        }
+        let imports = db_imports(conn, file_id)?;
+        for undeclared in undeclared_imports(conn, &no_overlay, &imports)? {
+            let declared_in: Vec<String> =
+                db_declaring_rows(conn, undeclared.name, &no_exclusions)?
+                    .into_iter()
+                    .map(|row| format!("{}:{}", row.path, row.line))
+                    .collect();
+            if declared_in.is_empty() {
+                continue;
+            }
+            out.push(IndexedIndirectImport {
+                path: path.clone(),
+                line: undeclared.line,
+                name: undeclared.name.to_string(),
+                target: undeclared.target.to_string(),
+                declared_in,
+            });
+        }
+    }
+    Ok(out)
+}
+
 struct ImportOwnership<'a> {
     conn: &'a Connection,
     overlay_exports: &'a HashMap<String, HashSet<String>>,
     overlay_declarations: &'a HashMap<String, Vec<Symbol>>,
-    workspaces: &'a HashMap<String, js::WorkspacePkg>,
     excluded_paths: &'a HashSet<String>,
     lookup: &'a OwnerLookup<'a>,
 }
 
 impl ImportOwnership<'_> {
     fn indirect_imports(&self, rel: &str, imports: &[Import]) -> Result<Vec<ProposedFinding>> {
-        let baseline = db_existing_import_names(self.conn, rel)?;
         let mut findings = Vec::new();
-        for imp in imports {
-            if imp.kind == ImportKind::ReExport {
-                continue;
-            }
-            let Some(target) = imp.target.as_deref() else {
-                continue;
-            };
-            if imp.external
-                || !is_js_lang(Lang::from_path(Path::new(target)))
-                || is_workspace_package_specifier(&imp.specifier, self.workspaces)
-            {
-                continue;
-            }
-            for name in imp.symbols.lines() {
-                if matches!(name, "" | "*" | "default")
-                    || baseline.contains(&(target.to_string(), name.to_string()))
+        for UndeclaredImport { line, name, target } in
+            undeclared_imports(self.conn, self.overlay_exports, imports)?
+        {
+            let mut owners =
+                query_db_declaring_owners(self.conn, name, self.excluded_paths, self.lookup)?;
+            for (path, declarations) in self.overlay_declarations {
+                if path == target
+                    || is_dedicated_test_path(path)
+                    || !self
+                        .overlay_exports
+                        .get(path)
+                        .is_some_and(|exports| exports.contains(name))
                 {
                     continue;
                 }
-                let declared = match self.overlay_exports.get(target) {
-                    Some(names) => Some(names.contains(name)),
-                    None => db_export_declaration(self.conn, target, name)?,
-                };
-                if declared != Some(false) {
-                    continue;
-                }
-                let mut owners =
-                    query_db_declaring_owners(self.conn, name, self.excluded_paths, self.lookup)?;
-                for (path, declarations) in self.overlay_declarations {
-                    if path == target
-                        || is_dedicated_test_path(path)
-                        || !self
-                            .overlay_exports
-                            .get(path)
-                            .is_some_and(|exports| exports.contains(name))
-                    {
-                        continue;
-                    }
-                    let overlay_owners = declarations
-                        .iter()
-                        .filter(|symbol| {
-                            symbol.exported
-                                && symbol.name == name
-                                && symbol.kind != SymbolKind::Method
-                        })
-                        .map(|symbol| {
-                            self.lookup.enrich(
-                                path.clone(),
-                                symbol.line,
-                                symbol.name.clone(),
-                                symbol.kind,
-                                symbol.signature.clone(),
-                            )
-                        })
-                        .collect::<Result<Vec<_>>>()?;
-                    owners.extend(overlay_owners);
-                }
-                owners.sort_by(|a, b| {
-                    a.path
-                        .cmp(&b.path)
-                        .then_with(|| a.line.cmp(&b.line))
-                        .then_with(|| {
-                            <&'static str>::from(a.kind).cmp(<&'static str>::from(b.kind))
-                        })
-                });
-                owners.dedup_by(|a, b| a.path == b.path && a.name == b.name && a.kind == b.kind);
-                if owners.is_empty() {
-                    continue;
-                }
-                findings.push(ProposedFinding {
-                    path: rel.to_string(),
-                    line: imp.line,
-                    kind: FindingKind::IndirectImport {
-                        name: name.to_string(),
-                        target: target.to_string(),
-                        owners,
-                    },
-                });
+                let overlay_owners = declarations
+                    .iter()
+                    .filter(|symbol| {
+                        symbol.exported && symbol.name == name && symbol.kind != SymbolKind::Method
+                    })
+                    .map(|symbol| {
+                        self.lookup.enrich(
+                            path.clone(),
+                            symbol.line,
+                            symbol.name.clone(),
+                            symbol.kind,
+                            symbol.signature.clone(),
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                owners.extend(overlay_owners);
             }
+            owners.sort_by(|a, b| {
+                a.path
+                    .cmp(&b.path)
+                    .then_with(|| a.line.cmp(&b.line))
+                    .then_with(|| <&'static str>::from(a.kind).cmp(<&'static str>::from(b.kind)))
+            });
+            owners.dedup_by(|a, b| a.path == b.path && a.name == b.name && a.kind == b.kind);
+            if owners.is_empty() {
+                continue;
+            }
+            findings.push(ProposedFinding {
+                path: rel.to_string(),
+                line,
+                kind: FindingKind::IndirectImport {
+                    name: name.to_string(),
+                    target: target.to_string(),
+                    owners,
+                },
+            });
         }
         Ok(findings)
     }
@@ -2878,28 +2931,11 @@ impl ImportOwnership<'_> {
 
 fn pass_through_wrappers(
     rel: &str,
-    lang: Lang,
-    (forwarders, symbols): (&[Forwarder], &[Symbol]),
+    forwarders: &[Forwarder],
     imports: &[Import],
-    before_sym_keys: &HashSet<(String, SymbolKind)>,
 ) -> Vec<ProposedFinding> {
-    let family = lang.family();
     let mut findings = Vec::new();
     for forwarder in forwarders {
-        let Some(sym) = symbols
-            .iter()
-            .find(|s| s.name == forwarder.name && s.line == forwarder.line && s.exported)
-        else {
-            continue;
-        };
-        if !is_duplicate_checked_symbol_parts(rel, lang, &sym.name, sym.kind)
-            || before_sym_keys.contains(&(
-                sym.name.to_ascii_lowercase(),
-                symbol_kind_conflict_bucket(sym.kind, family),
-            ))
-        {
-            continue;
-        }
         let target = match &forwarder.specifier {
             Some(specifier) => imports
                 .iter()
@@ -3473,7 +3509,6 @@ pub fn analyze_proposed_edits(
         conn,
         overlay_exports: &overlay_exports,
         overlay_declarations: &overlay_declarations,
-        workspaces: &js_workspaces,
         excluded_paths: &excluded_db_rels,
         lookup: &lookup,
     };
@@ -3625,9 +3660,6 @@ pub fn analyze_proposed_edits(
             }
         }
 
-        if is_dedicated_test_path(&rel) {
-            continue;
-        }
         findings.extend(indirection_findings(
             conn,
             &lookup,
@@ -3635,20 +3667,17 @@ pub fn analyze_proposed_edits(
             &x.indirections,
             &imports,
         )?);
+        if is_js_lang(Some(lang)) {
+            findings.extend(import_ownership.indirect_imports(&rel, &imports)?);
+            findings.extend(pass_through_wrappers(&rel, &x.forwarders, &imports));
+        }
+        if is_dedicated_test_path(&rel) {
+            continue;
+        }
         let family = lang.family();
         let before = db_existing_symbol_keys(conn, &rel, family)?;
         let before_sym_keys = before.names;
         let before_body_hashes = before.body_hashes;
-        if is_js_lang(Some(lang)) {
-            findings.extend(import_ownership.indirect_imports(&rel, &imports)?);
-            findings.extend(pass_through_wrappers(
-                &rel,
-                lang,
-                (&x.forwarders, &x.symbols),
-                &imports,
-                &before_sym_keys,
-            ));
-        }
         for sym in &x.symbols {
             if sym.exported && !sym.test_only {
                 for (rule_name, owner_pattern) in
@@ -3839,6 +3868,25 @@ fn head_symbols_for_path(
     Ok(baseline)
 }
 
+fn disk_forwarders(
+    repo: &Repo,
+    ex: &Extractors,
+    js_workspaces: &HashMap<String, js::WorkspacePkg>,
+    rel: &str,
+    lang: Lang,
+    worker: &mut tags::Worker,
+) -> Result<Vec<Forwarder>> {
+    let abs = repo.root.join(rel);
+    let bytes = match std::fs::read(&abs) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err.into()),
+    };
+    Ok(ex
+        .extract(repo, lang, &abs, &bytes, js_workspaces, worker)?
+        .forwarders)
+}
+
 pub fn analyze_working_tree_paths(
     repo: &Repo,
     store: &Store,
@@ -3896,6 +3944,16 @@ pub fn analyze_working_tree_paths(
         None => None,
     };
     let mut head_worker = tags::Worker::default();
+    let no_overlay_exports = HashMap::new();
+    let no_overlay_declarations = HashMap::new();
+    let no_exclusions = HashSet::new();
+    let import_ownership = ImportOwnership {
+        conn,
+        overlay_exports: &no_overlay_exports,
+        overlay_declarations: &no_overlay_declarations,
+        excluded_paths: &no_exclusions,
+        lookup: &lookup,
+    };
 
     for rel in &sorted_paths {
         let row: Option<WorkingFileMeta> = conn
@@ -3964,17 +4022,21 @@ pub fn analyze_working_tree_paths(
                 }),
             }
         }
-        if is_dedicated_test_path(rel) {
-            continue;
-        }
+        let imports = db_imports(conn, file_id)?;
         findings.extend(indirection_findings(
             conn,
             &lookup,
             rel,
             &db_indirections(conn, file_id)?,
-            &db_imports(conn, file_id)?,
+            &imports,
         )?);
-        if generated {
+        if is_js_lang(Some(lang)) {
+            findings.extend(import_ownership.indirect_imports(rel, &imports)?);
+            let forwarders =
+                disk_forwarders(repo, ex, &js_workspaces, rel, lang, &mut head_worker)?;
+            findings.extend(pass_through_wrappers(rel, &forwarders, &imports));
+        }
+        if generated || is_dedicated_test_path(rel) {
             continue;
         }
         let head = head_symbols_for_path(

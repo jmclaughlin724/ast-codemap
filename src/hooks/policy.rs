@@ -638,6 +638,7 @@ fn finding_identity(finding: &ProposedFinding) -> String {
 fn introduced_findings(
     before: Vec<ProposedFinding>,
     after: Vec<ProposedFinding>,
+    named: &BTreeSet<String>,
 ) -> Vec<ProposedFinding> {
     let mut remaining: HashMap<String, usize> = HashMap::new();
     for finding in before {
@@ -645,6 +646,18 @@ fn introduced_findings(
     }
     let mut introduced = Vec::new();
     for finding in after {
+        if named.contains(&finding.path)
+            && matches!(
+                finding.kind,
+                FindingKind::ReExport { .. }
+                    | FindingKind::GlobImport { .. }
+                    | FindingKind::IndirectImport { .. }
+                    | FindingKind::PassThroughWrapper { .. }
+            )
+        {
+            introduced.push(finding);
+            continue;
+        }
         let key = finding_identity(&finding);
         if let Some(count) = remaining.get_mut(&key)
             && *count > 0
@@ -669,6 +682,7 @@ pub fn evaluate_post_edit(
             candidate_rels.insert(rel);
         }
     }
+    let named_rels = candidate_rels.clone();
     if let Some(git) = repo.open_git()? {
         candidate_rels.extend(project::working_changes(&git)?);
     }
@@ -695,7 +709,7 @@ pub fn evaluate_post_edit(
     }
     let before_findings =
         inventory::analyze_working_tree_paths(repo, &unsynced, ex, &inspect_list)?;
-    let filtered = introduced_findings(before_findings, all_findings);
+    let filtered = introduced_findings(before_findings, all_findings, &named_rels);
 
     if filtered.is_empty() {
         return Ok(PostEditOutcome {

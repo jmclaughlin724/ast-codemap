@@ -42,6 +42,13 @@
         "$ref": "#/$defs/IndirectionOut"
       }
     },
+    "indirect_imports": {
+      "description": "JS/TS imports of a name from a module that does not declare it, so the module passes on\nanother module's declaration. `PreToolUse`, `PostToolUse` and `codemap check` deny each one in a\nfile they check.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/IndirectImportOut"
+      }
+    },
     "unparsed_files": {
       "description": "Source files that failed to parse (`parsed = 0`), with the reason.",
       "type": "array",
@@ -79,6 +86,7 @@
     "boundary_violations",
     "unresolved_imports",
     "indirections",
+    "indirect_imports",
     "unparsed_files",
     "parse_errors",
     "codeowners_errors",
@@ -151,6 +159,34 @@
         }
       },
       "required": ["path", "line", "kind", "name", "specifier"]
+    },
+    "IndirectImportOut": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "description": "Imported name that `target` does not declare.",
+          "type": "string"
+        },
+        "target": {
+          "description": "Module the import resolves to.",
+          "type": "string"
+        },
+        "declared_in": {
+          "description": "`path:line` of each module that declares `name`; the import must name one of them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["path", "line", "name", "target", "declared_in"]
     },
     "UnparsedFile": {
       "type": "object",

@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     graph::Graph,
     history::{self, Coupled, Developer},
-    inventory::{SymbolKind, cached_jest_configs, index_notes, is_unresolved_import},
+    inventory::{
+        SymbolKind, cached_jest_configs, index_notes, indexed_indirect_imports,
+        is_unresolved_import,
+    },
     lang::js::JestMatcher,
     owners::{CodeOwners, Owned, OwnersError},
     project::{self, GitState, ManifestInfo},
@@ -467,6 +470,20 @@ pub struct IndirectionOut {
     #[schemars(description = "Name taken from the module, or `*` for every export.")]
     pub name: String,
     pub specifier: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct IndirectImportOut {
+    pub path: String,
+    pub line: u32,
+    #[schemars(description = "Imported name that `target` does not declare.")]
+    pub name: String,
+    #[schemars(description = "Module the import resolves to.")]
+    pub target: String,
+    #[schemars(
+        description = "`path:line` of each module that declares `name`; the import must name one of them."
+    )]
+    pub declared_in: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -1207,6 +1224,10 @@ pub struct Diagnostics {
         description = "Re-exports (`export … from`, `export *`, `export { imported }`, `export default imported`,\nTypeScript `export import` and `export =`, CommonJS `module.exports = require(…)`, Rust `pub use`\nand `pub extern crate`) and glob imports (`import * as`, Rust `use …::*`, Python `from … import *`,\nGo `import .`). `PreToolUse`, `PostToolUse` and `codemap check` deny each one in a file they\ncheck."
     )]
     pub indirections: Vec<IndirectionOut>,
+    #[schemars(
+        description = "JS/TS imports of a name from a module that does not declare it, so the module passes on\nanother module's declaration. `PreToolUse`, `PostToolUse` and `codemap check` deny each one in a\nfile they check."
+    )]
+    pub indirect_imports: Vec<IndirectImportOut>,
     #[schemars(description = "Source files that failed to parse (`parsed = 0`), with the reason.")]
     pub unparsed_files: Vec<UnparsedFile>,
     #[schemars(
@@ -1345,6 +1366,17 @@ pub fn diagnostics(
             }
         }
     }
+    let indirect_imports: Vec<IndirectImportOut> = indexed_indirect_imports(conn)?
+        .into_iter()
+        .filter(|x| under(&x.path, pre))
+        .map(|x| IndirectImportOut {
+            path: x.path,
+            line: x.line,
+            name: x.name,
+            target: x.target,
+            declared_in: x.declared_in,
+        })
+        .collect();
     let mut unparsed_files = Vec::new();
     {
         let mut stmt = conn.prepare(
@@ -1384,6 +1416,7 @@ pub fn diagnostics(
         boundary_violations,
         unresolved_imports,
         indirections,
+        indirect_imports,
         unparsed_files,
         parse_errors,
         codeowners_errors: CodeOwners::load(&ctx.repo.root)?
@@ -1401,6 +1434,7 @@ pub fn diagnostics(
             vec![
                 &mut out.unresolved_imports,
                 &mut out.indirections,
+                &mut out.indirect_imports,
                 &mut out.boundary_violations,
                 &mut out.unparsed_files,
                 &mut out.parse_errors,
@@ -1961,6 +1995,24 @@ impl fmt::Display for Diagnostics {
                     format!(
                         "[{}] {}:{} {} from {}",
                         x.kind, x.path, x.line, x.name, x.specifier
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )?;
+        list(
+            f,
+            "indirect imports",
+            &self
+                .indirect_imports
+                .iter()
+                .map(|x| {
+                    format!(
+                        "{}:{} {} from {} (declared in {})",
+                        x.path,
+                        x.line,
+                        x.name,
+                        x.target,
+                        x.declared_in.join(", ")
                     )
                 })
                 .collect::<Vec<_>>(),

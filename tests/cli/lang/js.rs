@@ -389,7 +389,7 @@ fn js_workspace_with_empty_member_package_json_is_discovered() -> Result<()> {
     }
 
     let shared_src = "export const token = 'ok';\n";
-    let app_src = "import { token } from '@demo/shared';\nexport const out = token;\n";
+    let app_src = "import { token } from '@demo/shared';\nexport const out = `${token}!`;\n";
     f.write("packages/shared/index.ts", shared_src)?;
     f.write("packages/app/src/index.ts", app_src)?;
     let post = serde_json::json!({
