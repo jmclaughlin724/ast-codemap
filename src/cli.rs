@@ -127,7 +127,7 @@ pub enum Command {
         max_chars: Option<usize>,
     },
     #[command(
-        about = "Validate proposed edits or working-tree changes for structural, parse, cycle, boundary, duplicate, single-owner, re-export, and glob-import violations, plus indirect imports and pass-through wrappers in proposed JS/TS edits (emits LSP Diagnostics with --json)"
+        about = "Validate proposed edits or working-tree changes for structural, parse, cycle, boundary, duplicate, single-owner, re-export, and glob-import violations, plus indirect imports and pass-through wrappers in JS/TS files (emits LSP Diagnostics with --json)"
     )]
     Check {
         #[arg(

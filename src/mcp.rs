@@ -475,7 +475,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Validate proposed multi-file edits or working-tree changes for parse errors, boundary violations, newly closed load-time import cycles, unresolved imports, duplicate exported symbols, normalized body clones, single-owner rules, re-exports and glob imports in TypeScript, JavaScript, Rust, Python and Go, and, in proposed JS/TS edits, imports through a module that does not declare the name and exported pass-through wrappers, returning standard LSP Diagnostic objects with relatedInformation pointing to canonical owners.",
+        description = "Validate proposed multi-file edits or working-tree changes for parse errors, boundary violations, newly closed load-time import cycles, unresolved imports, duplicate exported symbols, normalized body clones, single-owner rules, re-exports and glob imports in TypeScript, JavaScript, Rust, Python and Go, and, in JS/TS files, imports through a module that does not declare the name and exported pass-through wrappers, returning standard LSP Diagnostic objects with relatedInformation pointing to canonical owners.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<CheckEditsArgs>(),
         output_schema = portable_output_schema::<hooks::policy::CheckReport>()
