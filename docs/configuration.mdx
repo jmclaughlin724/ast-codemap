@@ -110,7 +110,7 @@ Parameters for weighted personalized PageRank over the import graph (`alpha`, `m
 
 ## The `.codemap/` directory [#the-codemap-directory]
 
-`ast-codemap` stores its SQLite index (`index-v11.sqlite3`), JSON Schema (`config.schema.json`), and `--local` config (`config.toml`) inside `.codemap/` at the work-tree root:
+`ast-codemap` stores its SQLite index (`index-v12.sqlite3`), JSON Schema (`config.schema.json`), and `--local` config (`config.toml`) inside `.codemap/` at the work-tree root:
 
 <FileTree>
 
@@ -118,11 +118,11 @@ Parameters for weighted personalized PageRank over the import graph (`alpha`, `m
   - .gitignore (ignores `*`, preventing any cache file from being committed)
   - config.schema.json (JSON Schema referenced by `#:schema` for Taplo completion)
   - config.toml (only present when initialized with `codemap init --local`)
-  - index-v11.lock (advisory initialization lock created when bootstrapping a fresh index)
-  - index-v11.sync.lock (advisory writer lock serializing concurrent index syncs)
-  - index-v11.sqlite3 (SQLite WAL database + FTS5 trigram symbol index)
-  - index-v11.sqlite3-wal (SQLite write-ahead log sidecar created during active writes)
-  - index-v11.sqlite3-shm (SQLite shared-memory WAL index sidecar created during active writes)
+  - index-v12.lock (advisory initialization lock created when bootstrapping a fresh index)
+  - index-v12.sync.lock (advisory writer lock serializing concurrent index syncs)
+  - index-v12.sqlite3 (SQLite WAL database + FTS5 trigram symbol index)
+  - index-v12.sqlite3-wal (SQLite write-ahead log sidecar created during active writes)
+  - index-v12.sqlite3-shm (SQLite shared-memory WAL index sidecar created during active writes)
 
 </FileTree>
 

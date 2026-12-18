@@ -4,6 +4,7 @@ use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
 use codemap::render::Dep;
+use codemap::render::Diagnostics;
 use codemap::render::FileContext;
 use codemap::render::Impact;
 use codemap::render::RepoMap;
@@ -180,7 +181,10 @@ fn rust_inline_test_symbols_stay_searchable_without_becoming_policy_owners() -> 
     {
         bail!("inline test symbol lost its exported search metadata: {hits:?}");
     }
-    let conn = rusqlite::Connection::open(f.repo.path().join(".codemap/index-v11.sqlite3"))?;
+    let conn = rusqlite::Connection::open(f.repo.path().join(format!(
+        ".codemap/index-v{}.sqlite3",
+        codemap::store::SCHEMA_VERSION
+    )))?;
     let stored: (bool, bool, bool) = conn.query_row(
         "SELECT s.exported, s.test_only, length(s.body_hash) > 0
          FROM symbols s JOIN files f ON f.id = s.file_id
@@ -249,6 +253,93 @@ fn rust_inline_test_symbols_stay_searchable_without_becoming_policy_owners() -> 
     f.write("src/tested.rs", &production_and_tests)?;
     let working = f.codemap(&["--json", "check", "src/tested.rs"], "")?;
     deny_report(&working)?;
+    Ok(())
+}
+
+#[test]
+fn rust_imports_through_a_module_that_only_uses_the_name_are_denied() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    f.write("src/lib.rs", "pub mod billing;\npub mod money;\n")?;
+    f.write("src/money.rs", "pub struct Cents(pub i64);\n")?;
+    f.write(
+        "src/billing.rs",
+        concat!(
+            "use crate::money::Cents;\n",
+            "use crate::money::Cents as Amount;\n",
+            "pub mod invoice;\n",
+            "pub fn total(c: &Cents, a: &Amount) -> i64 {\n",
+            "    c.0 + a.0\n",
+            "}\n",
+        ),
+    )?;
+    f.write(
+        "src/billing/invoice.rs",
+        "use super::Cents;\npub fn zero() -> Cents {\n    Cents(0)\n}\n",
+    )?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let d: Diagnostics = f.json(&["diagnostics"])?;
+    let found: Vec<(&str, u32, &str, &str, &[String])> = d
+        .indirect_imports
+        .iter()
+        .map(|x| {
+            (
+                x.path.as_str(),
+                x.line,
+                x.name.as_str(),
+                x.target.as_str(),
+                x.declared_in.as_slice(),
+            )
+        })
+        .collect();
+    let owner = ["src/money.rs:1".to_string()];
+    if found
+        != [(
+            "src/billing/invoice.rs",
+            1,
+            "Cents",
+            "src/billing.rs",
+            owner.as_slice(),
+        )]
+    {
+        bail!("diagnostics must list the non-owner use: {found:?}");
+    }
+
+    let on_disk = f.codemap(&["--json", "check", "src/billing/invoice.rs"], "")?;
+    let text = String::from_utf8_lossy(&on_disk.stdout);
+    if on_disk.status.success()
+        || !text.contains("codemap/indirect-import")
+        || !text.contains("src/money.rs:1")
+    {
+        bail!("codemap check must deny the non-owner use and name src/money.rs:1: {text}");
+    }
+
+    let propose = |content: &str| -> Result<std::process::Output> {
+        f.codemap(
+            &["--json", "check", "--stdin-json"],
+            &serde_json::to_string(&serde_json::json!([{
+                "path": "src/billing/invoice.rs",
+                "content": content
+            }]))?,
+        )
+    };
+    let aliased = propose("use super::Amount;\npub fn zero() -> Amount {\n    Amount(0)\n}\n")?;
+    let text = String::from_utf8_lossy(&aliased.stdout);
+    if aliased.status.success() || !text.contains("codemap/indirect-import") {
+        bail!("a use of a renamed binding must be denied: {text}");
+    }
+    let direct = propose("use crate::money::Cents;\npub fn zero() -> Cents {\n    Cents(0)\n}\n")?;
+    if !direct.status.success() {
+        bail!(
+            "a use from the declaring module must pass: {}",
+            String::from_utf8_lossy(&direct.stdout)
+        );
+    }
     Ok(())
 }
 

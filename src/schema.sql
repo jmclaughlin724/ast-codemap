@@ -108,6 +108,23 @@ CREATE TABLE IF NOT EXISTS indirections (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS indirections_file ON indirections(file_id);
 
+CREATE TABLE IF NOT EXISTS forwarders (
+    file_id   INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    name      TEXT NOT NULL,
+    line      INTEGER NOT NULL,
+    callee    TEXT NOT NULL,
+    specifier TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS forwarders_file ON forwarders(file_id);
+
+CREATE TABLE IF NOT EXISTS import_bindings (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    name    TEXT NOT NULL,
+    origin  TEXT NOT NULL,
+    line    INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS import_bindings_file ON import_bindings(file_id, name);
+
 CREATE TABLE IF NOT EXISTS file_revs (
     path       TEXT PRIMARY KEY,
     revs       INTEGER NOT NULL,

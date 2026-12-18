@@ -1274,6 +1274,18 @@ fn pre_tool_use_denies_generated_owner_copies_indirect_imports_and_pass_through_
             diagnostics.indirect_imports
         );
     }
+    if !diagnostics.pass_through_wrappers.iter().any(|x| {
+        x.path == "src/lib/legacy_load.ts"
+            && x.line == 2
+            && x.name == "legacyLoad"
+            && x.callee == "readWatch"
+            && x.target == "src/db/records.ts"
+    }) {
+        bail!(
+            "diagnostics must list the existing pass-through wrapper: {:?}",
+            diagnostics.pass_through_wrappers
+        );
+    }
 
     for (rel, rule) in [
         ("src/views/legacy.ts", "codemap/indirect-import"),

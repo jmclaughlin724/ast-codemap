@@ -43,10 +43,17 @@
       }
     },
     "indirect_imports": {
-      "description": "JS/TS imports of a name from a module that does not declare it, so the module passes on\nanother module's declaration. `PreToolUse`, `PostToolUse` and `codemap check` deny each one in a\nfile they check.",
+      "description": "Imports of a name from a module that does not declare it, so the module passes on another\nmodule's declaration: a JS/TS module that does not export it, or a Rust or Python module that\nbinds it only through its own import. `PreToolUse`, `PostToolUse` and `codemap check` deny each\none in a file they check.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/IndirectImportOut"
+      }
+    },
+    "pass_through_wrappers": {
+      "description": "Exported JS/TS functions whose body only forwards their parameters, in order, to an imported\nor module-level binding, and exported top-level aliases of a module-level binding. `PreToolUse`,\n`PostToolUse` and `codemap check` deny each one in a file they check.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PassThroughWrapperOut"
       }
     },
     "unparsed_files": {
@@ -87,6 +94,7 @@
     "unresolved_imports",
     "indirections",
     "indirect_imports",
+    "pass_through_wrappers",
     "unparsed_files",
     "parse_errors",
     "codeowners_errors",
@@ -187,6 +195,31 @@
         }
       },
       "required": ["path", "line", "name", "target", "declared_in"]
+    },
+    "PassThroughWrapperOut": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "description": "Exported name of the wrapper.",
+          "type": "string"
+        },
+        "callee": {
+          "description": "Binding the wrapper forwards to.",
+          "type": "string"
+        },
+        "target": {
+          "description": "Module that owns `callee`; callers must import it from there.",
+          "type": "string"
+        }
+      },
+      "required": ["path", "line", "name", "callee", "target"]
     },
     "UnparsedFile": {
       "type": "object",

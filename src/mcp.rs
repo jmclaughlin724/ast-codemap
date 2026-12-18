@@ -441,7 +441,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Repository-level problems: load-time import cycles (`import_cycles`), .codemap.toml boundary-rule violations (`boundary_violations`), internal imports that do not resolve (`unresolved_imports`), unparsed source files (`unparsed_files`), recovered syntax errors (`parse_errors`), CODEOWNERS syntax errors (`codeowners_errors`), re-exports and glob imports (`indirections`), JS/TS imports of a name from a module that does not declare it (`indirect_imports`), and index limitations (`index_notes`). Type errors come from the LSP tool.",
+        description = "Repository-level problems: load-time import cycles (`import_cycles`), .codemap.toml boundary-rule violations (`boundary_violations`), internal imports that do not resolve (`unresolved_imports`), unparsed source files (`unparsed_files`), recovered syntax errors (`parse_errors`), CODEOWNERS syntax errors (`codeowners_errors`), re-exports and glob imports (`indirections`), imports of a name from a module that does not declare it (`indirect_imports`), JS/TS pass-through wrappers (`pass_through_wrappers`), and index limitations (`index_notes`). Type errors come from the LSP tool.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<PrefixArgs>(),
         output_schema = portable_output_schema::<render::Diagnostics>()
@@ -475,7 +475,7 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Validate proposed multi-file edits or working-tree changes for parse errors, boundary violations, newly closed load-time import cycles, unresolved imports, duplicate exported symbols, normalized body clones, single-owner rules, re-exports and glob imports in TypeScript, JavaScript, Rust, Python and Go, and, in JS/TS files, imports through a module that does not declare the name and exported pass-through wrappers, returning standard LSP Diagnostic objects with relatedInformation pointing to canonical owners.",
+        description = "Validate proposed multi-file edits or working-tree changes for parse errors, boundary violations, newly closed load-time import cycles, unresolved imports, duplicate exported symbols, normalized body clones, single-owner rules, re-exports and glob imports in TypeScript, JavaScript, Rust, Python and Go, imports through a module that does not declare the name in TypeScript, JavaScript, Rust and Python, and exported pass-through wrappers in JS/TS files, returning standard LSP Diagnostic objects with relatedInformation pointing to canonical owners.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<CheckEditsArgs>(),
         output_schema = portable_output_schema::<hooks::policy::CheckReport>()

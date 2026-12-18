@@ -11,7 +11,7 @@ use rusqlite::{
 
 use crate::repo::Lang;
 
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
 const BUSY_TIMEOUT_SECS: u64 = 30;
 
 pub fn acquire_file_lock(path: &Path) -> Result<std::fs::File> {

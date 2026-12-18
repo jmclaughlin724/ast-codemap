@@ -10,6 +10,76 @@ use codemap::render::UnresolvedImport;
 use std::process::Command;
 
 #[test]
+fn python_imports_through_a_module_that_only_imports_the_name_are_denied() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(
+        "pyproject.toml",
+        "[project]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+    )?;
+    f.write(
+        "pkg/__init__.py",
+        "import json\nfrom .core import Rate\nfrom .core import Rate as Ratio\n",
+    )?;
+    f.write("pkg/core.py", "class Rate:\n    pass\n")?;
+    f.write("app.py", "from pkg import Rate\n")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+
+    let d: Diagnostics = f.json(&["diagnostics"])?;
+    let found: Vec<(&str, u32, &str, &str, &[String])> = d
+        .indirect_imports
+        .iter()
+        .map(|x| {
+            (
+                x.path.as_str(),
+                x.line,
+                x.name.as_str(),
+                x.target.as_str(),
+                x.declared_in.as_slice(),
+            )
+        })
+        .collect();
+    let owner = ["pkg/core.py:1".to_string()];
+    if found != [("app.py", 1, "Rate", "pkg/__init__.py", owner.as_slice())] {
+        bail!("diagnostics must list the non-owner import: {found:?}");
+    }
+
+    let on_disk = f.codemap(&["--json", "check", "app.py"], "")?;
+    let text = String::from_utf8_lossy(&on_disk.stdout);
+    if on_disk.status.success()
+        || !text.contains("codemap/indirect-import")
+        || !text.contains("pkg/core.py:1")
+    {
+        bail!("codemap check must deny the non-owner import and name pkg/core.py:1: {text}");
+    }
+
+    let propose = |content: &str| -> Result<std::process::Output> {
+        f.codemap(
+            &["--json", "check", "--stdin-json"],
+            &serde_json::to_string(&serde_json::json!([{
+                "path": "app.py",
+                "content": content
+            }]))?,
+        )
+    };
+    for content in ["from pkg import Ratio\n", "from pkg import json\n"] {
+        let out = propose(content)?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        if out.status.success() || !text.contains("codemap/indirect-import") {
+            bail!("{content:?} imports a name pkg only imports and must be denied: {text}");
+        }
+    }
+    let direct = propose("from pkg.core import Rate\n")?;
+    if !direct.status.success() {
+        bail!(
+            "an import from the declaring module must pass: {}",
+            String::from_utf8_lossy(&direct.stdout)
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn python_edges_native_without_ruff() -> Result<()> {
     let f = Fixture::new()?;
     f.write(

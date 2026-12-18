@@ -19,11 +19,18 @@ export interface DiagnosticsOutput {
    */
   indirections: IndirectionOut[];
   /**
-   * JS/TS imports of a name from a module that does not declare it, so the module passes on
-   * another module's declaration. `PreToolUse`, `PostToolUse` and `codemap check` deny each one in a
-   * file they check.
+   * Imports of a name from a module that does not declare it, so the module passes on another
+   * module's declaration: a JS/TS module that does not export it, or a Rust or Python module that
+   * binds it only through its own import. `PreToolUse`, `PostToolUse` and `codemap check` deny each
+   * one in a file they check.
    */
   indirect_imports: IndirectImportOut[];
+  /**
+   * Exported JS/TS functions whose body only forwards their parameters, in order, to an imported
+   * or module-level binding, and exported top-level aliases of a module-level binding. `PreToolUse`,
+   * `PostToolUse` and `codemap check` deny each one in a file they check.
+   */
+  pass_through_wrappers: PassThroughWrapperOut[];
   /**
    * Source files that failed to parse (`parsed = 0`), with the reason.
    */
@@ -82,6 +89,22 @@ export interface IndirectImportOut {
    * `path:line` of each module that declares `name`; the import must name one of them.
    */
   declared_in: string[];
+}
+export interface PassThroughWrapperOut {
+  path: string;
+  line: number;
+  /**
+   * Exported name of the wrapper.
+   */
+  name: string;
+  /**
+   * Binding the wrapper forwards to.
+   */
+  callee: string;
+  /**
+   * Module that owns `callee`; callers must import it from there.
+   */
+  target: string;
 }
 export interface UnparsedFile {
   path: string;

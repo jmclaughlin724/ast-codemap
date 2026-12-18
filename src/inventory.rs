@@ -297,6 +297,13 @@ pub struct Forwarder {
     pub specifier: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportBinding {
+    pub name: String,
+    pub origin: String,
+    pub line: u32,
+}
+
 #[derive(
     Clone,
     Copy,
@@ -334,6 +341,7 @@ pub struct Extracted {
     pub imports: Vec<Import>,
     pub forwarders: Vec<Forwarder>,
     pub indirections: Vec<Indirection>,
+    pub import_bindings: Vec<ImportBinding>,
     pub skeleton: Option<String>,
     pub rust_items: Vec<RustItem>,
     pub python_items: Vec<PythonItem>,
@@ -352,6 +360,7 @@ impl Extracted {
             imports: Vec::new(),
             forwarders: Vec::new(),
             indirections: Vec::new(),
+            import_bindings: Vec::new(),
             skeleton: None,
             rust_items: Vec::new(),
             python_items: Vec::new(),
@@ -1366,6 +1375,8 @@ fn write_file(
     tx.execute("DELETE FROM python_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM go_items WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM indirections WHERE file_id = ?1", [id])?;
+    tx.execute("DELETE FROM forwarders WHERE file_id = ?1", [id])?;
+    tx.execute("DELETE FROM import_bindings WHERE file_id = ?1", [id])?;
     tx.execute("DELETE FROM parse_errors WHERE file_id = ?1", [id])?;
     if matches!(lang, Lang::TypeScript | Lang::JavaScript) {
         tx.execute("DELETE FROM imports WHERE src = ?1", [id])?;
@@ -1452,6 +1463,18 @@ fn write_file(
             i.specifier,
             i.line
         ])?;
+    }
+    let mut forwarder = tx.prepare_cached(
+        "INSERT INTO forwarders(file_id, name, line, callee, specifier) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for f in &x.forwarders {
+        forwarder.execute(params![id, f.name, f.line, f.callee, f.specifier])?;
+    }
+    let mut binding = tx.prepare_cached(
+        "INSERT INTO import_bindings(file_id, name, origin, line) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for b in &x.import_bindings {
+        binding.execute(params![id, b.name, b.origin, b.line])?;
     }
     Ok(id)
 }
@@ -2818,6 +2841,103 @@ fn undeclared_imports<'i>(
     Ok(out)
 }
 
+#[derive(Default)]
+struct ModuleBindings {
+    declared: HashSet<String>,
+    bound: HashMap<String, String>,
+}
+
+impl ModuleBindings {
+    fn of(x: &Extracted) -> ModuleBindings {
+        ModuleBindings {
+            declared: x
+                .symbols
+                .iter()
+                .filter(|s| !s.test_only && s.kind != SymbolKind::Method)
+                .map(|s| s.name.clone())
+                .collect(),
+            bound: x
+                .import_bindings
+                .iter()
+                .map(|b| (b.name.clone(), b.origin.clone()))
+                .collect(),
+        }
+    }
+
+    fn rebound(&self, name: &str) -> Option<String> {
+        if self.declared.contains(name) {
+            return None;
+        }
+        self.bound.get(name).cloned()
+    }
+}
+
+fn db_rebound_origin(conn: &Connection, target: &str, name: &str) -> Result<Option<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT b.origin
+         FROM import_bindings b
+         JOIN files f ON f.id = b.file_id
+         WHERE f.path = ?1
+           AND b.name = ?2
+           AND NOT EXISTS (
+               SELECT 1 FROM symbols s
+               WHERE s.file_id = f.id AND s.name = ?2 AND s.test_only = 0 AND s.kind <> 'method'
+           )
+         ORDER BY b.line
+         LIMIT 1",
+    )?;
+    Ok(stmt
+        .query_row(params![target, name], |r| r.get(0))
+        .optional()?)
+}
+
+struct ReboundImport<'i> {
+    line: u32,
+    name: &'i str,
+    target: &'i str,
+    origin: String,
+}
+
+fn rebound_imports<'i>(
+    conn: &Connection,
+    overlay_bindings: &HashMap<String, ModuleBindings>,
+    imports: &'i [Import],
+) -> Result<Vec<ReboundImport<'i>>> {
+    let mut out = Vec::new();
+    for imp in imports {
+        if imp.external {
+            continue;
+        }
+        let Some(target) = imp.target.as_deref() else {
+            continue;
+        };
+        if !matches!(
+            Lang::from_path(Path::new(target)),
+            Some(Lang::Rust | Lang::Python)
+        ) {
+            continue;
+        }
+        for name in imp.symbols.lines() {
+            if matches!(name, "" | "*") {
+                continue;
+            }
+            let origin = match overlay_bindings.get(target) {
+                Some(module) => module.rebound(name),
+                None => db_rebound_origin(conn, target, name)?,
+            };
+            if let Some(origin) = origin {
+                out.push(ReboundImport {
+                    line: imp.line,
+                    name,
+                    target,
+                    origin,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub struct IndexedIndirectImport {
     pub path: String,
     pub line: u32,
@@ -2834,13 +2954,26 @@ pub fn indexed_indirect_imports(conn: &Connection) -> Result<Vec<IndexedIndirect
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let no_overlay = HashMap::new();
+    let no_bindings = HashMap::new();
     let no_exclusions = HashSet::new();
     let mut out = Vec::new();
     for (file_id, path) in files {
+        let imports = db_imports(conn, file_id)?;
+        for rebound in rebound_imports(conn, &no_bindings, &imports)? {
+            out.push(IndexedIndirectImport {
+                path: path.clone(),
+                line: rebound.line,
+                name: rebound.name.to_string(),
+                target: rebound.target.to_string(),
+                declared_in: declaring_row(conn, rebound.target, &rebound.origin)?
+                    .map(|row| format!("{}:{}", row.path, row.line))
+                    .into_iter()
+                    .collect(),
+            });
+        }
         if !is_js_lang(Lang::from_path(Path::new(&path))) {
             continue;
         }
-        let imports = db_imports(conn, file_id)?;
         for undeclared in undeclared_imports(conn, &no_overlay, &imports)? {
             let declared_in: Vec<String> =
                 db_declaring_rows(conn, undeclared.name, &no_exclusions)?
@@ -2866,6 +2999,7 @@ struct ImportOwnership<'a> {
     conn: &'a Connection,
     overlay_exports: &'a HashMap<String, HashSet<String>>,
     overlay_declarations: &'a HashMap<String, Vec<Symbol>>,
+    overlay_bindings: &'a HashMap<String, ModuleBindings>,
     excluded_paths: &'a HashSet<String>,
     lookup: &'a OwnerLookup<'a>,
 }
@@ -2873,6 +3007,25 @@ struct ImportOwnership<'a> {
 impl ImportOwnership<'_> {
     fn indirect_imports(&self, rel: &str, imports: &[Import]) -> Result<Vec<ProposedFinding>> {
         let mut findings = Vec::new();
+        for ReboundImport {
+            line,
+            name,
+            target,
+            origin,
+        } in rebound_imports(self.conn, self.overlay_bindings, imports)?
+        {
+            findings.push(ProposedFinding {
+                path: rel.to_string(),
+                line,
+                kind: FindingKind::IndirectImport {
+                    name: name.to_string(),
+                    target: target.to_string(),
+                    owners: declaring_owner(self.conn, self.lookup, target, &origin)?
+                        .into_iter()
+                        .collect(),
+                },
+            });
+        }
         for UndeclaredImport { line, name, target } in
             undeclared_imports(self.conn, self.overlay_exports, imports)?
         {
@@ -3163,8 +3316,14 @@ fn declaring_owner(
     start: &str,
     name: &str,
 ) -> Result<Option<CanonicalOwner>> {
+    declaring_row(conn, start, name)?
+        .map(|row| lookup.enrich(row.path, row.line, row.name, row.kind, row.signature))
+        .transpose()
+}
+
+fn declaring_row(conn: &Connection, start: &str, name: &str) -> Result<Option<DeclaringRow>> {
     let mut declared = conn.prepare_cached(
-        "SELECT s.line, s.kind, s.signature
+        "SELECT s.line, s.kind, s.signature, f.generated
          FROM symbols s
          JOIN files f ON f.id = s.file_id
          WHERE f.path = ?1 AND s.name = ?2 AND s.test_only = 0 AND s.kind <> 'method'
@@ -3183,19 +3342,20 @@ fn declaring_owner(
         if !seen.insert(path.clone()) {
             continue;
         }
-        let row: Option<(u32, String, String)> = declared
+        let row: Option<(u32, String, String, bool)> = declared
             .query_row(params![path, name], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })
             .optional()?;
-        if let Some((line, kind, signature)) = row {
-            return Ok(Some(lookup.enrich(
+        if let Some((line, kind, signature, generated)) = row {
+            return Ok(Some(DeclaringRow {
                 path,
                 line,
-                name.to_string(),
-                kind.parse()?,
+                name: name.to_string(),
+                kind: kind.parse()?,
                 signature,
-            )?));
+                generated,
+            }));
         }
         let mut rows = onward.query([&path])?;
         while let Some(r) = rows.next()? {
@@ -3509,10 +3669,16 @@ pub fn analyze_proposed_edits(
             )
         })
         .collect();
+    let overlay_bindings: HashMap<String, ModuleBindings> = extracted
+        .iter()
+        .filter(|(_, lang, x)| x.parsed && matches!(lang, Lang::Rust | Lang::Python))
+        .map(|(rel, _, x)| (rel.clone(), ModuleBindings::of(x)))
+        .collect();
     let import_ownership = ImportOwnership {
         conn,
         overlay_exports: &overlay_exports,
         overlay_declarations: &overlay_declarations,
+        overlay_bindings: &overlay_bindings,
         excluded_paths: &excluded_db_rels,
         lookup: &lookup,
     };
@@ -3671,10 +3837,8 @@ pub fn analyze_proposed_edits(
             &x.indirections,
             &imports,
         )?);
-        if is_js_lang(Some(lang)) {
-            findings.extend(import_ownership.indirect_imports(&rel, &imports)?);
-            findings.extend(pass_through_wrappers(&rel, &x.forwarders, &imports));
-        }
+        findings.extend(import_ownership.indirect_imports(&rel, &imports)?);
+        findings.extend(pass_through_wrappers(&rel, &x.forwarders, &imports));
         if is_dedicated_test_path(&rel) {
             continue;
         }
@@ -3872,23 +4036,59 @@ fn head_symbols_for_path(
     Ok(baseline)
 }
 
-fn disk_forwarders(
-    repo: &Repo,
-    ex: &Extractors,
-    js_workspaces: &HashMap<String, js::WorkspacePkg>,
-    rel: &str,
-    lang: Lang,
-    worker: &mut tags::Worker,
-) -> Result<Vec<Forwarder>> {
-    let abs = repo.root.join(rel);
-    let bytes = match std::fs::read(&abs) {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(err) => return Err(err.into()),
-    };
-    Ok(ex
-        .extract(repo, lang, &abs, &bytes, js_workspaces, worker)?
-        .forwarders)
+fn db_forwarders(conn: &Connection, file_id: i64) -> Result<Vec<Forwarder>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT name, line, callee, specifier FROM forwarders WHERE file_id = ?1 ORDER BY line, name",
+    )?;
+    let mut rows = stmt.query([file_id])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        out.push(Forwarder {
+            name: r.get(0)?,
+            line: r.get(1)?,
+            callee: r.get(2)?,
+            specifier: r.get(3)?,
+        });
+    }
+    Ok(out)
+}
+
+pub struct IndexedWrapper {
+    pub path: String,
+    pub line: u32,
+    pub name: String,
+    pub callee: String,
+    pub target: String,
+}
+
+pub fn indexed_pass_through_wrappers(conn: &Connection) -> Result<Vec<IndexedWrapper>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT f.id, f.path FROM forwarders w JOIN files f ON f.id = w.file_id ORDER BY f.path",
+    )?;
+    let files: Vec<(i64, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Vec::new();
+    for (file_id, path) in files {
+        let imports = db_imports(conn, file_id)?;
+        for finding in pass_through_wrappers(&path, &db_forwarders(conn, file_id)?, &imports) {
+            if let FindingKind::PassThroughWrapper {
+                name,
+                callee,
+                target,
+            } = finding.kind
+            {
+                out.push(IndexedWrapper {
+                    path: finding.path,
+                    line: finding.line,
+                    name,
+                    callee,
+                    target,
+                });
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub fn analyze_working_tree_paths(
@@ -3950,11 +4150,13 @@ pub fn analyze_working_tree_paths(
     let mut head_worker = tags::Worker::default();
     let no_overlay_exports = HashMap::new();
     let no_overlay_declarations = HashMap::new();
+    let no_overlay_bindings = HashMap::new();
     let no_exclusions = HashSet::new();
     let import_ownership = ImportOwnership {
         conn,
         overlay_exports: &no_overlay_exports,
         overlay_declarations: &no_overlay_declarations,
+        overlay_bindings: &no_overlay_bindings,
         excluded_paths: &no_exclusions,
         lookup: &lookup,
     };
@@ -4034,12 +4236,12 @@ pub fn analyze_working_tree_paths(
             &db_indirections(conn, file_id)?,
             &imports,
         )?);
-        if is_js_lang(Some(lang)) {
-            findings.extend(import_ownership.indirect_imports(rel, &imports)?);
-            let forwarders =
-                disk_forwarders(repo, ex, &js_workspaces, rel, lang, &mut head_worker)?;
-            findings.extend(pass_through_wrappers(rel, &forwarders, &imports));
-        }
+        findings.extend(import_ownership.indirect_imports(rel, &imports)?);
+        findings.extend(pass_through_wrappers(
+            rel,
+            &db_forwarders(conn, file_id)?,
+            &imports,
+        ));
         if generated || is_dedicated_test_path(rel) {
             continue;
         }

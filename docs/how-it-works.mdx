@@ -11,11 +11,11 @@ related:
   - /mcp-tools
 ---
 
-`ast-codemap` (`codemap`) is a single local Rust binary with no background daemon. Every CLI command, Model Context Protocol (MCP) tool call, language server check, and edit hook updates only changed files in `.codemap/index-v11.sqlite3` before answering.
+`ast-codemap` (`codemap`) is a single local Rust binary with no background daemon. Every CLI command, Model Context Protocol (MCP) tool call, language server check, and edit hook updates only changed files in `.codemap/index-v12.sqlite3` before answering.
 
 ## What runs on your machine
 
-Inside an opted-in configured Git or non-Git work tree, `codemap` stores all state in one local SQLite database using Write-Ahead Logging (WAL) mode at `.codemap/index-v11.sqlite3`. There is no daemon to start or keep alive, and no source code leaves your machine.
+Inside an opted-in configured Git or non-Git work tree, `codemap` stores all state in one local SQLite database using Write-Ahead Logging (WAL) mode at `.codemap/index-v12.sqlite3`. There is no daemon to start or keep alive, and no source code leaves your machine.
 
 - **On demand in the caller's process:** CLI queries and hooks run in-process, sync any modified files, read SQLite, and exit.
 - **Resident stdio servers:** `codemap mcp` and `codemap lsp` stay alive for the editor or agent session, keeping the module resolver warm while running the same incremental sync before each response.
@@ -107,7 +107,7 @@ Edges in the `imports` table carry a `kind`, a `weight` (number of imported or r
 
 ## SQLite index layout
 
-All state lives in `.codemap/index-v11.sqlite3` in WAL mode with `STRICT` tables:
+All state lives in `.codemap/index-v12.sqlite3` in WAL mode with `STRICT` tables:
 
 | Table                                    | Purpose                                                                                                                                                                                                                                             |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -119,5 +119,7 @@ All state lives in `.codemap/index-v11.sqlite3` in WAL mode with `STRICT` tables
 | `imports`                                | Resolved internal edges, external package imports, unresolved specifiers, edge `kind`, `weight`, and imported `symbols`                                                                                                                             |
 | `rust_items`, `python_items`, `go_items` | Per-file raw AST import and include records for cross-file re-resolution                                                                                                                                                                            |
 | `indirections`                           | Per-file re-exports and glob imports across TypeScript/JavaScript, Rust, Python, and Go surfaced in `diagnostics.indirections` and enforced per file by `PreToolUse`, `PostToolUse`, and `check_edits`                                              |
+| `forwarders`                             | Per-file JS/TS pass-through wrappers (exported name, callee, callee specifier) surfaced in `diagnostics.pass_through_wrappers` and enforced per file by `PreToolUse`, `PostToolUse`, and `check_edits`                                              |
+| `import_bindings`                        | Per-file Rust and Python names bound through a `use` or `import`, with the original name, that decide `codemap/indirect-import` for an import through a module that only binds the name                                                             |
 | `file_revs`, `author_revs`, `pair_revs`  | `code-maat` revision counts, per-author touches, and co-change pair counts                                                                                                                                                                          |
 | `hook_seen`                              | Per-session deduplication state (`session_id`, `path`, `with_history`) backing the `PreToolUse` and `PreInvocation` repeat fast path (<MicroMedian name="hooks/pre_edit_repeat" digits={1} /> median on `grafana/grafana`)                          |

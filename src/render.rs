@@ -14,7 +14,7 @@ use crate::{
     history::{self, Coupled, Developer},
     inventory::{
         SymbolKind, cached_jest_configs, index_notes, indexed_indirect_imports,
-        is_unresolved_import,
+        indexed_pass_through_wrappers, is_unresolved_import,
     },
     lang::js::JestMatcher,
     owners::{CodeOwners, Owned, OwnersError},
@@ -484,6 +484,18 @@ pub struct IndirectImportOut {
         description = "`path:line` of each module that declares `name`; the import must name one of them."
     )]
     pub declared_in: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct PassThroughWrapperOut {
+    pub path: String,
+    pub line: u32,
+    #[schemars(description = "Exported name of the wrapper.")]
+    pub name: String,
+    #[schemars(description = "Binding the wrapper forwards to.")]
+    pub callee: String,
+    #[schemars(description = "Module that owns `callee`; callers must import it from there.")]
+    pub target: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -1225,9 +1237,13 @@ pub struct Diagnostics {
     )]
     pub indirections: Vec<IndirectionOut>,
     #[schemars(
-        description = "JS/TS imports of a name from a module that does not declare it, so the module passes on\nanother module's declaration. `PreToolUse`, `PostToolUse` and `codemap check` deny each one in a\nfile they check."
+        description = "Imports of a name from a module that does not declare it, so the module passes on another\nmodule's declaration: a JS/TS module that does not export it, or a Rust or Python module that\nbinds it only through its own import. `PreToolUse`, `PostToolUse` and `codemap check` deny each\none in a file they check."
     )]
     pub indirect_imports: Vec<IndirectImportOut>,
+    #[schemars(
+        description = "Exported JS/TS functions whose body only forwards their parameters, in order, to an imported\nor module-level binding, and exported top-level aliases of a module-level binding. `PreToolUse`,\n`PostToolUse` and `codemap check` deny each one in a file they check."
+    )]
+    pub pass_through_wrappers: Vec<PassThroughWrapperOut>,
     #[schemars(description = "Source files that failed to parse (`parsed = 0`), with the reason.")]
     pub unparsed_files: Vec<UnparsedFile>,
     #[schemars(
@@ -1377,6 +1393,17 @@ pub fn diagnostics(
             declared_in: x.declared_in,
         })
         .collect();
+    let pass_through_wrappers: Vec<PassThroughWrapperOut> = indexed_pass_through_wrappers(conn)?
+        .into_iter()
+        .filter(|x| under(&x.path, pre))
+        .map(|x| PassThroughWrapperOut {
+            path: x.path,
+            line: x.line,
+            name: x.name,
+            callee: x.callee,
+            target: x.target,
+        })
+        .collect();
     let mut unparsed_files = Vec::new();
     {
         let mut stmt = conn.prepare(
@@ -1417,6 +1444,7 @@ pub fn diagnostics(
         unresolved_imports,
         indirections,
         indirect_imports,
+        pass_through_wrappers,
         unparsed_files,
         parse_errors,
         codeowners_errors: CodeOwners::load(&ctx.repo.root)?
@@ -1435,6 +1463,7 @@ pub fn diagnostics(
                 &mut out.unresolved_imports,
                 &mut out.indirections,
                 &mut out.indirect_imports,
+                &mut out.pass_through_wrappers,
                 &mut out.boundary_violations,
                 &mut out.unparsed_files,
                 &mut out.parse_errors,

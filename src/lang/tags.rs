@@ -6,11 +6,17 @@ use tree_sitter_tags::{TagsConfiguration, TagsContext};
 
 use crate::{
     inventory::{
-        BodySyntax, Extracted, GoItem, Indirection, IndirectionKind, Lines, ParseError, PythonItem,
-        RustInlineMod, RustItem, RustItemKind, Symbol, SymbolKind,
+        BodySyntax, Extracted, GoItem, ImportBinding, Indirection, IndirectionKind, Lines,
+        ParseError, PythonItem, RustInlineMod, RustItem, RustItemKind, Symbol, SymbolKind,
     },
     repo::Lang,
 };
+
+#[derive(Default)]
+struct ImportFacts {
+    indirections: Vec<Indirection>,
+    bindings: Vec<ImportBinding>,
+}
 
 struct RustQueries {
     mod_decl: Query,
@@ -566,7 +572,7 @@ pub fn extract(
     let mut rust_items = Vec::new();
     let mut python_items = Vec::new();
     let mut go_items = Vec::new();
-    let mut indirections = Vec::new();
+    let mut facts = ImportFacts::default();
     let mut has_tests = false;
     let mut go_is_main = false;
 
@@ -579,22 +585,22 @@ pub fn extract(
                 &configs.rust_queries,
                 &mut worker.cursor,
                 &mut rust_items,
-                &mut indirections,
+                &mut facts,
             );
         }
         Lang::Python => {
-            extract_python_queries(
+            has_tests = extract_python_queries(
                 root,
                 src,
                 &lines,
                 &configs.python_queries,
                 &mut worker.cursor,
                 &mut python_items,
-                &mut has_tests,
+                &mut facts.bindings,
             );
             for item in &python_items {
                 if item.names.iter().any(|name| name == "*") {
-                    indirections.push(Indirection {
+                    facts.indirections.push(Indirection {
                         kind: IndirectionKind::GlobImport,
                         name: "*".to_string(),
                         specifier: format!(
@@ -615,7 +621,7 @@ pub fn extract(
                 &configs.go_queries,
                 &mut worker.cursor,
                 &mut go_items,
-                &mut indirections,
+                &mut facts.indirections,
             );
             has_tests = abs
                 .file_name()
@@ -650,7 +656,8 @@ pub fn extract(
         symbols,
         imports: Vec::new(),
         forwarders: Vec::new(),
-        indirections,
+        indirections: facts.indirections,
+        import_bindings: facts.bindings,
         skeleton,
         rust_items,
         python_items,
@@ -688,7 +695,7 @@ fn extract_rust_queries(
     queries: &RustQueries,
     cursor: &mut QueryCursor,
     rust_items: &mut Vec<RustItem>,
-    indirections: &mut Vec<Indirection>,
+    facts: &mut ImportFacts,
 ) -> bool {
     let bytes = src.as_bytes();
     let mut matches = cursor.matches(&queries.extern_crate, root, bytes);
@@ -706,7 +713,7 @@ fn extract_rust_queries(
             && rust_has_visibility(decl)
         {
             let crate_name = slice(src, name).to_string();
-            indirections.push(Indirection {
+            facts.indirections.push(Indirection {
                 kind: IndirectionKind::ReExport,
                 name: crate_name.clone(),
                 specifier: crate_name,
@@ -754,22 +761,30 @@ fn extract_rust_queries(
             let inline = rust_inline_ancestry(arg, src);
             let reexport = arg.parent().is_some_and(rust_has_visibility);
             let mut paths = Vec::new();
-            expand_use(arg, src, &[], &mut paths);
-            for p in paths.into_iter().filter(|p| !p.is_empty()) {
+            expand_use(arg, src, &[], None, &mut paths);
+            for (p, alias) in paths.into_iter().filter(|(p, _)| !p.is_empty()) {
                 let text = p.join("::");
-                if let Some(last) = p.last()
-                    && (reexport || last == "*")
-                {
-                    indirections.push(Indirection {
-                        kind: if reexport {
-                            IndirectionKind::ReExport
-                        } else {
-                            IndirectionKind::GlobImport
-                        },
-                        name: last.clone(),
-                        specifier: text.clone(),
-                        line,
-                    });
+                if let Some(last) = p.last() {
+                    if reexport || last == "*" {
+                        facts.indirections.push(Indirection {
+                            kind: if reexport {
+                                IndirectionKind::ReExport
+                            } else {
+                                IndirectionKind::GlobImport
+                            },
+                            name: last.clone(),
+                            specifier: text.clone(),
+                            line,
+                        });
+                    }
+                    let bound = alias.unwrap_or_else(|| last.clone());
+                    if inline.is_empty() && !matches!(last.as_str(), "*" | "self") && bound != "_" {
+                        facts.bindings.push(ImportBinding {
+                            name: bound,
+                            origin: last.clone(),
+                            line,
+                        });
+                    }
                 }
                 rust_items.push(RustItem {
                     kind: RustItemKind::Use,
@@ -921,7 +936,13 @@ fn rust_segments(node: Node<'_>, src: &str) -> Vec<String> {
     segs
 }
 
-fn expand_use(node: Node<'_>, src: &str, prefix: &[String], out: &mut Vec<Vec<String>>) {
+fn expand_use(
+    node: Node<'_>,
+    src: &str,
+    prefix: &[String],
+    alias: Option<&str>,
+    out: &mut Vec<(Vec<String>, Option<String>)>,
+) {
     let joined = |extra: Vec<String>| {
         let mut p = prefix.to_vec();
         p.extend(
@@ -933,31 +954,34 @@ fn expand_use(node: Node<'_>, src: &str, prefix: &[String], out: &mut Vec<Vec<St
     };
     match node.kind() {
         "scoped_identifier" | "identifier" | "self" | "crate" | "super" => {
-            out.push(joined(rust_segments(node, src)));
+            out.push((joined(rust_segments(node, src)), alias.map(str::to_string)));
         }
         "use_as_clause" => {
             if let Some(path) = node.child_by_field_name("path") {
-                expand_use(path, src, prefix, out);
+                let alias = node
+                    .child_by_field_name("alias")
+                    .map(|name| slice(src, name).trim());
+                expand_use(path, src, prefix, alias, out);
             }
         }
         "use_wildcard" => {
             if let Some(path) = node.named_child(0) {
                 let mut expanded = Vec::new();
-                expand_use(path, src, prefix, &mut expanded);
-                for mut p in expanded {
+                expand_use(path, src, prefix, None, &mut expanded);
+                for (mut p, _) in expanded {
                     p.push("*".to_string());
-                    out.push(p);
+                    out.push((p, None));
                 }
             } else {
                 let mut p = prefix.to_vec();
                 p.push("*".to_string());
-                out.push(p);
+                out.push((p, None));
             }
         }
         "use_list" => {
             let mut walker = node.walk();
             for child in node.named_children(&mut walker) {
-                expand_use(child, src, prefix, out);
+                expand_use(child, src, prefix, None, out);
             }
         }
         "scoped_use_list" => {
@@ -966,7 +990,7 @@ fn expand_use(node: Node<'_>, src: &str, prefix: &[String], out: &mut Vec<Vec<St
                 .map(|p| joined(rust_segments(p, src)))
                 .unwrap_or_else(|| prefix.to_vec());
             if let Some(list) = node.child_by_field_name("list") {
-                expand_use(list, src, &next, out);
+                expand_use(list, src, &next, None, out);
             }
         }
         _ => {}
@@ -1007,8 +1031,8 @@ fn extract_python_queries(
     queries: &PythonQueries,
     cursor: &mut QueryCursor,
     python_items: &mut Vec<PythonItem>,
-    has_tests: &mut bool,
-) {
+    bindings: &mut Vec<ImportBinding>,
+) -> bool {
     let bytes = src.as_bytes();
     let mut matches = cursor.matches(&queries.import_stmt, root, bytes);
     while let Some(m) = matches.next() {
@@ -1018,14 +1042,31 @@ fn extract_python_queries(
             let line = lines.line_of(node.start_byte());
             let mut c = node.walk();
             for child in node.named_children(&mut c) {
-                let mod_name = match child.kind() {
-                    "dotted_name" => slice(src, child).trim().to_string(),
-                    "aliased_import" => child
-                        .child_by_field_name("name")
-                        .map(|n| slice(src, n).trim().to_string())
-                        .unwrap_or_default(),
+                let (mod_name, bound) = match child.kind() {
+                    "dotted_name" => {
+                        let module = slice(src, child).trim().to_string();
+                        let bound = module.split('.').next().unwrap_or_default().to_string();
+                        (module, bound)
+                    }
+                    "aliased_import" => (
+                        child
+                            .child_by_field_name("name")
+                            .map(|n| slice(src, n).trim().to_string())
+                            .unwrap_or_default(),
+                        child
+                            .child_by_field_name("alias")
+                            .map(|n| slice(src, n).trim().to_string())
+                            .unwrap_or_default(),
+                    ),
                     _ => continue,
                 };
+                if !mod_name.is_empty() && !bound.is_empty() {
+                    bindings.push(ImportBinding {
+                        name: bound,
+                        origin: mod_name.clone(),
+                        line,
+                    });
+                }
                 if !mod_name.is_empty() {
                     python_items.push(PythonItem {
                         module: mod_name,
@@ -1080,6 +1121,11 @@ fn extract_python_queries(
                         let n = slice(src, child).trim();
                         if !n.is_empty() {
                             names.push(n.to_string());
+                            bindings.push(ImportBinding {
+                                name: n.to_string(),
+                                origin: n.to_string(),
+                                line,
+                            });
                         }
                     }
                     "aliased_import" => {
@@ -1087,6 +1133,13 @@ fn extract_python_queries(
                             let s = slice(src, n).trim();
                             if !s.is_empty() {
                                 names.push(s.to_string());
+                                if let Some(alias) = child.child_by_field_name("alias") {
+                                    bindings.push(ImportBinding {
+                                        name: slice(src, alias).trim().to_string(),
+                                        origin: s.to_string(),
+                                        line,
+                                    });
+                                }
                             }
                         }
                     }
@@ -1109,10 +1162,10 @@ fn extract_python_queries(
         if let Some(cap) = m.captures().first()
             && slice(src, cap.node).starts_with("test_")
         {
-            *has_tests = true;
-            break;
+            return true;
         }
     }
+    false
 }
 
 fn go_unquote(raw: &str) -> Option<String> {

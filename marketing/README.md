@@ -41,7 +41,7 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
   - `01-anatomy-missed-blast-radius.png` — Why `Grep` misses most of the blast radius & `Glob` misses the covering tests behind `index.ts` barrels
   - `02-headless-agent-scorecard.png` — Headless A/B benchmark scorecard across Claude Code, Google Antigravity, and Nous Hermes Agent
   - `03-codemap-vs-lsp-grep-rag.png` — Decision matrix: `ast-codemap` vs. Editor LSP vs. `Glob`/`Grep` vs. Cloud Vector RAG
-  - `04-ecosystem-architecture.png` — One local Rust + SQLite WAL (`index-v11.sqlite3`) binary feeding every coding agent harness, `codemap lsp`, and CI (`0 cloud bytes`)
+  - `04-ecosystem-architecture.png` — One local Rust + SQLite WAL (`index-v*.sqlite3`) binary feeding every coding agent harness, `codemap lsp`, and CI (`0 cloud bytes`)
   - `05-terminal-shot-pretooluse-hook.png` — The compact `PreToolUse` note injected before editing `FolderPath.tsx`
   - `06-terminal-shot-sql-cross-lang.png` — Split Rust `sqlx::query_file!` + Go `//go:embed` + `codemap impact` terminal shot
   - `07-terminal-shot-boundaries-toml.png` — Split `.codemap.toml` `[[boundaries]]` + post-edit violation check (type-only imports excluded from cycles)

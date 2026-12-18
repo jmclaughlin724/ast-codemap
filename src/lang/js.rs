@@ -608,6 +608,7 @@ fn extract_with_resolvers<R: ResolverSet>(
         imports,
         forwarders,
         indirections,
+        import_bindings: Vec::new(),
         skeleton,
         rust_items: Vec::new(),
         python_items: Vec::new(),

@@ -125,11 +125,11 @@ paths = ["src/**"]
 kinds = ["function"]
 ```
 
-Once configured, structural gates run at three stages (alongside always-on duplicate exported-symbol, body-clone, re-export, glob-import, and JS/TS indirect-import / pass-through-wrapper checks):
+Once configured, structural gates run at three stages (alongside always-on duplicate exported-symbol, body-clone, re-export, glob-import, JS/TS, Rust and Python indirect-import, and JS/TS pass-through-wrapper checks):
 
 1. **Before edits land:** `PreToolUse` (`pre-edit`) and `codemap check` / MCP `check_edits` deny proposed writes that violate `[[boundaries]]`, `[[single_owner]]`, cycles, parse errors, duplicates, re-exports, glob imports, or JS/TS indirect imports and pass-through wrappers, diverting to canonical owners.
 2. **Immediately after edits:** `PostToolUse` re-indexes every disk-changed file and blocks when an edit introduces a new violation.
-3. **Across the repository:** `codemap diagnostics` (CLI and MCP) lists every boundary violation, cycle, unresolved import, recorded `indirections` entry, and JS/TS `indirect_imports` entry with file path, line number, target, and rule name.
+3. **Across the repository:** `codemap diagnostics` (CLI and MCP) lists every boundary violation, cycle, unresolved import, recorded `indirections` entry, `indirect_imports` entry, and `pass_through_wrappers` entry with file path, line number, target, and rule name.
 
 ## 5. Tune history, bots, and ownership
 
