@@ -454,7 +454,7 @@ pub enum ManifestKind {
 }
 
 impl ManifestKind {
-    fn from_name(name: &str) -> Option<ManifestKind> {
+    pub(crate) fn from_name(name: &str) -> Option<ManifestKind> {
         Some(match name {
             "package.json" => ManifestKind::Npm,
             "Cargo.toml" => ManifestKind::Cargo,
@@ -493,7 +493,7 @@ pub struct Scan {
     notes: Vec<String>,
 }
 
-fn is_ts_config_name(name: &str) -> bool {
+pub(crate) fn is_ts_config_name(name: &str) -> bool {
     name == "tsconfig.json"
         || name == "jsconfig.json"
         || (name.starts_with("tsconfig.") && name.ends_with(".json"))

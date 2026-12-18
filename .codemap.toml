@@ -6,6 +6,22 @@ name = "core-no-interfaces"
 from = ["src/lang/**", "src/resolve/**", "src/store.rs", "src/graph.rs"]
 deny = ["src/cli.rs", "src/mcp.rs", "src/lsp.rs", "src/hooks.rs", "src/hooks/**", "src/main.rs"]
 
+[[boundaries]]
+name = "hooks-core-no-adapters"
+from = [
+  "src/hooks/policy.rs",
+  "src/hooks/write_intent.rs",
+  "src/hooks/mcp_args.rs",
+  "src/hooks/shell.rs",
+]
+deny = [
+  "src/hooks/claude.rs",
+  "src/hooks/codex.rs",
+  "src/hooks/antigravity.rs",
+  "src/hooks/antigravity_queue.rs",
+  "src/hooks/hermes.rs",
+]
+
 [coupling]
 min_revs = 5
 min_shared_revs = 5

@@ -228,8 +228,7 @@ pub fn two_commits_of_src_and_docs(f: &Fixture) -> Result<()> {
 #[derive(Deserialize)]
 pub struct IndexOutput {
     pub index: SyncReport,
-    #[serde(rename = "history")]
-    _history: HistoryReport,
+    pub history: HistoryReport,
     #[serde(rename = "database")]
     _database: String,
 }

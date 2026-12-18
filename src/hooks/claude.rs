@@ -1,6 +1,7 @@
-use std::{io::Write, path::Path};
+use std::{ffi::OsStr, io::Write, path::Path};
 
 use anyhow::{Context, Result, bail};
+use ignore::{Match, gitignore::GitignoreBuilder, overrides::OverrideBuilder};
 
 use crate::{
     generated::{
@@ -30,6 +31,7 @@ use crate::{
     },
     history,
     inventory::{self, Extractors},
+    repo::Repo,
     store::Store,
 };
 
@@ -49,6 +51,89 @@ fn emit_json(stdout: &mut impl Write, output: &SyncHookJsonOutput) -> Result<()>
     serde_json::to_writer(&mut *stdout, output)?;
     stdout.flush()?;
     Ok(())
+}
+
+fn is_git_head(repo: &Repo, changed: &Path) -> Result<bool> {
+    let (Some(git_dir), Some(parent)) = (&repo.git_dir, changed.parent()) else {
+        return Ok(false);
+    };
+    if changed.file_name() != Some(OsStr::new("HEAD")) {
+        return Ok(false);
+    }
+    if parent == git_dir {
+        return Ok(true);
+    }
+    match dunce::canonicalize(parent) {
+        Ok(canonical) => Ok(canonical == *git_dir),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err).with_context(|| format!("resolving {}", parent.display())),
+    }
+}
+
+fn is_inventory_input(repo: &Repo, rel: &str) -> Result<bool> {
+    let rel_path = Path::new(rel);
+    let Some(name) = rel_path.file_name().and_then(OsStr::to_str) else {
+        return Ok(false);
+    };
+    if rel_path.starts_with(".git")
+        || (rel_path.starts_with(crate::repo::STATE_DIR) && !is_config_file(rel_path))
+    {
+        return Ok(false);
+    }
+    let relevant = is_config_file(rel_path)
+        || crate::owners::LOCATIONS.contains(&rel)
+        || rel == ".gitattributes"
+        || inventory::ManifestKind::from_name(name).is_some()
+        || inventory::is_ts_config_name(name);
+    if !relevant {
+        return Ok(false);
+    }
+    let mut overrides = OverrideBuilder::new(&repo.root);
+    for pattern in &repo.config.exclude {
+        overrides
+            .add(&format!("!{pattern}"))
+            .with_context(|| format!("invalid exclude pattern {pattern:?}"))?;
+    }
+    if overrides.build()?.matched(rel_path, false).is_ignore() {
+        return Ok(false);
+    }
+    let Some(git_dir) = &repo.git_dir else {
+        return Ok(true);
+    };
+    let mut dir = rel_path.parent();
+    while let Some(current) = dir {
+        let gitignore = repo.root.join(current).join(".gitignore");
+        if gitignore.is_file() {
+            let mut builder = GitignoreBuilder::new(repo.root.join(current));
+            if let Some(err) = builder.add(&gitignore) {
+                return Err(err).with_context(|| format!("reading {}", gitignore.display()));
+            }
+            match builder
+                .build()?
+                .matched_path_or_any_parents(rel_path.strip_prefix(current)?, false)
+            {
+                Match::Ignore(_) => return Ok(false),
+                Match::Whitelist(_) => return Ok(true),
+                Match::None => {}
+            }
+        }
+        dir = current.parent();
+    }
+    let exclude = git_dir.join("info").join("exclude");
+    if exclude.is_file() {
+        let mut builder = GitignoreBuilder::new(&repo.root);
+        if let Some(err) = builder.add(&exclude) {
+            return Err(err).with_context(|| format!("reading {}", exclude.display()));
+        }
+        if builder
+            .build()?
+            .matched_path_or_any_parents(rel_path, false)
+            .is_ignore()
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 pub(crate) fn run(
@@ -576,6 +661,14 @@ pub(crate) fn run(
         }
         Action::CwdChanged => {
             let input: CwdChangedHookInput = parse(raw)?;
+            let same_repo = match (configured(&input.old_cwd)?, configured(&input.new_cwd)?) {
+                (Configured::Repo(old), Configured::Repo(new)) => old.root == new.root,
+                (Configured::None, Configured::None) => true,
+                _ => false,
+            };
+            if same_repo {
+                return Ok(());
+            }
             let watch = repo_watch_paths_for_cwd(&input.new_cwd, ex)?;
             emit_json(
                 stdout,
@@ -630,9 +723,17 @@ pub(crate) fn run(
         Action::FileChanged => {
             let input: FileChangedHookInput = parse(raw)?;
             if let Configured::Repo(repo) = configured(&input.cwd)? {
-                let mut store = Store::open(&repo.db_path)?;
-                inventory::sync(&repo, &mut store, ex)?;
-                history::update(&repo, &mut store)?;
+                let changed = Path::new(&input.file_path);
+                if is_git_head(&repo, changed)? {
+                    let mut store = Store::open(&repo.db_path)?;
+                    inventory::sync(&repo, &mut store, ex)?;
+                    history::update(&repo, &mut store)?;
+                } else if let Some(rel) = repo.relative_or_uncreated(changed)
+                    && is_inventory_input(&repo, &rel)?
+                {
+                    let mut store = Store::open(&repo.db_path)?;
+                    inventory::sync(&repo, &mut store, ex)?;
+                }
             }
         }
         Action::SessionEnd => {

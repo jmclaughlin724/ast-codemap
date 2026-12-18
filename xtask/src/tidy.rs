@@ -2427,6 +2427,15 @@ fn cargo_and_fuzz_metadata_and_pins_are_consistent() -> Result<()> {
         dependencies: std::collections::BTreeMap<String, DepSpec>,
         workspace: Option<WorkspaceSection>,
         lints: Option<toml::Value>,
+        profile: Option<ProfileSection>,
+    }
+    #[derive(Deserialize)]
+    struct ProfileSection {
+        dev: Option<DevProfile>,
+    }
+    #[derive(Deserialize)]
+    struct DevProfile {
+        debug: Option<toml::Value>,
     }
     #[derive(Deserialize)]
     struct XtaskManifest {
@@ -2488,6 +2497,16 @@ fn cargo_and_fuzz_metadata_and_pins_are_consistent() -> Result<()> {
         issues.push(format!(
             "fuzz/Cargo.toml rust-version {:?} != root {:?}",
             fuzz_manifest.package.rust_version, root_manifest.package.rust_version
+        ));
+    }
+    let dev_debug = root_manifest
+        .profile
+        .as_ref()
+        .and_then(|profile| profile.dev.as_ref())
+        .and_then(|dev| dev.debug.as_ref());
+    if dev_debug != Some(&toml::Value::Boolean(false)) {
+        issues.push(format!(
+            "Cargo.toml [profile.dev] must set debug = false (the test profile inherits it), got {dev_debug:?}"
         ));
     }
     let workspace_lints = root_manifest
@@ -2688,6 +2707,17 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             bail!("tree-sitter-rust failed to parse {rel}");
         };
         let is_src = rel.starts_with("src/");
+        if is_src
+            && let Some(name) = Path::new(rel).file_name().and_then(|n| n.to_str())
+            && matches!(
+                name,
+                "shared.rs" | "common.rs" | "utils.rs" | "util.rs" | "helpers.rs" | "misc.rs"
+            )
+        {
+            violations.push(format!(
+                "{rel}: generic Rust module name {name:?} hides ownership; name the module after the domain it owns"
+            ));
+        }
         let mut stack = vec![tree.root_node()];
         while let Some(node) = stack.pop() {
             let line = node.start_position().row + 1;
