@@ -3225,7 +3225,11 @@ fn indirection_findings(
         let owners = match target {
             None => Vec::new(),
             Some(target) => {
-                let declared = match indirection.name.as_str() {
+                let base = indirection
+                    .name
+                    .split_once('.')
+                    .map_or(indirection.name.as_str(), |(base, _)| base);
+                let declared = match base {
                     "*" | "default" => None,
                     name => declaring_owner(conn, lookup, target, name)?,
                 };

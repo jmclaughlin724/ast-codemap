@@ -1065,10 +1065,22 @@ fn pre_tool_use_denies_generated_owner_copies_indirect_imports_and_pass_through_
             "import type { WatchRecord } from \"../generated/contracts\";\n",
             "import { WATCH_SEED } from \"../data/seed\";\n",
             "export const firstId = (w: WatchRecord): string => w.id;\n",
-            "export const seedCount = WATCH_SEED.length;\n",
+            "export const seedIds = WATCH_SEED.map(firstId).join(\",\");\n",
         ),
     )? {
         bail!("imports from each declaring module must pass: {reason}");
+    }
+
+    let member = denial(
+        "src/views/member.ts",
+        concat!(
+            "import { WATCH_SEED } from \"../data/seed\";\n",
+            "export const seedCount = WATCH_SEED.length;\n",
+        ),
+    )?
+    .ok_or_else(|| anyhow!("an exported member read of an import must be denied"))?;
+    if !member.contains("codemap/re-export") || !member.contains("WATCH_SEED.length") {
+        bail!("the member re-export denial must name the member: {member}");
     }
 
     let kept = denial(
@@ -1941,6 +1953,12 @@ fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
             "export default function parseMoney(raw: string): number {\n",
             "  return Number(raw);\n",
             "}\n",
+            "export const currencyApi = { formatCurrencyUsd };\n",
+            "export const currencyCodes = [\"USD\"];\n",
+            "export namespace Units {\n",
+            "  export type Cent = number;\n",
+            "}\n",
+            "export class Ledger {}\n",
         ),
     )?;
     f.write(
@@ -2112,6 +2130,106 @@ fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
             re_export,
         ),
         (
+            "web/views/satisfies-alias.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const formatMoney = formatCurrencyUsd satisfies (value: number) => string;\n",
+            re_export,
+        ),
+        (
+            "web/views/non-null-alias.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const formatMoney = formatCurrencyUsd!;\n",
+            re_export,
+        ),
+        (
+            "web/views/angle-alias.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const formatMoney = <(value: number) => string>formatCurrencyUsd;\n",
+            re_export,
+        ),
+        (
+            "web/views/let-alias.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport let formatMoney = formatCurrencyUsd;\n",
+            re_export,
+        ),
+        (
+            "web/views/as-default.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport { formatCurrencyUsd as default };\n",
+            re_export,
+        ),
+        (
+            "web/views/string-name.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport { formatCurrencyUsd as \"fmt\" };\n",
+            re_export,
+        ),
+        (
+            "web/views/bind-alias.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const formatMoney = formatCurrencyUsd.bind(null);\n",
+            re_export,
+        ),
+        (
+            "web/views/literal-member.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const formatMoney = { formatCurrencyUsd }.formatCurrencyUsd;\n",
+            re_export,
+        ),
+        (
+            "web/views/destructure.ts",
+            "import { currencyApi } from \"../lib/currency\";\nexport const { formatCurrencyUsd } = currencyApi;\n",
+            re_export,
+        ),
+        (
+            "web/views/destructure-renamed.ts",
+            "import { currencyApi } from \"../lib/currency\";\nexport const { formatCurrencyUsd: formatMoney } = currencyApi;\n",
+            re_export,
+        ),
+        (
+            "web/views/destructure-array.ts",
+            "import { currencyCodes } from \"../lib/currency\";\nexport const [primaryCode] = currencyCodes;\n",
+            re_export,
+        ),
+        (
+            "web/views/destructure-then-export.ts",
+            "import { currencyApi } from \"../lib/currency\";\nconst { formatCurrencyUsd } = currencyApi;\nexport { formatCurrencyUsd };\n",
+            re_export,
+        ),
+        (
+            "web/views/member-alias.ts",
+            "import { currencyApi } from \"../lib/currency\";\nexport const formatMoney = currencyApi.formatCurrencyUsd;\n",
+            re_export,
+        ),
+        (
+            "web/views/computed-member.ts",
+            "import { currencyApi } from \"../lib/currency\";\nexport const formatMoney = currencyApi[\"formatCurrencyUsd\"];\n",
+            re_export,
+        ),
+        (
+            "web/views/optional-member.ts",
+            "import { currencyApi } from \"../lib/currency\";\nexport const formatMoney = currencyApi?.formatCurrencyUsd;\n",
+            re_export,
+        ),
+        (
+            "web/views/default-member.ts",
+            "import { currencyApi } from \"../lib/currency\";\nexport default currencyApi.formatCurrencyUsd;\n",
+            re_export,
+        ),
+        (
+            "web/views/interface-alias.ts",
+            "import type { Money } from \"../lib/currency\";\nexport interface Cash extends Money {}\n",
+            re_export,
+        ),
+        (
+            "web/views/import-type.ts",
+            "export type Cash = import(\"../lib/currency\").Money;\n",
+            re_export,
+        ),
+        (
+            "web/views/typeof-import.ts",
+            "export type CurrencyModule = typeof import(\"../lib/currency\");\n",
+            re_export,
+        ),
+        (
+            "web/views/qualified-type.ts",
+            "import type { Units } from \"../lib/currency\";\nexport type Cent = Units.Cent;\n",
+            re_export,
+        ),
+        (
             "web/views/star.test.ts",
             "export * from \"../lib/currency\";\n",
             re_export,
@@ -2189,6 +2307,17 @@ fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
         bail!("the re-export denial must name the declaring module, not the barrel: {owner}");
     }
 
+    let member_owner = denial(
+        "web/views/member-owner.ts",
+        "import { currencyApi } from \"../lib/currency\";\nexport const { formatCurrencyUsd } = currencyApi;\n",
+    )?
+    .ok_or_else(|| anyhow!("a destructured re-export of an import member must be denied"))?;
+    if !member_owner.contains("currencyApi.formatCurrencyUsd")
+        || !member_owner.contains("web/lib/currency.ts:8")
+    {
+        bail!("the member re-export denial must name the member and its owner: {member_owner}");
+    }
+
     for (rel, content) in [
         (
             "web/views/price.ts",
@@ -2214,6 +2343,30 @@ fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
         (
             "web/views/zero.ts",
             "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const zeroLabel = formatCurrencyUsd(0);\n",
+        ),
+        (
+            "web/views/computed-destructure.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const { length } = formatCurrencyUsd(1);\n",
+        ),
+        (
+            "web/views/local-member.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nconst labels = { one: formatCurrencyUsd(1) };\nexport const oneLabel = labels.one;\n",
+        ),
+        (
+            "web/views/partial-bind.ts",
+            "import { formatCurrencyUsd } from \"../lib/currency\";\nexport const formatZero = formatCurrencyUsd.bind(null, 0);\n",
+        ),
+        (
+            "web/views/interface-body.ts",
+            "import type { Money } from \"../lib/currency\";\nexport interface Priced extends Money {\n  label: string;\n}\n",
+        ),
+        (
+            "web/views/interface-args.ts",
+            "import type { Money } from \"../lib/currency\";\nexport interface Frozen extends Readonly<Money> {}\n",
+        ),
+        (
+            "web/views/subclass.ts",
+            "import { Ledger } from \"../lib/currency\";\nexport class AuditLedger extends Ledger {}\n",
         ),
         ("web/lib/legacy.ts", "export const legacyFlag = false;\n"),
     ] {
