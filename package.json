@@ -62,7 +62,7 @@
     "dogfood:sync": "oxnode ./scripts/release.mts dogfood-sync"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.120",
+    "@ai-sdk/anthropic": "^4.0.121",
     "blume": "^2.3.0",
     "oxc-transform-react": "^0.156.0"
   },
