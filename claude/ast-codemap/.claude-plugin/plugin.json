@@ -1,6 +1,6 @@
 {
   "name": "ast-codemap",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "Local Rust + SQLite context engine for Claude Code: AST imports, symbols, tests, manifests, CODEOWNERS, and git history to stop context rot.",
   "author": {
     "name": "jmclaughlin724"

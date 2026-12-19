@@ -1,4 +1,4 @@
-# Shareable Video, GIF, Shorts & Recurring Content Playbook (`v0.5.4`)
+# Shareable Video, GIF, Shorts & Recurring Content Playbook (`v0.5.5`)
 
 Every shareable video, looping GIF, bookmark-worthy terminal shot, Repo X-Ray Receipt, and carousel PDF in `marketing/assets/` — mapped to its highest-converting channels, ready-to-paste captions, voiceover scripts, and recurring weekly workflow.
 
@@ -58,7 +58,7 @@ The silent production bug Grep can never catch:
 
 You edit `db/002_active_users.sql`. Grep finds no code callers.
 
-ast-codemap v0.5.4 links Rust `sqlx::query_file*!`, `include_str!`, Go `//go:embed`, AND rename-aware git co-changes into one local blast-radius graph:
+ast-codemap v0.5.5 links Rust `sqlx::query_file*!`, `include_str!`, Go `//go:embed`, AND rename-aware git co-changes into one local blast-radius graph:
 ```
 
 ### D. `pagerank-context-crush-square.mp4`
