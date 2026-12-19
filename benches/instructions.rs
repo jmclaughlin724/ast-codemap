@@ -215,6 +215,7 @@ struct Index {
 
 #[cfg(target_os = "linux")]
 fn open(dir: &Path) -> Result<Index> {
+    inventory::extractor_identity()?;
     let repo = Repo::discover(dir)?
         .with_context(|| format!("{} is not a git work tree", dir.display()))?;
     let store = Store::open(&repo.db_path)?;
