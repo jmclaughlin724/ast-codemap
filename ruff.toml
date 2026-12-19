@@ -1,0 +1,12 @@
+required-version = "==0.15.22"
+
+[lint]
+extend-select = ["S101", "S110", "TID251"]
+
+[lint.flake8-bandit]
+check-typed-exception = true
+
+[lint.flake8-tidy-imports.banned-api]
+"typing.cast".msg = "Narrow the type explicitly instead of casting."
+"typing.Any".msg = "Declare an explicit typed model or use object."
+"re".msg = "Parse with exact string operations, not a regular expression."

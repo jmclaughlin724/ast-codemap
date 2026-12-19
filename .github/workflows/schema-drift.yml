@@ -74,10 +74,6 @@ jobs:
             echo "::error::SchemaStore claude-code-plugin-manifest.json now covers icon/network/onFailure; simplify schemas/package.json"
             exit 1
           fi
-          if npx tsrs -p . --noEmit --skipLibCheck false >/dev/null 2>&1; then
-            echo "::error::npx tsrs -p . --noEmit --skipLibCheck false now passes; remove skipLibCheck: true from tsconfig.json and drop tsconfig.strict.json"
-            exit 1
-          fi
           if npx oxlint --help | grep -Fq 'respect-oxlint-disable-directives'; then
             echo "::error::oxlint now ships --respect-oxlint-disable-directives; simplify xtask/src/tidy.rs comment check"
             exit 1

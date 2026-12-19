@@ -21,6 +21,7 @@ strum = { version = "0.28", features = ["derive"] }
 tempfile = "3.27"
 toml = "1.2"
 tree-sitter = "0.27"
+tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 
 [lints]

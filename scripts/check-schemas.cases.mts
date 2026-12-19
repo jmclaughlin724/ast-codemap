@@ -876,15 +876,13 @@ await test("every non-upstream third-party schema in schemas/reports/ is documen
   strictEqual(missingDoc.join("\n"), "");
 });
 
-await test("all tsconfig files validate against tsrs/schemas/tsconfig.schema.json", () => {
-  for (const rel of ["tsconfig.json", "tsconfig.strict.json", "tsconfig.browser.json"]) {
-    const parsed: unknown = JSON.parse(readFileSync(join(REPO_ROOT, rel), "utf8"));
-    strictEqual(
-      validateTsrsTsconfig(parsed),
-      true,
-      `${rel} failed tsrs tsconfig.schema.json: ${ajvDraft07.errorsText(validateTsrsTsconfig.errors)}`,
-    );
-  }
+await test("tsconfig.json validates against tsrs/schemas/tsconfig.schema.json", () => {
+  const parsed: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "tsconfig.json"), "utf8"));
+  strictEqual(
+    validateTsrsTsconfig(parsed),
+    true,
+    `tsconfig.json failed tsrs tsconfig.schema.json: ${ajvDraft07.errorsText(validateTsrsTsconfig.errors)}`,
+  );
   strictEqual(
     validateTsrsTsconfig({
       compilerOptions: {

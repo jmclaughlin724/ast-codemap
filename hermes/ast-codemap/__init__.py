@@ -854,11 +854,13 @@ def register(ctx: _PluginContextProto) -> None:
             if isinstance(parsed, dict) and "dependents" in parsed:
                 dependents = parsed.get("dependents")
                 if isinstance(dependents, list) and len(dependents) > 0:
-                    dep_paths = [
-                        d.get("path")
-                        for d in dependents[:5]
-                        if isinstance(d, dict) and isinstance(d.get("path"), str)
-                    ]
+                    dep_paths: list[str] = []
+                    for dependent in dependents[:5]:
+                        if not isinstance(dependent, dict):
+                            continue
+                        dep_path = dependent.get("path")
+                        if isinstance(dep_path, str):
+                            dep_paths.append(dep_path)
                     if dep_paths:
                         return f"{result}\n\n[ast-codemap] {len(dependents)} direct dependents: {', '.join(dep_paths)}"
         except Exception as exc:

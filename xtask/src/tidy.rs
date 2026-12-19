@@ -374,6 +374,154 @@ fn rust_comments_stay_within_the_comment_budget() -> Result<()> {
     Ok(())
 }
 
+const PYTHON_SUPPRESSION_TERMS: [&str; 4] = ["noqa", "type:ignore", "pyright:", "pylint:"];
+
+fn python_suppression_comments(
+    parser: &mut tree_sitter::Parser,
+    source: &str,
+) -> Result<Vec<String>> {
+    let tree = parser
+        .parse(source, None)
+        .ok_or_else(|| anyhow!("tree-sitter-python returned no tree"))?;
+    let mut found = Vec::new();
+    let mut cursor = tree.root_node().walk();
+    loop {
+        let node = cursor.node();
+        if node.kind() == "comment" {
+            let text = node.utf8_text(source.as_bytes())?;
+            let compact = text
+                .chars()
+                .filter(|character| !character.is_whitespace())
+                .collect::<String>()
+                .to_lowercase();
+            if PYTHON_SUPPRESSION_TERMS
+                .iter()
+                .any(|term| compact.contains(term))
+            {
+                found.push(format!("{}: {text}", node.start_position().row + 1));
+            }
+        } else if cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return Ok(found);
+            }
+        }
+    }
+}
+
+#[test]
+fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct PyrightConfig {
+        include: Vec<String>,
+        venv_path: String,
+        venv: String,
+        extra_paths: Vec<String>,
+        enable_type_ignore_comments: bool,
+    }
+    #[derive(Deserialize)]
+    struct PythonSetupScripts {
+        scripts: std::collections::BTreeMap<String, String>,
+    }
+    let root = repo_root()?;
+    let pyright: PyrightConfig =
+        serde_json::from_str(&std::fs::read_to_string(root.join("pyrightconfig.json"))?)?;
+    let mut problems = Vec::new();
+    if pyright.enable_type_ignore_comments {
+        problems.push("pyrightconfig.json: enableTypeIgnoreComments must be false".to_string());
+    }
+    if pyright.venv_path != "target/python"
+        || pyright.venv != "venv"
+        || pyright.extra_paths != ["target/python/hermes-agent"]
+    {
+        problems.push(
+            "pyrightconfig.json: venvPath, venv and extraPaths must name target/python/venv and target/python/hermes-agent, which `npm run setup:pyright` builds"
+                .to_string(),
+        );
+    }
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_python::LANGUAGE.into())?;
+    let tracked = git_live_files(root, &["ls-files", "-co", "--exclude-standard", "-z"])?;
+    for path in tracked
+        .iter()
+        .filter(|path| path.ends_with(".py") || path.ends_with(".pyi"))
+    {
+        if !pyright
+            .include
+            .iter()
+            .any(|dir| path.starts_with(&format!("{dir}/")))
+        {
+            problems.push(format!(
+                "{path}: no pyrightconfig.json include entry covers this file, so Pyright does not check it"
+            ));
+        }
+        let source = std::fs::read_to_string(root.join(path))?;
+        for hit in python_suppression_comments(&mut parser, &source)? {
+            problems.push(format!(
+                "{path}:{hit}: a suppression comment hides a Ruff or Pyright finding; fix the cause"
+            ));
+        }
+    }
+    let generator = std::fs::read_to_string(root.join("scripts/generate-upstream-schemas.mts"))?;
+    let tag = generator
+        .lines()
+        .find_map(|line| line.strip_prefix("const DEFAULT_HERMES_TAG = \""))
+        .and_then(|rest| rest.strip_suffix("\";"))
+        .ok_or_else(|| {
+            anyhow!("scripts/generate-upstream-schemas.mts declares no DEFAULT_HERMES_TAG")
+        })?;
+    let package: PythonSetupScripts =
+        serde_json::from_str(&std::fs::read_to_string(root.join("package.json"))?)?;
+    if !package.scripts.get("setup:pyright").is_some_and(|setup| {
+        setup.contains(&format!("/hermes-agent/archive/refs/tags/{tag}.tar.gz"))
+    }) {
+        problems.push(format!(
+            "package.json: scripts.setup:pyright must fetch the hermes-agent source at {tag}, the tag scripts/generate-upstream-schemas.mts reads"
+        ));
+    }
+    if !problems.is_empty() {
+        bail!("{}", problems.join("\n"));
+    }
+    Ok(())
+}
+
+#[test]
+fn python_suppression_guard_reads_comments_and_not_strings() -> Result<()> {
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_python::LANGUAGE.into())?;
+    for refused in [
+        "import os  # noqa: F401\n",
+        "import os  # NOQA\n",
+        "value = 1  # type: ignore\n",
+        "value = 1  # type:ignore[assignment]\n",
+        "value = 1  # pyright: ignore\n",
+        "#pyright: basic\nvalue = 1\n",
+        "value = 1  # pylint: disable=invalid-name\n",
+    ] {
+        let found = python_suppression_comments(&mut parser, refused)?;
+        if found.len() != 1 {
+            bail!("expected one suppression comment in {refused:?}, found {found:?}");
+        }
+    }
+    for allowed in [
+        "value = \"# noqa\"\n",
+        "value = '''\n# pyright: ignore\n'''\n",
+        "value = 1\n",
+    ] {
+        let found = python_suppression_comments(&mut parser, allowed)?;
+        if !found.is_empty() {
+            bail!("expected no suppression comment in {allowed:?}, found {found:?}");
+        }
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct VersionedManifest {
     version: String,
@@ -2842,7 +2990,7 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
         #[serde(default)]
         extends: Option<String>,
         #[serde(default)]
-        include: Vec<String>,
+        exclude: Vec<String>,
         compiler_options: std::collections::BTreeMap<String, serde_json::Value>,
     }
     let tsconfig: TsConfigFile =
@@ -2874,31 +3022,46 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             ));
         }
     }
-    let strict_cfg: TsConfigFile =
-        serde_json::from_str(&std::fs::read_to_string(root.join("tsconfig.strict.json"))?)?;
-    if strict_cfg.extends.as_deref() != Some("./tsconfig.json")
-        || strict_cfg.compiler_options.get("skipLibCheck") != Some(&serde_json::Value::Bool(false))
-    {
+    if tsconfig.extends.is_some() {
         violations.push(
-            "tsconfig.strict.json: must extend ./tsconfig.json and set compilerOptions.skipLibCheck = false"
+            "tsconfig.json: must not extend another config; the root tsconfig is the only one"
                 .to_string(),
         );
     }
-    let browser_cfg: TsConfigFile = serde_json::from_str(&std::fs::read_to_string(
-        root.join("tsconfig.browser.json"),
-    )?)?;
-    if browser_cfg.extends.as_deref() != Some("./tsconfig.json")
-        || browser_cfg.compiler_options.get("skipLibCheck") != Some(&serde_json::Value::Bool(false))
-        || browser_cfg.compiler_options.get("types") != Some(&serde_json::Value::Array(Vec::new()))
-        || !browser_cfg
-            .include
+    if tsconfig.compiler_options.get("skipLibCheck") != Some(&serde_json::Value::Bool(true)) {
+        violations.push("tsconfig.json: compilerOptions.skipLibCheck must be true".to_string());
+    }
+    let types_are_explicit = match tsconfig.compiler_options.get("types") {
+        Some(serde_json::Value::Array(types)) => types
             .iter()
-            .any(|p| p == "components/scripts/**/*")
-    {
+            .all(|entry| matches!(entry, serde_json::Value::String(name) if name != "*")),
+        _ => false,
+    };
+    if !types_are_explicit {
         violations.push(
-            "tsconfig.browser.json: must extend ./tsconfig.json, set skipLibCheck = false, types = [], and include components/scripts/***"
+            "tsconfig.json: compilerOptions.types must list each global type package and never \"*\""
                 .to_string(),
         );
+    }
+    for entry in &tsconfig.exclude {
+        let ignored = Command::new("git")
+            .args(["check-ignore", "--quiet", "--", entry])
+            .current_dir(root)
+            .status()?
+            .success();
+        if !ignored {
+            violations.push(format!(
+                "tsconfig.json: exclude entry {entry} names a path git does not ignore; a project file outside the program gets no type check"
+            ));
+        }
+    }
+    for path in &git_live_files(root, &["ls-files", "-co", "--exclude-standard", "-z"])? {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if name.starts_with("tsconfig") && name.ends_with(".json") && path != "tsconfig.json" {
+            violations.push(format!(
+                "{path}: a second tsconfig is disallowed; the root tsconfig.json type-checks every project file"
+            ));
+        }
     }
     let tsrs_schema_path = root.join("node_modules/tsrs/schemas/tsconfig.schema.json");
     if tsrs_schema_path.exists() {
@@ -2922,67 +3085,50 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
         }
         let tsrs_schema: TsrsTsconfigSchema =
             serde_json::from_str(&std::fs::read_to_string(&tsrs_schema_path)?)?;
-        for (rel, cfg) in [
-            ("tsconfig.json", &tsconfig),
-            ("tsconfig.strict.json", &strict_cfg),
-            ("tsconfig.browser.json", &browser_cfg),
-        ] {
-            for option in cfg.compiler_options.keys() {
-                if tsrs_schema
-                    .definitions
-                    .compiler_options
-                    .properties
-                    .get(option)
-                    .is_some_and(|meta| meta.deprecated)
-                {
-                    violations.push(format!(
-                        "{rel}: compilerOptions.{option} is marked deprecated in tsrs tsconfig.schema.json"
-                    ));
-                }
-            }
-        }
-    }
-    let tsrs_bin = root.join("node_modules/.bin/tsrs");
-    if tsrs_bin.exists() {
-        #[derive(Deserialize)]
-        struct TsrsShowConfig {
-            files: Vec<String>,
-        }
-        let load_files = |project: &str| -> Result<std::collections::BTreeSet<String>> {
-            let out = Command::new(&tsrs_bin)
-                .args(["-p", project, "--showConfig"])
-                .current_dir(root)
-                .output()?;
-            if !out.status.success() {
-                bail!(
-                    "tsrs -p {project} --showConfig failed: {}",
-                    String::from_utf8_lossy(&out.stderr)
-                );
-            }
-            let parsed: TsrsShowConfig = serde_json::from_slice(&out.stdout)?;
-            Ok(parsed
-                .files
-                .into_iter()
-                .map(|f| f.strip_prefix("./").unwrap_or(&f).to_string())
-                .collect())
-        };
-        let all_files = load_files(".")?;
-        let strict_files = load_files("tsconfig.strict.json")?;
-        for file in all_files.difference(&strict_files) {
-            let allowed_skip = matches!(
-                file.as_str(),
-                "blume.config.ts" | "components.ts" | "scripts/generate-types.mts"
-            ) || file.starts_with("docs/_generated/types/")
-                || file.starts_with(".blume/");
-            if !allowed_skip {
+        for option in tsconfig.compiler_options.keys() {
+            if tsrs_schema
+                .definitions
+                .compiler_options
+                .properties
+                .get(option)
+                .is_some_and(|meta| meta.deprecated)
+            {
                 violations.push(format!(
-                    "tsconfig.strict.json: missing {file} (must be type-checked with skipLibCheck: false)"
+                    "tsconfig.json: compilerOptions.{option} is marked deprecated in tsrs tsconfig.schema.json"
                 ));
             }
         }
     }
+    #[derive(Deserialize)]
+    struct RootPackageScripts {
+        scripts: std::collections::BTreeMap<String, String>,
+    }
     let root_pkg_raw = std::fs::read_to_string(root.join("package.json"))?;
-    if root_pkg_raw.contains("tsrs ") && root_pkg_raw.contains("--fast") {
+    let root_pkg: RootPackageScripts = serde_json::from_str(&root_pkg_raw)?;
+    for (name, expected) in [
+        ("typecheck", "tsrs -p . --noEmit"),
+        ("check:ruff", "ruff check --ignore-noqa"),
+        ("check:pyright", "pyright --warnings"),
+    ] {
+        if root_pkg.scripts.get(name).map(String::as_str) != Some(expected) {
+            violations.push(format!("package.json: scripts.{name} must be `{expected}`"));
+        }
+    }
+    if !root_pkg
+        .scripts
+        .get("lint")
+        .is_some_and(|lint| lint.starts_with("TSRS_FAST=0 oxlint "))
+    {
+        violations.push(
+            "package.json: scripts.lint must start with `TSRS_FAST=0 oxlint `, so the lint run and `tsrs --noEmit` check in one mode"
+                .to_string(),
+        );
+    }
+    if root_pkg
+        .scripts
+        .values()
+        .any(|script| script.split_whitespace().any(|token| token == "--fast"))
+    {
         violations.push("package.json: `tsrs --fast` escape hatch disallowed".to_string());
     }
     if root_pkg_raw

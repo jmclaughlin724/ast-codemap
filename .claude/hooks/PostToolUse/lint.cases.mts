@@ -67,6 +67,28 @@ export async function lintCases(): Promise<void> {
           blocksWithLintFinding,
         );
       }),
+      t.test("lint reports what Ruff refuses in an edited Python file", async () => {
+        await edited(
+          "banned.py",
+          "import re\n\nPATTERN = re.compile('a')\n",
+          (path) => editEvent(PROJECT_ROOT, path),
+          (status, stdout) =>
+            status === 0 &&
+            stdout.includes("[PostToolUse/lint#ruff]") &&
+            stdout.includes("TID251") &&
+            stdout.includes('"decision":"block"')
+              ? undefined
+              : "expected a blocking Ruff finding from the lint action",
+        );
+      }),
+      t.test("lint prints nothing for a clean Python file", async () => {
+        await edited(
+          "clean.py",
+          "VALUE = 1\n",
+          (path) => editEvent(PROJECT_ROOT, path),
+          (status, stdout) => (status === 0 && stdout === "" ? undefined : "expected no output"),
+        );
+      }),
       t.test("lint and format print nothing for a clean file", async () => {
         await edited(
           "clean.mts",

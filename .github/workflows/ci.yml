@@ -242,6 +242,16 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Install the Ruff version that ruff.toml requires
+        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
+        with:
+          version: "0.15.22"
+          args: "--version"
+      - name: Ruff and Pyright checks of the Python files
+        run: |
+          npm run check:ruff
+          npm run setup:pyright
+          npm run check:pyright
       - name: Generated types, Oxfmt, Oxlint, tsrs, and Oxcgen checks
         run: |
           npm run types

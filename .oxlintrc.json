@@ -125,6 +125,7 @@
     "typescript/no-unsafe-type-assertion": "error",
     "typescript/no-var-requires": "error",
     "typescript/only-throw-error": "error",
+    "typescript/prefer-includes": "error",
     "typescript/prefer-promise-reject-errors": "error",
     "typescript/return-await": "error",
     "typescript/switch-exhaustiveness-check": "error",

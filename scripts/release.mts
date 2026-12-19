@@ -608,6 +608,8 @@ const VERIFY_PARALLEL_TS_SCRIPTS: readonly string[] = [
   "check:oracles",
   "check:scripts",
   "check:evals",
+  "check:ruff",
+  "check:pyright",
 ];
 
 const VERIFY_DOCS_COMMANDS: readonly (readonly [script: string, args: readonly string[]])[] = [
@@ -622,6 +624,7 @@ const VERIFY_DOCS_COMMANDS: readonly (readonly [script: string, args: readonly s
 
 export const VERIFY_NPM_SCRIPTS: readonly string[] = [
   "types",
+  "setup:pyright",
   ...VERIFY_PARALLEL_TS_SCRIPTS,
   "check:policy",
   "check:comments",
@@ -1585,6 +1588,7 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
   verifyRepositoryFiles(version, { requireHermes: true });
 
   execFileSync("npm", ["run", "types"], INHERIT);
+  execFileSync("npm", ["run", "setup:pyright"], INHERIT);
   const generatedDrift = execFileSync(
     "git",
     ["status", "--porcelain", "--", "docs/_generated"],

@@ -72,7 +72,7 @@ if [ ! -t 0 ]; then
           ;;
       esac
       case "$path" in
-        *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|scripts/*|components/*|schemas/*|docs/*|public/*|marketing/*|.claude/*|.agents/*|.githooks/*|.github/*|package.json|package-lock.json|tsconfig*.json|.oxlintrc.json|oxcgen.toml|README.md|evals.yaml|plugin.json|mcp.json|server.json|glama.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|Cargo.toml|Cargo.lock)
+        *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|scripts/*|components/*|schemas/*|docs/*|public/*|marketing/*|.claude/*|.agents/*|.githooks/*|.github/*|package.json|package-lock.json|tsconfig*.json|.oxlintrc.json|*.py|*.pyi|ruff.toml|pyrightconfig.json|oxcgen.toml|README.md|evals.yaml|plugin.json|mcp.json|server.json|glama.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|Cargo.toml|Cargo.lock)
           need_ts=1
           ;;
       esac
@@ -119,6 +119,12 @@ if [ "$need_ts" -eq 1 ]; then
   pids="$pids $!"
 
   npm run --silent typecheck &
+  pids="$pids $!"
+
+  npm run --silent check:ruff &
+  pids="$pids $!"
+
+  npm run --silent check:pyright &
   pids="$pids $!"
 
   npm run --silent check:oxcgen &
