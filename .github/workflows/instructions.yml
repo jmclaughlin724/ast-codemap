@@ -131,7 +131,7 @@ jobs:
           save-cache: ${{ github.ref_name == 'master' }}
       - name: Install Valgrind and gungraun-runner
         if: steps.meta.outputs.should_run == 'true'
-        uses: gungraun/setup-gungraun@62591572561bb2f4ed2ae300b8a8bea99ea8ddaf # v1.1.3
+        uses: gungraun/setup-gungraun@c4b0ee72531e780f10f46002e9fbca5d2e31558b # v1.1.4
       - name: Cache pinned Grafana benchmark corpus
         if: steps.meta.outputs.should_run == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
