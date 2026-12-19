@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { readFile, stat } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { AxeBuilder } from "@axe-core/playwright";
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -439,12 +439,11 @@ async function verifyCopyButtonRecovery(
   await button.click();
   await page.waitForTimeout(150);
   await button.click();
-  await page.waitForTimeout(1900);
-  assert.equal(
-    (await labelTarget.textContent())?.trim(),
-    originalLabel,
+  await expect(labelTarget).not.toHaveText(originalLabel);
+  await expect(
+    labelTarget,
     `${buttonSelector} label must restore after rapid double-click`,
-  );
+  ).toHaveText(originalLabel);
 
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", {
@@ -456,12 +455,11 @@ async function verifyCopyButtonRecovery(
   });
 
   await button.click();
-  await page.waitForTimeout(1900);
-  assert.equal(
-    (await labelTarget.textContent())?.trim(),
-    originalLabel,
+  await expect(labelTarget).not.toHaveText(originalLabel);
+  await expect(
+    labelTarget,
     `${buttonSelector} label must restore after clipboard write failure`,
-  );
+  ).toHaveText(originalLabel);
 }
 
 async function runInteractiveSuite(
