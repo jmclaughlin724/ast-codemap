@@ -155,9 +155,14 @@ jobs:
           key: gungraun-master-${{ steps.meta.outputs.bench_key }}-${{ github.event.pull_request.base.sha }}
           restore-keys: |
             gungraun-master-${{ steps.meta.outputs.bench_key }}-
-      - name: Remove the cold-sync fixture that the restored Rust cache emptied
+      - name: Remove bench fixtures that the restored Rust cache emptied
         if: steps.meta.outputs.should_run == 'true'
-        run: rm -rf target/bench/cold-sync-fixture
+        run: |
+          for dir in target/bench/*/; do
+            if [ ! -f "${dir}.git/HEAD" ]; then
+              rm -rf "$dir"
+            fi
+          done
       - name: Record master baseline (push / dispatch)
         if: steps.meta.outputs.should_run == 'true' && github.event_name != 'pull_request'
         env:
