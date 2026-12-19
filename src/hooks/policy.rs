@@ -1053,7 +1053,8 @@ pub fn evaluate_non_write_pre_tool(
                 None => Vec::new(),
             };
             let ctx = Ctx { repo, store };
-            let diag = render::diagnostics(&ctx, None, None, Some(3_000))?;
+            let graph = Graph::load(ctx.store.conn())?;
+            let diag = render::structural_diagnostics(&ctx, &graph, None)?;
             let mut lines = vec![format!(
                 "codemap pre-execution check: {} import cycles, {} boundary violations, {} unresolved imports, {} dirty files.",
                 diag.import_cycles.len(),
@@ -1171,7 +1172,7 @@ pub fn session_start_summary(
         }
     }
 
-    let d = render::diagnostics(&ctx, Some(&graph), None, Some(usize::MAX))?;
+    let d = render::structural_diagnostics(&ctx, &graph, None)?;
     let mut diag_line = format!(
         "Import cycles: {}. Boundary violations: {}. Unresolved internal imports: {}.",
         d.import_cycles.len(),
@@ -1182,7 +1183,7 @@ pub fn session_start_summary(
         diag_line.push_str(&format!(" Unparsed files: {}.", d.unparsed_files.len()));
     }
     lines.push(diag_line);
-    for note in &d.index_notes {
+    for note in &inventory::index_notes(ctx.store.conn())? {
         lines.push(format!("{note}."));
     }
 

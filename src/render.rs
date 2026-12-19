@@ -1258,26 +1258,19 @@ pub struct Diagnostics {
     pub truncated: bool,
 }
 
-pub fn diagnostics(
+pub struct StructuralDiagnostics {
+    pub import_cycles: Vec<Vec<String>>,
+    pub boundary_violations: Vec<BoundaryViolation>,
+    pub unresolved_imports: Vec<UnresolvedImport>,
+    pub unparsed_files: Vec<UnparsedFile>,
+}
+
+pub fn structural_diagnostics(
     ctx: &Ctx<'_>,
-    shared_graph: Option<&Graph>,
-    prefix: Option<&str>,
-    max_chars: Option<usize>,
-) -> Result<Diagnostics> {
+    graph: &Graph,
+    pre: Option<&str>,
+) -> Result<StructuralDiagnostics> {
     let conn = ctx.store.conn();
-    let prefix = prefix
-        .map(|p| path_filter(ctx.repo, p))
-        .transpose()?
-        .flatten();
-    let pre = prefix.as_deref();
-    let owned_graph;
-    let graph = match shared_graph {
-        Some(g) => g,
-        None => {
-            owned_graph = Graph::load(conn)?;
-            &owned_graph
-        }
-    };
     let import_cycles: Vec<Vec<String>> = graph
         .cycles()
         .into_iter()
@@ -1360,6 +1353,56 @@ pub fn diagnostics(
                 .then_with(|| a.chain.cmp(&b.chain))
         });
     }
+    let mut unparsed_files = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT path, coalesce(unparsed_reason, 'parse error') FROM files WHERE lang IS NOT NULL AND parsed = 0 ORDER BY path",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let path: String = r.get(0)?;
+            if under(&path, pre) {
+                unparsed_files.push(UnparsedFile {
+                    path,
+                    reason: r.get(1)?,
+                });
+            }
+        }
+    }
+    Ok(StructuralDiagnostics {
+        import_cycles,
+        boundary_violations,
+        unresolved_imports,
+        unparsed_files,
+    })
+}
+
+pub fn diagnostics(
+    ctx: &Ctx<'_>,
+    shared_graph: Option<&Graph>,
+    prefix: Option<&str>,
+    max_chars: Option<usize>,
+) -> Result<Diagnostics> {
+    let conn = ctx.store.conn();
+    let prefix = prefix
+        .map(|p| path_filter(ctx.repo, p))
+        .transpose()?
+        .flatten();
+    let pre = prefix.as_deref();
+    let owned_graph;
+    let graph = match shared_graph {
+        Some(g) => g,
+        None => {
+            owned_graph = Graph::load(conn)?;
+            &owned_graph
+        }
+    };
+    let StructuralDiagnostics {
+        import_cycles,
+        boundary_violations,
+        unresolved_imports,
+        unparsed_files,
+    } = structural_diagnostics(ctx, graph, pre)?;
     let mut indirections = Vec::new();
     {
         let mut stmt = conn.prepare(
@@ -1404,22 +1447,6 @@ pub fn diagnostics(
             target: x.target,
         })
         .collect();
-    let mut unparsed_files = Vec::new();
-    {
-        let mut stmt = conn.prepare(
-            "SELECT path, coalesce(unparsed_reason, 'parse error') FROM files WHERE lang IS NOT NULL AND parsed = 0 ORDER BY path",
-        )?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            let path: String = r.get(0)?;
-            if under(&path, pre) {
-                unparsed_files.push(UnparsedFile {
-                    path,
-                    reason: r.get(1)?,
-                });
-            }
-        }
-    }
     let mut parse_errors = Vec::new();
     {
         let mut stmt = conn.prepare(
