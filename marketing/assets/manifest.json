@@ -1,5 +1,5 @@
 {
-  "benchmarks_sha256": "67da291dda56a06cf15c6d625a21b39be6084398fa3ffcb8d398f70dfc951f16",
+  "benchmarks_sha256": "bf79e81c31935977f9ecaddd6d3d4811fde95987e992b97024f1dc176e589c66",
   "visual_widgets_sha256": "ea8899a79b248f88574399144fc36d4c5e855591e9473235ed772f431ba4a76b",
   "oracle_sha256": "af6a78d6870475861a8d680d996fc6717347c1b94cb17055937d9b25fa5ee5fb",
   "config_sha256": "e11063612543420b8dec10aec8d007c537945e25b1f70d13f87404499f11fe9f",
@@ -14,7 +14,7 @@
       "file": "images/02-headless-agent-scorecard.png",
       "width": 1600,
       "height": 900,
-      "bytes": 102353
+      "bytes": 101537
     },
     {
       "file": "images/03-codemap-vs-lsp-grep-rag.png",
@@ -26,13 +26,13 @@
       "file": "images/04-ecosystem-architecture.png",
       "width": 1600,
       "height": 900,
-      "bytes": 99485
+      "bytes": 99491
     },
     {
       "file": "images/05-terminal-shot-pretooluse-hook.png",
       "width": 1600,
       "height": 900,
-      "bytes": 78222
+      "bytes": 78700
     },
     {
       "file": "images/06-terminal-shot-sql-cross-lang.png",
@@ -56,19 +56,19 @@
       "file": "images/linkedin-slide-02-agent-proof.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 107718
+      "bytes": 107245
     },
     {
       "file": "images/linkedin-slide-03-guardrails.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 89973
+      "bytes": 90365
     },
     {
       "file": "images/linkedin-slide-04-local-rollout.png",
       "width": 1080,
       "height": 1350,
-      "bytes": 84719
+      "bytes": 84890
     }
   ],
   "videos": [
@@ -78,7 +78,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 25.96,
-      "bytes": 363898
+      "bytes": 390484
     },
     {
       "file": "videos/lifecycle-guardrails-square.mp4",
@@ -86,7 +86,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 18.25,
-      "bytes": 223521
+      "bytes": 223551
     },
     {
       "file": "videos/zero-touch-install-1080p.mp4",
@@ -94,7 +94,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 15.63,
-      "bytes": 274290
+      "bytes": 274318
     },
     {
       "file": "videos/agent-battle-royale-1080p.mp4",
@@ -102,7 +102,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 21.21,
-      "bytes": 341054
+      "bytes": 342899
     },
     {
       "file": "videos/polyglot-sql-cochange-1080p.mp4",
@@ -110,7 +110,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 18.71,
-      "bytes": 258797
+      "bytes": 258825
     },
     {
       "file": "videos/pagerank-context-crush-square.mp4",
@@ -118,7 +118,7 @@
       "height": 1080,
       "fps": 24,
       "duration_s": 17.58,
-      "bytes": 158942
+      "bytes": 158977
     },
     {
       "file": "videos/vertical-short-grep-lie-9x16.mp4",
@@ -126,7 +126,7 @@
       "height": 1920,
       "fps": 24,
       "duration_s": 20.58,
-      "bytes": 242169
+      "bytes": 241948
     },
     {
       "file": "videos/vertical-short-context-9x16.mp4",
@@ -134,46 +134,46 @@
       "height": 1920,
       "fps": 24,
       "duration_s": 18.21,
-      "bytes": 227906
+      "bytes": 228094
     }
   ],
   "gifs": [
     {
       "file": "gifs/agent-race-grafana.gif",
       "width": 1040,
-      "bytes": 460980
+      "bytes": 507196
     },
     {
       "file": "gifs/lifecycle-guardrails-square.gif",
       "width": 760,
-      "bytes": 321510
+      "bytes": 320637
     },
     {
       "file": "gifs/zero-touch-install.gif",
       "width": 1040,
-      "bytes": 277636
+      "bytes": 278079
     },
     {
       "file": "gifs/agent-battle-royale.gif",
       "width": 1040,
-      "bytes": 390318
+      "bytes": 409794
     },
     {
       "file": "gifs/polyglot-sql-cochange.gif",
       "width": 1040,
-      "bytes": 306181
+      "bytes": 306192
     },
     {
       "file": "gifs/pagerank-context-crush-square.gif",
       "width": 760,
-      "bytes": 247892
+      "bytes": 247952
     }
   ],
   "documents": [
     {
       "file": "codemap-linkedin-carousel.pdf",
-      "bytes": 609007,
-      "sha256": "9ba4e506d9ed12130aa11ec3cd7709b9af589b21299c9b7896c5e94ae1ba8dbd"
+      "bytes": 610103,
+      "sha256": "48f4b2b642a1a2c9eb5d73755e2e3eb5877acfaba472b101f6272d7bf308bf29"
     },
     {
       "file": "receipts/xray-receipt-ast-codemap.png",
