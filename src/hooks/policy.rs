@@ -631,7 +631,13 @@ pub fn evaluate_post_edit(
             .is_some_and(|identities| identities.contains(&finding.identity()));
         if always_reported || queued {
             filtered.push(finding);
-        } else if compared_rels.contains(&finding.path) {
+        } else if compared_rels.contains(&finding.path)
+            || matches!(
+                &finding.kind,
+                FindingKind::Boundary { chain, .. }
+                    if chain.iter().any(|hop| compared_rels.contains(hop))
+            )
+        {
             compared.push(finding);
         }
     }
