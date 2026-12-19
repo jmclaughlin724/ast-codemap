@@ -374,6 +374,35 @@ fn rust_comments_stay_within_the_comment_budget() -> Result<()> {
     Ok(())
 }
 
+fn git_ignores_exclude_entry(root: &std::path::Path, entry: &str) -> Result<bool> {
+    let pathspec = if root.join(entry).exists() {
+        entry.to_string()
+    } else {
+        format!("{}/", entry.trim_end_matches('/'))
+    };
+    Ok(Command::new("git")
+        .args(["check-ignore", "--quiet", "--", &pathspec])
+        .current_dir(root)
+        .status()?
+        .success())
+}
+
+#[test]
+fn tsconfig_exclude_check_reads_an_absent_folder_as_a_folder() -> Result<()> {
+    let root = repo_root()?;
+    for ignored in ["node_modules", "absent-folder/node_modules", "dist"] {
+        if !git_ignores_exclude_entry(root, ignored)? {
+            bail!("{ignored} is gitignored, on disk or not");
+        }
+    }
+    for tracked in ["src", "xtask", "absent-folder", "absent-folder/src"] {
+        if git_ignores_exclude_entry(root, tracked)? {
+            bail!("{tracked} is not gitignored");
+        }
+    }
+    Ok(())
+}
+
 const PYTHON_SUPPRESSION_TERMS: [&str; 4] = ["noqa", "type:ignore", "pyright:", "pylint:"];
 
 fn python_suppression_comments(
@@ -3044,12 +3073,7 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
         );
     }
     for entry in &tsconfig.exclude {
-        let ignored = Command::new("git")
-            .args(["check-ignore", "--quiet", "--", entry])
-            .current_dir(root)
-            .status()?
-            .success();
-        if !ignored {
+        if !git_ignores_exclude_entry(root, entry)? {
             violations.push(format!(
                 "tsconfig.json: exclude entry {entry} names a path git does not ignore; a project file outside the program gets no type check"
             ));
