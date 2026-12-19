@@ -85,7 +85,7 @@
     "html-validate": "^11.29.0",
     "js-tiktoken": "^1.0.21",
     "json-schema-to-typescript": "^16.0.0",
-    "oxcgen": "^0.7.1",
+    "oxcgen": "^0.7.2",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "pyright": "1.1.414",
