@@ -435,6 +435,54 @@ fn post_edit_deltas_findings_of_files_only_the_sync_discovers() -> Result<()> {
 }
 
 #[test]
+fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let input = serde_json::json!({
+        "session_id": "earlier-sync",
+        "transcript_path": "/t",
+        "cwd": root,
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": root.join("src/ui/view.ts"), "content": ""},
+        "tool_response": {},
+        "tool_use_id": "earlier-sync-1"
+    });
+    let with = |specifier: &str| {
+        format!(
+            "import {{ query }} from \"../db/query\";\nimport {{ gone }} from \"./missing\";\nimport {{ n }} from \"{specifier}\";\nexport const view = [query, gone, n];\n"
+        )
+    };
+    let fixed = "import { query } from \"../db/query\";\nimport { gone } from \"./missing\";\nexport const view = [query, gone];\n";
+
+    f.write("src/ui/view.ts", &with("./nope"))?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let Some(out) = f.claude_hook("post-edit", &input)? else {
+        bail!("an index run before the hook hid the newly introduced unresolved import");
+    };
+    let text = serde_json::to_string(&out)?;
+    if !text.contains("src/ui/view.ts:3: import \\\"./nope\\\" does not resolve")
+        || text.contains("./missing")
+    {
+        bail!("expected only the introduced finding: {text}");
+    }
+    if let Some(out) = f.claude_hook("post-edit", &input)? {
+        bail!("a reported finding was reported again: {out:?}");
+    }
+
+    f.write("src/ui/view.ts", fixed)?;
+    let _: IndexOutput = f.json(&["index"])?;
+    f.write("src/ui/view.ts", &with("./other"))?;
+    let _: IndexOutput = f.json(&["index"])?;
+    f.write("src/ui/view.ts", fixed)?;
+    if let Some(out) = f.claude_hook("post-edit", &input)? {
+        bail!("a finding fixed before the hook ran was reported: {out:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn post_edit_hooks_index_what_an_mcp_tool_wrote() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;

@@ -112,9 +112,16 @@ impl Store {
     fn initialize(&mut self, path: &Path) -> Result<()> {
         let lock_path = path.with_extension("lock");
         let _lock = acquire_file_lock(&lock_path)?;
-        self.conn
-            .pragma_update(None, "journal_mode", "WAL")
+        let journal: String = self
+            .conn
+            .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
             .context("setting journal_mode = WAL")?;
+        if !journal.eq_ignore_ascii_case("wal") {
+            bail!(
+                "{} stays in journal mode {journal:?}: SQLite could not switch it to WAL, which the index needs so a hook can compare the index before and after its sync; keep the index on a local file system",
+                path.display()
+            );
+        }
         self.write(|tx| {
             match tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? {
                 0 => {
@@ -346,6 +353,24 @@ mod tests {
             bail!("reopened store lost meta k");
         }
         Ok(())
+    }
+
+    #[test]
+    fn open_refuses_an_index_that_cannot_switch_to_wal() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("i.sqlite3");
+        rusqlite::Connection::open(&db)?.execute_batch("CREATE TABLE seed(x)")?;
+        std::fs::File::create(dir.path().join("i.lock"))?;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555))?;
+        let opened = Store::open(&db);
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))?;
+        match opened {
+            Ok(_) => bail!("an index that cannot use WAL opened without it"),
+            Err(err) if format!("{err:#}").contains("WAL") => Ok(()),
+            Err(err) => bail!("the error does not name WAL: {err:#}"),
+        }
     }
 
     #[test]

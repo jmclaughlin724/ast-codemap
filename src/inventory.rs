@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::UNIX_EPOCH,
@@ -621,6 +621,7 @@ enum Work {
         stamp: Stamp,
         hash: Vec<u8>,
         is_new: bool,
+        content_changed: bool,
         x: Box<Extracted>,
     },
     Vanished(String),
@@ -903,7 +904,28 @@ fn acquire_sync_lock(repo: &Repo) -> Result<std::fs::File> {
 }
 
 pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncReport, Scan)> {
-    let (report, scan, _) = sync_tracking_changes(repo, store, ex)?;
+    let (report, scan, changed, baseline) = sync_tracking_changes(repo, store, ex)?;
+    if changed.is_empty() {
+        return Ok((report, scan));
+    }
+    let after = analyze_working_tree_paths(repo, store, ex, &changed)?;
+    if after.is_empty() {
+        return Ok((report, scan));
+    }
+    let before = analyze_working_tree_paths(repo, &baseline, ex, &changed)?;
+    let introduced = introduced_findings(before, after);
+    if !introduced.is_empty() {
+        store.write(|tx| {
+            let mut pending = pending_findings(tx)?;
+            for finding in &introduced {
+                pending
+                    .entry(finding.path.clone())
+                    .or_default()
+                    .insert(finding.identity());
+            }
+            set_meta(tx, PENDING_FINDINGS_KEY, &serde_json::to_string(&pending)?)
+        })?;
+    }
     Ok((report, scan))
 }
 
@@ -911,9 +933,70 @@ pub fn sync_tracking_changes(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
-) -> Result<(SyncReport, Scan, Vec<String>)> {
+) -> Result<(SyncReport, Scan, Vec<String>, Store)> {
     let _lock = acquire_sync_lock(repo)?;
-    sync_inner(repo, store, ex)
+    let baseline = Store::open_snapshot(&repo.db_path)?;
+    let seeded = !baseline
+        .conn()
+        .query_row("SELECT EXISTS(SELECT 1 FROM files)", [], |r| {
+            r.get::<_, bool>(0)
+        })?;
+    let (report, scan, changed) = sync_inner(repo, store, ex)?;
+    let changed = if seeded { Vec::new() } else { changed };
+    Ok((report, scan, changed, baseline))
+}
+
+const PENDING_FINDINGS_KEY: &str = "pending_findings";
+
+pub fn pending_findings(conn: &Connection) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    match get_meta(conn, PENDING_FINDINGS_KEY)? {
+        Some(json) => serde_json::from_str(&json)
+            .with_context(|| format!("parsing meta key {PENDING_FINDINGS_KEY}")),
+        None => Ok(BTreeMap::new()),
+    }
+}
+
+pub fn drain_pending_findings(
+    store: &mut Store,
+    drained: &BTreeMap<String, BTreeSet<String>>,
+) -> Result<()> {
+    store.write(|tx| {
+        let mut pending = pending_findings(tx)?;
+        for (path, identities) in drained {
+            if let Some(left) = pending.get_mut(path) {
+                left.retain(|identity| !identities.contains(identity));
+                if left.is_empty() {
+                    pending.remove(path);
+                }
+            }
+        }
+        if pending.is_empty() {
+            delete_meta(tx, PENDING_FINDINGS_KEY)
+        } else {
+            set_meta(tx, PENDING_FINDINGS_KEY, &serde_json::to_string(&pending)?)
+        }
+    })
+}
+
+pub fn introduced_findings(
+    before: Vec<ProposedFinding>,
+    after: Vec<ProposedFinding>,
+) -> Vec<ProposedFinding> {
+    let mut remaining: HashMap<String, usize> = HashMap::new();
+    for finding in before {
+        *remaining.entry(finding.identity()).or_default() += 1;
+    }
+    let mut introduced = Vec::new();
+    for finding in after {
+        if let Some(count) = remaining.get_mut(&finding.identity())
+            && *count > 0
+        {
+            *count -= 1;
+            continue;
+        }
+        introduced.push(finding);
+    }
+    introduced
 }
 
 fn sync_inner(
@@ -1050,6 +1133,7 @@ fn sync_inner(
                 rel: c.rel.clone(),
                 lang,
                 stamp: c.stamp,
+                content_changed: stored.is_none_or(|s| s.hash != hash),
                 hash,
                 is_new: stored.is_none(),
                 x: Box::new(x),
@@ -1107,11 +1191,14 @@ fn sync_inner(
                         stamp,
                         hash,
                         is_new,
+                        content_changed,
                         x,
                     } => {
                         write_file(tx, rel, *lang, *stamp, hash, extractor, x)?;
                         touched_langs.insert(*lang);
-                        changed_paths.push(rel.clone());
+                        if *content_changed {
+                            changed_paths.push(rel.clone());
+                        }
                         if *is_new {
                             added_any = true;
                         }
@@ -2150,6 +2237,46 @@ impl ProposedFinding {
             FindingKind::PassThroughWrapper { .. } => "codemap/pass-through-wrapper",
             FindingKind::ReExport { .. } => "codemap/re-export",
             FindingKind::GlobImport { .. } => "codemap/glob-import",
+        }
+    }
+
+    pub fn identity(&self) -> String {
+        let rule = self.rule_code();
+        let path = &self.path;
+        match &self.kind {
+            FindingKind::ParseError { reason } => format!("{rule}|{path}|{reason}"),
+            FindingKind::UnresolvedImport { specifier } => format!("{rule}|{path}|{specifier}"),
+            FindingKind::Boundary {
+                rule: name, target, ..
+            } => format!("{rule}|{path}|{name}|{target}"),
+            FindingKind::Cycle { cycle } => {
+                let mut paths = cycle.clone();
+                paths.sort();
+                format!("{rule}|{}", paths.join("|"))
+            }
+            FindingKind::DuplicateSymbol { name, kind, .. }
+            | FindingKind::DuplicateBody { name, kind, .. } => {
+                format!("{rule}|{path}|{name}|{kind:?}")
+            }
+            FindingKind::SingleOwner {
+                rule: rule_name,
+                owner,
+                name,
+                kind,
+                ..
+            } => format!("{rule}|{path}|{rule_name}|{owner}|{name}|{kind:?}"),
+            FindingKind::IndirectImport { name, target, .. } => {
+                format!("{rule}|{path}|{name}|{target}")
+            }
+            FindingKind::PassThroughWrapper {
+                name,
+                callee,
+                target,
+            } => format!("{rule}|{path}|{name}|{callee}|{target}"),
+            FindingKind::ReExport {
+                name, specifier, ..
+            } => format!("{rule}|{path}|{name}|{specifier}"),
+            FindingKind::GlobImport { specifier, .. } => format!("{rule}|{path}|{specifier}"),
         }
     }
 

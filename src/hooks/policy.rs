@@ -591,125 +591,63 @@ pub fn evaluate_pre_edit(
     })
 }
 
-fn finding_identity(finding: &ProposedFinding) -> String {
-    let path = &finding.path;
-    let rule = finding.rule_code();
-    match &finding.kind {
-        FindingKind::ParseError { reason } => format!("{rule}|{path}|{reason}"),
-        FindingKind::UnresolvedImport { specifier } => format!("{rule}|{path}|{specifier}"),
-        FindingKind::Boundary {
-            rule: name, target, ..
-        } => {
-            format!("{rule}|{path}|{name}|{target}")
-        }
-        FindingKind::Cycle { cycle } => {
-            let mut paths = cycle.clone();
-            paths.sort();
-            format!("{rule}|{}", paths.join("|"))
-        }
-        FindingKind::DuplicateSymbol { name, kind, .. }
-        | FindingKind::DuplicateBody { name, kind, .. } => {
-            format!("{rule}|{path}|{name}|{kind:?}")
-        }
-        FindingKind::SingleOwner {
-            rule: rule_name,
-            owner,
-            name: symbol_name,
-            kind,
-            ..
-        } => format!("{rule}|{path}|{rule_name}|{owner}|{symbol_name}|{kind:?}"),
-        FindingKind::IndirectImport { name, target, .. } => {
-            format!("{rule}|{path}|{name}|{target}")
-        }
-        FindingKind::PassThroughWrapper {
-            name,
-            callee,
-            target,
-        } => format!("{rule}|{path}|{name}|{callee}|{target}"),
-        FindingKind::ReExport {
-            name, specifier, ..
-        } => {
-            format!("{rule}|{path}|{name}|{specifier}")
-        }
-        FindingKind::GlobImport { specifier, .. } => format!("{rule}|{path}|{specifier}"),
-    }
-}
-
-fn introduced_findings(
-    before: Vec<ProposedFinding>,
-    after: Vec<ProposedFinding>,
-    named: &BTreeSet<String>,
-) -> Vec<ProposedFinding> {
-    let mut remaining: HashMap<String, usize> = HashMap::new();
-    for finding in before {
-        *remaining.entry(finding_identity(&finding)).or_default() += 1;
-    }
-    let mut introduced = Vec::new();
-    for finding in after {
-        if named.contains(&finding.path)
-            && matches!(
-                finding.kind,
-                FindingKind::ReExport { .. }
-                    | FindingKind::GlobImport { .. }
-                    | FindingKind::IndirectImport { .. }
-                    | FindingKind::PassThroughWrapper { .. }
-            )
-        {
-            introduced.push(finding);
-            continue;
-        }
-        let key = finding_identity(&finding);
-        if let Some(count) = remaining.get_mut(&key)
-            && *count > 0
-        {
-            *count -= 1;
-            continue;
-        }
-        introduced.push(finding);
-    }
-    introduced
-}
-
 pub fn evaluate_post_edit(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
     explicit_targets: &[PathBuf],
 ) -> Result<PostEditOutcome> {
-    let mut candidate_rels = BTreeSet::new();
+    let mut named = BTreeSet::new();
     for file in explicit_targets {
         if let Some(rel) = repo.relative_or_uncreated(file) {
-            candidate_rels.insert(rel);
+            named.insert(rel);
         }
     }
-    let named_rels = candidate_rels.clone();
-    if let Some(git) = repo.open_git()? {
-        candidate_rels.extend(project::working_changes(&git)?);
-    }
-    let unsynced = Store::open_snapshot(&repo.db_path)?;
-    let (_, _, synced_changed) = inventory::sync_tracking_changes(repo, store, ex)?;
-    let mut inspect_rels = candidate_rels;
-    for rel in synced_changed {
-        inspect_rels.insert(rel);
-    }
-    if inspect_rels.is_empty() {
-        return Ok(PostEditOutcome {
-            block_reason: None,
-            diagnostics: Vec::new(),
-        });
-    }
+    let (_, _, synced_changed, baseline) = inventory::sync_tracking_changes(repo, store, ex)?;
+    let pending = inventory::pending_findings(store.conn())?;
+    let compared_rels: BTreeSet<String> = named.iter().chain(&synced_changed).cloned().collect();
+    let inspect_list: Vec<String> = compared_rels
+        .iter()
+        .chain(pending.keys())
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let after = inventory::analyze_working_tree_paths(repo, store, ex, &inspect_list)?;
 
-    let inspect_list: Vec<String> = inspect_rels.into_iter().collect();
-    let all_findings = inventory::analyze_working_tree_paths(repo, store, ex, &inspect_list)?;
-    if all_findings.is_empty() {
-        return Ok(PostEditOutcome {
-            block_reason: None,
-            diagnostics: Vec::new(),
-        });
+    let mut filtered = Vec::new();
+    let mut compared = Vec::new();
+    for finding in after {
+        let always_reported = named.contains(&finding.path)
+            && matches!(
+                finding.kind,
+                FindingKind::ReExport { .. }
+                    | FindingKind::GlobImport { .. }
+                    | FindingKind::IndirectImport { .. }
+                    | FindingKind::PassThroughWrapper { .. }
+            );
+        let queued = pending
+            .get(&finding.path)
+            .is_some_and(|identities| identities.contains(&finding.identity()));
+        if always_reported || queued {
+            filtered.push(finding);
+        } else if compared_rels.contains(&finding.path) {
+            compared.push(finding);
+        }
     }
-    let before_findings =
-        inventory::analyze_working_tree_paths(repo, &unsynced, ex, &inspect_list)?;
-    let filtered = introduced_findings(before_findings, all_findings, &named_rels);
+    if !compared.is_empty() {
+        let compared_paths: Vec<String> = compared
+            .iter()
+            .map(|finding| finding.path.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let before = inventory::analyze_working_tree_paths(repo, &baseline, ex, &compared_paths)?;
+        filtered.extend(inventory::introduced_findings(before, compared));
+    }
+    if !pending.is_empty() {
+        inventory::drain_pending_findings(store, &pending)?;
+    }
 
     if filtered.is_empty() {
         return Ok(PostEditOutcome {
