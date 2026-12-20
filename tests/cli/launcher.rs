@@ -437,7 +437,7 @@ fn launcher_parses_minified_json_and_object_repository() -> Result<()> {
     }
 
     let minimal_bin = TempDir::new()?;
-    for tool in ["awk", "dirname", "pwd", "tr"] {
+    for tool in ["awk", "dirname", "pwd", "tr", "uname"] {
         for dir in ["/usr/bin", "/bin"] {
             let candidate = Path::new(dir).join(tool);
             if candidate.is_file() {
