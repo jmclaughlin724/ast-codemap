@@ -114,14 +114,11 @@ jobs:
         run: shellcheck --severity=warning scripts/codemap scripts/install.sh .githooks/pre-commit .githooks/pre-push
 
   rust:
-    name: Rust (${{ matrix.os }})
+    name: Rust (macOS)
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -131,9 +128,9 @@ jobs:
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
-          cache-key: rust-${{ matrix.os }}
+          cache-key: rust-macos
           save-cache: ${{ github.ref_name == 'master' }}
-          tools: ${{ runner.os == 'Linux' && 'cargo-machete,cargo-deny' || '' }}
+          tools: cargo-machete,cargo-deny
           workspaces: |
             .
             fuzz
@@ -143,31 +140,25 @@ jobs:
           go-version: "stable"
           cache: false
       - name: Check formatting
-        if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Clippy (fuzz crate)
-        if: runner.os == 'Linux'
         run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
       - name: Check Rust dependency hygiene
-        if: runner.os == 'Linux'
         run: |
           cargo machete
           cargo deny check bans advisories licenses sources
-      - name: Setup Node (Linux binary checks)
-        if: runner.os == 'Linux'
+      - name: Setup Node for binary checks
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: package.json
           cache: npm
-      - name: Install dependencies (Linux binary checks)
-        if: runner.os == 'Linux'
+      - name: Install dependencies for binary checks
         run: npm ci
-      - name: Run self-diagnostics, oracles, and MCP Inspector (Linux)
-        if: runner.os == 'Linux'
+      - name: Run self-diagnostics, oracles, and MCP Inspector
         run: |
           CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:diagnostics
           CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
@@ -177,7 +168,8 @@ jobs:
     name: Verify crates.io package
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -186,7 +178,7 @@ jobs:
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
-          cache-key: publish-verify-linux
+          cache-key: publish-verify-macos
           save-cache: ${{ github.ref_name == 'master' }}
       - name: Verify crates.io package (dry-run)
         run: cargo publish --dry-run --locked
@@ -195,7 +187,8 @@ jobs:
     name: Rust (rust-version)
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -225,7 +218,8 @@ jobs:
   ts:
     name: TypeScript, schemas, manifests, and hooks
     needs: changes
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -283,7 +277,8 @@ jobs:
     name: Rust AST policy (JS/TS-only changes)
     needs: changes
     if: needs.changes.outputs.rust == 'false' && needs.changes.outputs.rust_ast == 'true'
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -293,7 +288,7 @@ jobs:
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
-          cache-key: rust-ubuntu-latest
+          cache-key: rust-macos
           save-cache: false
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -313,7 +308,8 @@ jobs:
     name: Docs site, HTML5, and a11y
     needs: changes
     if: needs.changes.outputs.docs_site == 'true'
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

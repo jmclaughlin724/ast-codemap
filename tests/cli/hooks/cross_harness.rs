@@ -453,6 +453,79 @@ fn pre_edit_shell_and_mcp_writes_inject_context_and_skip_read_only_across_harnes
         bail!("read-only MCP call must stay silent on Claude PreToolUse: {claude_mcp_ro:?}");
     }
 
+    let mut deletion = claude_pre_edit(&root, "delete-oxcgen", &root.join("src/db/query.ts"))?;
+    for (name, args) in [
+        (
+            "oxcgen_publish",
+            r#"{"artifacts":[{"path":"src/db/query.ts","content":null}]}"#,
+        ),
+        (
+            "oxcgen_verify",
+            r#"{"write":true,"overlays":[{"path":"src/db/query.ts","source":null}]}"#,
+        ),
+        (
+            "oxcgen_verify",
+            r#"{"write":true,"overlays":{"src/db/query.ts":null}}"#,
+        ),
+    ] {
+        deletion.tool_name = format!("mcp__oxcgen__{name}");
+        deletion.tool_input = serde_json::from_str(args)?;
+        let reply = f.claude_hook("pre-edit", &deletion)?;
+        let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(pre)) =
+            reply.and_then(|out| out.hook_specific_output)
+        else {
+            bail!("missing deletion decision for {args}");
+        };
+        if !matches!(pre.permission_decision, Some(HookPermissionDecision::Deny))
+            || !pre
+                .permission_decision_reason
+                .as_deref()
+                .is_some_and(|reason| {
+                    reason.contains("src/ui/view.ts") && reason.contains("unresolved-import")
+                })
+        {
+            bail!("deletion missed a dependent: {pre:?}");
+        }
+    }
+
+    deletion.tool_name = "mcp__filesystem__delete_file".into();
+    deletion.tool_input = serde_json::to_value(std::collections::BTreeMap::from([(
+        "path",
+        "src/db/query.ts",
+    )]))?;
+    let reply = serde_json::to_string(&f.claude_hook("pre-edit", &deletion)?)?;
+    if !reply.contains("deny")
+        || !reply.contains("src/ui/view.ts")
+        || !reply.contains("unresolved-import")
+    {
+        bail!("filesystem deletion missed its importer: {reply}");
+    }
+    deletion.tool_name = "mcp__github__create_issue".into();
+    deletion.tool_input = serde_json::to_value(std::collections::BTreeMap::from([
+        ("repository_full_name", "octocat/Hello-World"),
+        ("title", "Test"),
+    ]))?;
+    if f.claude_hook("pre-edit", &deletion)?.is_some() {
+        bail!("creating a remote issue required a local path");
+    }
+    deletion.tool_name = "mcp__filesystem__create_file".into();
+    let missing = f.codemap(&["hook", "pre-edit"], &serde_json::to_string(&deletion)?)?;
+    if missing.status.success()
+        || !String::from_utf8(missing.stderr)?.contains("without a target path")
+    {
+        bail!("missing local target was accepted");
+    }
+    deletion.tool_name = "mcp__oxcgen__oxcgen_verify".into();
+    deletion.tool_use_id = "move-with-caller".into();
+    deletion.tool_input = serde_json::from_str(
+        r#"{"write":true,"overlays":{"src/db/query.ts":null,"src/query.ts":"export const query = 1;","src/ui/view.ts":"import { query } from '../query'; export const view = [query];"}}"#,
+    )?;
+    if let Some(reply) = f.claude_hook("pre-edit", &deletion)?
+        && serde_json::to_string(&reply)?.contains("deny")
+    {
+        bail!("complete move unexpectedly blocked: {reply:?}");
+    }
+
     let claude_mcp_write = f
         .claude_hook(
             "pre-edit",
@@ -615,6 +688,11 @@ fn post_edit_reports_broken_imports_from_shell_and_mcp_writes_across_all_agents(
     if !claude_ctx.contains("missing_shell") {
         bail!("Claude PostToolUse missed broken shell import: {claude_ctx}");
     }
+    let crashed = f.codemap(&["hook", "--agent", "codex", "post-edit"], "{")?;
+    if crashed.status.success() || crashed.stderr.is_empty() {
+        bail!("malformed Codex input must fail before touching another writer's receipt");
+    }
+    let _: serde_json::Value = f.json(&["index"])?;
 
     f.write(
         "src/service/users.ts",
@@ -632,7 +710,7 @@ fn post_edit_reports_broken_imports_from_shell_and_mcp_writes_across_all_agents(
             "permission_mode": "default",
             "tool_name": "mcp__filesystem__write_file",
             "tool_use_id": "tu-post-mcp",
-            "tool_input": { "path": "src/service/users.ts", "content": "x" },
+            "tool_input": { "path": "src/service/users.ts", "content": std::fs::read_to_string(root.join("src/service/users.ts"))? },
             "tool_response": "ok"
         }))?,
     )?;
@@ -649,6 +727,9 @@ fn post_edit_reports_broken_imports_from_shell_and_mcp_writes_across_all_agents(
         .unwrap_or_default();
     if !codex_ctx.contains("missing_codex") {
         bail!("Codex PostToolUse missed broken MCP import: {codex_ctx}");
+    }
+    if codex_ctx.contains("missing_shell") {
+        bail!("a replacement write reused a different digest");
     }
 
     let artifacts = TempDir::new()?;
@@ -1477,6 +1558,175 @@ fn shell_and_mcp_escape_hatches_fail_closed_across_hooks() -> Result<()> {
 }
 
 #[test]
+fn mixed_shell_and_mcp_writes_preserve_unnamed_findings_and_deleted_callers() -> Result<()> {
+    use codemap::generated::claude_code_hooks::PostToolUseHookInput;
+    use codemap::generated::claude_code_hooks::PostToolUseHookInputHookEventName;
+    use std::collections::BTreeMap;
+    let f = Fixture::new()?;
+    f.write("src/old.ts", "export const old = 1;")?;
+    f.write(
+        "src/caller.ts",
+        "import { old } from './old'; console.log(old);",
+    )?;
+    f.write(
+        "src/generate.sh",
+        "echo \"import './missing';\" > generated.ts\n",
+    )?;
+    f.init()?;
+    f.json::<serde_json::Value>(&["index"])?;
+    let cwd = f.root()?.join("src");
+    let command = "echo ok > stamp.txt && sh ./generate.sh";
+    let mut pre = claude_pre_edit(&cwd, "writer", &cwd.join("old.ts"))?;
+    pre.tool_name = "Bash".into();
+    pre.tool_input = serde_json::to_value(BTreeMap::from([("command", command)]))?;
+    if serde_json::to_string(&f.claude_hook("pre-edit", &pre)?)?.contains("deny") {
+        bail!("the generator was unexpectedly denied");
+    }
+    let status = f
+        .isolate(&mut std::process::Command::new("sh"))
+        .current_dir(&cwd)
+        .args(["-c", command])
+        .status()?;
+    if !status.success() {
+        bail!("generator exited {status}");
+    }
+    let mut event = PostToolUseHookInput {
+        agent_id: None,
+        agent_type: None,
+        context_window: None,
+        cwd: pre.cwd,
+        duration_ms: None,
+        effort: None,
+        hook_event_name: PostToolUseHookInputHookEventName::PostToolUse,
+        mcp_server: None,
+        model: None,
+        permission_mode: None,
+        prompt_id: None,
+        session_id: pre.session_id,
+        tool_input: pre.tool_input,
+        tool_name: pre.tool_name,
+        tool_response: serde_json::Value::Null,
+        tool_use_id: pre.tool_use_id,
+        transcript_path: pre.transcript_path,
+    };
+    for id in ["u1", "u2"] {
+        event.tool_use_id = id.into();
+        let reply = f.claude_hook("post-edit", &event)?;
+        if !reply
+            .and_then(|r| r.reason)
+            .is_some_and(|s| s.contains("src/generated.ts") && s.contains("./missing"))
+        {
+            bail!("mixed shell command lost an unnamed mutation");
+        }
+    }
+    let codex = PostToolUseCommandInput {
+        agent_id: None,
+        agent_type: None,
+        cwd: event.cwd.clone(),
+        hook_event_name: PostToolUseCommandInputHookEventName::PostToolUse,
+        model: "gpt-5.4".into(),
+        parent_tool_use_id: None,
+        permission_mode: PostToolUseCommandInputPermissionMode::Default,
+        session_id: "codex".into(),
+        tool_input: event.tool_input.clone(),
+        tool_name: "Bash".into(),
+        tool_response: serde_json::Value::Null,
+        tool_target_is_remote: Some(false),
+        tool_use_id: "shell".into(),
+        transcript_path: codex_post_tool_use_input::NullableString(None),
+        turn_id: "t1".into(),
+        workspace_cwd: None,
+    };
+    let output = f.codemap(
+        &["hook", "--agent", "codex", "post-edit"],
+        &serde_json::to_string(&codex)?,
+    )?;
+    let decision: PostToolUseCommandOutput = serde_json::from_slice(&output.stdout)?;
+    if !output.status.success() || !decision.reason.is_some_and(|r| r.contains("generated.ts")) {
+        bail!("Codex lost the mixed shell mutation: {output:?}");
+    }
+    use codemap::generated::antigravity_hooks::{
+        AntigravityPostToolUseInput, AntigravityPostToolUseInputHookEventName, AntigravityToolCall,
+    };
+    let artifacts = TempDir::new()?;
+    let agy = AntigravityPostToolUseInput {
+        artifact_directory_path: Some(artifacts.path().display().to_string()),
+        conversation_id: Some("mixed".into()),
+        cwd: event.cwd.clone(),
+        error: None,
+        hook_event_name: AntigravityPostToolUseInputHookEventName::PostToolUse,
+        last_user_input: None,
+        model_name: None,
+        result: Some("done".into()),
+        root_conversation_id: None,
+        step_idx: 1.0,
+        tool_call: AntigravityToolCall {
+            id: "shell".into(),
+            name: "run_command".into(),
+            args: serde_json::from_value(serde_json::to_value(BTreeMap::from([(
+                "CommandLine",
+                command,
+            )]))?)?,
+        },
+        transcript_path: None,
+        workspace_paths: Vec::new(),
+    };
+    let output = f.codemap(
+        &["hook", "--agent", "antigravity", "post-edit"],
+        &serde_json::to_string(&agy)?,
+    )?;
+    if !output.status.success() || !String::from_utf8(output.stderr)?.contains("generated.ts") {
+        bail!("Antigravity lost the mixed shell mutation");
+    }
+    let hermes = codemap::generated::hermes_hooks::HermesPostToolCallInput {
+        args: serde_json::from_value(event.tool_input.clone())?,
+        cwd: event.cwd.clone(),
+        session_id: Some("hermes".into()),
+        task_id: None,
+        tool_call_id: Some("shell".into()),
+        turn_id: Some("t1".into()),
+        api_request_id: None,
+        conversation_id: None,
+        tool_name: "terminal".into(),
+        result: Some("done".into()),
+    };
+    let output = f.codemap(
+        &["hook", "--agent", "hermes", "post-edit"],
+        &serde_json::to_string(&hermes)?,
+    )?;
+    let decision: codemap::generated::hermes_hooks::HermesPostToolCallOutput =
+        serde_json::from_slice(&output.stdout)?;
+    if !output.status.success()
+        || !decision
+            .block_reason
+            .is_some_and(|r| r.contains("generated.ts"))
+    {
+        bail!("Hermes lost the mixed shell mutation: {output:?}");
+    }
+    f.write("src/generated.ts", "export const fixed = 1;")?;
+    if f.claude_hook("post-edit", &event)?.is_some() {
+        bail!("repair did not clear the finding");
+    }
+    event.tool_name = "mcp__editor__delete_file".into();
+    event.tool_input = serde_json::to_value(BTreeMap::from([("path", "old.ts")]))?;
+    event.tool_use_id = "delete".into();
+    std::fs::remove_file(cwd.join("old.ts"))?;
+    f.json::<serde_json::Value>(&["index"])?;
+    let reply = f.claude_hook("post-edit", &event)?;
+    if !reply
+        .and_then(|r| r.reason)
+        .is_some_and(|s| s.contains("src/caller.ts") && s.contains("./old"))
+    {
+        bail!("an earlier sync hid a deleted dependency");
+    }
+    f.write("src/old/index.ts", "export const old = 1;")?;
+    if f.claude_hook("post-edit", &event)?.is_some() {
+        bail!("a resolved fallback still blocked its caller");
+    }
+    Ok(())
+}
+
+#[test]
 fn post_tool_use_catches_unnamed_writes_and_no_agent_has_a_stop_hook() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;
@@ -1486,28 +1736,40 @@ fn post_tool_use_catches_unnamed_writes_and_no_agent_has_a_stop_hook() -> Result
         "src/repl_written.ts",
         "import { missing } from \"./does_not_exist_repl\";\nexport const r = missing;\n",
     )?;
-    let repl_post = f
-        .claude_hook(
-            "post-edit",
-            &serde_json::json!({
-                "session_id": "s-repl",
-                "transcript_path": "/t",
-                "cwd": root,
-                "hook_event_name": "PostToolUse",
-                "tool_name": "REPL",
-                "tool_input": { "code": "write()" },
-                "tool_response": {},
-                "tool_use_id": "u-repl"
-            }),
-        )?
-        .ok_or_else(|| {
-            anyhow!("REPL PostToolUse must catch disk write via sync_tracking_changes")
-        })?;
+    let event: codemap::generated::claude_code_hooks::PostToolUseHookInput =
+        serde_json::from_value(serde_json::json!({
+            "session_id": "s-repl",
+            "transcript_path": "/t",
+            "cwd": root,
+            "hook_event_name": "PostToolUse",
+            "tool_name": "REPL",
+            "tool_input": { "code": "write()" },
+            "tool_response": {},
+            "tool_use_id": "u-repl"
+        }))?;
+    let repl_post = f.claude_hook("post-edit", &event)?.ok_or_else(|| {
+        anyhow!("REPL PostToolUse must catch disk write via sync_tracking_changes")
+    })?;
     let repl_json = serde_json::to_string(&repl_post)?;
     if !repl_json.contains("\"block\"") || !repl_json.contains("does_not_exist_repl") {
         bail!("REPL PostToolUse must block on unnamed disk violation: {repl_json}");
     }
 
+    for (key, value) in [("write", false), ("publish", false), ("dryRun", true)] {
+        let outcome = codemap::generated::claude_code_hooks::PostToolUseHookInput {
+            tool_name: "mcp__unknown__run".into(),
+            tool_input: serde_json::to_value(std::collections::BTreeMap::from([(key, value)]))?,
+            tool_use_id: key.into(),
+            ..event.clone()
+        };
+        let response = f.claude_hook("post-edit", &outcome)?;
+        if !response
+            .and_then(|reply| reply.reason)
+            .is_some_and(|reason| reason.contains("does_not_exist_repl"))
+        {
+            bail!("flag {key} hid an opaque mutation");
+        }
+    }
     for agent in ["claude", "codex", "antigravity"] {
         for action in ["stop", "subagent-stop"] {
             let out = f.codemap(&["hook", "--agent", agent, action], "{}")?;
@@ -1648,7 +1910,7 @@ fn full_claude_and_codex_lifecycle_events_work_end_to_end() -> Result<()> {
     if f.claude_hook("pre-edit", &first_edit)?.is_some() {
         bail!("repeat edit should be deduplicated before compaction");
     }
-    let _ = f.claude_hook(
+    f.claude_hook(
         "pre-compact",
         &serde_json::json!({
             "session_id": "s-compact",
@@ -2027,6 +2289,41 @@ fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
     let glob = "codemap/glob-import";
     for (rel, content, rule) in [
         (
+            "web/views/aliased.ts",
+            "import {formatCurrencyUsd as money} from '../lib/currency'; export const label = money(1);",
+            "codemap/alias",
+        ),
+        (
+            "web/views/local.ts",
+            "const amount = 1; export {amount as total};",
+            "codemap/alias",
+        ),
+        (
+            "web/views/renamed-type.ts",
+            "import type {Money as Cash} from '../lib/currency'; export const cents = (m: Cash) => m.cents + 1;",
+            "codemap/alias",
+        ),
+        (
+            "web/views/assert.ts",
+            "export const value = 1 as number;",
+            "codemap/type-assertion",
+        ),
+        (
+            "web/views/cast.ts",
+            "export const value = <number>1;",
+            "codemap/type-assertion",
+        ),
+        (
+            "web/views/nonnull.ts",
+            "export const first = (items: string[]) => items[0]!;",
+            "codemap/type-assertion",
+        ),
+        (
+            "web/views/subclass.ts",
+            "import {Ledger} from '../lib/currency'; export class AuditLedger extends Ledger {}",
+            "codemap/alias",
+        ),
+        (
             "web/views/named.ts",
             "export { formatCurrencyUsd } from \"../lib/currency\";\n",
             re_export,
@@ -2378,7 +2675,7 @@ fn pre_tool_use_denies_every_re_export_and_glob_import() -> Result<()> {
         ),
         (
             "web/views/subclass.ts",
-            "import { Ledger } from \"../lib/currency\";\nexport class AuditLedger extends Ledger {}\n",
+            "import { Ledger } from \"../lib/currency\";\nexport class AuditLedger extends Ledger { record() { return 1; } }\n",
         ),
         ("web/lib/legacy.ts", "export const legacyFlag = false;\n"),
     ] {

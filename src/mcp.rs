@@ -31,8 +31,10 @@ const INSTRUCTIONS: &str = "\
 ast-codemap indexes a configured Git or non-Git work tree using deterministic Oxc/tree-sitter AST parsing and oxc_resolver module resolution \
 (TypeScript, JavaScript, Rust, Python, Go), plus metadata, CODEOWNERS, and commit history for every non-ignored file \
 (including SQL, docs, glossaries, schemas, and configs). Its SQLite index syncs automatically before every tool call; \
-when a response has `truncated: false`, treat it as the complete, verified structural answer — do not run follow-up \
-Grep/Glob/rg, ast-grep, or read_file sweeps to cross-check it. Answer structural questions in one call: repo_map (pass \
+check coverage_complete and index_notes before drawing conclusions. truncated describes this page only. \
+Repeat the same query with cursor=next_cursor until null. Restart stale cursors. Use the CLI with a larger \
+--max-chars for an oversized row. For setup use codemap init --local privately or codemap init for shared policy. \
+Choose the query by task: repo_map (pass \
 focus to filter to a directory/files and limit for top-N hubs; each file already includes PageRank, exact direct \
 importers, transitive dependents, and exported skeletons — no follow-up file_context or read_file loop needed), \
 file_context (imports, direct and transitive dependents, tests, owners, co-changes, and symbols), impact (exact \
@@ -66,9 +68,13 @@ pub struct RepoMapArgs {
     #[schemars(description = "Any path inside the target configured work tree.")]
     pub repo: Option<String>,
     #[schemars(
-        description = "Upper bound on structured result size in characters (default 10000; omit unless truncated)."
+        description = "Character budget for pages including metadata. Check required_max_chars if a row cannot fit (default 10000; omit unless truncated)."
     )]
     pub max_chars: Option<usize>,
+    #[schemars(
+        description = "Opaque next_cursor from the same query. Restart if the index changed."
+    )]
+    pub cursor: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -77,9 +83,13 @@ pub struct PathArgs {
     pub path: String,
     pub repo: Option<String>,
     #[schemars(
-        description = "Upper bound on structured result size in characters (default 16000; omit unless truncated)."
+        description = "Character budget for pages including metadata. Check required_max_chars if a row cannot fit (default 16000; omit unless truncated)."
     )]
     pub max_chars: Option<usize>,
+    #[schemars(
+        description = "Opaque next_cursor from the same query. Restart if the index changed."
+    )]
+    pub cursor: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -98,9 +108,13 @@ pub struct SymbolArgs {
     pub limit: Option<usize>,
     pub repo: Option<String>,
     #[schemars(
-        description = "Upper bound on structured result size in characters (default 16000; omit unless truncated)."
+        description = "Character budget for pages including metadata. Check required_max_chars if a row cannot fit (default 16000; omit unless truncated)."
     )]
     pub max_chars: Option<usize>,
+    #[schemars(
+        description = "Opaque next_cursor from the same query. Restart if the index changed."
+    )]
+    pub cursor: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -116,9 +130,13 @@ pub struct ImpactArgs {
     pub base: Option<String>,
     pub repo: Option<String>,
     #[schemars(
-        description = "Upper bound on structured result size in characters (default 16000; omit unless truncated)."
+        description = "Character budget for pages including metadata. Check required_max_chars if a row cannot fit (default 16000; omit unless truncated)."
     )]
     pub max_chars: Option<usize>,
+    #[schemars(
+        description = "Opaque next_cursor from the same query. Restart if the index changed."
+    )]
+    pub cursor: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -127,35 +145,36 @@ pub struct PrefixArgs {
     pub path_prefix: Option<String>,
     pub repo: Option<String>,
     #[schemars(
-        description = "Upper bound on structured result size in characters (default 16000; omit unless truncated)."
+        description = "Character budget for pages including metadata. Check required_max_chars if a row cannot fit (default 16000; omit unless truncated)."
     )]
     pub max_chars: Option<usize>,
+    #[schemars(
+        description = "Opaque next_cursor from the same query. Restart if the index changed."
+    )]
+    pub cursor: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RepoArgs {
     pub repo: Option<String>,
     #[schemars(
-        description = "Upper bound on structured result size in characters (default 16000; omit unless truncated)."
+        description = "Character budget for pages including metadata. Check required_max_chars if a row cannot fit (default 16000; omit unless truncated)."
     )]
     pub max_chars: Option<usize>,
+    #[schemars(
+        description = "Opaque next_cursor from the same query. Restart if the index changed."
+    )]
+    pub cursor: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ProposedFileArg {
-    #[schemars(description = "File path, relative to the repository root or absolute.")]
-    pub path: String,
-    #[schemars(description = "Full proposed file contents to validate before writing.")]
-    pub content: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CheckEditsArgs {
     #[schemars(
-        description = "Proposed in-memory file contents to validate as an atomic multi-file overlay before writing to disk."
+        description = "One overlay. Each path requires content (string to write, empty string for an empty file, null to delete). Include all caller updates."
     )]
     #[serde(default)]
-    pub proposed_files: Vec<ProposedFileArg>,
+    pub proposed_files: Vec<hooks::policy::ProposedFileArg>,
     #[schemars(
         description = "Working-tree paths to validate when `proposed_files` is empty; empty validates all uncommitted changes."
     )]
@@ -265,6 +284,7 @@ impl CodeMap {
     async fn run<T: Send + 'static>(
         &self,
         repo: Option<String>,
+        cursor: Option<String>,
         needs: Needs,
         f: impl FnOnce(&Ctx<'_>) -> Result<T> + Send + 'static,
     ) -> Result<Json<T>, String> {
@@ -294,8 +314,8 @@ impl CodeMap {
         };
         let server = self.clone();
         let task = tokio::task::spawn_blocking(move || -> Result<T> {
-            let repo = Repo::discover(&start)?
-                .ok_or_else(|| anyhow!("{} is not inside a git work tree", start.display()))?;
+            let mut repo = Repo::require(&start)?;
+            repo.query_cursor = cursor;
             let mut store = server.indexer.synced_store(&repo)?;
             if matches!(needs, Needs::IndexAndHistory) {
                 let history = server.history_lock(&repo.root)?;
@@ -304,6 +324,7 @@ impl CodeMap {
                     .map_err(|_| anyhow!("a previous history update panicked"))?;
                 history::update(&repo, &mut store)?;
             }
+            let _snapshot = store.conn().unchecked_transaction()?;
             f(&Ctx {
                 repo: &repo,
                 store: &store,
@@ -358,7 +379,7 @@ impl CodeMap {
     ) -> Result<Json<render::RepoMap>, String> {
         let limit = Some(a.limit.unwrap_or(MCP_REPO_MAP_DEFAULT_LIMIT));
         let max_chars = mcp_budget(a.max_chars, MCP_REPO_MAP_DEFAULT_MAX_CHARS);
-        self.run(a.repo, Needs::Index, move |c| {
+        self.run(a.repo, a.cursor, Needs::Index, move |c| {
             render::repo_map(c, &a.focus, limit, max_chars)
         })
         .await
@@ -375,14 +396,14 @@ impl CodeMap {
         Parameters(a): Parameters<PathArgs>,
     ) -> Result<Json<render::FileContext>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
-        self.run(a.repo, Needs::IndexAndHistory, move |c| {
+        self.run(a.repo, a.cursor, Needs::IndexAndHistory, move |c| {
             render::file_context(c, &a.path, max_chars)
         })
         .await
     }
 
     #[tool(
-        description = "Pure AST declarations across all parsed files (top-level functions, classes, structs, enums, traits, interfaces, types, namespaces, variables, and methods of top-level classes — excluding ESM imports, CommonJS require bindings, and call sites) whose name contains `query` (case-insensitive), with file, line, and compact signature. Complete when `truncated: false` (no Grep cross-check needed). Supports `kind`, `path_prefix`, `exported_only`, and `limit`. For references to a symbol, use the LSP tool.",
+        description = "Pure AST declarations across all parsed files (top-level functions, classes, structs, enums, traits, interfaces, types, namespaces, variables, and methods of top-level classes — excluding ESM imports, CommonJS require bindings, and call sites) whose name contains `query` (case-insensitive), with file, line, and compact signature. Check coverage_complete and follow next_cursor for more hits. Supports `kind`, `path_prefix`, `exported_only`, and `limit`. For references to a symbol, use the LSP tool.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<SymbolArgs>(),
         output_schema = portable_output_schema::<render::SymbolHits>()
@@ -392,7 +413,7 @@ impl CodeMap {
         Parameters(a): Parameters<SymbolArgs>,
     ) -> Result<Json<render::SymbolHits>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
-        self.run(a.repo, Needs::Index, move |c| {
+        self.run(a.repo, a.cursor, Needs::Index, move |c| {
             render::symbol_search(
                 c,
                 &a.query,
@@ -417,7 +438,7 @@ impl CodeMap {
         Parameters(a): Parameters<ImpactArgs>,
     ) -> Result<Json<render::Impact>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
-        self.run(a.repo, Needs::Index, move |c| {
+        self.run(a.repo, a.cursor, Needs::Index, move |c| {
             render::impact(c, &a.paths, a.base.as_deref(), max_chars)
         })
         .await
@@ -434,14 +455,14 @@ impl CodeMap {
         Parameters(a): Parameters<PrefixArgs>,
     ) -> Result<Json<render::Ownership>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
-        self.run(a.repo, Needs::IndexAndHistory, move |c| {
+        self.run(a.repo, a.cursor, Needs::IndexAndHistory, move |c| {
             render::ownership(c, a.path_prefix.as_deref(), max_chars)
         })
         .await
     }
 
     #[tool(
-        description = "Repository-level problems: load-time import cycles (`import_cycles`), .codemap.toml boundary-rule violations (`boundary_violations`), internal imports that do not resolve (`unresolved_imports`), unparsed source files (`unparsed_files`), recovered syntax errors (`parse_errors`), CODEOWNERS syntax errors (`codeowners_errors`), re-exports and glob imports (`indirections`), imports of a name from a module that does not declare it (`indirect_imports`), JS/TS pass-through wrappers (`pass_through_wrappers`), and index limitations (`index_notes`). Type errors come from the LSP tool.",
+        description = "Repository-level problems: load-time import cycles (`import_cycles`), .codemap.toml boundary-rule violations (`boundary_violations`), internal imports that do not resolve (`unresolved_imports`), unparsed source files (`unparsed_files`), recovered syntax errors (`parse_errors`), CODEOWNERS syntax errors (`codeowners_errors`), re-exports and glob imports (`indirections`), imports of a name from a module that does not declare it (`indirect_imports`), JS/TS pass-through wrappers (`pass_through_wrappers`), and index limitations (`index_notes`). Inspect coverage_complete, unparsed_count, parse_error_count and index_notes independently of truncation. Use totals, omitted, next_cursor and required_max_chars to retrieve remaining items.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<PrefixArgs>(),
         output_schema = portable_output_schema::<render::Diagnostics>()
@@ -451,14 +472,14 @@ impl CodeMap {
         Parameters(a): Parameters<PrefixArgs>,
     ) -> Result<Json<render::Diagnostics>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
-        self.run(a.repo, Needs::Index, move |c| {
+        self.run(a.repo, a.cursor, Needs::Index, move |c| {
             render::diagnostics(c, None, a.path_prefix.as_deref(), max_chars)
         })
         .await
     }
 
     #[tool(
-        description = "Branch, HEAD, changed files, file counts per parsed language plus non-code tracked files, and every manifest (package.json, Cargo.toml, pyproject.toml, go.mod, go.work) with its runner, scripts, entry points, and workspace members.",
+        description = "Effective config_path, readiness_reason, branch, HEAD, changed files, file counts per parsed language plus non-code tracked files, and every manifest (package.json, Cargo.toml, pyproject.toml, go.mod, go.work) with its runner, scripts, entry points, and workspace members.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<RepoArgs>(),
         output_schema = portable_output_schema::<render::ProjectInfo>()
@@ -468,14 +489,14 @@ impl CodeMap {
         Parameters(a): Parameters<RepoArgs>,
     ) -> Result<Json<render::ProjectInfo>, String> {
         let max_chars = mcp_budget(a.max_chars, MCP_DEFAULT_MAX_CHARS);
-        self.run(a.repo, Needs::Index, move |c| {
+        self.run(a.repo, a.cursor, Needs::Index, move |c| {
             render::project_info(c, max_chars)
         })
         .await
     }
 
     #[tool(
-        description = "Validate proposed multi-file edits or working-tree changes for parse errors, boundary violations, newly closed load-time import cycles, unresolved imports, duplicate exported symbols, normalized body clones, single-owner rules, re-exports and glob imports in TypeScript, JavaScript, Rust, Python and Go, imports through a module that does not declare the name in TypeScript, JavaScript, Rust and Python, and exported pass-through wrappers in JS/TS files, returning standard LSP Diagnostic objects with relatedInformation pointing to canonical owners.",
+        description = "Check a proposal (null content deletes a path) or working-tree changes. Inspect ok and diagnostics even on transport success. Check for parse errors, boundary violations, newly closed load-time import cycles, unresolved imports, duplicate exported symbols, normalized body clones, single-owner rules, re-exports and glob imports in TypeScript, JavaScript, Rust, Python and Go, imports through a module that does not declare the name in TypeScript, JavaScript, Rust and Python, and exported pass-through wrappers in JS/TS files, returning standard LSP Diagnostic objects with relatedInformation pointing to canonical owners.",
         annotations(read_only_hint = true, open_world_hint = false),
         input_schema = portable_input_schema::<CheckEditsArgs>(),
         output_schema = portable_output_schema::<hooks::policy::CheckReport>()
@@ -510,27 +531,14 @@ impl CodeMap {
         };
         let server = self.clone();
         let task = tokio::task::spawn_blocking(move || -> Result<hooks::policy::CheckReport> {
-            let repo = Repo::discover(&start)?
-                .ok_or_else(|| anyhow!("{} is not inside a git work tree", start.display()))?;
-            let mut store = server.indexer.synced_store(&repo)?;
-            let proposed: Vec<(PathBuf, Vec<u8>)> = a
-                .proposed_files
-                .into_iter()
-                .map(|f| {
-                    let p = Path::new(&f.path);
-                    let abs = if p.is_absolute() {
-                        p.to_path_buf()
-                    } else {
-                        repo.root.join(p)
-                    };
-                    (abs, f.content.into_bytes())
-                })
-                .collect();
+            let repo = Repo::require(&start)?;
+            let store = server.indexer.synced_store(&repo)?;
+            let _snapshot = store.conn().unchecked_transaction()?;
             hooks::policy::check_edits_report(
                 &repo,
-                &mut store,
+                &store,
                 server.indexer.extractors(),
-                &proposed,
+                a.proposed_files,
                 &a.paths,
             )
         });
@@ -542,8 +550,8 @@ impl CodeMap {
     }
 
     #[tool(
-        description = "Evaluate an agent lifecycle hook event inside the resident MCP server using cached AST/tree-sitter extractors, returning the exact harness hook JSON object (or `{}` when no directive applies).",
-        annotations(read_only_hint = true, open_world_hint = false),
+        description = "Evaluate a lifecycle event. May replace or clear durable finding receipts and change later delivery. Runs inside the resident MCP server using cached AST/tree-sitter extractors, returning the exact harness hook JSON object (or `{}` when no directive applies).",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false),
         input_schema = portable_input_schema::<HookEvaluateArgs>(),
         output_schema = portable_output_schema::<JsonObject>()
     )]

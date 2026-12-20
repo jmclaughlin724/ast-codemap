@@ -350,6 +350,7 @@ async function generateHermesUsageSchema(): Promise<void> {
 }
 
 interface HermesToolsAndHooksAst {
+  callIds: string[];
   writeFileProps: string[];
   patchProps: string[];
   hasPatchV4aParam: boolean;
@@ -366,6 +367,7 @@ function parseHermesToolsAndHooks(
   terminalToolSrc: string,
   codeExecSrc: string,
   dispatchSrc: string,
+  contextSrc: string,
 ): HermesToolsAndHooksAst {
   const py = [
     "import ast, json, sys",
@@ -404,6 +406,8 @@ function parseHermesToolsAndHooks(
     "term_tree = ast.parse(payload['terminal'])",
     "code_tree = ast.parse(payload['code_exec'])",
     "disp_tree = ast.parse(payload['dispatch'])",
+    "identity = next(n for n in ast.parse(payload['context']).body if isinstance(n, ast.ClassDef) and n.name == 'CallHookKwargs')",
+    "call_ids = [n.target.id for n in identity.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and isinstance(n.annotation, ast.Name) and n.annotation.id == 'str']",
     "exec_props = []",
     "for node in code_tree.body:",
     "    if isinstance(node, ast.FunctionDef) and node.name == 'build_execute_code_schema':",
@@ -411,6 +415,7 @@ function parseHermesToolsAndHooks(
     "            if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Dict):",
     "                exec_props = prop_keys(sub.value)",
     "print(json.dumps({",
+    "    'callIds': call_ids,",
     "    'writeFileProps': prop_keys(find_assign_value(files_tree, 'WRITE_FILE_SCHEMA')),",
     "    'patchProps': prop_keys(find_assign_value(files_tree, 'PATCH_SCHEMA')),",
     "    'hasPatchV4aParam': find_assign_value(files_tree, '_PATCH_V4A_PARAM') is not None,",
@@ -428,6 +433,7 @@ function parseHermesToolsAndHooks(
       terminal: terminalToolSrc,
       code_exec: codeExecSrc,
       dispatch: dispatchSrc,
+      context: contextSrc,
     }),
     encoding: "utf8",
   });
@@ -437,6 +443,7 @@ function parseHermesToolsAndHooks(
     throw new Error("hermes AST: expected boolean hasPatchV4aParam");
   }
   return {
+    callIds: requireStringArray(rec.get("callIds"), "callIds"),
     writeFileProps: requireStringArray(rec.get("writeFileProps"), "writeFileProps"),
     patchProps: requireStringArray(rec.get("patchProps"), "patchProps"),
     hasPatchV4aParam,
@@ -471,8 +478,14 @@ async function generateHermesHooksSchema(): Promise<void> {
     fetchText(`${base}/tools/terminal_tool.py`),
     fetchText(`${base}/tools/code_execution_tool.py`),
     fetchText(`${base}/hermes_cli/plugins_dispatch.py`),
+    fetchText(`${base}/tools/context.py`),
   );
 
+  assertContainsAll(
+    ast.callIds,
+    ["session_id", "task_id", "tool_call_id"],
+    "hermes CallHookKwargs",
+  );
   assertContainsAll(ast.writeFileProps, ["path", "content"], "hermes WRITE_FILE_SCHEMA");
   assertContainsAll(
     ast.patchProps,
@@ -580,8 +593,9 @@ async function generateHermesHooksSchema(): Promise<void> {
         required: ["cwd", "tool_name", "args"],
         properties: {
           cwd: { type: "string" },
-          session_id: { type: "string" },
-          task_id: { type: "string" },
+          ...Object.fromEntries(
+            ast.callIds.map((key) => [key, Object.fromEntries([["type", "string"]])]),
+          ),
           tool_name: { type: "string" },
           args: { type: "object", additionalProperties: true },
         },
@@ -605,8 +619,9 @@ async function generateHermesHooksSchema(): Promise<void> {
         required: ["cwd", "tool_name", "args"],
         properties: {
           cwd: { type: "string" },
-          session_id: { type: "string" },
-          task_id: { type: "string" },
+          ...Object.fromEntries(
+            ast.callIds.map((key) => [key, Object.fromEntries([["type", "string"]])]),
+          ),
           tool_name: { type: "string" },
           args: { type: "object", additionalProperties: true },
           result: { type: "string" },
@@ -1006,11 +1021,18 @@ async function generateHyperfineExportSchema(): Promise<void> {
   });
 }
 
-await generateOxcgenInspectSchema();
-await generateHermesUsageSchema();
-await generateHermesHooksSchema();
-await generateCodexMarketplaceListSchema();
-await generateHyperfineExportSchema();
-console.log(
-  "✓ Generated 5 upstream schemas (oxcgen-inspect, hermes-usage, hermes-hooks, codex-marketplace-list, hyperfine-export)",
-);
+if (process.argv.length === 2) {
+  await Promise.all([
+    generateOxcgenInspectSchema(),
+    generateHermesUsageSchema(),
+    generateHermesHooksSchema(),
+    generateCodexMarketplaceListSchema(),
+    generateHyperfineExportSchema(),
+  ]);
+  console.log("✓ Generated 5 upstream schemas");
+} else if (process.argv.length === 3 && process.argv[2] === "hermes-hooks") {
+  await generateHermesHooksSchema();
+  console.log("✓ Generated hermes-hooks.schema.json");
+} else {
+  throw new Error("Usage: generate-upstream-schemas.mts [hermes-hooks]");
+}

@@ -82,6 +82,13 @@ fn repo_map_cuts_the_first_skeleton_to_fit_a_small_budget() -> Result<()> {
     }
     let first_json_len = serde_json::to_string(first)?.len();
     full.files.clear();
+    let limited: RepoMap = f.json(&["map", "--limit", "1"])?;
+    full.page.next_cursor = Some(
+        limited
+            .page
+            .next_cursor
+            .ok_or_else(|| anyhow!("missing continuation for ranked files"))?,
+    );
     let header = serde_json::to_string(&full)?.len();
     let budget = header + first_json_len - 1;
     let map: RepoMap = f.json(&["map", "--max-chars", &budget.to_string()])?;
@@ -380,7 +387,7 @@ fn queries_refuse_filters_they_cannot_apply() -> Result<()> {
 }
 
 #[test]
-fn cli_fails_outside_a_git_work_tree() -> Result<()> {
+fn cli_reports_setup_for_an_unconfigured_non_git_directory() -> Result<()> {
     let f = Fixture::new()?;
     let elsewhere = TempDir::new()?;
     let path_str = elsewhere
@@ -391,8 +398,12 @@ fn cli_fails_outside_a_git_work_tree() -> Result<()> {
     if out.status.code() != Some(1) {
         bail!("expected exit code 1, got {:?}", out.status.code());
     }
-    if !String::from_utf8_lossy(&out.stderr).contains("is not inside a git work tree") {
-        bail!("expected git work tree error");
+    let error = String::from_utf8_lossy(&out.stderr);
+    if !error.contains("codemap init --local")
+        || !error.contains("`codemap init`")
+        || elsewhere.path().join(".codemap").try_exists()?
+    {
+        bail!("unexpected setup guidance: {error}");
     }
     Ok(())
 }
@@ -539,6 +550,105 @@ fn cli_survives_deleted_process_cwd_with_absolute_root() -> Result<()> {
     let map: RepoMap = serde_json::from_slice(&out.stdout)?;
     if map.files.is_empty() {
         bail!("expected indexed files from codemap map");
+    }
+    Ok(())
+}
+
+#[test]
+fn diagnostics_preserve_coverage_and_exact_counts_across_pages() -> Result<()> {
+    use codemap::render::Diagnostics;
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write("tsconfig.json", r#"{"extends":"./missing.json"}"#)?;
+    f.write("owner.ts", "export const source = 1;\n")?;
+    std::fs::write(f.root()?.join("broken.ts"), [255, 254, 0])?;
+    for i in 0..80 {
+        f.write(&format!("page{i}.ts"), "export * from './owner';\n")?;
+    }
+    let all: Diagnostics = f.json(&["diagnostics"])?;
+    if all.truncated
+        || all.page.coverage_complete
+        || all.page.unparsed_count != 1
+        || all.indirections.len() != 80
+        || !all
+            .page
+            .index_notes
+            .iter()
+            .any(|n| n.contains("missing.json"))
+    {
+        bail!("wrong full diagnostics: {all:?}");
+    }
+    let mut page: Diagnostics = f.json(&["diagnostics", "--max-chars", "2500"])?;
+    let mut entries = Vec::new();
+    let mut unparsed = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    loop {
+        if !page.truncated
+            || page.page.coverage_complete
+            || page.page.index_notes != all.page.index_notes
+            || page.page.unparsed_count != 1
+            || page.page.totals.get("indirections") != Some(&80)
+            || page.page.omitted.get("indirections") != Some(&(80 - page.indirections.len()))
+            || page.page.required_max_chars.is_some()
+            || serde_json::to_string(&page)?.chars().count() > 2500
+        {
+            bail!("bad diagnostic page: {page:?}");
+        }
+        entries.extend(page.indirections);
+        unparsed.extend(page.unparsed_files);
+        let Some(cursor) = page.page.next_cursor else {
+            break;
+        };
+        if !seen.insert(cursor.clone()) || entries.len() > all.indirections.len() {
+            bail!("non-progressing diagnostic cursor");
+        }
+        page = f.json(&["diagnostics", "--max-chars", "2500", "--cursor", &cursor])?;
+    }
+    if seen.is_empty() || entries != all.indirections || unparsed != all.unparsed_files {
+        bail!("lost or repeated diagnostics");
+    }
+    let symbols: SymbolHits = f.json(&["symbols", "unmatched"])?;
+    if symbols.truncated
+        || symbols.page.coverage_complete
+        || symbols.page.index_notes != all.page.index_notes
+    {
+        bail!("negative search hid index limitations: {symbols:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn oversized_manifest_reports_retry_budget_without_a_loop() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    let command = "x".repeat(30000);
+    f.write(
+        "package.json",
+        &format!(r#"{{"scripts":{{"build":"{command}"}}}}"#),
+    )?;
+    let small: ProjectInfo = f.json(&["project", "--max-chars", "2000"])?;
+    if !small.truncated
+        || !small.page.coverage_complete
+        || !small.manifests.is_empty()
+        || small.page.next_cursor.is_some()
+        || small.page.totals.get("manifests") != Some(&1)
+        || small.page.omitted.get("manifests") != Some(&1)
+    {
+        bail!("oversized manifest vanished: {small:?}");
+    }
+    let required = small
+        .page
+        .required_max_chars
+        .ok_or_else(|| anyhow!("no retry budget"))?;
+    let retry: ProjectInfo = f.json(&["project", "--max-chars", &required.to_string()])?;
+    if retry
+        .manifests
+        .first()
+        .and_then(|m| m.scripts.first())
+        .map(|s| &s.command)
+        != Some(&command)
+    {
+        bail!("retry did not return full manifest");
     }
     Ok(())
 }

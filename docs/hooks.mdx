@@ -12,6 +12,8 @@ related:
 
 `codemap hook [--agent <claude|codex|antigravity|hermes>] <action>` (and the resident MCP tool `hook_evaluate` on `codemap mcp`) reads lifecycle events and emits bounded, schema-generated wire JSON for **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**. Instead of waiting for an agent to burn turns discovering scripts, hubs, callers, canonical owners, or broken imports through `Glob`, `Grep`, or `search_files`, hooks push startup and prompt/subagent orientation, enforce fail-closed multi-file AST checks before and after writes (blocking duplicate symbols, normalized AST body clones, hand-written copies of generated owners, `[[single_owner]]` breaches, `[[boundaries]]`, newly closed load-time import cycles, unresolved imports, syntax errors, `codemap/re-export` and `codemap/glob-import` in every language, JS/TS, Rust and Python `codemap/indirect-import`, JS/TS `codemap/pass-through-wrapper`, and dynamic/unparseable shell/Python write targets with canonical-owner diversion), and surface post-edit regressions immediately.
 
+When a tool supplies full file content, Codemap compares its SHA-256 digest with the indexed bytes on disk before recording the host, session and tool call. A later write invalidates that receipt. A stale callback reports a conflict and leaves the new writer’s findings pending. Path-only calls and shell commands report unclaimed problems without taking ownership, including writes by a generator alongside a named target. A read-only `git diff --stat` leaves pending findings untouched. Post-edit feedback cannot undo writes.
+
 <SpecStrip
   items={[
     {

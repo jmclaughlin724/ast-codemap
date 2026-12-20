@@ -50,6 +50,16 @@ async function silent(event: PostToolUseHookInput): Promise<void> {
 export async function lintCases(): Promise<void> {
   await test("PostToolUse lint cases", { concurrency: true }, async (t) => {
     await Promise.all([
+      ...["js", "mjs", "cjs", "jsx"].map((extension) =>
+        t.test(`lint reports unresolved findings in .${extension}`, async () => {
+          await edited(
+            `unused.${extension}`,
+            "const unused = 1;\nexport {};\n",
+            (path) => editEvent(PROJECT_ROOT, path),
+            blocksWithLintFinding,
+          );
+        }),
+      ),
       t.test("lint reports what --fix leaves in an edited TypeScript file", async () => {
         await edited(
           "unused.mts",

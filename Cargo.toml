@@ -101,6 +101,7 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 tokio = { version = "1", features = ["io-std", "rt", "sync"] }
 toml = "1.2"
@@ -126,15 +127,8 @@ criterion = { version = "0.8.2", features = ["csv_output"] }
 csv = "1.1"
 tempfile = "3.27"
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-gungraun = "0.20.1"
-
 [[bench]]
 name = "codemap"
-harness = false
-
-[[bench]]
-name = "instructions"
 harness = false
 
 [lints]

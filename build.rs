@@ -41,9 +41,10 @@ fn schema_files() -> Result<Vec<(String, String)>, String> {
         if !entry.path().is_file() {
             continue;
         }
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|name| format!("non-UTF-8 schema name: {name:?}"))?;
         if let Some(stem) = name.strip_suffix(SCHEMA_SUFFIX) {
             schemas.push((
                 format!("schemas/{name}"),

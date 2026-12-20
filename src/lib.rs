@@ -1,3 +1,9 @@
+#[cfg(not(all(
+    target_os = "macos",
+    any(target_arch = "aarch64", target_arch = "x86_64")
+)))]
+compile_error!("ast-codemap supports macOS on Apple Silicon and Intel Macs only");
+
 pub mod cli;
 pub mod generated;
 pub mod graph;

@@ -1,0 +1,68 @@
+name: macOS benchmarks
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "src/**"
+      - "benches/**"
+      - "build.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "schemas/*.schema.json"
+      - ".github/workflows/benchmarks.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "benches/**"
+      - "build.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "schemas/*.schema.json"
+      - ".github/workflows/benchmarks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  benchmarks:
+    name: Criterion benchmark comparison
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682
+        with:
+          cache-key: benchmarks-macos
+          save-cache: ${{ github.ref_name == 'master' }}
+      - name: Measure pinned workloads on the same Mac
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+          CODEMAP_BENCH_ROOT: ${{ runner.temp }}/corpora
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE_SHA" ]; then
+            cargo bench --locked --bench codemap
+            exit 0
+          fi
+          git checkout --detach "$BASE_SHA"
+          CODEMAP_BENCH_ROOT="$RUNNER_TEMP/base-corpora" cargo bench --locked --bench codemap -- --save-baseline base
+          git checkout --detach "$HEAD_SHA"
+          cargo bench --locked --bench codemap -- --baseline base --noise-threshold 0.05 --color never 2>&1 | tee "$RUNNER_TEMP/comparison"
+          grep -F 'change:' "$RUNNER_TEMP/comparison"
+          if grep -F 'Performance has regressed.' "$RUNNER_TEMP/comparison"; then
+            echo "::error::Criterion reported a regression above the 5% noise threshold"
+            exit 1
+          fi

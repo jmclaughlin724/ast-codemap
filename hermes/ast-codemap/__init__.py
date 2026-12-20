@@ -7,12 +7,14 @@ import subprocess
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING
 
 from agent.context_references import ContextCompletionItem, ContextReferenceProvider
-from agent.runtime_cwd import resolve_agent_cwd
 from hermes_cli.plugin_events import broadcast_plugin_event
 from hermes_cli.plugin_session import in_delegated_child
+
+if TYPE_CHECKING:
+    from hermes_cli.plugins_context import PluginContext
 
 logger = logging.getLogger("ast-codemap")
 
@@ -45,50 +47,6 @@ NON_WRITE_ENRICH_TOOLS = frozenset({
 })
 
 
-class _PluginContextProto(Protocol):
-    def get_config(self, key: str, default: object = None) -> object: ...
-    def register_tool(
-        self,
-        name: str,
-        toolset: str,
-        schema: dict[str, object],
-        handler: Callable[..., str],
-        *,
-        description: str = "",
-    ) -> object: ...
-    def register_system_prompt_section(
-        self,
-        id: str,
-        content: Callable[[object], str],
-        *,
-        position: str = "after_memory",
-        max_chars: int = 4000,
-    ) -> object: ...
-    def register_hook(self, hook_name: str, callback: Callable[..., object]) -> object: ...
-    def register_middleware(self, kind: str, callback: Callable[..., object]) -> object: ...
-    def register_context_reference(self, provider: ContextReferenceProvider) -> object: ...
-    def register_skill(self, name: str, path: Path, description: str = "") -> object: ...
-    def register_command(
-        self,
-        name: str,
-        handler: Callable[[str], str],
-        *,
-        description: str = "",
-        args_hint: str = "",
-    ) -> object: ...
-    def register_cli_command(
-        self,
-        name: str,
-        *,
-        help: str,
-        setup_fn: Callable[[object], None],
-        handler_fn: Callable[[object], int],
-    ) -> object: ...
-    def register_rpc(
-        self, name: str, handler: Callable[..., dict[str, object]]
-    ) -> object: ...
-
-
 def _is_external_mcp_tool(tool_name: str) -> bool:
     return (
         tool_name.startswith("mcp__")
@@ -101,31 +59,20 @@ def _is_checked_write_tool(tool_name: str) -> bool:
     return tool_name in WRITE_OR_MUTATION_TOOLS or _is_external_mcp_tool(tool_name)
 
 
-def _resolve_launcher(ctx: _PluginContextProto) -> str:
+def _resolve_launcher(ctx: PluginContext) -> str:
     configured = ctx.get_config("codemap_bin", "")
     if isinstance(configured, str) and configured.strip():
         return configured.strip()
     return str(LAUNCHER_PATH)
 
 
-def _resolve_cwd(ctx: _PluginContextProto, explicit_repo: object = None) -> str:
+def _resolve_cwd(ctx: PluginContext, explicit_repo: object = None) -> str:
     if isinstance(explicit_repo, str) and explicit_repo.strip():
         return explicit_repo.strip()
-    session_cwd_fn = getattr(ctx, "session_cwd", None)
-    if callable(session_cwd_fn):
-        try:
-            cwd = session_cwd_fn()
-            if isinstance(cwd, str) and cwd.strip():
-                return cwd.strip()
-        except Exception as exc:
-            logger.debug("ast-codemap session_cwd unavailable: %s", exc)
-    try:
-        resolved = resolve_agent_cwd()
-        if resolved is not None:
-            return str(resolved)
-    except Exception as exc:
-        logger.debug("ast-codemap resolve_agent_cwd unavailable: %s", exc)
-    return str(Path.cwd())
+    cwd = ctx.session_cwd()
+    if not cwd or not Path(cwd).is_absolute():
+        raise ValueError("Hermes did not supply an absolute session directory")
+    return cwd
 
 
 def _run_codemap(
@@ -182,9 +129,14 @@ def _run_codemap_json(
     repo: str,
     subcommand: list[str],
     *,
+    cursor: object = None,
     stdin_text: str | None = None,
     timeout: float = 20.0,
 ) -> str:
+    if cursor is not None:
+        if not isinstance(cursor, str) or not cursor:
+            return json.dumps({"error": "cursor must be a nonempty string"})
+        subcommand = [*subcommand, "--cursor", cursor]
     try:
         code, stdout, stderr = _run_codemap(
             launcher,
@@ -194,6 +146,10 @@ def _run_codemap_json(
         )
     except Exception as exc:
         return json.dumps({"error": f"codemap invocation failed: {exc}"}, ensure_ascii=False)
+    if code == 1 and subcommand[0] == "check" and stdout.strip() and not stderr.strip():
+        report = json.loads(stdout)
+        if isinstance(report, dict) and report.get("ok") is False:
+            return stdout.strip()
     if code != 0:
         detail = stderr.strip() or stdout.strip() or f"exit status {code}"
         return json.dumps({"error": detail}, ensure_ascii=False)
@@ -207,7 +163,7 @@ class _CodemapContextProvider(ContextReferenceProvider):
     prefix = "codemap"
     description = "File structural context (imports, dependents, tests, owners, symbols)"
 
-    def __init__(self, ctx: _PluginContextProto) -> None:
+    def __init__(self, ctx: PluginContext) -> None:
         self._ctx = ctx
 
     async def autocomplete(self, query: str, *, limit: int = 10) -> list[ContextCompletionItem]:
@@ -266,7 +222,7 @@ class _ImpactContextProvider(ContextReferenceProvider):
     prefix = "impact"
     description = "Blast radius, covering tests, and CODEOWNERS for a file path"
 
-    def __init__(self, ctx: _PluginContextProto) -> None:
+    def __init__(self, ctx: PluginContext) -> None:
         self._ctx = ctx
 
     async def autocomplete(self, query: str, *, limit: int = 10) -> list[ContextCompletionItem]:
@@ -293,7 +249,7 @@ class _SymbolContextProvider(ContextReferenceProvider):
     prefix = "symbol"
     description = "AST symbol declarations matching a query across the repository"
 
-    def __init__(self, ctx: _PluginContextProto) -> None:
+    def __init__(self, ctx: PluginContext) -> None:
         self._ctx = ctx
 
     async def autocomplete(self, query: str, *, limit: int = 10) -> list[ContextCompletionItem]:
@@ -356,7 +312,7 @@ class _SymbolContextProvider(ContextReferenceProvider):
         return f"ast-codemap symbol_search({cleaned}):\n{raw}"
 
 
-def register(ctx: _PluginContextProto) -> None:
+def register(ctx: PluginContext) -> None:
     pending_notes_lock = threading.Lock()
     pending_notes: dict[tuple[str, str], str] = {}
 
@@ -382,7 +338,7 @@ def register(ctx: _PluginContextProto) -> None:
         else:
             argv.extend(["--limit", "15"])
         argv.extend(["--max-chars", str(_default_max_chars(args.get("max_chars"), 10000))])
-        return _run_codemap_json(_resolve_launcher(ctx), repo, argv)
+        return _run_codemap_json(_resolve_launcher(ctx), repo, argv, cursor=args.get("cursor"))
 
     def _tool_file_context(args: dict[str, object], **_kwargs: object) -> str:
         path = args.get("path")
@@ -395,7 +351,7 @@ def register(ctx: _PluginContextProto) -> None:
             "--max-chars",
             str(_default_max_chars(args.get("max_chars"), 16000)),
         ]
-        return _run_codemap_json(_resolve_launcher(ctx), repo, argv)
+        return _run_codemap_json(_resolve_launcher(ctx), repo, argv, cursor=args.get("cursor"))
 
     def _tool_impact(args: dict[str, object], **_kwargs: object) -> str:
         repo = _resolve_cwd(ctx, args.get("repo"))
@@ -409,7 +365,7 @@ def register(ctx: _PluginContextProto) -> None:
             for entry in paths:
                 if isinstance(entry, str) and entry.strip():
                     argv.append(entry.strip())
-        return _run_codemap_json(_resolve_launcher(ctx), repo, argv)
+        return _run_codemap_json(_resolve_launcher(ctx), repo, argv, cursor=args.get("cursor"))
 
     def _tool_symbol_search(args: dict[str, object], **_kwargs: object) -> str:
         query = args.get("query")
@@ -429,7 +385,7 @@ def register(ctx: _PluginContextProto) -> None:
         if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
             argv.extend(["--limit", str(limit)])
         argv.extend(["--max-chars", str(_default_max_chars(args.get("max_chars"), 16000))])
-        return _run_codemap_json(_resolve_launcher(ctx), repo, argv)
+        return _run_codemap_json(_resolve_launcher(ctx), repo, argv, cursor=args.get("cursor"))
 
     def _tool_ownership(args: dict[str, object], **_kwargs: object) -> str:
         repo = _resolve_cwd(ctx, args.get("repo"))
@@ -438,7 +394,7 @@ def register(ctx: _PluginContextProto) -> None:
         if isinstance(path_prefix, str) and path_prefix.strip():
             argv.append(path_prefix.strip())
         argv.extend(["--max-chars", str(_default_max_chars(args.get("max_chars"), 16000))])
-        return _run_codemap_json(_resolve_launcher(ctx), repo, argv)
+        return _run_codemap_json(_resolve_launcher(ctx), repo, argv, cursor=args.get("cursor"))
 
     def _tool_diagnostics(args: dict[str, object], **_kwargs: object) -> str:
         repo = _resolve_cwd(ctx, args.get("repo"))
@@ -447,17 +403,21 @@ def register(ctx: _PluginContextProto) -> None:
         if isinstance(path_prefix, str) and path_prefix.strip():
             argv.append(path_prefix.strip())
         argv.extend(["--max-chars", str(_default_max_chars(args.get("max_chars"), 16000))])
-        return _run_codemap_json(_resolve_launcher(ctx), repo, argv)
+        return _run_codemap_json(_resolve_launcher(ctx), repo, argv, cursor=args.get("cursor"))
 
     def _tool_project_info(args: dict[str, object], **_kwargs: object) -> str:
         repo = _resolve_cwd(ctx, args.get("repo"))
         argv = ["project", "--max-chars", str(_default_max_chars(args.get("max_chars"), 16000))]
-        return _run_codemap_json(_resolve_launcher(ctx), repo, argv)
+        return _run_codemap_json(_resolve_launcher(ctx), repo, argv, cursor=args.get("cursor"))
 
     def _tool_check_edits(args: dict[str, object], **_kwargs: object) -> str:
         repo = _resolve_cwd(ctx, args.get("repo"))
         proposed_files = args.get("proposed_files")
+        if "proposed_files" in args and not isinstance(proposed_files, list):
+            return json.dumps({"error": "proposed_files must be an array"})
         if isinstance(proposed_files, list) and len(proposed_files) > 0:
+            if args.get("paths"):
+                return json.dumps({"error": "choose either proposed files or working-tree paths"})
             return _run_codemap_json(
                 _resolve_launcher(ctx),
                 repo,
@@ -477,7 +437,7 @@ def register(ctx: _PluginContextProto) -> None:
             "codemap_repo_map",
             {
                 "name": "codemap_repo_map",
-                "description": "PageRank-ranked repository hubs with direct importers, transitive dependents, and exported AST skeletons. When truncated is false, treat the result as complete without grep/read_file cross-checks.",
+                "description": "PageRank-ranked repository hubs with direct importers, transitive dependents, and exported AST skeletons. Follow next_cursor and check coverage_complete and index_notes before relying on missing results.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -485,6 +445,7 @@ def register(ctx: _PluginContextProto) -> None:
                         "limit": {"type": "integer", "minimum": 1},
                         "repo": {"type": "string"},
                         "max_chars": {"type": "integer", "minimum": 1},
+                        "cursor": {"type": "string", "description": "Continue with next_cursor from the same query."},
                     },
                 },
             },
@@ -501,6 +462,7 @@ def register(ctx: _PluginContextProto) -> None:
                         "path": {"type": "string"},
                         "repo": {"type": "string"},
                         "max_chars": {"type": "integer", "minimum": 1},
+                        "cursor": {"type": "string", "description": "Continue with next_cursor from the same query."},
                     },
                     "required": ["path"],
                 },
@@ -511,7 +473,7 @@ def register(ctx: _PluginContextProto) -> None:
             "codemap_impact",
             {
                 "name": "codemap_impact",
-                "description": "Exact blast radius: direct and depth-grouped dependents, all covering tests, and CODEOWNERS reviewers for paths or uncommitted changes.",
+                "description": "Indexed direct and depth-grouped dependents, covering tests, and CODEOWNERS reviewers for paths or uncommitted changes.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -519,6 +481,7 @@ def register(ctx: _PluginContextProto) -> None:
                         "base": {"type": "string"},
                         "repo": {"type": "string"},
                         "max_chars": {"type": "integer", "minimum": 1},
+                        "cursor": {"type": "string", "description": "Continue with next_cursor from the same query."},
                     },
                 },
             },
@@ -528,7 +491,7 @@ def register(ctx: _PluginContextProto) -> None:
             "codemap_symbol_search",
             {
                 "name": "codemap_symbol_search",
-                "description": "Exhaustive AST declaration search (top-level declarations and class methods, excluding imports and call sites).",
+                "description": "Indexed AST declaration search (top-level declarations and class methods, excluding imports and call sites).",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -539,6 +502,7 @@ def register(ctx: _PluginContextProto) -> None:
                         "limit": {"type": "integer", "minimum": 1},
                         "repo": {"type": "string"},
                         "max_chars": {"type": "integer", "minimum": 1},
+                        "cursor": {"type": "string", "description": "Continue with next_cursor from the same query."},
                     },
                     "required": ["query"],
                 },
@@ -556,6 +520,7 @@ def register(ctx: _PluginContextProto) -> None:
                         "path_prefix": {"type": "string"},
                         "repo": {"type": "string"},
                         "max_chars": {"type": "integer", "minimum": 1},
+                        "cursor": {"type": "string", "description": "Continue with next_cursor from the same query."},
                     },
                 },
             },
@@ -572,6 +537,7 @@ def register(ctx: _PluginContextProto) -> None:
                         "path_prefix": {"type": "string"},
                         "repo": {"type": "string"},
                         "max_chars": {"type": "integer", "minimum": 1},
+                        "cursor": {"type": "string", "description": "Continue with next_cursor from the same query."},
                     },
                 },
             },
@@ -587,6 +553,7 @@ def register(ctx: _PluginContextProto) -> None:
                     "properties": {
                         "repo": {"type": "string"},
                         "max_chars": {"type": "integer", "minimum": 1},
+                        "cursor": {"type": "string", "description": "Continue with next_cursor from the same query."},
                     },
                 },
             },
@@ -596,7 +563,7 @@ def register(ctx: _PluginContextProto) -> None:
             "codemap_check_edits",
             {
                 "name": "codemap_check_edits",
-                "description": "Fail-closed multi-file pre-write validation emitting LSP Diagnostics with canonical owners.",
+                "description": "Inspect ok and diagnostics. Use null content to delete and an empty string for an empty file.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -606,9 +573,10 @@ def register(ctx: _PluginContextProto) -> None:
                                 "type": "object",
                                 "properties": {
                                     "path": {"type": "string"},
-                                    "content": {"type": "string"},
+                                    "content": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                                 },
                                 "required": ["path", "content"],
+                                "additionalProperties": False,
                             },
                         },
                         "paths": {"type": "array", "items": {"type": "string"}},
@@ -670,12 +638,20 @@ def register(ctx: _PluginContextProto) -> None:
         enrich_non_write = tool_name in NON_WRITE_ENRICH_TOOLS
         if not checked_write and not enrich_non_write:
             return None
-        cwd = _resolve_cwd(ctx)
+        try:
+            cwd = _resolve_cwd(ctx, kwargs.get("cwd"))
+        except (OSError, ValueError, RuntimeError) as exc:
+            if checked_write:
+                return {"action": "block", "message": f"ast-codemap session directory error: {exc}"}
+            logger.warning("ast-codemap session directory error: %s", exc)
+            return None
         session_id = str(kwargs.get("session_id") or task_id or "default")
         tool_call_id = str(kwargs.get("tool_call_id") or "")
         payload: dict[str, object] = {
             "cwd": cwd,
             "session_id": session_id,
+            "tool_call_id": tool_call_id,
+            "turn_id": str(kwargs.get("turn_id") or ""),
             "task_id": str(task_id or "default"),
             "tool_name": tool_name,
             "args": args if isinstance(args, dict) else {},
@@ -720,11 +696,16 @@ def register(ctx: _PluginContextProto) -> None:
         if queued:
             notes.append(queued)
         if _is_checked_write_tool(tool_name):
-            cwd = _resolve_cwd(ctx)
+            try:
+                cwd = _resolve_cwd(ctx, kwargs.get("cwd"))
+            except (OSError, ValueError, RuntimeError) as exc:
+                return f"{result}\n\nast-codemap post-write check failed: {exc}"
             payload: dict[str, object] = {
                 "cwd": cwd,
                 "session_id": session_id,
                 "task_id": str(kwargs.get("task_id") or "default"),
+                "tool_call_id": tool_call_id,
+                "turn_id": str(kwargs.get("turn_id") or ""),
                 "tool_name": tool_name,
                 "args": args if isinstance(args, dict) else {},
                 "result": result if isinstance(result, str) else str(result),
@@ -861,8 +842,9 @@ def register(ctx: _PluginContextProto) -> None:
                         dep_path = dependent.get("path")
                         if isinstance(dep_path, str):
                             dep_paths.append(dep_path)
-                    if dep_paths:
-                        return f"{result}\n\n[ast-codemap] {len(dependents)} direct dependents: {', '.join(dep_paths)}"
+                    total = parsed.get("direct_dependents")
+                    if dep_paths and isinstance(total, int):
+                        return f"{result}\n\n[ast-codemap] {total} indexed direct dependents. Showing {len(dep_paths)}: {', '.join(dep_paths)}"
         except Exception as exc:
             logger.debug("ast-codemap read_file enrichment skipped: %s", exc)
         return result
@@ -928,7 +910,9 @@ def register(ctx: _PluginContextProto) -> None:
         params: dict[str, object] | None = None, **_kwargs: object
     ) -> dict[str, object]:
         repo = _resolve_cwd(ctx, params.get("repo") if isinstance(params, dict) else None)
-        raw = _run_codemap_json(_resolve_launcher(ctx), repo, ["diagnostics"])
+        raw = _run_codemap_json(
+            _resolve_launcher(ctx), repo, ["diagnostics"], cursor=params.get("cursor") if params else None
+        )
         parsed = json.loads(raw)
         return parsed if isinstance(parsed, dict) else {"error": "invalid diagnostics JSON"}
 
@@ -938,7 +922,10 @@ def register(ctx: _PluginContextProto) -> None:
         repo = _resolve_cwd(ctx, params.get("repo") if isinstance(params, dict) else None)
         limit = params.get("limit", 10) if isinstance(params, dict) else 10
         safe_limit = limit if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else 10
-        raw = _run_codemap_json(_resolve_launcher(ctx), repo, ["map", "--limit", str(safe_limit)])
+        raw = _run_codemap_json(
+            _resolve_launcher(ctx), repo, ["map", "--limit", str(safe_limit)],
+            cursor=params.get("cursor") if params else None,
+        )
         parsed = json.loads(raw)
         return parsed if isinstance(parsed, dict) else {"error": "invalid repo_map JSON"}
 

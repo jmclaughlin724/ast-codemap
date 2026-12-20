@@ -15,7 +15,7 @@ concurrency:
 jobs:
   oracles:
     name: Real-repository oracles
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -66,6 +66,7 @@ jobs:
         run: |
           npm ci
           cargo build --release --locked
+          echo "CODEMAP_BIN=$GITHUB_WORKSPACE/target/release/codemap" >> "$GITHUB_ENV"
           echo "$GITHUB_WORKSPACE/target/bench/venv/bin" >> "$GITHUB_PATH"
       - name: Install oracle tools
         if: steps.oracle-tools-cache.outputs.cache-hit != 'true'
@@ -74,7 +75,7 @@ jobs:
           target/bench/venv/bin/python -m pip install -r scripts/oracle-requirements.txt ruff==0.15.22
           mkdir -p target/bench/tools
           curl -fsSL -o target/bench/tools/code-maat-1.0.4-standalone.jar https://github.com/adamtornhill/code-maat/releases/download/v1.0.4/code-maat-1.0.4-standalone.jar
-          echo "4287ae2034901844450f769547bc4497a0da1a6d1c7fa6fadc858705e6743b5f  target/bench/tools/code-maat-1.0.4-standalone.jar" | sha256sum --check
+          echo "4287ae2034901844450f769547bc4497a0da1a6d1c7fa6fadc858705e6743b5f  target/bench/tools/code-maat-1.0.4-standalone.jar" | shasum -a 256 -c -
           GOBIN="$GITHUB_WORKSPACE/target/bench/tools" go install github.com/hmarr/codeowners/cmd/codeowners@v1.2.1
       - name: Cache Grafana corpus and workspaces
         id: grafana-cache

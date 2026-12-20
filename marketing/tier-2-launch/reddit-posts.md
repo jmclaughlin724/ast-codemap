@@ -45,7 +45,7 @@ claude plugin marketplace add jmclaughlin724/ast-codemap
 claude plugin install --scope user ast-codemap@ast-codemap
 ```
 
-No Rust toolchain needed — on macOS and Linux the plugin launcher auto-downloads and SHA-256-verifies the prebuilt binary. Then opt in per repo with `codemap init --local` (gitignored, zero repo footprint) or `codemap init` (committed `.codemap.toml`).
+No Rust toolchain needed — on macOS the plugin launcher auto-downloads and SHA-256-verifies the prebuilt binary. Then opt in per repo with `codemap init --local` (gitignored, zero repo footprint) or `codemap init` (committed `.codemap.toml`).
 
 Supports **TypeScript, JavaScript, Rust, Python, and Go** (plus `sqlx::query_file*!`, `include_str!`, and `//go:embed` edges plus rename-aware git co-change history for `.sql` and all other tracked files), fully locally with zero cloud bytes.
 
@@ -89,7 +89,7 @@ The [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchm
 | `hooks/post_edit_unchanged`               | Incremental broken-import + `.codemap.toml` boundary check |
 | `codeowners/owners_of_every_tracked_file` | Every tracked file against the `CODEOWNERS` rules          |
 
-Install via `brew install jmclaughlin724/tap/ast-codemap`, `cargo install ast-codemap`, or `cargo binstall ast-codemap` (prebuilt SHA-256 releases for macOS and Linux x86_64 & arm64). Reproducible benchmarks: `cargo run --release --example agent_vs_codemap` and `cargo bench --bench codemap`.
+Install via `brew install jmclaughlin724/tap/ast-codemap`, `cargo install ast-codemap`, or `cargo binstall ast-codemap` (prebuilt SHA-256 releases for Intel and Apple Silicon Macs). Reproducible benchmarks: `cargo run --release --example agent_vs_codemap` and `cargo bench --bench codemap`.
 
 Repo: https://github.com/jmclaughlin724/ast-codemap · Docs: https://jmclaughlin724.github.io/ast-codemap/how-it-works
 ```

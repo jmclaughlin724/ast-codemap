@@ -40,7 +40,7 @@ fn file_diagnostics_with_store(
     store: &crate::store::Store,
     path: &Path,
 ) -> Result<Option<Vec<Diagnostic>>> {
-    let Some(rel) = repo.relative(path) else {
+    let Some(rel) = repo.relative(path)? else {
         bail!(
             "{} is outside its work tree {}",
             path.display(),

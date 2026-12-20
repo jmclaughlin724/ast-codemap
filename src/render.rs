@@ -30,12 +30,12 @@ pub struct Ctx<'a> {
     pub store: &'a Store,
 }
 
-pub fn normalize_path(repo: &Repo, input: &str) -> Option<String> {
+pub fn normalize_path(repo: &Repo, input: &str) -> Result<Option<String>> {
     let p = Path::new(input);
     if p.is_absolute() {
         repo.relative(p)
     } else {
-        rel_string(p)
+        Ok(rel_string(p))
     }
 }
 
@@ -49,7 +49,7 @@ fn path_filter(repo: &Repo, input: &str) -> Result<Option<String>> {
     if whole {
         return Ok(None);
     }
-    normalize_path(repo, input).map(Some).with_context(|| {
+    normalize_path(repo, input)?.map(Some).with_context(|| {
         format!(
             "{input} is not a path inside {} (give a path relative to the work-tree root, without `..`, or an absolute path inside it)",
             repo.root.display()
@@ -73,51 +73,199 @@ fn under(path: &str, prefix: Option<&str>) -> bool {
 }
 
 trait Shrink {
-    fn sizes(&self) -> Vec<usize>;
-    fn keep(&mut self, n: usize);
+    fn sizes(&self) -> Result<Vec<usize>>;
+    fn retain_page(&mut self, start: usize, count: usize);
 }
 
 impl<T: Serialize> Shrink for Vec<T> {
-    fn sizes(&self) -> Vec<usize> {
+    fn sizes(&self) -> Result<Vec<usize>> {
         self.iter()
-            .map(|v| serde_json::to_string(v).map_or(0, |s| s.chars().count() + 1))
+            .map(|v| Ok(serde_json::to_string(v)?.chars().count()))
             .collect()
     }
-    fn keep(&mut self, n: usize) {
-        self.truncate(n);
+    fn retain_page(&mut self, start: usize, count: usize) {
+        self.truncate(start + count);
+        self.drain(..start);
     }
 }
 
-fn json_len<T: Serialize>(value: &T) -> usize {
-    serde_json::to_string(value).map_or(0, |s| s.chars().count())
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct Page {
+    #[schemars(
+        description = "No known index notes, unparsed sources or recovered syntax errors across the configured work tree. Independent of page size."
+    )]
+    pub coverage_complete: bool,
+    pub index_notes: Vec<String>,
+    pub unparsed_count: usize,
+    pub parse_error_count: usize,
+    #[schemars(description = "Matching rows in each paged list across all pages.")]
+    pub totals: BTreeMap<String, usize>,
+    #[schemars(description = "Matching rows absent from this page, including earlier pages.")]
+    pub omitted: BTreeMap<String, usize>,
+    #[schemars(
+        description = "Repeat the same query with this cursor to continue. A changed snapshot requires restarting."
+    )]
+    pub next_cursor: Option<String>,
+    #[schemars(
+        description = "When no row fits, retry this page with at least this many characters using the CLI if necessary."
+    )]
+    pub required_max_chars: Option<usize>,
 }
 
-fn fit(total: usize, max: usize, mut lists: Vec<&mut dyn Shrink>) -> bool {
-    if total <= max {
-        return false;
+impl Page {
+    fn load(ctx: &Ctx<'_>) -> Result<Self> {
+        let conn = ctx.store.conn();
+        let index_notes = index_notes(conn)?;
+        let (unparsed_count, parse_error_count) = conn.query_row(
+            "SELECT count(*), (SELECT count(*) FROM parse_errors) FROM files WHERE lang IS NOT NULL AND parsed = 0",
+            [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        )?;
+        let unparsed_count = usize::try_from(unparsed_count)?;
+        let parse_error_count = usize::try_from(parse_error_count)?;
+        Ok(Self {
+            coverage_complete: index_notes.is_empty()
+                && unparsed_count == 0
+                && parse_error_count == 0,
+            index_notes,
+            unparsed_count,
+            parse_error_count,
+            totals: BTreeMap::new(),
+            omitted: BTreeMap::new(),
+            next_cursor: None,
+            required_max_chars: None,
+        })
     }
-    let sizes: Vec<Vec<usize>> = lists.iter().map(|l| l.sizes()).collect();
-    let mut lens: Vec<usize> = sizes.iter().map(Vec::len).collect();
-    let mut sums: Vec<usize> = sizes.iter().map(|s| s.iter().sum()).collect();
-    let mut total = total;
-    while total > max {
-        let Some((i, _)) = sums
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| lens[*i] > 0)
-            .max_by_key(|(_, s)| **s)
-        else {
-            break;
+
+    fn position(ctx: &Ctx<'_>, query: impl Serialize, count: usize) -> Result<(usize, String)> {
+        let mut digest = blake3::Hasher::new();
+        serde_json::to_writer(&mut digest, &(&ctx.repo.root, &ctx.repo.config, query))?;
+        let mut stmt = ctx
+            .store
+            .conn()
+            .prepare("SELECT path, hash, mtime_ns, size, extractor FROM files ORDER BY path")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            digest.update(row.get_ref(0)?.as_str()?.as_bytes());
+            digest.update(&[0]);
+            digest.update(row.get_ref(1)?.as_blob()?);
+            digest.update(&row.get::<_, i64>(2)?.to_le_bytes());
+            digest.update(&row.get::<_, i64>(3)?.to_le_bytes());
+            if let Some(extractor) = row.get_ref(4)?.as_str_or_null()? {
+                digest.update(extractor.as_bytes());
+            }
+        }
+        let revision = digest.finalize().to_hex().to_string();
+        let Some(cursor) = &ctx.repo.query_cursor else {
+            return Ok((0, revision));
         };
-        lens[i] -= 1;
-        let s = sizes[i][lens[i]];
-        sums[i] -= s;
-        total = total.saturating_sub(s);
+        let (token, offset) = cursor.split_once(':').context("invalid cursor")?;
+        let start: usize = offset.parse().context("invalid cursor offset")?;
+        if token != revision || start == 0 || start >= count {
+            bail!("stale or invalid cursor: restart the query against the current index");
+        }
+        Ok((start, revision))
     }
-    for (l, n) in lists.iter_mut().zip(lens) {
-        l.keep(n);
+
+    fn fit(
+        &mut self,
+        ctx: &Ctx<'_>,
+        full: String,
+        max: usize,
+        limit: Option<usize>,
+        lists: &mut [(&str, &mut dyn Shrink)],
+    ) -> Result<bool> {
+        if limit == Some(0) {
+            bail!("limit must be positive");
+        }
+        let original = serde_json::to_string(self)?.chars().count();
+        let mut header = full.chars().count() - original;
+        let mut sizes = Vec::new();
+        let mut count = 0;
+        for (name, list) in lists.iter() {
+            let lengths = list.sizes()?;
+            count += lengths.len();
+            header -= lengths.iter().sum::<usize>() + lengths.len().saturating_sub(1);
+            self.totals.insert((*name).to_string(), lengths.len());
+            sizes.push(lengths);
+        }
+        self.omitted.clone_from(&self.totals);
+        let metadata = serde_json::to_string(self)?.chars().count();
+        let total = full.chars().count() + metadata - original;
+        if ctx.repo.query_cursor.is_none() && total <= max && limit.is_none_or(|n| n >= count) {
+            self.omitted.values_mut().for_each(|n| *n = 0);
+            return Ok(false);
+        }
+        let (start, revision) = Self::position(ctx, full, count)?;
+        let reserve = revision.len() + count.to_string().len() + 1;
+        let mut used = header + metadata;
+        let mut skip = start;
+        let mut end = start;
+        let mut stopped = false;
+        for ((name, list), lengths) in lists.iter_mut().zip(sizes) {
+            let first = skip.min(lengths.len());
+            skip -= first;
+            let mut take = 0;
+            for size in &lengths[first..] {
+                if stopped || limit.is_some_and(|n| end - start >= n) {
+                    break;
+                }
+                let next = used + size + usize::from(take > 0);
+                let required = if end + 1 == count {
+                    next
+                } else {
+                    next + reserve
+                };
+                if required > max {
+                    if end == start {
+                        self.required_max_chars = Some(required);
+                    }
+                    stopped = true;
+                    break;
+                }
+                used = next;
+                end += 1;
+                take += 1;
+            }
+            self.omitted
+                .insert((*name).to_string(), lengths.len() - take);
+            list.retain_page(first, take);
+        }
+        if end < count && end > start {
+            self.next_cursor = Some(format!("{revision}:{end}"));
+        } else if count == 0 && used > max {
+            self.required_max_chars = Some(used);
+        }
+        Ok(start > 0 || end < count)
     }
-    true
+}
+
+impl fmt::Display for Page {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.coverage_complete {
+            writeln!(
+                f,
+                "Incomplete index coverage ({} unparsed files, {} recovered errors)",
+                self.unparsed_count, self.parse_error_count
+            )?;
+        }
+        list(f, "index notes", &self.index_notes)?;
+        for (name, omitted) in &self.omitted {
+            if *omitted > 0 {
+                writeln!(
+                    f,
+                    "{name}: {} total, {omitted} omitted on this page",
+                    self.totals[name]
+                )?;
+            }
+        }
+        if let Some(cursor) = &self.next_cursor {
+            writeln!(f, "Continue with --cursor {cursor}")?;
+        }
+        if let Some(required) = self.required_max_chars {
+            writeln!(f, "Retry this page with --max-chars {required}")?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -171,6 +319,9 @@ pub struct RepoMap {
     pub files: Vec<MapFile>,
     #[schemars(description = "Ranked files left out to stay under `limit` or `max_chars`.")]
     pub omitted_files: usize,
+    #[serde(flatten)]
+    pub page: Page,
+    pub truncated: bool,
     pub import_cycles: usize,
     pub boundary_violations: usize,
     pub unresolved_imports: usize,
@@ -338,17 +489,28 @@ pub fn repo_map(
         entry_points,
         files: Vec::new(),
         omitted_files: 0,
+        page: Page::load(ctx)?,
+        truncated: false,
         import_cycles,
         boundary_violations,
         unresolved_imports,
     };
+    if limit == Some(0) {
+        bail!("limit must be positive");
+    }
+    let (offset, revision) = Page::position(ctx, &map, rows.len())?;
+    map.page.totals.insert("files".into(), rows.len());
+    map.page.omitted.insert("files".into(), rows.len());
     let bounded_budget = max < usize::MAX;
     let cap_per_file = rows.len() > 1 && limit != Some(1) && bounded_budget;
     let per_file_skel_max = (max / 8).clamp(500, 1_200);
-    let mut used = if bounded_budget { json_len(&map) } else { 0 };
-    for row in &rows {
+    map.omitted_files = rows.len();
+    let mut used = serde_json::to_string(&map)?.chars().count();
+    if rows.is_empty() && used > max {
+        map.page.required_max_chars = Some(used);
+    }
+    for row in &rows[offset..] {
         if limit.is_some_and(|l| map.files.len() >= l) {
-            map.omitted_files = rows.len() - map.files.len();
             break;
         }
         let raw_skel = skeleton(ctx.store.conn(), row.id)?;
@@ -376,18 +538,32 @@ pub fn repo_map(
         };
         if bounded_budget {
             let comma = usize::from(!map.files.is_empty());
-            let size = json_len(&file) + comma;
-            if used + size > max {
-                map.omitted_files = rows.len().saturating_sub(map.files.len() + 1);
-                let current_used = json_len(&map);
-                let avail = max.saturating_sub(current_used + comma);
-                map.files.extend(cut_to_fit(file, avail)?);
-                map.omitted_files = rows.len() - map.files.len();
+            let size = serde_json::to_string(&file)?.chars().count() + comma;
+            let end = offset + map.files.len() + 1;
+            let reserve = if end < rows.len() {
+                revision.len() + rows.len().to_string().len() + 1
+            } else {
+                0
+            };
+            if used + size + reserve > max {
+                let avail = max.saturating_sub(used + reserve + comma);
+                if let Some(cut) = cut_to_fit(file, avail)? {
+                    map.files.push(cut);
+                } else if map.files.is_empty() {
+                    map.page.required_max_chars = Some(used + size + reserve);
+                }
                 break;
             }
             used += size;
         }
         map.files.push(file);
+    }
+    map.omitted_files = rows.len() - map.files.len();
+    map.page.omitted.insert("files".into(), map.omitted_files);
+    map.truncated = map.omitted_files > 0 || map.files.iter().any(|f| f.truncated);
+    let end = offset + map.files.len();
+    if end > offset && end < rows.len() {
+        map.page.next_cursor = Some(format!("{revision}:{end}"));
     }
     Ok(map)
 }
@@ -465,9 +641,9 @@ pub struct UnresolvedImport {
 pub struct IndirectionOut {
     pub path: String,
     pub line: u32,
-    #[schemars(description = "`re_export` or `glob_import`.")]
+    #[schemars(description = "`re_export`, `glob_import`, `alias` or `type_assertion`.")]
     pub kind: String,
-    #[schemars(description = "Name taken from the module, or `*` for every export.")]
+    #[schemars(description = "Original name, `*` for every export, or the assertion kind.")]
     pub name: String,
     pub specifier: String,
 }
@@ -572,6 +748,8 @@ pub struct FileContext {
     pub symbols: Vec<SymbolOut>,
     #[schemars(description = "Total definitions in this file before truncation.")]
     pub total_symbols: usize,
+    #[serde(flatten)]
+    pub page: Page,
     pub truncated: bool,
 }
 
@@ -586,8 +764,8 @@ fn test_files(ctx: &Ctx<'_>) -> Result<HashSet<String>> {
     if !jest_configs.is_empty() {
         let mut matchers: Vec<JestMatcher> = jest_configs
             .iter()
-            .filter_map(|cfg| JestMatcher::new(cfg).ok())
-            .collect();
+            .map(JestMatcher::new)
+            .collect::<Result<_>>()?;
         matchers.sort_by(|a, b| {
             b.root()
                 .len()
@@ -662,7 +840,7 @@ pub fn file_context_with_batch(
     path: &str,
     max_chars: Option<usize>,
 ) -> Result<FileContext> {
-    let rel = normalize_path(ctx.repo, path)
+    let rel = normalize_path(ctx.repo, path)?
         .with_context(|| format!("{path} is not inside {}", ctx.repo.root.display()))?;
     let conn = ctx.store.conn();
     let file: Option<IndexedFile> = conn
@@ -816,22 +994,25 @@ pub fn file_context_with_batch(
         co_changes: history::coupled(conn, &rel, &ctx.repo.config.coupling)?,
         symbols,
         total_symbols,
+        page: Page::load(ctx)?,
         truncated: false,
     };
-    let total = json_len(&out);
-    out.truncated = fit(
-        total,
+    let full = serde_json::to_string(&out)?;
+    out.truncated = out.page.fit(
+        ctx,
+        full,
         max_chars.unwrap_or(DEFAULT_MAX_CHARS),
-        vec![
-            &mut out.symbols,
-            &mut out.dependents,
-            &mut out.imports,
-            &mut out.tests,
-            &mut out.co_changes,
-            &mut out.external_imports,
-            &mut out.unresolved_imports,
+        None,
+        &mut [
+            ("symbols", &mut out.symbols),
+            ("dependents", &mut out.dependents),
+            ("imports", &mut out.imports),
+            ("tests", &mut out.tests),
+            ("co_changes", &mut out.co_changes),
+            ("external_imports", &mut out.external_imports),
+            ("unresolved_imports", &mut out.unresolved_imports),
         ],
-    );
+    )?;
     Ok(out)
 }
 
@@ -854,6 +1035,8 @@ pub struct SymbolHits {
     )]
     pub total_hits: usize,
     pub hits: Vec<SymbolHit>,
+    #[serde(flatten)]
+    pub page: Page,
     pub truncated: bool,
 }
 
@@ -917,25 +1100,21 @@ pub fn symbol_search(
         hits.retain(|h| under(&h.path, pre));
     }
     let total_hits = hits.len();
-    let mut limit_truncated = false;
-    if let Some(lim) = limit
-        && hits.len() > lim
-    {
-        hits.truncate(lim);
-        limit_truncated = true;
-    }
     let mut out = SymbolHits {
         query: q.to_string(),
         total_hits,
         hits,
-        truncated: limit_truncated,
+        page: Page::load(ctx)?,
+        truncated: false,
     };
-    let total = json_len(&out);
-    out.truncated |= fit(
-        total,
+    let full = serde_json::to_string(&out)?;
+    out.truncated = out.page.fit(
+        ctx,
+        full,
         max_chars.unwrap_or(DEFAULT_MAX_CHARS),
-        vec![&mut out.hits],
-    );
+        limit,
+        &mut [("hits", &mut out.hits)],
+    )?;
     Ok(out)
 }
 
@@ -972,6 +1151,8 @@ pub struct Impact {
     pub tests: Vec<String>,
     #[schemars(description = "CODEOWNERS owners of the changed files.")]
     pub reviewers: Vec<String>,
+    #[serde(flatten)]
+    pub page: Page,
     pub truncated: bool,
 }
 
@@ -1001,7 +1182,7 @@ pub fn impact(
     } else {
         for p in paths {
             changed.insert(
-                normalize_path(ctx.repo, p)
+                normalize_path(ctx.repo, p)?
                     .with_context(|| format!("{p} is not inside {}", ctx.repo.root.display()))?,
             );
         }
@@ -1052,19 +1233,23 @@ pub fn impact(
         total_tests,
         tests: tests_vec,
         reviewers: reviewers.into_iter().collect(),
+        page: Page::load(ctx)?,
         truncated: false,
     };
-    let total = json_len(&out);
-    out.truncated = fit(
-        total,
+    let full = serde_json::to_string(&out)?;
+    out.truncated = out.page.fit(
+        ctx,
+        full,
         max_chars.unwrap_or(DEFAULT_MAX_CHARS),
-        vec![
-            &mut out.dependents,
-            &mut out.changed_not_indexed,
-            &mut out.tests,
-            &mut out.changed,
+        None,
+        &mut [
+            ("changed", &mut out.changed),
+            ("changed_not_indexed", &mut out.changed_not_indexed),
+            ("dependents", &mut out.dependents),
+            ("tests", &mut out.tests),
+            ("reviewers", &mut out.reviewers),
         ],
-    );
+    )?;
     Ok(out)
 }
 
@@ -1095,6 +1280,8 @@ pub struct Ownership {
         description = "Logically coupled file pairs (including non-code files), strongest first."
     )]
     pub couplings: Vec<CoupledPair>,
+    #[serde(flatten)]
+    pub page: Page,
     pub truncated: bool,
 }
 
@@ -1111,12 +1298,6 @@ pub fn ownership(
         .flatten();
     let owners = CodeOwners::load(&ctx.repo.root)?;
     let mut files = Vec::new();
-    let mut pre_truncated = false;
-    let file_row_cap = if max == usize::MAX {
-        usize::MAX
-    } else {
-        (max / 60).max(200)
-    };
     {
         let mut stmt = conn.prepare(
             "WITH top_author AS (
@@ -1135,10 +1316,6 @@ pub fn ownership(
             let path: String = r.get(0)?;
             if !under(&path, prefix.as_deref()) {
                 continue;
-            }
-            if files.len() >= file_row_cap {
-                pre_truncated = true;
-                break;
             }
             let total_revs: i64 = r.get(2)?;
             let author: Option<String> = r.get(3)?;
@@ -1200,10 +1377,17 @@ pub fn ownership(
         codeowners_file: owners.map(|o| o.file),
         files,
         couplings,
-        truncated: pre_truncated,
+        page: Page::load(ctx)?,
+        truncated: false,
     };
-    let total = json_len(&out);
-    out.truncated |= fit(total, max, vec![&mut out.files, &mut out.couplings]);
+    let full = serde_json::to_string(&out)?;
+    out.truncated = out.page.fit(
+        ctx,
+        full,
+        max,
+        None,
+        &mut [("files", &mut out.files), ("couplings", &mut out.couplings)],
+    )?;
     Ok(out)
 }
 
@@ -1251,10 +1435,8 @@ pub struct Diagnostics {
     )]
     pub parse_errors: Vec<ParseErrorOut>,
     pub codeowners_errors: Vec<OwnersError>,
-    #[schemars(
-        description = "Conditions that limit the index (failed cargo metadata, shallow git history, skipped paths)."
-    )]
-    pub index_notes: Vec<String>,
+    #[serde(flatten)]
+    pub page: Page,
     pub truncated: bool,
 }
 
@@ -1477,34 +1659,35 @@ pub fn diagnostics(
         codeowners_errors: CodeOwners::load(&ctx.repo.root)?
             .map(|c| c.errors)
             .unwrap_or_default(),
-        index_notes: index_notes(conn)?,
+        page: Page::load(ctx)?,
         truncated: false,
     };
-    let budget = max_chars.unwrap_or(DEFAULT_MAX_CHARS);
-    if budget < usize::MAX {
-        let total = json_len(&out);
-        out.truncated = fit(
-            total,
-            budget,
-            vec![
-                &mut out.unresolved_imports,
-                &mut out.indirections,
-                &mut out.indirect_imports,
-                &mut out.pass_through_wrappers,
-                &mut out.boundary_violations,
-                &mut out.unparsed_files,
-                &mut out.parse_errors,
-                &mut out.import_cycles,
-                &mut out.codeowners_errors,
-            ],
-        );
-    }
+    let full = serde_json::to_string(&out)?;
+    out.truncated = out.page.fit(
+        ctx,
+        full,
+        max_chars.unwrap_or(DEFAULT_MAX_CHARS),
+        None,
+        &mut [
+            ("unparsed_files", &mut out.unparsed_files),
+            ("parse_errors", &mut out.parse_errors),
+            ("unresolved_imports", &mut out.unresolved_imports),
+            ("indirections", &mut out.indirections),
+            ("indirect_imports", &mut out.indirect_imports),
+            ("pass_through_wrappers", &mut out.pass_through_wrappers),
+            ("boundary_violations", &mut out.boundary_violations),
+            ("import_cycles", &mut out.import_cycles),
+            ("codeowners_errors", &mut out.codeowners_errors),
+        ],
+    )?;
     Ok(out)
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ProjectInfo {
     pub root: String,
+    pub config_path: String,
+    pub readiness_reason: String,
     pub git: GitState,
     pub languages: BTreeMap<String, i64>,
     #[schemars(
@@ -1512,6 +1695,8 @@ pub struct ProjectInfo {
     )]
     pub other_files: i64,
     pub manifests: Vec<ManifestInfo>,
+    #[serde(flatten)]
+    pub page: Page,
     pub truncated: bool,
 }
 
@@ -1530,18 +1715,41 @@ pub fn project_info(ctx: &Ctx<'_>, max_chars: Option<usize>) -> Result<ProjectIn
             })?;
     let mut out = ProjectInfo {
         root: ctx.repo.root.display().to_string(),
+        config_path: ctx.repo.config.source_path.display().to_string(),
+        readiness_reason: if ctx.repo.config.source_path
+            == ctx.repo.root.join(crate::repo::CONFIG_FILE)
+        {
+            "Shared repository policy loaded. It takes precedence over private configuration."
+        } else {
+            "Private configuration loaded. No shared policy is present."
+        }
+        .to_string(),
         git: project::git_state(ctx.repo)?,
         languages,
         other_files,
         manifests: project::manifests(ctx.repo, ctx.store)?,
+        page: Page::load(ctx)?,
         truncated: false,
     };
-    let total = json_len(&out);
-    out.truncated = fit(
-        total,
+    for manifest in &out.manifests {
+        if let Some(error) = &manifest.error {
+            out.page.coverage_complete = false;
+            out.page
+                .index_notes
+                .push(format!("{}: {error}", manifest.path));
+        }
+    }
+    let full = serde_json::to_string(&out)?;
+    out.truncated = out.page.fit(
+        ctx,
+        full,
         max_chars.unwrap_or(DEFAULT_MAX_CHARS),
-        vec![&mut out.manifests],
-    );
+        None,
+        &mut [
+            ("manifests", &mut out.manifests),
+            ("git.changed_files", &mut out.git.changed_files),
+        ],
+    )?;
     Ok(out)
 }
 
@@ -1553,14 +1761,6 @@ fn list(f: &mut fmt::Formatter<'_>, title: &str, items: &[String]) -> fmt::Resul
         }
     }
     Ok(())
-}
-
-fn truncated(f: &mut fmt::Formatter<'_>, t: bool) -> fmt::Result {
-    if t {
-        writeln!(f, "(output truncated to fit the character budget)")
-    } else {
-        Ok(())
-    }
 }
 
 fn dominant_dir_prefix(paths: &[&str]) -> Option<String> {
@@ -1673,10 +1873,7 @@ impl fmt::Display for RepoMap {
                 writeln!(f, "  {line}")?;
             }
         }
-        if self.omitted_files > 0 {
-            writeln!(f, "\n({} lower-ranked files omitted)", self.omitted_files)?;
-        }
-        Ok(())
+        write!(f, "{}", self.page)
     }
 }
 
@@ -1821,15 +2018,15 @@ impl fmt::Display for FileContext {
                 })
                 .collect::<Vec<_>>(),
         )?;
-        truncated(f, self.truncated)
+        write!(f, "{}", self.page)
     }
 }
 
 impl fmt::Display for SymbolHits {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.hits.is_empty() {
+        if self.total_hits == 0 {
             writeln!(f, "no definitions match {:?}", self.query)?;
-            return Ok(());
+            return write!(f, "{}", self.page);
         }
         if self.hits.len() < self.total_hits {
             writeln!(
@@ -1873,7 +2070,7 @@ impl fmt::Display for SymbolHits {
                 )?;
             }
         }
-        truncated(f, self.truncated)
+        write!(f, "{}", self.page)
     }
 }
 
@@ -1882,9 +2079,9 @@ impl fmt::Display for Impact {
         if let Some(b) = &self.base {
             writeln!(f, "compared with {b}")?;
         }
-        if self.changed.is_empty() && self.changed_not_indexed.is_empty() {
+        if self.changed.is_empty() && self.changed_not_indexed.is_empty() && !self.truncated {
             writeln!(f, "no changes")?;
-            return Ok(());
+            return write!(f, "{}", self.page);
         }
         list(
             f,
@@ -1953,7 +2150,7 @@ impl fmt::Display for Impact {
             &format!("reviewers ({})", self.reviewers.len()),
             &self.reviewers,
         )?;
-        truncated(f, self.truncated)
+        write!(f, "{}", self.page)
     }
 }
 
@@ -1995,7 +2192,7 @@ impl fmt::Display for Ownership {
                 })
                 .collect::<Vec<_>>(),
         )?;
-        truncated(f, self.truncated)
+        write!(f, "{}", self.page)
     }
 }
 
@@ -2100,8 +2297,21 @@ impl fmt::Display for Diagnostics {
                 .map(|e| format!("{}:{} {}", e.file, e.line, e.message))
                 .collect::<Vec<_>>(),
         )?;
-        list(f, "index notes", &self.index_notes)?;
-        if self.import_cycles.is_empty()
+        list(
+            f,
+            "pass-through wrappers",
+            &self
+                .pass_through_wrappers
+                .iter()
+                .map(|w| format!("{}:{} {} forwards to {}", w.path, w.line, w.name, w.callee))
+                .collect::<Vec<_>>(),
+        )?;
+        if !self.truncated
+            && self.page.coverage_complete
+            && self.indirections.is_empty()
+            && self.indirect_imports.is_empty()
+            && self.pass_through_wrappers.is_empty()
+            && self.import_cycles.is_empty()
             && self.boundary_violations.is_empty()
             && self.unresolved_imports.is_empty()
             && self.unparsed_files.is_empty()
@@ -2110,13 +2320,14 @@ impl fmt::Display for Diagnostics {
         {
             writeln!(f, "no diagnostics")?;
         }
-        truncated(f, self.truncated)
+        write!(f, "{}", self.page)
     }
 }
 
 impl fmt::Display for ProjectInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "{}", self.root)?;
+        writeln!(f, "{} ({})", self.config_path, self.readiness_reason)?;
         writeln!(
             f,
             "branch: {}  head: {}",
@@ -2165,6 +2376,6 @@ impl fmt::Display for ProjectInfo {
             list(f, "entry points", &m.entry_points)?;
             list(f, "members", &m.members)?;
         }
-        truncated(f, self.truncated)
+        write!(f, "{}", self.page)
     }
 }

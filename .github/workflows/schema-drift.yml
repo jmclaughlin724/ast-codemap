@@ -15,7 +15,8 @@ concurrency:
 jobs:
   drift:
     name: Hook and manifest schemas against the latest host releases
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -37,7 +38,7 @@ jobs:
           sdk_tarball=$(printf '%s' "$sdk_meta" | jq -er '.dist.tarball')
           sdk_shasum=$(printf '%s' "$sdk_meta" | jq -er '.dist.shasum')
           curl -fsSL "$sdk_tarball" -o "$RUNNER_TEMP/claude-agent-sdk.tgz"
-          printf '%s  %s\n' "$sdk_shasum" "$RUNNER_TEMP/claude-agent-sdk.tgz" | sha1sum -c -
+          printf '%s  %s\n' "$sdk_shasum" "$RUNNER_TEMP/claude-agent-sdk.tgz" | shasum -a 1 -c -
           rm -rf node_modules/@anthropic-ai/claude-agent-sdk
           mkdir -p node_modules/@anthropic-ai/claude-agent-sdk
           tar -xzf "$RUNNER_TEMP/claude-agent-sdk.tgz" --strip-components=1 -C node_modules/@anthropic-ai/claude-agent-sdk

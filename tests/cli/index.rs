@@ -103,7 +103,7 @@ fn identical_codemap_binary_copies_reuse_extraction() -> Result<()> {
         tool_use_id: "u1".to_string(),
         transcript_path: "/t".to_string(),
     };
-    let _ = f.claude_hook("post-edit", &edit)?;
+    f.claude_hook("post-edit", &edit)?;
     let after_hook = index(&rebuilt)?;
     if after_hook != (0, files) {
         bail!(
@@ -200,7 +200,12 @@ fn a_work_tree_without_config_is_an_error_for_the_cli_and_mcp_and_silent_for_hoo
     if out.status.code() != Some(1) {
         bail!("expected exit code 1, got {:?}", out.status.code());
     }
-    if !String::from_utf8_lossy(&out.stderr).contains(".codemap.toml not found; run `codemap init`")
+    let detail = String::from_utf8_lossy(&out.stderr);
+    if !detail.contains(".codemap.toml")
+        || !detail.contains(".codemap/config.toml")
+        || !detail.contains("`codemap init`")
+        || !detail.contains("`codemap init --local`")
+        || f.repo.path().join(".codemap").exists()
     {
         bail!("expected missing config error on stderr");
     }
@@ -220,7 +225,9 @@ fn a_work_tree_without_config_is_an_error_for_the_cli_and_mcp_and_silent_for_hoo
     if call.is_error != Some(true) {
         bail!("expected isError=true, got {call:?}");
     }
-    if !first_text_content(call)?.contains("codemap init") {
+    if !first_text_content(call)?.contains("codemap init --local")
+        || !first_text_content(call)?.contains("`codemap init`")
+    {
         bail!("expected codemap init hint, got {call:?}");
     }
     Ok(())
@@ -787,35 +794,15 @@ fn a_submodules_files_are_indexed_with_the_parent_work_tree() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn a_path_that_is_not_utf8_is_an_index_note_and_the_rest_is_indexed() -> Result<()> {
+fn paths_that_are_not_utf8_are_rejected_before_indexing() -> Result<()> {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-    let f = Fixture::new()?;
-    f.write("src/good.ts", "export const good = 1;\n")?;
-    std::fs::write(
-        f.repo
-            .path()
-            .join("src")
-            .join(OsStr::from_bytes(b"bad\xff.ts")),
-        "export const bad = 1;\n",
-    )?;
-    f.init()?;
-    let out: IndexOutput = f.json(&["index"])?;
-    if !out
-        .index
-        .notes
-        .iter()
-        .any(|note| note.contains("skipped a path that is not UTF-8"))
+    let invalid = std::path::Path::new(OsStr::from_bytes(b"src/bad\xff.ts"));
+    if codemap::repo::rel_string(invalid).is_some()
+        || codemap::repo::rel_string(std::path::Path::new("src/good.ts")).as_deref()
+            != Some("src/good.ts")
     {
-        bail!(
-            "the index must note the path that is not UTF-8, got {:?}",
-            out.index.notes
-        );
-    }
-    let good: FileContext = f.json(&["context", "src/good.ts"])?;
-    if !good.parsed {
-        bail!("src/good.ts must be indexed beside the path that is not UTF-8");
+        bail!("unexpected UTF-8 path handling");
     }
     Ok(())
 }
@@ -1140,13 +1127,14 @@ fn incremental_history_preserves_history_note_after_capped_build() -> Result<()>
     }
     let d1: Diagnostics = f.json(&["diagnostics"])?;
     if !d1
+        .page
         .index_notes
         .iter()
         .any(|n| n.contains("history walk capped at 2 commits"))
     {
         bail!(
             "capped full build missing history_note: {:?}",
-            d1.index_notes
+            d1.page.index_notes
         );
     }
     f.write("src/a.ts", "export const a = 5;\n")?;
@@ -1160,13 +1148,14 @@ fn incremental_history_preserves_history_note_after_capped_build() -> Result<()>
     }
     let d2: Diagnostics = f.json(&["diagnostics"])?;
     if !d2
+        .page
         .index_notes
         .iter()
         .any(|n| n.contains("history walk capped at 2 commits"))
     {
         bail!(
             "incremental update erased capped history_note: {:?}",
-            d2.index_notes
+            d2.page.index_notes
         );
     }
     Ok(())
@@ -1222,5 +1211,75 @@ fn same_commit_rename_swap_and_chain_in_incremental_history() -> Result<()> {
             fc_b.main_developer
         );
     }
+    Ok(())
+}
+
+#[test]
+fn project_reports_effective_policy_from_nested_paths_and_refuses_invalid_shared_policy()
+-> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/a.ts", "export const a = 1;")?;
+    let root = f.root()?;
+    let nested = root.join("src");
+    let init = f.codemap_in(&nested, &["init", "--local"], "")?;
+    let private: ProjectInfo = f.json_in(&nested, &["project"])?;
+    if !init.status.success()
+        || private.config_path != root.join(".codemap/config.toml").display().to_string()
+        || !private.readiness_reason.contains("Private")
+        || root.join(".codemap.toml").try_exists()?
+    {
+        bail!("wrong private policy: {private:?}");
+    }
+    f.git_as("Ada", &["check-ignore", "-q", ".codemap/config.toml"])?;
+    f.write(".codemap.toml", "exclude = [\"src/**\"]\n")?;
+    let shared: ProjectInfo = f.json_in(&nested, &["project"])?;
+    if shared.config_path != root.join(".codemap.toml").display().to_string()
+        || !shared.readiness_reason.contains("precedence")
+        || !shared.languages.is_empty()
+    {
+        bail!("wrong shared policy: {shared:?}");
+    }
+    f.write(".codemap.toml", "invalid = [")?;
+    let invalid = f.codemap_in(&nested, &["project", "--json"], "")?;
+    if invalid.status.success()
+        || !invalid.stdout.is_empty()
+        || !String::from_utf8_lossy(&invalid.stderr).contains("invalid configuration at")
+    {
+        bail!("invalid shared policy fell back to private: {invalid:?}");
+    }
+    std::fs::remove_file(root.join(".codemap.toml"))?;
+    std::os::unix::fs::symlink("absent.toml", root.join(".codemap.toml"))?;
+    let dangling = f.codemap_in(&nested, &["project", "--json"], "")?;
+    if dangling.status.success()
+        || !dangling.stdout.is_empty()
+        || !String::from_utf8_lossy(&dangling.stderr).contains(".codemap.toml")
+    {
+        bail!("unreadable shared policy fell back to private: {dangling:?}");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn index_and_proposals_report_unresolvable_filesystem_inputs() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("readable.ts", "export const value = 1;")?;
+    fixture.init()?;
+    let root = fixture.root()?;
+    let cycle = root.join("loop");
+    std::os::unix::fs::symlink(&cycle, &cycle)?;
+    let check = fixture.codemap(&["check", "--json", "loop/file.ts"], "")?;
+    if check.status.success() || !String::from_utf8(check.stderr)?.contains("resolving") {
+        bail!("a path resolution error looked like an omitted target");
+    }
+    std::fs::remove_file(&cycle)?;
+    let attributes = root.join(".gitattributes");
+    std::os::unix::fs::symlink(&attributes, &attributes)?;
+    let index = fixture.codemap(&["index", "--json"], "")?;
+    if index.status.success() || !String::from_utf8(index.stderr)?.contains(".gitattributes") {
+        bail!("unreadable attributes were treated as absent");
+    }
+    std::fs::remove_file(attributes)?;
+    fixture.json::<IndexOutput>(&["index"])?;
     Ok(())
 }

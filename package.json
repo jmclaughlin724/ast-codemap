@@ -34,7 +34,7 @@
     "format:check": "oxfmt --check",
     "check:comments": "cargo test -p xtask --locked -- rust_comments_stay_within_the_comment_budget js_ts_comments_and_restricted_syntax",
     "check:restricted-syntax": "cargo test -p xtask --locked -- js_ts_comments_and_restricted_syntax",
-    "check:oxcgen": "oxcgen doctor && oxcgen verify blume.config.ts components.ts components/scripts/*.ts schemas/*.ts scripts/*.mts scripts/*.ts scripts/marketing/*.ts .claude/hooks/*.mts .claude/hooks/*/*.mts",
+    "check:oxcgen": "bin=./node_modules/.bin/oxcgen; \"$bin\" doctor || exit 1; config=$(tsrs --showConfig -p .) || exit 1; files=$(printf '%s' \"$config\" | jq -er '.files | select(length > 0) | @sh') || exit 1; printf '%s\\n' \"$files\" | xargs \"$bin\" verify --format agent",
     "check:deps": "oxnode ./scripts/check-deps.mts",
     "check:schemas": "node --test ./scripts/check-schemas.cases.mts",
     "check:scripts": "node --test ./scripts/release.cases.mts ./scripts/bench-headless-agents.cases.mts ./scripts/repo-receipt.cases.mts ./scripts/check-evals.cases.mts ./scripts/marketing-videos.cases.mts ./scripts/check-deps.cases.mts",
@@ -62,7 +62,8 @@
     "release:verify": "oxnode ./scripts/release.mts verify",
     "release:cut": "oxnode ./scripts/release.mts cut",
     "release:ship": "oxnode ./scripts/release.mts ship",
-    "dogfood:sync": "oxnode ./scripts/release.mts dogfood-sync"
+    "dogfood:sync": "oxnode ./scripts/release.mts dogfood-sync",
+    "postinstall": "patch-package --error-on-fail"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.120",
@@ -72,6 +73,8 @@
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.348",
     "@ast-grep/cli": "^0.51.4",
+    "@astrojs/compiler": "4.0.0",
+    "@astrojs/markdown-remark": "7.4.0",
     "@axe-core/playwright": "^4.14.1",
     "@modelcontextprotocol/inspector": "2.19.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -80,20 +83,39 @@
     "@oxc-node/cli": "^1.0.4",
     "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
+    "@types/ws": "8.18.2",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "html-validate": "^11.29.0",
     "js-tiktoken": "^1.0.21",
     "json-schema-to-typescript": "^16.0.0",
-    "oxcgen": "^0.7.1",
+    "oxcgen": "0.7.5",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
+    "patch-package": "8.0.1",
     "pyright": "1.1.414",
     "smol-toml": "^1.9.1",
     "takumi-js": "^2.23.2",
     "tsrs": "^7.1.0-rc.4",
     "vscode-languageserver-types": "^3.18.6",
     "yaml": "^2.9.1"
+  },
+  "overrides": {
+    "@tailwindcss/typography": {
+      "postcss-selector-parser": "6.1.6"
+    },
+    "@vercel/nft": {
+      "@mapbox/node-pre-gyp": "https://codeload.github.com/mapbox/node-pre-gyp/tar.gz/75b1a736847ca65c7d59d6ae16543a835eb20227"
+    },
+    "@vercel/routing-utils": {
+      "path-to-regexp": "6.3.0"
+    },
+    "css-select": {
+      "css-what": "8.1.0"
+    },
+    "svgo": {
+      "css-what": "8.1.0"
+    }
   },
   "engines": {
     "node": ">=22.19.0"

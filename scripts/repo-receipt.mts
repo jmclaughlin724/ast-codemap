@@ -8,6 +8,8 @@ import { parseArgs } from "node:util";
 import { render } from "takumi-js";
 import type { FontLoader } from "takumi-js";
 import { container, googleFonts, text } from "takumi-js/helpers";
+import { ownershipOf } from "./codemap-queries.mts";
+import { CODEMAP_BIN } from "./corpora.mts";
 import { PALETTE, brandMark } from "./image-theme.ts";
 import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import {
@@ -26,7 +28,6 @@ import {
   ajv2020,
   validateDiagnostics,
   validateImpact,
-  validateOwnership,
   validateProjectInfo,
   validateRepoMap,
 } from "./validators.mts";
@@ -37,7 +38,6 @@ if (!import.meta.filename.endsWith(".mts")) {
 
 const OUT_DIR = join(REPO_ROOT, "marketing", "assets", "receipts");
 const GITHUB = readGitHubRepository();
-const CODEMAP_BIN = join(REPO_ROOT, "scripts", "codemap");
 
 const LOGO = readBrandIcons().logo;
 
@@ -126,7 +126,7 @@ export function assertReceiptCounts(
   }
 }
 
-function collectLiveReceipt(repoDir: string): ReceiptData {
+export function collectLiveReceipt(repoDir: string): ReceiptData {
   const resolvedDir = validateReceiptRepo(repoDir);
   const codemap: ExecFileSyncOptionsWithStringEncoding = {
     cwd: resolvedDir,
@@ -146,9 +146,11 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
       `codemap diagnostics --json: ${ajv2020.errorsText(validateDiagnostics.errors)}`,
     );
   }
-  const owners: unknown = JSON.parse(execFileSync(CODEMAP_BIN, ["owners", "--json"], codemap));
-  if (!validateOwnership(owners)) {
-    throw new Error(`codemap owners --json: ${ajv2020.errorsText(validateOwnership.errors)}`);
+  const owners = ownershipOf(resolvedDir);
+  if (!map.coverage_complete || !diag.coverage_complete || diag.truncated) {
+    throw new Error(
+      "Cannot generate a repository receipt from incomplete diagnostics or index coverage",
+    );
   }
   const topHub = map.files[0];
   let topImpact: ImpactOutput | null = null;
@@ -159,6 +161,7 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
     if (!validateImpact(impact)) {
       throw new Error(`codemap impact --json: ${ajv2020.errorsText(validateImpact.errors)}`);
     }
+    if (!impact.coverage_complete) throw new Error("Incomplete top hub impact coverage");
     topImpact = impact;
   }
   const queryMs = Math.round(performance.now() - t0);
@@ -220,7 +223,7 @@ function collectLiveReceipt(repoDir: string): ReceiptData {
         ? {
             path: topHub.path,
             dependents: topImpact.total_dependents,
-            tests: topImpact.tests.length,
+            tests: topImpact.total_tests,
           }
         : null,
     coupling: topCoupling

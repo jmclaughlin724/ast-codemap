@@ -9,22 +9,14 @@ import {
   ListToolsResultSchema,
   ToolSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { MAX_OUTPUT_BYTES, REPO_ROOT } from "./generated-inputs.mts";
-import { ajv2020 } from "./validators.mts";
+import { MAX_OUTPUT_BYTES, REPO_ROOT, VERIFICATION_BIN } from "./generated-inputs.mts";
+import type { CheckEditsOutput } from "../docs/_generated/types/check_edits.output.schema.ts";
+import { ajv2020, validateDiagnostics, validateSyncHookOutput } from "./validators.mts";
 
 const execFileAsync = promisify(execFile);
-const INSPECTOR = "@modelcontextprotocol/inspector@2.18.0";
-const INSPECTOR_BIN = join(
-  REPO_ROOT,
-  "node_modules",
-  ".bin",
-  process.platform === "win32" ? "mcp-inspector.cmd" : "mcp-inspector",
-);
-const ENV_BIN = process.env["CODEMAP_BIN"];
-const CODEMAP =
-  ENV_BIN !== undefined && ENV_BIN !== ""
-    ? ENV_BIN
-    : join(REPO_ROOT, "target", "release", "codemap");
+const INSPECTOR = "@modelcontextprotocol/inspector";
+const INSPECTOR_BIN = join(REPO_ROOT, "node_modules", ".bin", "mcp-inspector");
+const CODEMAP = process.env["CODEMAP_BIN"] || VERIFICATION_BIN;
 const TOOLS_DIR = join(REPO_ROOT, "docs", "_generated", "tools");
 const REQUIRED_ARGUMENTS = new Map([
   ["path", "src/graph.rs"],
@@ -47,9 +39,7 @@ const EXTRA_TOOL_ARGUMENTS = new Map<string, readonly string[]>([
 
 if (!existsSync(CODEMAP)) {
   throw new Error(
-    ENV_BIN !== undefined && ENV_BIN !== ""
-      ? `${CODEMAP} is missing (set by CODEMAP_BIN)`
-      : `${CODEMAP} is missing; run cargo build --release --locked`,
+    `${CODEMAP} is missing. Run release verification or set CODEMAP_BIN to the checked build.`,
   );
 }
 
@@ -152,11 +142,38 @@ const results = await Promise.all(
     if (call.data.structuredContent === undefined) {
       return `${name}: the result has no structuredContent`;
     }
-    const validateOutput = ajv2020.compile(
-      typeof output === "object" && output !== null ? output : {},
-    );
-    if (!validateOutput(call.data.structuredContent)) {
-      return `${name}: structuredContent fails its output schema: ${ajv2020.errorsText(validateOutput.errors)}`;
+    if (typeof output !== "object" || output === null || Array.isArray(output)) {
+      return `${name}: expected an object output schema`;
+    }
+    const result: unknown = call.data.structuredContent;
+    if (name === "check_edits") {
+      const validateCheck = ajv2020.compile<CheckEditsOutput>(output);
+      if (!validateCheck(result) || !result.ok || result.diagnostics.length !== 0) {
+        return `${name}: rejected working tree ${JSON.stringify(result)}`;
+      }
+    } else if (name === "diagnostics") {
+      if (
+        !validateDiagnostics(result) ||
+        result.truncated ||
+        !result.coverage_complete ||
+        Object.values(result.totals).some((total) => total !== 0)
+      ) {
+        return `${name}: incomplete or failing diagnostics ${JSON.stringify(result)}`;
+      }
+    } else {
+      const validateOutput = ajv2020.compile(output);
+      if (!validateOutput(result)) {
+        return `${name}: structuredContent fails its output schema: ${ajv2020.errorsText(validateOutput.errors)}`;
+      }
+      if (
+        name === "hook_evaluate" &&
+        (!validateSyncHookOutput(result) ||
+          result.continue === false ||
+          result.decision === "block" ||
+          result.hookSpecificOutput?.hookEventName !== "SessionStart")
+      ) {
+        return `${name}: invalid session decision ${JSON.stringify(result)}`;
+      }
     }
     console.log(`${name}: valid through ${INSPECTOR}`);
     return null;

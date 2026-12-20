@@ -19,7 +19,7 @@ Apply these on `https://github.com/jmclaughlin724/ast-codemap` before launching:
 
 ## 2. Homebrew Tap (`jmclaughlin724/homebrew-tap`)
 
-Create a public repository `jmclaughlin724/homebrew-tap` containing `Formula/ast-codemap.rb` (and symlink `Aliases/codemap -> ../Formula/ast-codemap.rb`), allowing macOS & Linux developers to run:
+Create a public repository `jmclaughlin724/homebrew-tap` containing `Formula/ast-codemap.rb` (and symlink `Aliases/codemap -> ../Formula/ast-codemap.rb`), allowing Mac developers to run:
 
 ```bash
 brew install jmclaughlin724/tap/ast-codemap
@@ -41,24 +41,14 @@ class AstCodemap < Formula
   version "0.5.5"
   license "MIT"
 
-  on_macos do
-    if Hardware::CPU.arm?
-      url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-apple-darwin.tar.gz"
-      sha256 "<SHA256 from v0.5.5 SHA256SUMS>"
-    else
-      url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-apple-darwin.tar.gz"
-      sha256 "<SHA256 from v0.5.5 SHA256SUMS>"
-    end
-  end
+  depends_on :macos
 
-  on_linux do
-    if Hardware::CPU.arm?
-      url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "<SHA256 from v0.5.5 SHA256SUMS>"
-    else
-      url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "<SHA256 from v0.5.5 SHA256SUMS>"
-    end
+  if Hardware::CPU.arm?
+    url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-apple-darwin.tar.gz"
+    sha256 "<Apple Silicon SHA256 from v0.5.5 SHA256SUMS>"
+  else
+    url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-apple-darwin.tar.gz"
+    sha256 "<Intel SHA256 from v0.5.5 SHA256SUMS>"
   end
 
   def install

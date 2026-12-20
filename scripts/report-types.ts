@@ -1,6 +1,7 @@
 export type AgentId = "claude" | "codex" | "antigravity" | "hermes";
 export type TaskId = "blast_radius" | "package_map" | "symbol_lookup";
 export type RunMode = "default" | "codemap";
+export const runModes: readonly RunMode[] = ["default", "codemap"];
 
 export interface RunStep {
   elapsed_ms: number;
@@ -17,6 +18,12 @@ export interface CodemapBinary {
 
 export interface RunMetrics {
   agent: AgentId;
+  cli_version?: string | undefined;
+  started_at?: string | undefined;
+  completed_at?: string | undefined;
+  result_is_error?: boolean | undefined;
+  result_ms?: number | undefined;
+  stream_closed_ms?: number | undefined;
   mode: RunMode;
   task: TaskId;
   model?: string | undefined;

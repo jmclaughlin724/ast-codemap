@@ -194,6 +194,7 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;
     let _: IndexOutput = f.json(&["index"])?;
+    let content = "import { query } from \"../db/query\";\nimport { gone } from \"./missing\";\nimport { n } from \"./nope\";\nexport const view = [query, gone, n];\n";
     let input = PostToolUseHookInput {
         agent_id: None,
         agent_type: None,
@@ -208,7 +209,7 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
         prompt_id: None,
         session_id: "s1".to_string(),
         tool_input: serde_json::to_value(FileWriteInput {
-            content: String::new(),
+            content: content.into(),
             file_path: root.join("src/ui/view.ts").display().to_string(),
         })?,
         tool_name: "Write".to_string(),
@@ -216,10 +217,7 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
         tool_use_id: "u1".to_string(),
         transcript_path: "/t".to_string(),
     };
-    f.write(
-        "src/ui/view.ts",
-        "import { query } from \"../db/query\";\nimport { gone } from \"./missing\";\nimport { n } from \"./nope\";\nexport const view = [query, gone, n];\n",
-    )?;
+    f.write("src/ui/view.ts", content)?;
     let out = f
         .claude_hook("post-edit", &input)?
         .ok_or_else(|| anyhow!("missing post-edit output"))?;
@@ -238,8 +236,8 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
     if context.contains("./missing") || context.contains("boundary") {
         bail!("pre-existing problems should not be re-reported: {context}");
     }
-    if f.claude_hook("post-edit", &input)?.is_some() {
-        bail!("nothing new on second post-edit run");
+    if f.claude_hook("post-edit", &input)?.is_none() {
+        bail!("an unrepaired write passed on the next turn");
     }
     Ok(())
 }
@@ -339,8 +337,10 @@ fn post_edit_shell_deltas_preexisting_indirections() -> Result<()> {
         "src/from_shell.ts",
         "export { query } from \"./db/query\";\nexport const extra = 1;\n",
     )?;
-    if let Some(out) = f.claude_hook("post-edit", &input("shell-indirection-2"))? {
-        bail!("pre-existing shell-written re-export was reported again: {out:?}");
+    if f.claude_hook("post-edit", &input("shell-indirection-2"))?
+        .is_none()
+    {
+        bail!("a shell edit kept an unrepaired re-export");
     }
     Ok(())
 }
@@ -456,8 +456,151 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     };
     let fixed = "import { query } from \"../db/query\";\nimport { gone } from \"./missing\";\nexport const view = [query, gone];\n";
 
+    let db = root.join(format!(
+        ".codemap/index-v{}.sqlite3",
+        codemap::store::SCHEMA_VERSION
+    ));
+    let connection = rusqlite::Connection::open(db)?;
+    connection.execute_batch(
+        "CREATE TRIGGER interrupt_publication BEFORE INSERT ON meta
+         WHEN NEW.key = 'pending_findings' BEGIN SELECT RAISE(ABORT, 'interrupted publication'); END;"
+    )?;
     f.write("src/ui/view.ts", &with("./nope"))?;
+    let failed = f.codemap(&["index"], "")?;
+    if failed.status.success()
+        || !String::from_utf8_lossy(&failed.stderr).contains("interrupted publication")
+    {
+        bail!("failed publication did not stop the index");
+    }
+    connection.execute_batch("DROP TRIGGER interrupt_publication")?;
     let _: IndexOutput = f.json(&["index"])?;
+    let mut input: PostToolUseHookInput = serde_json::from_value(input)?;
+    let mut write: FileWriteInput = serde_json::from_value(input.tool_input)?;
+    write.content = with("./nope");
+    input.tool_input = serde_json::to_value(&write)?;
+    let mut foreign = input.clone();
+    foreign.session_id = "foreign".into();
+    foreign.tool_use_id = "foreign-write".into();
+    let mut control: FileWriteInput = serde_json::from_value(foreign.tool_input)?;
+    control.file_path = "src/control.ts".into();
+    control.content.clear();
+    f.write(&control.file_path, &control.content)?;
+    foreign.tool_input = serde_json::to_value(control)?;
+    if f.claude_hook("post-edit", &foreign)?.is_some() {
+        bail!("a different writer inherited a pending diagnostic");
+    }
+    let mut read = foreign.clone();
+    read.tool_name = "Bash".into();
+    let mut bash = codemap::generated::claude_code_tools::BashInput {
+        command: String::new(),
+        allowed_domains: Vec::new(),
+        dangerously_disable_sandbox: None,
+        description: None,
+        run_in_background: None,
+        timeout: None,
+    };
+    for command in [
+        "pwd",
+        "git status",
+        "git status -s",
+        "git status --short",
+        "git status --porcelain",
+        "git diff",
+        "git diff --stat",
+        "git diff -U1 HEAD -- src",
+        "git -C . diff --unified=0 -- src",
+        "git -C . status --short",
+        "git diff --cached --name-only -- src/control.ts",
+        "cat src/control.ts",
+    ] {
+        read.tool_use_id = format!("foreign-{command}");
+        bash.command = command.into();
+        read.tool_input = serde_json::to_value(&bash)?;
+        if f.claude_hook("post-edit", &read)?.is_some() {
+            bail!("foreign {command} received an unclaimed finding");
+        }
+    }
+    for command in [
+        "git diff --output=src/report",
+        "git diff -U1 --output src/report",
+    ] {
+        read.tool_use_id = format!("write-{command}");
+        bash.command = command.into();
+        read.tool_input = serde_json::to_value(&bash)?;
+        if !f
+            .claude_hook("post-edit", &read)?
+            .and_then(|reply| reply.reason)
+            .is_some_and(|reason| reason.contains("cannot attribute"))
+        {
+            bail!("{command} was treated as a read");
+        }
+    }
+    bash.command = "git diff --stat && sh ./change-files".into();
+    read.tool_input = serde_json::to_value(&bash)?;
+    read.tool_use_id = "status-and-mutation".into();
+    if !f
+        .claude_hook("post-edit", &read)?
+        .and_then(|reply| reply.reason)
+        .is_some_and(|reason| reason.contains("cannot attribute"))
+    {
+        bail!("a read-only prefix masked an opaque shell command");
+    }
+    bash.command = "git status --short && sh ./change-files".into();
+    read.tool_input = serde_json::to_value(&bash)?;
+    if !f
+        .claude_hook("post-edit", &read)?
+        .and_then(|reply| reply.reason)
+        .is_some_and(|reason| reason.contains("cannot attribute"))
+    {
+        bail!("status masked an opaque shell command");
+    }
+    read.tool_input = serde_json::to_value(std::collections::BTreeMap::from([("title", "Test")]))?;
+    for name in [
+        "mcp__github__create_issue",
+        "mcp__codex_apps__github_create_issue",
+    ] {
+        read.tool_name = name.into();
+        read.tool_use_id = format!("foreign-{name}");
+        if f.claude_hook("post-edit", &read)?.is_some() {
+            bail!("a remote issue received an unclaimed finding");
+        }
+    }
+    read.tool_name = "mcp__other__create_issue".into();
+    read.tool_use_id = "ambiguous-issue".into();
+    if !f
+        .claude_hook("post-edit", &read)?
+        .and_then(|reply| reply.reason)
+        .is_some_and(|reason| reason.contains("cannot attribute"))
+    {
+        bail!("an unknown server inherited GitHub's classification");
+    }
+    read.tool_name = "mcp__oxcgen__oxcgen_inspect".into();
+    read.tool_use_id = "foreign-inspect".into();
+    read.tool_input = serde_json::to_value(std::collections::BTreeMap::from([("kind", "doctor")]))?;
+    if f.claude_hook("post-edit", &read)?.is_some() {
+        bail!("foreign inspection received an unclaimed finding");
+    }
+    let mut opaque = input.clone();
+    opaque.tool_name = "mcp__codemod__run".into();
+    opaque.tool_input = serde_json::Value::Object(serde_json::Map::new());
+    let response = f.claude_hook("post-edit", &opaque)?;
+    if !serde_json::to_string(&response)?.contains("cannot attribute") {
+        bail!("an opaque operation consumed or ignored unclaimed changes");
+    }
+    connection.execute_batch(
+        "CREATE TRIGGER interrupt_receipt BEFORE INSERT ON meta
+         WHEN NEW.key = 'finding_receipts' BEGIN SELECT RAISE(ABORT, 'interrupted receipt'); END;",
+    )?;
+    let failed = f.codemap(
+        &["hook", "--agent", "claude", "post-edit"],
+        &serde_json::to_string(&input)?,
+    )?;
+    if failed.status.success()
+        || !String::from_utf8_lossy(&failed.stderr).contains("interrupted receipt")
+    {
+        bail!("failed receipt write must not acknowledge the edit");
+    }
+    connection.execute_batch("DROP TRIGGER interrupt_receipt")?;
     let Some(out) = f.claude_hook("post-edit", &input)? else {
         bail!("an index run before the hook hid the newly introduced unresolved import");
     };
@@ -467,11 +610,66 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     {
         bail!("expected only the introduced finding: {text}");
     }
-    if let Some(out) = f.claude_hook("post-edit", &input)? {
-        bail!("a reported finding was reported again: {out:?}");
+    if f.claude_hook("post-edit", &input)?.is_none() {
+        bail!("a delivered but unrepaired finding disappeared");
+    }
+    if f.claude_hook("post-edit", &foreign)?.is_some() {
+        bail!("a foreign event after delivery received the writer's finding");
+    }
+    opaque.tool_use_id = "next-turn".into();
+    if f.claude_hook("post-edit", &opaque)?.is_none() {
+        bail!("a later turn lost the owner's unresolved finding");
     }
 
+    let mut replacement = input.clone();
+    replacement.session_id = "replacement".into();
+    replacement.tool_use_id = "same-path".into();
+    write.content = with("./next");
+    replacement.tool_input = serde_json::to_value(&write)?;
+    f.write("src/ui/view.ts", &write.content)?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let stale = f.claude_hook("post-edit", &input)?;
+    if !stale
+        .and_then(|reply| reply.reason)
+        .is_some_and(|reason| reason.contains("cannot attribute") && !reason.contains("./next"))
+    {
+        bail!("an earlier writer claimed bytes from a later operation");
+    }
+    let mut path_only = input.clone();
+    path_only.tool_name = "mcp__editor__modify_file".into();
+    path_only.tool_input = serde_json::to_value(std::collections::BTreeMap::from([(
+        "path",
+        "src/ui/view.ts",
+    )]))?;
+    for writer in ["path-only-a", "path-only-b"] {
+        path_only.session_id = writer.into();
+        path_only.tool_use_id = writer.into();
+        if !f
+            .claude_hook("post-edit", &path_only)?
+            .and_then(|r| r.reason)
+            .is_some_and(|reason| reason.contains("cannot attribute") && reason.contains("./next"))
+        {
+            bail!("a path-only callback hid or claimed a concurrent edit");
+        }
+    }
+    let response = serde_json::to_string(&f.claude_hook("post-edit", &replacement)?)?;
+    if !response.contains("./next") || response.contains("./nope") {
+        bail!("the replacement writer inherited a stale finding: {response}");
+    }
+    if f.claude_hook("post-edit", &opaque)?.is_some() {
+        bail!("the previous owner retained a receipt for different bytes");
+    }
+    if f.claude_hook("post-edit", &foreign)?.is_some() {
+        bail!("writer-first delivery leaked to the control");
+    }
+    opaque.session_id = replacement.session_id;
+    if f.claude_hook("post-edit", &opaque)?.is_none() {
+        bail!("the replacement writer lost the finding");
+    }
     f.write("src/ui/view.ts", fixed)?;
+    if f.claude_hook("post-edit", &opaque)?.is_some() {
+        bail!("the repaired bytes still blocked their writer");
+    }
     let _: IndexOutput = f.json(&["index"])?;
     f.write("src/ui/view.ts", &with("./other"))?;
     let _: IndexOutput = f.json(&["index"])?;

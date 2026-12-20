@@ -9,13 +9,13 @@ import {
   ANTIGRAVITY_ISOLATION_SETTINGS,
   CLAUDE_BENCH_DISALLOWED_TOOLS,
   CLAUDE_READONLY_ALLOWED_TOOLS,
-  DEFAULT_BENCH_AGENTS,
   EXTRA_GIT_EXCLUDES,
   antigravityPluginDir,
   assertAntigravityInitTools,
   assertAntigravityPluginState,
   buildHermesProfileConfig,
   cleanupBenchPluginDirs,
+  codemapBinary,
   isAntigravityCodemapToolCall,
   sanitizeHostPaths,
   stageAntigravityPlugin,
@@ -23,8 +23,36 @@ import {
   stageHermesPlugin,
   summarizeAgent,
 } from "./bench-headless-agents.mts";
-import { REPO_ROOT } from "./generated-inputs.mts";
+import { REPO_ROOT, readPluginVersion } from "./generated-inputs.mts";
+import { EXPECTED_BENCH_AGENTS } from "./release.mts";
 import { validateAntigravityPlugin } from "./validators.mts";
+
+void test("a replaced benchmark executable fails before it can run", () => {
+  const dir = mkdtempSync(join(tmpdir(), "codemap-bench-identity-"));
+  try {
+    const file = join(dir, "codemap");
+    writeFileSync(file, "#!/bin/sh\necho 'codemap 0.0.0'\n", { mode: 0o700 });
+    assert.throws(
+      () => codemapBinary(file),
+      (error: unknown) => error instanceof Error && error.message.includes("executable version"),
+    );
+    writeFileSync(file, `#!/bin/sh\necho 'codemap ${readPluginVersion()}'\n`);
+    const identity = codemapBinary(file);
+    assert.deepEqual(codemapBinary(file, identity), identity);
+    writeFileSync(file, "#!/bin/sh\nexit 42\n");
+    assert.throws(
+      () => codemapBinary(file, identity),
+      (error: unknown) => error instanceof Error && error.message.includes("digest changed"),
+    );
+    writeFileSync(file, `#!/bin/sh\necho 'codemap ${readPluginVersion()}'\nprintf ' ' >> "$0"\n`);
+    assert.throws(
+      () => codemapBinary(file),
+      (error: unknown) => error instanceof Error && error.message.includes("digest changed"),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 void test("antigravity benchmark stages under .agents/plugins/ast-codemap and cleans up", () => {
   const dir = mkdtempSync(join(tmpdir(), "codemap-bench-stage-"));
@@ -274,7 +302,7 @@ void test("hermes benchmark stages isolated native plugin and codex stages hooks
     assert.equal(defaultCfg.includes("enabled: []"), true);
     assert.equal(codemapCfg.includes("mcp_servers: {}"), true);
     assert.equal(codemapCfg.includes("- ast-codemap"), true);
-    assert.deepEqual(DEFAULT_BENCH_AGENTS, ["claude", "antigravity", "hermes"]);
+    assert.deepEqual(EXPECTED_BENCH_AGENTS, ["claude", "antigravity", "hermes"]);
     assert.equal(ANTIGRAVITY_ISOLATION_SETTINGS.includes("mcp(ast-grep/*)"), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });

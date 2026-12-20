@@ -1,5 +1,14 @@
-import { execFileSync } from "node:child_process";
-import { globSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  globSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { strictEqual } from "node:assert/strict";
@@ -50,6 +59,100 @@ import {
   validateSyncHookOutput,
   validateTsrsTsconfig,
 } from "./validators.mts";
+
+void test("the npm lock and installed Oxcgen verify the same Apple Silicon release", () => {
+  const manifest: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
+  if (!validateNpmPackageManifest(manifest))
+    throw new Error(JSON.stringify(validateNpmPackageManifest.errors));
+  const version = manifest.devDependencies?.["oxcgen"];
+  strictEqual(version, "0.7.5");
+  for (const option of [["--package-lock-only"], []]) {
+    const tree = execFileSync(
+      "npm",
+      ["ls", ...option, "--all", "--json", "oxcgen", "oxcgen-darwin-arm64"],
+      {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+      },
+    );
+    const versions = execFileSync(
+      "jq",
+      ["-er", '.dependencies.oxcgen | .version, .dependencies["oxcgen-darwin-arm64"].version'],
+      { input: tree, encoding: "utf8" },
+    );
+    strictEqual(versions, `${version}\n${version}\n`, tree);
+  }
+  const reported = execFileSync(join(REPO_ROOT, "node_modules/.bin/oxcgen"), ["--version"], {
+    encoding: "utf8",
+  });
+  strictEqual(reported.trim(), `oxcgen ${version} (native-rust)`);
+});
+
+void test("Hermes forwards the host turn on both sides of the call", () => {
+  const payloads = execFileSync(
+    "python3",
+    [
+      "-c",
+      [
+        "import ast, sys",
+        "tree = ast.parse(sys.stdin.read())",
+        "register = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'register')",
+        "for callback in register.body:",
+        "    if not isinstance(callback, ast.FunctionDef) or callback.name not in ('_pre_tool_call', '_transform_tool_result'):",
+        "        continue",
+        "    for statement in ast.walk(callback):",
+        "        if isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name) and statement.target.id == 'payload':",
+        "            for key, value in zip(statement.value.keys, statement.value.values, strict=True):",
+        "                if isinstance(key, ast.Constant) and key.value == 'turn_id':",
+        "                    print(callback.name, ast.unparse(value))",
+      ].join("\n"),
+    ],
+    { input: readFileSync(join(REPO_ROOT, "hermes/ast-codemap/__init__.py")), encoding: "utf8" },
+  );
+  strictEqual(
+    payloads.trim(),
+    "_pre_tool_call str(kwargs.get('turn_id') or '')\n_transform_tool_result str(kwargs.get('turn_id') or '')",
+  );
+});
+
+void test("Codex uses one Oxcgen plugin and its verifier refuses a missing executable from a nested directory", () => {
+  const project = parse(readFileSync(join(REPO_ROOT, ".codex/config.toml"), "utf8"));
+  const plugins = objectEntries(project["plugins"]);
+  strictEqual(objectEntries(plugins?.get("oxcgen@oxcgen"))?.get("enabled"), true);
+  strictEqual(objectEntries(project["mcp_servers"])?.has("oxcgen") ?? false, false);
+  const plugin = join(REPO_ROOT, "node_modules/oxcgen/codex/oxcgen");
+  const manifest: unknown = JSON.parse(readFileSync(join(plugin, "hooks/hooks.json"), "utf8"));
+  if (!validateCodexPluginHooks(manifest))
+    throw new Error(ajvDraft07.errorsText(validateCodexPluginHooks.errors));
+  const root = mkdtempSync(join(tmpdir(), "codemap-codex-"));
+  try {
+    const cwd = join(root, "project", "nested");
+    mkdirSync(cwd, { recursive: true });
+    cpSync(join(REPO_ROOT, ".oxlintrc.json"), join(root, "project/.oxlintrc.json"));
+    cpSync(join(plugin, "run-oxcgen.sh"), join(root, "run-oxcgen.sh"));
+    for (const groups of [manifest.hooks.PreToolUse, manifest.hooks.PostToolUse]) {
+      if (!groups?.length) throw new Error("missing verification hooks");
+      for (const group of groups) {
+        if (!group.hooks?.length) throw new Error("empty verification hook");
+        for (const entry of group.hooks) {
+          if (entry.type !== "command") throw new Error("expected a native verifier command");
+          strictEqual(entry.onFailure, "block");
+          const result = spawnSync("/bin/sh", ["-c", entry.command], {
+            cwd,
+            env: { PLUGIN_ROOT: root, HOME: root, PATH: "/usr/bin:/bin" },
+            encoding: "utf8",
+            input: "",
+          });
+          strictEqual(result.status, 127, result.stderr);
+          strictEqual(result.stderr.includes("native binary not found"), true);
+        }
+      }
+    }
+    strictEqual(existsSync(join(REPO_ROOT, ".codex/hooks.json")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 function objectEntries(value: unknown): Map<string, unknown> | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {

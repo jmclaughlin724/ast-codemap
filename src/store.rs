@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     path::Path,
     time::{Duration, Instant},
 };
@@ -13,6 +14,43 @@ use crate::repo::Lang;
 
 pub const SCHEMA_VERSION: u32 = 12;
 const BUSY_TIMEOUT_SECS: u64 = 30;
+
+pub(crate) fn dispatch_directory() -> Result<Option<std::path::PathBuf>> {
+    let executable = std::env::current_exe()?.canonicalize()?;
+    if let Some(root) = executable.parent().and_then(Path::parent)
+        && root.ends_with("verified-tools")
+    {
+        return Ok(Some(root.join("dispatch")));
+    }
+    Ok(std::env::var_os("CODEMAP_DISPATCH_DIR").map(std::path::PathBuf::from))
+}
+
+pub(crate) fn claim_dispatch(dir: &Path, identity: &[u8]) -> Result<std::fs::File> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+
+    if !dir.is_absolute() || !dir.symlink_metadata()?.is_dir() {
+        bail!("invalid dispatch directory");
+    }
+    let mut key = String::from("codemap-");
+    for byte in Sha256::digest(identity) {
+        std::fmt::Write::write_fmt(&mut key, format_args!("{byte:02x}"))?;
+    }
+    let path = dir.join(&key);
+    let mut file = match std::fs::File::create_new(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            std::fs::File::create_new(path.with_extension("duplicate"))?.sync_all()?;
+            bail!("duplicate or interrupted hook dispatch: {key}");
+        }
+        Err(error) => return Err(error.into()),
+    };
+    file.write_all(identity)?;
+    writeln!(file)?;
+    file.sync_all()?;
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(file)
+}
 
 pub fn acquire_file_lock(path: &Path) -> Result<std::fs::File> {
     let file =
@@ -217,6 +255,32 @@ fn immutable_file_uri(path: &Path) -> Result<String> {
     Ok(encoded)
 }
 
+const FINDING_RECEIPTS: &str = "finding_receipts";
+
+pub(crate) fn load_finding_receipts(
+    conn: &Connection,
+    receipts: &mut BTreeMap<String, ([u8; 32], String, String)>,
+) -> Result<()> {
+    match get_meta(conn, FINDING_RECEIPTS)? {
+        Some(json) => {
+            *receipts = serde_json::from_str(&json).context("reading finding receipts")?
+        }
+        None => receipts.clear(),
+    }
+    Ok(())
+}
+
+pub(crate) fn save_finding_receipts(
+    tx: &Transaction<'_>,
+    receipts: &BTreeMap<String, ([u8; 32], String, String)>,
+) -> Result<()> {
+    if receipts.is_empty() {
+        delete_meta(tx, FINDING_RECEIPTS)
+    } else {
+        set_meta(tx, FINDING_RECEIPTS, &serde_json::to_string(receipts)?)
+    }
+}
+
 pub fn get_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
@@ -319,6 +383,42 @@ mod tests {
     use super::{ImportKind, Store, get_meta, set_meta};
     use crate::repo::Lang;
     use anyhow::bail;
+    use strum::IntoEnumIterator;
+
+    #[test]
+    fn docs_edge_kinds_are_current() -> Result<()> {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/_generated/_edge-kinds.md");
+        let kinds = |load_time: bool| {
+            ImportKind::iter()
+                .filter(|kind| kind.is_load_time() == load_time)
+                .map(|kind| format!("`{kind}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let expected = format!(
+            "An edge's `kind` is one of these. Load-time kinds, which can form an import cycle: {}. Other kinds, which cannot: {}.\n",
+            kinds(true),
+            kinds(false)
+        );
+        match std::fs::read_to_string(&path) {
+            Ok(text) if text == expected => return Ok(()),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        if std::env::var_os("CODEMAP_UPDATE_DOCS").is_none() {
+            bail!(
+                "stale {}. Run CODEMAP_UPDATE_DOCS=1 cargo test --lib --locked docs_edge_kinds_are_current",
+                path.display()
+            );
+        }
+        std::fs::create_dir_all(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/_generated"),
+        )?;
+        std::fs::write(path, expected)?;
+        Ok(())
+    }
 
     #[test]
     fn open_creates_schema_and_round_trips_enums() -> Result<()> {

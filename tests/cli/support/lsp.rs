@@ -19,7 +19,7 @@ use tower_lsp_server::gen_lsp_types::Uri;
 pub struct LspClient {
     child: Child,
     stdin: Option<ChildStdin>,
-    messages: mpsc::Receiver<serde_json::Value>,
+    messages: mpsc::Receiver<Result<serde_json::Value>>,
 }
 
 impl LspClient {
@@ -40,8 +40,14 @@ impl LspClient {
         );
         let (tx, messages) = mpsc::channel();
         std::thread::spawn(move || {
-            while let Ok(message) = read_lsp_message(&mut stdout) {
-                if tx.send(message).is_err() {
+            loop {
+                let message = match stdout.fill_buf() {
+                    Ok([]) => break,
+                    Ok(_) => read_lsp_message(&mut stdout),
+                    Err(error) => Err(error.into()),
+                };
+                let failed = message.is_err();
+                if tx.send(message).is_err() || failed {
                     break;
                 }
             }
@@ -89,7 +95,7 @@ impl LspClient {
             let message = self
                 .messages
                 .recv_timeout(Duration::from_secs(120))
-                .context("codemap lsp sent no matching message within 120 s")?;
+                .context("codemap lsp sent no matching message within 120 s")??;
             if matches(&message) {
                 return Ok(message);
             }
@@ -148,7 +154,7 @@ impl LspClient {
         let mut rest = Vec::new();
         loop {
             match self.messages.recv_timeout(Duration::from_secs(120)) {
-                Ok(message) => rest.push(message),
+                Ok(message) => rest.push(message?),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok((status, rest)),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     bail!("the output of codemap lsp did not end within 120 s of its exit")
@@ -160,8 +166,12 @@ impl LspClient {
 
 impl Drop for LspClient {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Err(error) = self.child.kill() {
+            eprintln!("stopping LSP child failed: {error}");
+        }
+        if let Err(error) = self.child.wait() {
+            eprintln!("waiting for LSP child failed: {error}");
+        }
     }
 }
 

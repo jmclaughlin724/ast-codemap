@@ -139,6 +139,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "sha2",
  "strum",
  "syn 3.0.10",
  "tokio",

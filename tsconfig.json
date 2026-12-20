@@ -6,7 +6,7 @@
     "jsx": "preserve",
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true,
-    "skipLibCheck": true,
+    "skipLibCheck": false,
     "types": ["node"],
     "strict": true,
     "noImplicitAny": true,

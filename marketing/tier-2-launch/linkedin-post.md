@@ -38,7 +38,7 @@ We headlessly A/B benchmarked 3 coding agents on `grafana/grafana`:
 What matters most for engineering teams:
 1. Push, not just pull: `PreToolUse` hooks warn agents of blast radius, covering tests, `CODEOWNERS`, and historically coupled `.sql`/config files *before* they edit.
 2. Live architectural gates: `PostToolUse` and `codemap lsp` catch newly introduced broken imports and `.codemap.toml` `[[boundaries]]` violations right on edit/save, while GitHub Actions CI (`codemap diagnostics`) enforces zero load-time import cycles (ignoring TypeScript's `import type` edges), broken imports, and boundary violations.
-3. Enterprise-safe by design: fully local, zero cloud indexing, `#![forbid(unsafe_code)]`, SHA-256-verified binaries for macOS and Linux.
+3. Enterprise-safe by design: fully local, zero cloud indexing, `#![forbid(unsafe_code)]`, SHA-256-verified binaries for Apple Silicon and Intel Macs.
 
 Swipe through the 4 slides for the benchmark breakdown — repo & full reproducible harness link in the first comment.
 

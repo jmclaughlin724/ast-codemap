@@ -117,10 +117,22 @@
         "cwd": {
           "type": "string"
         },
+        "task_id": {
+          "type": "string"
+        },
         "session_id": {
           "type": "string"
         },
-        "task_id": {
+        "tool_call_id": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": "string"
+        },
+        "api_request_id": {
+          "type": "string"
+        },
+        "conversation_id": {
           "type": "string"
         },
         "tool_name": {
@@ -159,10 +171,22 @@
         "cwd": {
           "type": "string"
         },
+        "task_id": {
+          "type": "string"
+        },
         "session_id": {
           "type": "string"
         },
-        "task_id": {
+        "tool_call_id": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": "string"
+        },
+        "api_request_id": {
+          "type": "string"
+        },
+        "conversation_id": {
           "type": "string"
         },
         "tool_name": {

@@ -35,12 +35,15 @@ fuzz_target!(|src: &str| {
     STATE.with(|state| {
         let mut worker = state.worker.borrow_mut();
         for (lang, file) in FILES {
-            let _ = tags::extract(
-                lang,
-                &state.root.join(file),
-                src,
-                &state.configs,
-                &mut worker,
+            common::or_exit(
+                tags::extract(
+                    lang,
+                    &state.root.join(file),
+                    src,
+                    &state.configs,
+                    &mut worker,
+                ),
+                "extracting the fuzz input",
             );
         }
     });

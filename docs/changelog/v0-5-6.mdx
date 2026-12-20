@@ -1,0 +1,26 @@
+---
+title: 0.5.6
+description: Preserve local scratch files and Claude permissions, retain unreadable Antigravity diagnostics and check JavaScript edits.
+type: changelog
+draft: true
+date: "2026-12-19T00:00:00Z"
+changelog:
+  version: 0.5.6
+  category: Improvements
+---
+
+Git hooks reject staged scratch paths and leave other sessions’ files in place. Regenerating hook registrations preserves project permissions. Post-edit linting covers JavaScript and JSX. Antigravity stores concurrent findings separately and exposes unreadable records for repair.
+
+The Codex configuration uses the installed Oxcgen plugin for both hooks and MCP. Confirm the plugin’s trust state before relying on verification. The dependency audit and the verification gate use the same project installation of Oxcgen.
+
+Repository queries now report index coverage, list totals, omitted rows and a `next_cursor` for continuation. Project information identifies the effective private or shared configuration. Proposed edits accept null content for deletion and reject collisions. The MCP server marks lifecycle dispatch as stateful because it can update finding receipts.
+
+The dependency audit parses Astro components with the Astro compiler and checks the declarations loaded by tsrs. The Hermes plugin reads its session directory from the public plugin context. File resolution and index metadata failures now reach the caller.
+
+The launcher checks the selected binary’s version and binds its SHA-256 receipt to the executable it will run. The plugin checks accept an explicit `CODEMAP_BIN` so they can exercise a rebuilt candidate directly.
+
+A shell command can name one file and run a generator that edits another. The post-edit hook checks both. A stale callback cannot claim another writer’s diagnostics, and a read-only Git diff leaves them pending. Hermes forwards the turn ID on both sides of a tool call.
+
+When a proposal removes a file, Codemap resolves its callers again. An import of `./old` can keep working after a move from `old.ts` to `old/index.ts`. The repository receipt now reads the strongest co-change even when the first ownership page contains only files.
+
+The CLI, installer and four plugin launchers now support macOS on Apple Silicon and Intel. Release checks require exactly those two archives. Oxcgen stays at 0.7.5 and runs on Apple Silicon.

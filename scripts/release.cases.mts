@@ -1,21 +1,30 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   mkdirSync,
+  mkdtempDisposableSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
+import { resolveSettings } from "@anthropic-ai/claude-agent-sdk";
 import { Octokit } from "@octokit/rest";
+import { isSeq, parseDocument } from "yaml";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import { REPO_ROOT } from "./generated-inputs.mts";
 import {
+  EXPECTED_BENCH_AGENTS,
+  EXPECTED_BENCH_TASKS,
   VERIFY_NPM_SCRIPTS,
   assertClaudePluginVersions,
   assertInstalledAgyVersions,
@@ -35,7 +44,7 @@ import {
   verifyStagedDocsAndChangelog,
   waitForWorkflowRun,
 } from "./release.mts";
-import { validateServerRegistry } from "./validators.mts";
+import { validateBenchReport, validateServerRegistry } from "./validators.mts";
 import type {
   AgentBenchSummary,
   AgentId,
@@ -50,6 +59,12 @@ function sampleRun(agent: AgentId, mode: "default" | "codemap", task: TaskId): R
     agent,
     mode,
     task,
+    cli_version: "1.0.0",
+    started_at: "2026-12-10T23:59:59Z",
+    completed_at: "2026-12-11T00:00:00Z",
+    result_is_error: false,
+    result_ms: 900,
+    stream_closed_ms: 990,
     total_tokens: 150,
     fresh_tokens: 50,
     fresh_input_tokens: 30,
@@ -109,7 +124,7 @@ function sampleBenchReport(): BenchReport {
     },
     codemap: {
       version: "codemap 0.4.0",
-      sha256: "0000",
+      sha256: "0".repeat(64),
     },
     tasks: [
       { id: "blast_radius", label: "Blast Radius", short: "01" },
@@ -497,11 +512,94 @@ void test("both marketplaces use unpinned local plugin paths with no ref or sha"
 
 void test("verifyBenchmarks validates committed snapshot invariants and verifyFreshBenchmarks enforces fresh-capture completeness", () => {
   const valid = sampleBenchReport();
+  if (valid.codemap === undefined) throw new Error("Missing executable in the benchmark fixture");
+  const expectedDigest = valid.codemap.sha256;
+  for (const agentId of EXPECTED_BENCH_AGENTS) {
+    const agent = valid.agents[agentId];
+    if (agent === undefined) throw new Error("Missing agent in the benchmark fixture");
+    for (const taskId of EXPECTED_BENCH_TASKS) {
+      const pair = agent.tasks[taskId];
+      if (pair === undefined) throw new Error("Missing task in the benchmark fixture");
+      if (!pair.default || !pair.codemap) throw new Error(`Missing run for ${agentId}/${taskId}`);
+      pair.codemap.codemap = structuredClone(valid.codemap);
+    }
+  }
   assert.doesNotThrow(() => {
     verifyBenchmarks("0.4.0", valid, SAMPLE_WIDGETS);
     verifyBenchmarks("0.5.0", valid, SAMPLE_WIDGETS);
-    verifyFreshBenchmarks("0.4.0", valid, SAMPLE_WIDGETS);
+    verifyFreshBenchmarks("0.4.0", expectedDigest, valid, SAMPLE_WIDGETS);
   });
+
+  if (!validateBenchReport(valid)) {
+    throw new Error(`Invalid benchmark fixture: ${JSON.stringify(validateBenchReport.errors)}`);
+  }
+  const failedSdk = structuredClone(valid);
+  const sdkRun = failedSdk.agents.claude?.tasks.symbol_lookup?.codemap;
+  if (!sdkRun) throw new Error("Missing SDK fixture");
+  sdkRun.result_is_error = true;
+  assert.throws(
+    () => verifyFreshBenchmarks("0.4.0", expectedDigest, failedSdk, SAMPLE_WIDGETS),
+    (err: unknown) => err instanceof Error && err.message.includes("SDK result"),
+  );
+  const missingAgent = structuredClone(valid);
+  delete missingAgent.agents.hermes;
+  assert.throws(
+    () => verifyFreshBenchmarks("0.4.0", expectedDigest, missingAgent, SAMPLE_WIDGETS),
+    (err: unknown) => err instanceof Error && err.message.includes("agents.hermes is missing"),
+  );
+  const missingTask = structuredClone(valid);
+  if (missingTask.agents.claude === undefined) throw new Error("Missing Claude fixture");
+  delete missingTask.agents.claude.tasks.package_map;
+  assert.throws(
+    () => verifyFreshBenchmarks("0.4.0", expectedDigest, missingTask, SAMPLE_WIDGETS),
+    (err: unknown) =>
+      err instanceof Error && err.message.includes("agents.claude.tasks.package_map is missing"),
+  );
+  assert.throws(
+    () => verifyFreshBenchmarks("0.4.0", "f".repeat(64), valid, SAMPLE_WIDGETS),
+    (err: unknown) => err instanceof Error && err.message.includes("requested executable SHA-256"),
+  );
+  const invalidDate = structuredClone(valid);
+  invalidDate.generated_at = "invalid";
+  assert.throws(
+    () => verifyFreshBenchmarks("0.4.0", expectedDigest, invalidDate, SAMPLE_WIDGETS),
+    (err: unknown) => err instanceof Error && err.message.includes("generation timestamp"),
+  );
+  const retained = structuredClone(valid);
+  const oldRun = retained.agents.hermes?.tasks.package_map?.codemap;
+  assert.ok(oldRun?.codemap);
+  oldRun.codemap.sha256 = "1".repeat(64);
+  assert.throws(
+    () => verifyFreshBenchmarks("0.4.0", expectedDigest, retained, SAMPLE_WIDGETS),
+    (error: unknown) =>
+      error instanceof Error &&
+      error.message.includes("hermes.tasks.package_map.codemap: executable"),
+  );
+  oldRun.codemap.sha256 = valid.codemap.sha256;
+  oldRun.codemap.version = "codemap 0.3.9";
+  assert.throws(
+    () => verifyFreshBenchmarks("0.4.0", expectedDigest, retained, SAMPLE_WIDGETS),
+    (error: unknown) => error instanceof Error && error.message.includes("executable version"),
+  );
+  delete oldRun.codemap;
+  assert.throws(
+    () => verifyFreshBenchmarks("0.4.0", expectedDigest, retained, SAMPLE_WIDGETS),
+    (error: unknown) => error instanceof Error && error.message.includes("SHA-256"),
+  );
+  const mixed = structuredClone(valid);
+  const baseline = mixed.agents.claude?.tasks.symbol_lookup?.default;
+  assert.ok(baseline);
+  baseline.stream_closed_ms = 100;
+  baseline.cli_version = "older";
+  baseline.task = "package_map";
+  assert.throws(
+    () => verifyFreshBenchmarks("0.4.0", expectedDigest, mixed, SAMPLE_WIDGETS),
+    (error: unknown) =>
+      error instanceof Error &&
+      error.message.includes("stream closure") &&
+      error.message.includes("CLI version") &&
+      error.message.includes("run identity"),
+  );
 
   const historicalQuota = sampleBenchReport();
   if (historicalQuota.agents.hermes !== undefined) {
@@ -517,7 +615,7 @@ void test("verifyBenchmarks validates committed snapshot invariants and verifyFr
   });
   assert.throws(
     () => {
-      verifyFreshBenchmarks("0.5.0", historicalQuota, SAMPLE_WIDGETS);
+      verifyFreshBenchmarks("0.5.0", expectedDigest, historicalQuota, SAMPLE_WIDGETS);
     },
     (err: unknown) => err instanceof Error && err.message.includes("quota_limited"),
   );
@@ -550,7 +648,7 @@ void test("verifyBenchmarks validates committed snapshot invariants and verifyFr
   }
   assert.throws(
     () => {
-      verifyFreshBenchmarks("0.4.0", missingGrading, SAMPLE_WIDGETS);
+      verifyFreshBenchmarks("0.4.0", expectedDigest, missingGrading, SAMPLE_WIDGETS);
     },
     (err: unknown) => err instanceof Error && err.message.includes("missing graded_against"),
   );
@@ -559,7 +657,7 @@ void test("verifyBenchmarks validates committed snapshot invariants and verifyFr
   wrongVersion.codemap = { version: "codemap 0.3.9", sha256: "0000" };
   assert.throws(
     () => {
-      verifyFreshBenchmarks("0.4.0", wrongVersion, SAMPLE_WIDGETS);
+      verifyFreshBenchmarks("0.4.0", expectedDigest, wrongVersion, SAMPLE_WIDGETS);
     },
     (err: unknown) => err instanceof Error && err.message.includes("codemap.version"),
   );
@@ -637,6 +735,15 @@ void test("release:verify executes every npm run script gated in .github/workflo
     cmdVerifyBody.includes("verifySelfDiagnostics("),
     "cmdVerify must call verifySelfDiagnostics()",
   );
+  assert.ok(cmdVerifyBody.includes("await VERIFY_TYPED_SCRIPTS.reduce("));
+  assert.ok(cmdVerifyBody.includes("CODEMAP_BIN: VERIFICATION_BIN"));
+  assert.ok(cmdVerifyBody.includes("fileSha256(VERIFICATION_BIN) !== digest"));
+  assert.ok(
+    cmdVerifyBody.includes('["./scripts/check-plugin-hooks.mts", "--offline"], verifiedEnv'),
+  );
+  for (const script of ["lint", "typecheck", "check:deps", "check:oxcgen"]) {
+    assert.equal(VERIFY_NPM_SCRIPTS.filter((name) => name === script).length, 1);
+  }
   assert.ok(
     cmdVerifyBody.includes("VERIFY_PARALLEL_TS_SCRIPTS.map("),
     "cmdVerify must execute every script in VERIFY_PARALLEL_TS_SCRIPTS",
@@ -663,7 +770,11 @@ void test("release:verify executes every npm run script gated in .github/workflo
     cmdVerifyBody.includes("requireHermes: true"),
     "cmdVerify must require hermes validation inside verifyRepositoryFiles",
   );
-  for (const directScript of ["types", "check:hooks", "check:mcp-inspector"]) {
+  for (const script of ["check:hooks", "check:oracles", "check:mcp-inspector"]) {
+    assert.equal(VERIFY_NPM_SCRIPTS.filter((name) => name === script).length, 1);
+    assert.ok(cmdVerifyBody.includes(`["run", "${script}"], verifiedEnv`));
+  }
+  for (const directScript of ["types", "setup:pyright"]) {
     assert.ok(
       cmdVerifyBody.includes(`"${directScript}"`),
       `cmdVerify must invoke npm script "${directScript}"`,
@@ -688,7 +799,7 @@ void test("pre-push hook skips redundantly only on clean matching release stamp,
       const p = join(shimDir, name);
       writeFileSync(
         p,
-        `#!/bin/sh\nprintf '%s %s\\n' ${JSON.stringify(name)} "$*" >> ${JSON.stringify(logFile)}\nexit 0\n`,
+        `#!/bin/sh\nprintf '%s %s\\n' ${JSON.stringify(name)} "$*" >> ${JSON.stringify(logFile)}\nif [ "$*" = "run --silent lint" ]; then sleep 0.1; echo lint-finished >> ${JSON.stringify(logFile)}; if [ -f fail-lint ]; then exit 1; fi; fi\nexit 0\n`,
         "utf8",
       );
       chmodSync(p, 0o755);
@@ -737,7 +848,9 @@ void test("pre-push hook skips redundantly only on clean matching release stamp,
       ...process.env,
       PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
     };
-    const runHook = (stdin: string): string => {
+    mkdirSync(join(repo, ".scratch"), { recursive: true });
+    writeFileSync(join(repo, ".scratch", "foreign.txt"), "another session", "utf8");
+    const runHook = (stdin: string, expectedExit = 0): string => {
       rmSync(logFile, { force: true });
       const res = spawnSync(
         join(repo, ".githooks", "pre-push"),
@@ -749,7 +862,8 @@ void test("pre-push hook skips redundantly only on clean matching release stamp,
           encoding: "utf8",
         },
       );
-      assert.equal(res.status, 0, `pre-push failed: ${res.stdout}${res.stderr}`);
+      assert.equal(res.status, expectedExit, `pre-push: ${res.stdout}${res.stderr}`);
+      assert.equal(readFileSync(join(repo, ".scratch", "foreign.txt"), "utf8"), "another session");
       return readFileSync(logFile, { encoding: "utf8", flag: "a+" });
     };
 
@@ -764,6 +878,25 @@ void test("pre-push hook skips redundantly only on clean matching release stamp,
       "pre-push must not duplicate check:plugin-hooks:manifests outside check:repository",
     );
 
+    writeFileSync(join(repo, "fail-lint"), "broken");
+    const failedLog = runHook("", 1);
+    const pushOrder = failedLog
+      .split("\n")
+      .filter((line) =>
+        [
+          "npm run --silent lint",
+          "lint-finished",
+          "npm run --silent typecheck",
+          "npm run --silent check:oxcgen",
+        ].includes(line),
+      );
+    assert.deepEqual(pushOrder, [
+      "npm run --silent lint",
+      "lint-finished",
+      "npm run --silent typecheck",
+      "npm run --silent check:oxcgen",
+    ]);
+    rmSync(join(repo, "fail-lint"));
     mkdirSync(join(repo, ".blume"), { recursive: true });
     writeFileSync(
       join(repo, ".blume", "release-verified.json"),
@@ -832,6 +965,25 @@ void test("pre-push hook skips redundantly only on clean matching release stamp,
       false,
       `pure Rust push must skip redundant TS/plugin checks: ${rustLog}`,
     );
+    assert.equal(runHook("refs/heads/master truncated\n", 1), "");
+    assert.equal(
+      runHook(
+        `refs/heads/master ${rustHead} refs/heads/master ${baseSha}\nrefs/heads/other ${headSha} refs/heads/other ${baseSha}\n`,
+        1,
+      ),
+      "",
+    );
+    writeFileSync(join(repo, "unclassified.input"), "verify\n");
+    execFileSync("git", ["add", "unclassified.input"], { cwd: repo });
+    execFileSync("git", ["commit", "-q", "-m", "unknown input"], { cwd: repo });
+    const unknownHead = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: repo,
+      encoding: "utf8",
+    }).trim();
+    const unknownLog = runHook(`refs/heads/master ${unknownHead} refs/heads/master ${rustHead}\n`);
+    assert.ok(unknownLog.includes("cargo test --workspace --locked"), unknownLog);
+    assert.ok(unknownLog.includes("npm run --silent check:repository"), unknownLog);
+    assert.ok(unknownLog.includes("blume validate"), unknownLog);
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(shimDir, { recursive: true, force: true });
@@ -973,7 +1125,77 @@ void test("verifyServerRegistryCargoOwnership enforces cargo package version and
   );
 });
 
-void test("release.yml guards push-to-master auto-release, tag-after-build ordering, checkout-free gh release, crates.io 302 redirect, and fast cross-platform builds", () => {
+void test("the installer checks the requested version before replacing the executable", () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-install-"));
+  const stage =
+    process.arch === "arm64" ? "codemap-aarch64-apple-darwin" : "codemap-x86_64-apple-darwin";
+  const archive = `${stage}.tar.gz`;
+  mkdirSync(join(dir.path, stage));
+  const binary = join(dir.path, stage, "codemap");
+  const installed = join(dir.path, "codemap");
+  writeFileSync(installed, "previous");
+  for (const response of ["exit 42", "echo 'codemap 1.0.0'", "echo 'codemap 2.0.0'"]) {
+    writeFileSync(binary, `#!/bin/sh\n${response}\n`, { mode: 0o700 });
+    execFileSync("tar", ["-czf", archive, stage], { cwd: dir.path });
+    const digest = createHash("sha256")
+      .update(readFileSync(join(dir.path, archive)))
+      .digest("hex");
+    writeFileSync(join(dir.path, "SHA256SUMS"), `${digest}  ${archive}\n`);
+    const result = spawnSync("/bin/sh", [join(REPO_ROOT, "scripts/install.sh")], {
+      env: {
+        ...process.env,
+        CODEMAP_VERSION: "v2.0.0",
+        CODEMAP_RELEASE_BASE_URL: pathToFileURL(dir.path).href,
+        CODEMAP_INSTALL_DIR: dir.path,
+      },
+      encoding: "utf8",
+    });
+    if (response === "echo 'codemap 2.0.0'") {
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(readFileSync(installed), readFileSync(binary));
+    } else {
+      assert.equal(result.status, response === "exit 42" ? 42 : 1, result.stderr);
+      assert.equal(readFileSync(installed, "utf8"), "previous");
+    }
+  }
+});
+
+void test("unsupported hosts cannot run an override or activate an installation", () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-platform-"));
+  const probe = join(dir.path, "uname");
+  const roots = [
+    ".",
+    "claude/ast-codemap",
+    "codex/ast-codemap",
+    "antigravity/ast-codemap",
+    "hermes/ast-codemap",
+  ];
+  for (const [system, arch] of [
+    ["Linux", "x86_64"],
+    ["Linux", "aarch64"],
+    ["Darwin", "i386"],
+  ]) {
+    writeFileSync(
+      probe,
+      `#!/bin/sh\ncase "$1" in -s) echo ${system} ;; -m) echo ${arch} ;; *) exit 2 ;; esac\n`,
+      { mode: 0o700 },
+    );
+    for (const script of [
+      ...roots.map((root) => join(root, "scripts/codemap")),
+      "scripts/install.sh",
+    ]) {
+      const result = spawnSync("/bin/sh", [script, "--activate", "invalid"], {
+        cwd: REPO_ROOT,
+        env: { PATH: dir.path, CODEMAP_BIN: "/usr/bin/true", CODEMAP_INSTALL_DIR: dir.path },
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, script);
+      assert.ok(result.stderr.includes(`unsupported platform ${system}:${arch}`), result.stderr);
+    }
+  }
+});
+
+void test("release.yml guards push-to-master auto-release, tag-after-build ordering, checkout-free gh release, crates.io redirects and native Mac builds", () => {
   const releaseYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "release.yml"), "utf8");
   assert.ok(
     releaseYml.includes(
@@ -1027,12 +1249,13 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
     "crates.io README check must follow 302 redirects with curl -L",
   );
   assert.ok(
-    releaseYml.includes("cargo publish --locked --no-verify"),
-    "crates-io publish should use --no-verify after preflight, test, and 4-target builds",
+    releaseYml.split("\n").some((line) => line.trim() === "run: cargo publish --locked"),
+    "crates.io publication must retain Cargo verification and use the lockfile",
   );
+  assert.equal(releaseYml.includes("--no-verify"), false);
   assert.ok(
     releaseYml.includes("defaults:\n      run:\n        shell: bash"),
-    "Cross-OS build job must default run steps to bash",
+    "Native Mac builds must default run steps to bash",
   );
   assert.equal(
     releaseYml.includes("cargo test --locked --target"),
@@ -1043,21 +1266,29 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
     releaseYml.includes("restore-cache: false"),
     "release.yml must disable cache restoration per ADR-0003 supply-chain hardening",
   );
-  assert.equal(
-    releaseYml.includes("macos-15-intel"),
-    false,
-    "release.yml must cross-compile x86_64-apple-darwin on macos-latest instead of legacy macos-15-intel",
+  const release = parseDocument(releaseYml);
+  assert.deepEqual(release.errors, []);
+  const matrix = release.getIn(["jobs", "build", "strategy", "matrix", "include"]);
+  if (!isSeq(matrix)) throw new Error("Missing native build matrix");
+  assert.deepEqual(matrix.toJSON(), [
+    { os: "macos-latest", target: "aarch64-apple-darwin", archive: "tar.gz", smoke_test: true },
+    { os: "macos-15-intel", target: "x86_64-apple-darwin", archive: "tar.gz", smoke_test: true },
+  ]);
+  for (const job of ["test", "crates-io"]) {
+    assert.equal(release.getIn(["jobs", job, "runs-on"]), "macos-latest");
+  }
+  const installers = parseDocument(
+    readFileSync(join(REPO_ROOT, ".github/workflows/installers.yml"), "utf8"),
   );
-  assert.equal(
-    releaseYml.includes("windows-"),
-    false,
-    "release.yml must not run Windows build runners (POSIX macOS and Linux only)",
-  );
+  assert.deepEqual(installers.errors, []);
+  const systems = installers.getIn(["jobs", "install", "strategy", "matrix", "os"]);
+  if (!isSeq(systems)) throw new Error("Missing installer matrix");
+  assert.deepEqual(systems.toJSON(), ["macos-latest", "macos-15-intel"]);
   const cargoToml = readFileSync(join(REPO_ROOT, "Cargo.toml"), "utf8");
   assert.equal(
     cargoToml.includes("codegen-units = 1"),
     false,
-    "Cargo.toml [profile.release] must not pin codegen-units = 1 now that Callgrind resets SQLite DBs cleanly",
+    "Cargo.toml [profile.release] must not pin codegen-units = 1",
   );
   const ciYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8");
   assert.ok(
@@ -1073,7 +1304,8 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
     "ci.yml docs job must invoke blume directly after npm run types instead of repeating npm run types four times",
   );
   assert.ok(
-    ciYml.includes("cache-key: publish-verify-linux"),
+    ciYml.includes("cache-key: publish-verify-macos") &&
+      ciYml.includes("run: cargo publish --dry-run --locked"),
     "ci.yml must isolate cargo publish --dry-run into its own cached parallel package job",
   );
   assert.ok(
@@ -1083,13 +1315,13 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
   assert.equal(
     ciYml.includes("binary-checks:"),
     false,
-    "ci.yml must run Linux binary checks inside Rust (ubuntu-latest) without a downstream artifact hop",
+    "ci.yml must run binary checks in the native Rust job",
   );
-  assert.equal(
-    ciYml.includes("windows-"),
-    false,
-    "ci.yml must not run Windows runners (POSIX macOS and Linux only)",
-  );
+  const ci = parseDocument(ciYml);
+  assert.deepEqual(ci.errors, []);
+  for (const job of ["rust", "package", "msrv", "ts", "policy", "docs"]) {
+    assert.equal(ci.getIn(["jobs", job, "runs-on"]), "macos-latest", job);
+  }
   assert.ok(
     ciYml.includes("shared-key: msrv-${{ steps.msrv.outputs.toolchain }}"),
     "ci.yml msrv job must cache directly under its declared rust-version toolchain instead of restoring the stable toolchain cache",
@@ -1104,13 +1336,14 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
     docsYml.includes('      - "docs/**"'),
     "docs.yml push trigger must filter on docs-relevant paths to avoid redundant deploys on non-docs commits",
   );
-  const instructionsYml = readFileSync(
-    join(REPO_ROOT, ".github", "workflows", "instructions.yml"),
+  const benchmarksYml = readFileSync(
+    join(REPO_ROOT, ".github", "workflows", "benchmarks.yml"),
     "utf8",
   );
   assert.ok(
-    instructionsYml.includes("gungraun-master-"),
-    "instructions.yml must cache and reuse the master Gungraun baseline on PRs",
+    benchmarksYml.includes("--save-baseline base") &&
+      benchmarksYml.includes("--baseline base --noise-threshold 0.05"),
+    "benchmarks.yml must compare the PR to its base on the same Mac",
   );
   const fuzzYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "fuzz.yml"), "utf8");
   assert.ok(
@@ -1171,6 +1404,17 @@ void test("dogfood:sync enforces fail-closed version checks across hosts and nev
     { id: "ast-codemap@ast-codemap", version: "0.5.1", enabled: true },
     { id: "oxcgen@oxcgen", version: "0.6.0", enabled: true },
   ];
+  assert.throws(
+    () =>
+      assertClaudePluginVersions(
+        [
+          { id: "ast-codemap@ast-codemap", scope: "user", version: "0.5.5", enabled: true },
+          { id: "ast-codemap@ast-codemap", scope: "project", version: "0.5.4", enabled: true },
+        ],
+        [{ id: "ast-codemap@ast-codemap", version: "0.5.5" }],
+      ),
+    (err: unknown) => err instanceof Error && err.message.includes("installed version is 0.5.4"),
+  );
   assertClaudePluginVersions(claudePlugins, [
     { id: "ast-codemap@ast-codemap", version: "0.5.1" },
     { id: "oxcgen@oxcgen", version: "0.6.0" },
@@ -1224,6 +1468,9 @@ void test("dogfood:sync enforces fail-closed version checks across hosts and nev
   assert.equal(codexMarketplaceAction(codexMarketplaces, "missing"), "add");
 
   const releaseScript = readFileSync(join(REPO_ROOT, "scripts", "release.mts"), "utf8");
+  assert.equal(releaseScript.includes("oxcgen@latest"), false);
+  assert.ok(releaseScript.includes("const oxcgenVersion = packageJson.devDependencies.oxcgen"));
+  assert.ok(releaseScript.includes('["plugin", "list", "--marketplace", name, "--json"]'));
   assert.equal(
     releaseScript.includes('"node_modules", "oxcgen"'),
     false,
@@ -1349,6 +1596,31 @@ void test("verifyStagedDocsAndChangelog enforces Blume changelog updates, draft 
   }
 });
 
+void test("regenerating the project hooks twice preserves unrelated settings and project denials", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "codemap-settings-"));
+  try {
+    cpSync(join(REPO_ROOT, ".claude/hooks"), join(dir, ".claude/hooks"), { recursive: true });
+    for (const directory of ["node_modules", "scripts", "schemas"]) {
+      symlinkSync(join(REPO_ROOT, directory), join(dir, directory), "dir");
+    }
+    const file = join(dir, ".claude/settings.json");
+    copyFileSync(join(REPO_ROOT, ".claude/settings.json"), file);
+    const previous = readFileSync(file, "utf8");
+    for (const pass of [1, 2]) {
+      execFileSync(process.execPath, [".claude/hooks/generate.mts", "--write-settings"], {
+        cwd: dir,
+      });
+      assert.equal(readFileSync(file, "utf8"), previous, `pass ${pass}`);
+    }
+    const { sources } = await resolveSettings({ cwd: dir, settingSources: ["project"] });
+    const project = sources.find((source) => source.source === "project")?.settings;
+    assert.ok(project?.permissions?.deny?.includes("Read(/.env.local)"));
+    assert.equal(project?.hooks?.["PostToolUse"]?.length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 void test("pre-commit hook gates staged Blume docs, changelog, generated types, and .scratch exclusions", () => {
   const repo = mkdtempSync(join(tmpdir(), "codemap-pre-commit-"));
   const shimDir = mkdtempSync(join(tmpdir(), "codemap-pre-commit-shims-"));
@@ -1358,7 +1630,7 @@ void test("pre-commit hook gates staged Blume docs, changelog, generated types, 
       const p = join(shimDir, name);
       writeFileSync(
         p,
-        `#!/bin/sh\nprintf '%s %s\\n' ${JSON.stringify(name)} "$*" >> ${JSON.stringify(logFile)}\nexit 0\n`,
+        `#!/bin/sh\nprintf '%s %s\\n' ${JSON.stringify(name)} "$*" >> ${JSON.stringify(logFile)}\nif [ "$*" = "run --silent lint" ]; then sleep 0.1; echo lint-finished >> ${JSON.stringify(logFile)}; if [ -f fail-lint ]; then exit 1; fi; fi\nexit 0\n`,
         "utf8",
       );
       chmodSync(p, 0o755);
@@ -1402,6 +1674,7 @@ void test("pre-commit hook gates staged Blume docs, changelog, generated types, 
     const scratchRes = runPreCommit();
     assert.equal(scratchRes.status, 1, "pre-commit must reject staged .scratch/ files");
     assert.ok(scratchRes.stderr.includes(".scratch/"));
+    assert.equal(readFileSync(join(repo, ".scratch", "tmp.txt"), "utf8"), "x\n");
     execFileSync("git", ["reset", "-q"], { cwd: repo });
 
     mkdirSync(join(repo, "src"), { recursive: true });
@@ -1442,6 +1715,17 @@ void test("pre-commit hook gates staged Blume docs, changelog, generated types, 
     const compRes = runPreCommit();
     assert.equal(compRes.status, 0, compRes.stderr);
     assert.ok(compRes.log.includes("npx --no-install blume check --isolated"), compRes.log);
+    writeFileSync(join(repo, "fail-lint"), "broken");
+    const failed = runPreCommit();
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.deepEqual(
+      failed.log
+        .split("\n")
+        .filter((line) =>
+          ["npm run --silent lint", "lint-finished", "npm run --silent typecheck"].includes(line),
+        ),
+      ["npm run --silent lint", "lint-finished", "npm run --silent typecheck"],
+    );
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(shimDir, { recursive: true, force: true });

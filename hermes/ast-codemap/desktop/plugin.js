@@ -9,14 +9,6 @@ import {
 } from "@hermes/plugin-sdk";
 import { jsx, jsxs } from "react/jsx-runtime";
 
-function countList(obj, key) {
-  if (!obj || typeof obj !== "object") {
-    return 0;
-  }
-  const value = obj[key];
-  return Array.isArray(value) ? value.length : 0;
-}
-
 function CodemapPane() {
   const cwd = useValue(host.state.cwd);
   const repo = typeof cwd === "string" ? cwd : "";
@@ -34,10 +26,11 @@ function CodemapPane() {
   });
 
   const diag = diagQuery.data;
-  const cycles = countList(diag, "import_cycles");
-  const boundaries = countList(diag, "boundary_violations");
-  const unresolved = countList(diag, "unresolved_imports");
-  const unparsed = countList(diag, "unparsed_files");
+  const totals = diag?.totals;
+  const cycles = totals?.import_cycles ?? "—";
+  const boundaries = totals?.boundary_violations ?? "—";
+  const unresolved = totals?.unresolved_imports ?? "—";
+  const unparsed = totals?.unparsed_files ?? "—";
   const files = mapQuery.data && Array.isArray(mapQuery.data.files) ? mapQuery.data.files : [];
 
   return jsxs("div", {
@@ -60,6 +53,13 @@ function CodemapPane() {
           }),
         ],
       }),
+      diag?.coverage_complete === true
+        ? null
+        : jsx("div", {
+            children:
+              (diag?.error ?? diag?.index_notes?.join(" ")) ||
+              "Index coverage incomplete or unavailable",
+          }),
       jsxs("div", {
         className: "grid grid-cols-2 gap-1.5",
         children: [
@@ -80,7 +80,12 @@ function CodemapPane() {
           files.length === 0
             ? jsx("div", {
                 style: { color: "var(--ui-text-quaternary)" },
-                children: mapQuery.isLoading ? "Indexing repository..." : "No indexed hubs",
+                children: mapQuery.isLoading
+                  ? "Indexing repository..."
+                  : (mapQuery.data?.error ??
+                    (mapQuery.data?.coverage_complete === true && mapQuery.data?.truncated === false
+                      ? "No indexed hubs"
+                      : "Hub results incomplete or unavailable")),
               })
             : files.map((file) =>
                 jsxs(
@@ -115,20 +120,26 @@ function CodemapStatusChip() {
   });
 
   const diag = diagQuery.data;
-  const total =
-    countList(diag, "import_cycles") +
-    countList(diag, "boundary_violations") +
-    countList(diag, "unresolved_imports") +
-    countList(diag, "unparsed_files");
+  const counts = Object.values(diag?.totals ?? {});
+  const complete =
+    diagQuery.isSuccess &&
+    diag?.coverage_complete === true &&
+    counts.length > 0 &&
+    counts.every((n) => Number.isSafeInteger(n) && n >= 0);
+  const total = counts.reduce((sum, n) => sum + n, 0);
 
   return jsx("button", {
     type: "button",
     className: "px-1.5 text-[0.6875rem]",
-    style: { color: total > 0 ? "var(--ui-accent)" : "var(--ui-text-tertiary)" },
+    style: { color: !complete || total > 0 ? "var(--ui-accent)" : "var(--ui-text-tertiary)" },
     onClick: () => {
       void queryClient.invalidateQueries({ queryKey: ["ast-codemap"] });
     },
-    children: total > 0 ? `codemap: ${String(total)} issues` : "codemap: ok",
+    children: !complete
+      ? "codemap: incomplete"
+      : total > 0
+        ? `codemap: ${String(total)} issues`
+        : "codemap: ok",
   });
 }
 

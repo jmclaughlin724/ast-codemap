@@ -14,11 +14,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKHookResponseMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
-import { MAX_OUTPUT_BYTES, REPO_ROOT } from "./generated-inputs.mts";
+import { MAX_OUTPUT_BYTES, REPO_ROOT, SOURCE_BIN, readPluginVersion } from "./generated-inputs.mts";
 import {
   ajvDraft07,
   validateAntigravityHooksManifest,
@@ -697,17 +697,20 @@ const { values } = parseArgs({
   strict: true,
 });
 
-const codemapBin = join(REPO_ROOT, "target", "release", "codemap");
-runOfflineManifestChecks(codemapBin);
+const version = execFileSync(SOURCE_BIN, ["--version"], { encoding: "utf8" }).trim();
+if (version !== `codemap ${readPluginVersion()}`) {
+  throw new Error(`Unexpected Codemap executable at ${SOURCE_BIN}: ${version}`);
+}
+runOfflineManifestChecks(SOURCE_BIN);
 
 if (!values.offline) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !AGENT_ENV_KEYS.has(key)),
   );
-  env["PATH"] = `${join(REPO_ROOT, "target", "release")}${delimiter}${process.env["PATH"] ?? ""}`;
-  env["CODEMAP_BIN"] = codemapBin;
+  env["PATH"] = `${dirname(SOURCE_BIN)}${delimiter}${process.env["PATH"] ?? ""}`;
+  env["CODEMAP_BIN"] = SOURCE_BIN;
   await runLiveClaudeChecks(env);
   if (values.antigravity) {
-    await runLiveAntigravityChecks(codemapBin, env);
+    await runLiveAntigravityChecks(SOURCE_BIN, env);
   }
 }

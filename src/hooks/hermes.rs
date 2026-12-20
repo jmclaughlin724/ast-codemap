@@ -211,7 +211,22 @@ pub(crate) fn run(
                 },
                 Configured::Repo(repo) => {
                     let mut store = Store::open(&repo.db_path)?;
-                    let outcome = evaluate_post_edit(&repo, &mut store, ex, &intent.targets)?;
+                    let outcome = evaluate_post_edit(
+                        &repo,
+                        &mut store,
+                        ex,
+                        &intent,
+                        (
+                            HookAgent::Hermes,
+                            input
+                                .session_id
+                                .as_deref()
+                                .filter(|id| *id != "default")
+                                .unwrap_or(""),
+                            input.tool_call_id.as_deref().unwrap_or(""),
+                        ),
+                        !intent.read_only && intent.direct_file.is_none(),
+                    )?;
                     HermesPostToolCallOutput {
                         additional_context: None,
                         block_reason: outcome.block_reason,

@@ -51,6 +51,7 @@ impl std::fmt::Display for IntentProblem {
 
 #[derive(Default)]
 pub struct WriteIntent {
+    pub read_only: bool,
     pub direct_file: Option<PathBuf>,
     pub targets: Vec<PathBuf>,
     pub removed_paths: Vec<PathBuf>,
@@ -210,22 +211,22 @@ fn resolve_codex_path(
     cwd: &str,
     workspace_cwd: Option<&str>,
     rel: &str,
-) -> PathBuf {
+) -> Result<PathBuf> {
     let from_cwd = Path::new(cwd).join(rel);
     if let Some(repo) = repo {
-        if repo.relative_or_uncreated(&from_cwd).is_some() {
-            return from_cwd;
+        if repo.relative_or_uncreated(&from_cwd)?.is_some() {
+            return Ok(from_cwd);
         }
         if let Some(ws) = workspace_cwd
             && !ws.is_empty()
         {
             let from_ws = Path::new(ws).join(rel);
-            if repo.relative_or_uncreated(&from_ws).is_some() {
-                return from_ws;
+            if repo.relative_or_uncreated(&from_ws)?.is_some() {
+                return Ok(from_ws);
             }
         }
     }
-    from_cwd
+    Ok(from_cwd)
 }
 
 fn resolve_codex_candidate(
@@ -233,20 +234,20 @@ fn resolve_codex_candidate(
     cwd: &str,
     workspace_cwd: Option<&str>,
     path: PathBuf,
-) -> PathBuf {
-    if repo.relative_or_uncreated(&path).is_some() {
-        return path;
+) -> Result<PathBuf> {
+    if repo.relative_or_uncreated(&path)?.is_some() {
+        return Ok(path);
     }
     if let Ok(rel) = path.strip_prefix(cwd)
         && let Some(ws) = workspace_cwd
         && !ws.is_empty()
     {
         let from_ws = Path::new(ws).join(rel);
-        if repo.relative_or_uncreated(&from_ws).is_some() {
-            return from_ws;
+        if repo.relative_or_uncreated(&from_ws)?.is_some() {
+            return Ok(from_ws);
         }
     }
-    path
+    Ok(path)
 }
 
 pub fn resolve_codex_candidates(
@@ -254,12 +255,13 @@ pub fn resolve_codex_candidates(
     cwd: &str,
     workspace_cwd: Option<&str>,
     candidates: Vec<PathBuf>,
-) -> Vec<PathBuf> {
-    dedup_paths(
+) -> Result<Vec<PathBuf>> {
+    Ok(dedup_paths(
         candidates
             .into_iter()
-            .map(|path| resolve_codex_candidate(repo, cwd, workspace_cwd, path)),
-    )
+            .map(|path| resolve_codex_candidate(repo, cwd, workspace_cwd, path))
+            .collect::<Result<Vec<_>>>()?,
+    ))
 }
 
 #[cfg(test)]
@@ -315,7 +317,7 @@ pub fn apply_patch_write_intent(
         match node.data.as_str() {
             "add_hunk" => {
                 if let Some(rel) = first_filename(node) {
-                    let abs = resolve_codex_path(repo, cwd, workspace_cwd, &rel);
+                    let abs = resolve_codex_path(repo, cwd, workspace_cwd, &rel)?;
                     intent.targets.push(abs.clone());
                     if compute_contents {
                         let mut added_lines = Vec::new();
@@ -359,7 +361,7 @@ pub fn apply_patch_write_intent(
             }
             "delete_hunk" => {
                 if let Some(rel) = first_filename(node) {
-                    let abs = resolve_codex_path(repo, cwd, workspace_cwd, &rel);
+                    let abs = resolve_codex_path(repo, cwd, workspace_cwd, &rel)?;
                     intent.targets.push(abs.clone());
                     intent.removed_paths.push(abs);
                 }
@@ -379,11 +381,11 @@ pub fn apply_patch_write_intent(
                     }
                 }
                 if let Some(rel) = src_rel {
-                    let src_abs = resolve_codex_path(repo, cwd, workspace_cwd, &rel);
+                    let src_abs = resolve_codex_path(repo, cwd, workspace_cwd, &rel)?;
                     intent.targets.push(src_abs.clone());
                     let dst_abs = match move_rel {
                         Some(m) => {
-                            let dest = resolve_codex_path(repo, cwd, workspace_cwd, &m);
+                            let dest = resolve_codex_path(repo, cwd, workspace_cwd, &m)?;
                             intent.targets.push(dest.clone());
                             intent.removed_paths.push(src_abs.clone());
                             dest
@@ -488,14 +490,11 @@ pub fn claude_write_intent(
             let decoded: FileWriteInput = serde_json::from_value(tool_input.clone())?;
             let path = Path::new(cwd).join(&decoded.file_path);
             Ok(WriteIntent {
+                read_only: false,
                 direct_file: Some(path.clone()),
                 targets: vec![path.clone()],
                 removed_paths: Vec::new(),
-                proposed_contents: if compute_contents {
-                    vec![(path, decoded.content)]
-                } else {
-                    Vec::new()
-                },
+                proposed_contents: vec![(path, decoded.content)],
                 problems: Vec::new(),
             })
         }
@@ -503,6 +502,7 @@ pub fn claude_write_intent(
             let decoded: FileEditInput = serde_json::from_value(tool_input.clone())?;
             let path = Path::new(cwd).join(&decoded.file_path);
             let mut intent = WriteIntent {
+                read_only: false,
                 direct_file: Some(path.clone()),
                 targets: vec![path.clone()],
                 removed_paths: Vec::new(),
@@ -550,6 +550,7 @@ pub fn claude_write_intent(
             let decoded: NotebookEditInput = serde_json::from_value(tool_input.clone())?;
             let path = Path::new(cwd).join(&decoded.notebook_path);
             Ok(WriteIntent {
+                read_only: false,
                 direct_file: Some(path.clone()),
                 targets: vec![path],
                 removed_paths: Vec::new(),
@@ -561,6 +562,7 @@ pub fn claude_write_intent(
             let decoded: BashInput = serde_json::from_value(tool_input.clone())?;
             let shell = shell_write_analysis(cwd, &decoded.command)?;
             Ok(WriteIntent {
+                read_only: shell.read_only,
                 direct_file: None,
                 targets: shell.targets,
                 removed_paths: shell.removed_paths,
@@ -580,6 +582,7 @@ pub fn claude_write_intent(
             let decoded: BashInput = serde_json::from_value(tool_input.clone())?;
             let shell = powershell_write_analysis(cwd, &decoded.command)?;
             Ok(WriteIntent {
+                read_only: shell.read_only,
                 direct_file: None,
                 targets: shell.targets,
                 removed_paths: shell.removed_paths,
@@ -601,6 +604,7 @@ pub fn claude_write_intent(
                 Some(cmd) => {
                     let shell = shell_write_analysis(cwd, cmd)?;
                     Ok(WriteIntent {
+                        read_only: shell.read_only,
                         direct_file: None,
                         targets: shell.targets,
                         removed_paths: shell.removed_paths,
@@ -623,9 +627,10 @@ pub fn claude_write_intent(
         name if name.starts_with("mcp__") => {
             let mcp = mcp_write_analysis(cwd, None, name, tool_input, compute_contents)?;
             Ok(WriteIntent {
+                read_only: mcp.read_only,
                 direct_file: None,
                 targets: mcp.targets,
-                removed_paths: Vec::new(),
+                removed_paths: mcp.removed_paths,
                 proposed_contents: mcp.proposed_contents,
                 problems: Vec::new(),
             })
@@ -650,11 +655,11 @@ pub fn codex_write_intent(
             let decoded: CodexBashToolInput = serde_json::from_value(tool_input.clone())?;
             let shell = shell_write_analysis(cwd, &decoded.command)?;
             let targets = match repo {
-                Some(r) => resolve_codex_candidates(r, cwd, workspace_cwd, shell.targets),
+                Some(r) => resolve_codex_candidates(r, cwd, workspace_cwd, shell.targets)?,
                 None => shell.targets,
             };
             let removed_paths = match repo {
-                Some(r) => resolve_codex_candidates(r, cwd, workspace_cwd, shell.removed_paths),
+                Some(r) => resolve_codex_candidates(r, cwd, workspace_cwd, shell.removed_paths)?,
                 None => shell.removed_paths,
             };
             let proposed_contents = if compute_contents {
@@ -663,16 +668,17 @@ pub fn codex_write_intent(
                     .into_iter()
                     .map(|(p, c)| {
                         let resolved = match repo {
-                            Some(r) => resolve_codex_candidate(r, cwd, workspace_cwd, p),
+                            Some(r) => resolve_codex_candidate(r, cwd, workspace_cwd, p)?,
                             None => p,
                         };
-                        (resolved, c)
+                        Ok((resolved, c))
                     })
-                    .collect()
+                    .collect::<Result<Vec<_>>>()?
             } else {
                 Vec::new()
             };
             Ok(WriteIntent {
+                read_only: shell.read_only,
                 direct_file: None,
                 targets,
                 removed_paths,
@@ -687,27 +693,28 @@ pub fn codex_write_intent(
         name if name.starts_with("mcp__") => {
             let mcp = mcp_write_analysis(cwd, None, name, tool_input, compute_contents)?;
             let targets = match repo {
-                Some(r) => resolve_codex_candidates(r, cwd, workspace_cwd, mcp.targets),
+                Some(r) => resolve_codex_candidates(r, cwd, workspace_cwd, mcp.targets)?,
                 None => mcp.targets,
             };
-            let proposed_contents = if compute_contents {
-                mcp.proposed_contents
-                    .into_iter()
-                    .map(|(p, c)| {
-                        let resolved = match repo {
-                            Some(r) => resolve_codex_candidate(r, cwd, workspace_cwd, p),
-                            None => p,
-                        };
-                        (resolved, c)
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let proposed_contents = mcp
+                .proposed_contents
+                .into_iter()
+                .map(|(p, c)| {
+                    let resolved = match repo {
+                        Some(r) => resolve_codex_candidate(r, cwd, workspace_cwd, p)?,
+                        None => p,
+                    };
+                    Ok((resolved, c))
+                })
+                .collect::<Result<Vec<_>>>()?;
             Ok(WriteIntent {
+                read_only: mcp.read_only,
                 direct_file: None,
                 targets,
-                removed_paths: Vec::new(),
+                removed_paths: match repo {
+                    Some(r) => resolve_codex_candidates(r, cwd, workspace_cwd, mcp.removed_paths)?,
+                    None => mcp.removed_paths,
+                },
                 proposed_contents,
                 problems: Vec::new(),
             })
@@ -738,7 +745,9 @@ pub fn antigravity_write_intent(
             let decoded: AntigravityWriteFileArgs = serde_json::from_value(args)?;
             let file = Path::new(cwd).join(&decoded.path);
             let mut proposed_contents = Vec::new();
-            if compute_contents && (file.is_absolute() || !cwd.is_empty()) {
+            if decoded.append != Some(true)
+                || (compute_contents && (file.is_absolute() || !cwd.is_empty()))
+            {
                 let proposed = if decoded.append == Some(true) {
                     let existing = read_existing_for_append(&file)?;
                     format!("{existing}{}", decoded.content)
@@ -748,6 +757,7 @@ pub fn antigravity_write_intent(
                 proposed_contents.push((file.clone(), proposed));
             }
             Ok(WriteIntent {
+                read_only: false,
                 direct_file: Some(file.clone()),
                 targets: vec![file],
                 removed_paths: Vec::new(),
@@ -759,6 +769,7 @@ pub fn antigravity_write_intent(
             let decoded: AntigravityEditFileArgs = serde_json::from_value(args)?;
             let file = Path::new(cwd).join(&decoded.path);
             let mut intent = WriteIntent {
+                read_only: false,
                 direct_file: Some(file.clone()),
                 targets: vec![file.clone()],
                 removed_paths: Vec::new(),
@@ -824,6 +835,7 @@ pub fn antigravity_write_intent(
             let decoded: AntigravityRunCommandArgs = serde_json::from_value(args)?;
             let shell = shell_write_analysis(cwd, &decoded.command_line)?;
             Ok(WriteIntent {
+                read_only: shell.read_only,
                 direct_file: None,
                 targets: shell.targets,
                 removed_paths: shell.removed_paths,
@@ -856,9 +868,10 @@ pub fn antigravity_write_intent(
                 compute_contents,
             )?;
             Ok(WriteIntent {
+                read_only: mcp.read_only,
                 direct_file: None,
                 targets: mcp.targets,
-                removed_paths: Vec::new(),
+                removed_paths: mcp.removed_paths,
                 proposed_contents: mcp.proposed_contents,
                 problems: Vec::new(),
             })
@@ -866,9 +879,10 @@ pub fn antigravity_write_intent(
         name if name.starts_with("mcp_") => {
             let mcp = mcp_write_analysis(cwd, None, name, &args, compute_contents)?;
             Ok(WriteIntent {
+                read_only: mcp.read_only,
                 direct_file: None,
                 targets: mcp.targets,
-                removed_paths: Vec::new(),
+                removed_paths: mcp.removed_paths,
                 proposed_contents: mcp.proposed_contents,
                 problems: Vec::new(),
             })
@@ -888,14 +902,11 @@ pub fn hermes_write_intent(
             let decoded: HermesWriteFileArgs = serde_json::from_value(args.clone())?;
             let path = Path::new(cwd).join(&decoded.path);
             Ok(WriteIntent {
+                read_only: false,
                 direct_file: Some(path.clone()),
                 targets: vec![path.clone()],
                 removed_paths: Vec::new(),
-                proposed_contents: if compute_contents {
-                    vec![(path, decoded.content)]
-                } else {
-                    Vec::new()
-                },
+                proposed_contents: vec![(path, decoded.content)],
                 problems: Vec::new(),
             })
         }
@@ -917,6 +928,7 @@ pub fn hermes_write_intent(
             };
             let path = Path::new(cwd).join(raw_path);
             let mut intent = WriteIntent {
+                read_only: false,
                 direct_file: Some(path.clone()),
                 targets: vec![path.clone()],
                 removed_paths: Vec::new(),
@@ -979,6 +991,7 @@ pub fn hermes_write_intent(
                 .unwrap_or(cwd);
             let shell = shell_write_analysis(effective_cwd, &decoded.command)?;
             Ok(WriteIntent {
+                read_only: shell.read_only,
                 direct_file: None,
                 targets: shell.targets,
                 removed_paths: shell.removed_paths,
@@ -998,6 +1011,7 @@ pub fn hermes_write_intent(
             let decoded: HermesExecuteCodeArgs = serde_json::from_value(args.clone())?;
             let py = python_write_analysis(cwd, &decoded.code)?;
             Ok(WriteIntent {
+                read_only: false,
                 direct_file: None,
                 targets: py.targets,
                 removed_paths: py.removed_paths,
@@ -1015,9 +1029,10 @@ pub fn hermes_write_intent(
         {
             let mcp = mcp_write_analysis(cwd, None, name, args, compute_contents)?;
             Ok(WriteIntent {
+                read_only: mcp.read_only,
                 direct_file: None,
                 targets: mcp.targets,
-                removed_paths: Vec::new(),
+                removed_paths: mcp.removed_paths,
                 proposed_contents: mcp.proposed_contents,
                 problems: Vec::new(),
             })

@@ -1,10 +1,9 @@
 use std::{
     io::{self, Read, Write},
-    path::{Path, PathBuf},
     process::ExitCode,
 };
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use clap::Parser;
 use codemap::{
     cli::{Cli, Command},
@@ -15,7 +14,7 @@ use codemap::{
     repo::{self, Repo},
     store::Store,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 #[derive(Debug)]
 struct CheckFailed;
@@ -27,12 +26,6 @@ impl std::fmt::Display for CheckFailed {
 }
 
 impl std::error::Error for CheckFailed {}
-
-#[derive(Deserialize)]
-struct StdinProposedFile {
-    path: String,
-    content: String,
-}
 
 #[derive(Serialize)]
 struct IndexOutput {
@@ -67,7 +60,48 @@ impl std::fmt::Display for IndexOutput {
     }
 }
 
-fn run(cli: Cli) -> Result<()> {
+fn run() -> Result<()> {
+    let executable = std::env::current_exe()?.canonicalize()?;
+    let parent = executable.parent().context("missing binary directory")?;
+    if parent
+        .parent()
+        .is_some_and(|root| root.ends_with("verified-tools"))
+    {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        use std::io::BufRead;
+        let mut input = std::io::BufReader::new(std::fs::File::open(&executable)?);
+        loop {
+            let bytes = input.fill_buf()?;
+            if bytes.is_empty() {
+                break;
+            }
+            hash.update(bytes);
+            let count = bytes.len();
+            input.consume(count);
+        }
+        let mut digest = String::with_capacity(64);
+        for byte in hash.finalize() {
+            std::fmt::Write::write_fmt(&mut digest, format_args!("{byte:02x}"))?;
+        }
+        if !parent.ends_with(&digest) {
+            anyhow::bail!("codemap executable SHA-256 mismatch");
+        }
+    }
+    let cli = Cli::parse();
+    if cli.cursor.is_some()
+        && matches!(
+            cli.command,
+            Command::Check { .. }
+                | Command::Init { .. }
+                | Command::Index { .. }
+                | Command::Mcp
+                | Command::Lsp
+                | Command::Hook { .. }
+        )
+    {
+        anyhow::bail!("--cursor requires a paged query");
+    }
     inventory::extractor_identity()?;
     match cli.command {
         Command::Mcp => return mcp::serve(),
@@ -91,8 +125,8 @@ fn run(cli: Cli) -> Result<()> {
         println!("wrote {}", path.display());
         return Ok(());
     }
-    let repo = Repo::discover(&start)?
-        .ok_or_else(|| anyhow!("{} is not inside a git work tree", start.display()))?;
+    let mut repo = Repo::require(&start)?;
+    repo.query_cursor = cli.cursor;
     let mut store = Store::open(&repo.db_path)?;
     let extractors = Extractors::new()?;
     if let Command::Index { full: true } = cli.command {
@@ -107,6 +141,11 @@ fn run(cli: Cli) -> Result<()> {
         history::update(&repo, &mut store)?
     } else {
         history::HistoryReport::default()
+    };
+    let _snapshot = if matches!(cli.command, Command::Index { .. }) {
+        None
+    } else {
+        Some(store.conn().unchecked_transaction()?)
     };
     let ctx = Ctx {
         repo: &repo,
@@ -173,36 +212,18 @@ fn run(cli: Cli) -> Result<()> {
         ),
         Command::Project { max_chars } => emit(json, &render::project_info(&ctx, max_chars)?),
         Command::Check { stdin_json, paths } => {
-            let proposed: Vec<(PathBuf, Vec<u8>)> = if stdin_json {
+            let proposed: Vec<hooks::policy::ProposedFileArg> = if stdin_json {
                 let mut raw = String::new();
                 io::stdin()
                     .lock()
                     .read_to_string(&mut raw)
                     .context("reading proposed edits from stdin")?;
-                let items: Vec<StdinProposedFile> =
-                    serde_json::from_str(&raw).context("parsing proposed edits JSON array")?;
-                items
-                    .into_iter()
-                    .map(|item| {
-                        let p = Path::new(&item.path);
-                        let abs = if p.is_absolute() {
-                            p.to_path_buf()
-                        } else {
-                            repo.root.join(p)
-                        };
-                        (abs, item.content.into_bytes())
-                    })
-                    .collect()
+                serde_json::from_str(&raw).context("parsing proposed edits JSON array")?
             } else {
                 Vec::new()
             };
-            let report = hooks::policy::check_edits_report(
-                &repo,
-                &mut store,
-                &extractors,
-                &proposed,
-                &paths,
-            )?;
+            let report =
+                hooks::policy::check_edits_report(&repo, &store, &extractors, proposed, &paths)?;
             emit(json, &report)?;
             if !report.ok {
                 return Err(CheckFailed.into());
@@ -214,7 +235,7 @@ fn run(cli: Cli) -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e)
             if e.downcast_ref::<io::Error>()

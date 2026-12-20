@@ -33,12 +33,15 @@ thread_local! {
 fuzz_target!(|src: &str| {
     STATE.with(|state| {
         for file in FILES {
-            let _ = js::extract(
-                &state.root.join(file),
-                &state.root,
-                src,
-                &state.resolvers,
-                &state.workspaces,
+            common::or_exit(
+                js::extract(
+                    &state.root.join(file),
+                    &state.root,
+                    src,
+                    &state.resolvers,
+                    &state.workspaces,
+                ),
+                "extracting the fuzz input",
             );
         }
     });

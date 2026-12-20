@@ -125,12 +125,13 @@ pub fn mcp_exchange(
             responses.push(serde_json::from_str::<ServerJsonRpcMessage>(&line)?);
         }
         drop(stdin);
-        let _ = tx.send(responses);
+        tx.send(responses)
+            .map_err(|_| anyhow!("MCP response receiver disconnected"))?;
         Ok(())
     });
     let result = rx.recv_timeout(Duration::from_secs(120));
     if result.is_err() {
-        let _ = child.kill();
+        child.kill().context("stopping unresponsive MCP child")?;
     }
     let status = child.wait()?;
     io.join().map_err(|_| anyhow!("mcp io thread panicked"))??;

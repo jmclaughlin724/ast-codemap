@@ -1,5 +1,12 @@
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspect } from "node:util";
@@ -19,48 +26,36 @@ import { PROJECT_ROOT, formatReason, run } from "../protocol/event.mts";
 import { lint } from "../PostToolUse/lint.mts";
 import { format } from "../PostToolUse/format.mts";
 
-function notePath(conversationId: string): string {
+function noteDirectory(conversationId: string | undefined): string {
+  if (!conversationId?.trim()) throw new Error("Missing conversationId for hook diagnostics");
   const dir = join(
     tmpdir(),
     "ast-codemap-agy-hooks",
     createHash("sha256").update(`${PROJECT_ROOT}\0${conversationId}`).digest("hex").slice(0, 24),
   );
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return join(dir, "notes.json");
+  return dir;
 }
 
 function readNotes(filePath: string): string[] {
-  if (!existsSync(filePath)) {
-    return [];
+  const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+  if (!Array.isArray(parsed)) {
+    throw new Error("Invalid hook diagnostics in " + filePath);
   }
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
-    if (!Array.isArray(parsed)) {
-      return [];
+  const notes: string[] = [];
+  for (const item of parsed) {
+    if (typeof item !== "string" || item.trim() === "") {
+      throw new Error("Invalid diagnostic in " + filePath);
     }
-    const notes: string[] = [];
-    for (const item of parsed) {
-      if (typeof item === "string") {
-        notes.push(item);
-      }
-    }
-    return notes;
-  } catch {
-    return [];
+    notes.push(item);
   }
-}
-
-function queueNote(conversationId: string, note: string): void {
-  const filePath = notePath(conversationId);
-  const notes = [...readNotes(filePath), note];
-  writeFileSync(filePath, JSON.stringify(notes), { encoding: "utf8", mode: 0o600 });
-}
-
-function drainNotes(conversationId: string): string[] {
-  const filePath = notePath(conversationId);
-  const notes = readNotes(filePath);
-  rmSync(filePath, { force: true });
   return notes;
+}
+
+function queueNote(conversationId: string | undefined, note: string): void {
+  const path = join(noteDirectory(conversationId), randomUUID());
+  writeFileSync(path, JSON.stringify([note]), { encoding: "utf8", mode: 0o600, flag: "wx" });
+  renameSync(path, path + ".json");
 }
 
 function writeJson(payload: AntigravityPostToolUseOutput | AntigravityPostInvocationOutput): void {
@@ -105,8 +100,10 @@ function handlePostToolUse(input: unknown): void {
   if (claudeEvent !== undefined) {
     const findings = [...run(lint, claudeEvent), ...run(format, claudeEvent)];
     if (findings.length > 0) {
-      queueNote(input.conversationId ?? "antigravity", formatReason("PostToolUse", findings));
+      queueNote(input.conversationId, formatReason("PostToolUse", findings));
     }
+  } else {
+    queueNote(input.conversationId, "Invalid arguments for " + input.toolCall.name);
   }
   writeJson({});
 }
@@ -125,7 +122,11 @@ function handlePostInvocation(input: unknown): void {
     writeJson(output);
     return;
   }
-  const notes = drainNotes(input.conversationId ?? "antigravity");
+  const dir = noteDirectory(input.conversationId);
+  const files = readdirSync(dir)
+    .filter((file) => file.endsWith(".json"))
+    .map((file) => join(dir, file));
+  const notes = files.flatMap(readNotes);
   if (notes.length === 0) {
     writeJson({});
     return;
@@ -134,6 +135,7 @@ function handlePostInvocation(input: unknown): void {
     injectSteps: [{ systemMessage: { systemMessage: notes.join("\n\n") } }],
   };
   writeJson(output);
+  for (const file of files) unlinkSync(file);
 }
 
 const eventName = process.argv[2];

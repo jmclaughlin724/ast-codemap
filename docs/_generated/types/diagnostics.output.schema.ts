@@ -41,9 +41,32 @@ export interface DiagnosticsOutput {
   parse_errors: ParseErrorOut[];
   codeowners_errors: OwnersError[];
   /**
-   * Conditions that limit the index (failed cargo metadata, shallow git history, skipped paths).
+   * No known index notes, unparsed sources or recovered syntax errors across the configured work tree. Independent of page size.
    */
+  coverage_complete: boolean;
   index_notes: string[];
+  unparsed_count: number;
+  parse_error_count: number;
+  /**
+   * Matching rows in each paged list across all pages.
+   */
+  totals: {
+    [k: string]: number;
+  };
+  /**
+   * Matching rows absent from this page, including earlier pages.
+   */
+  omitted: {
+    [k: string]: number;
+  };
+  /**
+   * Repeat the same query with this cursor to continue. A changed snapshot requires restarting.
+   */
+  next_cursor: string | null;
+  /**
+   * When no row fits, retry this page with at least this many characters using the CLI if necessary.
+   */
+  required_max_chars: number | null;
   truncated: boolean;
 }
 export interface BoundaryViolation {
@@ -65,11 +88,11 @@ export interface IndirectionOut {
   path: string;
   line: number;
   /**
-   * `re_export` or `glob_import`.
+   * `re_export`, `glob_import`, `alias` or `type_assertion`.
    */
   kind: string;
   /**
-   * Name taken from the module, or `*` for every export.
+   * Original name, `*` for every export, or the assertion kind.
    */
   name: string;
   specifier: string;

@@ -319,6 +319,8 @@ pub struct ImportBinding {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum IndirectionKind {
+    Alias,
+    TypeAssertion,
     ReExport,
     GlobImport,
 }
@@ -636,20 +638,23 @@ fn fingerprint<'a>(parts: impl Iterator<Item = &'a str>) -> String {
     h.finalize().to_hex().to_string()
 }
 
-fn gitattributes_stamp(repo: &Repo) -> String {
+fn gitattributes_stamp(repo: &Repo) -> Result<String> {
     let mut s = String::new();
     let mut paths = vec![repo.root.join(".gitattributes")];
     if let Some(git_dir) = &repo.git_dir {
         paths.push(git_dir.join("info/attributes"));
     }
     for p in paths {
-        if let Ok(m) = std::fs::metadata(&p)
-            && let Ok(t) = stamp(&m)
-        {
-            s.push_str(&format!("{}:{}:{};", p.display(), t.mtime_ns, t.size));
-        }
+        let m = match std::fs::metadata(&p) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).with_context(|| format!("reading {}", p.display())),
+        };
+        let t =
+            stamp(&m).with_context(|| format!("reading attributes stamp for {}", p.display()))?;
+        s.push_str(&format!("{}:{}:{};", p.display(), t.mtime_ns, t.size));
     }
-    s
+    Ok(s)
 }
 
 #[derive(Default)]
@@ -898,84 +903,103 @@ impl Indexer {
     }
 }
 
-fn acquire_sync_lock(repo: &Repo) -> Result<std::fs::File> {
+pub(crate) fn acquire_sync_lock(repo: &Repo) -> Result<std::fs::File> {
     let lock_path = repo.db_path.with_extension("sync.lock");
     acquire_file_lock(&lock_path)
 }
 
 pub fn sync(repo: &Repo, store: &mut Store, ex: &Extractors) -> Result<(SyncReport, Scan)> {
-    let (report, scan, changed, baseline) = sync_tracking_changes(repo, store, ex)?;
-    if changed.is_empty() {
-        return Ok((report, scan));
-    }
-    let after = analyze_working_tree_paths(repo, store, ex, &changed)?;
-    if after.is_empty() {
-        return Ok((report, scan));
-    }
-    let before = analyze_working_tree_paths(repo, &baseline, ex, &changed)?;
-    let introduced = introduced_findings(before, after);
-    if !introduced.is_empty() {
-        store.write(|tx| {
-            let mut pending = pending_findings(tx)?;
-            for finding in &introduced {
-                pending
-                    .entry(finding.path.clone())
-                    .or_default()
-                    .insert(finding.identity());
-            }
-            set_meta(tx, PENDING_FINDINGS_KEY, &serde_json::to_string(&pending)?)
-        })?;
-    }
-    Ok((report, scan))
+    let lock = acquire_sync_lock(repo)?;
+    sync_tracking_changes(repo, store, ex, &lock, BTreeSet::new())
 }
 
-pub fn sync_tracking_changes(
+pub(crate) fn sync_tracking_changes(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
-) -> Result<(SyncReport, Scan, Vec<String>, Store)> {
-    let _lock = acquire_sync_lock(repo)?;
+    _lock: &std::fs::File,
+    mut verify: BTreeSet<String>,
+) -> Result<(SyncReport, Scan)> {
     let baseline = Store::open_snapshot(&repo.db_path)?;
-    let seeded = !baseline
-        .conn()
-        .query_row("SELECT EXISTS(SELECT 1 FROM files)", [], |r| {
-            r.get::<_, bool>(0)
-        })?;
-    let (report, scan, changed) = sync_inner(repo, store, ex)?;
-    let changed = if seeded { Vec::new() } else { changed };
-    Ok((report, scan, changed, baseline))
+    let seeded = get_meta(baseline.conn(), "aux_fingerprint")?.is_some();
+    store.write(|tx| {
+        let mut pending = pending_findings(tx)?;
+        verify.extend(pending.keys().cloned());
+        let (report, scan, changed) = sync_inner(repo, tx, ex, &mut verify)?;
+        if changed.is_empty() || (!seeded && verify.is_empty()) {
+            return Ok((report, scan));
+        }
+        if seeded {
+            verify.extend(changed.iter().cloned());
+        }
+        let paths: Vec<_> = verify.into_iter().collect();
+        let after = analyze_working_tree_paths(repo, tx, ex, &paths)?;
+        let mut before = if after.is_empty() {
+            Vec::new()
+        } else {
+            analyze_working_tree_paths(repo, baseline.conn(), ex, &paths)?
+        };
+        let mut outstanding = HashMap::new();
+        for (path, ids) in &pending {
+            for id in ids {
+                outstanding
+                    .entry(id.clone())
+                    .or_insert_with(Vec::new)
+                    .push(path.clone());
+            }
+        }
+        let mut carried = HashMap::new();
+        before.retain(|finding| {
+            let id = finding.identity();
+            if let Some(origin) = outstanding.get_mut(&id).and_then(Vec::pop) {
+                carried.entry(id).or_insert_with(Vec::new).push(origin);
+                return false;
+            }
+            true
+        });
+        pending.clear();
+        for finding in introduced_findings(before, after) {
+            let id = finding.identity();
+            let chain = match &finding.kind {
+                FindingKind::Boundary { chain, .. } => chain.as_slice(),
+                FindingKind::Cycle { cycle } => cycle.as_slice(),
+                _ => &[],
+            };
+            let origin = carried
+                .get_mut(&id)
+                .and_then(Vec::pop)
+                .filter(|p| *p == finding.path || chain.contains(p))
+                .or_else(|| {
+                    chain
+                        .iter()
+                        .find(|p| changed.binary_search(p).is_ok())
+                        .cloned()
+                })
+                .unwrap_or(finding.path);
+            pending.entry(origin).or_default().push(id);
+        }
+        let mut receipts = BTreeMap::new();
+        crate::store::load_finding_receipts(tx, &mut receipts)?;
+        receipts
+            .retain(|path, _| pending.contains_key(path) && changed.binary_search(path).is_err());
+        crate::store::save_finding_receipts(tx, &receipts)?;
+        if pending.is_empty() {
+            delete_meta(tx, PENDING_FINDINGS_KEY)?;
+        } else {
+            set_meta(tx, PENDING_FINDINGS_KEY, &serde_json::to_string(&pending)?)?;
+        }
+        Ok((report, scan))
+    })
 }
 
 const PENDING_FINDINGS_KEY: &str = "pending_findings";
 
-pub fn pending_findings(conn: &Connection) -> Result<BTreeMap<String, BTreeSet<String>>> {
+pub(crate) fn pending_findings(conn: &Connection) -> Result<BTreeMap<String, Vec<String>>> {
     match get_meta(conn, PENDING_FINDINGS_KEY)? {
         Some(json) => serde_json::from_str(&json)
             .with_context(|| format!("parsing meta key {PENDING_FINDINGS_KEY}")),
         None => Ok(BTreeMap::new()),
     }
-}
-
-pub fn drain_pending_findings(
-    store: &mut Store,
-    drained: &BTreeMap<String, BTreeSet<String>>,
-) -> Result<()> {
-    store.write(|tx| {
-        let mut pending = pending_findings(tx)?;
-        for (path, identities) in drained {
-            if let Some(left) = pending.get_mut(path) {
-                left.retain(|identity| !identities.contains(identity));
-                if left.is_empty() {
-                    pending.remove(path);
-                }
-            }
-        }
-        if pending.is_empty() {
-            delete_meta(tx, PENDING_FINDINGS_KEY)
-        } else {
-            set_meta(tx, PENDING_FINDINGS_KEY, &serde_json::to_string(&pending)?)
-        }
-    })
 }
 
 pub fn introduced_findings(
@@ -1001,17 +1025,16 @@ pub fn introduced_findings(
 
 fn sync_inner(
     repo: &Repo,
-    store: &mut Store,
+    tx: &Transaction<'_>,
     ex: &Extractors,
+    verify: &mut BTreeSet<String>,
 ) -> Result<(SyncReport, Scan, Vec<String>)> {
     repo::ensure_config_schema(&repo.root)?;
-    let sync_dirty = get_meta(store.conn(), "sync_dirty")?.is_some();
+    let sync_dirty = get_meta(tx, "sync_dirty")?.is_some();
     let scan = scan(repo)?;
     let mut existing: HashMap<String, Stored> = HashMap::new();
     {
-        let mut stmt = store
-            .conn()
-            .prepare("SELECT path, mtime_ns, size, hash, extractor FROM files")?;
+        let mut stmt = tx.prepare("SELECT path, mtime_ns, size, hash, extractor FROM files")?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             existing.insert(
@@ -1040,7 +1063,8 @@ fn sync_inner(
         .iter()
         .filter(|c| {
             existing.get(&c.rel).is_none_or(|stored| {
-                stored.stamp != c.stamp || (c.lang.is_some() && other_extractor(stored))
+                stored.stamp != c.stamp
+                    || (c.lang.is_some() && (other_extractor(stored) || verify.contains(&c.rel)))
             })
         })
         .collect();
@@ -1072,13 +1096,12 @@ fn sync_inner(
             .chain(scan.ts_configs.iter().map(|c| c.stamp.as_str()))
             .chain(scan.jest_configs.iter().map(|c| c.stamp.as_str())),
     );
-    let attrs_fp = gitattributes_stamp(repo);
+    let attrs_fp = gitattributes_stamp(repo)?;
     let aux_fp =
         fingerprint([manifests_fp.as_str(), js_cfg_fp.as_str(), attrs_fp.as_str()].into_iter());
-    let aux_changed =
-        get_meta(store.conn(), "aux_fingerprint")?.as_deref() != Some(aux_fp.as_str());
+    let aux_changed = get_meta(tx, "aux_fingerprint")?.as_deref() != Some(aux_fp.as_str());
     let js_cfg_changed =
-        get_meta(store.conn(), "js_config_fingerprint")?.as_deref() != Some(js_cfg_fp.as_str());
+        get_meta(tx, "js_config_fingerprint")?.as_deref() != Some(js_cfg_fp.as_str());
 
     if !removed.is_empty() || !changed.is_empty() || aux_changed || sync_dirty {
         ex.resolvers.clear_cache();
@@ -1146,7 +1169,7 @@ fn sync_inner(
         ..SyncReport::default()
     };
     let mut touched_langs: HashSet<Lang> = HashSet::new();
-    let mut changed_paths: Vec<String> = Vec::new();
+    let mut changed_paths = removed.clone();
     let mut all_removed = removed.clone();
     let mut added_any = false;
     for lang in removed.iter().filter_map(|p| Lang::from_path(Path::new(p))) {
@@ -1155,7 +1178,7 @@ fn sync_inner(
     let structural = !removed.is_empty() || work.iter().any(|w| !matches!(w, Work::Touch { .. }));
     let needs_relink = structural || aux_changed || sync_dirty;
     if !removed.is_empty() || !work.is_empty() || needs_relink {
-        store.write(|tx| {
+        {
             if needs_relink {
                 set_meta(tx, "sync_dirty", "1")?;
             }
@@ -1178,6 +1201,7 @@ fn sync_inner(
                         changed_paths.push(rel.clone());
                     }
                     Work::Vanished(rel) => {
+                        changed_paths.push(rel.clone());
                         tx.execute("DELETE FROM files WHERE path = ?1", [rel])?;
                         if let Some(lang) = Lang::from_path(Path::new(rel)) {
                             touched_langs.insert(lang);
@@ -1206,14 +1230,24 @@ fn sync_inner(
                     }
                 }
             }
-            Ok(())
-        })?;
+        }
     }
     report.removed += removed.len();
 
+    if !all_removed.is_empty() {
+        let mut callers = tx.prepare(
+            "SELECT DISTINCT f.path FROM imports i JOIN files f ON f.id = i.src
+             WHERE i.target IN (SELECT value FROM json_each(?1))",
+        )?;
+        for path in callers.query_map([serde_json::to_string(&all_removed)?], |r| {
+            r.get::<_, String>(0)
+        })? {
+            verify.insert(path?);
+        }
+    }
     if needs_relink {
-        let has_lang = |store: &Store, lang: Lang| -> Result<bool> {
-            Ok(store.conn().query_row(
+        let has_lang = |lang: Lang| -> Result<bool> {
+            Ok(tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM files WHERE lang = ?1)",
                 [lang],
                 |r| r.get::<_, bool>(0),
@@ -1227,7 +1261,7 @@ fn sync_inner(
             };
             relink_js(
                 repo,
-                store,
+                tx,
                 ex,
                 &ws,
                 &all_removed,
@@ -1269,26 +1303,25 @@ fn sync_inner(
                     npm_errors.join("; ")
                 )
             });
-            store.write(|tx| {
+            {
                 for (key, note) in [("js_note", js_note), ("npm_note", npm_note)] {
                     match note {
                         Some(note) => set_meta(tx, key, &note)?,
                         None => delete_meta(tx, key)?,
                     }
                 }
-                Ok(())
-            })?;
+            }
         }
         let cargo_changed =
-            get_meta(store.conn(), "cargo_fingerprint")?.as_deref() != Some(cargo_fp.as_str());
+            get_meta(tx, "cargo_fingerprint")?.as_deref() != Some(cargo_fp.as_str());
         if touched_langs.contains(&Lang::Rust)
             || cargo_changed
             || sync_dirty
-            || ((added_any || !all_removed.is_empty()) && has_lang(store, Lang::Rust)?)
+            || ((added_any || !all_removed.is_empty()) && has_lang(Lang::Rust)?)
         {
             link_rust(
                 repo,
-                store,
+                tx,
                 &scan.manifests,
                 (cargo_changed || sync_dirty).then_some(CargoRefresh {
                     manifests: &scan.manifests,
@@ -1296,30 +1329,27 @@ fn sync_inner(
                 }),
             )?;
         }
-        let py_changed =
-            get_meta(store.conn(), "python_fingerprint")?.as_deref() != Some(py_fp.as_str());
+        let py_changed = get_meta(tx, "python_fingerprint")?.as_deref() != Some(py_fp.as_str());
         if touched_langs.contains(&Lang::Python) || py_changed || sync_dirty {
-            link_python(store, &scan.manifests, &py_fp)?;
+            link_python(tx, &scan.manifests, &py_fp)?;
         }
-        let go_changed =
-            get_meta(store.conn(), "go_fingerprint")?.as_deref() != Some(go_fp.as_str());
+        let go_changed = get_meta(tx, "go_fingerprint")?.as_deref() != Some(go_fp.as_str());
         if touched_langs.contains(&Lang::Go)
             || go_changed
             || sync_dirty
-            || ((added_any || !all_removed.is_empty()) && has_lang(store, Lang::Go)?)
+            || ((added_any || !all_removed.is_empty()) && has_lang(Lang::Go)?)
         {
-            link_go(repo, store, &scan.manifests, &go_fp)?;
+            link_go(repo, tx, &scan.manifests, &go_fp)?;
         }
-        assign_packages(store, &scan.manifests, None)?;
-        mark_generated(repo, store, None)?;
-        store.write(|tx| {
+        assign_packages(tx, &scan.manifests, None)?;
+        mark_generated(repo, tx, None)?;
+        {
             set_meta(tx, "aux_fingerprint", &aux_fp)?;
             set_meta(tx, "js_config_fingerprint", &js_cfg_fp)?;
             delete_meta(tx, "sync_dirty")?;
-            Ok(())
-        })?;
+        }
     }
-    if js_cfg_changed || get_meta(store.conn(), "jest_configs")?.is_none() {
+    if js_cfg_changed || get_meta(tx, "jest_configs")?.is_none() {
         let (configs, notes) = if npm_read {
             (jest_configs, jest_notes)
         } else {
@@ -1328,30 +1358,26 @@ fn sync_inner(
         };
         let json = serde_json::to_string(&configs)?;
         let jest_note = (!notes.is_empty()).then(|| format!("Jest config: {}", notes.join("; ")));
-        store.write(|tx| {
+        {
             set_meta(tx, "jest_configs", &json)?;
             match &jest_note {
                 Some(note) => set_meta(tx, "jest_note", note)?,
                 None => delete_meta(tx, "jest_note")?,
             }
-            Ok(())
-        })?;
+        }
     }
-    report.notes.extend(index_notes(store.conn())?);
-    report.files = store
-        .conn()
+    report.notes.extend(index_notes(tx)?);
+    report.files = tx
         .query_row(
             "SELECT count(*) FROM files WHERE lang IS NOT NULL",
             [],
             |r| r.get::<_, i64>(0),
         )?
         .try_into()?;
-    report.tracked_files = store
-        .conn()
+    report.tracked_files = tx
         .query_row("SELECT count(*) FROM files", [], |r| r.get::<_, i64>(0))?
         .try_into()?;
-    report.unparsed = store
-        .conn()
+    report.unparsed = tx
         .query_row(
             "SELECT count(*) FROM files WHERE lang IS NOT NULL AND parsed = 0",
             [],
@@ -1568,7 +1594,7 @@ fn write_file(
 
 fn relink_js(
     repo: &Repo,
-    store: &mut Store,
+    tx: &Transaction<'_>,
     ex: &Extractors,
     js_workspaces: &HashMap<String, js::WorkspacePkg>,
     removed: &[String],
@@ -1585,26 +1611,16 @@ fn relink_js(
             js_workspaces,
         )
     };
-    let early: HashMap<i64, (PendingImport, (Option<String>, bool))> =
-        pending_js_imports(store.conn(), &removed_set, added_any, full_relink)?
-            .into_par_iter()
-            .map(|p| {
-                let resolved = resolve(&p);
-                (p.rowid, (p, resolved))
-            })
-            .collect();
-    store.write(|tx| {
-        let mut upd =
-            tx.prepare_cached("UPDATE imports SET target = ?2, external = ?3 WHERE rowid = ?1")?;
-        for p in pending_js_imports(tx, &removed_set, added_any, full_relink)? {
-            let (target, external) = match early.get(&p.rowid) {
-                Some((read_early, resolved)) if *read_early == p => resolved.clone(),
-                _ => resolve(&p),
-            };
-            upd.execute(params![p.rowid, target, external])?;
-        }
-        Ok(())
-    })
+    let resolved = pending_js_imports(tx, &removed_set, added_any, full_relink)?
+        .into_par_iter()
+        .map(|p| Ok((p.rowid, resolve(&p)?)))
+        .collect::<Result<Vec<_>>>()?;
+    let mut upd =
+        tx.prepare_cached("UPDATE imports SET target = ?2, external = ?3 WHERE rowid = ?1")?;
+    for (rowid, (target, external)) in resolved {
+        upd.execute(params![rowid, target, external])?;
+    }
+    Ok(())
 }
 
 #[derive(PartialEq)]
@@ -1685,7 +1701,7 @@ pub fn cached_workspaces(conn: &Connection) -> Result<Vec<cargo_metadata::Metada
 
 fn link_rust(
     repo: &Repo,
-    store: &mut Store,
+    tx: &Transaction<'_>,
     manifests: &[Manifest],
     refresh: Option<CargoRefresh<'_>>,
 ) -> Result<()> {
@@ -1709,97 +1725,93 @@ fn link_rust(
                 .map_or(String::new(), |(d, _)| d.to_string())
         })
         .collect();
-    store.write(|tx| {
-        let (workspaces, note) = match fresh {
-            Some(fresh) => fresh,
-            None => (cached_workspaces(tx)?, get_meta(tx, "rust_note")?),
-        };
-        let crates = rust::crates(&repo.root, &workspaces);
-        let files: HashSet<String> = tx
-            .prepare("SELECT path FROM files WHERE lang = ?1")?
-            .query_map([Lang::Rust], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        let all_files: HashSet<String> = tx
-            .prepare("SELECT path FROM files")?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut items = Vec::new();
-        {
-            let mut stmt = tx.prepare("SELECT f.id, f.path, r.kind, r.inline, r.text, r.line FROM rust_items r JOIN files f ON f.id = r.file_id")?;
-            let mut rows = stmt.query([])?;
-            while let Some(r) = rows.next()? {
-                let inline: String = r.get(3)?;
-                items.push(rust::Item {
-                    file_id: r.get(0)?,
-                    path: r.get(1)?,
-                    item: RustItem {
-                        kind: r.get::<_, String>(2)?.parse()?,
-                        inline: serde_json::from_str(&inline)?,
-                        text: r.get(4)?,
-                        line: r.get(5)?,
-                    },
-                });
-            }
+    let (workspaces, note) = match fresh {
+        Some(fresh) => fresh,
+        None => (cached_workspaces(tx)?, get_meta(tx, "rust_note")?),
+    };
+    let crates = rust::crates(&repo.root, &workspaces);
+    let files: HashSet<String> = tx
+        .prepare("SELECT path FROM files WHERE lang = ?1")?
+        .query_map([Lang::Rust], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let all_files: HashSet<String> = tx
+        .prepare("SELECT path FROM files")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut items = Vec::new();
+    {
+        let mut stmt = tx.prepare("SELECT f.id, f.path, r.kind, r.inline, r.text, r.line FROM rust_items r JOIN files f ON f.id = r.file_id")?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let inline: String = r.get(3)?;
+            items.push(rust::Item {
+                file_id: r.get(0)?,
+                path: r.get(1)?,
+                item: RustItem {
+                    kind: r.get::<_, String>(2)?.parse()?,
+                    inline: serde_json::from_str(&inline)?,
+                    text: r.get(4)?,
+                    line: r.get(5)?,
+                },
+            });
         }
-        let edges = rust::link(&files, &all_files, &items, &crates, &cargo_manifest_dirs);
-        replace_edges(tx, Lang::Rust, edges.iter().map(|e| (e.src, &e.import)))?;
-        if let Some(r) = &refresh {
-            set_meta(tx, "cargo_fingerprint", r.fingerprint)?;
-            set_meta(tx, "cargo_workspaces", &serde_json::to_string(&workspaces)?)?;
-        }
-        match &note {
-            Some(n) => set_meta(tx, "rust_note", n)?,
-            None => delete_meta(tx, "rust_note")?,
-        }
-        Ok(())
-    })
+    }
+    let edges = rust::link(&files, &all_files, &items, &crates, &cargo_manifest_dirs);
+    replace_edges(tx, Lang::Rust, edges.iter().map(|e| (e.src, &e.import)))?;
+    if let Some(r) = &refresh {
+        set_meta(tx, "cargo_fingerprint", r.fingerprint)?;
+        set_meta(tx, "cargo_workspaces", &serde_json::to_string(&workspaces)?)?;
+    }
+    match &note {
+        Some(n) => set_meta(tx, "rust_note", n)?,
+        None => delete_meta(tx, "rust_note")?,
+    }
+    Ok(())
 }
 
-fn link_python(store: &mut Store, manifests: &[Manifest], py_fp: &str) -> Result<()> {
+fn link_python(tx: &Transaction<'_>, manifests: &[Manifest], py_fp: &str) -> Result<()> {
     let py_manifests: Vec<&str> = manifests
         .iter()
         .filter(|m| m.kind == ManifestKind::Python)
         .map(|m| m.rel.as_str())
         .collect();
-    store.write(|tx| {
-        let files: HashSet<String> = tx
-            .prepare("SELECT path FROM files WHERE lang = ?1")?
-            .query_map([Lang::Python], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut items = Vec::new();
-        {
-            let mut stmt = tx.prepare(
-                "SELECT f.id, f.path, p.module, p.names, p.level, p.type_only, p.line
+    let files: HashSet<String> = tx
+        .prepare("SELECT path FROM files WHERE lang = ?1")?
+        .query_map([Lang::Python], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut items = Vec::new();
+    {
+        let mut stmt = tx.prepare(
+            "SELECT f.id, f.path, p.module, p.names, p.level, p.type_only, p.line
                  FROM python_items p JOIN files f ON f.id = p.file_id",
-            )?;
-            let mut rows = stmt.query([])?;
-            while let Some(r) = rows.next()? {
-                let names_raw: String = r.get(3)?;
-                items.push(python::Item {
-                    file_id: r.get(0)?,
-                    path: r.get(1)?,
-                    item: PythonItem {
-                        module: r.get(2)?,
-                        names: names_raw
-                            .lines()
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_string)
-                            .collect(),
-                        level: r.get(4)?,
-                        type_only: r.get(5)?,
-                        line: r.get(6)?,
-                    },
-                });
-            }
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let names_raw: String = r.get(3)?;
+            items.push(python::Item {
+                file_id: r.get(0)?,
+                path: r.get(1)?,
+                item: PythonItem {
+                    module: r.get(2)?,
+                    names: names_raw
+                        .lines()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                    level: r.get(4)?,
+                    type_only: r.get(5)?,
+                    line: r.get(6)?,
+                },
+            });
         }
-        let edges = python::link(&files, &items, &py_manifests);
-        replace_edges(tx, Lang::Python, edges.iter().map(|e| (e.src, &e.import)))?;
-        set_meta(tx, "python_fingerprint", py_fp)?;
-        Ok(())
-    })
+    }
+    let edges = python::link(&files, &items, &py_manifests);
+    replace_edges(tx, Lang::Python, edges.iter().map(|e| (e.src, &e.import)))?;
+    set_meta(tx, "python_fingerprint", py_fp)?;
+    Ok(())
 }
 
-fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) -> Result<()> {
+fn link_go(repo: &Repo, tx: &Transaction<'_>, manifests: &[Manifest], go_fp: &str) -> Result<()> {
     let go_mods: Vec<&str> = manifests
         .iter()
         .filter(|m| m.kind == ManifestKind::Go && (m.rel == "go.mod" || m.rel.ends_with("/go.mod")))
@@ -1813,60 +1825,58 @@ fn link_go(repo: &Repo, store: &mut Store, manifests: &[Manifest], go_fp: &str) 
         .map(|m| m.rel.as_str())
         .collect();
     let modules = go::discover_modules(&repo.root, &go_mods, &go_works);
-    store.write(|tx| {
-        let files: Vec<(i64, String, bool)> = tx
-            .prepare("SELECT id, path, has_tests FROM files WHERE lang = ?1 ORDER BY path")?
-            .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        let all_files: BTreeSet<String> = tx
-            .prepare("SELECT path FROM files")?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut items = Vec::new();
-        {
-            let mut stmt = tx.prepare(
+    let files: Vec<(i64, String, bool)> = tx
+        .prepare("SELECT id, path, has_tests FROM files WHERE lang = ?1 ORDER BY path")?
+        .query_map([Lang::Go], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let all_files: BTreeSet<String> = tx
+        .prepare("SELECT path FROM files")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut items = Vec::new();
+    {
+        let mut stmt = tx.prepare(
                 "SELECT f.id, f.path, g.path, g.embed, g.line FROM go_items g JOIN files f ON f.id = g.file_id",
             )?;
-            let mut rows = stmt.query([])?;
-            while let Some(r) = rows.next()? {
-                items.push(go::Item {
-                    file_id: r.get(0)?,
-                    path: r.get(1)?,
-                    import_path: r.get(2)?,
-                    embed: r.get(3)?,
-                    line: r.get(4)?,
-                });
-            }
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            items.push(go::Item {
+                file_id: r.get(0)?,
+                path: r.get(1)?,
+                import_path: r.get(2)?,
+                embed: r.get(3)?,
+                line: r.get(4)?,
+            });
         }
-        let edges = go::link(&files, &all_files, &items, &modules.modules);
-        replace_edges(tx, Lang::Go, edges.iter().map(|e| (e.src, &e.import)))?;
-        set_meta(tx, "go_fingerprint", go_fp)?;
-        if modules.errors.is_empty() {
-            delete_meta(tx, "go_note")?;
-        } else {
-            set_meta(
-                tx,
-                "go_note",
-                &format!(
-                    "go.mod files that could not be read (their imports are external): {}",
-                    modules.errors.join("; ")
-                ),
-            )?;
-        }
-        if modules.work_errors.is_empty() {
-            delete_meta(tx, "go_work_note")?;
-        } else {
-            set_meta(
-                tx,
-                "go_work_note",
-                &format!(
-                    "go.work files that could not be read (workspace directives skipped): {}",
-                    modules.work_errors.join("; ")
-                ),
-            )?;
-        }
-        Ok(())
-    })
+    }
+    let edges = go::link(&files, &all_files, &items, &modules.modules);
+    replace_edges(tx, Lang::Go, edges.iter().map(|e| (e.src, &e.import)))?;
+    set_meta(tx, "go_fingerprint", go_fp)?;
+    if modules.errors.is_empty() {
+        delete_meta(tx, "go_note")?;
+    } else {
+        set_meta(
+            tx,
+            "go_note",
+            &format!(
+                "go.mod files that could not be read (their imports are external): {}",
+                modules.errors.join("; ")
+            ),
+        )?;
+    }
+    if modules.work_errors.is_empty() {
+        delete_meta(tx, "go_work_note")?;
+    } else {
+        set_meta(
+            tx,
+            "go_work_note",
+            &format!(
+                "go.work files that could not be read (workspace directives skipped): {}",
+                modules.work_errors.join("; ")
+            ),
+        )?;
+    }
+    Ok(())
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -1901,7 +1911,7 @@ fn file_rows(conn: &Connection, only: Option<&str>) -> Result<Vec<FileRow>> {
     Ok(out)
 }
 
-fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>) -> Result<()> {
+fn assign_packages(tx: &Transaction<'_>, manifests: &[Manifest], only: Option<&str>) -> Result<()> {
     let mut by_dir: HashMap<ManifestKey, String> = HashMap::new();
     for m in manifests {
         let dir = m
@@ -1930,23 +1940,21 @@ fn assign_packages(store: &mut Store, manifests: &[Manifest], only: Option<&str>
             dir = dir.rsplit_once('/').map_or("", |(p, _)| p);
         }
     };
-    store.write(|tx| {
-        let rows = file_rows(tx, only)?;
-        let mut upd = tx.prepare_cached("UPDATE files SET package = ?2 WHERE id = ?1")?;
-        for row in &rows {
-            let package = row
-                .lang
-                .and_then(ManifestKind::for_lang)
-                .and_then(|kind| nearest(&row.path, kind));
-            if package != row.package {
-                upd.execute(params![row.id, package])?;
-            }
+    let rows = file_rows(tx, only)?;
+    let mut upd = tx.prepare_cached("UPDATE files SET package = ?2 WHERE id = ?1")?;
+    for row in &rows {
+        let package = row
+            .lang
+            .and_then(ManifestKind::for_lang)
+            .and_then(|kind| nearest(&row.path, kind));
+        if package != row.package {
+            upd.execute(params![row.id, package])?;
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
-fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<()> {
+fn mark_generated(repo: &Repo, tx: &Transaction<'_>, only: Option<&str>) -> Result<()> {
     use gix::attrs::StateRef;
     let Some(git) = repo.open_git()? else {
         return Ok(());
@@ -1957,35 +1965,33 @@ fn mark_generated(repo: &Repo, store: &mut Store, only: Option<&str>) -> Result<
         gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
     )?;
     let mut outcome = stack.selected_attribute_matches(["linguist-generated", "linguist-vendored"]);
-    store.write(|tx| {
-        let mut upd = tx.prepare_cached("UPDATE files SET generated = ?2 WHERE id = ?1")?;
-        for row in file_rows(tx, only)? {
-            outcome.reset();
-            stack
-                .at_entry(Path::new(&row.path), None)?
-                .matching_attributes(&mut outcome);
-            let mut attributes = [false, false];
-            for m in outcome.iter_selected() {
-                let index = if m.assignment.name.as_str() == "linguist-generated" {
-                    0
-                } else {
-                    1
-                };
-                match m.assignment.state {
-                    StateRef::Set => attributes[index] = true,
-                    StateRef::Value(v) if v.as_bstr() == "true" => attributes[index] = true,
-                    StateRef::Unset => attributes[index] = false,
-                    StateRef::Value(v) if v.as_bstr() == "false" => attributes[index] = false,
-                    StateRef::Value(_) | StateRef::Unspecified => {}
-                }
-            }
-            let generated = attributes.into_iter().any(|value| value);
-            if generated != row.generated {
-                upd.execute(params![row.id, generated])?;
+    let mut upd = tx.prepare_cached("UPDATE files SET generated = ?2 WHERE id = ?1")?;
+    for row in file_rows(tx, only)? {
+        outcome.reset();
+        stack
+            .at_entry(Path::new(&row.path), None)?
+            .matching_attributes(&mut outcome);
+        let mut attributes = [false, false];
+        for m in outcome.iter_selected() {
+            let index = if m.assignment.name.as_str() == "linguist-generated" {
+                0
+            } else {
+                1
+            };
+            match m.assignment.state {
+                StateRef::Set => attributes[index] = true,
+                StateRef::Value(v) if v.as_bstr() == "true" => attributes[index] = true,
+                StateRef::Unset => attributes[index] = false,
+                StateRef::Value(v) if v.as_bstr() == "false" => attributes[index] = false,
+                StateRef::Value(_) | StateRef::Unspecified => {}
             }
         }
-        Ok(())
-    })
+        let generated = attributes.into_iter().any(|value| value);
+        if generated != row.generated {
+            upd.execute(params![row.id, generated])?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -2164,6 +2170,14 @@ pub struct CanonicalOwner {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum FindingKind {
+    Alias {
+        name: String,
+        specifier: String,
+        owners: Vec<CanonicalOwner>,
+    },
+    TypeAssertion {
+        name: String,
+    },
     ParseError {
         reason: String,
     },
@@ -2226,6 +2240,8 @@ pub struct ProposedFinding {
 impl ProposedFinding {
     pub fn rule_code(&self) -> &'static str {
         match &self.kind {
+            FindingKind::Alias { .. } => "codemap/alias",
+            FindingKind::TypeAssertion { .. } => "codemap/type-assertion",
             FindingKind::ParseError { .. } => "codemap/parse-error",
             FindingKind::UnresolvedImport { .. } => "codemap/unresolved-import",
             FindingKind::Boundary { .. } => "codemap/boundary",
@@ -2273,7 +2289,11 @@ impl ProposedFinding {
                 callee,
                 target,
             } => format!("{rule}|{path}|{name}|{callee}|{target}"),
-            FindingKind::ReExport {
+            FindingKind::TypeAssertion { name } => format!("{rule}|{path}|{name}"),
+            FindingKind::Alias {
+                name, specifier, ..
+            }
+            | FindingKind::ReExport {
                 name, specifier, ..
             } => format!("{rule}|{path}|{name}|{specifier}"),
             FindingKind::GlobImport { specifier, .. } => format!("{rule}|{path}|{specifier}"),
@@ -2282,6 +2302,14 @@ impl ProposedFinding {
 
     pub fn message(&self) -> String {
         match &self.kind {
+            FindingKind::Alias { name, .. } => format!(
+                "{}:{}: use `{name}` directly without introducing an alias",
+                self.path, self.line
+            ),
+            FindingKind::TypeAssertion { name } => format!(
+                "{}:{}: remove the {name} and narrow the value through a checked operation",
+                self.path, self.line
+            ),
             FindingKind::ParseError { reason } => {
                 format!("{}:{}: syntax/parse error: {reason}", self.path, self.line)
             }
@@ -2422,9 +2450,11 @@ impl ProposedFinding {
             | FindingKind::DuplicateBody { owners, .. }
             | FindingKind::SingleOwner { owners, .. }
             | FindingKind::IndirectImport { owners, .. }
+            | FindingKind::Alias { owners, .. }
             | FindingKind::ReExport { owners, .. }
             | FindingKind::GlobImport { owners, .. } => owners,
-            FindingKind::ParseError { .. }
+            FindingKind::TypeAssertion { .. }
+            | FindingKind::ParseError { .. }
             | FindingKind::UnresolvedImport { .. }
             | FindingKind::Boundary { .. }
             | FindingKind::Cycle { .. }
@@ -3534,6 +3564,14 @@ fn indirection_findings(
             }
         };
         let kind = match indirection.kind {
+            IndirectionKind::Alias => FindingKind::Alias {
+                name: indirection.name.clone(),
+                specifier: indirection.specifier.clone(),
+                owners,
+            },
+            IndirectionKind::TypeAssertion => FindingKind::TypeAssertion {
+                name: indirection.name.clone(),
+            },
             IndirectionKind::ReExport => FindingKind::ReExport {
                 name: indirection.name.clone(),
                 specifier: indirection.specifier.clone(),
@@ -3590,39 +3628,6 @@ fn db_imports(conn: &Connection, file_id: i64) -> Result<Vec<Import>> {
     Ok(out)
 }
 
-fn removed_target_findings(
-    conn: &Connection,
-    removed_rels: &HashSet<String>,
-    excluded_db_rels: &HashSet<String>,
-) -> Result<Vec<ProposedFinding>> {
-    if removed_rels.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut stmt = conn.prepare(
-        "SELECT f.path, i.specifier, i.target, i.line
-         FROM imports i JOIN files f ON f.id = i.src
-         WHERE i.target IS NOT NULL
-         ORDER BY f.path, i.line, i.specifier",
-    )?;
-    let mut findings = Vec::new();
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        let path: String = row.get(0)?;
-        let target: String = row.get(2)?;
-        if excluded_db_rels.contains(&path) || !removed_rels.contains(&target) {
-            continue;
-        }
-        findings.push(ProposedFinding {
-            path,
-            line: row.get(3)?,
-            kind: FindingKind::UnresolvedImport {
-                specifier: row.get(1)?,
-            },
-        });
-    }
-    Ok(findings)
-}
-
 pub fn analyze_proposed_edits(
     repo: &Repo,
     store: &Store,
@@ -3633,7 +3638,7 @@ pub fn analyze_proposed_edits(
     let mut staged: Vec<(String, PathBuf, Lang, Vec<u8>)> = Vec::new();
     let mut pos_by_rel: HashMap<String, usize> = HashMap::new();
     for (abs, bytes) in proposed {
-        let Some(rel) = repo.relative_or_uncreated(abs) else {
+        let Some(rel) = repo.relative_or_uncreated(abs)? else {
             continue;
         };
         let Some(lang) = Lang::from_path(abs) else {
@@ -3655,24 +3660,47 @@ pub fn analyze_proposed_edits(
     }
 
     let conn = store.conn();
-    let has_js = staged
-        .iter()
-        .any(|(_, _, lang, _)| matches!(lang, Lang::TypeScript | Lang::JavaScript));
-    let js_workspaces = if has_js {
-        build_js_workspaces_from_db(&repo.root, conn)?
-    } else {
-        HashMap::new()
-    };
     let mut overlay_rels: HashSet<String> = HashSet::with_capacity(staged.len());
     let mut removed_rels: HashSet<String> = HashSet::with_capacity(removed.len());
     let mut excluded_db_rels: HashSet<String> =
         HashSet::with_capacity(staged.len() + removed.len());
     for rem in removed {
-        if let Some(rel) = repo.relative_or_uncreated(rem) {
+        if let Some(rel) = repo.relative_or_uncreated(rem)? {
             removed_rels.insert(rel.clone());
             excluded_db_rels.insert(rel);
         }
     }
+    let mut affected = BTreeMap::new();
+    if !removed_rels.is_empty() {
+        let mut callers = conn.prepare(
+            "SELECT f.path, f.lang, i.specifier, i.kind, i.line FROM imports i
+             JOIN files f ON f.id = i.src WHERE i.target IN (SELECT value FROM json_each(?1)) ORDER BY f.path, i.line, i.specifier",
+        )?;
+        let mut rows = callers.query([serde_json::to_string(&removed_rels)?])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            if removed_rels.contains(&path) || pos_by_rel.contains_key(&path) {
+                continue;
+            }
+            if !affected.contains_key(&path) {
+                let abs = repo.root.join(&path);
+                let bytes =
+                    std::fs::read(&abs).with_context(|| format!("reading dependent {path}"))?;
+                staged.push((path.clone(), abs, row.get(1)?, bytes));
+            }
+            affected.entry(path).or_insert_with(Vec::new).push((
+                row.get::<_, String>(2)?,
+                row.get::<_, ImportKind>(3)?,
+                row.get::<_, u32>(4)?,
+            ));
+        }
+    }
+    let has_js = staged.iter().any(|(_, _, lang, _)| is_js_lang(Some(*lang)));
+    let js_workspaces = if has_js {
+        build_js_workspaces_from_db(&repo.root, conn)?
+    } else {
+        HashMap::new()
+    };
     let mut proposed_texts: HashMap<String, String> = HashMap::with_capacity(staged.len());
     let overlay_resolvers =
         has_js.then(|| js::OverlayResolvers::new(&repo.root, proposed, removed));
@@ -3771,7 +3799,7 @@ pub fn analyze_proposed_edits(
         known_tests: &known_tests,
     };
 
-    let mut findings = removed_target_findings(conn, &removed_rels, &excluded_db_rels)?;
+    let mut findings = Vec::new();
     let mut overlay_load_edges: HashMap<String, Vec<String>> = HashMap::new();
     let mut overlay_all_edges: HashMap<String, Vec<(String, ImportKind, u32)>> = HashMap::new();
     let mut batch_symbol_owners: HashMap<(String, String, SymbolKind), CanonicalOwner> =
@@ -3921,6 +3949,24 @@ pub fn analyze_proposed_edits(
                 ));
             }
         }
+        if let Some(previous) = affected.get(&rel) {
+            for (specifier, kind, line) in previous {
+                if !imports.iter().any(|i| {
+                    i.line == *line
+                        && i.specifier == *specifier
+                        && i.kind == *kind
+                        && (i.target.is_some() || (!i.external && is_unresolved_import(i.kind)))
+                }) {
+                    findings.push(ProposedFinding {
+                        path: rel.clone(),
+                        line: *line,
+                        kind: FindingKind::UnresolvedImport {
+                            specifier: specifier.clone(),
+                        },
+                    });
+                }
+            }
+        }
         overlay_load_edges.insert(rel.clone(), load_targets);
         overlay_all_edges.insert(rel.clone(), all_targets);
         for (lp, w) in after_entries {
@@ -3957,6 +4003,9 @@ pub fn analyze_proposed_edits(
             }
         }
 
+        if affected.contains_key(&rel) {
+            continue;
+        }
         findings.extend(indirection_findings(
             conn,
             &lookup,
@@ -4088,6 +4137,9 @@ pub fn analyze_proposed_edits(
         }
     }
 
+    for rel in &removed_rels {
+        overlay_load_edges.insert(rel.clone(), Vec::new());
+    }
     for cycle in graph.new_cycles_with_overlay(&overlay_load_edges) {
         let anchor = cycle
             .iter()
@@ -4220,7 +4272,7 @@ pub fn indexed_pass_through_wrappers(conn: &Connection) -> Result<Vec<IndexedWra
 
 pub fn analyze_working_tree_paths(
     repo: &Repo,
-    store: &Store,
+    conn: &Connection,
     ex: &Extractors,
     paths: &[String],
 ) -> Result<Vec<ProposedFinding>> {
@@ -4232,7 +4284,6 @@ pub fn analyze_working_tree_paths(
     if target_set.is_empty() {
         return Ok(Vec::new());
     }
-    let conn = store.conn();
     let graph = Graph::load(conn)?;
     let pagerank = OnceLock::new();
     let codeowners = CodeOwners::load(&repo.root)?;

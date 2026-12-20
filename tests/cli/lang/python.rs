@@ -114,8 +114,8 @@ fn python_edges_native_without_ruff() -> Result<()> {
         bail!("{}", String::from_utf8_lossy(&out.stderr));
     }
     let d: Diagnostics = serde_json::from_slice(&out.stdout)?;
-    if !d.index_notes.is_empty() {
-        bail!("unexpected index_notes: {:?}", d.index_notes);
+    if !d.page.index_notes.is_empty() {
+        bail!("unexpected index_notes: {:?}", d.page.index_notes);
     }
     if d.import_cycles != vec![vec!["pkg/left.py".to_string(), "pkg/right.py".to_string()]] {
         bail!("unexpected import_cycles: {:?}", d.import_cycles);

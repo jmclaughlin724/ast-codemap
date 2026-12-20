@@ -135,7 +135,8 @@ jobs:
     name: Test the release ref
     needs: preflight
     if: needs.preflight.outputs.should_run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
+    timeout-minutes: 60
     permissions:
       contents: read # Checkout release ref to run Rust and repository checks
     steps:
@@ -168,6 +169,7 @@ jobs:
 
   build:
     name: Build (${{ matrix.target }})
+    timeout-minutes: 60
     needs: preflight
     if: needs.preflight.outputs.should_run == 'true'
     strategy:
@@ -178,16 +180,8 @@ jobs:
             target: aarch64-apple-darwin
             archive: tar.gz
             smoke_test: true
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
-            archive: tar.gz
-            smoke_test: true
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            archive: tar.gz
-            smoke_test: true
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
             archive: tar.gz
             smoke_test: true
     runs-on: ${{ matrix.os }}
@@ -307,17 +301,17 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Verify all 4 platform archives & generate SHA-256 checksums
+      - name: Verify both macOS archives and generate SHA-256 checksums
         run: |
           cd dist
           shopt -s nullglob
-          archives=(codemap-*.tar.gz)
-          if [ "${#archives[@]}" -ne 4 ]; then
-            echo "::error::Expected 4 platform archives, found ${#archives[@]}"
+          archives=(*.tar.gz)
+          if [ "${#archives[@]}" -ne 2 ] || [ ! -s codemap-aarch64-apple-darwin.tar.gz ] || [ ! -s codemap-x86_64-apple-darwin.tar.gz ]; then
+            echo "::error::Expected exactly the Apple Silicon and Intel macOS archives"
             ls -la
             exit 1
           fi
-          sha256sum codemap-*.tar.gz > SHA256SUMS
+          sha256sum "${archives[@]}" > SHA256SUMS
           cat SHA256SUMS
       - name: Create annotated release tag
         if: needs.preflight.outputs.create_tag == 'true'
@@ -392,7 +386,7 @@ jobs:
     name: Publish to crates.io
     needs: [preflight, test, build, release]
     if: needs.preflight.outputs.should_run == 'true' && needs.preflight.outputs.release_tag != ''
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     permissions:
       contents: read # Checkout release ref for cargo publish
       id-token: write # Mint OIDC token for crates.io Trusted Publishing
@@ -431,7 +425,7 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --locked --no-verify
+        run: cargo publish --locked
 
   mcp-registry:
     name: Publish to Official MCP Registry
@@ -515,7 +509,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
         run: gh workflow run docs.yml --repo "$REPOSITORY" --ref master
-      - name: Install the published release on every platform
+      - name: Install the published release on both Mac architectures
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}

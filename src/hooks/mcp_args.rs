@@ -1,15 +1,15 @@
 use std::{
+    collections::BTreeMap,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 
 use crate::generated::antigravity_hooks::AntigravityEditFileEdit;
 
 use super::{apply_simultaneous_edits, dedup_paths, read_existing_for_append};
-
-const MAX_MCP_DEPTH: u8 = 16;
 
 pub fn is_codemap_mcp_server(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -35,12 +35,12 @@ pub fn is_codemap_mcp_tool(name: &str) -> bool {
 #[derive(Default)]
 struct McpPayloadInfo {
     cwd: Option<String>,
-    dry_run: Option<bool>,
     write: Option<bool>,
     publish: Option<bool>,
     has_move_key: bool,
     has_artifacts_key: bool,
     raw_paths: Vec<String>,
+    removed_paths: Vec<String>,
     proposed_contents: Vec<(String, String)>,
     edits_by_path: Vec<(String, Vec<AntigravityEditFileEdit>)>,
     appends: Vec<(String, String)>,
@@ -84,7 +84,9 @@ impl McpPayloadInfo {
 }
 
 pub struct McpWriteAnalysis {
+    pub read_only: bool,
     pub targets: Vec<PathBuf>,
+    pub removed_paths: Vec<PathBuf>,
     pub proposed_contents: Vec<(PathBuf, String)>,
 }
 
@@ -146,16 +148,13 @@ fn extract_edit_item(
 fn collect_mcp_object(
     map: &serde_json::Map<String, serde_json::Value>,
     info: &mut McpPayloadInfo,
-    depth: u8,
+    root: bool,
+    oxcgen: Option<&str>,
 ) -> Result<()> {
-    if depth >= MAX_MCP_DEPTH {
-        bail!("MCP tool arguments exceeded maximum structural nesting depth ({MAX_MCP_DEPTH})");
-    }
-    if depth == 0 {
+    if root {
         info.cwd = value_nonempty_str(map, &["cwd"]).map(str::to_string);
         info.write = value_bool(map, &["write"]);
         info.publish = value_bool(map, &["publish"]);
-        info.dry_run = value_bool(map, &["dry_run", "dryRun"]);
     }
     let primary_path = value_nonempty_str(
         map,
@@ -243,6 +242,9 @@ fn collect_mcp_object(
         "new_path",
         "newPath",
     ] {
+        if key == "source" && primary_path.is_some() && oxcgen == Some("oxcgen_verify") {
+            continue;
+        }
         if let Some(s) = map
             .get(key)
             .and_then(serde_json::Value::as_str)
@@ -254,6 +256,16 @@ fn collect_mcp_object(
     }
     for (key, value) in map {
         match value {
+            serde_json::Value::Null
+                if !root
+                    && matches!(
+                        (oxcgen, key.as_str()),
+                        (Some("oxcgen_verify"), "source") | (Some("oxcgen_publish"), "content")
+                    ) =>
+            {
+                let path = primary_path.context("Oxcgen deletion requires a path")?;
+                info.removed_paths.push(path.to_owned());
+            }
             serde_json::Value::Array(items) => {
                 if key == "artifacts" && !items.is_empty() {
                     info.has_artifacts_key = true;
@@ -268,23 +280,39 @@ fn collect_mcp_object(
                             info.raw_paths.push(s.clone());
                         }
                         serde_json::Value::Object(nested) => {
-                            collect_mcp_object(nested, info, depth + 1)?;
+                            let owner = match (oxcgen, key.as_str()) {
+                                (Some("oxcgen_verify"), "overlays")
+                                | (Some("oxcgen_publish"), "artifacts")
+                                    if root =>
+                                {
+                                    oxcgen
+                                }
+                                _ => None,
+                            };
+                            collect_mcp_object(nested, info, false, owner)?;
                         }
                         _ => {}
                     }
                 }
             }
+            serde_json::Value::Object(_)
+                if oxcgen == Some("oxcgen_verify") && key == "overlays" =>
+            {
+                for (path, source) in BTreeMap::<String, Option<String>>::deserialize(value)? {
+                    info.raw_paths.push(path.clone());
+                    match source {
+                        Some(content) => info.proposed_contents.push((path, content)),
+                        None => info.removed_paths.push(path),
+                    }
+                }
+            }
             serde_json::Value::Object(nested) => {
-                collect_mcp_object(nested, info, depth + 1)?;
+                collect_mcp_object(nested, info, false, None)?;
             }
             _ => {}
         }
     }
     Ok(())
-}
-
-fn is_explicit_readonly_call(info: &McpPayloadInfo) -> bool {
-    info.dry_run == Some(true) || info.write == Some(false) || info.publish == Some(false)
 }
 
 pub fn mcp_write_analysis(
@@ -300,23 +328,87 @@ pub fn mcp_write_analysis(
     };
     if is_codemap {
         return Ok(McpWriteAnalysis {
+            read_only: true,
             targets: Vec::new(),
+            removed_paths: Vec::new(),
             proposed_contents: Vec::new(),
         });
     }
-    let Some(map) = raw_args.as_object() else {
-        return Ok(McpWriteAnalysis {
-            targets: Vec::new(),
-            proposed_contents: Vec::new(),
-        });
-    };
+    let map = raw_args
+        .as_object()
+        .context("MCP tool arguments must be an object")?;
     let mut info = McpPayloadInfo::default();
-    collect_mcp_object(map, &mut info, 0)?;
-    if is_explicit_readonly_call(&info) || !info.has_mutation_payload(tool_name) {
+    let oxcgen = match server_name {
+        Some("oxcgen" | "oxcgen_oxcgen" | "plugin:oxcgen:oxcgen") => Some(tool_name),
+        Some(_) => None,
+        None => tool_name
+            .strip_prefix("mcp__oxcgen__")
+            .or_else(|| tool_name.strip_prefix("mcp__plugin_oxcgen_oxcgen__"))
+            .or_else(|| tool_name.strip_prefix("mcp_oxcgen_oxcgen_")),
+    };
+    collect_mcp_object(map, &mut info, true, oxcgen)?;
+    let read_only = match oxcgen {
+        Some("oxcgen_inspect" | "oxcgen_lsp") => true,
+        Some("oxcgen_verify") => !map.contains_key("write") || info.write == Some(false),
+        Some("oxcgen_refactor") => !map.contains_key("publish") || info.publish == Some(false),
+        None if matches!(
+            (server_name, tool_name),
+            (Some("github"), "create_issue")
+                | (
+                    None,
+                    "mcp__github__create_issue" | "mcp__codex_apps__github_create_issue"
+                )
+        ) =>
+        {
+            info.raw_paths.is_empty() && !info.has_mutation_payload(tool_name)
+        }
+        _ => false,
+    };
+    let operation = match server_name {
+        Some(_) => tool_name,
+        None => tool_name
+            .strip_prefix("mcp_filesystem_")
+            .unwrap_or_else(|| {
+                tool_name
+                    .rsplit_once("__")
+                    .map_or(tool_name, |(_, name)| name)
+            }),
+    };
+    let operation = operation.to_ascii_lowercase();
+    let file_operation = PATH_ONLY_MUTATION_VERBS.contains(&operation.as_str())
+        || operation
+            .split('_')
+            .any(|part| matches!(part, "file" | "files" | "directory" | "path"))
+            && has_path_only_mutation_verb(&operation);
+    if compute_contents
+        && !read_only
+        && (file_operation
+            || info.has_mutation_payload(tool_name)
+            || oxcgen == Some("oxcgen_publish"))
+        && info.raw_paths.is_empty()
+    {
+        bail!("cannot attribute MCP write {tool_name} without a target path");
+    }
+    if read_only || !info.has_mutation_payload(tool_name) {
         return Ok(McpWriteAnalysis {
+            read_only,
             targets: Vec::new(),
+            removed_paths: Vec::new(),
             proposed_contents: Vec::new(),
         });
+    }
+    if matches!(
+        operation.as_str(),
+        "delete"
+            | "remove"
+            | "rm"
+            | "delete_file"
+            | "remove_file"
+            | "unlink"
+            | "delete_files"
+            | "remove_files"
+    ) {
+        info.removed_paths.extend(info.raw_paths.iter().cloned());
     }
     let base = info
         .cwd
@@ -328,9 +420,7 @@ pub fn mcp_write_analysis(
     for (p, content) in info.proposed_contents {
         let abs = base.join(p);
         targets.push(abs.clone());
-        if compute_contents {
-            proposed_contents.push((abs, content));
-        }
+        proposed_contents.push((abs, content));
     }
     for (p, chunk) in info.appends {
         let abs = base.join(p);
@@ -361,7 +451,13 @@ pub fn mcp_write_analysis(
         }
     }
     Ok(McpWriteAnalysis {
+        read_only: false,
         targets: dedup_paths(targets),
+        removed_paths: info
+            .removed_paths
+            .into_iter()
+            .map(|path| base.join(path))
+            .collect(),
         proposed_contents,
     })
 }

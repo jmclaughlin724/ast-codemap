@@ -414,7 +414,7 @@ fn extract_with_resolvers<R: ResolverSet>(
             .map(|s| s.iter().cloned().collect::<Vec<_>>().join("\n"))
             .unwrap_or_default();
         let (target, external) =
-            resolve_specifier(spec.as_str(), abs, root, resolvers.of(kind), workspaces);
+            resolve_specifier(spec.as_str(), abs, root, resolvers.of(kind), workspaces)?;
         imports.push(Import {
             specifier: spec.to_string(),
             target,
@@ -434,9 +434,27 @@ fn extract_with_resolvers<R: ResolverSet>(
     let root_require_allowed =
         scoping.get_root_binding("require".into()).is_none() || create_require_sym.is_some();
 
+    let aliases = ModuleAliases::new(module, &ret.program);
+    let mut indirections =
+        indirections(module, &ret.program, &aliases, &lines, root_require_allowed)?;
     let mut has_tests = false;
     for node in semantic.nodes().iter() {
         match node.kind() {
+            AstKind::TSAsExpression(a) if a.type_annotation.is_const_type_reference() => {}
+            AstKind::TSAsExpression(_)
+            | AstKind::TSTypeAssertion(_)
+            | AstKind::TSNonNullExpression(_) => {
+                indirections.push(Indirection {
+                    kind: IndirectionKind::TypeAssertion,
+                    name: match node.kind() {
+                        AstKind::TSNonNullExpression(_) => "non-null assertion",
+                        _ => "type assertion",
+                    }
+                    .into(),
+                    specifier: String::new(),
+                    line: lines.line_of(usize::try_from(node.kind().span().start)?),
+                });
+            }
             AstKind::ImportExpression(e) => {
                 if let Some(spec) = literal(&e.source) {
                     let (target, external) = resolve_specifier(
@@ -445,7 +463,7 @@ fn extract_with_resolvers<R: ResolverSet>(
                         root,
                         resolvers.of(ImportKind::Dynamic),
                         workspaces,
-                    );
+                    )?;
                     imports.push(Import {
                         specifier: spec,
                         target,
@@ -480,7 +498,7 @@ fn extract_with_resolvers<R: ResolverSet>(
                         root,
                         resolvers.of(ImportKind::Require),
                         workspaces,
-                    );
+                    )?;
                     imports.push(Import {
                         specifier: spec,
                         target,
@@ -526,7 +544,6 @@ fn extract_with_resolvers<R: ResolverSet>(
 
     let require_bindings = collect_require_bindings(&ret.program, root_require_allowed);
 
-    let aliases = ModuleAliases::new(module, &ret.program);
     let mut symbols = Vec::new();
     let mut forwarders = Vec::new();
     for (name, &symbol) in scoping.get_bindings(scoping.root_scope_id()) {
@@ -549,6 +566,22 @@ fn extract_with_resolvers<R: ResolverSet>(
             .cloned()
             .unwrap_or_else(|| lines.text(src, name_start).trim().to_string());
         let is_exported = exported.contains(name);
+        if is_exported
+            && let AstKind::Class(class) = decl_kind
+            && class.body.body.is_empty()
+            && class.decorators.is_empty()
+            && class.implements.is_empty()
+            && let Some(heritage) = &class.heritage
+            && let Some(alias) = expression_alias(&heritage.expression)
+            && let Some((specifier, original)) = aliases.resolve(&alias)
+        {
+            indirections.push(Indirection {
+                kind: IndirectionKind::Alias,
+                name: original,
+                specifier,
+                line: lines.line_of(name_start),
+            });
+        }
         if is_exported
             && let Some(callee) = match forwarded_callee_of_declaration(decl_kind) {
                 Some(Forwarded::Call(callee)) => Some(callee),
@@ -596,7 +629,8 @@ fn extract_with_resolvers<R: ResolverSet>(
         &mut symbols,
     )?;
     symbols.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
-    let indirections = indirections(module, &ret.program, &aliases, &lines, root_require_allowed)?;
+    indirections.sort();
+    indirections.dedup();
 
     Ok(Extracted {
         parsed: true,
@@ -1360,95 +1394,64 @@ fn kind_of(flags: SymbolFlags) -> Option<SymbolKind> {
     })
 }
 
-fn matches_tsconfig_alias(abs: &Path, spec: &str, resolver: &ResolverImpl) -> bool {
-    let Ok(Some(tsconfig)) = resolver.find_tsconfig(abs) else {
-        return false;
-    };
-    let Some(paths) = &tsconfig.compiler_options.paths else {
-        return false;
-    };
-    paths.keys().any(|pattern| {
-        if let Some((prefix, suffix)) = pattern.split_once('*') {
-            spec.starts_with(prefix)
-                && spec.ends_with(suffix)
-                && spec.len() >= prefix.len() + suffix.len()
-        } else {
-            spec == pattern
-        }
-    })
-}
-
-fn resolve_workspace_specifier(
-    spec: &str,
-    workspaces: &HashMap<String, WorkspacePkg>,
-    resolver: &ResolverImpl,
-) -> Option<oxc_resolver::Resolution> {
-    if workspaces.is_empty() {
-        return None;
-    }
-    if let Some(pkg) = workspaces.get(spec) {
-        if let Ok(r) = resolver.resolve(&pkg.dir, spec) {
-            return Some(r);
-        }
-        if pkg.has_exports {
-            return None;
-        }
-        return resolver.resolve(&pkg.dir, ".").ok();
-    }
-    let (pkg_name, subpath) = if spec.starts_with('@') {
-        let mut parts = spec.splitn(3, '/');
-        let scope = parts.next()?;
-        let name = parts.next()?;
-        let sub = parts.next()?;
-        (format!("{scope}/{name}"), sub)
-    } else {
-        let (name, sub) = spec.split_once('/')?;
-        (name.to_string(), sub)
-    };
-    let pkg = workspaces.get(&pkg_name)?;
-    if let Ok(r) = resolver.resolve(&pkg.dir, spec) {
-        return Some(r);
-    }
-    if pkg.has_exports {
-        return None;
-    }
-    resolver.resolve(&pkg.dir, &format!("./{subpath}")).ok()
-}
-
 pub fn resolve_specifier(
     spec: &str,
     abs: &Path,
     root: &Path,
     resolver: &ResolverImpl,
     workspaces: &HashMap<String, WorkspacePkg>,
-) -> (Option<String>, bool) {
+) -> Result<(Option<String>, bool)> {
     let internal_syntax = spec.starts_with('.')
         || spec.starts_with('/')
         || spec.starts_with('#')
-        || matches_tsconfig_alias(abs, spec, resolver);
-    let mut resolution = match resolver.resolve_file(abs, spec) {
-        Ok(r) => Some(r),
-        Err(
-            ResolveError::TsconfigNotFound(_)
-            | ResolveError::TsconfigSelfReference(_)
-            | ResolveError::TsconfigCircularExtend(_)
-            | ResolveError::TsconfigLoadFailed { .. },
-        ) => abs
-            .parent()
-            .and_then(|dir| resolver.resolve(dir, spec).ok()),
-        Err(_) => None,
-    };
-    if resolution.is_none() && !internal_syntax {
-        resolution = resolve_workspace_specifier(spec, workspaces, resolver);
+        || resolver.find_tsconfig(abs)?.is_some_and(|config| {
+            config.compiler_options.paths.as_ref().is_some_and(|paths| {
+                paths.keys().any(|pattern| {
+                    if let Some((prefix, suffix)) = pattern.split_once('*') {
+                        spec.starts_with(prefix)
+                            && spec.ends_with(suffix)
+                            && spec.len() >= prefix.len() + suffix.len()
+                    } else {
+                        spec == pattern
+                    }
+                })
+            })
+        });
+    let mut resolution = resolver.resolve_file(abs, spec);
+    if matches!(resolution, Err(ResolveError::NotFound(_))) && !internal_syntax {
+        let boundary = if spec.starts_with('@') {
+            spec.split_once('/')
+                .and_then(|(scope, tail)| tail.find('/').map(|n| n + scope.len() + 1))
+        } else {
+            spec.find('/')
+        };
+        let (name, subpath) = spec.split_at(boundary.unwrap_or(spec.len()));
+        if let Some(pkg) = workspaces.get(name) {
+            resolution = resolver.resolve(&pkg.dir, spec);
+            if !pkg.has_exports && matches!(resolution, Err(ResolveError::NotFound(_))) {
+                resolution = resolver.resolve(&pkg.dir, &format!(".{subpath}"));
+            }
+        }
     }
-    let target = resolution.map(|r| r.path().to_path_buf());
-    let inside = target
-        .as_deref()
-        .and_then(|p| p.strip_prefix(root).ok())
-        .filter(|r| !r.components().any(|c| c.as_os_str() == "node_modules"));
-    let in_tree = inside.and_then(rel_string);
-    let external = in_tree.is_none() && (target.is_some() || !internal_syntax);
-    (in_tree, external)
+    let target = match resolution {
+        Ok(resolved) => resolved.path().to_path_buf(),
+        Err(ResolveError::Builtin { .. } | ResolveError::Ignored(_)) => return Ok((None, true)),
+        Err(
+            ResolveError::NotFound(_)
+            | ResolveError::ExtensionAlias(..)
+            | ResolveError::PackageImportNotDefined(..)
+            | ResolveError::MatchedAliasNotFound(..)
+            | ResolveError::PackagePathNotExported { .. },
+        ) => return Ok((None, !internal_syntax)),
+        Err(error) => return Err(error.into()),
+    };
+    let in_tree = target
+        .strip_prefix(root)
+        .ok()
+        .filter(|r| !r.components().any(|c| c.as_os_str() == "node_modules"))
+        .and_then(rel_string);
+    let external = in_tree.is_none();
+    Ok((in_tree, external))
 }
 
 fn is_require_expr(expr: &Expression<'_>) -> bool {
@@ -1958,6 +1961,16 @@ fn indirections(
         });
     }
     for entry in &module.import_entries {
+        if let ImportImportName::Name(imported) = &entry.import_name
+            && imported.name != entry.local_name.name
+        {
+            out.push(Indirection {
+                kind: IndirectionKind::Alias,
+                name: imported.name.to_string(),
+                specifier: entry.module_request.name.to_string(),
+                line: line_of(entry.local_name.span.start)?,
+            });
+        }
         if matches!(entry.import_name, ImportImportName::NamespaceObject) {
             out.push(Indirection {
                 kind: IndirectionKind::GlobImport,
@@ -1985,6 +1998,17 @@ fn indirections(
         else {
             continue;
         };
+        if let ExportExportName::Name(exported) = &entry.export_name
+            && exported.name != local.name
+            && matches!(entry.local_name, ExportLocalName::Name(_))
+        {
+            out.push(Indirection {
+                kind: IndirectionKind::Alias,
+                name: local.name.to_string(),
+                specifier: String::new(),
+                line: line_of(entry.span.start)?,
+            });
+        }
         if let Some((specifier, name)) = aliases.imported(local.name.as_str()) {
             out.push(Indirection {
                 kind: IndirectionKind::ReExport,
@@ -2018,8 +2042,6 @@ fn indirections(
     if root_require_allowed {
         commonjs_reexports(program, lines, &mut out)?;
     }
-    out.sort();
-    out.dedup();
     Ok(out)
 }
 
@@ -2190,9 +2212,11 @@ mod tests {
         let src = std::fs::read_to_string(&abs)?;
         let mut workspaces: HashMap<String, WorkspacePkg> = HashMap::new();
         for f in files {
-            if f.path.ends_with("package.json")
-                && let Ok(pkg) = serde_json::from_str::<nodejs_package_json::PackageJson>(f.text)
-                && let Some(name) = pkg.name
+            if !f.path.ends_with("package.json") {
+                continue;
+            }
+            let pkg = serde_json::from_str::<nodejs_package_json::PackageJson>(f.text)?;
+            if let Some(name) = pkg.name
                 && let Some(pkg_dir) = root.join(f.path).parent()
             {
                 workspaces.insert(

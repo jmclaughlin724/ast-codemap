@@ -1,20 +1,16 @@
 #!/bin/sh
 set -eu
 
+os=$(uname -s)
+arch=$(uname -m)
+case "$os:$arch" in
+  Darwin:arm64|Darwin:aarch64) TARGET=aarch64-apple-darwin ;;
+  Darwin:x86_64) TARGET=x86_64-apple-darwin ;;
+  *) echo "codemap: unsupported platform $os:$arch. Requires macOS on Apple Silicon or Intel." >&2; exit 1 ;;
+esac
+
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
-
-if [ -n "${CODEMAP_BIN:-}" ] && [ "$CODEMAP_BIN" != "$SCRIPT_DIR/codemap" ]; then
-  if [ ! -x "$CODEMAP_BIN" ]; then
-    echo "codemap: CODEMAP_BIN is not executable: $CODEMAP_BIN" >&2
-    exit 1
-  fi
-  exec "$CODEMAP_BIN" "$@"
-fi
-
-if [ -x "$SCRIPT_DIR/codemap-bin" ]; then
-  exec "$SCRIPT_DIR/codemap-bin" "$@"
-fi
 
 is_fresh() {
   bin="$1"
@@ -33,11 +29,6 @@ is_fresh() {
   fi
   return 0
 }
-
-LOCAL_BIN="$ROOT/target/release/codemap"
-if is_fresh "$LOCAL_BIN"; then
-  exec "$LOCAL_BIN" "$@"
-fi
 
 if [ -n "${PLUGIN_DATA:-}" ]; then
   DATA_DIR="$PLUGIN_DATA"
@@ -104,7 +95,7 @@ manifest_string() {
       elif ($v | type) == "object" and (($v.url | type) == "string") then $v.url
       else empty
       end
-    ' "$file" 2>/dev/null || true
+    ' "$file" || return 1
     return 0
   fi
   awk -v key="$key" '
@@ -260,6 +251,57 @@ elif [ -f "$MANIFEST" ]; then
 elif [ -f "$YAML_MANIFEST" ]; then
   PKG_VER=$(yaml_string version "$YAML_MANIFEST")
 fi
+if [ -z "$PKG_VER" ]; then
+  echo "codemap: missing package version in $ROOT" >&2
+  exit 1
+fi
+if [ -n "${CODEMAP_BIN:-}" ]; then
+  if [ "$CODEMAP_BIN" -ef "$SCRIPT_DIR/codemap" ]; then
+    echo "codemap: CODEMAP_BIN points to the launcher itself" >&2
+    exit 1
+  fi
+  if [ ! -f "$CODEMAP_BIN" ] || [ ! -x "$CODEMAP_BIN" ]; then
+    echo "codemap: CODEMAP_BIN is not executable: $CODEMAP_BIN" >&2
+    exit 1
+  fi
+  if [ -e "$CODEMAP_BIN.sha256" ] || [ -L "$CODEMAP_BIN.sha256" ] || [ "${CODEMAP_BIN%/active/codemap}" != "$CODEMAP_BIN" ]; then
+    actual=$(shasum -a 256 < "$CODEMAP_BIN")
+    if [ ! -f "$CODEMAP_BIN.sha256" ] || [ -L "$CODEMAP_BIN.sha256" ] || ! printf '%s  %s\n' "${actual%% *}" "${CODEMAP_BIN##*/}" | cmp -s - "$CODEMAP_BIN.sha256"; then
+      echo "codemap: missing or mismatched SHA-256 for $CODEMAP_BIN" >&2
+      exit 1
+    fi
+  fi
+  reported=$("$CODEMAP_BIN" --version </dev/null)
+  if [ "$reported" != "codemap $PKG_VER" ]; then
+    echo "codemap: CODEMAP_BIN reports '$reported', expected codemap $PKG_VER" >&2
+    exit 1
+  fi
+  exec "$CODEMAP_BIN" "$@"
+fi
+
+if [ -x "$SCRIPT_DIR/codemap-bin" ]; then
+  reported=$("$SCRIPT_DIR/codemap-bin" --version </dev/null)
+  if [ "$reported" != "codemap $PKG_VER" ]; then
+    echo "codemap: staged binary reports '$reported', expected codemap $PKG_VER" >&2
+    exit 1
+  fi
+  exec "$SCRIPT_DIR/codemap-bin" "$@"
+fi
+BUILD_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+LOCAL_BIN="$BUILD_DIR/release/codemap"
+SOURCE_BUILD="${CODEMAP_BUILD_FROM_SOURCE:-0}"
+case "$SOURCE_BUILD" in
+  0|1) ;;
+  *) echo 'codemap: CODEMAP_BUILD_FROM_SOURCE must be 0 or 1' >&2; exit 1 ;;
+esac
+if [ "$SOURCE_BUILD" -eq 1 ] && [ -f "$ROOT/Cargo.toml" ] && is_fresh "$LOCAL_BIN"; then
+  reported=$("$LOCAL_BIN" --version </dev/null)
+  if [ "$reported" != "codemap $PKG_VER" ]; then
+    echo "codemap: workspace binary reports '$reported', expected codemap $PKG_VER" >&2
+    exit 1
+  fi
+  exec "$LOCAL_BIN" "$@"
+fi
 if [ -f "$MANIFEST" ]; then
   REPO_URL=$(manifest_string repository "$MANIFEST")
 elif [ -f "$YAML_MANIFEST" ]; then
@@ -269,18 +311,6 @@ else
 fi
 REPO_URL="${REPO_URL%/}"
 REPO_URL="${REPO_URL%.git}"
-
-detect_target() {
-  os=$(uname -s 2>/dev/null || true)
-  arch=$(uname -m 2>/dev/null || true)
-  case "$os:$arch" in
-    Darwin:arm64|Darwin:aarch64) echo "aarch64-apple-darwin" ;;
-    Darwin:x86_64) echo "x86_64-apple-darwin" ;;
-    Linux:x86_64|Linux:amd64) echo "x86_64-unknown-linux-gnu" ;;
-    Linux:aarch64|Linux:arm64) echo "aarch64-unknown-linux-gnu" ;;
-    *) return 1 ;;
-  esac
-}
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -318,13 +348,8 @@ download_url() {
 }
 
 try_download_release() {
-  [ -n "$PKG_VER" ] || return 1
   if [ -z "$DATA_DIR" ]; then
     echo "codemap: neither PLUGIN_DATA, CLAUDE_PLUGIN_DATA, XDG_CACHE_HOME, nor HOME is set, refusing to cache in /tmp" >&2
-    return 1
-  fi
-  if ! TARGET=$(detect_target); then
-    echo "codemap: no release archive is built for $(uname -s) $(uname -m)" >&2
     return 1
   fi
   if [ -z "${CODEMAP_RELEASE_BASE_URL:-}" ] && [ -z "$REPO_URL" ]; then
@@ -369,6 +394,11 @@ try_download_release() {
     return 1
   fi
   chmod +x "$EXTRACTED"
+  if ! reported=$("$EXTRACTED" --version </dev/null) || [ "$reported" != "codemap $PKG_VER" ]; then
+    echo "codemap: downloaded binary reports '$reported', expected codemap $PKG_VER" >&2
+    rm -rf "$TMP_DIR"
+    exit 1
+  fi
   STAGED=$(mktemp "$RELEASE_DIR/.codemap.tmp.XXXXXX")
   cp "$EXTRACTED" "$STAGED"
   chmod +x "$STAGED"
@@ -377,24 +407,22 @@ try_download_release() {
   return 0
 }
 
-SOURCE_BUILD=0
-if [ -n "${CODEMAP_BUILD_FROM_SOURCE:-}" ]; then
-  SOURCE_BUILD=1
-elif [ -f "$ROOT/Cargo.toml" ] && command -v cargo >/dev/null 2>&1; then
-  SOURCE_BUILD=1
-fi
-
 if [ "$SOURCE_BUILD" -eq 0 ]; then
-  FOUND=$(command -v codemap 2>/dev/null || true)
-  if [ -n "$FOUND" ] && [ "$FOUND" != "$SCRIPT_DIR/codemap" ] && [ -x "$FOUND" ]; then
-    if [ -z "$PKG_VER" ] || [ "$("$FOUND" --version 2>/dev/null || true)" = "codemap $PKG_VER" ]; then
+  if FOUND=$(command -v codemap) && [ -n "$FOUND" ] && [ "$FOUND" != "$SCRIPT_DIR/codemap" ] && [ -x "$FOUND" ]; then
+    if reported=$("$FOUND" --version </dev/null) && [ "$reported" = "codemap $PKG_VER" ]; then
       exec "$FOUND" "$@"
     fi
+    echo "codemap: rejected $FOUND on PATH, expected codemap $PKG_VER" >&2
   fi
 
-  if [ -n "$DATA_DIR" ] && [ -n "$PKG_VER" ]; then
+  if [ -n "$DATA_DIR" ]; then
     RELEASE_BIN="$DATA_DIR/bin/v${PKG_VER}/codemap"
     if [ -x "$RELEASE_BIN" ]; then
+      reported=$("$RELEASE_BIN" --version </dev/null)
+      if [ "$reported" != "codemap $PKG_VER" ]; then
+        echo "codemap: cached binary reports '$reported', expected codemap $PKG_VER" >&2
+        exit 1
+      fi
       exec "$RELEASE_BIN" "$@"
     fi
   fi
@@ -406,15 +434,31 @@ if [ "$SOURCE_BUILD" -eq 0 ]; then
   fi
 fi
 
-if [ ! -f "$ROOT/Cargo.toml" ]; then
+if [ "$SOURCE_BUILD" -eq 0 ] || [ ! -f "$ROOT/Cargo.toml" ]; then
   echo "codemap: no codemap ${PKG_VER} binary for this plugin: no \`codemap\` on PATH reports \`codemap ${PKG_VER}\`, none is cached in ${DATA_DIR:-<unset>}/bin, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: ${REPO_URL}/releases/tag/v${PKG_VER})" >&2
   exit 1
 fi
+
+for arg do
+  case "$arg" in
+    --version|-V|--help|-h|help) echo 'codemap: inspect an installed or previously built binary' >&2; exit 1 ;;
+  esac
+done
 
 if ! command -v cargo >/dev/null 2>&1; then
   echo "codemap: cargo is not on PATH, so this source checkout cannot build codemap; install Rust (https://rustup.rs)" >&2
   exit 1
 fi
 
-cargo build --release --locked --quiet --manifest-path "$ROOT/Cargo.toml" >&2
+jobs=${CARGO_BUILD_JOBS:-2}
+case "$jobs" in
+  1|2) ;;
+  *) echo 'codemap: use one or two Cargo jobs' >&2; exit 1 ;;
+esac
+cargo build --release --locked --jobs "$jobs" --quiet --manifest-path "$ROOT/Cargo.toml" --target-dir "$BUILD_DIR" </dev/null >&2
+reported=$("$LOCAL_BIN" --version </dev/null)
+if [ "$reported" != "codemap $PKG_VER" ]; then
+  echo "codemap: built binary reports '$reported', expected codemap $PKG_VER" >&2
+  exit 1
+fi
 exec "$LOCAL_BIN" "$@"

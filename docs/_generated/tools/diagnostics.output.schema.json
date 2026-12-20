@@ -76,12 +76,62 @@
         "$ref": "#/$defs/OwnersError"
       }
     },
+    "coverage_complete": {
+      "description": "No known index notes, unparsed sources or recovered syntax errors across the configured work tree. Independent of page size.",
+      "type": "boolean"
+    },
     "index_notes": {
-      "description": "Conditions that limit the index (failed cargo metadata, shallow git history, skipped paths).",
       "type": "array",
       "items": {
         "type": "string"
       }
+    },
+    "unparsed_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "parse_error_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "totals": {
+      "description": "Matching rows in each paged list across all pages.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "omitted": {
+      "description": "Matching rows absent from this page, including earlier pages.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "next_cursor": {
+      "description": "Repeat the same query with this cursor to continue. A changed snapshot requires restarting.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "required_max_chars": {
+      "description": "When no row fits, retry this page with at least this many characters using the CLI if necessary.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "truncated": {
       "type": "boolean"
@@ -98,7 +148,14 @@
     "unparsed_files",
     "parse_errors",
     "codeowners_errors",
+    "coverage_complete",
     "index_notes",
+    "unparsed_count",
+    "parse_error_count",
+    "totals",
+    "omitted",
+    "next_cursor",
+    "required_max_chars",
     "truncated"
   ],
   "$defs": {
@@ -155,11 +212,11 @@
           "minimum": 0
         },
         "kind": {
-          "description": "`re_export` or `glob_import`.",
+          "description": "`re_export`, `glob_import`, `alias` or `type_assertion`.",
           "type": "string"
         },
         "name": {
-          "description": "Name taken from the module, or `*` for every export.",
+          "description": "Original name, `*` for every export, or the assertion kind.",
           "type": "string"
         },
         "specifier": {

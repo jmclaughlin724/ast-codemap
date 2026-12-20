@@ -12,9 +12,13 @@ related:
 
 Run every `ast-codemap` query directly from your terminal or CI pipeline using the `codemap` binary. Pass `--json` to any query subcommand to emit the exact structured schemas returned by the [MCP server](/mcp-tools).
 
+For paged queries, repeat the same command with `--cursor` set to `next_cursor`. Restart if the index changes. Compare `totals` and `omitted` and check `coverage_complete` and `index_notes` before concluding a result is exhaustive. If a row cannot fit, retry with `--max-chars` set to `required_max_chars`.
+
+`codemap check --stdin-json` accepts a JSON array of proposed files. Each path requires string content for a write or null for deletion. An empty string creates or replaces an empty file. A rejected proposal exits with code 1 and emits a report with `ok` set to false. Execution errors go to stderr.
+
 <SpecStrip
   items={[
-    { label: "Binary", value: "codemap (Rust)", note: "macOS · Linux (x64 & arm64)" },
+    { label: "Binary", value: "codemap (Rust)", note: "macOS (Apple Silicon & Intel)" },
     { label: "Output", value: "Text or --json", note: "Matches MCP structured JSON schemas" },
     {
       label: "CI Gate",

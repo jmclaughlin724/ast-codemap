@@ -101,9 +101,11 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
     args = ["mcp"]
     ```
 
-    To configure lifecycle hooks in `.codex/hooks.json` or `~/.codex/hooks.json`, use `--agent codex` matching `codex/ast-codemap/hooks/hooks.json`: exact literal `apply_patch`, `Bash`, and `spawn_agent` plus `^mcp__.*$` on `PreToolUse` (`onFailure: "block"`), `apply_patch`, `Bash`, and `^mcp__.*$` on `PostToolUse` (`onFailure: "block"`), resident `mcp_tool` (`server: "ast-codemap"`, `tool: "hook_evaluate"`) on `UserPromptSubmit`, `SubagentStart`, `PreCompact`, and `PostCompact`, and `command` hooks on `SessionStart` and `SessionEnd`. See [Upstream compatibility](/upstream-compatibility#verified-missing-native-upstream-capabilities) for Codex matcher, `tool_target_is_remote`, `mcp_tool`, and `apply_patch` Lark grammar details:
+    The plugin loads its lifecycle hooks from `codex/ast-codemap/hooks/hooks.json`. If you installed the plugin, skip this step to avoid duplicate callbacks.
 
-    ```json .codex/hooks.json
+    For standalone MCP, add the following hooks to `~/.codex/hooks.json`. The command hooks use `--agent codex`. The resident hooks call `hook_evaluate` on the `ast-codemap` server. See [Upstream compatibility](/upstream-compatibility#verified-missing-native-upstream-capabilities) for details on matchers and tool inputs.
+
+    ```json ~/.codex/hooks.json
     {
       "hooks": {
         "SessionStart": [
@@ -281,7 +283,7 @@ Install the `codemap` CLI and your agent plugin once at the **user level** by de
 | Agent                  | User-level (install once, recommended)                                                                                        | Project-level (shared in git)                                                                                                                                             |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Claude Code**        | `claude plugin install --scope user ast-codemap@ast-codemap` or `claude mcp add --scope user ...` (`~/.claude/settings.json`) | `claude plugin install --scope project ast-codemap@ast-codemap` (`.claude/settings.json`) or `--scope project` MCP (`.mcp.json`); `--scope local` for single-repo testing |
-| **OpenAI Codex**       | `codex plugin add ast-codemap@ast-codemap` or `codex mcp add ...` (`~/.codex/config.toml` and `~/.codex/hooks.json`)          | Commit `.codex/config.toml` (`[mcp_servers.ast-codemap]`) and `.codex/hooks.json` inside the repository                                                                   |
+| **OpenAI Codex**       | `codex plugin add ast-codemap@ast-codemap` or `codex mcp add ...` (`~/.codex/config.toml` and `~/.codex/hooks.json`)          | Commit `.codemap.toml` for shared rules. For standalone MCP, declare `[mcp_servers.ast-codemap]` in the project's `.codex/config.toml`.                                   |
 | **Google Antigravity** | `agy plugin install` (`~/.gemini/config/plugins/ast-codemap`, workspace passed via `repo`)                                    | Commit `.codemap.toml` via `codemap init` so workspace tools and hooks activate for the team                                                                              |
 | **Nous Hermes Agent**  | `hermes plugins install` (`~/.hermes/plugins/ast-codemap` and `~/.hermes/config.yaml`)                                        | Commit `.codemap.toml` via `codemap init` so workspace queries share team rules                                                                                           |
 

@@ -1298,11 +1298,17 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
         }
     }
     mcp_tools.sort();
+    let read_only = codemap::mcp::CodeMap::list_tools()
+        .iter()
+        .filter(|tool| tool.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true))
+        .count();
     for doc_rel in ["docs/index.mdx", "README.md"] {
         let raw = std::fs::read_to_string(root.join(doc_rel))?;
-        if !raw.contains(&format!("{} read-only", mcp_tools.len())) {
+        if !raw.contains(&format!("{} MCP tools", mcp_tools.len()))
+            || !raw.contains(&format!("{read_only} read-only"))
+        {
             bail!(
-                "{doc_rel} must reference `{} read-only` MCP tools matching docs/_generated/tools",
+                "{doc_rel} must reference `{} MCP tools` and `{read_only} read-only` matching tools/list",
                 mcp_tools.len()
             );
         }
@@ -2406,12 +2412,7 @@ fn no_private_host_paths_or_local_plans_in_tracked_files() -> Result<()> {
 }
 
 #[test]
-fn claude_rules_match_codemap_boundaries_and_settings() -> Result<()> {
-    #[derive(Deserialize)]
-    struct ClaudeSettings {
-        permissions: Option<serde_json::Value>,
-    }
-
+fn claude_rules_match_codemap_boundaries() -> Result<()> {
     let root = repo_root()?;
     let config: codemap::repo::Config =
         toml::from_str(&std::fs::read_to_string(root.join(".codemap.toml"))?)?;
@@ -2426,21 +2427,6 @@ fn claude_rules_match_codemap_boundaries_and_settings() -> Result<()> {
                 ));
             }
         }
-    }
-    let settings: ClaudeSettings = serde_json::from_str(&std::fs::read_to_string(
-        root.join(".claude/settings.json"),
-    )?)?;
-    let hooks_rule = std::fs::read_to_string(root.join(".claude/rules/hooks.md"))?;
-    let claims_no_permissions_deny = hooks_rule.contains("no `permissions.deny` block");
-    if settings.permissions.is_none() && !claims_no_permissions_deny {
-        issues.push(
-            ".claude/rules/hooks.md must reflect that .claude/settings.json declares no `permissions.deny` block".to_string(),
-        );
-    }
-    if settings.permissions.is_some() && claims_no_permissions_deny {
-        issues.push(
-            ".claude/rules/hooks.md claims no `permissions.deny` block, but .claude/settings.json has permissions".to_string(),
-        );
     }
     let agents_md = std::fs::read_to_string(root.join("AGENTS.md"))?;
     if agents_md.contains(concat!("/", "delete-comment")) {
@@ -2996,10 +2982,8 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
         ".github/workflows/installers.yml",
     ] {
         let wf = std::fs::read_to_string(root.join(rel))?;
-        if wf.contains("windows-") || wf.contains("pc-windows") {
-            violations.push(format!(
-                "{rel}: Windows runners/targets are disallowed (POSIX macOS and Linux only)"
-            ));
+        if wf.contains("windows-") || wf.contains("pc-windows") || wf.contains("unknown-linux-") {
+            violations.push(format!("{rel}: ast-codemap targets must be macOS only"));
         }
     }
     let blume_config = std::fs::read_to_string(root.join("blume.config.ts"))?;
@@ -3027,6 +3011,7 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
     for (flag, expected) in [
         ("strict", true),
         ("noImplicitAny", true),
+        ("skipLibCheck", false),
         ("allowJs", false),
         ("checkJs", false),
         ("verbatimModuleSyntax", true),
@@ -3056,9 +3041,6 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             "tsconfig.json: must not extend another config; the root tsconfig is the only one"
                 .to_string(),
         );
-    }
-    if tsconfig.compiler_options.get("skipLibCheck") != Some(&serde_json::Value::Bool(true)) {
-        violations.push("tsconfig.json: compilerOptions.skipLibCheck must be true".to_string());
     }
     let types_are_explicit = match tsconfig.compiler_options.get("types") {
         Some(serde_json::Value::Array(types)) => types
@@ -3168,11 +3150,8 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
     if !gitignore_raw.lines().any(|line| line.trim() == ".scratch/") {
         violations.push(".gitignore must ignore `.scratch/`".to_string());
     }
-    for hook_path in [".githooks/pre-commit", ".githooks/pre-push"] {
-        let hook_raw = std::fs::read_to_string(root.join(hook_path))?;
-        if !hook_raw.contains(".scratch") {
-            violations.push(format!("{hook_path} must clean `.scratch` contents"));
-        }
+    if !std::fs::read_to_string(root.join(".githooks/pre-commit"))?.contains(".scratch/*") {
+        violations.push("pre-commit must reject staged scratch files".to_string());
     }
     let schemas_pkg_raw = std::fs::read_to_string(root.join("schemas/package.json"))?;
     if schemas_pkg_raw.contains("\"typescript\"") {

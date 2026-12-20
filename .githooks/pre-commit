@@ -1,10 +1,6 @@
 #!/bin/sh
 set -eu
 
-if [ -d .scratch ]; then
-  find .scratch -mindepth 1 -delete
-fi
-
 staged=$(git diff --cached --name-only --diff-filter=ACMRD)
 if [ -z "$staged" ]; then
   exit 0
@@ -34,10 +30,10 @@ while IFS= read -r file; do
     *.ts|*.tsx|*.mts|*.cts|*.js|*.astro) has_js=1 ;;
   esac
   case "$file" in
-    .claude/hooks/*|.agents/hooks.json) has_hooks=1 ;;
+    .claude/settings.json|.claude/hooks/*|.agents/hooks.json) has_hooks=1 ;;
   esac
   case "$file" in
-    claude/ast-codemap/hooks/hooks.json|codex/ast-codemap/hooks/hooks.json|antigravity/ast-codemap/hooks/hooks.json|scripts/generate-plugin-hooks.mts)
+    claude/ast-codemap/hooks/hooks.json|codex/ast-codemap/hooks/hooks.json|antigravity/ast-codemap/hooks.json|scripts/generate-plugin-hooks.mts)
       has_plugin_hooks=1
       ;;
   esac
@@ -96,9 +92,12 @@ npm run --silent format:check &
 pids="$pids $!"
 
 if [ "$has_js" -eq 1 ]; then
-  npm run --silent lint &
-  pids="$pids $!"
-  npm run --silent typecheck &
+  (
+    typed_failed=0
+    npm run --silent lint || typed_failed=1
+    npm run --silent typecheck || typed_failed=1
+    exit "$typed_failed"
+  ) &
   pids="$pids $!"
 fi
 

@@ -26,6 +26,10 @@ import {
 } from "./validators.mts";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "..");
+export const SOURCE_BIN =
+  process.env["CODEMAP_BIN"] ?? join(REPO_ROOT, "target", "release", "codemap");
+export const VERIFICATION_TARGET = join(REPO_ROOT, "target", "release-verify");
+export const VERIFICATION_BIN = join(VERIFICATION_TARGET, "release", "codemap");
 export const GRAFANA_CORPUS = join(REPO_ROOT, "target", "bench", "grafana");
 export const VSCODE_CORPUS = join(REPO_ROOT, "target", "bench", "vscode");
 export const VSCODE_REPO = "microsoft/vscode";
@@ -261,7 +265,7 @@ export function readBenchReport(): BenchReport {
   return report;
 }
 
-function fileSha256(path: string): string {
+export function fileSha256(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 

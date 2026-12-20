@@ -25,7 +25,7 @@ Repository code map: import graph, ranked skeletons, impact, ownership, co-chang
 
 ### **Subcommands:**
 
-- `init` — Write `.codemap.toml` with every setting at its recommended value
+- `init` — Create shared repository policy in `.codemap.toml` or use --local for private exploration
 - `index` — Bring the index and commit history up to date
 - `map` — Files ranked by importance with their declaration skeletons
 - `context` — One file's imports, dependents, tests, owners, co-changes, and definitions
@@ -43,10 +43,11 @@ Repository code map: import graph, ranked skeletons, impact, ownership, co-chang
 
 - `--root <PATH>` — Any path inside the configured work tree to use (default: the current directory)
 - `--json` — Print JSON (the same schema as the MCP tools) instead of text
+- `--cursor <CURSOR>` — Continue a map, context, symbols, impact, owners, diagnostics or project query using its next_cursor
 
 ## `codemap init`
 
-Write `.codemap.toml` with every setting at its recommended value
+Create shared repository policy in `.codemap.toml` or use --local for private exploration
 
 **Usage:** `codemap init [OPTIONS]`
 
@@ -176,7 +177,7 @@ Validate proposed edits or working-tree changes for structural, parse, cycle, bo
 
 ### **Options:**
 
-- `--stdin-json` — Read a JSON array of `{path, content}` proposed file edits from stdin
+- `--stdin-json` — Read a JSON array of proposals with path and content fields. Use null to delete or an empty string for an empty file
 
 ## `codemap mcp`
 

@@ -270,7 +270,9 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
         let stored_head = get_meta(store.conn(), "history_head")?;
         let last: Option<gix::ObjectId> = stored_head
             .as_deref()
-            .and_then(|s| gix::ObjectId::from_hex(s.as_bytes()).ok());
+            .map(|s| gix::ObjectId::from_hex(s.as_bytes()))
+            .transpose()
+            .context("decoding stored history head")?;
         let same_params =
             get_meta(store.conn(), "history_params")?.as_deref() == Some(params_key.as_str());
         if same_params && last == Some(head) {

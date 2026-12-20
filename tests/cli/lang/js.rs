@@ -195,11 +195,15 @@ fn a_tsconfig_the_resolver_cannot_load_is_an_index_note() -> Result<()> {
 
     let d: Diagnostics = f.json(&["diagnostics"])?;
     if !d
+        .page
         .index_notes
         .iter()
         .any(|n| n.starts_with("tsconfig files the resolver could not load: tsconfig.json"))
     {
-        bail!("expected a note for tsconfig.json: {:?}", d.index_notes);
+        bail!(
+            "expected a note for tsconfig.json: {:?}",
+            d.page.index_notes
+        );
     }
     Ok(())
 }
@@ -213,12 +217,12 @@ fn a_package_json_that_does_not_parse_is_an_index_note() -> Result<()> {
     f.commit_all("Ada", "initial")?;
 
     let d: Diagnostics = f.json(&["diagnostics"])?;
-    if !d.index_notes.iter().any(|n| {
+    if !d.page.index_notes.iter().any(|n| {
         n.starts_with("package.json files that could not be read: packages/broken/package.json")
     }) {
         bail!(
             "expected a note for packages/broken/package.json: {:?}",
-            d.index_notes
+            d.page.index_notes
         );
     }
     Ok(())
@@ -358,12 +362,12 @@ fn jest_extglob_repetition_static_config_and_dynamic_config_note() -> Result<()>
         bail!("expected jest.config.json testRegex match: {jsoncfg:?}");
     }
     let diag: Diagnostics = f.json(&["diagnostics"])?;
-    if !diag.index_notes.iter().any(|n| {
+    if !diag.page.index_notes.iter().any(|n| {
         n.contains("packages/dynamic/jest.config.js") && n.contains("cannot be read statically")
     }) {
         bail!(
             "expected index note for dynamic jest.config.js: {:?}",
-            diag.index_notes
+            diag.page.index_notes
         );
     }
     Ok(())

@@ -238,12 +238,47 @@ fn launcher_prefers_path_over_cached_plugin_data_binary() -> Result<()> {
             String::from_utf8_lossy(&fallback.stderr)
         );
     }
+    for (location, expected) in [
+        (cached_bin, "cached binary reports"),
+        (
+            plugin.path().join("scripts/codemap-bin"),
+            "staged binary reports",
+        ),
+    ] {
+        std::fs::copy(&path_bin, location)?;
+        let rejected = Command::new(plugin.path().join("scripts/codemap"))
+            .arg("probe")
+            .env_clear()
+            .env("PATH", &env_path)
+            .env("PLUGIN_DATA", data.path())
+            .output()?;
+        if rejected.status.success()
+            || !rejected.stdout.is_empty()
+            || !String::from_utf8_lossy(&rejected.stderr).contains(expected)
+        {
+            bail!("stale binary must fail before the requested command: {rejected:?}");
+        }
+    }
+    std::fs::remove_file(plugin.path().join("scripts/codemap-bin"))?;
+    std::fs::remove_file(plugin.path().join("plugin.json"))?;
+    let unversioned = Command::new(plugin.path().join("scripts/codemap"))
+        .arg("probe")
+        .env_clear()
+        .env("PATH", &env_path)
+        .env("PLUGIN_DATA", data.path())
+        .output()?;
+    if unversioned.status.code() != Some(1)
+        || !unversioned.stdout.is_empty()
+        || !String::from_utf8_lossy(&unversioned.stderr).contains("missing package version")
+    {
+        bail!("unversioned plugin dispatched a PATH binary: {unversioned:?}");
+    }
     Ok(())
 }
 
 #[cfg(unix)]
 #[test]
-fn launcher_prefers_workspace_target_release_over_stale_same_semver_path_binary() -> Result<()> {
+fn launcher_uses_workspace_target_release_only_by_request() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let version = env!("CARGO_PKG_VERSION");
@@ -279,12 +314,14 @@ fn launcher_prefers_workspace_target_release_over_stale_same_semver_path_binary(
         (
             &path_bin,
             format!(
-                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codemap {version}'; else echo 'from-stale-path'; fi\n"
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codemap {version}'; else echo 'from-installed'; fi\n"
             ),
         ),
         (
             &override_bin,
-            "#!/bin/sh\necho 'from-codemap-bin'\n".to_string(),
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codemap {version}'; else echo 'from-codemap-bin'; fi\n"
+            ),
         ),
     ] {
         let status = Command::new("sh")
@@ -308,13 +345,23 @@ fn launcher_prefers_workspace_target_release_over_stale_same_semver_path_binary(
         .env("PATH", &env_path)
         .env("CODEMAP_NO_DOWNLOAD", "1")
         .output()?;
-    if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "from-workspace" {
+    if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "from-installed" {
         bail!(
-            "launcher must prefer fresh workspace target/release over stale same-semver PATH binary, got {} stdout={} stderr={}",
+            "launcher must select the installed release by default, got {} stdout={} stderr={}",
             out.status,
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    let dev = Command::new(workspace.path().join("scripts/codemap"))
+        .arg("probe")
+        .env_clear()
+        .env("PATH", &env_path)
+        .env("CODEMAP_BUILD_FROM_SOURCE", "1")
+        .output()?;
+    if !dev.status.success() || String::from_utf8_lossy(&dev.stdout).trim() != "from-workspace" {
+        bail!("explicit workspace selection failed: {dev:?}");
     }
 
     let env_override = Command::new(workspace.path().join("scripts/codemap"))
@@ -332,6 +379,19 @@ fn launcher_prefers_workspace_target_release_over_stale_same_semver_path_binary(
             String::from_utf8_lossy(&env_override.stdout),
             String::from_utf8_lossy(&env_override.stderr)
         );
+    }
+    std::fs::write(&override_bin, "#!/bin/sh\necho 'codemap 0.0.0'\n")?;
+    let stale = Command::new(workspace.path().join("scripts/codemap"))
+        .arg("probe")
+        .env_clear()
+        .env("PATH", &env_path)
+        .env("CODEMAP_BIN", &override_bin)
+        .output()?;
+    if stale.status.success()
+        || !String::from_utf8_lossy(&stale.stderr).contains("CODEMAP_BIN reports")
+        || !stale.stdout.is_empty()
+    {
+        bail!("a stale explicit binary ran or fell back to the workspace");
     }
     Ok(())
 }
@@ -442,7 +502,7 @@ fn launcher_scopes_cargo_toml_version_to_package_section() -> Result<()> {
             "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"",
             "sh",
             cached_bin.to_str().context("non-utf8 path")?,
-            "#!/bin/sh\necho 'matched-1.2.3'\n",
+            "#!/bin/sh\necho 'codemap 1.2.3'\n",
         ])
         .status()?;
     if !status.success() {
@@ -456,7 +516,7 @@ fn launcher_scopes_cargo_toml_version_to_package_section() -> Result<()> {
         .env("PLUGIN_DATA", data.path())
         .env("CODEMAP_NO_DOWNLOAD", "1")
         .output()?;
-    if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "matched-1.2.3" {
+    if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "codemap 1.2.3" {
         bail!(
             "launcher must extract [package].version = 1.2.3 and ignore other sections, got {} stdout={} stderr={}",
             out.status,
@@ -490,7 +550,7 @@ fn launcher_source_build_passes_locked_flag() -> Result<()> {
     let local_bin = workspace.path().join("target/release/codemap");
     let fake_cargo = bin_dir.path().join("cargo");
     let cargo_body = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nmkdir -p \"{}\"\nprintf '#!/bin/sh\\necho built-ok\\n' > \"{}\"\nchmod 755 \"{}\"\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nmkdir -p \"{}\"\nprintf '#!/bin/sh\\necho codemap $BUILD_VERSION\\n' > \"{}\"\nchmod 755 \"{}\"\n",
         args_log.display(),
         workspace.path().join("target/release").display(),
         local_bin.display(),
@@ -510,12 +570,28 @@ fn launcher_source_build_passes_locked_flag() -> Result<()> {
     }
 
     let env_path = format!("{}:/usr/bin:/bin", bin_dir.path().display());
+    for flag in ["--version", "-V", "--help", "-h", "help"] {
+        let request = Command::new(workspace.path().join("scripts/codemap"))
+            .arg(flag)
+            .env_clear()
+            .env("PATH", &env_path)
+            .env("CODEMAP_BUILD_FROM_SOURCE", "1")
+            .output()?;
+        if request.status.code() != Some(1) || args_log.exists() {
+            bail!("inspection triggered a build: {request:?}");
+        }
+    }
     let out = Command::new(workspace.path().join("scripts/codemap"))
-        .arg("--version")
+        .arg("probe")
         .env_clear()
         .env("PATH", &env_path)
+        .env("CODEMAP_BUILD_FROM_SOURCE", "1")
+        .env("BUILD_VERSION", env!("CARGO_PKG_VERSION"))
         .output()?;
-    if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "built-ok" {
+    if !out.status.success()
+        || String::from_utf8_lossy(&out.stdout).trim()
+            != format!("codemap {}", env!("CARGO_PKG_VERSION"))
+    {
         bail!(
             "launcher source build failed: {} stdout={} stderr={}",
             out.status,
@@ -527,6 +603,20 @@ fn launcher_source_build_passes_locked_flag() -> Result<()> {
     let args: Vec<&str> = recorded.lines().collect();
     if !args.contains(&"build") || !args.contains(&"--release") || !args.contains(&"--locked") {
         bail!("launcher source build must pass --locked to cargo build --release, got {args:?}");
+    }
+    std::fs::remove_file(&local_bin)?;
+    let outdated = Command::new(workspace.path().join("scripts/codemap"))
+        .arg("probe")
+        .env_clear()
+        .env("PATH", &env_path)
+        .env("CODEMAP_BUILD_FROM_SOURCE", "1")
+        .env("BUILD_VERSION", "0.0.0")
+        .output()?;
+    if outdated.status.code() != Some(1)
+        || !outdated.stdout.is_empty()
+        || !String::from_utf8_lossy(&outdated.stderr).contains("built binary reports")
+    {
+        bail!("wrong-version build reached dispatch: {outdated:?}");
     }
     Ok(())
 }
@@ -607,7 +697,7 @@ fn launcher_refuses_unset_home_and_rebuilds_on_manifest_schema_change() -> Resul
     )?;
 
     let rebuild_out = Command::new(ws.path().join("scripts/codemap"))
-        .arg("--version")
+        .arg("probe")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("CODEMAP_NO_DOWNLOAD", "1")
@@ -620,6 +710,128 @@ fn launcher_refuses_unset_home_and_rebuilds_on_manifest_schema_change() -> Resul
             rebuild_out.status,
             String::from_utf8_lossy(&rebuild_out.stdout),
         );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn activated_binary_rejects_replacement_and_duplicate_dispatch() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let temp = TempDir::new()?;
+    let stage = temp.path().canonicalize()?;
+    let cargo_dir = stage.join("build");
+    let source = cargo_dir.join("release/codemap");
+    let dest = stage.join("active");
+    std::fs::create_dir_all(cargo_dir.join("release"))?;
+    std::fs::copy(crate::support::codemap_bin(), &source)?;
+    let hash = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(&source)
+        .output()?;
+    if !hash.status.success() {
+        bail!("shasum: {hash:?}");
+    }
+    let digest = String::from_utf8(hash.stdout)?;
+    let digest = digest
+        .split_whitespace()
+        .next()
+        .context("no executable digest")?;
+    let mut install = Command::new("sh");
+    install
+        .arg(root.join("scripts/install.sh"))
+        .args(["--activate", digest])
+        .env("CODEMAP_INSTALL_DIR", &dest)
+        .env("CARGO_TARGET_DIR", &cargo_dir);
+    let invalid = cargo_dir.join("active");
+    let refused = install.env("CODEMAP_INSTALL_DIR", &invalid).output()?;
+    if refused.status.success() || invalid.exists() {
+        bail!("activation used a Cargo-owned directory");
+    }
+    let initial = install.env("CODEMAP_INSTALL_DIR", &dest).output()?;
+    if !initial.status.success() {
+        bail!("installation failed: {initial:?}");
+    }
+    let lock = dest.join(".codemap.installing");
+    std::fs::create_dir(&lock)?;
+    if install.output()?.status.success() {
+        bail!("concurrent install succeeded");
+    }
+    std::fs::remove_dir(lock)?;
+    let repo = crate::support::Fixture::new()?;
+    let entry = repo.root()?.join("input.ts");
+    std::fs::write(&entry, "export const answer = 1;\n")?;
+    let event = crate::support::hook_input::claude_pre_edit(&repo.root()?, "install", &entry)?;
+    let input = temp.path().join("event.json");
+    std::fs::write(&input, serde_json::to_vec(&event)?)?;
+    let mut hook = Command::new(dest.join("codemap"));
+    hook.args(["hook", "--agent", "claude", "pre-edit"])
+        .current_dir(repo.root()?);
+    let first = hook.stdin(std::fs::File::open(&input)?).output()?;
+    if !first.status.success() {
+        bail!("first delivery: {first:?}");
+    }
+    let dir = dest.join("verified-tools/dispatch");
+    let claim = std::fs::read_dir(&dir)?
+        .next()
+        .context("claim missing")??
+        .path();
+    let recorded = std::fs::read_to_string(&claim)?;
+    if !recorded.contains("returned ") {
+        bail!("no terminal record");
+    }
+    let second = hook.stdin(std::fs::File::open(&input)?).output()?;
+    if second.status.success()
+        || !claim.with_extension("duplicate").exists()
+        || std::fs::read_to_string(&claim)? != recorded
+    {
+        bail!("duplicate delivery reached the handler: {second:?}");
+    }
+    std::fs::remove_file(claim.with_extension("duplicate"))?;
+    std::fs::write(&claim, "interrupted")?;
+    if hook
+        .stdin(std::fs::File::open(&input)?)
+        .output()?
+        .status
+        .success()
+        || std::fs::read_to_string(&claim)? != "interrupted"
+    {
+        bail!("interrupted claim accepted");
+    }
+    let target = dest.join("codemap").canonicalize()?;
+    std::fs::remove_file(&target)?;
+    std::fs::write(
+        &target,
+        format!("#!/bin/sh\necho codemap {}\n", env!("CARGO_PKG_VERSION")),
+    )?;
+    std::fs::set_permissions(&target, std::fs::metadata(&source)?.permissions())?;
+    let replaced = Command::new(root.join("scripts/codemap"))
+        .env("CODEMAP_BIN", dest.join("codemap"))
+        .arg("--version")
+        .output()?;
+    if replaced.status.success() || install.output()?.status.success() {
+        bail!("same-version replacement accepted");
+    }
+    std::fs::copy(&source, dest.join("unrelated"))?;
+    std::fs::write(
+        dest.join("codemap.sha256"),
+        format!("{digest}  unrelated\n"),
+    )?;
+    let unrelated = Command::new(root.join("scripts/codemap"))
+        .env("CODEMAP_BIN", dest.join("codemap"))
+        .arg("--version")
+        .output()?;
+    if unrelated.status.success() || !unrelated.stdout.is_empty() {
+        bail!("checksum for another file authorized the replaced binary");
+    }
+    std::fs::remove_file(dest.join("codemap.sha256"))?;
+    std::os::unix::fs::symlink("missing", dest.join("codemap.sha256"))?;
+    let broken = Command::new(root.join("scripts/codemap"))
+        .env("CODEMAP_BIN", dest.join("codemap"))
+        .arg("--version")
+        .output()?;
+    if broken.status.success() || !String::from_utf8_lossy(&broken.stderr).contains("SHA-256") {
+        bail!("a redirected checksum was not rejected before dispatch: {broken:?}");
     }
     Ok(())
 }

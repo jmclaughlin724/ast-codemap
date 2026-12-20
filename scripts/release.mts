@@ -30,6 +30,10 @@ import schemasPackageJson from "../schemas/package.json" with { type: "json" };
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import {
   REPO_ROOT,
+  SOURCE_BIN,
+  VERIFICATION_BIN,
+  VERIFICATION_TARGET,
+  fileSha256,
   readBenchReport,
   readDocVariables,
   readGitHubRepository,
@@ -37,6 +41,7 @@ import {
   readPluginVersion,
   readVisualWidgets,
 } from "./generated-inputs.mts";
+import { runModes } from "./report-types.ts";
 import type {
   AgentId,
   BenchReport,
@@ -129,9 +134,9 @@ function parseCodemapSemver(value: string | undefined): readonly [number, number
   return parseSemver(value.slice(prefix.length));
 }
 
-function runAsync(command: string, args: readonly string[]): Promise<void> {
+function runAsync(command: string, args: readonly string[], env = process.env): Promise<void> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(command, args, { cwd: REPO_ROOT, stdio: "inherit" });
+    const child = spawn(command, args, { cwd: REPO_ROOT, stdio: "inherit", env });
     child.on("error", rejectPromise);
     child.on("close", (code, signal) => {
       if (code === 0) {
@@ -595,17 +600,18 @@ function sharedHashChecks(recorded: InputHashes, current: InputHashes): HashChec
 }
 
 const WORD_SEGMENTER = new Intl.Segmenter("en", { granularity: "word" });
-const EXPECTED_BENCH_AGENTS: readonly AgentId[] = ["claude", "antigravity", "hermes"];
-const EXPECTED_BENCH_TASKS: readonly TaskId[] = ["blast_radius", "package_map", "symbol_lookup"];
+export const EXPECTED_BENCH_AGENTS: readonly AgentId[] = ["claude", "antigravity", "hermes"];
+export const EXPECTED_BENCH_TASKS: readonly TaskId[] = [
+  "blast_radius",
+  "package_map",
+  "symbol_lookup",
+];
+
+const VERIFY_TYPED_SCRIPTS = ["lint", "typecheck", "check:deps", "check:oxcgen"];
 
 const VERIFY_PARALLEL_TS_SCRIPTS: readonly string[] = [
   "format:check",
-  "lint",
-  "typecheck",
-  "check:deps",
-  "check:oxcgen",
   "check:schemas",
-  "check:oracles",
   "check:scripts",
   "check:evals",
   "check:ruff",
@@ -625,11 +631,13 @@ const VERIFY_DOCS_COMMANDS: readonly (readonly [script: string, args: readonly s
 export const VERIFY_NPM_SCRIPTS: readonly string[] = [
   "types",
   "setup:pyright",
+  ...VERIFY_TYPED_SCRIPTS,
   ...VERIFY_PARALLEL_TS_SCRIPTS,
   "check:policy",
   "check:comments",
   "check:restricted-syntax",
   "check:hooks",
+  "check:oracles",
   "check:mcp-inspector",
   "check:repository",
   "check:diagnostics",
@@ -1009,6 +1017,7 @@ function writePluginCopies(): void {
     copyFileSync(join(REPO_ROOT, src), join(REPO_ROOT, dst));
   }
   writeFileSync(join(REPO_ROOT, ANTIGRAVITY_MCP_CONFIG), antigravityMcpConfig(), "utf8");
+  execFileSync(join(REPO_ROOT, "node_modules/.bin/oxfmt"), [ANTIGRAVITY_MCP_CONFIG], INHERIT);
   console.log(`✓ Wrote ${String(PLUGIN_COPIES.length + 1)} plugin-folder copies`);
 }
 
@@ -1024,7 +1033,7 @@ function verifyPluginCopies(): void {
   }
   if (differ.length > 0) {
     throw new Error(
-      `Plugin copies differ from their originals (run \`npm run release:prepare -- <version>\`): ${differ.join(", ")}`,
+      `Plugin copies differ from their originals (run \`npm run write:plugin-copies\`): ${differ.join(", ")}`,
     );
   }
   console.log(`✓ ${String(PLUGIN_COPIES.length + 1)} plugin-folder copies match their originals`);
@@ -1310,14 +1319,22 @@ async function cmdShip(
   await cmdCut(opts);
 }
 
-function verifySelfDiagnostics(): void {
+function verifySelfDiagnostics(
+  env = { ...process.env, CODEMAP_BIN: process.env["CODEMAP_BIN"] || VERIFICATION_BIN },
+): void {
   const diag: unknown = JSON.parse(
-    execFileSync(join(REPO_ROOT, "scripts", "codemap"), ["diagnostics", "--json"], CAPTURE),
+    execFileSync(join(REPO_ROOT, "scripts", "codemap"), ["diagnostics", "--json"], {
+      ...CAPTURE,
+      env,
+    }),
   );
   if (!validateDiagnostics(diag)) {
     throw new Error(
       `./scripts/codemap diagnostics --json fails its output schema: ${ajv2020.errorsText(validateDiagnostics.errors)}`,
     );
+  }
+  if (diag.truncated || !diag.coverage_complete) {
+    throw new Error(`Incomplete self-diagnostics: ${JSON.stringify(diag)}`);
   }
   const findings = Object.entries(diag).filter(
     ([, value]) => Array.isArray(value) && value.length > 0,
@@ -1459,6 +1476,7 @@ export function verifyBenchmarks(
 
 export function verifyFreshBenchmarks(
   version: string,
+  executableSha256: string,
   report: BenchReport = readBenchReport(),
   widgets: VisualWidgets = readVisualWidgets(),
 ): void {
@@ -1468,6 +1486,21 @@ export function verifyFreshBenchmarks(
     problems.push(
       `codemap.version is "${report.codemap?.version ?? "missing"}", expected "codemap ${version}"`,
     );
+  }
+  const digest = report.codemap?.sha256;
+  if (digest !== executableSha256) {
+    problems.push("codemap.sha256 differs from the requested executable SHA-256");
+  }
+  const generated = Date.parse(report.generated_at);
+  if (!Number.isFinite(generated) || generated > Date.now()) {
+    problems.push("Invalid benchmark generation timestamp");
+  }
+  if (
+    digest === undefined ||
+    digest.length !== 64 ||
+    Buffer.from(digest, "hex").toString("hex") !== digest
+  ) {
+    problems.push("codemap.sha256 must be a lowercase SHA-256 digest");
   }
   for (const agentId of EXPECTED_BENCH_AGENTS) {
     const agent = report.agents[agentId];
@@ -1486,11 +1519,48 @@ export function verifyFreshBenchmarks(
       if (comparison.default === null || comparison.codemap === null) {
         problems.push(`${where} lacks a default or codemap run`);
       }
-      for (const run of [comparison.default, comparison.codemap]) {
+      for (const mode of runModes) {
+        const run = comparison[mode];
         if (run === null) {
           continue;
         }
-        const at = `${where}.${run.mode}`;
+        const at = `${where}.${mode}`;
+        if (
+          agent.id !== agentId ||
+          run.agent !== agentId ||
+          run.task !== task ||
+          run.mode !== mode
+        ) {
+          problems.push(`${at}: run identity conflicts with its slot`);
+        }
+        if (
+          mode === "codemap" &&
+          (run.codemap?.version !== `codemap ${version}` || run.codemap.sha256 !== digest)
+        ) {
+          problems.push(`${at}: executable version or SHA-256 differs from the requested capture`);
+        }
+        if (mode === "default" && run.codemap !== undefined) {
+          problems.push(`${at}: baseline names a codemap executable`);
+        }
+        if (run.cli_version !== agent.cli_version || run.cli_version.trim().length === 0) {
+          problems.push(`${at}: missing or conflicting CLI version`);
+        }
+        const start = Date.parse(run.started_at ?? "");
+        const end = Date.parse(run.completed_at ?? "");
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end > generated) {
+          problems.push(`${at}: missing or inconsistent capture timestamps`);
+        }
+        if (
+          agentId === "claude" &&
+          (run.result_is_error !== false ||
+            run.result_ms === undefined ||
+            run.stream_closed_ms === undefined ||
+            run.result_ms < 0 ||
+            run.result_ms > run.stream_closed_ms ||
+            run.stream_closed_ms > run.duration_ms)
+        ) {
+          problems.push(`${at}: missing or inconsistent SDK result and stream closure timings`);
+        }
         if (
           run.fresh_input_tokens === undefined ||
           run.cached_input_tokens === undefined ||
@@ -1602,20 +1672,39 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
   const publishArgs = ["publish", "--dry-run", "--locked", "--target-dir", "target/publish-verify"];
   if (allowDirty) publishArgs.push("--allow-dirty");
 
+  const jobs = process.env["CARGO_BUILD_JOBS"] ?? "2";
+  if (jobs !== "1" && jobs !== "2") throw new Error("Use one or two Cargo jobs.");
+  const verifiedEnv = { ...process.env, CODEMAP_BIN: VERIFICATION_BIN };
   const rustTrack = (async (): Promise<void> => {
     await runAsync("cargo", ["fmt", "--all", "--", "--check"]);
-    await runAsync("cargo", ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]);
+    await runAsync("cargo", [
+      "clippy",
+      "--workspace",
+      "--all-targets",
+      "--locked",
+      "--",
+      "-D",
+      "warnings",
+    ]);
     await runAsync("cargo", ["test", "--workspace", "--locked"]);
     await runAsync("cargo", [`+${msrv}`, "check", "--workspace", "--all-targets", "--locked"]);
     await runAsync("cargo", ["machete"]);
     await runAsync("cargo", ["deny", "check", "bans", "advisories", "licenses", "sources"]);
-    await runAsync("cargo", ["build", "--release", "--locked"]);
+    await runAsync("cargo", [
+      "build",
+      "--release",
+      "--locked",
+      "--jobs",
+      jobs,
+      "--target-dir",
+      VERIFICATION_TARGET,
+    ]);
 
-    const verOut = execFileSync(
-      join(REPO_ROOT, "scripts", "codemap"),
-      ["--version"],
-      CAPTURE,
-    ).trim();
+    const digest = fileSha256(VERIFICATION_BIN);
+    const verOut = execFileSync(join(REPO_ROOT, "scripts", "codemap"), ["--version"], {
+      ...CAPTURE,
+      env: verifiedEnv,
+    }).trim();
     if (verOut !== `codemap ${version}`) {
       throw new Error(
         `./scripts/codemap --version returned "${verOut}", expected "codemap ${version}"`,
@@ -1623,8 +1712,14 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
     }
     console.log(`✓ ./scripts/codemap --version -> ${verOut}`);
 
-    await runAsync("npm", ["run", "check:hooks"]);
-    await runAsync("npm", ["run", "check:mcp-inspector"]);
+    await runAsync("npm", ["run", "check:hooks"], verifiedEnv);
+    await runAsync("oxnode", ["./scripts/check-plugin-hooks.mts", "--offline"], verifiedEnv);
+    await runAsync("npm", ["run", "check:oracles"], verifiedEnv);
+    await runAsync("npm", ["run", "check:mcp-inspector"], verifiedEnv);
+    verifySelfDiagnostics(verifiedEnv);
+    if (fileSha256(VERIFICATION_BIN) !== digest)
+      throw new Error("Codemap changed during verification");
+    console.log(`✓ Verified ${VERIFICATION_BIN} sha256 ${digest}`);
   })();
 
   const isolatedCargoTrack = Promise.all([
@@ -1633,6 +1728,7 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
       "--manifest-path",
       "fuzz/Cargo.toml",
       "--all-targets",
+      "--locked",
       "--",
       "-D",
       "warnings",
@@ -1642,6 +1738,18 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
 
   const tsAndDocsTrack = (async (): Promise<void> => {
     await Promise.all([
+      (async () => {
+        const failures: unknown[] = [];
+        await VERIFY_TYPED_SCRIPTS.reduce(async (previous, script) => {
+          await previous;
+          try {
+            await runAsync("npm", ["run", script]);
+          } catch (error) {
+            failures.push(error);
+          }
+        }, Promise.resolve());
+        if (failures.length > 0) throw new AggregateError(failures, "Typed verification failed");
+      })(),
       ...VERIFY_PARALLEL_TS_SCRIPTS.map((script) => runAsync("npm", ["run", script])),
       runAsync("agy", ["plugin", "validate", "antigravity/ast-codemap", "--strict"]),
       runAsync("mcp-publisher", ["validate"]),
@@ -1670,7 +1778,6 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
   })();
 
   await Promise.all([rustTrack, isolatedCargoTrack, tsAndDocsTrack]);
-  verifySelfDiagnostics();
 
   mkdirSync(join(REPO_ROOT, ".blume"), { recursive: true });
   const stamp: ReleaseStamp = {
@@ -2115,6 +2222,14 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   });
   const ghRel = ghRelease.data;
   const assetNames = ghRel.assets.map((a) => a.name).toSorted();
+  const required = [
+    "SHA256SUMS",
+    "codemap-aarch64-apple-darwin.tar.gz",
+    "codemap-x86_64-apple-darwin.tar.gz",
+  ];
+  if (!isDeepStrictEqual(assetNames, required)) {
+    throw new Error(`Unexpected macOS release assets for ${tag}: ${assetNames.join(", ")}`);
+  }
   const sumsAsset = ghRel.assets.find((asset) => asset.name === "SHA256SUMS");
   if (sumsAsset === undefined) {
     throw new Error(`GitHub Release ${tag} has no SHA256SUMS asset: ${assetNames.join(", ")}`);
@@ -2125,16 +2240,20 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
       `Could not download SHA256SUMS of ${tag} (HTTP ${String(sumsResponse.status)})`,
     );
   }
-  const archiveNames = (await sumsResponse.text())
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => line.slice(line.indexOf(" ") + 1).trimStart())
-    .map((name) => (name.startsWith("*") ? name.slice(1) : name));
-  const expectedNames = [...archiveNames, "SHA256SUMS"].toSorted();
-  if (expectedNames.join("\n") !== assetNames.join("\n")) {
-    throw new Error(
-      `GitHub Release ${tag} assets differ from its SHA256SUMS: expected ${expectedNames.join(", ")}, found ${assetNames.join(", ")}`,
-    );
+  const sums = await sumsResponse.text();
+  if (sumsAsset.digest !== `sha256:${createHash("sha256").update(sums).digest("hex")}`) {
+    throw new Error(`GitHub Release ${tag} SHA256SUMS does not match its published digest`);
+  }
+  const checksums = ghRel.assets
+    .filter((asset) => asset.name !== "SHA256SUMS")
+    .map((asset) => {
+      if (!asset.digest?.startsWith("sha256:") || asset.digest.length !== 71 || asset.size === 0) {
+        throw new Error(`Invalid release archive or digest for ${asset.name}`);
+      }
+      return `${asset.digest.slice(7)}  ${asset.name}`;
+    });
+  if (!isDeepStrictEqual(sums.trimEnd().split("\n").toSorted(), checksums.toSorted())) {
+    throw new Error(`GitHub Release ${tag} archive digests differ from SHA256SUMS`);
   }
   console.log(
     `✓ GitHub Release ${tag} verified (${String(assetNames.length)} assets): ${ghRel.html_url}`,
@@ -2262,17 +2381,18 @@ export function assertClaudePluginVersions(
   }
   for (const target of expected) {
     const matches = listedRaw.filter((entry) => entry.id === target.id);
-    const preferred = matches.find((entry) => entry.scope === "user") ?? matches[0];
-    if (preferred === undefined) {
+    if (matches.length === 0) {
       throw new Error(`Claude Code plugin "${target.id}" is not listed after sync`);
     }
-    if (preferred.version !== target.version) {
-      throw new Error(
-        `Claude Code plugin "${target.id}" installed version is ${String(preferred.version)}, expected ${target.version}`,
-      );
-    }
-    if (!preferred.enabled) {
-      throw new Error(`Claude Code plugin "${target.id}" is not enabled after sync`);
+    for (const plugin of matches) {
+      if (plugin.version !== target.version) {
+        throw new Error(
+          `Claude Code plugin "${target.id}" installed version is ${String(plugin.version)}, expected ${target.version}`,
+        );
+      }
+      if (!plugin.enabled) {
+        throw new Error(`Claude Code plugin "${target.id}" is not enabled after sync`);
+      }
     }
   }
 }
@@ -2438,97 +2558,105 @@ function syncCodexPlugins(astVersion: string, oxcgenVersion: string): void {
       execFileSync("codex", ["plugin", "marketplace", "add", gitUrl], INHERIT);
     }
     execFileSync("codex", ["plugin", "add", pluginId], INHERIT);
-    const cacheDir = join(homedir(), ".codex", "plugins", "cache", name, name, expectedVersion);
-    if (!existsSync(cacheDir)) {
-      throw new Error(
-        `Codex plugin "${pluginId}" expected cache dir ${cacheDir} was not created after sync`,
-      );
-    }
+    const listed = execFileSync(
+      "codex",
+      ["plugin", "list", "--marketplace", name, "--json"],
+      CAPTURE,
+    );
+    execFileSync(
+      "jq",
+      [
+        "-e",
+        "--arg",
+        "id",
+        pluginId,
+        "--arg",
+        "version",
+        expectedVersion,
+        "[.installed[] | select(.pluginId == $id)] | length == 1 and .[0].installed == true and .[0].enabled == true and .[0].version == $version",
+      ],
+      { input: listed },
+    );
   }
   console.log(
     `✓ Codex plugins synced & verified (ast-codemap ${astVersion}, oxcgen ${oxcgenVersion})`,
   );
 }
 
-function syncHermesPlugins(): void {
+async function syncHermesPlugins(
+  octokit: Octokit,
+  astVersion: string,
+  oxcgenVersion: string,
+): Promise<void> {
   if (!hasCommand("hermes")) {
     return;
   }
-  execFileSync(
-    "hermes",
-    [
-      "plugins",
-      "install",
-      `${GITHUB.owner}/${GITHUB.repo}/hermes/ast-codemap`,
-      "--force",
-      "--enable",
-      "--yes-deps",
-    ],
-    INHERIT,
+  const plugins = new Map([
+    [GITHUB.repo, astVersion],
+    ["oxcgen", oxcgenVersion],
+  ]);
+  const revisions = await Promise.all(
+    Array.from(plugins, async ([repo, version]) => {
+      const commit = await octokit.rest.repos.getCommit({
+        owner: GITHUB.owner,
+        repo,
+        ref: `v${version}`,
+      });
+      return { repo, sha: commit.data.sha };
+    }),
   );
-  execFileSync(
-    "hermes",
-    [
-      "plugins",
-      "install",
-      `${GITHUB.owner}/oxcgen/hermes/oxcgen`,
-      "--force",
-      "--enable",
-      "--yes-deps",
-    ],
-    INHERIT,
-  );
+  for (const { repo, sha } of revisions) {
+    execFileSync(
+      "hermes",
+      [
+        "plugins",
+        "install",
+        `${GITHUB.owner}/${repo}/hermes/${repo}`,
+        "--ref",
+        sha,
+        "--force",
+        "--enable",
+        "--yes-deps",
+      ],
+      INHERIT,
+    );
+  }
+  const rows = execFileSync("hermes", ["plugins", "list", "--plain", "--no-bundled"], CAPTURE)
+    .split("\n")
+    .map((line) => line.trim().split(" ").filter(Boolean));
+  for (const [name, version] of plugins) {
+    const matches = rows.filter((row) => row.at(-1) === name);
+    if (matches.length !== 1 || matches[0]?.join(" ") !== `enabled user ${version} ${name}`) {
+      throw new Error(`Hermes did not activate ${name} ${version}`);
+    }
+  }
   console.log("✓ Hermes plugins synced (ast-codemap, oxcgen)");
 }
 
-async function syncDogfoodTools(
-  opts: { astCodemapVersion?: string; updateNpm?: boolean } = {},
-): Promise<void> {
+async function syncDogfoodTools(opts: { astCodemapVersion?: string } = {}): Promise<void> {
   const octokit = new Octokit({ auth: execFileSync("gh", ["auth", "token"], CAPTURE).trim() });
   const astVersion =
     opts.astCodemapVersion ??
     (await octokit.rest.repos.getLatestRelease({ ...GITHUB })).data.tag_name.replace("v", "");
   const astTag = `v${astVersion}`;
-  execFileSync("git", ["fetch", "--tags", "origin"], INHERIT);
-
-  if (opts.updateNpm === true) {
-    execFileSync("npm", ["install", "--save-dev", "oxcgen@latest"], INHERIT);
-  }
-
-  const [oxcgenRelease, npmOxcgenVersion] = await Promise.all([
-    octokit.rest.repos.getLatestRelease({ owner: GITHUB.owner, repo: "oxcgen" }),
-    Promise.resolve(execFileSync("npm", ["view", "oxcgen", "version"], CAPTURE).trim()),
-  ]);
-  const oxcgenTag = oxcgenRelease.data.tag_name;
-  const oxcgenVersion = oxcgenTag.startsWith("v") ? oxcgenTag.slice(1) : oxcgenTag;
-
-  const pkgOnDisk: unknown = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
-  const devDeps =
-    typeof pkgOnDisk === "object" &&
-    pkgOnDisk !== null &&
-    "devDependencies" in pkgOnDisk &&
-    typeof pkgOnDisk.devDependencies === "object" &&
-    pkgOnDisk.devDependencies !== null
-      ? new Map<string, unknown>(Object.entries(pkgOnDisk.devDependencies))
-      : undefined;
-  const diskOxcgen = devDeps?.get("oxcgen");
-  const installedOxcgenSpec =
-    typeof diskOxcgen === "string" ? diskOxcgen : packageJson.devDependencies.oxcgen;
-  const normalizedOxcgenSpec =
-    installedOxcgenSpec.startsWith("^") || installedOxcgenSpec.startsWith("~")
-      ? installedOxcgenSpec.slice(1)
-      : installedOxcgenSpec;
-  if (normalizedOxcgenSpec !== npmOxcgenVersion) {
-    console.log(
-      `ℹ Newer published oxcgen@${npmOxcgenVersion} available on npm (package.json has ${installedOxcgenSpec}); run \`npm run dogfood:sync -- --update-npm\` to bump.`,
+  const oxcgenVersion = packageJson.devDependencies.oxcgen;
+  const oxcgenTag = `v${oxcgenVersion}`;
+  const release = await octokit.rest.repos.getLatestRelease({
+    owner: GITHUB.owner,
+    repo: "oxcgen",
+  });
+  if (release.data.tag_name !== oxcgenTag) {
+    throw new Error(
+      `The marketplace release differs from the pinned ${oxcgenTag}. Refusing to update installed plugins.`,
     );
   }
+  execFileSync("git", ["fetch", "--tags", "origin"], INHERIT);
 
   syncPublishedCodemapBinary(astVersion);
   await syncAntigravityPlugins(octokit, astTag, astVersion, oxcgenTag, oxcgenVersion);
   syncClaudePlugins(astVersion, oxcgenVersion);
   syncCodexPlugins(astVersion, oxcgenVersion);
-  syncHermesPlugins();
+  await syncHermesPlugins(octokit, astVersion, oxcgenVersion);
   console.log(`✓ Dogfood sync complete (ast-codemap ${astTag}, oxcgen ${oxcgenTag})`);
 }
 
@@ -2551,16 +2679,17 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
   } else if (sub === "check-staged-docs") {
     cmdCheckStagedDocs();
   } else if (sub === "check-benchmarks-fresh") {
-    verifyFreshBenchmarks(readPluginVersion());
+    verifyFreshBenchmarks(readPluginVersion(), fileSha256(SOURCE_BIN));
   } else if (sub === "cut") {
     await cmdCut({ retagUnpublished: rest.includes("--retag-unpublished") });
   } else if (sub === "ship") {
     await cmdShip(rest[0], { retagUnpublished: rest.includes("--retag-unpublished") });
   } else if (sub === "dogfood-sync") {
-    await syncDogfoodTools({ updateNpm: rest.includes("--update-npm") });
+    if (rest.length > 0) throw new Error("dogfood-sync accepts no arguments");
+    await syncDogfoodTools();
   } else {
     throw new Error(
-      "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | check-repository | check-staged-docs | check-benchmarks-fresh | cut [--retag-unpublished] | ship <X.Y.Z> [--retag-unpublished] | dogfood-sync [--update-npm]>",
+      "Usage: oxnode ./scripts/release.mts <prepare <X.Y.Z> | verify [--allow-dirty] | check-javascript | check-plugin-copies | write-plugin-copies | diagnostics | check-repository | check-staged-docs | check-benchmarks-fresh | cut [--retag-unpublished] | ship <X.Y.Z> [--retag-unpublished] | dogfood-sync>",
     );
   }
 }

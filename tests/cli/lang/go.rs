@@ -148,11 +148,12 @@ fn a_go_mod_that_does_not_parse_is_an_index_note() -> Result<()> {
 
     let d: Diagnostics = f.json(&["diagnostics"])?;
     if !d
+        .page
         .index_notes
         .iter()
         .any(|n| n.starts_with("go.mod files that could not be read") && n.contains("go.mod: "))
     {
-        bail!("expected a note for go.mod: {:?}", d.index_notes);
+        bail!("expected a note for go.mod: {:?}", d.page.index_notes);
     }
     Ok(())
 }
@@ -264,13 +265,14 @@ fn go_work_use_and_replace_decide_workspace_import_targets() -> Result<()> {
     broken.commit_all("Ada", "initial")?;
     let diag: Diagnostics = broken.json(&["diagnostics"])?;
     if !diag
+        .page
         .index_notes
         .iter()
         .any(|n| n.starts_with("go.work files that could not be read") && n.contains("go.work: "))
     {
         bail!(
             "expected unreadable go.work index note: {:?}",
-            diag.index_notes
+            diag.page.index_notes
         );
     }
     Ok(())
