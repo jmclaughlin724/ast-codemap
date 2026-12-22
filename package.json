@@ -54,7 +54,7 @@
     "typecheck": "tsrs -p . --noEmit",
     "check:ruff": "ruff check --ignore-noqa",
     "check:pyright": "pyright --warnings",
-    "setup:pyright": "python3 -m venv target/python/venv && target/python/venv/bin/python -m pip install --quiet --no-deps --retries 5 -r scripts/oracle-requirements.txt && rm -rf target/python/hermes-agent && mkdir -p target/python/hermes-agent && curl -fsSL --retry 5 https://github.com/NousResearch/hermes-agent/archive/refs/tags/v1.0.4.tar.gz | tar -xz --strip-components 1 -C target/python/hermes-agent",
+    "setup:pyright": "python3 -m venv target/python/venv && target/python/venv/bin/python -m pip install --quiet --no-deps --retries 5 -r scripts/oracle-requirements.txt && node scripts/setup-hermes.mts",
     "check:javascript": "oxnode ./scripts/release.mts check-javascript",
     "check:plugin-copies": "oxnode ./scripts/release.mts check-plugin-copies",
     "write:plugin-copies": "oxnode ./scripts/release.mts write-plugin-copies",

@@ -467,10 +467,10 @@ fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()
     }
     if pyright.venv_path != "target/python"
         || pyright.venv != "venv"
-        || pyright.extra_paths != ["target/python/hermes-agent"]
+        || pyright.extra_paths != ["target/python/hermes-imports"]
     {
         problems.push(
-            "pyrightconfig.json: venvPath, venv and extraPaths must name target/python/venv and target/python/hermes-agent, which `npm run setup:pyright` builds"
+            "pyrightconfig.json: venvPath, venv and extraPaths must name target/python/venv and target/python/hermes-imports, which `npm run setup:pyright` builds"
                 .to_string(),
         );
     }
@@ -497,22 +497,26 @@ fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()
             ));
         }
     }
-    let generator = std::fs::read_to_string(root.join("scripts/generate-upstream-schemas.mts"))?;
-    let tag = generator
-        .lines()
-        .find_map(|line| line.strip_prefix("const DEFAULT_HERMES_TAG = \""))
-        .and_then(|rest| rest.strip_suffix("\";"))
-        .ok_or_else(|| {
-            anyhow!("scripts/generate-upstream-schemas.mts declares no DEFAULT_HERMES_TAG")
-        })?;
     let package: PythonSetupScripts =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json"))?)?;
-    if !package.scripts.get("setup:pyright").is_some_and(|setup| {
-        setup.contains(&format!("/hermes-agent/archive/refs/tags/{tag}.tar.gz"))
-    }) {
-        problems.push(format!(
-            "package.json: scripts.setup:pyright must fetch the hermes-agent source at {tag}, the tag scripts/generate-upstream-schemas.mts reads"
-        ));
+    if !package
+        .scripts
+        .get("setup:pyright")
+        .is_some_and(|setup| setup.ends_with("&& node scripts/setup-hermes.mts"))
+    {
+        problems.push("package.json: setup:pyright must run scripts/setup-hermes.mts".to_string());
+    }
+    for path in [
+        "scripts/generate-upstream-schemas.mts",
+        "scripts/setup-hermes.mts",
+    ] {
+        let source = std::fs::read_to_string(root.join(path))?;
+        let audit = check_js_ts_source(path, &source, oxc::span::SourceType::ts())?;
+        if !audit.imported_symbols.iter().any(|(module, name)| {
+            module == "./hermes-source.mts" && name.as_deref() == Some("HERMES_REVISION")
+        }) {
+            problems.push(format!("{path}: must import the shared Hermes revision"));
+        }
     }
     if !problems.is_empty() {
         bail!("{}", problems.join("\n"));

@@ -30,3 +30,5 @@ Before Oxcgen writes files, Codemap previews edits in order and checks the final
 When a proposed edit changes which callers use a module’s exports, Codemap can flag separate groups of exports for review even if the module itself did not change.
 
 The macOS benchmarks and real-repository oracles now run only on manual request in GitHub Actions. Select `compare_master` to compare the selected revision with `master` on the same Mac.
+
+Building Codemap now requires Rust 1.100.0 or later. Pyright setup verifies the pinned Hermes source archive before replacing the local copy. CI caches the archive across runs.

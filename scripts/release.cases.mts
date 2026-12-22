@@ -1125,6 +1125,32 @@ void test("verifyServerRegistryCargoOwnership enforces cargo package version and
   );
 });
 
+void test("Hermes setup rejects failed and corrupt downloads without replacing working imports", () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-hermes-"));
+  const source = join(dir.path, "target/python/hermes-imports/agent");
+  mkdirSync(source, { recursive: true });
+  const previous = join(source, "context_references.py");
+  writeFileSync(previous, "previous");
+  for (const status of [22, 0]) {
+    writeFileSync(
+      join(dir.path, "curl"),
+      `#!/bin/sh\nwhile [ "$1" != --output ]; do shift || exit 2; done\nprintf invalid > "$2"\nexit ${String(status)}\n`,
+      { mode: 0o700 },
+    );
+    const result = spawnSync(process.execPath, [join(REPO_ROOT, "scripts/setup-hermes.mts")], {
+      cwd: dir.path,
+      env: { ...process.env, PATH: dir.path },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.ok(
+      result.stderr.includes(status === 22 ? "Command failed: curl" : "SHA-256 mismatch"),
+      result.stderr,
+    );
+    assert.equal(readFileSync(previous, "utf8"), "previous");
+  }
+});
+
 void test("the installer checks the requested version before replacing the executable", () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-install-"));
   const stage =

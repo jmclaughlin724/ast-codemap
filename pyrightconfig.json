@@ -2,6 +2,6 @@
   "include": ["hermes", "scripts"],
   "venvPath": "target/python",
   "venv": "venv",
-  "extraPaths": ["target/python/hermes-agent"],
+  "extraPaths": ["target/python/hermes-imports"],
   "enableTypeIgnoreComments": false
 }

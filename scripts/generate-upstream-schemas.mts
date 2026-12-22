@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { format } from "oxfmt";
 import { REPO_ROOT, readDocVariables } from "./generated-inputs.mts";
+import { HERMES_REVISION } from "./hermes-source.mts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(
@@ -17,7 +18,6 @@ const DRAFT_07 = "http://json-schema.org/draft-07/schema#";
 const SCHEMAS_DIR = join(REPO_ROOT, "schemas");
 const MANIFESTS_DIR = join(SCHEMAS_DIR, "manifests");
 const AST_GREP_BIN = join(REPO_ROOT, "node_modules", ".bin", "ast-grep");
-const DEFAULT_HERMES_TAG = "v1.0.4";
 const DEFAULT_HYPERFINE_TAG = "v2.0.0";
 
 function asRecord(value: unknown): Map<string, unknown> | undefined {
@@ -243,7 +243,7 @@ function assertExactKeys(
 }
 
 async function generateHermesUsageSchema(): Promise<void> {
-  const tag = process.env["HERMES_TAG"] ?? DEFAULT_HERMES_TAG;
+  const tag = process.env["HERMES_TAG"] ?? HERMES_REVISION;
   const url = `https://raw.githubusercontent.com/NousResearch/hermes-agent/${tag}/hermes_cli/oneshot.py`;
   const extracted = parseHermesOneshot(fetchText(url));
 
@@ -472,7 +472,7 @@ function assertContainsAll(
 }
 
 async function generateHermesHooksSchema(): Promise<void> {
-  const tag = process.env["HERMES_TAG"] ?? DEFAULT_HERMES_TAG;
+  const tag = process.env["HERMES_TAG"] ?? HERMES_REVISION;
   const base = `https://raw.githubusercontent.com/NousResearch/hermes-agent/${tag}`;
   const ast = parseHermesToolsAndHooks(
     fetchText(`${base}/tools/builtin/files/tool.py`),
