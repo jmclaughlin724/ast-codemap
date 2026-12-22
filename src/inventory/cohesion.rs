@@ -9,7 +9,12 @@ use rusqlite::{Connection, OptionalExtension};
 use super::{
     Extracted, Extractors, SymbolKind, build_js_workspaces_from_db, is_dedicated_test_path,
 };
-use crate::{history, lang::tags, repo::Repo, store::get_meta};
+use crate::{
+    history,
+    lang::{js, tags},
+    repo::Repo,
+    store::get_meta,
+};
 
 pub(super) fn implementation_path(path: &str) -> bool {
     !is_dedicated_test_path(path)
@@ -61,6 +66,72 @@ impl<'a> Consumers<'a> {
         }
         overlay
     }
+
+    pub(super) fn review_providers(
+        &self,
+        repo: &Repo,
+        conn: &Connection,
+        resolvers: &js::OverlayResolvers,
+        workspaces: &HashMap<String, js::WorkspacePkg>,
+        reviews: &mut Vec<String>,
+    ) -> Result<()> {
+        let mut query = conn.prepare_cached(
+            "SELECT lang, hash FROM files f WHERE path = ?1 AND parsed AND NOT generated
+             AND EXISTS (SELECT 1 FROM symbols s WHERE s.file_id = f.id AND s.exported LIMIT 1 OFFSET 1)",
+        )?;
+        for &path in self.incoming.keys() {
+            if self.replaced.contains(path) || !implementation_path(path) {
+                continue;
+            }
+            let Some((lang, hash)) = query
+                .query_row([path], |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)))
+                .optional()?
+            else {
+                continue;
+            };
+            if !super::is_js_lang(lang) {
+                continue;
+            }
+            let abs = repo.root.join(path);
+            let source = indexed_source(&abs, path, &hash)?;
+            let facts = js::extract_overlay(&abs, &repo.root, &source, resolvers, workspaces)?;
+            let Bindings::Resolved(groups) = &facts.bindings else {
+                continue;
+            };
+            if !facts.parsed
+                || !facts.parse_errors.is_empty()
+                || groups.len() < 2
+                || facts.imports.iter().any(|item| {
+                    !item.external
+                        && item.target.is_none()
+                        && super::is_unresolved_import(item.kind)
+                })
+            {
+                continue;
+            }
+            let clusters = separate_consumers(conn, path, groups, self)?;
+            if clusters.len() > 1
+                && clusters != separate_consumers(conn, path, groups, &Consumers::default())?
+            {
+                reviews.push(format!(
+                    "advisory {path}: changed consumers; review separate public surfaces: {}; local bindings only; imported state and runtime effects unknown",
+                    clusters.join("; ")
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn indexed_source(abs: &Path, rel: &str, hash: &[u8]) -> Result<String> {
+    if dunce::canonicalize(abs)? != abs {
+        bail!("redirected source during cohesion review: {rel}");
+    }
+    let source = std::fs::read_to_string(abs).with_context(|| format!("reading {rel}"))?;
+    if blake3::hash(source.as_bytes()).as_bytes().as_slice() != hash {
+        bail!("source changed during cohesion review: {rel}");
+    }
+    Ok(source)
 }
 
 fn separate_consumers(
@@ -270,13 +341,7 @@ pub(crate) fn indexed_reviews(
             continue;
         };
         let abs = repo.root.join(Path::new(rel));
-        if dunce::canonicalize(&abs)? != abs {
-            bail!("redirected source during cohesion review: {rel}");
-        }
-        let bytes = std::fs::read(&abs).with_context(|| format!("reading {rel}"))?;
-        if blake3::hash(&bytes).as_bytes().as_slice() != hash {
-            bail!("source changed during cohesion review: {rel}");
-        }
+        let source = indexed_source(&abs, rel, &hash)?;
         if super::is_js_lang(Some(lang)) && workspaces.is_none() {
             workspaces = Some(build_js_workspaces_from_db(&repo.root, conn)?);
         }
@@ -285,18 +350,11 @@ pub(crate) fn indexed_reviews(
             repo,
             lang,
             &abs,
-            &bytes,
+            source.as_bytes(),
             workspaces.as_ref().unwrap_or(&empty),
             &mut worker,
         )?;
-        if let Some(note) = review(
-            repo,
-            conn,
-            rel,
-            &facts,
-            std::str::from_utf8(&bytes)?,
-            &Consumers::default(),
-        )? {
+        if let Some(note) = review(repo, conn, rel, &facts, &source, &Consumers::default())? {
             reviews.insert(rel, note);
         }
     }

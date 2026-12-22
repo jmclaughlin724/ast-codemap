@@ -3766,6 +3766,9 @@ pub fn analyze_proposed_edits(
             reviews.push(note);
         }
     }
+    if let Some(resolvers) = &overlay_resolvers {
+        consumers.review_providers(repo, conn, resolvers, &js_workspaces, &mut reviews)?;
+    }
     cohesion::review_visibility(conn, &implementation, &removed_rels, &mut reviews)?;
 
     for rel in &overlay_rels {

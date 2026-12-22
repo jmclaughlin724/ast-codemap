@@ -27,4 +27,6 @@ The CLI, installer and four plugin launchers now support macOS on Apple Silicon 
 
 Before Oxcgen writes files, Codemap previews edits in order and checks the final contents. It rejects requests that name the same file twice, even through different paths. `codemap check` also flags long functions and unrelated exports for review without failing the check.
 
+When a proposed edit changes which callers use a module’s exports, Codemap can flag separate groups of exports for review even if the module itself did not change.
+
 The macOS benchmarks and real-repository oracles now run only on manual request in GitHub Actions. Select `compare_master` to compare the selected revision with `master` on the same Mac.
