@@ -79,8 +79,90 @@ fn cohesion_span_evidence_is_deterministic_and_excludes_non_implementation() -> 
 }
 
 #[test]
+fn cohesion_filters_new_generated_sources_and_inline_rust_tests() -> Result<()> {
+    use codemap::hooks::policy::ProposedFileArg;
+    let f = Fixture::new()?;
+    f.write(
+        ".gitattributes",
+        "generated/** linguist-generated\nvendor/** linguist-vendored=true\n",
+    )?;
+    f.init()?;
+    let body = "    n += 1;\n".repeat(101);
+    let edits = [
+        ProposedFileArg::Write {
+            path: "generated/api.js".into(),
+            content: format!("export function computed(n) {{\n{body}return n;\n}}"),
+        },
+        ProposedFileArg::Write {
+            path: "vendor/library.py".into(),
+            content: format!("def library(n):\n{body}    return n\n"),
+        },
+        ProposedFileArg::Write {
+            path: "generated-local/hand.rs".into(),
+            content: format!(
+                "#[test]\nfn isolated() {{ let mut n = 0;\n{body}}}\nstruct Checks;\n#[cfg(test)]\nimpl Checks {{ fn scoped() {{ let mut n = 0;\n{body}}} }}\n#[cfg(not(test))]\nfn genuine(mut n: usize) -> usize {{\n{body}n\n}}"
+            ),
+        },
+    ];
+    let out = f.codemap(
+        &["check", "--json", "--stdin-json"],
+        &serde_json::to_string(&edits)?,
+    )?;
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    let summary = report["summary"]
+        .as_str()
+        .ok_or_else(|| anyhow!("missing summary"))?;
+    if !out.status.success()
+        || report["ok"] != true
+        || !summary.contains("genuine:")
+        || ["computed:", "library:", "isolated:", "scoped:"]
+            .iter()
+            .any(|name| summary.contains(name))
+    {
+        bail!("incorrect proposed implementation scope: {report}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cohesion_distinguishes_restricted_rust_moves_from_public_expansion() -> Result<()> {
+    let f = Fixture::new()?;
+    let source = "fn conversion(input: usize) -> usize { input.saturating_add(5) * 100 }";
+    f.write("src/lib.rs", source)?;
+    f.init()?;
+    for (visibility, review) in [("pub(super)", false), ("pub", true)] {
+        let edits = [
+            codemap::hooks::policy::ProposedFileArg::Write {
+                path: "src/lib.rs".into(),
+                content: "mod units;".into(),
+            },
+            codemap::hooks::policy::ProposedFileArg::Write {
+                path: "src/units.rs".into(),
+                content: format!("{visibility} {source}"),
+            },
+        ];
+        let output = f.codemap(
+            &["check", "--json", "--stdin-json"],
+            &serde_json::to_string(&edits)?,
+        )?;
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        let summary = report["summary"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing summary"))?;
+        if !output.status.success()
+            || report["ok"] != true
+            || summary.contains("review public visibility of conversion") != review
+        {
+            bail!("wrong visibility evidence for {visibility}: {report}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn cohesion_uses_resolved_state_and_distinct_consumers_without_veto() -> Result<()> {
     let f = Fixture::new()?;
+    f.write("util.ts", "export const padding = 2;")?;
     f.write("left.ts", "import { left } from './api'; left();")?;
     f.write("right.ts", "import { right } from './api'; right();")?;
     f.write(
@@ -91,6 +173,10 @@ fn cohesion_uses_resolved_state_and_distinct_consumers_without_veto() -> Result<
     for (source, separate) in [
         (
             "export function left() { return 1 } export function right() { return 2 }",
+            true,
+        ),
+        (
+            "import { padding } from './util'; export function left() { return padding + 1 } export function right() { return padding - 1 }",
             true,
         ),
         (
@@ -125,6 +211,106 @@ fn cohesion_uses_resolved_state_and_distinct_consumers_without_veto() -> Result<
             || (separate && (!summary.contains("left.ts") || !summary.contains("right.ts")))
         {
             bail!("incorrect cohesion evidence for {source}: {report}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cohesion_uses_proposed_callers_instead_of_stale_imports() -> Result<()> {
+    use codemap::hooks::policy::ProposedFileArg;
+    let f = Fixture::new()?;
+    let api = "export function left() { return 1 } export function right() { return 2 }";
+    f.write("api.js", api)?;
+    f.write("left.js", "import {left} from './api'; left();")?;
+    f.write("right.js", "import {right} from './api'; right();")?;
+    f.init()?;
+    for (caller, separate) in [
+        (None, false),
+        (
+            Some("import {left,right} from './api'; left(); right();"),
+            false,
+        ),
+        (Some("import {right} from './api'; right();"), true),
+    ] {
+        let mut edits = vec![
+            ProposedFileArg::Write {
+                path: "api.js".into(),
+                content: api.into(),
+            },
+            ProposedFileArg::Delete {
+                path: "right.js".into(),
+                content: (),
+            },
+        ];
+        if let Some(content) = caller {
+            edits.push(ProposedFileArg::Write {
+                path: "replacement.js".into(),
+                content: content.into(),
+            });
+        }
+        let out = f.codemap(
+            &["check", "--json", "--stdin-json"],
+            &serde_json::to_string(&edits)?,
+        )?;
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        let summary = report["summary"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing summary"))?;
+        if !out.status.success()
+            || report["ok"] != true
+            || summary.contains("separate public surfaces") != separate
+            || summary.contains("right.js")
+            || (separate && !summary.contains("replacement.js"))
+        {
+            bail!("stale proposed consumers: {report}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cohesion_checks_unchanged_provider_when_only_consumers_change() -> Result<()> {
+    use codemap::hooks::policy::ProposedFileArg;
+    let f = Fixture::new()?;
+    f.write(".gitattributes", "generated/** linguist-generated\n")?;
+    f.write(
+        "api.js",
+        "export function left() { return 1 } export function right() { return 2 }",
+    )?;
+    f.write("first.js", "import {left} from './api'; left();")?;
+    f.init()?;
+    for (dir, expected) in [
+        ("generated", false),
+        ("fixtures", false),
+        ("__tests__", false),
+        ("fixtures-next", true),
+        ("__tests__-next", true),
+        ("generated-local", true),
+    ] {
+        let path = format!("{dir}/second.js");
+        let edit = ProposedFileArg::Write {
+            path: path.clone(),
+            content: "import {right} from '../api'; right();".into(),
+        };
+        let out = f.codemap(
+            &["check", "--json", "--stdin-json"],
+            &serde_json::to_string(&[edit])?,
+        )?;
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        let summary = report["summary"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing summary"))?;
+        if !out.status.success()
+            || report["ok"] != true
+            || report["checked_paths"] != serde_json::json!([path])
+            || summary.contains("separate public surfaces") != expected
+            || (expected
+                && !["api.js", "first.js", &path]
+                    .iter()
+                    .all(|s| summary.contains(s)))
+        {
+            bail!("incorrect provider evidence for {dir}: {report}");
         }
     }
     Ok(())

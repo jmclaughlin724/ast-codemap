@@ -1,8 +1,6 @@
 name: Oracles
 
 on:
-  schedule:
-    - cron: "37 5 * * 1"
   workflow_dispatch:
 
 permissions:

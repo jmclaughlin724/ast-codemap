@@ -9,7 +9,13 @@ use rusqlite::{Connection, OptionalExtension};
 use super::{
     Extracted, Extractors, SymbolKind, build_js_workspaces_from_db, is_dedicated_test_path,
 };
-use crate::{lang::tags, repo::Repo};
+use crate::{history, lang::tags, repo::Repo, store::get_meta};
+
+pub(super) fn implementation_path(path: &str) -> bool {
+    !is_dedicated_test_path(path)
+        && !path.starts_with("fixtures/")
+        && !path.starts_with("__tests__/")
+}
 
 #[derive(Default)]
 pub(crate) struct Component {
@@ -20,27 +26,72 @@ pub(crate) struct Component {
 
 pub(crate) enum Bindings {
     SyntaxOnly,
+    Rust {
+        public_functions: Vec<(String, u32, String)>,
+    },
     Incomplete,
     Resolved(Vec<Component>),
+}
+
+#[derive(Default)]
+pub(super) struct Consumers<'a> {
+    replaced: BTreeSet<&'a str>,
+    incoming: BTreeMap<&'a str, Vec<(&'a str, &'a str)>>,
+}
+
+impl<'a> Consumers<'a> {
+    pub(super) fn proposed(
+        implementation: &BTreeMap<&'a str, &'a Extracted>,
+        excluded: &'a std::collections::HashSet<String>,
+    ) -> Self {
+        let mut overlay = Self {
+            replaced: excluded.iter().map(String::as_str).collect(),
+            incoming: BTreeMap::new(),
+        };
+        for (&caller, facts) in implementation {
+            for import in &facts.imports {
+                if let Some(target) = import.target.as_deref() {
+                    overlay
+                        .incoming
+                        .entry(target)
+                        .or_default()
+                        .push((caller, &import.symbols));
+                }
+            }
+        }
+        overlay
+    }
 }
 
 fn separate_consumers(
     conn: &Connection,
     path: &str,
     components: &[Component],
+    overlay: &Consumers<'_>,
 ) -> Result<Vec<String>> {
     let mut consumers = vec![BTreeSet::new(); components.len()];
     let mut query = conn.prepare_cached(
         "SELECT f.path, i.symbols FROM imports i JOIN files f ON f.id = i.src
-         WHERE i.target = ?1 AND NOT f.generated AND f.parsed ORDER BY f.path",
+         WHERE i.target = ?1 AND NOT f.generated AND f.parsed
+         AND NOT EXISTS (SELECT 1 FROM parse_errors e WHERE e.file_id = f.id) ORDER BY f.path",
     )?;
     let mut rows = query.query([path])?;
+    let mut callers = Vec::new();
     while let Some(row) = rows.next()? {
         let caller: String = row.get(0)?;
-        if is_dedicated_test_path(&caller) || caller == path {
+        if !overlay.replaced.contains(caller.as_str()) && implementation_path(&caller) {
+            callers.push((caller, row.get::<_, String>(1)?));
+        }
+    }
+    if let Some(incoming) = overlay.incoming.get(path) {
+        for &(caller, names) in incoming {
+            callers.push((caller.to_owned(), names.to_owned()));
+        }
+    }
+    for (caller, names) in callers {
+        if caller == path {
             continue;
         }
-        let names: String = row.get(1)?;
         if names.is_empty() || names.lines().any(|name| name == "*") {
             return Ok(Vec::new());
         }
@@ -69,21 +120,55 @@ fn separate_consumers(
     Ok(evidence)
 }
 
+pub(super) fn review_visibility(
+    conn: &Connection,
+    remaining: &BTreeMap<&str, &Extracted>,
+    removed: &std::collections::HashSet<String>,
+    reviews: &mut Vec<String>,
+) -> Result<()> {
+    let mut private = conn.prepare_cached(
+        "SELECT f.path, s.line FROM symbols s JOIN files f ON s.file_id = f.id
+         WHERE f.lang = 'rust' AND f.parsed AND NOT f.generated AND NOT s.exported
+         AND NOT s.test_only AND s.kind = 'function' AND s.name = ?1 AND s.body_hash = ?2
+         AND NOT EXISTS (SELECT 1 FROM parse_errors e WHERE e.file_id = f.id) LIMIT 2",
+    )?;
+    for (path, facts) in remaining {
+        let Bindings::Rust { public_functions } = &facts.bindings else {
+            continue;
+        };
+        for (name, line, body) in public_functions {
+            let previous = private
+                .query_map([name, body], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let [(old, original)] = previous.as_slice() else {
+                continue;
+            };
+            if implementation_path(old)
+                && (removed.contains(old)
+                    || remaining.get(old.as_str()).is_some_and(|new| {
+                        !new.symbols
+                            .iter()
+                            .any(|s| s.name == *name && s.body_hash == *body)
+                    }))
+            {
+                reviews.push(format!("advisory {path}:{line}: review public visibility of {name}; matching private implementation at {old}:{original} removed. Check callers before widening scope."));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn review(
+    repo: &Repo,
     conn: &Connection,
     path: &str,
     x: &Extracted,
     source: &str,
+    consumers: &Consumers<'_>,
 ) -> Result<Option<String>> {
     if !x.parsed || !x.parse_errors.is_empty() {
-        return Ok(None);
-    }
-    let generated: Option<bool> = conn
-        .query_row("SELECT generated FROM files WHERE path = ?1", [path], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    if generated == Some(true) || is_dedicated_test_path(path) || path.starts_with("fixtures/") {
         return Ok(None);
     }
     let mut spans = Vec::new();
@@ -123,7 +208,9 @@ pub(super) fn review(
         reasons.push(format!("long functions: {}", long.join(", ")));
     }
     let coverage = match &x.bindings {
-        Bindings::SyntaxOnly => "syntax only; local references and state not resolved",
+        Bindings::SyntaxOnly | Bindings::Rust { .. } => {
+            "syntax only; local references and state not resolved"
+        }
         Bindings::Incomplete => "unresolved or ambiguous references; clusters unknown",
         Bindings::Resolved(_)
             if x.imports.iter().any(|item| {
@@ -134,7 +221,7 @@ pub(super) fn review(
         }
         Bindings::Resolved(groups) => {
             if groups.len() > 1 {
-                let clusters = separate_consumers(conn, path, groups)?;
+                let clusters = separate_consumers(conn, path, groups, consumers)?;
                 if clusters.len() > 1 {
                     reasons.push(format!(
                         "review separate public surfaces: {}",
@@ -145,6 +232,12 @@ pub(super) fn review(
             "local bindings only; imported state and runtime effects unknown"
         }
     };
+    if !reasons.is_empty()
+        && let Some(head) = get_meta(conn, "history_head")?
+        && let Some(pair) = history::coupled(conn, path, &repo.config.coupling)?.first()
+    {
+        reasons.push(format!("file co-change with {}: {} shared revisions ({}%, index at {head}); declaration history not measured", pair.path, pair.strength.shared_revisions, pair.strength.degree));
+    }
     Ok((!reasons.is_empty()).then(|| {
         format!(
             "advisory {path} ({} source lines): {}; {coverage}",
@@ -167,7 +260,7 @@ pub(crate) fn indexed_reviews(
     )?;
     let mut reviews = BTreeMap::new();
     for rel in paths {
-        if is_dedicated_test_path(rel) {
+        if !implementation_path(rel) {
             continue;
         }
         let Some((lang, hash)) = query
@@ -196,7 +289,14 @@ pub(crate) fn indexed_reviews(
             workspaces.as_ref().unwrap_or(&empty),
             &mut worker,
         )?;
-        if let Some(note) = review(conn, rel, &facts, std::str::from_utf8(&bytes)?)? {
+        if let Some(note) = review(
+            repo,
+            conn,
+            rel,
+            &facts,
+            std::str::from_utf8(&bytes)?,
+            &Consumers::default(),
+        )? {
             reviews.insert(rel, note);
         }
     }

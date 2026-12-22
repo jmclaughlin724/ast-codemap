@@ -1343,7 +1343,7 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
   assert.ok(
     benchmarksYml.includes("--save-baseline base") &&
       benchmarksYml.includes("--baseline base --noise-threshold 0.05"),
-    "benchmarks.yml must compare the PR to its base on the same Mac",
+    "benchmarks.yml must support manual baseline comparisons on the same Mac",
   );
   const fuzzYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "fuzz.yml"), "utf8");
   assert.ok(

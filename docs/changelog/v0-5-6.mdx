@@ -26,3 +26,5 @@ When a proposal removes a file, Codemap resolves its callers again. An import of
 The CLI, installer and four plugin launchers now support macOS on Apple Silicon and Intel. Release checks require exactly those two archives. Oxcgen stays at 0.7.5 and runs on Apple Silicon.
 
 Before Oxcgen writes files, Codemap previews edits in order and checks the final contents. It rejects requests that name the same file twice, even through different paths. `codemap check` also flags long functions and unrelated exports for review without failing the check.
+
+The macOS benchmarks and real-repository oracles now run only on manual request in GitHub Actions. Select `compare_master` to compare the selected revision with `master` on the same Mac.

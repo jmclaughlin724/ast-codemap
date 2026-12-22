@@ -157,6 +157,8 @@ This summary table, as well as each tool's description, arguments, and result be
 
 Each proposed file requires `path` and `content`. Supply null for deletion and a string for writes, including an empty string for an empty file. Include the removal, destination and all changed callers in one move proposal. Duplicate paths and mixtures of working-tree paths with proposals fail. Inspect `ok` and `diagnostics` even on a successful tool call.
 
+The `summary` can include [advisory review findings](/cli). An advisory does not block the edit. Recheck the complete proposal if its content or source changes. The preview does not publish files or grant permission.
+
 <include>./_generated/tools/_check_edits.md</include>
 
 ### Arguments

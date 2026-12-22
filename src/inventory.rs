@@ -1960,10 +1960,14 @@ fn assign_packages(tx: &Transaction<'_>, manifests: &[Manifest], only: Option<&s
     Ok(())
 }
 
-fn mark_generated(repo: &Repo, tx: &Transaction<'_>, only: Option<&str>) -> Result<()> {
+fn generated_paths<'a>(
+    repo: &Repo,
+    paths: impl Iterator<Item = &'a str>,
+) -> Result<HashSet<&'a str>> {
     use gix::attrs::StateRef;
+    let mut generated = HashSet::new();
     let Some(git) = repo.open_git()? else {
-        return Ok(());
+        return Ok(generated);
     };
     let index = git.index_or_empty()?;
     let mut stack = git.attributes_only(
@@ -1971,11 +1975,10 @@ fn mark_generated(repo: &Repo, tx: &Transaction<'_>, only: Option<&str>) -> Resu
         gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
     )?;
     let mut outcome = stack.selected_attribute_matches(["linguist-generated", "linguist-vendored"]);
-    let mut upd = tx.prepare_cached("UPDATE files SET generated = ?2 WHERE id = ?1")?;
-    for row in file_rows(tx, only)? {
+    for path in paths {
         outcome.reset();
         stack
-            .at_entry(Path::new(&row.path), None)?
+            .at_entry(Path::new(path), None)?
             .matching_attributes(&mut outcome);
         let mut attributes = [false, false];
         for m in outcome.iter_selected() {
@@ -1992,7 +1995,19 @@ fn mark_generated(repo: &Repo, tx: &Transaction<'_>, only: Option<&str>) -> Resu
                 StateRef::Value(_) | StateRef::Unspecified => {}
             }
         }
-        let generated = attributes.into_iter().any(|value| value);
+        if attributes.into_iter().any(|value| value) {
+            generated.insert(path);
+        }
+    }
+    Ok(generated)
+}
+
+fn mark_generated(repo: &Repo, tx: &Transaction<'_>, only: Option<&str>) -> Result<()> {
+    let rows = file_rows(tx, only)?;
+    let paths = generated_paths(repo, rows.iter().map(|row| row.path.as_str()))?;
+    let mut upd = tx.prepare_cached("UPDATE files SET generated = ?2 WHERE id = ?1")?;
+    for row in &rows {
+        let generated = paths.contains(row.path.as_str());
         if generated != row.generated {
             upd.execute(params![row.id, generated])?;
         }
@@ -3729,13 +3744,29 @@ pub fn analyze_proposed_edits(
         } else {
             ex.extract(repo, *lang, abs, bytes, &js_workspaces, &mut worker)?
         };
-        if let Some(text) = proposed_texts.get(rel)
-            && let Some(note) = cohesion::review(conn, rel, &x, text)?
+        extracted.push((rel.clone(), *lang, x));
+    }
+    let generated = generated_paths(repo, extracted.iter().map(|(rel, _, _)| rel.as_str()))?;
+    let implementation: BTreeMap<_, _> = extracted
+        .iter()
+        .filter(|(rel, _, x)| {
+            x.parsed
+                && x.parse_errors.is_empty()
+                && !generated.contains(rel.as_str())
+                && cohesion::implementation_path(rel)
+        })
+        .map(|(rel, _, x)| (rel.as_str(), x))
+        .collect();
+    let consumers = cohesion::Consumers::proposed(&implementation, &excluded_db_rels);
+    for (&rel, x) in &implementation {
+        if !affected.contains_key(rel)
+            && let Some(text) = proposed_texts.get(rel)
+            && let Some(note) = cohesion::review(repo, conn, rel, x, text, &consumers)?
         {
             reviews.push(note);
         }
-        extracted.push((rel.clone(), *lang, x));
     }
+    cohesion::review_visibility(conn, &implementation, &removed_rels, &mut reviews)?;
 
     for rel in &overlay_rels {
         removed_rels.remove(rel);

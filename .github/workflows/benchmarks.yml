@@ -1,26 +1,12 @@
 name: macOS benchmarks
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - "src/**"
-      - "benches/**"
-      - "build.rs"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "schemas/*.schema.json"
-      - ".github/workflows/benchmarks.yml"
-  pull_request:
-    paths:
-      - "src/**"
-      - "benches/**"
-      - "build.rs"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "schemas/*.schema.json"
-      - ".github/workflows/benchmarks.yml"
   workflow_dispatch:
+    inputs:
+      compare_master:
+        description: Compare the selected revision against master
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,16 +34,17 @@ jobs:
       - name: Measure pinned workloads on the same Mac
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          COMPARE_MASTER: ${{ inputs.compare_master }}
           HEAD_SHA: ${{ github.sha }}
           CODEMAP_BENCH_ROOT: ${{ runner.temp }}/corpora
         run: |
           set -euo pipefail
-          if [ -z "$BASE_SHA" ]; then
+          if [ "$COMPARE_MASTER" = false ]; then
             cargo bench --locked --bench codemap
             exit 0
           fi
-          git checkout --detach "$BASE_SHA"
+          test "$COMPARE_MASTER" = true
+          git checkout --detach refs/remotes/origin/master
           CODEMAP_BENCH_ROOT="$RUNNER_TEMP/base-corpora" cargo bench --locked --bench codemap -- --save-baseline base
           git checkout --detach "$HEAD_SHA"
           cargo bench --locked --bench codemap -- --baseline base --noise-threshold 0.05 --color never 2>&1 | tee "$RUNNER_TEMP/comparison"
