@@ -2969,8 +2969,10 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             "scripts/codemap: wget must not send Authorization header across redirects".to_string(),
         );
     }
-    if !codemap_sh.contains("schemas/manifests") {
-        violations.push("scripts/codemap: is_fresh must check schemas/manifests".to_string());
+    if codemap_sh.contains("is_fresh") || !codemap_sh.contains("cargo build --release --locked") {
+        violations.push(
+            "scripts/codemap: let locked Cargo builds determine source freshness".to_string(),
+        );
     }
     let install_sh = std::fs::read_to_string(root.join("scripts/install.sh"))?;
     if install_sh.contains("HOME:-/tmp") {

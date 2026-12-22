@@ -453,6 +453,7 @@ fn pre_edit_shell_and_mcp_writes_inject_context_and_skip_read_only_across_harnes
         bail!("read-only MCP call must stay silent on Claude PreToolUse: {claude_mcp_ro:?}");
     }
 
+    let digest = crate::support::release::sha256_hex(&root.join("src/db/query.ts"))?;
     let mut deletion = claude_pre_edit(&root, "delete-oxcgen", &root.join("src/db/query.ts"))?;
     for (name, args) in [
         (
@@ -470,6 +471,9 @@ fn pre_edit_shell_and_mcp_writes_inject_context_and_skip_read_only_across_harnes
     ] {
         deletion.tool_name = format!("mcp__oxcgen__{name}");
         deletion.tool_input = serde_json::from_str(args)?;
+        if name == "oxcgen_publish" {
+            deletion.tool_input["expected"] = serde_json::json!({"src/db/query.ts":digest});
+        }
         let reply = f.claude_hook("pre-edit", &deletion)?;
         let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(pre)) =
             reply.and_then(|out| out.hook_specific_output)
@@ -535,7 +539,7 @@ fn pre_edit_shell_and_mcp_writes_inject_context_and_skip_read_only_across_harnes
                 "cwd": root,
                 "hook_event_name": "PreToolUse",
                 "tool_name": "mcp__oxcgen__oxcgen_publish",
-                "tool_input": {"artifacts": [{"path": "src/db/query.ts", "content": "export const query = 1;"}]},
+                "tool_input": {"expected":{"src/db/query.ts":digest},"artifacts": [{"path": "src/db/query.ts", "content": "export const query = 1;"}]},
                 "tool_use_id": "u-mcp-w",
             }),
         )?
@@ -645,6 +649,97 @@ fn pre_edit_shell_and_mcp_writes_inject_context_and_skip_read_only_across_harnes
             "Codex MCP write pre-edit missed context: {}",
             String::from_utf8_lossy(&codex_mcp.stdout)
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn ordered_publish_checks_final_contents_across_hosts() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+    let name = "mcp__oxcgen__oxcgen_publish";
+    let digest = crate::support::release::sha256_hex(&root.join("src/db/query.ts"))?;
+    for (session, replacement, reason) in [
+        ("valid", "2", None),
+        (
+            "duplicate",
+            "2; export const view = 4",
+            Some("codemap/duplicate-symbol"),
+        ),
+        ("invalid", "2", Some("invalid oxcgen_publish request")),
+        ("alias", "2", Some("Duplicate publication path")),
+    ] {
+        let mut input = serde_json::json!({"expected":{"src/other.ts":null, "src/db/query.ts":digest},"artifacts":[
+            {"path":"src/nonexistent/../db\\query.ts","edits":[
+                {"target":"1;","replacement":"draft;"},
+                {"target":"draft;","replacement":format!("{replacement};")}
+            ]},
+            {"path":"src/other.ts","content":"export const other = 3;"}
+        ]});
+        match session {
+            "invalid" => input["cwd"] = serde_json::json!(42),
+            "alias" => input["artifacts"][1]["path"] = serde_json::json!("./src/db/query.ts"),
+            _ => {}
+        }
+        let event = serde_json::json!({
+            "cwd":root,"hook_event_name":"PreToolUse","session_id":session,
+            "tool_name":name,"tool_input":input,"tool_use_id":"pub","transcript_path":"/t"
+        });
+        for (agent, payload, refusal) in [
+            ("claude", event.clone(), "\"deny\""),
+            (
+                "codex",
+                {
+                    let mut codex = event;
+                    codex["model"] = serde_json::json!("test");
+                    codex["permission_mode"] = serde_json::json!("default");
+                    codex["turn_id"] = serde_json::json!("turn");
+                    codex["workspace_cwd"] = serde_json::json!(root);
+                    codex["session_id"] = serde_json::json!(format!("codex-{session}"));
+                    codex
+                },
+                "\"deny\"",
+            ),
+            (
+                "hermes",
+                serde_json::json!({
+                    "cwd":root,"session_id":format!("hermes-{session}"),"tool_name":name,"args":input
+                }),
+                "\"block\"",
+            ),
+            (
+                "antigravity",
+                serde_json::json!({
+                    "hookEventName":"PreToolUse","cwd":root,"workspacePaths":[root],
+                    "conversationId":format!("agy-{session}"),"stepIdx":1,
+                    "toolCall":{"id":"pub","name":"call_mcp_tool","args":{
+                        "ServerName":"oxcgen_oxcgen","ToolName":"oxcgen_publish","Arguments":input
+                    }}
+                }),
+                "\"deny\"",
+            ),
+        ] {
+            let out = f.codemap(
+                &["hook", "--agent", agent, "pre-edit"],
+                &serde_json::to_string(&payload)?,
+            )?;
+            let reply = String::from_utf8(out.stdout)?;
+            if !out.status.success()
+                || reply.contains(refusal) != reason.is_some()
+                || reason.is_some_and(|text| !reply.contains(text))
+            {
+                bail!(
+                    "{agent} {session} publish: {reply} {}",
+                    String::from_utf8(out.stderr)?
+                );
+            }
+        }
+    }
+    if root.join("src/other.ts").try_exists()?
+        || std::fs::read_to_string(root.join("src/db/query.ts"))? != "export const query = 1;\n"
+    {
+        bail!("a host wrote the preview");
     }
     Ok(())
 }

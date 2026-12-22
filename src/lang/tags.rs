@@ -651,6 +651,8 @@ pub fn extract(
         parsed: true,
         unparsed_reason: None,
         parse_errors: syntax_errors(root, &lines),
+        bindings: crate::inventory::cohesion::Bindings::SyntaxOnly,
+        callable_variables: std::collections::BTreeSet::new(),
         has_tests,
         go_is_main,
         symbols,

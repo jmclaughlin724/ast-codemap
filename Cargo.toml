@@ -45,6 +45,9 @@ include = [
   "/schemas/*.schema.json",
   "/schemas/codex-apply-patch.lark",
   "/schemas/oxc-linter-jest.upstream",
+  "/package.json",
+  "/schemas/oxcgen-patch.upstream",
+  "/LICENSE-oxcgen",
   "/schemas/manifests/antigravity-hooks-manifest.schema.json",
   "/schemas/manifests/claude-plugin-hooks.schema.json",
   "/schemas/manifests/codex-plugin-hooks.schema.json",
@@ -83,6 +86,7 @@ gix = { version = "0.91", default-features = false, features = [
 ] }
 globset = "0.4"
 gomod-parser = "0.6"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 ignore = "0.4"
 json-serde = "1.1"
 nodejs_package_json = "0.5"
@@ -113,11 +117,14 @@ tree-sitter-powershell = "0.26"
 tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-tags = "0.27"
+tsrs_core = "7.1"
+tsrs_vfs = "7.1"
 
 [build-dependencies]
 prettyplease = "0.3"
 schemars = "0.8.22"
 serde_json = "1"
+sha2 = "0.11"
 syn = { version = "3", features = ["full"] }
 typify = "0.11.0"
 

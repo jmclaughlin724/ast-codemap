@@ -18,6 +18,119 @@ use std::process::Command;
 use tempfile::TempDir;
 
 #[test]
+fn cohesion_span_evidence_is_deterministic_and_excludes_non_implementation() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(".gitattributes", "generated.js linguist-generated\n")?;
+    let body = "    n += 1;\n".repeat(105);
+    let js = format!("export function grow(n) {{\n{body}    return n;\n}}");
+    f.write(
+        "generated.js",
+        &js.replace("grow", "generated").replace("+=", "-="),
+    )?;
+    f.write(
+        "fixtures/mock.js",
+        &js.replace("grow", "mock").replace("+=", "*="),
+    )?;
+    f.write("main.js", &js)?;
+    f.write(
+        "typed.ts",
+        &js.replace("function grow(n)", "const typed = (n: number) =>")
+            .replace("+=", "^="),
+    )?;
+    f.write("module.py", &format!("def bump(n):\n{body}    return n\n"))?;
+    f.write(
+        "module.go",
+        &format!("package main\nfunc Next(n int) int {{\n{body}return n\n}}\n"),
+    )?;
+    f.write("src/lib.rs", &format!("fn step(mut n: usize) -> usize {{\n{}n\n}}\n#[cfg(test)]\nmod tests {{ fn hidden() {{\n{} }} }}\n", body.repeat(5), "    assert!(true);\n".repeat(110)))?;
+    f.init()?;
+    let args = [
+        "check",
+        "main.js",
+        "typed.ts",
+        "module.py",
+        "module.go",
+        "src/lib.rs",
+        "generated.js",
+        "fixtures/mock.js",
+    ];
+    let first: serde_json::Value = f.json(&args)?;
+    let second: serde_json::Value = f.json(&args)?;
+    let summary = first["summary"]
+        .as_str()
+        .ok_or_else(|| anyhow!("missing summary"))?;
+    if first != second
+        || first["ok"] != true
+        || ["grow:", "typed:", "bump:", "Next:", "step:", "review: "]
+            .iter()
+            .any(|text| !summary.contains(text))
+        || [
+            "generated.js",
+            "fixtures/mock.js",
+            "hidden:",
+            "separate public surfaces",
+        ]
+        .iter()
+        .any(|text| summary.contains(text))
+    {
+        bail!("unexpected language evidence: {first} {second}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cohesion_uses_resolved_state_and_distinct_consumers_without_veto() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("left.ts", "import { left } from './api'; left();")?;
+    f.write("right.ts", "import { right } from './api'; right();")?;
+    f.write(
+        "api.ts",
+        "export function left() { return 1 } export function right() { return 2 }",
+    )?;
+    f.init()?;
+    for (source, separate) in [
+        (
+            "export function left() { return 1 } export function right() { return 2 }",
+            true,
+        ),
+        (
+            "let count = 0; export function left() { return ++count } export function right() { return count }",
+            false,
+        ),
+        (
+            "export function left() { return missing() } export function right() { return 2 }",
+            false,
+        ),
+        (
+            "export function left() { return 1 } export function right() { return left() + 2 }",
+            false,
+        ),
+        (
+            "export function left() { return 1 } export function right(left: number) { return left + 2 }",
+            true,
+        ),
+    ] {
+        let request = serde_json::to_string(&[codemap::hooks::policy::ProposedFileArg::Write {
+            path: "api.ts".into(),
+            content: source.into(),
+        }])?;
+        let result = f.codemap(&["check", "--json", "--stdin-json"], &request)?;
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+        let summary = report["summary"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing summary"))?;
+        if !result.status.success()
+            || report["ok"] != true
+            || summary.contains("separate public surfaces") != separate
+            || (separate && (!summary.contains("left.ts") || !summary.contains("right.ts")))
+        {
+            bail!("incorrect cohesion evidence for {source}: {report}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn file_context_reports_dependents_tests_owners_and_generated_files() -> Result<()> {
     let f = typescript()?;
     let c: FileContext = f.json(&["context", "src/a.ts"])?;

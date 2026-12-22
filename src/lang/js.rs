@@ -545,6 +545,7 @@ fn extract_with_resolvers<R: ResolverSet>(
     let require_bindings = collect_require_bindings(&ret.program, root_require_allowed);
 
     let mut symbols = Vec::new();
+    let mut callable_variables = BTreeSet::new();
     let mut forwarders = Vec::new();
     for (name, &symbol) in scoping.get_bindings(scoping.root_scope_id()) {
         let Some(kind) = kind_of(scoping.symbol_flags(symbol)) else {
@@ -558,6 +559,15 @@ fn extract_with_resolvers<R: ResolverSet>(
         let name_start = usize::try_from(sym_span.start)?;
         let name_end = usize::try_from(sym_span.end)?;
         let decl_kind = semantic.symbol_declaration(symbol).kind();
+        if let AstKind::VariableDeclarator(decl) = decl_kind
+            && let Some(init) = &decl.init
+            && matches!(
+                init.get_inner_expression(),
+                Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+            )
+        {
+            callable_variables.insert(name.to_owned());
+        }
         let decl_span = decl_kind.span();
         let decl_start = usize::try_from(decl_span.start)?;
         let decl_end = usize::try_from(decl_span.end)?;
@@ -633,6 +643,8 @@ fn extract_with_resolvers<R: ResolverSet>(
     indirections.dedup();
 
     Ok(Extracted {
+        bindings: declaration_components(&semantic, &exported),
+        callable_variables,
         parsed: true,
         unparsed_reason: None,
         parse_errors,
@@ -648,6 +660,85 @@ fn extract_with_resolvers<R: ResolverSet>(
         python_items: Vec::new(),
         go_items: Vec::new(),
     })
+}
+
+fn declaration_components(
+    semantic: &Semantic<'_>,
+    exported: &HashSet<String>,
+) -> crate::inventory::cohesion::Bindings {
+    use crate::inventory::cohesion::{Bindings, Component};
+    use petgraph::unionfind::UnionFind;
+
+    let scope = semantic.scoping();
+    if !scope.root_unresolved_references().is_empty() {
+        return Bindings::Incomplete;
+    }
+    if exported.len() < 2 {
+        return Bindings::Resolved(Vec::new());
+    }
+    let mut declarations = Vec::new();
+    let mut imports = Vec::new();
+    for &id in scope.get_bindings(scope.root_scope_id()).values() {
+        let flags = scope.symbol_flags(id);
+        if flags.is_import() || flags.is_type_import() {
+            imports.push(id);
+        } else {
+            if !scope.symbol_redeclarations(id).is_empty() {
+                return Bindings::Incomplete;
+            }
+            declarations.push((semantic.symbol_declaration(id).kind().span(), id));
+        }
+    }
+    declarations.sort_by_key(|(span, _)| span.start);
+    if declarations
+        .windows(2)
+        .any(|pair| pair[0].0.end > pair[1].0.start)
+    {
+        return Bindings::Incomplete;
+    }
+    let owner = |pos| {
+        let i = declarations.partition_point(|(span, _)| span.end <= pos);
+        declarations
+            .get(i)
+            .and_then(|(span, _)| (span.start <= pos).then_some(i))
+    };
+    let mut components = UnionFind::<usize>::new(declarations.len());
+    for (index, &(_, id)) in declarations.iter().enumerate() {
+        for reference in semantic.symbol_references(id) {
+            let Some(caller) = owner(semantic.reference_span(reference).start) else {
+                return Bindings::Incomplete;
+            };
+            components.union(index, caller);
+        }
+    }
+    let mut groups = HashMap::<usize, Component>::new();
+    for (index, &(_, id)) in declarations.iter().enumerate() {
+        let group = groups.entry(components.find(index)).or_default();
+        let name = scope.symbol_name(id);
+        if exported.contains(name) {
+            group.entries.insert(name.to_owned());
+        } else {
+            group.private.insert(name.to_owned());
+        }
+    }
+    for id in imports {
+        for reference in semantic.symbol_references(id) {
+            let Some(caller) = owner(semantic.reference_span(reference).start) else {
+                return Bindings::Incomplete;
+            };
+            groups
+                .entry(components.find(caller))
+                .or_default()
+                .imports
+                .insert(scope.symbol_name(id).to_owned());
+        }
+    }
+    Bindings::Resolved(
+        groups
+            .into_values()
+            .filter(|group| !group.entries.is_empty())
+            .collect(),
+    )
 }
 
 fn single_returned_expression<'b, 'a>(body: &'b FunctionBody<'a>) -> Option<&'b Expression<'a>> {

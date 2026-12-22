@@ -19,6 +19,8 @@ use crate::{
     store::{ImportKind, Store, acquire_file_lock, delete_meta, get_meta, set_meta},
 };
 
+pub(crate) mod cohesion;
+
 pub struct Lines {
     starts: Vec<usize>,
 }
@@ -334,6 +336,8 @@ pub struct Indirection {
 }
 
 pub struct Extracted {
+    pub(crate) bindings: cohesion::Bindings,
+    pub(crate) callable_variables: BTreeSet<String>,
     pub parsed: bool,
     pub unparsed_reason: Option<String>,
     pub parse_errors: Vec<ParseError>,
@@ -353,6 +357,8 @@ pub struct Extracted {
 impl Extracted {
     pub fn unparsed(reason: &str) -> Extracted {
         Extracted {
+            bindings: cohesion::Bindings::Incomplete,
+            callable_variables: BTreeSet::new(),
             parsed: false,
             unparsed_reason: Some(reason.to_string()),
             parse_errors: Vec::new(),
@@ -2464,6 +2470,7 @@ impl ProposedFinding {
 }
 
 pub struct ProposedAnalysis {
+    pub reviews: Vec<String>,
     pub findings: Vec<ProposedFinding>,
     pub proposed_texts: HashMap<String, String>,
 }
@@ -3654,6 +3661,7 @@ pub fn analyze_proposed_edits(
     }
     if staged.is_empty() && removed.is_empty() {
         return Ok(ProposedAnalysis {
+            reviews: Vec::new(),
             findings: Vec::new(),
             proposed_texts: HashMap::new(),
         });
@@ -3704,6 +3712,7 @@ pub fn analyze_proposed_edits(
     let mut proposed_texts: HashMap<String, String> = HashMap::with_capacity(staged.len());
     let overlay_resolvers =
         has_js.then(|| js::OverlayResolvers::new(&repo.root, proposed, removed));
+    let mut reviews = Vec::new();
     let mut extracted: Vec<(String, Lang, Extracted)> = Vec::with_capacity(staged.len());
     let mut worker = tags::Worker::default();
     for (rel, abs, lang, bytes) in &staged {
@@ -3720,6 +3729,11 @@ pub fn analyze_proposed_edits(
         } else {
             ex.extract(repo, *lang, abs, bytes, &js_workspaces, &mut worker)?
         };
+        if let Some(text) = proposed_texts.get(rel)
+            && let Some(note) = cohesion::review(conn, rel, &x, text)?
+        {
+            reviews.push(note);
+        }
         extracted.push((rel.clone(), *lang, x));
     }
 
@@ -4171,7 +4185,9 @@ pub fn analyze_proposed_edits(
         }
     }
 
+    reviews.sort();
     Ok(ProposedAnalysis {
+        reviews,
         findings,
         proposed_texts,
     })

@@ -218,7 +218,12 @@ fn run() -> Result<()> {
                     .lock()
                     .read_to_string(&mut raw)
                     .context("reading proposed edits from stdin")?;
-                serde_json::from_str(&raw).context("parsing proposed edits JSON array")?
+                let edits: Vec<hooks::policy::ProposedFileArg> =
+                    serde_json::from_str(&raw).context("parsing proposed edits JSON array")?;
+                if edits.is_empty() {
+                    anyhow::bail!("--stdin-json requires a nonempty proposal");
+                }
+                edits
             } else {
                 Vec::new()
             };

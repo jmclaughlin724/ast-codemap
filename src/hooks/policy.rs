@@ -49,15 +49,7 @@ pub struct CheckReport {
 
 impl std::fmt::Display for CheckReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.ok {
-            writeln!(
-                f,
-                "codemap check: ok ({} checked)",
-                self.checked_paths.len()
-            )
-        } else {
-            writeln!(f, "{}", self.summary)
-        }
+        writeln!(f, "{}", self.summary)
     }
 }
 
@@ -544,6 +536,7 @@ pub fn evaluate_pre_edit(
         }
     }
 
+    let mut reviews = Vec::new();
     let proposal = !intent.proposed_contents.is_empty() || !intent.removed_paths.is_empty();
     if !readonly && !intent.read_only {
         inventory::sync(repo, store, ex)?;
@@ -564,6 +557,7 @@ pub fn evaluate_pre_edit(
                 &proposed_bytes,
                 &intent.removed_paths,
             )?;
+            reviews = analysis.reviews;
             if !analysis.findings.is_empty() {
                 let diagnostics = findings_to_lsp_diagnostics(
                     repo,
@@ -590,7 +584,8 @@ pub fn evaluate_pre_edit(
         });
     }
 
-    let notes = pre_edit_notes_batch(repo, store, session_id, &intent.targets, readonly)?;
+    let mut notes = pre_edit_notes_batch(repo, store, session_id, &intent.targets, readonly)?;
+    notes.extend(reviews);
     let context = (!notes.is_empty()).then(|| bounded_text(&notes.join("\n"), CONTEXT_LIMIT));
     Ok(PreEditOutcome {
         deny_reason: None,
@@ -1427,6 +1422,17 @@ pub fn check_edits_report(
             if !seen.insert(abs.clone()) {
                 anyhow::bail!("duplicate proposed path: {rel}");
             }
+            if repo.root.join(&path) != abs {
+                anyhow::bail!("redirected proposed path: {path}");
+            }
+            for parent in Path::new(&rel).ancestors().skip(1) {
+                match std::fs::symlink_metadata(repo.root.join(parent)) {
+                    Ok(meta) if !meta.is_dir() => anyhow::bail!("invalid parent of {rel}"),
+                    Ok(_) => break,
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e).with_context(|| format!("checking parent of {rel}")),
+                }
+            }
             match std::fs::symlink_metadata(&abs) {
                 Ok(meta) if !meta.is_file() => anyhow::bail!("not a regular file: {rel}"),
                 Ok(_) => {}
@@ -1457,6 +1463,10 @@ pub fn check_edits_report(
                 None => base,
             }
         };
+        let summary = std::iter::once(summary)
+            .chain(analysis.reviews)
+            .collect::<Vec<_>>()
+            .join("\n");
         return Ok(CheckReport {
             ok,
             checked_paths,
@@ -1493,6 +1503,15 @@ pub fn check_edits_report(
             None => base,
         }
     };
+    let summary = std::iter::once(summary)
+        .chain(inventory::cohesion::indexed_reviews(
+            repo,
+            store.conn(),
+            ex,
+            &check_paths,
+        )?)
+        .collect::<Vec<_>>()
+        .join("\n");
     Ok(CheckReport {
         ok,
         checked_paths: check_paths,

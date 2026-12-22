@@ -24,3 +24,5 @@ A shell command can name one file and run a generator that edits another. The po
 When a proposal removes a file, Codemap resolves its callers again. An import of `./old` can keep working after a move from `old.ts` to `old/index.ts`. The repository receipt now reads the strongest co-change even when the first ownership page contains only files.
 
 The CLI, installer and four plugin launchers now support macOS on Apple Silicon and Intel. Release checks require exactly those two archives. Oxcgen stays at 0.7.5 and runs on Apple Silicon.
+
+Before Oxcgen writes files, Codemap previews edits in order and checks the final contents. It rejects requests that name the same file twice, even through different paths. `codemap check` also flags long functions and unrelated exports for review without failing the check.

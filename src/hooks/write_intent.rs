@@ -27,7 +27,7 @@ use crate::{
 
 use super::{
     apply_simultaneous_edits, dedup_paths,
-    mcp_args::mcp_write_analysis,
+    mcp_args::{McpWriteAnalysis, mcp_write_analysis},
     read_existing_for_append,
     shell::{ShellProblem, powershell_write_analysis, python_write_analysis, shell_write_analysis},
 };
@@ -57,6 +57,23 @@ pub struct WriteIntent {
     pub removed_paths: Vec<PathBuf>,
     pub proposed_contents: Vec<(PathBuf, String)>,
     pub problems: Vec<IntentProblem>,
+}
+
+impl From<McpWriteAnalysis> for WriteIntent {
+    fn from(mcp: McpWriteAnalysis) -> Self {
+        Self {
+            read_only: mcp.read_only,
+            direct_file: None,
+            targets: mcp.targets,
+            removed_paths: mcp.removed_paths,
+            proposed_contents: mcp.proposed_contents,
+            problems: mcp
+                .invalid_edit
+                .into_iter()
+                .map(|(path, detail)| IntentProblem::InvalidEdit { path, detail })
+                .collect(),
+        }
+    }
 }
 
 const APPLY_PATCH_GRAMMAR: &str = include_str!("../../schemas/codex-apply-patch.lark");
@@ -626,14 +643,7 @@ pub fn claude_write_intent(
         "REPL" => Ok(WriteIntent::default()),
         name if name.starts_with("mcp__") => {
             let mcp = mcp_write_analysis(cwd, None, name, tool_input, compute_contents)?;
-            Ok(WriteIntent {
-                read_only: mcp.read_only,
-                direct_file: None,
-                targets: mcp.targets,
-                removed_paths: mcp.removed_paths,
-                proposed_contents: mcp.proposed_contents,
-                problems: Vec::new(),
-            })
+            Ok(mcp.into())
         }
         other => bail!("unsupported Claude tool {other:?} in edit hook"),
     }
@@ -691,7 +701,13 @@ pub fn codex_write_intent(
             })
         }
         name if name.starts_with("mcp__") => {
-            let mcp = mcp_write_analysis(cwd, None, name, tool_input, compute_contents)?;
+            let mcp = WriteIntent::from(mcp_write_analysis(
+                cwd,
+                None,
+                name,
+                tool_input,
+                compute_contents,
+            )?);
             let targets = match repo {
                 Some(r) => resolve_codex_candidates(r, cwd, workspace_cwd, mcp.targets)?,
                 None => mcp.targets,
@@ -708,15 +724,13 @@ pub fn codex_write_intent(
                 })
                 .collect::<Result<Vec<_>>>()?;
             Ok(WriteIntent {
-                read_only: mcp.read_only,
-                direct_file: None,
                 targets,
                 removed_paths: match repo {
                     Some(r) => resolve_codex_candidates(r, cwd, workspace_cwd, mcp.removed_paths)?,
                     None => mcp.removed_paths,
                 },
                 proposed_contents,
-                problems: Vec::new(),
+                ..mcp
             })
         }
         other => bail!("unsupported Codex tool {other:?} in edit hook"),
@@ -867,25 +881,11 @@ pub fn antigravity_write_intent(
                 &inner,
                 compute_contents,
             )?;
-            Ok(WriteIntent {
-                read_only: mcp.read_only,
-                direct_file: None,
-                targets: mcp.targets,
-                removed_paths: mcp.removed_paths,
-                proposed_contents: mcp.proposed_contents,
-                problems: Vec::new(),
-            })
+            Ok(mcp.into())
         }
         name if name.starts_with("mcp_") => {
             let mcp = mcp_write_analysis(cwd, None, name, &args, compute_contents)?;
-            Ok(WriteIntent {
-                read_only: mcp.read_only,
-                direct_file: None,
-                targets: mcp.targets,
-                removed_paths: mcp.removed_paths,
-                proposed_contents: mcp.proposed_contents,
-                problems: Vec::new(),
-            })
+            Ok(mcp.into())
         }
         other => bail!("unsupported Antigravity tool {other:?} in edit hook"),
     }
@@ -1028,14 +1028,7 @@ pub fn hermes_write_intent(
             && !name.starts_with("mcp__ast_codemap__") =>
         {
             let mcp = mcp_write_analysis(cwd, None, name, args, compute_contents)?;
-            Ok(WriteIntent {
-                read_only: mcp.read_only,
-                direct_file: None,
-                targets: mcp.targets,
-                removed_paths: mcp.removed_paths,
-                proposed_contents: mcp.proposed_contents,
-                problems: Vec::new(),
-            })
+            Ok(mcp.into())
         }
         _ => Ok(WriteIntent::default()),
     }

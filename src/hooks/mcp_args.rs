@@ -11,6 +11,27 @@ use crate::generated::antigravity_hooks::AntigravityEditFileEdit;
 
 use super::{apply_simultaneous_edits, dedup_paths, read_existing_for_append};
 
+mod oxcgen_edits {
+    use icu_normalizer::ComposingNormalizerBorrowed;
+    use std::path::{Component, Path, PathBuf};
+
+    include!(concat!(env!("OUT_DIR"), "/oxcgen_edits.rs"));
+
+    pub(super) fn reserved(path: &str) -> bool {
+        let key = protected_path(path);
+        key.split('/').any(|name| {
+            INTERNAL_DIRECTORIES.contains(&name) || RESERVED_DIRECTORIES.contains(&name)
+        }) || RESERVED_LAUNCHERS
+            .iter()
+            .any(|name| Path::new(&key).ends_with(name))
+            || key.rsplit('/').next().is_some_and(|name| {
+                OXCGEN_CONFIG_FILES.contains(&name)
+                    || RESERVED_JS_OXCGEN_CONFIG_FILES.contains(&name)
+                    || RESERVED_FILE_NAMES.contains(&name)
+            })
+    }
+}
+
 pub fn is_codemap_mcp_server(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     matches!(
@@ -83,11 +104,136 @@ impl McpPayloadInfo {
     }
 }
 
+#[derive(Default)]
 pub struct McpWriteAnalysis {
     pub read_only: bool,
     pub targets: Vec<PathBuf>,
     pub removed_paths: Vec<PathBuf>,
     pub proposed_contents: Vec<(PathBuf, String)>,
+    pub invalid_edit: Option<(PathBuf, String)>,
+}
+
+fn publication(
+    cwd: &str,
+    raw: &serde_json::Value,
+    compute_contents: bool,
+) -> Result<McpWriteAnalysis> {
+    use oxcgen_edits::{
+        PublishArtifact, PublishParams, assert_project_relative, confined_path, is_sha256_hex,
+        normalize_expected_map, protected_path,
+    };
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeSet;
+    use std::fmt::Write;
+
+    for (key, value) in raw
+        .as_object()
+        .context("oxcgen_publish requires an object")?
+    {
+        if key == "artifacts" {
+            for item in value
+                .as_array()
+                .context("oxcgen_publish requires an artifact list")?
+            {
+                for (field, input) in item.as_object().context("invalid oxcgen artifact")? {
+                    if field == "edits"
+                        && let Some(operations) = input.as_array()
+                        && operations.iter().any(|op| !op.is_object())
+                    {
+                        bail!("oxcgen edits must be objects");
+                    }
+                }
+            }
+        }
+    }
+    let args = PublishParams::deserialize(raw).map_err(|_| {
+        anyhow::anyhow!(
+            "invalid oxcgen_publish request: check cwd, artifacts, expected hashes, fix and format"
+        )
+    })?;
+    if args.request.artifacts.is_empty() {
+        bail!("oxcgen_publish requires non-empty artifacts");
+    }
+    let root = Path::new(cwd).join(args.cwd.as_deref().unwrap_or(""));
+    if !root.is_absolute() {
+        bail!("oxcgen_publish requires an absolute working directory");
+    }
+    let expected = normalize_expected_map(&args.request.expected).map_err(anyhow::Error::msg)?;
+    let mut seen = BTreeSet::new();
+    let mut intent = McpWriteAnalysis::default();
+    let mut edits_by_path = Vec::new();
+    for PublishArtifact {
+        path,
+        content,
+        edits,
+        content_hash,
+    } in args.request.artifacts
+    {
+        let rel = assert_project_relative(&path).map_err(anyhow::Error::msg)?;
+        let key = protected_path(&rel);
+        if !seen.insert(key.clone()) {
+            bail!("Duplicate publication path: {rel}");
+        }
+        let hash = expected
+            .get(&key)
+            .with_context(|| format!("Missing expected source state: {rel}"))?
+            .as_deref();
+        if hash.is_some_and(|s| !is_sha256_hex(s))
+            || content_hash
+                .flatten()
+                .as_deref()
+                .is_some_and(|s| !is_sha256_hex(s))
+        {
+            bail!("Invalid publication hash: {rel}");
+        }
+        let target = confined_path(&root, &rel, false).map_err(anyhow::Error::msg)?;
+        let canonical = oxcgen_edits::canonical_best_effort(&target);
+        let resolved = canonical
+            .strip_prefix(root.canonicalize()?)
+            .context("publication target escaped its root")?;
+        if oxcgen_edits::reserved(&rel)
+            || oxcgen_edits::reserved(resolved.to_str().context("non-UTF-8 publication path")?)
+        {
+            bail!("Reserved publication path: {rel}");
+        }
+        intent.targets.push(target.clone());
+        match (content, edits) {
+            (Some(Some(text)), None) => intent.proposed_contents.push((target, text)),
+            (Some(None), None) => intent.removed_paths.push(target),
+            (None, Some(operations)) if !operations.is_empty() => {
+                if compute_contents {
+                    let source =
+                        hash.with_context(|| format!("Missing expected hash for edits: {rel}"))?;
+                    edits_by_path.push((target, source, operations));
+                }
+            }
+            _ => bail!("oxcgen artifact {rel} requires content or non-empty edits, not both"),
+        }
+    }
+    for (target, expected, operations) in edits_by_path {
+        let current = match std::fs::read_to_string(&target) {
+            Ok(text) => text,
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                bail!("Missing edit target: {}", target.display())
+            }
+            Err(err) => return Err(err).with_context(|| format!("reading {}", target.display())),
+        };
+        let mut digest = String::with_capacity(64);
+        for byte in Sha256::digest(current.as_bytes()) {
+            write!(digest, "{byte:02x}")?;
+        }
+        if digest != expected {
+            bail!("Stale source: {}", target.display());
+        }
+        let updated = oxcgen_edits::apply_edits(&current, &operations).map_err(|_| {
+            anyhow::anyhow!(
+                "oxcgen edits did not match uniquely in {}",
+                target.display()
+            )
+        })?;
+        intent.proposed_contents.push((target, updated));
+    }
+    Ok(intent)
 }
 
 fn value_bool(map: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<bool> {
@@ -257,11 +403,7 @@ fn collect_mcp_object(
     for (key, value) in map {
         match value {
             serde_json::Value::Null
-                if !root
-                    && matches!(
-                        (oxcgen, key.as_str()),
-                        (Some("oxcgen_verify"), "source") | (Some("oxcgen_publish"), "content")
-                    ) =>
+                if !root && oxcgen == Some("oxcgen_verify") && key == "source" =>
             {
                 let path = primary_path.context("Oxcgen deletion requires a path")?;
                 info.removed_paths.push(path.to_owned());
@@ -281,12 +423,7 @@ fn collect_mcp_object(
                         }
                         serde_json::Value::Object(nested) => {
                             let owner = match (oxcgen, key.as_str()) {
-                                (Some("oxcgen_verify"), "overlays")
-                                | (Some("oxcgen_publish"), "artifacts")
-                                    if root =>
-                                {
-                                    oxcgen
-                                }
+                                (Some("oxcgen_verify"), "overlays") if root => oxcgen,
                                 _ => None,
                             };
                             collect_mcp_object(nested, info, false, owner)?;
@@ -329,9 +466,7 @@ pub fn mcp_write_analysis(
     if is_codemap {
         return Ok(McpWriteAnalysis {
             read_only: true,
-            targets: Vec::new(),
-            removed_paths: Vec::new(),
-            proposed_contents: Vec::new(),
+            ..Default::default()
         });
     }
     let map = raw_args
@@ -346,6 +481,17 @@ pub fn mcp_write_analysis(
             .or_else(|| tool_name.strip_prefix("mcp__plugin_oxcgen_oxcgen__"))
             .or_else(|| tool_name.strip_prefix("mcp_oxcgen_oxcgen_")),
     };
+    if oxcgen == Some("oxcgen_publish") {
+        return match publication(cwd, raw_args, compute_contents) {
+            Err(error) if compute_contents && !error.is::<std::io::Error>() => {
+                Ok(McpWriteAnalysis {
+                    invalid_edit: Some((PathBuf::from(cwd), error.to_string())),
+                    ..Default::default()
+                })
+            }
+            result => result,
+        };
+    }
     collect_mcp_object(map, &mut info, true, oxcgen)?;
     let read_only = match oxcgen {
         Some("oxcgen_inspect" | "oxcgen_lsp") => true,
@@ -382,9 +528,7 @@ pub fn mcp_write_analysis(
             && has_path_only_mutation_verb(&operation);
     if compute_contents
         && !read_only
-        && (file_operation
-            || info.has_mutation_payload(tool_name)
-            || oxcgen == Some("oxcgen_publish"))
+        && (file_operation || info.has_mutation_payload(tool_name))
         && info.raw_paths.is_empty()
     {
         bail!("cannot attribute MCP write {tool_name} without a target path");
@@ -392,9 +536,7 @@ pub fn mcp_write_analysis(
     if read_only || !info.has_mutation_payload(tool_name) {
         return Ok(McpWriteAnalysis {
             read_only,
-            targets: Vec::new(),
-            removed_paths: Vec::new(),
-            proposed_contents: Vec::new(),
+            ..Default::default()
         });
     }
     if matches!(
@@ -452,6 +594,7 @@ pub fn mcp_write_analysis(
     }
     Ok(McpWriteAnalysis {
         read_only: false,
+        invalid_edit: None,
         targets: dedup_paths(targets),
         removed_paths: info
             .removed_paths

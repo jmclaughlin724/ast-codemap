@@ -7,7 +7,6 @@ use anyhow::bail;
 use std::path::Path;
 use std::process::Command;
 use std::process::Output;
-use std::time::Duration;
 use tempfile::TempDir;
 
 #[cfg(unix)]
@@ -354,6 +353,9 @@ fn launcher_uses_workspace_target_release_only_by_request() -> Result<()> {
         );
     }
 
+    let cargo = path_dir.path().join("cargo");
+    std::fs::write(&cargo, "#!/bin/sh\ntest \"$1\" = build\n")?;
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755))?;
     let dev = Command::new(workspace.path().join("scripts/codemap"))
         .arg("probe")
         .env_clear()
@@ -689,27 +691,26 @@ fn launcher_refuses_unset_home_and_rebuilds_on_manifest_schema_change() -> Resul
     let stale_bin = ws.path().join("target/release/codemap");
     std::fs::write(&stale_bin, "#!/bin/sh\necho stale-bin\n")?;
     std::fs::set_permissions(&stale_bin, std::fs::Permissions::from_mode(0o755))?;
-    std::thread::sleep(Duration::from_millis(1100));
-    std::fs::write(
-        ws.path()
-            .join("schemas/manifests/claude-plugin-hooks.schema.json"),
-        "{}\n",
-    )?;
-
-    let rebuild_out = Command::new(ws.path().join("scripts/codemap"))
-        .arg("probe")
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("CODEMAP_NO_DOWNLOAD", "1")
-        .env("CODEMAP_BUILD_FROM_SOURCE", "1")
-        .output()?;
-    let rebuild_err = String::from_utf8_lossy(&rebuild_out.stderr);
-    if rebuild_out.status.success() || !rebuild_err.contains("cargo is not on PATH") {
-        bail!(
-            "launcher failed to invalidate stale binary after schemas/manifests change: {} stdout={} stderr={rebuild_err}",
-            rebuild_out.status,
-            String::from_utf8_lossy(&rebuild_out.stdout),
-        );
+    for input in [
+        "package.json",
+        "schemas/oxcgen-patch.upstream",
+        "schemas/manifests/claude-plugin-hooks.schema.json",
+        "build.rs",
+    ] {
+        let file = ws.path().join(input);
+        std::fs::write(&file, "{}\n")?;
+        let rebuild_out = Command::new(ws.path().join("scripts/codemap"))
+            .arg("probe")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("CODEMAP_NO_DOWNLOAD", "1")
+            .env("CODEMAP_BUILD_FROM_SOURCE", "1")
+            .output()?;
+        let rebuild_err = String::from_utf8_lossy(&rebuild_out.stderr);
+        if rebuild_out.status.success() || !rebuild_err.contains("cargo is not on PATH") {
+            bail!("launcher skipped Cargo after {input} changed: {rebuild_out:?}");
+        }
+        std::fs::remove_file(file)?;
     }
     Ok(())
 }

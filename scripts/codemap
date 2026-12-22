@@ -12,24 +12,6 @@ esac
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 
-is_fresh() {
-  bin="$1"
-  [ -x "$bin" ] || return 1
-  for input in Cargo.toml Cargo.lock build.rs schemas/package.json; do
-    if [ -f "$ROOT/$input" ] && [ "$ROOT/$input" -nt "$bin" ]; then return 1; fi
-  done
-  if [ -d "$ROOT/schemas" ] && [ -n "$(find "$ROOT/schemas" -maxdepth 1 -type f -name '*.schema.json' -newer "$bin" | head -n 1)" ]; then
-    return 1
-  fi
-  if [ -d "$ROOT/schemas/manifests" ] && [ -n "$(find "$ROOT/schemas/manifests" -maxdepth 1 -type f -name '*.schema.json' -newer "$bin" | head -n 1)" ]; then
-    return 1
-  fi
-  if [ -d "$ROOT/src" ] && [ -n "$(find "$ROOT/src" -type f -newer "$bin" | head -n 1)" ]; then
-    return 1
-  fi
-  return 0
-}
-
 if [ -n "${PLUGIN_DATA:-}" ]; then
   DATA_DIR="$PLUGIN_DATA"
 elif [ -n "${CLAUDE_PLUGIN_DATA:-}" ]; then
@@ -294,14 +276,6 @@ case "$SOURCE_BUILD" in
   0|1) ;;
   *) echo 'codemap: CODEMAP_BUILD_FROM_SOURCE must be 0 or 1' >&2; exit 1 ;;
 esac
-if [ "$SOURCE_BUILD" -eq 1 ] && [ -f "$ROOT/Cargo.toml" ] && is_fresh "$LOCAL_BIN"; then
-  reported=$("$LOCAL_BIN" --version </dev/null)
-  if [ "$reported" != "codemap $PKG_VER" ]; then
-    echo "codemap: workspace binary reports '$reported', expected codemap $PKG_VER" >&2
-    exit 1
-  fi
-  exec "$LOCAL_BIN" "$@"
-fi
 if [ -f "$MANIFEST" ]; then
   REPO_URL=$(manifest_string repository "$MANIFEST")
 elif [ -f "$YAML_MANIFEST" ]; then
@@ -441,7 +415,12 @@ fi
 
 for arg do
   case "$arg" in
-    --version|-V|--help|-h|help) echo 'codemap: inspect an installed or previously built binary' >&2; exit 1 ;;
+    --version|-V|--help|-h|help)
+      if [ "$#" -eq 1 ] && [ -x "$LOCAL_BIN" ] && [ "$("$LOCAL_BIN" --version </dev/null)" = "codemap $PKG_VER" ]; then
+        exec "$LOCAL_BIN" "$arg"
+      fi
+      echo 'codemap: inspect an installed or previously built binary' >&2
+      exit 1 ;;
   esac
 done
 

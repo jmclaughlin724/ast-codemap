@@ -1,6 +1,7 @@
 #!/usr/bin/env oxnode
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { format } from "oxfmt";
@@ -1021,6 +1022,104 @@ async function generateHyperfineExportSchema(): Promise<void> {
   });
 }
 
+function rustDeclaration(
+  input: string,
+  kind: "struct_item" | "function_item" | "const_item",
+  name: string,
+) {
+  const pattern =
+    kind === "struct_item" ? { context: `struct ${name} {}`, selector: "type_identifier" } : name;
+  const rule = JSON.stringify({
+    id: "oxcgen-owner",
+    language: "Rust",
+    rule: { kind, has: { field: "name", pattern } },
+  });
+  const raw = execFileSync(AST_GREP_BIN, ["scan", "--inline-rules", rule, "--stdin", "--json"], {
+    input,
+    encoding: "utf8",
+  });
+  const matches: unknown = JSON.parse(raw);
+  if (!Array.isArray(matches) || matches.length !== 1)
+    throw new Error(`Expected one ${name} declaration`);
+  const text = requireString(requireRecord(matches[0], name).get("text"), name);
+  const start = input.indexOf(text);
+  if (start < 0 || start !== input.lastIndexOf(text)) throw new Error(`Ambiguous ${name} source`);
+  return { start, end: start + text.length };
+}
+
+function generateOxcgenPatch(): void {
+  const version = readDocVariables().oxcgen_version;
+  const cwd = process.env["OXCGEN_REPO"] ?? resolve(REPO_ROOT, "../oxcgen");
+  const revision = execFileSync(
+    "git",
+    ["rev-parse", "--verify", `refs/tags/v${version}^{commit}`],
+    { cwd, encoding: "utf8" },
+  ).trim();
+  const patch = execFileSync("git", ["show", `${revision}:crates/oxcgen-vfs/src/patch.rs`], {
+    cwd,
+    encoding: "utf8",
+  });
+  const license = execFileSync("git", ["show", `${revision}:LICENSE`], { cwd, encoding: "utf8" });
+  const project = execFileSync("git", ["show", `${revision}:crates/oxcgen-engine/src/project.rs`], {
+    cwd,
+    encoding: "utf8",
+  });
+  const end = rustDeclaration(patch, "function_item", "fuzzy_find_and_replace_lf").end;
+  const first = rustDeclaration(project, "function_item", "deserialize_present_option").start;
+  const last = rustDeclaration(project, "struct_item", "PublishRequest").end;
+  const broker = execFileSync("git", ["show", `${revision}:crates/oxcgen-cli/src/broker.rs`], {
+    cwd,
+    encoding: "utf8",
+  });
+  const vfs = execFileSync("git", ["show", `${revision}:crates/oxcgen-vfs/src/lib.rs`], {
+    cwd,
+    encoding: "utf8",
+  });
+  const publication = execFileSync(
+    "git",
+    ["show", `${revision}:crates/oxcgen-vfs/src/publication.rs`],
+    { cwd, encoding: "utf8" },
+  );
+  const config = execFileSync("git", ["show", `${revision}:crates/oxcgen-engine/src/config.rs`], {
+    cwd,
+    encoding: "utf8",
+  });
+  const envelope = broker.slice(
+    rustDeclaration(broker, "struct_item", "GenerateParams").end,
+    rustDeclaration(broker, "struct_item", "PublishParams").end,
+  );
+  const paths = vfs.slice(
+    rustDeclaration(vfs, "function_item", "normalize_canonical_spelling").start,
+    rustDeclaration(vfs, "function_item", "confined_path").end,
+  );
+  const hash = rustDeclaration(vfs, "function_item", "is_sha256_hex");
+  const expected = rustDeclaration(publication, "function_item", "normalize_expected_map");
+  const reserved = config.slice(
+    rustDeclaration(config, "const_item", "OXCGEN_CONFIG_FILES").start,
+    rustDeclaration(config, "const_item", "RESERVED_LAUNCHERS").end,
+  );
+  if (last <= first || !license.trim() || !paths || !envelope || !reserved)
+    throw new Error("Invalid oxcgen patch input");
+  const source =
+    [
+      patch.slice(0, end),
+      project.slice(first, last),
+      envelope,
+      paths,
+      vfs.slice(hash.start, hash.end),
+      publication
+        .slice(expected.start, expected.end)
+        .replace("crate::protected_path", "protected_path"),
+      reserved,
+    ].join("\n\n") + "\n";
+  const digest = createHash("sha256").update(source).digest("hex");
+  writeFileSync(
+    join(SCHEMAS_DIR, "oxcgen-patch.upstream"),
+    `${version} ${revision} ${digest}\n${source}`,
+  );
+  writeFileSync(join(REPO_ROOT, "LICENSE-oxcgen"), license);
+}
+
 if (process.argv.length === 2) {
   await Promise.all([
     generateOxcgenInspectSchema(),
@@ -1034,5 +1133,7 @@ if (process.argv.length === 2) {
   await generateHermesHooksSchema();
   console.log("✓ Generated hermes-hooks.schema.json");
 } else {
-  throw new Error("Usage: generate-upstream-schemas.mts [hermes-hooks]");
+  if (process.argv.length !== 3 || process.argv[2] !== "oxcgen-patch")
+    throw new Error("Usage: generate-upstream-schemas.mts [hermes-hooks|oxcgen-patch]");
+  generateOxcgenPatch();
 }

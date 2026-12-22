@@ -31,7 +31,53 @@ fn generate() -> Result<(), String> {
     }
     println!("cargo::rerun-if-changed={OXC_JEST_UPSTREAM}");
     write_oxc_jest_test_fns(OXC_JEST_UPSTREAM, &out)?;
-    Ok(())
+    write_oxcgen_edits(&out)
+}
+
+fn write_oxcgen_edits(out: &OsString) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+
+    let source = "schemas/oxcgen-patch.upstream";
+    println!("cargo::rerun-if-changed={source}");
+    println!("cargo::rerun-if-changed=package.json");
+    let manifest: serde_json::Value = serde_json::from_str(include_str!("package.json"))
+        .map_err(|e| format!("parsing package.json: {e}"))?;
+    let version = manifest["devDependencies"]["oxcgen"]
+        .as_str()
+        .ok_or("missing devDependencies.oxcgen")?;
+    let input = fs::read_to_string(source).map_err(|e| format!("reading {source}: {e}"))?;
+    let (header, text) = input.split_once('\n').ok_or("missing oxcgen provenance")?;
+    let fields = header.split(' ').collect::<Vec<_>>();
+    let [snapshot, revision, expected] = fields.as_slice() else {
+        return Err("invalid oxcgen patch provenance".into());
+    };
+    let mut digest = String::with_capacity(64);
+    for byte in Sha256::digest(text.as_bytes()) {
+        write!(digest, "{byte:02x}").map_err(|e| e.to_string())?;
+    }
+    if *snapshot != version
+        || digest != *expected
+        || revision.len() != 40
+        || !revision.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(format!(
+            "oxcgen {version} patch source drift; run `npm --prefix schemas run generate:oxcgen-patch`"
+        ));
+    }
+    let mut file = syn::parse_file(text).map_err(|e| format!("parsing {source}: {e}"))?;
+    file.items.retain(|item| match item {
+        syn::Item::Struct(s) => s.ident != "V4aHunk",
+        syn::Item::Enum(e) => e.ident != "PatchOperation",
+        syn::Item::Fn(f) => !matches!(
+            f.sig.ident.to_string().as_str(),
+            "fuzzy_find_and_replace" | "canonical_string" | "project_path"
+        ),
+        _ => true,
+    });
+    let target = Path::new(out).join("oxcgen_edits.rs");
+    fs::write(&target, prettyplease::unparse(&file))
+        .map_err(|e| format!("writing {}: {e}", target.display()))
 }
 
 fn schema_files() -> Result<Vec<(String, String)>, String> {

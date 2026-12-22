@@ -1,0 +1,204 @@
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::Path,
+};
+
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, OptionalExtension};
+
+use super::{
+    Extracted, Extractors, SymbolKind, build_js_workspaces_from_db, is_dedicated_test_path,
+};
+use crate::{lang::tags, repo::Repo};
+
+#[derive(Default)]
+pub(crate) struct Component {
+    pub(crate) entries: BTreeSet<String>,
+    pub(crate) private: BTreeSet<String>,
+    pub(crate) imports: BTreeSet<String>,
+}
+
+pub(crate) enum Bindings {
+    SyntaxOnly,
+    Incomplete,
+    Resolved(Vec<Component>),
+}
+
+fn separate_consumers(
+    conn: &Connection,
+    path: &str,
+    components: &[Component],
+) -> Result<Vec<String>> {
+    let mut consumers = vec![BTreeSet::new(); components.len()];
+    let mut query = conn.prepare_cached(
+        "SELECT f.path, i.symbols FROM imports i JOIN files f ON f.id = i.src
+         WHERE i.target = ?1 AND NOT f.generated AND f.parsed ORDER BY f.path",
+    )?;
+    let mut rows = query.query([path])?;
+    while let Some(row) = rows.next()? {
+        let caller: String = row.get(0)?;
+        if is_dedicated_test_path(&caller) || caller == path {
+            continue;
+        }
+        let names: String = row.get(1)?;
+        if names.is_empty() || names.lines().any(|name| name == "*") {
+            return Ok(Vec::new());
+        }
+        for (component, users) in components.iter().zip(&mut consumers) {
+            if names.lines().any(|name| component.entries.contains(name)) {
+                users.insert(caller.clone());
+            }
+        }
+    }
+    let mut evidence = Vec::new();
+    for (i, users) in consumers.iter().enumerate() {
+        if !users.is_empty()
+            && consumers
+                .iter()
+                .enumerate()
+                .any(|(j, other)| i != j && !other.is_empty() && users.is_disjoint(other))
+        {
+            let group = &components[i];
+            evidence.push(format!(
+                "exports {:?}, private {:?}, imported bindings {:?}, indexed consumers {users:?}",
+                group.entries, group.private, group.imports
+            ));
+        }
+    }
+    evidence.sort();
+    Ok(evidence)
+}
+
+pub(super) fn review(
+    conn: &Connection,
+    path: &str,
+    x: &Extracted,
+    source: &str,
+) -> Result<Option<String>> {
+    if !x.parsed || !x.parse_errors.is_empty() {
+        return Ok(None);
+    }
+    let generated: Option<bool> = conn
+        .query_row("SELECT generated FROM files WHERE path = ?1", [path], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if generated == Some(true) || is_dedicated_test_path(path) || path.starts_with("fixtures/") {
+        return Ok(None);
+    }
+    let mut spans = Vec::new();
+    let mut long = Vec::new();
+    for symbol in &x.symbols {
+        let callable = match symbol.kind {
+            SymbolKind::Function | SymbolKind::Method => true,
+            SymbolKind::Variable => x.callable_variables.contains(&symbol.name),
+            _ => false,
+        };
+        if symbol.test_only || !callable {
+            continue;
+        }
+        let lines = symbol.end_line.saturating_sub(symbol.line) + 1;
+        if lines >= 100 {
+            long.push(format!("{}:{} ({lines} lines)", symbol.name, symbol.line));
+        }
+        spans.push((symbol.line, symbol.end_line));
+    }
+    spans.sort_unstable();
+    let mut last = 0;
+    let mut size = 0;
+    for (start, end) in spans {
+        size += end.saturating_sub(last.max(start.saturating_sub(1)));
+        last = last.max(end);
+    }
+    let mut reasons = Vec::new();
+    if size >= 500 {
+        let priority = if size >= 1000 {
+            "high priority"
+        } else {
+            "review"
+        };
+        reasons.push(format!("{priority}: {size} function/method span lines"));
+    }
+    if !long.is_empty() {
+        reasons.push(format!("long functions: {}", long.join(", ")));
+    }
+    let coverage = match &x.bindings {
+        Bindings::SyntaxOnly => "syntax only; local references and state not resolved",
+        Bindings::Incomplete => "unresolved or ambiguous references; clusters unknown",
+        Bindings::Resolved(_)
+            if x.imports.iter().any(|item| {
+                !item.external && item.target.is_none() && super::is_unresolved_import(item.kind)
+            }) =>
+        {
+            "unresolved imports; clusters unknown"
+        }
+        Bindings::Resolved(groups) => {
+            if groups.len() > 1 {
+                let clusters = separate_consumers(conn, path, groups)?;
+                if clusters.len() > 1 {
+                    reasons.push(format!(
+                        "review separate public surfaces: {}",
+                        clusters.join("; ")
+                    ));
+                }
+            }
+            "local bindings only; imported state and runtime effects unknown"
+        }
+    };
+    Ok((!reasons.is_empty()).then(|| {
+        format!(
+            "advisory {path} ({} source lines): {}; {coverage}",
+            source.lines().count(),
+            reasons.join("; ")
+        )
+    }))
+}
+
+pub(crate) fn indexed_reviews(
+    repo: &Repo,
+    conn: &Connection,
+    ex: &Extractors,
+    paths: &[String],
+) -> Result<Vec<String>> {
+    let mut worker = tags::Worker::default();
+    let mut workspaces = None;
+    let mut query = conn.prepare_cached(
+        "SELECT lang, hash FROM files WHERE path = ?1 AND lang IS NOT NULL AND parsed AND NOT generated",
+    )?;
+    let mut reviews = BTreeMap::new();
+    for rel in paths {
+        if is_dedicated_test_path(rel) {
+            continue;
+        }
+        let Some((lang, hash)) = query
+            .query_row([rel], |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)))
+            .optional()?
+        else {
+            continue;
+        };
+        let abs = repo.root.join(Path::new(rel));
+        if dunce::canonicalize(&abs)? != abs {
+            bail!("redirected source during cohesion review: {rel}");
+        }
+        let bytes = std::fs::read(&abs).with_context(|| format!("reading {rel}"))?;
+        if blake3::hash(&bytes).as_bytes().as_slice() != hash {
+            bail!("source changed during cohesion review: {rel}");
+        }
+        if super::is_js_lang(Some(lang)) && workspaces.is_none() {
+            workspaces = Some(build_js_workspaces_from_db(&repo.root, conn)?);
+        }
+        let empty = HashMap::new();
+        let facts = ex.extract(
+            repo,
+            lang,
+            &abs,
+            &bytes,
+            workspaces.as_ref().unwrap_or(&empty),
+            &mut worker,
+        )?;
+        if let Some(note) = review(conn, rel, &facts, std::str::from_utf8(&bytes)?)? {
+            reviews.insert(rel, note);
+        }
+    }
+    Ok(reviews.into_values().collect())
+}

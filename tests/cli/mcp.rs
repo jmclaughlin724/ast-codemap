@@ -462,6 +462,183 @@ fn cli_check_and_mcp_check_edits_and_hook_evaluate_emit_lsp_diagnostics_and_hook
 }
 
 #[test]
+fn resident_hook_checks_the_final_ordered_publish_without_writing() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let file = "src/db/query.ts";
+    let original = "\u{feff}export const query = 1;\r\n";
+    f.write(file, original)?;
+    let expected = crate::support::release::sha256_hex(&root.join(file))?;
+    f.json::<serde_json::Value>(&["index"])?;
+    for (case, (last, outcome)) in [
+        (
+            serde_json::json!({"target":"temp + temp","replacement":"2"}),
+            "context",
+        ),
+        (
+            serde_json::json!({"target":"temp","replacement":"2","replaceAll":true}),
+            "context",
+        ),
+        (
+            serde_json::json!({"target":"temp + temp","replacement":"2; export const view = 4"}),
+            "deny",
+        ),
+        (
+            serde_json::json!({"target":"temp","replacement":"2"}),
+            "error",
+        ),
+        (
+            serde_json::json!({"target":"missing","replacement":"2"}),
+            "error",
+        ),
+        (
+            serde_json::json!({"target":"temp","replacement":"2","replaceAll":"true"}),
+            "error",
+        ),
+        (serde_json::json!({"target":"temp"}), "error"),
+        (serde_json::json!({"target":"", "replacement":"x"}), "error"),
+        (serde_json::json!(["temp + temp", "2", false]), "error"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let input = serde_json::json!({"expected":{(file):expected},"artifacts":[{"path":file,"edits":[
+            {"target":"  export const query = 1;", "replacement":"  export const query = temp + temp;"},last
+        ]}]});
+        let args = serde_json::from_value(serde_json::json!({
+            "agent":"claude", "action":"pre-edit", "payload":{
+                "hook_event_name":"PreToolUse", "session_id":format!("ordered-{case}"), "transcript_path":"/t",
+                "cwd":root, "tool_name":"mcp__plugin_oxcgen_oxcgen__oxcgen_publish",
+                "tool_use_id":"publish", "tool_input":serde_json::to_string(&input)?
+            }
+        }))?;
+        let responses = mcp_exchange(
+            &f,
+            &[
+                mcp_init_request(1, "ordered-edits"),
+                mcp_initialized_notification(),
+                mcp_call_tool_request(2, "hook_evaluate", args),
+            ],
+        )?;
+        let result = mcp_call_result(&responses[1])?;
+        let reply = serde_json::to_string(&result.structured_content)?;
+        let denied = reply.contains("\"deny\"");
+        let matches = match outcome {
+            "context" => !denied && reply.contains("codemap context for src/db/query.ts"),
+            "deny" => denied && reply.contains("codemap/duplicate-symbol"),
+            "error" => denied && reply.contains("invalid edit payload"),
+            _ => bail!("unexpected test outcome"),
+        };
+        if !matches || result.is_error == Some(true) {
+            bail!("expected {outcome} for {last}, got {result:?}");
+        }
+        if std::fs::read_to_string(root.join(file))? != original {
+            bail!("preflight modified the file");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ordered_publish_rejects_invalid_scope_before_applying_edits() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let file = "src/db/query.ts";
+    let original = crate::support::release::sha256_hex(&root.join(file))?;
+    f.json::<serde_json::Value>(&["index"])?;
+    let outside = tempfile::tempdir()?;
+    std::os::unix::fs::symlink(outside.path(), root.join("outside"))?;
+    let valid = serde_json::json!({"path":file,"edits":[{"target":"1;","replacement":"2;"}]});
+    let mut frames = vec![
+        mcp_init_request(1, "publication-input"),
+        mcp_initialized_notification(),
+    ];
+    let mut reasons = Vec::new();
+    for (input, reason) in [
+        (
+            serde_json::json!({"artifacts":[valid]}),
+            "invalid oxcgen_publish request",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":1}),
+            "invalid oxcgen_publish request",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{},"cwd":42}),
+            "invalid oxcgen_publish request",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{}}),
+            "Missing expected source state",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{(file):"bad"}}),
+            "Invalid publication hash",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{(file):"0".repeat(64)}}),
+            "Stale source",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{(file):original,"./src/db/query.ts":null}}),
+            "Conflicting expected source state",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid,valid],"expected":{(file):original}}),
+            "Duplicate publication path",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid,{"path":"SRC/db/query.ts","content":null}],"expected":{(file):original}}),
+            "Duplicate publication path",
+        ),
+        (
+            serde_json::json!({"artifacts":[{"path":"../other.ts","content":null}],"expected":{}}),
+            "escapes project",
+        ),
+        (
+            serde_json::json!({"artifacts":[{"path":"outside/t.ts","content":null}],"expected":{"outside/t.ts":null}}),
+            "escapes project",
+        ),
+        (
+            serde_json::json!({"artifacts":[{"path":".git/config","content":null}],"expected":{".git/config":null}}),
+            "protected path",
+        ),
+        (
+            serde_json::json!({"artifacts":[{"path":"src/../.claude/a.ts","content":null}],"expected":{".claude/a.ts":null}}),
+            "Reserved publication path",
+        ),
+    ] {
+        let id = i64::try_from(frames.len())?;
+        let args = serde_json::from_value(serde_json::json!({
+            "agent":"claude","action":"pre-edit","payload":{
+                "hook_event_name":"PreToolUse","session_id":format!("invalid-{id}"),"transcript_path":"/t",
+                "cwd":root,"tool_name":"mcp__plugin_oxcgen_oxcgen__oxcgen_publish",
+                "tool_use_id":"publish","tool_input":input
+            }
+        }))?;
+        frames.push(mcp_call_tool_request(id, "hook_evaluate", args));
+        reasons.push(reason);
+    }
+    let responses = mcp_exchange(&f, &frames)?;
+    if responses.len() != reasons.len() + 1 {
+        bail!("missing preflight replies");
+    }
+    for (reply, reason) in responses.iter().skip(1).zip(reasons) {
+        let result = mcp_call_result(reply)?;
+        let text = serde_json::to_string(&result.structured_content)?;
+        if result.is_error == Some(true) || !text.contains("\"deny\"") || !text.contains(reason) {
+            bail!("expected native refusal {reason}: {result:?}");
+        }
+    }
+    if original != crate::support::release::sha256_hex(&root.join(file))?
+        || outside.path().join("t.ts").try_exists()?
+    {
+        bail!("invalid publication touched disk");
+    }
+    Ok(())
+}
+
+#[test]
 fn deletion_proposals_share_cli_and_mcp_verdicts_without_disk_changes() -> Result<()> {
     use codemap::hooks::policy::ProposedFileArg;
     use codemap::mcp::CheckEditsArgs;
@@ -550,7 +727,12 @@ fn proposals_reject_missing_content_aliases_and_collisions() -> Result<()> {
     let f = Fixture::new()?;
     f.write("a.ts", "export const a = 1;")?;
     f.init()?;
+    std::os::unix::fs::symlink(f.root()?, f.root()?.join("redirect"))?;
+    std::os::unix::fs::symlink("absent", f.root()?.join("dangling"))?;
     for bad in [
+        "[]",
+        r#"[{"path":"redirect/a.ts","content":""}]"#,
+        r#"[{"path":"dangling/new.ts","content":""}]"#,
         r#"[{"path":"a.ts"}]"#,
         r#"[{"path":"missing.ts","content":null}]"#,
         r#"[{"path":"a.ts","content":null},{"path":"./a.ts","content":""}]"#,

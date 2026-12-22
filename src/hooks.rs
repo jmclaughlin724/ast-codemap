@@ -1311,14 +1311,17 @@ mod tests {
                 non_verb_mcp.proposed_contents
             );
         }
+        let workspace = tempfile::tempdir()?;
+        let root = workspace.path().canonicalize()?;
         let publish = mcp_write_analysis(
-            "/r",
+            root.to_str()
+                .ok_or_else(|| anyhow::anyhow!("non-UTF8 root"))?,
             Some("oxcgen_oxcgen"),
             "oxcgen_publish",
-            &serde_json::json!({"artifacts": [{"path": "src/a.ts", "content": "x"}]}),
+            &serde_json::json!({"expected":{"src/a.ts":null}, "artifacts": [{"path": "src/a.ts", "content": "x"}]}),
             true,
         )?;
-        if publish.targets != [PathBuf::from("/r/src/a.ts")] {
+        if publish.targets != [root.join("src/a.ts")] {
             bail!("oxcgen_publish targets mismatch: {:?}", publish.targets);
         }
         let rename_preview = mcp_write_analysis(

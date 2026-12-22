@@ -1,0 +1,781 @@
+0.7.5 e6784a9cfb1c59ce7502abc839e0c72f71a437ba 72d2933588162dfcc18c1af26346055dc7e2a731e9e1a040caeb90e0ce2a0de9
+use std::collections::BTreeMap;
+use std::fmt;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+const UTF8_BOM: char = '\u{FEFF}';
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(
+    description = "Search-and-replace edit operation applied sequentially against a file's current disk content."
+)]
+pub struct EditOp {
+    #[schemars(
+        description = "Exact or whitespace-normalized target snippet to locate in the file; must be non-empty and match uniquely unless replaceAll is true."
+    )]
+    pub target: String,
+    #[schemars(
+        description = "Replacement text substituted for the matched target while preserving UTF-8 BOM and CRLF line endings."
+    )]
+    pub replacement: String,
+    #[serde(default)]
+    #[schemars(
+        description = "When true, replace every occurrence of target instead of requiring a unique match (default: false)."
+    )]
+    pub replace_all: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct V4aHunk {
+    pub header: Option<String>,
+    pub lines: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PatchOperation {
+    AddFile {
+        path: String,
+        content: String,
+    },
+    DeleteFile {
+        path: String,
+    },
+    UpdateFile {
+        path: String,
+        move_to: Option<String>,
+        hunks: Vec<V4aHunk>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct PatchError(pub String);
+
+impl fmt::Display for PatchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for PatchError {}
+
+struct NormalizedText {
+    has_bom: bool,
+    has_crlf: bool,
+    body: String,
+}
+
+fn normalize_text(text: &str) -> NormalizedText {
+    let (has_bom, without_bom) = match text.strip_prefix(UTF8_BOM) {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let has_crlf = without_bom.contains("\r\n");
+    let body = if has_crlf {
+        without_bom.replace("\r\n", "\n")
+    } else {
+        without_bom.to_owned()
+    };
+    NormalizedText {
+        has_bom,
+        has_crlf,
+        body,
+    }
+}
+
+fn normalize_snippet(text: &str, strip_bom: bool) -> String {
+    let stripped = if strip_bom {
+        text.strip_prefix(UTF8_BOM).unwrap_or(text)
+    } else {
+        text
+    };
+    if stripped.contains("\r\n") {
+        stripped.replace("\r\n", "\n")
+    } else {
+        stripped.to_owned()
+    }
+}
+
+fn restore_text(body: String, has_bom: bool, has_crlf: bool) -> String {
+    let line_restored = if has_crlf {
+        body.replace('\n', "\r\n")
+    } else {
+        body
+    };
+    if has_bom {
+        let mut out = String::with_capacity(UTF8_BOM.len_utf8() + line_restored.len());
+        out.push(UTF8_BOM);
+        out.push_str(&line_restored);
+        out
+    } else {
+        line_restored
+    }
+}
+
+fn leading_whitespace(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut end = 0usize;
+    while end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
+        end += 1;
+    }
+    &line[..end]
+}
+
+fn min_non_blank_indent<'a>(lines: &[&'a str]) -> Option<&'a str> {
+    lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| leading_whitespace(line))
+        .min_by_key(|indent| indent.len())
+}
+
+fn reindent_replacement(
+    src_matched: &[&str],
+    tgt_lines: &[&str],
+    rep_lines: &[&str],
+) -> Vec<String> {
+    let mut exact_map: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    for (src_line, tgt_line) in src_matched.iter().zip(tgt_lines.iter()) {
+        if src_line.trim().is_empty() && tgt_line.trim().is_empty() {
+            continue;
+        }
+        let src_indent = leading_whitespace(src_line);
+        let tgt_indent = leading_whitespace(tgt_line);
+        exact_map
+            .entry(tgt_indent)
+            .and_modify(|existing| {
+                if *existing != Some(src_indent) {
+                    *existing = None;
+                }
+            })
+            .or_insert(Some(src_indent));
+    }
+
+    let mut unique_pairs: Vec<(&str, &str)> = exact_map
+        .iter()
+        .filter_map(|(t, s)| s.map(|src_indent| (*t, src_indent)))
+        .collect();
+    unique_pairs.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
+
+    let src_base = min_non_blank_indent(src_matched).unwrap_or("");
+    let tgt_base = min_non_blank_indent(tgt_lines).unwrap_or("");
+
+    let mut out = Vec::with_capacity(rep_lines.len());
+    for rep in rep_lines {
+        if rep.trim().is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let rep_indent = leading_whitespace(rep);
+        let content = &rep[rep_indent.len()..];
+
+        if let Some(Some(mapped)) = exact_map.get(rep_indent) {
+            let mut line = String::with_capacity(mapped.len() + content.len());
+            line.push_str(mapped);
+            line.push_str(content);
+            out.push(line);
+            continue;
+        }
+
+        if let Some((tgt_prefix, src_prefix)) = unique_pairs
+            .iter()
+            .find(|(t, _)| !t.is_empty() && rep_indent.starts_with(*t))
+        {
+            let suffix = &rep_indent[tgt_prefix.len()..];
+            let mut line = String::with_capacity(src_prefix.len() + suffix.len() + content.len());
+            line.push_str(src_prefix);
+            line.push_str(suffix);
+            line.push_str(content);
+            out.push(line);
+            continue;
+        }
+
+        if let Some(suffix) = rep_indent.strip_prefix(tgt_base) {
+            let mut line = String::with_capacity(src_base.len() + suffix.len() + content.len());
+            line.push_str(src_base);
+            line.push_str(suffix);
+            line.push_str(content);
+            out.push(line);
+            continue;
+        }
+
+        if let Some(added) = src_base.strip_prefix(tgt_base) {
+            let mut line = String::with_capacity(added.len() + rep.len());
+            line.push_str(added);
+            line.push_str(rep);
+            out.push(line);
+            continue;
+        }
+
+        if let Some(removed) = tgt_base.strip_prefix(src_base) {
+            let trimmed_rep = rep.strip_prefix(removed).unwrap_or(content);
+            out.push(trimmed_rep.to_owned());
+            continue;
+        }
+
+        let mut line = String::with_capacity(src_base.len() + content.len());
+        line.push_str(src_base);
+        line.push_str(content);
+        out.push(line);
+    }
+    out
+}
+
+pub fn apply_edits(source: &str, edits: &[EditOp]) -> Result<String, PatchError> {
+    let norm = normalize_text(source);
+    let mut current = norm.body;
+    for edit in edits {
+        if edit.target.is_empty() {
+            return Err(PatchError("edit target cannot be empty".into()));
+        }
+        let target = normalize_snippet(&edit.target, norm.has_bom);
+        let replacement = normalize_snippet(&edit.replacement, norm.has_bom);
+        if edit.replace_all {
+            if !current.contains(&target) {
+                return Err(PatchError("edit target not found in file".into()));
+            }
+            current = current.replace(&target, &replacement);
+        } else {
+            current = fuzzy_find_and_replace_lf(&current, &target, &replacement)?;
+        }
+    }
+    Ok(restore_text(current, norm.has_bom, norm.has_crlf))
+}
+
+pub fn fuzzy_find_and_replace(
+    source: &str,
+    target: &str,
+    replacement: &str,
+) -> Result<String, PatchError> {
+    let norm = normalize_text(source);
+    let norm_target = normalize_snippet(target, norm.has_bom);
+    let norm_replacement = normalize_snippet(replacement, norm.has_bom);
+    let updated = fuzzy_find_and_replace_lf(&norm.body, &norm_target, &norm_replacement)?;
+    Ok(restore_text(updated, norm.has_bom, norm.has_crlf))
+}
+
+fn fuzzy_find_and_replace_lf(
+    source: &str,
+    target: &str,
+    replacement: &str,
+) -> Result<String, PatchError> {
+    if target.is_empty() {
+        return Err(PatchError("edit target cannot be empty".into()));
+    }
+    if let Some(pos) = source.find(target) {
+        if source[pos + target.len()..].contains(target) {
+            return Err(PatchError(
+                "edit target matched multiple locations; set replace_all or supply more context"
+                    .into(),
+            ));
+        }
+        let mut out = String::with_capacity(source.len() - target.len() + replacement.len());
+        out.push_str(&source[..pos]);
+        out.push_str(replacement);
+        out.push_str(&source[pos + target.len()..]);
+        return Ok(out);
+    }
+
+    let src_lines: Vec<&str> = source.split('\n').collect();
+    let tgt_lines: Vec<&str> = target.split('\n').collect();
+    let rep_lines: Vec<&str> = replacement.split('\n').collect();
+    if tgt_lines.is_empty() || tgt_lines.len() > src_lines.len() {
+        return Err(PatchError("edit target not found in file".into()));
+    }
+
+    let mut trim_end_matches = Vec::new();
+    for start in 0..=src_lines.len() - tgt_lines.len() {
+        let eq = tgt_lines
+            .iter()
+            .enumerate()
+            .all(|(i, t)| src_lines[start + i].trim_end() == t.trim_end());
+        if eq {
+            trim_end_matches.push(start);
+        }
+    }
+    match trim_end_matches.as_slice() {
+        [start] => {
+            let mut result_lines: Vec<String> = Vec::new();
+            for line in &src_lines[..*start] {
+                result_lines.push((*line).to_owned());
+            }
+            for line in &rep_lines {
+                result_lines.push((*line).to_owned());
+            }
+            for line in &src_lines[*start + tgt_lines.len()..] {
+                result_lines.push((*line).to_owned());
+            }
+            return Ok(result_lines.join("\n"));
+        }
+        [] => {}
+        _ => {
+            return Err(PatchError(
+                "fuzzy edit target matched multiple locations".into(),
+            ));
+        }
+    }
+
+    let mut trim_matches = Vec::new();
+    for start in 0..=src_lines.len() - tgt_lines.len() {
+        let eq = tgt_lines
+            .iter()
+            .enumerate()
+            .all(|(i, t)| src_lines[start + i].trim() == t.trim());
+        if eq {
+            trim_matches.push(start);
+        }
+    }
+    match trim_matches.as_slice() {
+        [start] => {
+            let matched = &src_lines[*start..*start + tgt_lines.len()];
+            let adjusted = reindent_replacement(matched, &tgt_lines, &rep_lines);
+            let mut result_lines: Vec<String> = Vec::new();
+            for line in &src_lines[..*start] {
+                result_lines.push((*line).to_owned());
+            }
+            result_lines.extend(adjusted);
+            for line in &src_lines[*start + tgt_lines.len()..] {
+                result_lines.push((*line).to_owned());
+            }
+            Ok(result_lines.join("\n"))
+        }
+        [] => Err(PatchError("edit target not found in file".into())),
+        _ => Err(PatchError(
+            "fuzzy edit target matched multiple locations".into(),
+        )),
+    }
+}
+
+fn deserialize_present_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(
+    description = "Single file write, search/replace edit, or deletion inside an atomic publication transaction. Provide either `content` (string to write, null to delete) or non-empty `edits`; never both."
+)]
+pub struct PublishArtifact {
+    #[schemars(description = "Project-relative path of the file to create, update, or delete.")]
+    pub path: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(
+        description = "Whole-file UTF-8 content to write, or null to delete an existing file. Mutually exclusive with `edits`."
+    )]
+    pub content: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Optional expected SHA-256 hex digest of the final output bytes (or null for deletion), verified before commit."
+    )]
+    pub content_hash: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Ordered search-and-replace edits applied to the file's current disk content (preserves UTF-8 BOM and CRLF). Mutually exclusive with `content`."
+    )]
+    pub edits: Option<Vec<EditOp>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(
+    description = "Atomic multi-file publication request supporting whole-file content, null deletions, and per-file search/replace edits with compare-and-swap expected hashes."
+)]
+pub struct PublishRequest {
+    #[schemars(
+        description = "Non-empty list of file artifacts to write, edit, or delete in one verified transaction."
+    )]
+    pub artifacts: Vec<PublishArtifact>,
+    #[schemars(
+        description = "Map of every relative artifact path to its expected disk SHA-256 hex string, or null for new files."
+    )]
+    pub expected: BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    #[schemars(
+        description = "When true, run Oxlint/tsrs auto-fixes and completion passes across managed artifacts before final verification and commit (default: false)."
+    )]
+    pub fix: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Override oxfmt formatting during verification and auto-fix; defaults to project configuration."
+    )]
+    pub format: Option<bool>,
+}
+
+
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Optional project root directory override for this request.")]
+    pub cwd: Option<String>,
+    #[serde(flatten)]
+    pub request: PublishRequest,
+}
+
+pub fn normalize_canonical_spelling(raw: &str) -> String {
+    let normalized = tsrs_core::tspath::normalize_slashes(raw);
+    let stripped = if let Some(unc) = normalized.strip_prefix("//?/UNC/") {
+        format!("//{unc}")
+    } else if let Some(rest) = normalized.strip_prefix("//?/") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes.len() == 2 || bytes[2] == b'/')
+        {
+            rest.to_owned()
+        } else {
+            normalized
+        }
+    } else {
+        normalized
+    };
+    let bytes = stripped.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_lowercase() && bytes[1] == b':' {
+        let mut chars = stripped.chars();
+        if let Some(drive) = chars.next() {
+            let mut out = String::with_capacity(stripped.len());
+            out.push(drive.to_ascii_uppercase());
+            out.push_str(chars.as_str());
+            return out;
+        }
+    }
+    stripped
+}
+
+pub fn canonical_string(path: &Path) -> Result<String, String> {
+    let resolved =
+        std::fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    resolved
+        .to_str()
+        .map(normalize_canonical_spelling)
+        .ok_or_else(|| format!("{}: path is not valid UTF-8", path.display()))
+}
+
+pub fn canonical_best_effort(path: &Path) -> PathBuf {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    };
+    let mut missing = Vec::new();
+    let mut current = abs.as_path();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(current) {
+            let mut result = real.to_str().map_or(real.clone(), |text| {
+                PathBuf::from(normalize_canonical_spelling(text))
+            });
+            for part in missing.into_iter().rev() {
+                result.push(part);
+            }
+            return normalize_lexical(&result);
+        }
+        let Some(name) = current.file_name() else {
+            return normalize_lexical(&abs);
+        };
+        missing.push(name.to_os_string());
+        match current.parent() {
+            Some(parent) if parent != current => current = parent,
+            _ => return normalize_lexical(&abs),
+        }
+    }
+}
+
+#[must_use]
+pub fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut parts: Vec<Component<'_>> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match parts.last() {
+                Some(Component::Normal(_)) => {
+                    parts.pop();
+                }
+                Some(Component::RootDir) => {}
+                Some(Component::Prefix(_) | Component::ParentDir) | None => {
+                    parts.push(Component::ParentDir);
+                }
+                Some(Component::CurDir) => {}
+            },
+            other => parts.push(other),
+        }
+    }
+    let mut out = PathBuf::new();
+    for part in parts {
+        out.push(part.as_os_str());
+    }
+    out
+}
+
+const RESERVED_NTFS_STEMS: &[&str] = &[
+    "git",
+    "oxcgen",
+    "oxlint",
+    "oxlintrc",
+    "oxfmt",
+    "oxfmtrc",
+    "agents",
+    "claude",
+    "codex",
+    "node_modules",
+    "mcp",
+    "editorconfig",
+    "prettierignore",
+    "eslintignore",
+];
+
+fn normalize_segment_raw(segment: &str) -> String {
+    let is_hfs_ignorable = |c: char| {
+        matches!(
+            c,
+            '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}'
+        )
+    };
+    let kept: String = segment.chars().filter(|c| !is_hfs_ignorable(*c)).collect();
+    let file = kept.split(':').next().unwrap_or_default();
+    let trimmed = file.trim_end_matches(['.', ' ']);
+    let nfc = ComposingNormalizerBorrowed::new_nfc().normalize(trimmed);
+    nfc.to_lowercase()
+}
+
+fn ntfs_short_name_matches_stem(normalized_segment: &str, reserved_stem: &str) -> bool {
+    let (stem, extension) = normalized_segment
+        .split_once('.')
+        .unwrap_or((normalized_segment, ""));
+    if stem.len() > 8 || extension.chars().count() > 3 || extension.contains('.') {
+        return false;
+    }
+    let Some((base, number)) = stem.split_once('~') else {
+        return false;
+    };
+    if base.is_empty()
+        || number.is_empty()
+        || number.len() > 6
+        || !number.bytes().all(|b| b.is_ascii_digit())
+        || number.bytes().all(|b| b == b'0')
+        || base.len() + 1 + number.len() > 8
+    {
+        return false;
+    }
+    let max_prefix = 8usize.saturating_sub(1 + number.len());
+    let expected_prefix_len = reserved_stem.len().min(max_prefix);
+    if base.len() == expected_prefix_len && reserved_stem.starts_with(base) {
+        return true;
+    }
+    base.len() == 6
+        && reserved_stem.len() >= 2
+        && base.as_bytes()[..2] == reserved_stem.as_bytes()[..2]
+        && base.as_bytes()[2..].iter().all(u8::is_ascii_hexdigit)
+}
+
+#[must_use]
+pub fn protected_segment(segment: &str) -> String {
+    let name = normalize_segment_raw(segment);
+    if ntfs_short_name_matches_stem(&name, "git") && !name.contains('.') {
+        ".git".into()
+    } else {
+        name
+    }
+}
+
+#[must_use]
+pub fn is_ntfs_short_name(segment: &str) -> bool {
+    let normalized = normalize_segment_raw(segment);
+    RESERVED_NTFS_STEMS
+        .iter()
+        .any(|reserved| ntfs_short_name_matches_stem(&normalized, reserved))
+}
+
+#[must_use]
+pub fn protected_path(path: &str) -> String {
+    let slashed = path.replace('\\', "/");
+    let lexical = normalize_lexical(Path::new(&slashed));
+    lexical
+        .to_string_lossy()
+        .replace('\\', "/")
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .map(|segment| {
+            if segment == ".." {
+                "..".to_owned()
+            } else {
+                protected_segment(segment)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn path_compare_key(path: &str) -> String {
+    let mut normalized = normalize_canonical_spelling(path);
+    while normalized.len() > 1 && normalized.ends_with('/') {
+        let bytes = normalized.as_bytes();
+        if bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            break;
+        }
+        normalized.pop();
+    }
+    let nfc = ComposingNormalizerBorrowed::new_nfc().normalize(&normalized);
+    if cfg!(target_os = "macos") || !tsrs_vfs::osvfs::fs().use_case_sensitive_file_names() {
+        tsrs_core::tspath::to_file_name_lower_case(&nfc)
+    } else {
+        nfc.into_owned()
+    }
+}
+
+#[must_use]
+pub fn inside(root: &str, path: &str) -> bool {
+    let root_norm = path_compare_key(root);
+    let path_norm = path_compare_key(path);
+    path_norm == root_norm
+        || path_norm
+            .strip_prefix(root_norm.as_str())
+            .is_some_and(|rest| {
+                if root_norm.ends_with('/') {
+                    !rest.is_empty()
+                } else {
+                    rest.starts_with('/')
+                }
+            })
+}
+
+pub fn assert_project_relative(name: &str) -> Result<String, String> {
+    if name.is_empty() || name.contains('\0') {
+        return Err("expected non-empty project-relative path".into());
+    }
+    let normalized = name.replace('\\', "/");
+    let bytes = normalized.as_bytes();
+    if tsrs_core::tspath::is_rooted_disk_path(&normalized)
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+        || normalized.starts_with("//?/")
+        || normalized.starts_with("//./")
+    {
+        return Err(format!("expected project-relative path: {name:?}"));
+    }
+    let mut parts = Vec::new();
+    for segment in normalized.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if parts.pop().is_none() {
+                    return Err(format!("path escapes project: {name}"));
+                }
+            }
+            s => parts.push(s),
+        }
+    }
+    if parts.is_empty() {
+        return Err(format!("invalid project-relative path: {name:?}"));
+    }
+    Ok(parts.join("/"))
+}
+
+pub fn project_path(root: &str, name: &str) -> Result<String, String> {
+    let rel = assert_project_relative(name)?;
+    let path =
+        normalize_canonical_spelling(&tsrs_core::tspath::get_normalized_absolute_path(&rel, root));
+    if !inside(root, &path) {
+        return Err(format!("path escapes project: {name}"));
+    }
+    Ok(path)
+}
+
+fn has_protected_internal_segment(rel_path: &str) -> bool {
+    rel_path
+        .split('/')
+        .any(|segment| protected_segment(segment) == ".git" || is_ntfs_short_name(segment))
+}
+
+pub fn confined_path(root: &Path, rel: &str, allow_internal: bool) -> Result<PathBuf, String> {
+    let clean = assert_project_relative(rel)?;
+    if !allow_internal && has_protected_internal_segment(&clean) {
+        return Err(format!("protected path: {clean}"));
+    }
+    let canon_root = std::fs::canonicalize(root)
+        .map_err(|e| format!("failed to canonicalize root {}: {e}", root.display()))?;
+    let candidate = canon_root.join(&clean);
+    let best = canonical_best_effort(&candidate);
+    let root_str = canon_root
+        .to_str()
+        .map(normalize_canonical_spelling)
+        .ok_or_else(|| "project root is not UTF-8".to_string())?;
+    let best_str = best
+        .to_str()
+        .map(normalize_canonical_spelling)
+        .ok_or_else(|| format!("path is not UTF-8: {}", best.display()))?;
+    if !inside(&root_str, &best_str) {
+        return Err(format!("path escapes project root via symlink: {clean}"));
+    }
+    if !allow_internal {
+        let root_depth = root_str.split('/').filter(|s| !s.is_empty()).count();
+        let best_rel = best_str
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .skip(root_depth)
+            .collect::<Vec<_>>()
+            .join("/");
+        if has_protected_internal_segment(&best_rel) {
+            return Err(format!("protected path via symlink: {clean}"));
+        }
+    }
+    Ok(candidate)
+}
+
+pub fn is_sha256_hex(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub fn normalize_expected_map(
+    expected: &BTreeMap<String, Option<String>>,
+) -> Result<BTreeMap<String, Option<String>>, String> {
+    let mut normalized: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for (raw_path, expected_hash) in expected {
+        let rel = assert_project_relative(raw_path)?;
+        let key = protected_path(&rel);
+        if let Some(prev) = normalized.get(&key)
+            && prev != expected_hash
+        {
+            return Err(format!("Conflicting expected source state: {rel}"));
+        }
+        normalized.insert(key, expected_hash.clone());
+    }
+    Ok(normalized)
+}
+
+pub const OXCGEN_CONFIG_FILES: &[&str] = &["oxcgen.toml", "oxcgen.json", "oxcgen.jsonc"];
+
+const RESERVED_JS_OXCGEN_CONFIG_FILES: &[&str] = &[
+    "oxcgen.config.ts",
+    "oxcgen.config.mts",
+    "oxcgen.config.cts",
+    "oxcgen.config.js",
+    "oxcgen.config.mjs",
+    "oxcgen.config.cjs",
+];
+
+const INTERNAL_DIRECTORIES: &[&str] = &[".git"];
+
+const RESERVED_DIRECTORIES: &[&str] = &[".agents", ".claude", ".codex", "node_modules"];
+
+const RESERVED_FILE_NAMES: &[&str] = &[
+    ".oxlint.compiled.json",
+    "oxlint-suppressions.json",
+    ".mcp.json",
+    ".editorconfig",
+    ".prettierignore",
+    ".eslintignore",
+];
+
+const RESERVED_LAUNCHERS: &[&str] = &["bin/oxcgen"];
