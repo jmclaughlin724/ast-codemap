@@ -101,7 +101,7 @@ jobs:
       - name: Verify locked action dependencies
         uses: github/gh-actions-lock@verify/v0.5.1
       - name: Install zizmor
-        uses: taiki-e/install-action@v2.91.1
+        uses: taiki-e/install-action@v2.91.5
         with:
           tool: zizmor
       - name: Install and run actionlint
@@ -208,7 +208,7 @@ jobs:
           save-cache: true
       - &nextest
         name: Install nextest
-        uses: taiki-e/install-action@v2.91.1
+        uses: taiki-e/install-action@v2.91.5
         with:
           tool: cargo-nextest@0.9.140
       - name: Build the CLI and integration tests once

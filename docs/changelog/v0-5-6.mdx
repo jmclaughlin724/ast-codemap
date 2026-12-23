@@ -34,7 +34,7 @@ Building Codemap now requires Rust 1.100.0 or later. Pyright setup fetches the p
 
 The source package and macOS archives include the MIT and Unicode notices for `unicode-id-start` 1.1.2. CI and local release verification compare the notices in a fresh Cargo archive before the publish dry run.
 
-CI checks each pull request revision without repeating the full suite after merge. The release workflow still tests the release commit and both macOS archives. GitHub’s `actions.lock` pins direct and transitive actions, and Dependabot maintains those pins.
+CI checks each pull request revision without repeating the full suite after merge. The release workflow installs Go for the workspace tests and checks both macOS archives. Merging a repair to the release workflow retries the current version if it has no tag. GitHub’s `actions.lock` pins direct and transitive actions, and Dependabot maintains those pins.
 
 CI builds the CLI tests once and splits them across four jobs. GitHub verifies the archive digest on download. The diagnostics job creates the extraction directory before unpacking the CLI on a fresh runner.
 
