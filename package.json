@@ -26,7 +26,7 @@
     "check:pyright": "cargo run --locked -p xtask --bin hermes-imports && pyright --warnings"
   },
   "dependencies": {
-    "blume": "^2.3.0",
+    "blume": "^2.3.2",
     "oxc-transform-react": "^0.156.0"
   },
   "devDependencies": {
@@ -35,9 +35,9 @@
     "@axe-core/playwright": "^4.14.1",
     "@modelcontextprotocol/inspector": "2.19.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "@openai/codex-sdk": "^0.177.4",
+    "@openai/codex-sdk": "^0.180.0",
     "@oxc-node/cli": "^1.0.4",
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
@@ -62,8 +62,10 @@
     "@vercel/routing-utils": {
       "path-to-regexp": "6.3.0"
     },
-    "css-select": {
-      "css-what": "8.1.0"
+    "css-select": "7.0.0",
+    "epub-gen-memory": {
+      "domutils": "4.1.2",
+      "htmlparser2": "12.0.0"
     },
     "json-schema-to-typescript@16.0.0": {
       "@apidevtools/json-schema-ref-parser": "16.1.8"

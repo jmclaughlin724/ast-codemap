@@ -124,15 +124,6 @@ jobs:
               exit 1
               ;;
           esac
-          tjsg_latest=$(npm view ts-json-schema-generator version --json | jq -er 'strings | select(length > 0)')
-          echo "ts-json-schema-generator latest=$tjsg_latest"
-          case "$tjsg_latest" in
-            2.*) ;;
-            *)
-              echo "::error::Unexpected ts-json-schema-generator version $tjsg_latest; review the prerelease pin"
-              exit 1
-              ;;
-          esac
       - name: Fail on drift
         run: |
           drift=$(git status --porcelain --untracked-files=all -- schemas)

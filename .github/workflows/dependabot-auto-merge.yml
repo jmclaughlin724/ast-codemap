@@ -1,77 +1,25 @@
 name: Dependabot auto-merge
 
-on:
-  schedule:
-    - cron: "17 6,18 * * *"
-  workflow_dispatch:
+on: pull_request
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  merge:
-    name: Merge passing Dependabot PRs
+  auto-merge:
+    name: Enable auto-merge
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'jmclaughlin724/ast-codemap'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
-      contents: write # Merge verified Dependabot pull requests and delete merged branches
-      pull-requests: write # Merge verified Dependabot pull requests
+      contents: write # Enable auto-merge
+      pull-requests: write # Enable auto-merge
     steps:
-      - name: Merge passing Dependabot PRs
-        shell: bash
+      - name: Merge after the required checks pass
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          operation='list Dependabot pull requests'
-          trap 'rc=$?; echo "::error::Failed to $operation (exit $rc)"; echo "Failed to $operation (exit $rc)" >> "$GITHUB_STEP_SUMMARY"; exit "$rc"' ERR
-          gh pr list --repo "$GH_REPO" --state open --base master --author 'app/dependabot' \
-            --json number,headRefOid,mergeable,isDraft > "$RUNNER_TEMP/prs.json"
-          prs=$(jq -er '
-            if type != "array" then error("Invalid PR list") else . end |
-            map(if (.number | type) != "number" or (.headRefOid | type) != "string" or
-                   (.headRefOid | length) != 40 or (.isDraft | type) != "boolean" or
-                   (.mergeable != "MERGEABLE" and .mergeable != "CONFLICTING" and .mergeable != "UNKNOWN")
-                then error("Invalid PR metadata") else . end) |
-            [.[] | select(.isDraft == false and .mergeable == "MERGEABLE") | [.number, .headRefOid] | @tsv] | join("\n")
-          ' "$RUNNER_TEMP/prs.json")
-          if [ -z "$prs" ]; then
-            echo "No mergeable open Dependabot PRs."
-            exit 0
-          fi
-          while IFS=$'\t' read -r number sha; do
-            operation="verify workflow runs for PR #$number at $sha"
-            runs=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$sha&event=pull_request&per_page=100")
-            jq -e --arg sha "$sha" '
-              (.workflow_runs | type == "array" and length > 0) and (.workflow_runs | length) == .total_count and
-              any(.workflow_runs[]; .path == ".github/workflows/ci.yml") and
-              all(.workflow_runs[]; .head_sha == $sha and .event == "pull_request" and .status == "completed" and .conclusion == "success")
-            ' <<< "$runs"
-            operation="verify the required Actions checks for PR #$number at $sha"
-            checks=$(gh api "repos/$GH_REPO/commits/$sha/check-runs?filter=latest&per_page=100")
-            jq -e --arg sha "$sha" '
-              (.check_runs | type == "array" and length > 0) and (.check_runs | length) == .total_count and
-              all(.check_runs[]; .head_sha == $sha and .status == "completed" and
-                (.conclusion == "success" or (.conclusion == "skipped" and .app.id == 15368 and
-                  (.name == "Rust AST policy (JS/TS-only changes)" or .name == "Rust (macOS)" or
-                   .name == "Rust formatting and Clippy" or .name == "Fuzz Clippy" or .name == "Rust dependency policy" or
-                   .name == "CLI tests 1/4" or .name == "CLI tests 2/4" or .name == "CLI tests 3/4" or .name == "CLI tests 4/4" or
-                   .name == "CLI diagnostics and MCP Inspector" or
-                   .name == "Verify crates.io package" or .name == "Rust (rust-version)" or .name == "Docs site, HTML5, and a11y")))) and
-              ([.check_runs[] | select(.app.id == 15368 and .conclusion == "success") | .name] as $passed |
-                all(["Workflows (actionlint & zizmor)", "TypeScript, schemas, manifests, and hooks"][];
-                    . as $required | ([$passed[] | select(. == $required)] | length) == 1))
-            ' <<< "$checks"
-            operation="verify commit statuses for PR #$number at $sha"
-            status=$(gh api "repos/$GH_REPO/commits/$sha/status?per_page=100")
-            jq -e --arg sha "$sha" '.sha == $sha and (.statuses | type == "array") and
-              (.statuses | length) == .total_count and (.total_count == 0 or
-              (.state == "success" and all(.statuses[]; .state == "success")))' <<< "$status"
-            operation="merge PR #$number at $sha"
-            echo "Merging Dependabot PR #$number at $sha"
-            gh pr merge "$number" --repo "$GH_REPO" --squash --delete-branch --match-head-commit "$sha"
-          done <<< "$prs"
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "$PR_URL"

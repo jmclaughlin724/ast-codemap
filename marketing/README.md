@@ -2,18 +2,7 @@
 
 Everything needed to publish `ast-codemap` across **Tier 1 (Ecosystem Registries & Directories)** and **Tier 2 (High-Velocity Launch Channels)**. The copy in this kit states each benchmark claim without its figure and links to the live [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks), which reads every `grafana/grafana` and `microsoft/vscode` figure from the generated benchmark data.
 
-## Quick Regenerate Commands
-
-```bash
-# 1. Regenerate Open Graph & GitHub Social Preview cards (public/og/*.png)
-npm run og
-
-# 2. Regenerate all Tier 2 social PNG cards, H.264 MP4 videos, and looping GIFs
-npm run marketing:assets
-
-# 3. Generate live Repo X-Ray Receipts (ASCII + 1200×675 PNG) for this repo + grafana/grafana + microsoft/vscode (or pass any repo path)
-npm run marketing:receipt -- --all-presets
-```
+The images, videos and receipts are finished files. The scripts that made them left the repository after [`v0.5.5`](https://github.com/jmclaughlin724/ast-codemap/tree/v0.5.5/scripts); check out that tag to make new ones.
 
 ## Directory Map
 
@@ -22,7 +11,7 @@ npm run marketing:receipt -- --all-presets
 - `public/og/social-card.png` (`1200×630`) — Default docs site & link-unfurl Open Graph card
 - `public/og/benchmarks-card.png` (`1200×630`) — `/benchmarks` Open Graph card
 - `public/og/github-social-preview.png` (`1280×640`) — Upload in GitHub `Settings → General → Social preview`
-- `server.json` — Official MCP Registry manifest (`io.github.jmclaughlin724/ast-codemap`, synced by `npm run release:prepare`)
+- `server.json` — Official MCP Registry manifest (`io.github.jmclaughlin724/ast-codemap`)
 - `glama.json` — Glama.ai MCP server ownership manifest
 - `Cargo.toml` `[package.metadata.binstall]` — Prebuilt binary support for `cargo binstall ast-codemap`
 
@@ -46,7 +35,7 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
   - `07-terminal-shot-boundaries-toml.png` — Split `.codemap.toml` `[[boundaries]]` + post-edit violation check (type-only imports excluded from cycles)
 - **Generated 4:5 Portrait Carousel & PDF (`marketing/assets/images/` & `marketing/assets/`):**
   - `linkedin-slide-01-hook.png` through `linkedin-slide-04-local-rollout.png` — LinkedIn & Reddit swipe deck
-  - `codemap-linkedin-carousel.pdf` — 4-page LinkedIn Document Carousel PDF generated directly by `npm run marketing:assets` and hashed in `marketing/assets/manifest.json`
+  - `codemap-linkedin-carousel.pdf` — 4-page LinkedIn Document Carousel PDF hashed in `marketing/assets/manifest.json`
 - **Rendered H.264 Launch Videos (`marketing/assets/videos/`, `24 fps yuv420p +faststart`) + Looping GIFs (`marketing/assets/gifs/`):**
   - `agent-race-grafana-1080p.mp4` (`1920×1080`) + `gifs/agent-race-grafana.gif` — Split-screen `grafana/grafana` `FolderPath.tsx` race
   - `lifecycle-guardrails-square.mp4` (`1080×1080`) + `gifs/lifecycle-guardrails-square.gif` — Fluid `SessionStart` → `PreToolUse` → `PostToolUse` + auto-fix diff
@@ -57,7 +46,7 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
   - `vertical-short-grep-lie-9x16.mp4` (`1080×1920`) — Vertical 9:16 Short/Reel/TikTok (_"Your coding agent isn't dumb — Grep is lying to it"_)
   - `vertical-short-context-9x16.mp4` (`1080×1920`) — Vertical 9:16 Short/Reel/TikTok on PageRank context compression for coding agents
 - **Viral Repo X-Ray Receipts (`marketing/assets/receipts/`):**
-  - `xray-receipt-ast-codemap.{png,txt}`, `xray-receipt-grafana-grafana.{png,txt}` & `xray-receipt-microsoft-vscode.{png,txt}` — `1200×675` PNG cards + copy-paste ASCII receipts (generate for any repo via `npm run marketing:receipt -- /path/to/repo`, tracked in `marketing/assets/manifest.json`)
+  - `xray-receipt-ast-codemap.{png,txt}`, `xray-receipt-grafana-grafana.{png,txt}` & `xray-receipt-microsoft-vscode.{png,txt}` — `1200×675` PNG cards + copy-paste ASCII receipts (tracked in `marketing/assets/manifest.json`)
 - **Ready-to-Publish Copy (`marketing/tier-2-launch/`):**
   - [shareable-video-and-content-playbook.md](tier-2-launch/shareable-video-and-content-playbook.md) — Asset-to-channel matrix, captions for every video, short voiceover scripts, and the weekly OSS Monorepo X-Ray series playbook
   - [hacker-news-show-hn.md](tier-2-launch/hacker-news-show-hn.md) — Show HN titles, first comment, and FAQ answers for top HN objections
