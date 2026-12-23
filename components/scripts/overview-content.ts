@@ -1,13 +1,16 @@
 import { posix } from "node:path";
+import { BYTES, COUNT, MILLISECONDS, SHARE, quotient } from "./format.ts";
 import {
-  bestBaseline,
-  hubName,
-  measured,
+  dependentsBaseline,
+  hubsBaseline,
   measuredAgents,
   microMedianMs,
-} from "../../scripts/measurement-lookups.ts";
-import { BYTES, COUNT, MILLISECONDS, SHARE, quotient } from "./format.ts";
-import { oracle, report, widgets } from "./measurements.ts";
+  oracle,
+  recallOf,
+  report,
+  testsBaseline,
+  widgets,
+} from "./measurements.ts";
 
 export interface TerminalLine {
   tone: "muted" | "ok" | "brand" | "done";
@@ -48,11 +51,8 @@ export interface StageView {
 }
 
 const dependents = oracle.transitive_dependents;
-const dependentsBaseline = bestBaseline(dependents.baselines, "transitive dependents");
 const tests = oracle.covering_tests;
-const testsBaseline = bestBaseline(tests.baselines, "covering tests");
 const hubs = oracle.hubs;
-const hubsBaseline = bestBaseline(hubs.baselines, "hubs");
 const coupling = widgets.coupling;
 const blastPayload = report.payloads.blast_radius;
 const mapPayload = report.payloads.package_map;
@@ -76,14 +76,14 @@ const outlineByteRatio = COUNT.format(
   quotient(mapPayload.default_bytes, mapPayload.codemap_bytes, "package_map byte ratio"),
 );
 
-const sessionStart = MILLISECONDS.format(microMedianMs(widgets, "hooks/session_start"));
-const preEdit = MILLISECONDS.format(microMedianMs(widgets, "hooks/pre_edit_first"));
-const postEdit = MILLISECONDS.format(microMedianMs(widgets, "hooks/post_edit_unchanged"));
-const resync = MILLISECONDS.format(microMedianMs(widgets, "index/resync_unchanged"));
-const pagerank = MILLISECONDS.format(microMedianMs(widgets, "graph/load_and_pagerank"));
+const sessionStart = MILLISECONDS.format(microMedianMs("hooks/session_start"));
+const preEdit = MILLISECONDS.format(microMedianMs("hooks/pre_edit_first"));
+const postEdit = MILLISECONDS.format(microMedianMs("hooks/post_edit_unchanged"));
+const resync = MILLISECONDS.format(microMedianMs("index/resync_unchanged"));
+const pagerank = MILLISECONDS.format(microMedianMs("graph/load_and_pagerank"));
 
 function blastRadiusTurnRange(): string {
-  const turns = measuredAgents(report).flatMap((agent) => {
+  const turns = measuredAgents.flatMap((agent) => {
     const run = agent.tasks.blast_radius?.default;
     return run === undefined || run === null ? [] : [run.turns];
   });
@@ -102,7 +102,7 @@ export function overviewQueries(): TerminalQuery[] {
     throw new Error("oracle-measurements.json: codemap found no covering test");
   }
   const rankedHubs = hubs.rows.map(
-    (hub, index) => `${String(index + 1)}. ${hubName(hubs, hub.path)}`,
+    (hub, index) => `${String(index + 1)}. ${posix.relative(hubs.focus, hub.path)}`,
   );
   const hookTokenRatio = COUNT.format(
     quotient(
@@ -203,8 +203,8 @@ export function overviewQueries(): TerminalQuery[] {
 }
 
 export function overviewStages(): StageView[] {
-  const hubsRecall = measured(hubsBaseline.recall, "hubs baseline recall");
-  const grepRecall = measured(dependentsBaseline.recall, "dependents baseline recall");
+  const hubsRecall = recallOf(hubsBaseline);
+  const grepRecall = recallOf(dependentsBaseline);
   return [
     {
       id: "orient",

@@ -62,7 +62,7 @@ fn write_oxcgen_edits(out: &OsString) -> Result<(), String> {
         || !revision.bytes().all(|b| b.is_ascii_hexdigit())
     {
         return Err(format!(
-            "oxcgen {version} patch source drift; run `npm --prefix schemas run generate:oxcgen-patch`"
+            "oxcgen {version} patch source drift: {source} must match the pinned upstream revision and SHA-256"
         ));
     }
     let mut file = syn::parse_file(text).map_err(|e| format!("parsing {source}: {e}"))?;

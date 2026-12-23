@@ -45,14 +45,14 @@
       "required": [
         "candidate",
         "candidate_count",
-        "oracle_count",
-        "true_positives",
-        "false_positives",
+        "false_negative_items",
         "false_negatives",
+        "false_positive_items",
+        "false_positives",
+        "oracle_count",
         "precision",
         "recall",
-        "false_positive_items",
-        "false_negative_items"
+        "true_positives"
       ],
       "type": "object"
     },

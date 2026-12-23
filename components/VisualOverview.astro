@@ -1,8 +1,14 @@
 ---
 import { withBase } from "blume/components/islands/base-path.ts";
-import { bestBaseline, measuredAgents, microMedianMs } from "../scripts/measurement-lookups.ts";
 import { BYTES, COUNT, MILLISECONDS, MULTIPLE, quotient } from "./scripts/format.ts";
-import { oracle, report, widgets } from "./scripts/measurements.ts";
+import {
+  dependentsBaseline,
+  measuredAgents,
+  microMedianMs,
+  oracle,
+  report,
+  widgets,
+} from "./scripts/measurements.ts";
 import { overviewQueries, overviewStages } from "./scripts/overview-content.ts";
 
 const quickstartHref = withBase("/quickstart");
@@ -40,7 +46,6 @@ const nodeStroke = (nodeId: string): string =>
 const nodeStrokeWidth = (nodeId: string): string => (nodeId === selectedStage.hotNode ? "2" : "1");
 
 const dependents = oracle.transitive_dependents;
-const dependentsBaseline = bestBaseline(dependents.baselines, "transitive dependents");
 const tests = oracle.covering_tests.codemap;
 const payloads = report.payloads;
 const hookTokens = COUNT.format(payloads.blast_radius.codemap_tokens_o200k);
@@ -51,9 +56,9 @@ const tokenRatios = [payloads.blast_radius, payloads.package_map, payloads.symbo
 );
 const minTokenRatio = COUNT.format(Math.min(...tokenRatios));
 const maxTokenRatio = COUNT.format(Math.max(...tokenRatios));
-const resyncLatency = MILLISECONDS.format(microMedianMs(widgets, "index/resync_unchanged"));
+const resyncLatency = MILLISECONDS.format(microMedianMs("index/resync_unchanged"));
 
-const aggregates = measuredAgents(report).map((agent) => agent.aggregate);
+const aggregates = measuredAgents.map((agent) => agent.aggregate);
 const agentCount = aggregates.length;
 const reductions = aggregates.map((aggregate) => Math.round(aggregate.total_reduction_pct));
 const minReduction = Math.min(...reductions);

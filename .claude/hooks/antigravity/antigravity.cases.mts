@@ -9,7 +9,7 @@ import type {
 import {
   validateAntigravityPostInvocationOutput,
   validateAntigravityPostToolUseOutput,
-} from "../../../scripts/validators.mts";
+} from "../../../schema-validation.mts";
 import { runNodeScript } from "../feed/runner.mts";
 import type { RunnerResult } from "../feed/runner.mts";
 import { PROJECT_ROOT } from "../protocol/event.mts";

@@ -119,9 +119,6 @@ It complements — rather than replaces — your editor's LSP: use **LSP** for t
 # Install via Homebrew (macOS)
 brew install jmclaughlin724/tap/ast-codemap
 
-# Or install prebuilt SHA-256-verified binary (macOS — no Rust needed)
-curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
-
 # Or via Cargo / cargo-binstall
 cargo install ast-codemap
 

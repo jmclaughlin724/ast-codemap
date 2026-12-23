@@ -116,26 +116,53 @@
       "type": "object"
     },
     "AgyStreamEvent": {
-      "additionalProperties": false,
-      "properties": {
-        "conversation_id": {
-          "type": "string"
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "conversation_id": {
+              "type": "string"
+            },
+            "event": {
+              "const": "init",
+              "type": "string"
+            },
+            "init": {
+              "$ref": "#/definitions/AgyStreamInit"
+            }
+          },
+          "required": ["event", "conversation_id", "init"],
+          "type": "object"
         },
-        "event": {
-          "type": "string"
+        {
+          "additionalProperties": false,
+          "properties": {
+            "event": {
+              "const": "step_update",
+              "type": "string"
+            },
+            "step_update": {
+              "$ref": "#/definitions/AgyStepUpdate"
+            }
+          },
+          "required": ["event", "step_update"],
+          "type": "object"
         },
-        "init": {
-          "$ref": "#/definitions/AgyStreamInit"
-        },
-        "result": {
-          "$ref": "#/definitions/AgyPrintResult"
-        },
-        "step_update": {
-          "$ref": "#/definitions/AgyStepUpdate"
+        {
+          "additionalProperties": false,
+          "properties": {
+            "event": {
+              "const": "result",
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/definitions/AgyPrintResult"
+            }
+          },
+          "required": ["event", "result"],
+          "type": "object"
         }
-      },
-      "required": ["event"],
-      "type": "object"
+      ]
     },
     "AgyStreamInit": {
       "additionalProperties": false,

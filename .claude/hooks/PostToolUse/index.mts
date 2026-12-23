@@ -1,4 +1,4 @@
-import { validatePostToolUseHookInput } from "../../../scripts/validators.mts";
+import { validatePostToolUseHookInput } from "../../../schema-validation.mts";
 import { readEvent, respond, run } from "../protocol/event.mts";
 import { lint } from "./lint.mts";
 import { format } from "./format.mts";

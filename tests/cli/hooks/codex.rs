@@ -146,6 +146,54 @@ fn codex_apply_patch_cli_covers_add_delete_update_move_and_quoted_hunk_markers()
 }
 
 #[test]
+fn codex_spawn_agent_reads_prompt_text_only_from_tagged_items_or_message() -> Result<()> {
+    use codemap::generated::codex_pre_tool_use_output::PreToolUseCommandOutput;
+
+    let f = typescript()?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+    for (args, expected) in [
+        (
+            serde_json::json!({"items":[
+                {"type":"image", "url":"local", "text":"src/ui/view.ts"},
+                {"type":"text", "text":"Inspect src/a.ts"}
+            ]}),
+            "src/a.ts",
+        ),
+        (
+            serde_json::json!({"task_name":"review", "message":"Inspect src/b.ts"}),
+            "src/b.ts",
+        ),
+    ] {
+        let payload = serde_json::to_string(&serde_json::json!({
+            "session_id":"spawn", "turn_id":"turn", "transcript_path":null, "cwd":root,
+            "hook_event_name":"PreToolUse", "model":"fixture", "permission_mode":"default",
+            "tool_name":"spawn_agent", "tool_use_id":"call", "tool_input":args
+        }))?;
+        let out = f.codemap(&["hook", "--agent", "codex", "pre-edit"], &payload)?;
+        if !out.status.success() {
+            bail!(
+                "spawn_agent preflight: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let reply: PreToolUseCommandOutput = serde_json::from_slice(&out.stdout)?;
+        let event = reply
+            .hook_specific_output
+            .ok_or_else(|| anyhow!("missing spawn_agent output"))?;
+        let context = event.additional_context.unwrap_or_default();
+        if reply.decision.is_some()
+            || event.permission_decision.is_some()
+            || !context.contains(expected)
+            || context.contains("src/ui/view.ts")
+        {
+            bail!("unexpected spawn_agent context for {args}: {context}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn codex_hook_adapter_matches_strict_codex_wire_format() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;

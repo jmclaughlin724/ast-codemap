@@ -133,23 +133,29 @@
     },
     "AntigravityInvokeSubagentArgs": {
       "properties": {
-        "Model": {
-          "type": "string"
-        },
-        "Prompt": {
-          "type": "string"
-        },
-        "Role": {
-          "type": "string"
-        },
-        "TypeName": {
-          "type": "string"
-        },
-        "Workspace": {
-          "type": "string"
+        "Subagents": {
+          "items": {
+            "properties": {
+              "Prompt": {
+                "type": "string"
+              },
+              "Role": {
+                "type": "string"
+              },
+              "TypeName": {
+                "type": "string"
+              },
+              "Workspace": {
+                "type": "string"
+              }
+            },
+            "required": ["TypeName", "Role", "Prompt"],
+            "type": "object"
+          },
+          "type": "array"
         }
       },
-      "required": ["TypeName", "Role", "Prompt"],
+      "required": ["Subagents"],
       "type": "object"
     },
     "AntigravityPostInvocationInput": {
@@ -204,7 +210,7 @@
           "type": "array"
         },
         "terminationBehavior": {
-          "enum": ["", "force_continue", "terminate"],
+          "enum": ["", "terminate", "force_continue"],
           "type": "string"
         }
       },
@@ -399,6 +405,9 @@
     },
     "AntigravityRunCommandArgs": {
       "properties": {
+        "BypassSandbox": {
+          "type": "boolean"
+        },
         "CommandLine": {
           "type": "string"
         },

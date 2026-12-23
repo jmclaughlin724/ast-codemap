@@ -94,10 +94,19 @@ pub fn mcp_exchange(
     f: &Fixture,
     requests: &[ClientJsonRpcMessage],
 ) -> Result<Vec<ServerJsonRpcMessage>> {
-    let mut child = f
-        .isolate(&mut Command::new(codemap_bin()))
-        .arg("mcp")
-        .env("CLAUDE_PROJECT_DIR", f.root()?)
+    mcp_exchange_command(
+        f.isolate(&mut Command::new(codemap_bin()))
+            .arg("mcp")
+            .env("CLAUDE_PROJECT_DIR", f.root()?),
+        requests,
+    )
+}
+
+pub fn mcp_exchange_command(
+    command: &mut Command,
+    requests: &[ClientJsonRpcMessage],
+) -> Result<Vec<ServerJsonRpcMessage>> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())

@@ -57,18 +57,18 @@ jobs:
           docs_site_hit="false"
           while IFS= read -r -d '' path; do
             case "$path" in
-              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|scripts/check-package.mts|package.json|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|.github/workflows/release.yml|LICENSE*|licenses/*|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*)
+              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|package.json|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|.github/workflows/release.yml|LICENSE*|licenses/*|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*)
                 rust_hit="true"
                 rust_ast_hit="true"
                 ;;
             esac
             case "$path" in
-              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|scripts/*|components/*|.claude/*|.agents/hooks.json|schemas/*|skills/*|lint/*|tsconfig*.json|.oxlintrc.json|package.json|package-lock.json|docs/*.mdx|README.md|evals.yaml|.github/workflows/ci.yml)
+              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|components/*|.claude/*|.agents/hooks.json|schemas/*|skills/*|lint/*|tsconfig*.json|.oxlintrc.json|package.json|package-lock.json|docs/*.mdx|README.md|evals.yaml|.github/workflows/ci.yml)
                 rust_ast_hit="true"
                 ;;
             esac
             case "$path" in
-              docs/*|components/*|public/*|blume.config.ts|components.ts|tsconfig*.json|package.json|package-lock.json|schemas/*|scripts/*|.htmlvalidate.json|README.md|plugin.json|server.json|.github/workflows/ci.yml)
+              docs/*|components/*|public/*|blume.config.ts|components.ts|tsconfig*.json|package.json|package-lock.json|schemas/*|.htmlvalidate.json|README.md|plugin.json|server.json|.github/workflows/ci.yml)
                 docs_site_hit="true"
                 ;;
             esac
@@ -115,8 +115,8 @@ jobs:
           "$RUNNER_TEMP/actionlint/actionlint"
       - name: Audit workflows with zizmor
         run: zizmor --persona pedantic .github/workflows
-      - name: Check POSIX launcher, installer, and git hooks with shellcheck
-        run: shellcheck --severity=warning scripts/codemap scripts/install.sh .githooks/pre-commit .githooks/pre-push
+      - name: Check POSIX launchers and git hooks with shellcheck
+        run: shellcheck --severity=warning ./*/ast-codemap/scripts/codemap .githooks/pre-commit .githooks/pre-push
       - *failure-report
 
   workflows:
@@ -384,9 +384,9 @@ jobs:
           : "${CODEMAP_BIN:?missing verified CLI}"
           npm run check:oracles &
           oracle=$!
-          npm run check:diagnostics &
+          node --test tests/diagnostics.cases.mts &
           diagnostics=$!
-          npm run check:mcp-inspector &
+          node --test tests/inspector.cases.mts &
           inspector=$!
           failed=0
           for check in "oracles:$oracle" "diagnostics:$diagnostics" "mcp-inspector:$inspector"; do
@@ -418,14 +418,30 @@ jobs:
           cache-key: publish-verify-macos
           workspaces: . -> target/publish-verify
           save-cache: true
-      - name: Set up Node for package verification
-        uses: actions/setup-node@v7.2.0
-        with:
-          node-version-file: package.json
-          package-manager-cache: false
       - name: Package, verify notices and dry-run publication
         id: package_check
-        run: npm run check:package
+        run: |
+          set -euo pipefail
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '[.packages[] | select(.name == "ast-codemap")] | select(length == 1) | .[0].version | strings | select(length > 0)')
+          crate="ast-codemap-$version"
+          target=target/publish-verify
+          archive="$target/package/$crate.crate"
+          if [ -L "$archive" ] || { [ -e "$archive" ] && [ ! -f "$archive" ]; }; then
+            echo "::error::Invalid package artifact: $archive"
+            exit 1
+          fi
+          start=$(mktemp)
+          cargo package --locked --target-dir "$target"
+          test -f "$archive" && test ! -L "$archive" && test -s "$archive" && test "$archive" -nt "$start" || {
+            echo "::error::Cargo did not produce a fresh archive: $archive"
+            exit 1
+          }
+          for notice in LICENSE LICENSE-oxc LICENSE-oxcgen licenses/unicode-id-start-1.1.2/{LICENSE-MIT,LICENSE-UNICODE}; do
+            test -s "$notice"
+            tar -xOzf "$archive" "$crate/$notice" | cmp "$notice" -
+          done
+          cargo publish --dry-run --locked --target-dir "$target"
       - *failure-report
 
   msrv:
@@ -493,27 +509,42 @@ jobs:
       - name: Ruff
         id: ruff
         run: npm run check:ruff
+      - name: Read the Hermes schema revision and isolate Python
+        id: python_setup
+        run: |
+          revision=$(cargo run --quiet --locked -p xtask --bin hermes-imports -- --print-revision)
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+          python3 -I -m venv --without-pip target/python/venv
       - name: Restore pinned Hermes imports
+        id: hermes_cache
         uses: actions/cache@v6.1.0
         with:
           path: target/python/hermes-imports
-          key: hermes-imports-${{ hashFiles('scripts/hermes-source.mts') }}
-      - name: Set up Pyright and verify pinned Hermes imports
-        id: python_setup
-        run: npm run setup:pyright
-      - name: Pyright
+          key: hermes-imports-${{ hashFiles('schemas/hermes-source.json') }}
+      - name: Fetch the pinned Hermes packages on a cache miss
+        if: steps.hermes_cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ${{ steps.python_setup.outputs.revision }}
+          persist-credentials: false
+          path: target/python/hermes-source
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /agent/
+            /hermes_cli/
+      - name: Isolate only the two import packages
+        if: steps.hermes_cache.outputs.cache-hit != 'true'
+        run: |
+          cd target/python
+          mkdir hermes-imports
+          mv hermes-source/agent hermes-source/hermes_cli hermes-imports/
+      - name: Verify the schemas and import bytes before Pyright
         id: pyright
         run: npm run check:pyright
-      - name: Verify generated types
+      - name: Verify documentation and report types in memory
         id: types
-        run: |
-          npm run types
-          drift=$(git status --porcelain -- docs/_generated)
-          if [ -n "$drift" ]; then
-            echo "::error::docs/_generated differs from its generators (run npm run types):"
-            echo "$drift"
-            exit 1
-          fi
+        run: npm run check:types-generated
       - name: Oxfmt
         id: formatting
         run: npm run format:check
@@ -534,13 +565,13 @@ jobs:
           npm run check:oxcgen
       - name: Schema tests
         id: schemas
-        run: npm run check:schemas
+        run: node --test tests/schemas.cases.mts
       - name: Script tests
         id: scripts
         run: npm run check:scripts
       - name: Evaluation contracts
         id: evals
-        run: npm run check:evals
+        run: node --test tests/evals.cases.mts
       - name: Project Claude Code and Antigravity hooks
         id: hooks
         run: npm run check:hooks
@@ -605,9 +636,9 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Generate documentation types
+      - name: Verify checked-in types before building the site
         id: types
-        run: npm run types
+        run: npm run check:types-generated
       - name: Blume doctor
         id: doctor
         run: npx --no-install blume doctor
@@ -631,5 +662,5 @@ jobs:
         run: npx playwright install --with-deps --only-shell chromium
       - name: Test accessibility
         id: accessibility
-        run: npm run check:docs-a11y
+        run: npm exec --offline -- playwright test -c tests/docs/playwright.config.ts
       - *failure-report

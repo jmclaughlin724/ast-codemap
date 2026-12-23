@@ -24,7 +24,6 @@ npm run marketing:receipt -- --all-presets
 - `public/og/github-social-preview.png` (`1280×640`) — Upload in GitHub `Settings → General → Social preview`
 - `server.json` — Official MCP Registry manifest (`io.github.jmclaughlin724/ast-codemap`, synced by `npm run release:prepare`)
 - `glama.json` — Glama.ai MCP server ownership manifest
-- `scripts/install.sh` — Standalone SHA-256-verified binary installer for Apple Silicon and Intel Macs (no Rust toolchain required)
 - `Cargo.toml` `[package.metadata.binstall]` — Prebuilt binary support for `cargo binstall ast-codemap`
 
 ### Tier 1 — Ecosystem Registries & Directories (`marketing/tier-1-registries/`)

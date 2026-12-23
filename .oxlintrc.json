@@ -187,7 +187,7 @@
     },
     {
       "files": ["**/*.{ts,mts,tsx,js,mjs,astro}"],
-      "excludeFiles": ["scripts/validators.mts"],
+      "excludeFiles": ["schema-validation.mts"],
       "rules": {
         "eslint/no-restricted-imports": [
           "error",
@@ -196,7 +196,7 @@
               {
                 "group": ["ajv", "ajv/*"],
                 "allowTypeImports": true,
-                "message": "Import compiled validators from scripts/validators.mts."
+                "message": "Import compiled validators from schema-validation.mts."
               }
             ]
           }

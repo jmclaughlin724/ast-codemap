@@ -416,6 +416,45 @@ fn antigravity_pre_invocation_debounces_and_refreshes_after_compaction_or_prompt
 }
 
 #[test]
+fn antigravity_pre_tool_use_checks_every_subagent_spec() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let artifacts = TempDir::new()?;
+    f.json::<serde_json::Value>(&["index"])?;
+    let first =
+        serde_json::json!({"TypeName":"research", "Role":"reader", "Prompt":"Inspect src/a.ts"});
+    for (agents, expected) in [
+        (
+            serde_json::json!([first, {"TypeName":"review", "Role":"reader", "Prompt":"Review src/b.ts"}]),
+            AntigravityPreToolUseDecision::Allow,
+        ),
+        (serde_json::json!([]), AntigravityPreToolUseDecision::Deny),
+        (
+            serde_json::json!([first, {"TypeName":" ", "Role":"review", "Prompt":"Inspect"}]),
+            AntigravityPreToolUseDecision::Deny,
+        ),
+        (
+            serde_json::json!([first, {"TypeName":"review"}]),
+            AntigravityPreToolUseDecision::Deny,
+        ),
+    ] {
+        let output = f.codemap(
+            &["hook", "--agent", "antigravity", "pre-edit"],
+            &serde_json::to_string(&serde_json::json!({
+                "hookEventName":"PreToolUse", "cwd":root, "conversationId":"batch", "stepIdx":0,
+                "artifactDirectoryPath":artifacts.path(),
+                "toolCall":{"id":"delegate", "name":"invoke_subagent", "args":{"Subagents":agents}}
+            }))?,
+        )?;
+        let reply: AntigravityPreToolUseOutput = serde_json::from_slice(&output.stdout)?;
+        if !output.status.success() || reply.decision != Some(expected) {
+            bail!("unexpected subagent decision for {agents}: {reply:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn antigravity_pre_tool_use_gates_invalid_config_and_boundaries_and_queues_blast_radius()
 -> Result<()> {
     let f = typescript()?;

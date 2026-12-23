@@ -4,15 +4,9 @@ on:
   schedule:
     - cron: "11 7 * * 1"
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version to install (e.g. 0.4.0); empty installs the latest release"
-        required: false
-        type: string
-        default: ""
 
 permissions:
-  contents: read # Read repository scripts and query published GitHub Releases
+  contents: read # Check out the repository
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -75,52 +69,8 @@ jobs:
             }
             console.log("file_context through the installed plugin: src/b.ts has", context.direct_dependents, "dependent");
           ' "$RUNNER_TEMP/call.json"
-      - &installation-failure
-        name: Report failed installation check
+      - name: Report failed installation check
         if: failure()
         run: |
           echo "::error::Installation check $GITHUB_JOB failed on $RUNNER_ARCH."
           printf 'Installation check **%s** failed on %s. [View step logs](%s/%s/actions/runs/%s).\n' "$GITHUB_JOB" "$RUNNER_ARCH" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
-
-  install:
-    name: Install the release (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - name: Resolve the expected version
-        id: expected
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          version="${INPUT_VERSION#v}"
-          if [ -z "$version" ]; then
-            tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName | jq -er '.tagName | strings | select(startswith("v") and length > 1)')
-            version="${tag#v}"
-          fi
-          git check-ref-format "refs/tags/v${version:?missing release version}"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-      - name: Install with scripts/install.sh
-        shell: bash
-        env:
-          CODEMAP_VERSION: ${{ steps.expected.outputs.version }}
-          CODEMAP_INSTALL_DIR: ${{ runner.temp }}/codemap-bin
-          EXPECTED: codemap ${{ steps.expected.outputs.version }}
-        run: |
-          : "${CODEMAP_VERSION:?missing verified release version}"
-          sh scripts/install.sh
-          got=$("$CODEMAP_INSTALL_DIR/codemap" --version)
-          if [ "$got" != "$EXPECTED" ]; then
-            echo "::error::installed '$got', expected '$EXPECTED'"
-            exit 1
-          fi
-      - *installation-failure

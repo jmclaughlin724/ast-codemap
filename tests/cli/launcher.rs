@@ -1,6 +1,8 @@
 #[cfg(unix)]
 use crate::support::release::copy_in_child_process;
 use crate::support::release::fake_release;
+#[cfg(unix)]
+use crate::support::release::sha256_hex;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
@@ -21,7 +23,7 @@ fn plugin_folder_launchers_run_a_release_binary_or_name_the_release() -> Result<
     std::os::unix::fs::symlink(&cargo, bin.join("cargo"))?;
     let path = format!("{}:/usr/bin:/bin", bin.display());
     let launch = |folder: &str, extra: &[(&str, &str)]| -> Result<Output> {
-        let mut cmd = Command::new(root.join(folder).join("ast-codemap/scripts/codemap"));
+        let mut cmd = Command::new(tmp.path().join(folder).join("scripts/codemap"));
         cmd.arg("--version")
             .env_clear()
             .env("PATH", &path)
@@ -34,6 +36,25 @@ fn plugin_folder_launchers_run_a_release_binary_or_name_the_release() -> Result<
     };
 
     for folder in ["claude", "codex", "antigravity", "hermes"] {
+        let source = root.join(folder).join("ast-codemap");
+        let plugin = tmp.path().join(folder);
+        let manifest = match folder {
+            "claude" => ".claude-plugin/plugin.json",
+            "hermes" => "plugin.yaml",
+            _ => "plugin.json",
+        };
+        std::fs::create_dir_all(plugin.join("scripts"))?;
+        std::fs::create_dir_all(
+            plugin
+                .join(manifest)
+                .parent()
+                .context("manifest directory")?,
+        )?;
+        std::fs::copy(source.join(manifest), plugin.join(manifest))?;
+        copy_in_child_process(
+            &source.join("scripts/codemap"),
+            &plugin.join("scripts/codemap"),
+        )?;
         let out = launch(folder, &[("CODEMAP_NO_DOWNLOAD", "1")])?;
         let stderr = String::from_utf8_lossy(&out.stderr);
         let release =
@@ -66,6 +87,129 @@ fn plugin_folder_launchers_run_a_release_binary_or_name_the_release() -> Result<
 
 #[cfg(unix)]
 #[test]
+fn local_claude_activation() -> Result<()> {
+    use crate::support::hook_input::claude_pre_edit;
+    use crate::support::mcp::{
+        mcp_call_result, mcp_call_tool_request, mcp_exchange_command, mcp_init_request,
+        mcp_initialized_notification, mcp_list_tools_request,
+    };
+    use serde_json::json;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let fixture = crate::support::typescript()?;
+    let cwd = fixture.root()?;
+    let market = TempDir::new()?;
+    let plugin = market.path().join("claude/ast-codemap");
+    let scripts = plugin.join("scripts");
+    std::fs::create_dir_all(&scripts)?;
+    std::fs::create_dir(plugin.join(".claude-plugin"))?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("claude/ast-codemap");
+    let manifest = ".claude-plugin/plugin.json";
+    std::fs::copy(source.join(manifest), plugin.join(manifest))?;
+    let launcher = scripts.join("codemap");
+    copy_in_child_process(&source.join("scripts/codemap"), &launcher)?;
+    let old = market.path().join("codemap");
+    std::fs::write(&old, "#!/bin/sh\necho 'codemap 0.0.0'\n")?;
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755))?;
+    let launch = || {
+        let mut cmd = Command::new(&launcher);
+        fixture
+            .isolate(cmd.env_clear())
+            .env("PATH", format!("{}:/usr/bin:/bin", market.path().display()))
+            .env("CLAUDE_PROJECT_DIR", &cwd)
+            .env("CLAUDE_PLUGIN_ROOT", &plugin)
+            .env("CLAUDE_PLUGIN_DATA", market.path().join("empty-cache"))
+            .env("CODEMAP_NO_DOWNLOAD", "1");
+        cmd
+    };
+    let missing = launch().arg("--version").output()?;
+    if missing.status.success() || !String::from_utf8_lossy(&missing.stderr).contains("no codemap")
+    {
+        bail!("expected an unavailable local build before activation: {missing:?}");
+    }
+    let candidate = crate::support::codemap_bin();
+    let digest = sha256_hex(&candidate)?;
+    let name = format!("codemap-bin-{digest}");
+    let artifact = scripts.join(&name);
+    symlink(&name, scripts.join("codemap-bin"))?;
+    let version = env!("CARGO_PKG_VERSION");
+    std::fs::write(&artifact, format!("#!/bin/sh\necho 'codemap {version}'\n"))?;
+    std::fs::set_permissions(&artifact, std::fs::Permissions::from_mode(0o755))?;
+    let stale = launch().arg("--version").output()?;
+    if stale.status.success() || !String::from_utf8_lossy(&stale.stderr).contains("SHA-256") {
+        bail!("same-version replacement must not execute: {stale:?}");
+    }
+    std::fs::remove_file(&artifact)?;
+    copy_in_child_process(&candidate, &artifact)?;
+    let edit = claude_pre_edit(&cwd, "local", &cwd.join("src/db/query.ts"))?;
+    let call = |id, action: &str, payload| -> Result<_> {
+        Ok(mcp_call_tool_request(
+            id,
+            "hook_evaluate",
+            serde_json::from_value(json!({
+                "agent":"claude", "action":action, "payload":payload
+            }))?,
+        ))
+    };
+    let responses = mcp_exchange_command(
+        launch().arg("mcp"),
+        &[
+            mcp_init_request(1, "local-activation"),
+            mcp_initialized_notification(),
+            mcp_list_tools_request(2),
+            call(3, "pre-edit", serde_json::to_value(&edit)?)?,
+            call(
+                4,
+                "post-tool-batch",
+                json!({
+                    "cwd":cwd, "session_id":"local", "transcript_path":"/t", "hook_event_name":"PostToolBatch",
+                    "tool_calls":[{"tool_name":"Edit","tool_use_id":"u1","tool_input":edit.tool_input}]
+                }),
+            )?,
+            call(
+                5,
+                "pre-edit",
+                json!({
+                    "cwd":cwd, "session_id":"local", "transcript_path":"/t", "hook_event_name":"PreToolUse",
+                    "tool_name":"Write", "tool_use_id":"u2", "tool_input":{
+                        "file_path":cwd.join("src/db/duplicate.ts"), "content":"export const query = 2;"
+                    }
+                }),
+            )?,
+        ],
+    )?;
+    let wire = serde_json::to_value(&responses)?;
+    if wire[0]["result"]["serverInfo"]["version"] != version
+        || !wire[1]["result"]["tools"]
+            .as_array()
+            .context("missing tools")?
+            .iter()
+            .any(|tool| tool["name"] == "hook_evaluate")
+    {
+        bail!("wrong server version or missing hook_evaluate");
+    }
+    for response in &responses[2..] {
+        let result = mcp_call_result(response)?;
+        let output = result
+            .structured_content
+            .as_ref()
+            .context("missing hook output")?;
+        if result.is_error == Some(true) || !output.is_object() {
+            bail!("hook failed: {result:?}");
+        }
+    }
+    if !wire[2]["result"]["structuredContent"]["hookSpecificOutput"]["permissionDecision"].is_null()
+        || wire[4]["result"]["structuredContent"]["hookSpecificOutput"]["permissionDecision"]
+            != "deny"
+    {
+        bail!("unexpected local hook decisions: {:?}", &responses[2..]);
+    }
+    println!("verified local Claude executable sha256:{digest}");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
 fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -79,7 +223,7 @@ fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
     let data = TempDir::new()?;
     std::fs::create_dir_all(plugin.path().join("scripts"))?;
     copy_in_child_process(
-        &root.join("scripts/codemap"),
+        &root.join("claude/ast-codemap/scripts/codemap"),
         &plugin.path().join("scripts/codemap"),
     )?;
     std::fs::set_permissions(
@@ -90,18 +234,38 @@ fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
     std::fs::copy(root.join("plugin.json"), plugin.path().join("plugin.json"))?;
 
     let base_url = format!("file://{}", release.dir.path().display());
+    let curl = plugin.path().join("curl");
+    std::fs::write(
+        &curl,
+        "#!/bin/sh\nprintf 'fetch\\n' >> \"$PLUGIN_DATA/requests\"\nexec /usr/bin/curl \"$@\"\n",
+    )?;
+    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755))?;
     let run_launcher = || -> Result<Output> {
         Ok(Command::new(plugin.path().join("scripts/codemap"))
             .arg("--version")
-            .env("PATH", "/usr/bin:/bin")
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", plugin.path().display()))
             .env("PLUGIN_DATA", data.path())
             .env("CODEMAP_RELEASE_BASE_URL", &base_url)
-            .env_remove("CODEMAP_NO_DOWNLOAD")
-            .env_remove("CODEMAP_BUILD_FROM_SOURCE")
             .output()?)
     };
 
-    let ok = run_launcher()?;
+    let (ok, concurrent) = std::thread::scope(|scope| -> Result<_> {
+        let second = scope.spawn(run_launcher);
+        let first = run_launcher()?;
+        Ok((
+            first,
+            second
+                .join()
+                .map_err(|_| anyhow::anyhow!("launcher thread failed"))??,
+        ))
+    })?;
+    if !concurrent.status.success()
+        || concurrent.stdout != ok.stdout
+        || std::fs::read_to_string(data.path().join("requests"))? != "fetch\nfetch\n"
+    {
+        bail!("concurrent launches must share a single verified download: {ok:?}, {concurrent:?}");
+    }
     if !ok.status.success() {
         bail!(
             "launcher download failed: {}",
@@ -149,7 +313,7 @@ fn launcher_prefers_path_over_cached_plugin_data_binary() -> Result<()> {
     let path_dir = TempDir::new()?;
     std::fs::create_dir_all(plugin.path().join("scripts"))?;
     copy_in_child_process(
-        &root.join("scripts/codemap"),
+        &root.join("claude/ast-codemap/scripts/codemap"),
         &plugin.path().join("scripts/codemap"),
     )?;
     std::fs::set_permissions(
@@ -287,7 +451,7 @@ fn launcher_uses_workspace_target_release_only_by_request() -> Result<()> {
     std::fs::create_dir_all(workspace.path().join("scripts"))?;
     std::fs::create_dir_all(workspace.path().join("target/release"))?;
     copy_in_child_process(
-        &root.join("scripts/codemap"),
+        &root.join("claude/ast-codemap/scripts/codemap"),
         &workspace.path().join("scripts/codemap"),
     )?;
     std::fs::set_permissions(
@@ -408,7 +572,7 @@ fn launcher_parses_minified_json_and_object_repository() -> Result<()> {
     let data = TempDir::new()?;
     std::fs::create_dir_all(plugin.path().join("scripts"))?;
     copy_in_child_process(
-        &root.join("scripts/codemap"),
+        &root.join("claude/ast-codemap/scripts/codemap"),
         &plugin.path().join("scripts/codemap"),
     )?;
     std::fs::set_permissions(
@@ -479,7 +643,7 @@ fn launcher_scopes_cargo_toml_version_to_package_section() -> Result<()> {
     let data = TempDir::new()?;
     std::fs::create_dir_all(plugin.path().join("scripts"))?;
     copy_in_child_process(
-        &root.join("scripts/codemap"),
+        &root.join("claude/ast-codemap/scripts/codemap"),
         &plugin.path().join("scripts/codemap"),
     )?;
     std::fs::set_permissions(
@@ -539,7 +703,7 @@ fn launcher_source_build_passes_locked_flag() -> Result<()> {
     let bin_dir = TempDir::new()?;
     std::fs::create_dir_all(workspace.path().join("scripts"))?;
     copy_in_child_process(
-        &root.join("scripts/codemap"),
+        &root.join("claude/ast-codemap/scripts/codemap"),
         &workspace.path().join("scripts/codemap"),
     )?;
     std::fs::set_permissions(
@@ -632,7 +796,7 @@ fn launcher_refuses_unset_home_and_rebuilds_on_manifest_schema_change() -> Resul
     let plugin = TempDir::new()?;
     std::fs::create_dir_all(plugin.path().join("scripts"))?;
     copy_in_child_process(
-        &root.join("scripts/codemap"),
+        &root.join("claude/ast-codemap/scripts/codemap"),
         &plugin.path().join("scripts/codemap"),
     )?;
     std::fs::set_permissions(
@@ -657,27 +821,12 @@ fn launcher_refuses_unset_home_and_rebuilds_on_manifest_schema_change() -> Resul
         );
     }
 
-    let install_out = Command::new("sh")
-        .arg(root.join("scripts/install.sh"))
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .output()?;
-    let install_err = String::from_utf8_lossy(&install_out.stderr);
-    if install_out.status.code() != Some(1)
-        || !install_err.contains("refusing to install into /tmp")
-    {
-        bail!(
-            "install.sh must refuse /tmp install when CODEMAP_INSTALL_DIR and HOME are unset: {} stderr={install_err}",
-            install_out.status
-        );
-    }
-
     let ws = TempDir::new()?;
     std::fs::create_dir_all(ws.path().join("scripts"))?;
     std::fs::create_dir_all(ws.path().join("schemas/manifests"))?;
     std::fs::create_dir_all(ws.path().join("target/release"))?;
     copy_in_child_process(
-        &root.join("scripts/codemap"),
+        &root.join("claude/ast-codemap/scripts/codemap"),
         &ws.path().join("scripts/codemap"),
     )?;
     std::fs::set_permissions(
@@ -720,45 +869,22 @@ fn launcher_refuses_unset_home_and_rebuilds_on_manifest_schema_change() -> Resul
 fn activated_binary_rejects_replacement_and_duplicate_dispatch() -> Result<()> {
     let root = std::env::current_dir()?;
     let temp = TempDir::new()?;
-    let stage = temp.path().canonicalize()?;
-    let cargo_dir = stage.join("build");
-    let source = cargo_dir.join("release/codemap");
-    let dest = stage.join("active");
-    std::fs::create_dir_all(cargo_dir.join("release"))?;
-    std::fs::copy(crate::support::codemap_bin(), &source)?;
-    let hash = Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(&source)
+    let dest = temp.path().canonicalize()?.join("active");
+    let source = crate::support::codemap_bin();
+    let digest = sha256_hex(&source)?;
+    let verified = Path::new("verified-tools").join(&digest).join("codemap");
+    std::fs::create_dir_all(dest.join("verified-tools/dispatch"))?;
+    std::fs::create_dir(dest.join("verified-tools").join(&digest))?;
+    copy_in_child_process(&source, &dest.join(&verified))?;
+    std::os::unix::fs::symlink(&verified, dest.join("codemap"))?;
+    std::fs::write(dest.join("codemap.sha256"), format!("{digest}  codemap\n"))?;
+    let accepted = Command::new(root.join("claude/ast-codemap/scripts/codemap"))
+        .env("CODEMAP_BIN", dest.join("codemap"))
+        .arg("--version")
         .output()?;
-    if !hash.status.success() {
-        bail!("shasum: {hash:?}");
+    if !accepted.status.success() {
+        bail!("verified binary rejected: {accepted:?}");
     }
-    let digest = String::from_utf8(hash.stdout)?;
-    let digest = digest
-        .split_whitespace()
-        .next()
-        .context("no executable digest")?;
-    let mut install = Command::new("sh");
-    install
-        .arg(root.join("scripts/install.sh"))
-        .args(["--activate", digest])
-        .env("CODEMAP_INSTALL_DIR", &dest)
-        .env("CARGO_TARGET_DIR", &cargo_dir);
-    let invalid = cargo_dir.join("active");
-    let refused = install.env("CODEMAP_INSTALL_DIR", &invalid).output()?;
-    if refused.status.success() || invalid.exists() {
-        bail!("activation used a Cargo-owned directory");
-    }
-    let initial = install.env("CODEMAP_INSTALL_DIR", &dest).output()?;
-    if !initial.status.success() {
-        bail!("installation failed: {initial:?}");
-    }
-    let lock = dest.join(".codemap.installing");
-    std::fs::create_dir(&lock)?;
-    if install.output()?.status.success() {
-        bail!("concurrent install succeeded");
-    }
-    std::fs::remove_dir(lock)?;
     let repo = crate::support::Fixture::new()?;
     let entry = repo.root()?.join("input.ts");
     std::fs::write(&entry, "export const answer = 1;\n")?;
@@ -806,19 +932,19 @@ fn activated_binary_rejects_replacement_and_duplicate_dispatch() -> Result<()> {
         format!("#!/bin/sh\necho codemap {}\n", env!("CARGO_PKG_VERSION")),
     )?;
     std::fs::set_permissions(&target, std::fs::metadata(&source)?.permissions())?;
-    let replaced = Command::new(root.join("scripts/codemap"))
+    let replaced = Command::new(root.join("claude/ast-codemap/scripts/codemap"))
         .env("CODEMAP_BIN", dest.join("codemap"))
         .arg("--version")
         .output()?;
-    if replaced.status.success() || install.output()?.status.success() {
+    if replaced.status.success() {
         bail!("same-version replacement accepted");
     }
-    std::fs::copy(&source, dest.join("unrelated"))?;
+    copy_in_child_process(&source, &dest.join("unrelated"))?;
     std::fs::write(
         dest.join("codemap.sha256"),
         format!("{digest}  unrelated\n"),
     )?;
-    let unrelated = Command::new(root.join("scripts/codemap"))
+    let unrelated = Command::new(root.join("claude/ast-codemap/scripts/codemap"))
         .env("CODEMAP_BIN", dest.join("codemap"))
         .arg("--version")
         .output()?;
@@ -827,7 +953,7 @@ fn activated_binary_rejects_replacement_and_duplicate_dispatch() -> Result<()> {
     }
     std::fs::remove_file(dest.join("codemap.sha256"))?;
     std::os::unix::fs::symlink("missing", dest.join("codemap.sha256"))?;
-    let broken = Command::new(root.join("scripts/codemap"))
+    let broken = Command::new(root.join("claude/ast-codemap/scripts/codemap"))
         .env("CODEMAP_BIN", dest.join("codemap"))
         .arg("--version")
         .output()?;

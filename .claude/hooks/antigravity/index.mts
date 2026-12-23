@@ -21,7 +21,7 @@ import {
   validateAntigravityPostInvocationInput,
   validateAntigravityPostToolUseInput,
   validateAntigravityWriteFileArgs,
-} from "../../../scripts/validators.mts";
+} from "../../../schema-validation.mts";
 import { PROJECT_ROOT, formatReason, run } from "../protocol/event.mts";
 import { lint } from "../PostToolUse/lint.mts";
 import { format } from "../PostToolUse/format.mts";

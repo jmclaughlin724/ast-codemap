@@ -1,9 +1,6 @@
 ---
-import { measuredAgents } from "../scripts/measurement-lookups.ts";
 import { COUNT } from "./scripts/format.ts";
-import { report, widgets } from "./scripts/measurements.ts";
-
-const agents = measuredAgents(report);
+import { measuredAgents, report, widgets } from "./scripts/measurements.ts";
 ---
 
 <div class="blume-table-scroll" tabindex="0">
@@ -26,11 +23,12 @@ const agents = measuredAgents(report);
       </tr>
       <tr>
         <td>
-          <strong>Benchmark harnesses</strong>
+          <strong>Benchmark sources</strong>
         </td>
         <td>
-          <code>examples/agent_vs_codemap.rs</code>, <code>scripts/bench-headless-agents.mts</code>,
-          Criterion (<code>benches/codemap.rs</code>)
+          <code>examples/agent_vs_codemap.rs</code>, Criterion (<code>benches/codemap.rs</code>) and
+          the recorded headless runs in
+          <code>docs/_generated/headless-agent-benchmarks.json</code>
         </td>
       </tr>
       <tr>
@@ -47,7 +45,7 @@ const agents = measuredAgents(report);
         </td>
         <td>
           <ul>
-            {agents.map((agent) => (
+            {measuredAgents.map((agent) => (
               <li>
                 {`${agent.name} `}
                 <code>{agent.cli_version}</code>

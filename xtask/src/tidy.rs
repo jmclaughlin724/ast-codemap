@@ -12,6 +12,8 @@ use codemap::generated::{
     },
     codex_plugin_hooks::{CodexPluginHooksManifest, HookFailurePolicy, HookHandlerConfig},
 };
+use codemap::hooks::{Action, HookAgent};
+use codemap::mcp::{HookEvaluateArgs, HookPayloadInput};
 use serde::Deserialize;
 
 use crate::repo_root;
@@ -61,11 +63,99 @@ fn git_live_files(root: &Path, args: &[&str]) -> Result<std::collections::BTreeS
         .collect())
 }
 
+fn verify_hook_input(
+    host: HookAgent,
+    event: &str,
+    input: &serde_json::Map<String, serde_json::Value>,
+    schema: &serde_json::Value,
+) -> Result<()> {
+    let args: HookEvaluateArgs = serde_json::from_value(serde_json::Value::Object(input.clone()))?;
+    let action = match event {
+        "UserPromptSubmit" => Action::UserPromptSubmit,
+        "UserPromptExpansion" => Action::UserPromptExpansion,
+        "SubagentStart" => Action::SubagentStart,
+        "PreToolUse" => Action::PreEdit,
+        "PreSkillShellCommand" => Action::PreSkillShellCommand,
+        "PostToolUse" => Action::PostEdit,
+        "PostToolUseFailure" => Action::PostToolUseFailure,
+        "PostToolBatch" => Action::PostToolBatch,
+        "PreCompact" => Action::PreCompact,
+        "PostCompact" => Action::PostCompact,
+        "CwdChanged" => Action::CwdChanged,
+        _ => bail!("unexpected MCP hook event: {event}"),
+    };
+    if args.agent != host || args.action != action || !args.extra.is_empty() {
+        bail!("{host:?} {event}: unexpected MCP routing or extra arguments");
+    }
+    if schema
+        .pointer("/properties/hook_event_name/const")
+        .and_then(serde_json::Value::as_str)
+        != Some(event)
+    {
+        bail!("{host:?} {event}: wrong host schema");
+    }
+    let Some(HookPayloadInput::Object(payload)) = args.payload else {
+        bail!("{host:?} {event}: expected a structured hook payload");
+    };
+    let required = schema
+        .get("required")
+        .and_then(serde_json::Value::as_array)
+        .context("missing required hook fields")?;
+    for field in required {
+        let key = field.as_str().context("invalid required hook field")?;
+        let placeholder = format!("${{{key}}}");
+        if payload.get(key).and_then(serde_json::Value::as_str) != Some(placeholder.as_str()) {
+            bail!("{host:?} {event}: expected payload.{key} to forward {placeholder}");
+        }
+    }
+    if payload.len() != required.len() {
+        bail!("{host:?} {event}: unexpected payload fields");
+    }
+    Ok(())
+}
+
+#[test]
+fn collapsed_or_redirected_hook_fields_are_rejected() -> Result<()> {
+    let root = repo_root()?;
+    let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        root.join("claude/ast-codemap/hooks/hooks.json"),
+    )?)?;
+    let schemas: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        root.join("schemas/claude-code-hooks.schema.json"),
+    )?)?;
+    let schema = schemas
+        .pointer("/definitions/PreToolUseHookInput")
+        .context("missing PreToolUse contract")?;
+    let original = manifest
+        .pointer("/hooks/PreToolUse/0/hooks/0/input")
+        .and_then(serde_json::Value::as_object)
+        .context("missing PreToolUse MCP input")?;
+    verify_hook_input(HookAgent::Claude, "PreToolUse", original, schema)?;
+    for replacement in [None, Some("${tool_name}"), Some("")] {
+        let mut input = original.clone();
+        let payload = input
+            .get_mut("payload")
+            .and_then(serde_json::Value::as_object_mut)
+            .context("missing payload")?;
+        payload.remove("tool_input");
+        if let Some(value) = replacement {
+            payload.insert("tool_input".into(), value.into());
+        }
+        if verify_hook_input(HookAgent::Claude, "PreToolUse", &input, schema).is_ok() {
+            bail!("accepted a broken PreToolUse tool_input mapping");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
     let root = repo_root()?;
     let claude: ClaudePluginHooksManifest = serde_json::from_str(&std::fs::read_to_string(
         root.join("claude/ast-codemap/hooks/hooks.json"),
+    )?)?;
+    let claude_schema: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        root.join("schemas/claude-code-hooks.schema.json"),
     )?)?;
     let claude_block_events = [
         "PreToolUse",
@@ -93,12 +183,18 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
                     ClaudePluginHooksManifestHooksValueItemHooksItem::McpTool {
                         server,
                         tool,
+                        input,
                         on_failure,
                         ..
                     } => {
                         if server != "plugin:ast-codemap:ast-codemap" || tool != "hook_evaluate" {
                             bail!("unexpected Claude mcp_tool target on {event}: {server}/{tool}");
                         }
+                        let schema = claude_schema
+                            .get("definitions")
+                            .and_then(|definitions| definitions.get(format!("{event}HookInput")))
+                            .with_context(|| format!("missing Claude {event} schema"))?;
+                        verify_hook_input(HookAgent::Claude, event, input, schema)?;
                         (*on_failure, false)
                     }
                     other => bail!("unexpected Claude hook handler on {event}: {other:?}"),
@@ -153,23 +249,41 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
             bail!("Codex pre-edit must match {want}: {codex_pre_matchers:?}");
         }
     }
-    for (event, groups) in [
-        ("UserPromptSubmit", &codex.hooks.user_prompt_submit),
-        ("SubagentStart", &codex.hooks.subagent_start),
-        ("PreCompact", &codex.hooks.pre_compact),
-        ("PostCompact", &codex.hooks.post_compact),
+    for (event, name, groups) in [
+        (
+            "UserPromptSubmit",
+            "user-prompt-submit",
+            &codex.hooks.user_prompt_submit,
+        ),
+        (
+            "SubagentStart",
+            "subagent-start",
+            &codex.hooks.subagent_start,
+        ),
+        ("PreCompact", "pre-compact", &codex.hooks.pre_compact),
+        ("PostCompact", "post-compact", &codex.hooks.post_compact),
     ] {
         if groups.is_empty() {
             bail!("Codex {event} must be configured");
         }
         for group in groups {
             for entry in &group.hooks {
-                let HookHandlerConfig::McpTool { server, tool, .. } = entry else {
+                let HookHandlerConfig::McpTool {
+                    server,
+                    tool,
+                    input,
+                    ..
+                } = entry
+                else {
                     bail!("Codex {event} must use mcp_tool handler: {entry:?}");
                 };
                 if server != "ast-codemap" || tool != "hook_evaluate" {
                     bail!("unexpected Codex mcp_tool target on {event}: {server}/{tool}");
                 }
+                let schema: serde_json::Value = serde_json::from_slice(&std::fs::read(
+                    root.join(format!("schemas/codex-{name}-input.schema.json")),
+                )?)?;
+                verify_hook_input(HookAgent::Codex, event, input, &schema)?;
             }
         }
     }
@@ -454,10 +568,6 @@ fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()
         extra_paths: Vec<String>,
         enable_type_ignore_comments: bool,
     }
-    #[derive(Deserialize)]
-    struct PythonSetupScripts {
-        scripts: std::collections::BTreeMap<String, String>,
-    }
     let root = repo_root()?;
     let pyright: PyrightConfig =
         serde_json::from_str(&std::fs::read_to_string(root.join("pyrightconfig.json"))?)?;
@@ -470,7 +580,7 @@ fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()
         || pyright.extra_paths != ["target/python/hermes-imports"]
     {
         problems.push(
-            "pyrightconfig.json: venvPath, venv and extraPaths must name target/python/venv and target/python/hermes-imports, which `npm run setup:pyright` builds"
+            "pyrightconfig.json: use target/python/venv and the verified target/python/hermes-imports packages"
                 .to_string(),
         );
     }
@@ -495,27 +605,6 @@ fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()
             problems.push(format!(
                 "{path}:{hit}: a suppression comment hides a Ruff or Pyright finding; fix the cause"
             ));
-        }
-    }
-    let package: PythonSetupScripts =
-        serde_json::from_str(&std::fs::read_to_string(root.join("package.json"))?)?;
-    if !package
-        .scripts
-        .get("setup:pyright")
-        .is_some_and(|setup| setup.ends_with("&& node scripts/setup-hermes.mts"))
-    {
-        problems.push("package.json: setup:pyright must run scripts/setup-hermes.mts".to_string());
-    }
-    for path in [
-        "scripts/generate-upstream-schemas.mts",
-        "scripts/setup-hermes.mts",
-    ] {
-        let source = std::fs::read_to_string(root.join(path))?;
-        let audit = check_js_ts_source(path, &source, oxc::span::SourceType::ts())?;
-        if !audit.imported_symbols.iter().any(|(module, name)| {
-            module == "./hermes-source.mts" && name.as_deref() == Some("HERMES_REVISION")
-        }) {
-            problems.push(format!("{path}: must import the shared Hermes revision"));
         }
     }
     if !problems.is_empty() {
@@ -593,7 +682,10 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         "README.md",
         "assets/logo.svg",
         "assets/icon.png",
-        "scripts/codemap",
+        "claude/ast-codemap/scripts/codemap",
+        "codex/ast-codemap/scripts/codemap",
+        "antigravity/ast-codemap/scripts/codemap",
+        "hermes/ast-codemap/scripts/codemap",
         "skills/ast-codemap/SKILL.md",
         "antigravity/ast-codemap/plugin.json",
     ] {
@@ -778,7 +870,7 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
     }
 
     let og_manifest_raw = std::fs::read_to_string(root.join("public/og/manifest.json"))
-        .context("missing public/og/manifest.json (run `npm run og`)")?;
+        .context("cannot read public/og/manifest.json")?;
     let og_manifest: OgManifest = serde_json::from_str(&og_manifest_raw)?;
     if og_manifest.cards.len() != 3 {
         bail!(
@@ -2011,9 +2103,7 @@ fn verify_oxlintrc_native_rules(path: &Path) -> Result<()> {
         bail!(".oxlintrc.json must enforce native zero comments via eslint/no-warning-comments");
     }
     let has_ajv_ban = cfg.overrides.iter().any(|ov| {
-        ov.exclude_files
-            .iter()
-            .any(|f| f == "scripts/validators.mts")
+        ov.exclude_files == ["schema-validation.mts"]
             && ov
                 .rules
                 .get("eslint/no-restricted-imports")
@@ -2023,7 +2113,7 @@ fn verify_oxlintrc_native_rules(path: &Path) -> Result<()> {
                 })
     });
     if !has_ajv_ban {
-        bail!(".oxlintrc.json must ban ajv/ajv/* outside scripts/validators.mts via excludeFiles");
+        bail!(".oxlintrc.json must ban ajv/ajv/* outside schema-validation.mts via excludeFiles");
     }
     Ok(())
 }
@@ -2184,14 +2274,14 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
             &mut imported_by_target,
             &mut wildcard_targets,
         );
-        let is_internal_lib = (rel.starts_with("scripts/")
+        let is_internal_lib = (rel == "schema-validation.mts"
+            || rel.starts_with("scripts/")
             || rel.starts_with("components/scripts/")
             || rel.starts_with(".claude/hooks/"))
             && !rel.ends_with(".cases.mts")
             && !rel.ends_with(".client.ts")
             && !rel.ends_with("/index.mts")
             && !rel.ends_with(".generated.mts")
-            && rel != "scripts/report-types.ts"
             && rel != ".claude/hooks/generate.mts"
             && rel != ".claude/hooks/render.mts"
             && !pkg_json_raw.contains(rel);
@@ -2487,8 +2577,7 @@ fn git_hygiene_modes_attributes_and_ignores() -> Result<()> {
         let Some((meta, path)) = line.split_once('\t') else {
             continue;
         };
-        let is_launcher =
-            path == "scripts/codemap" || path.ends_with("/ast-codemap/scripts/codemap");
+        let is_launcher = path.ends_with("/ast-codemap/scripts/codemap");
         if is_launcher {
             launcher_count += 1;
             let mode = meta.split_whitespace().next().unwrap_or("");
@@ -2962,23 +3051,23 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             }
         }
     }
-    let codemap_sh = std::fs::read_to_string(root.join("scripts/codemap"))?;
-    if codemap_sh.contains("HOME:-/tmp") {
-        violations.push("scripts/codemap: unsafe /tmp HOME fallback".to_string());
-    }
-    if codemap_sh.contains("wget") && codemap_sh.contains("--header=\"Authorization") {
-        violations.push(
-            "scripts/codemap: wget must not send Authorization header across redirects".to_string(),
-        );
-    }
-    if codemap_sh.contains("is_fresh") || !codemap_sh.contains("cargo build --release --locked") {
-        violations.push(
-            "scripts/codemap: let locked Cargo builds determine source freshness".to_string(),
-        );
-    }
-    let install_sh = std::fs::read_to_string(root.join("scripts/install.sh"))?;
-    if install_sh.contains("HOME:-/tmp") {
-        violations.push("scripts/install.sh: unsafe /tmp HOME fallback".to_string());
+    for host in ["claude", "codex", "antigravity", "hermes"] {
+        let launcher = format!("{host}/ast-codemap/scripts/codemap");
+        let codemap_sh = std::fs::read_to_string(root.join(&launcher))?;
+        if codemap_sh.contains("HOME:-/tmp") {
+            violations.push(format!("{launcher}: unsafe /tmp HOME fallback"));
+        }
+        if codemap_sh.contains("wget") && codemap_sh.contains("--header=\"Authorization") {
+            violations.push(format!(
+                "{launcher}: wget must not send Authorization header across redirects"
+            ));
+        }
+        if codemap_sh.contains("is_fresh") || !codemap_sh.contains("cargo build --release --locked")
+        {
+            violations.push(format!(
+                "{launcher}: let locked Cargo builds determine source freshness"
+            ));
+        }
     }
     for rel in [
         ".github/workflows/ci.yml",
@@ -3118,7 +3207,10 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
     for (name, expected) in [
         ("typecheck", "tsrs -p . --noEmit"),
         ("check:ruff", "ruff check --ignore-noqa"),
-        ("check:pyright", "pyright --warnings"),
+        (
+            "check:pyright",
+            "cargo run --locked -p xtask --bin hermes-imports && pyright --warnings",
+        ),
     ] {
         if root_pkg.scripts.get(name).map(String::as_str) != Some(expected) {
             violations.push(format!("package.json: scripts.{name} must be `{expected}`"));

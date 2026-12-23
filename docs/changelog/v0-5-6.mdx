@@ -10,35 +10,39 @@ changelog:
 
 Git hooks reject staged scratch paths and leave other sessions’ files in place. Regenerating hook registrations preserves project permissions. Post-edit linting covers JavaScript and JSX. Antigravity stores concurrent findings separately and exposes unreadable records for repair.
 
-The Codex adapter checks the same required `command` field for patch and shell calls before parsing each command with its own grammar. The Codex configuration uses the installed Oxcgen plugin for both hooks and MCP. Confirm the plugin’s trust state before relying on verification. The dependency audit and the verification gate use the same project installation of Oxcgen.
+The Codex adapter checks the same required `command` field for patch and shell calls before parsing each command with its own grammar. The Codex configuration uses the installed Oxcgen plugin for both hooks and MCP. Confirm the plugin’s trust state before relying on verification. The verification gate uses the project installation of Oxcgen.
 
 Repository queries now report index coverage, list totals, omitted rows and a `next_cursor` for continuation. Project information identifies the effective private or shared configuration. Proposed edits accept null content for deletion and reject collisions. The MCP server marks lifecycle dispatch as stateful because it can update finding receipts.
 
-The dependency audit parses Astro components with the Astro compiler and checks the declarations loaded by tsrs. The Hermes plugin reads its session directory from the public plugin context. File resolution and index metadata failures now reach the caller.
+The Hermes plugin reads its session directory from the public plugin context. File resolution and index metadata failures now reach the caller.
 
-The launcher checks the selected binary’s version and binds its SHA-256 receipt to the executable it will run. The plugin checks accept an explicit `CODEMAP_BIN` so they can exercise a rebuilt candidate directly.
+The plugin launchers check the selected binary’s version and verify a supplied SHA-256 receipt against the executable. Set `CODEMAP_BIN` to select a rebuilt candidate directly.
+
+For trusted local Claude Code checkouts on macOS, `activate-claude --watch` uses native FSEvents instead of polling. It runs `--sync` at startup and after relevant changes, outside the hook path. It leaves unchanged builds alone and checks replacements before switching. Reconnect an existing server in `/mcp` to pick up the change. Concurrent release downloads share a lock per version.
 
 A shell command can name one file and run a generator that edits another. The post-edit hook checks both. A stale callback cannot claim another writer’s diagnostics, and a read-only Git diff leaves them pending. Hermes forwards the turn ID on both sides of a tool call.
 
-When a proposal removes a file, Codemap resolves its callers again. An import of `./old` can keep working after a move from `old.ts` to `old/index.ts`. The repository receipt now reads the strongest co-change even when the first ownership page contains only files.
+When a proposal removes a file, Codemap resolves its callers again. An import of `./old` can keep working after a move from `old.ts` to `old/index.ts`.
 
-The CLI, installer and four plugin launchers now support macOS on Apple Silicon and Intel. Release checks require exactly those two archives. Oxcgen stays at 0.7.5 and runs on Apple Silicon.
+The CLI and four plugin launchers now support macOS on Apple Silicon and Intel. Release checks require exactly those two archives. Oxcgen stays at 0.7.5 and runs on Apple Silicon.
+
+The root launcher, standalone installer and automation for release preparation, report capture and verification have been retired. Release remains blocked without the required checks.
 
 Before Oxcgen writes files, Codemap previews edits in order and checks the final contents. It rejects requests that name the same file twice, even through different paths. `codemap check` also flags long functions and unrelated exports for review without failing the check.
 
 When a proposed edit changes which callers use a module’s exports, Codemap can flag separate groups of exports for review even if the module itself did not change.
 
-The macOS benchmarks and real-repository oracles now run only on manual request in GitHub Actions. Select `compare_master` to compare the selected revision with `master` on the same Mac.
+The macOS benchmarks run only on manual request in GitHub Actions. Select `compare_master` to compare the selected revision with `master` on the same Mac. The separate real-repository oracle runners are unavailable.
 
-Building Codemap now requires Rust 1.100.0 or later. Pyright setup fetches the pinned Hermes revision through Git and verifies the SHA-256 digest of the Python packages, including on cache hits.
+Building Codemap now requires Rust 1.100.0 or later.
 
-The source package and macOS archives include the MIT and Unicode notices for `unicode-id-start` 1.1.2. CI and local release verification compare the notices in a fresh Cargo archive before the publish dry run.
+The source package and macOS archives include the MIT and Unicode notices for `unicode-id-start` 1.1.2. Release verification still requires comparing the notices in a fresh Cargo archive before the publish dry run.
 
-CI checks each pull request revision without repeating the full suite after merge. The release workflow still tests the release commit and both macOS archives. GitHub’s `actions.lock` pins direct and transitive actions, and Dependabot maintains those pins.
+CI checks each pull request revision without repeating the full suite after merge. The release workflow installs Go before testing the pinned release commit and checks both macOS archives. GitHub’s `actions.lock` pins direct and transitive actions, and Dependabot maintains those pins.
 
 CI builds the CLI tests once and splits them across four jobs. GitHub verifies the archive digest on download. The diagnostics job creates the extraction directory before unpacking the CLI on a fresh runner.
 
-Pyright setup fetches the two Hermes packages in bulk, verifies their contents against the pinned revision and stops the Git process group on timeout.
+CI fetches only the two required Hermes packages at the pinned revision. Before Pyright runs, the workspace checks both the cached or freshly fetched imports and the reviewed hook and usage schemas against that revision. The documentation and report checks now compare the TypeScript compiler output in memory without modifying the checkout.
 
 One-shot commands and hooks now compute the extractor identity only when they need to sync the index. Codemap hashes the executable as a stream instead of loading it all into memory.
 

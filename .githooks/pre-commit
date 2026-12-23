@@ -20,20 +20,20 @@ has_shell_scripts=0
 
 while IFS= read -r file; do
   case "$file" in
-    .scratch|.scratch/*)
+    .scratch | .scratch/*)
       echo "pre-commit: .scratch/ files must not be committed: $file" >&2
       exit 1
       ;;
   esac
   case "$file" in
     *.rs) has_rs=1 ;;
-    *.ts|*.tsx|*.mts|*.cts|*.js|*.astro) has_js=1 ;;
+    *.ts | *.tsx | *.mts | *.cts | *.js | *.astro) has_js=1 ;;
   esac
   case "$file" in
-    .claude/settings.json|.claude/hooks/*|.agents/hooks.json) has_hooks=1 ;;
+    .claude/settings.json | .claude/hooks/* | .agents/hooks.json) has_hooks=1 ;;
   esac
   case "$file" in
-    claude/ast-codemap/hooks/hooks.json|codex/ast-codemap/hooks/hooks.json|antigravity/ast-codemap/hooks.json|scripts/generate-plugin-hooks.mts)
+    claude/ast-codemap/hooks/hooks.json | codex/ast-codemap/hooks/hooks.json | antigravity/ast-codemap/hooks.json)
       has_plugin_hooks=1
       ;;
   esac
@@ -44,32 +44,32 @@ while IFS= read -r file; do
       ;;
   esac
   case "$file" in
-    .githooks/*|scripts/codemap|scripts/install.sh)
+    .githooks/* | */ast-codemap/scripts/codemap)
       has_shell_scripts=1
       has_staged_docs_gate=1
       ;;
   esac
   case "$file" in
-    src/*|schemas/*|claude/*|codex/*|antigravity/*|hermes/*|skills/*|plugin.json|mcp.json|server.json|Cargo.toml|.codemap.toml)
+    src/* | schemas/* | claude/* | codex/* | antigravity/* | hermes/* | skills/* | plugin.json | mcp.json | server.json | Cargo.toml | .codemap.toml)
       has_staged_docs_gate=1
       has_docs_ref=1
       has_blume_docs=1
       ;;
   esac
   case "$file" in
-    docs/*|components/*|public/*|blume.config.ts|components.ts|README.md|marketing/*|evals.yaml|package.json|schemas/package.json|Cargo.lock)
+    docs/* | components/* | public/* | blume.config.ts | components.ts | README.md | marketing/* | evals.yaml | package.json | schemas/package.json | Cargo.lock)
       has_staged_docs_gate=1
       has_docs_ref=1
       has_blume_docs=1
       ;;
   esac
   case "$file" in
-    docs/_generated/*.schema.json|scripts/generate-types.mts|src/*|schemas/*)
+    docs/_generated/*.schema.json | src/* | schemas/*)
       has_types_gen=1
       ;;
   esac
   case "$file" in
-    components/*|blume.config.ts|components.ts|docs/_generated/types/*)
+    components/* | blume.config.ts | components.ts | docs/_generated/types/*)
       has_blume_check=1
       ;;
   esac
@@ -78,7 +78,7 @@ $staged
 EOF
 
 if [ "$has_staged_docs_gate" -eq 1 ]; then
-  npm run --silent check:staged-docs
+  node --test tests/staged-docs.cases.mts
 fi
 
 pids=""
@@ -149,7 +149,7 @@ fi
 
 if [ "$has_shell_scripts" -eq 1 ]; then
   if command -v shellcheck >/dev/null 2>&1; then
-    shellcheck --severity=warning scripts/codemap scripts/install.sh .githooks/pre-commit .githooks/pre-push &
+    shellcheck --severity=warning ./*/ast-codemap/scripts/codemap .githooks/pre-commit .githooks/pre-push &
     pids="$pids $!"
   fi
 fi

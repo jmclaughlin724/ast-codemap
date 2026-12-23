@@ -170,7 +170,6 @@ One-line CLI install (no Rust needed):
 
 ```bash
 brew install jmclaughlin724/tap/ast-codemap
-# or: curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
 ```
 
 Then run `codemap init --local` in any repo.
