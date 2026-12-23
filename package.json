@@ -71,7 +71,7 @@
     "postinstall": "patch-package --error-on-fail"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.120",
+    "@ai-sdk/anthropic": "^4.0.125",
     "blume": "^2.3.0",
     "oxc-transform-react": "^0.156.0"
   },
