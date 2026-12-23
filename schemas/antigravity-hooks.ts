@@ -19,16 +19,17 @@ export interface AntigravityToolCall {
   args: { [argument: string]: unknown };
 }
 
-export interface AntigravityPreToolUseInput extends AntigravityCommonInput {
-  hookEventName: "PreToolUse";
+interface AntigravityToolInput extends AntigravityCommonInput {
   toolCall: AntigravityToolCall;
   stepIdx: number;
 }
 
-export interface AntigravityPostToolUseInput extends AntigravityCommonInput {
+export interface AntigravityPreToolUseInput extends AntigravityToolInput {
+  hookEventName: "PreToolUse";
+}
+
+export interface AntigravityPostToolUseInput extends AntigravityToolInput {
   hookEventName: "PostToolUse";
-  toolCall: AntigravityToolCall;
-  stepIdx: number;
   result?: string;
   error?: string;
 }
@@ -37,6 +38,7 @@ export interface AntigravityRunCommandArgs {
   CommandLine: string;
   WaitMsBeforeAsync?: number;
   IsDaemon?: boolean;
+  BypassSandbox?: boolean;
   NotificationTimeoutSeconds?: number;
   toolSummary?: string;
 }
@@ -47,12 +49,15 @@ export interface AntigravityCallMcpToolArgs {
   Arguments?: { [argument: string]: unknown };
 }
 
-export interface AntigravityInvokeSubagentArgs {
+interface AntigravitySubagentSpec {
   TypeName: string;
   Role: string;
   Prompt: string;
-  Model?: string;
   Workspace?: string;
+}
+
+export interface AntigravityInvokeSubagentArgs {
+  Subagents: AntigravitySubagentSpec[];
 }
 
 export interface AntigravityWriteFileArgs {
@@ -76,16 +81,17 @@ export interface AntigravityEditFileArgs {
   ArtifactMetadata?: { [key: string]: unknown };
 }
 
-export interface AntigravityPreInvocationInput extends AntigravityCommonInput {
-  hookEventName: "PreInvocation";
+interface AntigravityInvocationInput extends AntigravityCommonInput {
   invocationNum: number;
   initialNumSteps: number;
 }
 
-export interface AntigravityPostInvocationInput extends AntigravityCommonInput {
+export interface AntigravityPreInvocationInput extends AntigravityInvocationInput {
+  hookEventName: "PreInvocation";
+}
+
+export interface AntigravityPostInvocationInput extends AntigravityInvocationInput {
   hookEventName: "PostInvocation";
-  invocationNum: number;
-  initialNumSteps: number;
 }
 
 export interface AntigravitySystemMessage {
@@ -125,14 +131,12 @@ export interface AntigravityPostToolUseOutput {
   overwriteResult?: string;
 }
 
-export interface AntigravityPreInvocationOutput {
-  injectSteps?: AntigravityInjectStep[];
+export interface AntigravityPreInvocationOutput extends AntigravitySessionStartOutput {
   terminationBehavior?: "" | "terminate";
 }
 
-export interface AntigravityPostInvocationOutput {
-  injectSteps?: AntigravityInjectStep[];
-  terminationBehavior?: "" | "force_continue" | "terminate";
+export interface AntigravityPostInvocationOutput extends AntigravitySessionStartOutput {
+  terminationBehavior?: AntigravityPreInvocationOutput["terminationBehavior"] | "force_continue";
 }
 
 export interface AntigravityCommandHook {

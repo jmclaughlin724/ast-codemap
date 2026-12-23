@@ -13,7 +13,6 @@ use crate::{
             PostToolBatchHookSpecificOutputHookEventName, PostToolUseFailureHookInput,
             PostToolUseFailureHookSpecificOutput,
             PostToolUseFailureHookSpecificOutputHookEventName, PostToolUseHookInput,
-            PostToolUseHookSpecificOutput, PostToolUseHookSpecificOutputHookEventName,
             PreCompactHookInput, PreSkillShellCommandHookInput,
             PreSkillShellCommandHookSpecificOutput,
             PreSkillShellCommandHookSpecificOutputHookEventName, PreToolUseHookInput,
@@ -37,10 +36,10 @@ use crate::{
 
 use super::{
     Action, CONTEXT_LIMIT, Configured, HookAgent, bounded_text, clear_hook_seen, configured,
-    is_config_file, parse,
+    context_window, is_config_file, parse,
     policy::{
-        evaluate_invalid_config_pre_edit, evaluate_non_write_pre_tool, evaluate_post_edit,
-        evaluate_pre_edit, evaluate_prompt_context, evaluate_subagent_start,
+        PostEditCall, evaluate_invalid_config_pre_edit, evaluate_non_write_pre_tool,
+        evaluate_post_edit, evaluate_pre_edit, evaluate_prompt_context, evaluate_subagent_start,
         repo_watch_paths_for_cwd, session_start_summary,
     },
     shell::{powershell_write_analysis, shell_write_analysis},
@@ -219,7 +218,7 @@ pub(crate) fn run(
                         &repo,
                         &mut store,
                         ex,
-                        &input.session_id,
+                        &context_window(&input.session_id, input.agent_id.as_deref()),
                         &input.prompt,
                     )?
                 }
@@ -263,7 +262,7 @@ pub(crate) fn run(
                         &repo,
                         &mut store,
                         ex,
-                        &input.session_id,
+                        &context_window(&input.session_id, input.agent_id.as_deref()),
                         &combined_prompt,
                     )?
                 }
@@ -336,6 +335,7 @@ pub(crate) fn run(
                         &repo,
                         &mut store,
                         ex,
+                        &context_window(&input.session_id, input.agent_id.as_deref()),
                         &input.tool_name,
                         &input.tool_input,
                     )? {
@@ -403,7 +403,14 @@ pub(crate) fn run(
                 }
                 Configured::Repo(repo) => {
                     let mut store = Store::open(&repo.db_path)?;
-                    evaluate_pre_edit(&repo, &mut store, ex, &input.session_id, &intent, false)?
+                    evaluate_pre_edit(
+                        &repo,
+                        &mut store,
+                        ex,
+                        &context_window(&input.session_id, input.agent_id.as_deref()),
+                        &intent,
+                        false,
+                    )?
                 }
             };
             if outcome.deny_reason.is_some() || outcome.context.is_some() {
@@ -490,7 +497,14 @@ pub(crate) fn run(
                 }
                 Configured::Repo(repo) => {
                     let mut store = Store::open(&repo.db_path)?;
-                    evaluate_pre_edit(&repo, &mut store, ex, &input.session_id, &intent, false)?
+                    evaluate_pre_edit(
+                        &repo,
+                        &mut store,
+                        ex,
+                        &context_window(&input.session_id, input.agent_id.as_deref()),
+                        &intent,
+                        false,
+                    )?
                 }
             };
             if let Some(reason) = outcome.deny_reason {
@@ -532,19 +546,7 @@ pub(crate) fn run(
                         stdout,
                         &SyncHookJsonOutput {
                             decision: Some(SyncHookJsonOutputDecision::Block),
-                            reason: Some(msg.clone()),
-                            hook_specific_output: Some(
-                                SyncHookJsonOutputHookSpecificOutput::PostToolUseHookSpecificOutput(
-                                    PostToolUseHookSpecificOutput {
-                                        additional_context: Some(msg),
-                                        classifier_context: None,
-                                        hook_event_name:
-                                            PostToolUseHookSpecificOutputHookEventName::PostToolUse,
-                                        updated_mcp_tool_output: None,
-                                        updated_tool_output: None,
-                                    },
-                                ),
-                            ),
+                            reason: Some(msg),
                             ..Default::default()
                         },
                     )?;
@@ -556,7 +558,13 @@ pub(crate) fn run(
                         &mut store,
                         ex,
                         &intent,
-                        (HookAgent::Claude, &input.session_id, &input.tool_use_id),
+                        &PostEditCall {
+                            agent: HookAgent::Claude,
+                            session_id: &input.session_id,
+                            context: &context_window(&input.session_id, input.agent_id.as_deref()),
+                            tool_id: &input.tool_use_id,
+                            batch: false,
+                        },
                         !intent.read_only && intent.direct_file.is_none(),
                     )?;
                     if let Some(reason) = outcome.block_reason {
@@ -564,19 +572,7 @@ pub(crate) fn run(
                             stdout,
                             &SyncHookJsonOutput {
                                 decision: Some(SyncHookJsonOutputDecision::Block),
-                                reason: Some(reason.clone()),
-                                hook_specific_output: Some(
-                                    SyncHookJsonOutputHookSpecificOutput::PostToolUseHookSpecificOutput(
-                                        PostToolUseHookSpecificOutput {
-                                            additional_context: Some(reason),
-                                            classifier_context: None,
-                                            hook_event_name:
-                                                PostToolUseHookSpecificOutputHookEventName::PostToolUse,
-                                            updated_mcp_tool_output: None,
-                                            updated_tool_output: None,
-                                        },
-                                    ),
-                                ),
+                                reason: Some(reason),
                                 ..Default::default()
                             },
                         )?;
@@ -602,7 +598,13 @@ pub(crate) fn run(
                     &mut store,
                     ex,
                     &intent,
-                    (HookAgent::Claude, &input.session_id, &input.tool_use_id),
+                    &PostEditCall {
+                        agent: HookAgent::Claude,
+                        session_id: &input.session_id,
+                        context: &context_window(&input.session_id, input.agent_id.as_deref()),
+                        tool_id: &input.tool_use_id,
+                        batch: false,
+                    },
                     is_write_tool && !intent.read_only && intent.direct_file.is_none(),
                 )?;
                 if let Some(reason) = outcome.block_reason {
@@ -652,11 +654,13 @@ pub(crate) fn run(
                     &mut store,
                     ex,
                     &batch,
-                    (
-                        HookAgent::Claude,
-                        &input.session_id,
-                        &serde_json::to_string(&operations)?,
-                    ),
+                    &PostEditCall {
+                        agent: HookAgent::Claude,
+                        session_id: &input.session_id,
+                        context: &context_window(&input.session_id, input.agent_id.as_deref()),
+                        tool_id: &serde_json::to_string(&operations)?,
+                        batch: true,
+                    },
                     inspect_unnamed,
                 )?;
                 if let Some(reason) = outcome.block_reason {
@@ -682,14 +686,20 @@ pub(crate) fn run(
             let input: PreCompactHookInput = parse(raw)?;
             if let Configured::Repo(repo) = configured(&input.cwd)? {
                 let mut store = Store::open(&repo.db_path)?;
-                clear_hook_seen(&mut store, &input.session_id)?;
+                clear_hook_seen(
+                    &mut store,
+                    &context_window(&input.session_id, input.agent_id.as_deref()),
+                )?;
             }
         }
         Action::PostCompact => {
             let input: PostCompactHookInput = parse(raw)?;
             if let Configured::Repo(repo) = configured(&input.cwd)? {
                 let mut store = Store::open(&repo.db_path)?;
-                clear_hook_seen(&mut store, &input.session_id)?;
+                clear_hook_seen(
+                    &mut store,
+                    &context_window(&input.session_id, input.agent_id.as_deref()),
+                )?;
             }
         }
         Action::CwdChanged => {

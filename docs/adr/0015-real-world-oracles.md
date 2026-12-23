@@ -4,9 +4,9 @@
 
 Accepted, 2026-12-11.
 
-## Code
+## Evidence
 
-`scripts/measure-oracle.mts`, `scripts/measure-language-oracles.mts`, `scripts/measure-history-oracle.mts`, `scripts/oracle-graph.mts`, `scripts/oracle-floors.mts`, `scripts/corpora.mts`, `scripts/codemap-queries.mts`, `scripts/pagerank-oracle.py`, `scripts/oracle-requirements.txt`
+These methods describe historical measurements, not a release checklist. [Inspector tests](../../tests/inspector.cases.mts) exercise the selected CLI. New performance or accuracy claims require new independent measurements.
 
 ## Context
 
@@ -16,7 +16,7 @@ The first oracle graded one target file of a single corpus and failed on nothing
 
 ### Corpora
 
-- `scripts/corpora.mts` owns the pinned polyglot corpora beside `grafana/grafana` (primary TypeScript + Go + Jest monorepo oracle and headless agent benchmark) and `microsoft/vscode` (large-scale TypeScript + Rust resource and differential-sync tier): `psf/requests` (Python, a CODEOWNERS file), `junegunn/fzf` (Go), `BurntSushi/ripgrep` (Rust) and `cli/cli` (Go, a CODEOWNERS file of 11 rules). Each is a full clone at a pinned commit in `target/bench/<name>`; a shallow clone or another commit is an error, because history and every figure depend on the commit.
+- The recorded polyglot runs used pinned corpora alongside `grafana/grafana` (primary TypeScript + Go + Jest monorepo oracle and headless agent benchmark) and `microsoft/vscode` (large-scale TypeScript + Rust resource and differential-sync tier): `psf/requests` (Python, a CODEOWNERS file), `junegunn/fzf` (Go), `BurntSushi/ripgrep` (Rust) and `cli/cli` (Go, a CODEOWNERS file of 11 rules). Each is a full clone at a pinned commit in `target/bench/<name>`; a shallow clone or another commit is an error, because history and every figure depend on the commit.
 - `cli/cli` requires Go 1.27 (`go.mod`), so its packages are not listed with the installed toolchain; `fzf` (Go 1.23) is the Go import corpus, and `cli/cli` serves history and CODEOWNERS, which need no Go toolchain.
 
 ### Oracles
@@ -24,7 +24,7 @@ The first oracle graded one target file of a single corpus and failed on nothing
 - TypeScript and JavaScript: the TypeScript compiler API, resolving through a host that sees only files inside the corpus. The corpus sits inside this repository, and an unrestricted host resolved `react` to this repository's `node_modules/@types/react` instead of the corpus's `node_modules/react`, which made 674 correct codemap edges look wrong.
 - Reference kinds come from the specifier's parent node: `import` (type-only through `phaseModifier`), `export ... from`, `import x = require()`, `require()` and AMD `define([...])` calls, `import()`, `import("x").T` and `declare module "x"`. A specifier in any other position stops the oracle, so a new form is classified before it is counted.
 - Python: `ruff analyze graph`, with and without `--type-checking-imports`, against codemap's `python` and `python_type` edges. Go: `go list -e -test -json` (`Imports`, `TestImports`, `XTestImports`) against codemap's `go` edges projected to package directories. Rust: `rust-analyzer symbols` for the kinds tree-sitter-rust's `tags.scm` defines.
-- PageRank: `networkx.pagerank` on the oracle's weighted graph with the corpus's `[pagerank]` values, in a venv pinned by `scripts/oracle-requirements.txt`.
+- PageRank: `networkx.pagerank` on the oracle's weighted graph with the corpus's `[pagerank]` values, in a pinned virtual environment.
 - History: code-maat 1.0.4 `coupling` and `main-dev-by-revs` on `git log HEAD --numstat --no-renames`. CODEOWNERS: `hmarr/codeowners` v1.2.1.
 
 ### What the oracles measure
@@ -35,12 +35,12 @@ The first oracle graded one target file of a single corpus and failed on nothing
 
 ### Incremental sync
 
-- `npm run bench:differential` checks out 20 consecutive first-parent commits of each corpus in two clones, runs `codemap index` in one and `codemap index --full` in the other after each commit, and fails on any row that differs. Every row of every index table counts, duplicates included, except row ids (each clone numbers its own rows), `files.mtime_ns` (each checkout writes its own times), `meta` keys ending in `_fingerprint` (change-detection caches built from modification times), `hook_seen` (agent session state) and the full-text tables (derived from `symbols`). Absolute paths become `<root>`, because the clones live in different folders. `npm run check:oracles` proves that the snapshot reports a deleted row, a duplicated row, a stale hash and a changed history count.
+- The differential check requires 20 consecutive first-parent commits of each corpus in two clones, `codemap index` in one and `codemap index --full` in the other after each commit, and a failure on any row that differs. Every row of every index table counts, duplicates included, except row ids (each clone numbers its own rows), `files.mtime_ns` (each checkout writes its own times), `meta` keys ending in `_fingerprint` (change-detection caches built from modification times), `hook_seen` (agent session state) and the full-text tables (derived from `symbols`). Absolute paths become `<root>`, because the clones live in different folders. The snapshot tests must detect a deleted row, a duplicated row, a stale hash and a changed history count.
 
 ### Independent MCP client
 
-- `npm run check:mcp-inspector` lists the tools of `codemap mcp` through the MCP Inspector CLI and calls each one, validating every result against its published output schema, because codemap's own tests use the same `rmcp` crate as the server. The MCP conformance suite tests only HTTP servers, so it does not apply to a stdio server.
+- The strict MCP Inspector check must list the tools of `codemap mcp` through the MCP Inspector CLI and call each one, validating every result against its published output schema, because codemap's own tests use the same `rmcp` crate as the server. The MCP conformance suite tests only HTTP servers, so it does not apply to a stdio server.
 
 ### Floors
 
-- `scripts/oracle-floors.mts` holds a floor for every metric each oracle measures, set to the measured value rounded down to three decimals. An oracle exits nonzero when a value falls below its floor, when a metric has no floor, and when a floor names a metric that is no longer measured. A fix that raises a value raises its floor in the same commit.
+- Every metric requires a floor set to the measured value rounded down to three decimals. An oracle exits nonzero when a value falls below its floor, when a metric has no floor, and when a floor names a metric that is no longer measured. A fix that raises a value raises its floor in the same commit.

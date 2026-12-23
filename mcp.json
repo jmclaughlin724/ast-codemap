@@ -3,7 +3,7 @@
   "mcpServers": {
     "ast-codemap": {
       "type": "stdio",
-      "command": "./scripts/codemap",
+      "command": "./claude/ast-codemap/scripts/codemap",
       "args": ["mcp"]
     }
   }

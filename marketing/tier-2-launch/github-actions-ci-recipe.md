@@ -35,17 +35,15 @@ permissions:
 jobs:
   diagnostics:
     name: Check import cycles, boundaries & broken refs
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Install ast-codemap (SHA-256 verified prebuilt binary)
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install ast-codemap
+        run: brew install jmclaughlin724/tap/ast-codemap
 
       - name: Run codemap diagnostics gate
         run: |

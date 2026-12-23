@@ -11,6 +11,10 @@ use crate::support::typescript;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
+use codemap::generated::claude_code_hooks::{
+    HookPermissionDecision, PreToolUseHookSpecificOutput, SyncHookJsonOutput,
+    SyncHookJsonOutputHookSpecificOutput,
+};
 use codemap::generated::claude_code_tools::FileWriteInput;
 use codemap::render::Diagnostics;
 use rmcp::model::JsonObject;
@@ -461,6 +465,25 @@ fn cli_check_and_mcp_check_edits_and_hook_evaluate_emit_lsp_diagnostics_and_hook
     Ok(())
 }
 
+fn publication_preflight(response: &ServerJsonRpcMessage) -> Result<PreToolUseHookSpecificOutput> {
+    let result = mcp_call_result(response)?;
+    if result.is_error == Some(true) {
+        bail!("publication preflight failed: {result:?}");
+    }
+    let output: SyncHookJsonOutput = serde_json::from_value(
+        result
+            .structured_content
+            .clone()
+            .ok_or_else(|| anyhow!("missing publication preflight output"))?,
+    )?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(pre)) =
+        output.hook_specific_output
+    else {
+        bail!("expected PreToolUse decision: {output:?}");
+    };
+    Ok(pre)
+}
+
 #[test]
 fn resident_hook_checks_the_final_ordered_publish_without_writing() -> Result<()> {
     let f = typescript()?;
@@ -520,17 +543,28 @@ fn resident_hook_checks_the_final_ordered_publish_without_writing() -> Result<()
                 mcp_call_tool_request(2, "hook_evaluate", args),
             ],
         )?;
-        let result = mcp_call_result(&responses[1])?;
-        let reply = serde_json::to_string(&result.structured_content)?;
-        let denied = reply.contains("\"deny\"");
+        let [_, response] = responses.as_slice() else {
+            bail!("expected initialization and publication replies");
+        };
+        let pre = publication_preflight(response)?;
+        let reason = pre
+            .permission_decision_reason
+            .as_deref()
+            .unwrap_or_default();
+        let denied = pre.permission_decision == Some(HookPermissionDecision::Deny);
         let matches = match outcome {
-            "context" => !denied && reply.contains("codemap context for src/db/query.ts"),
-            "deny" => denied && reply.contains("codemap/duplicate-symbol"),
-            "error" => denied && reply.contains("invalid edit payload"),
+            "context" => {
+                pre.permission_decision.is_none()
+                    && pre.additional_context.as_deref().is_some_and(|context| {
+                        context.contains("codemap context for src/db/query.ts")
+                    })
+            }
+            "deny" => denied && reason.contains("codemap/duplicate-symbol"),
+            "error" => denied && reason.contains("invalid edit payload"),
             _ => bail!("unexpected test outcome"),
         };
-        if !matches || result.is_error == Some(true) {
-            bail!("expected {outcome} for {last}, got {result:?}");
+        if !matches {
+            bail!("expected {outcome} for {last}, got {pre:?}");
         }
         if std::fs::read_to_string(root.join(file))? != original {
             bail!("preflight modified the file");
@@ -624,10 +658,14 @@ fn ordered_publish_rejects_invalid_scope_before_applying_edits() -> Result<()> {
         bail!("missing preflight replies");
     }
     for (reply, reason) in responses.iter().skip(1).zip(reasons) {
-        let result = mcp_call_result(reply)?;
-        let text = serde_json::to_string(&result.structured_content)?;
-        if result.is_error == Some(true) || !text.contains("\"deny\"") || !text.contains(reason) {
-            bail!("expected native refusal {reason}: {result:?}");
+        let pre = publication_preflight(reply)?;
+        if pre.permission_decision != Some(HookPermissionDecision::Deny)
+            || !pre
+                .permission_decision_reason
+                .as_deref()
+                .is_some_and(|message| message.contains(reason))
+        {
+            bail!("expected native refusal {reason}: {pre:?}");
         }
     }
     if original != crate::support::release::sha256_hex(&root.join(file))?

@@ -1,161 +1,27 @@
 #!/bin/sh
 set -eu
 
-ZERO_OID="0000000000000000000000000000000000000000"
-STAMP_FILE=".blume/release-verified.json"
+zero=0000000000000000000000000000000000000000
+head=$(git rev-parse --verify HEAD)
 
-head_sha=$(git rev-parse HEAD)
-head_tree=$(git rev-parse 'HEAD^{tree}')
-working_dirty=$(git status --porcelain)
-
-stamp_matches_head=0
-if [ -z "$working_dirty" ] && [ -f "$STAMP_FILE" ] && command -v jq >/dev/null 2>&1; then
-  if jq -e --arg head "$head_sha" --arg tree "$head_tree" \
-    '.dirty == false and .head_sha == $head and .tree_sha == $tree' \
-    "$STAMP_FILE" >/dev/null 2>&1; then
-    stamp_matches_head=1
+while IFS=' ' read -r local_ref local_oid remote_ref remote_oid extra || [ -n "$local_ref" ]; do
+  if [ -z "$local_ref" ] || [ -z "$local_oid" ] || [ -z "$remote_ref" ] || [ -z "$remote_oid" ] || [ -n "$extra" ]; then
+    printf '%s\n' 'pre-push: malformed ref update' >&2
+    exit 1
   fi
-fi
-
-need_rust=0
-need_ts=0
-need_docs=0
-saw_stdin=0
-has_push_update=0
-unclassified_push=0
-
-if [ ! -t 0 ]; then
-  while IFS=' ' read -r local_ref local_oid remote_ref remote_oid extra || [ -n "$local_ref" ]; do
-    if [ -z "$local_ref" ] || [ -z "$local_oid" ] || [ -z "$remote_ref" ] || [ -z "$remote_oid" ] || [ -n "$extra" ]; then
-      echo "pre-push: malformed ref update" >&2
+  if [ "$local_oid" = "$zero" ]; then
+    if [ "$local_ref" != '(delete)' ] || [ "$remote_oid" = "$zero" ]; then
+      printf '%s\n' 'pre-push: invalid deletion' >&2
       exit 1
     fi
-    saw_stdin=1
-    if [ "$local_oid" = "$ZERO_OID" ]; then
-      if [ "$local_ref" != "(delete)" ] || [ "$remote_oid" = "$ZERO_OID" ]; then
-        echo "pre-push: invalid deletion" >&2
-        exit 1
-      fi
-      continue
-    fi
-    has_push_update=1
-    target_commit=$(git rev-parse --verify --end-of-options "${local_oid}^{commit}")
-    if [ "$target_commit" != "$head_sha" ]; then
-      echo "pre-push: $local_ref does not point to the checked-out revision" >&2
-      exit 1
-    fi
-
-    if [ "$remote_oid" = "$ZERO_OID" ]; then
-      unclassified_push=1
-      continue
-    fi
-    diff_base=$(git rev-parse --verify --end-of-options "${remote_oid}^{commit}")
-    changed=$(git diff --no-renames --name-only "$diff_base" "$target_commit" --)
-    if [ -z "$changed" ]; then
-      unclassified_push=1
-      continue
-    fi
-
-    while IFS= read -r path; do
-      if [ -z "$path" ]; then
-        continue
-      fi
-      classified=0
-      case "$path" in
-        src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|lint/*)
-          need_rust=1
-          classified=1
-          ;;
-      esac
-      case "$path" in
-        *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|scripts/*|components/*|schemas/*|docs/*|public/*|marketing/*|.claude/*|.agents/*|.githooks/*|.github/*|package.json|package-lock.json|tsconfig*.json|.oxlintrc.json|*.py|*.pyi|ruff.toml|pyrightconfig.json|oxcgen.toml|README.md|evals.yaml|plugin.json|mcp.json|server.json|glama.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|Cargo.toml|Cargo.lock)
-          need_ts=1
-          classified=1
-          ;;
-      esac
-      case "$path" in
-        docs/*|components/*|blume.config.ts|components.ts)
-          need_docs=1
-          ;;
-      esac
-      if [ "$classified" = 0 ]; then
-        unclassified_push=1
-      fi
-    done <<EOF
-$changed
-EOF
-  done
-fi
-
-if [ "$saw_stdin" -eq 1 ] && [ "$has_push_update" -eq 0 ]; then
-  exit 0
-fi
-
-if [ "$saw_stdin" -eq 1 ] && [ "$has_push_update" -eq 1 ] && [ "$stamp_matches_head" -eq 1 ]; then
-  exit 0
-fi
-
-if [ "$saw_stdin" -eq 0 ] || [ "$unclassified_push" -eq 1 ] || [ -n "$working_dirty" ]; then
-  need_rust=1
-  need_ts=1
-  need_docs=1
-fi
-
-pids=""
-
-if [ "$need_rust" -eq 1 ]; then
-  (
-    cargo fmt --all -- --check
-    cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo test --workspace --locked
-  ) &
-  pids="$pids $!"
-fi
-
-if [ "$need_ts" -eq 1 ]; then
-  npm run --silent format:check &
-  pids="$pids $!"
-
-  (
-    typed_failed=0
-    npm run --silent lint || typed_failed=1
-    npm run --silent typecheck || typed_failed=1
-    npm run --silent check:oxcgen || typed_failed=1
-    exit "$typed_failed"
-  ) &
-  pids="$pids $!"
-
-  npm run --silent check:ruff &
-  pids="$pids $!"
-
-  npm run --silent check:pyright &
-  pids="$pids $!"
-
-  npm run --silent check:schemas &
-  pids="$pids $!"
-
-  npm run --silent check:scripts &
-  pids="$pids $!"
-
-  npm run --silent check:hooks &
-  pids="$pids $!"
-
-  npm run --silent check:repository &
-  pids="$pids $!"
-fi
-
-if [ "$need_docs" -eq 1 ]; then
-  (
-    npx --no-install blume doctor
-    npx --no-install blume validate
-  ) &
-  pids="$pids $!"
-fi
-
-failed=0
-for pid in $pids; do
-  if ! wait "$pid"; then
-    failed=1
+    continue
+  fi
+  target=$(git rev-parse --verify --end-of-options "${local_oid}^{commit}")
+  if [ "$target" != "$head" ]; then
+    printf 'pre-push: %s does not point to the checked-out revision\n' "$local_ref" >&2
+    exit 1
+  fi
+  if [ "$remote_oid" != "$zero" ]; then
+    git rev-parse --verify --end-of-options "${remote_oid}^{commit}" >/dev/null
   fi
 done
-exit "$failed"

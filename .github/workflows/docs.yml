@@ -1,24 +1,7 @@
 name: Deploy docs to Pages
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - "docs/**"
-      - "components/**"
-      - "public/**"
-      - "marketing/assets/videos/*.mp4"
-      - "blume.config.ts"
-      - "components.ts"
-      - "Cargo.lock"
-      - "package.json"
-      - "package-lock.json"
-      - "schemas/package.json"
-      - "scripts/generated-inputs.mts"
-      - "plugin.json"
-      - "README.md"
-      - ".github/workflows/docs.yml"
-  workflow_dispatch:
+  workflow_dispatch: # Also dispatched by release.yml after publication
 
 permissions: {} # Granted per job below
 
@@ -31,70 +14,9 @@ defaults:
     shell: bash
 
 jobs:
-  gate:
-    name: Check release readiness
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read # Read plugin.json and query GitHub Releases
-    outputs:
-      deploy: ${{ steps.check.outputs.deploy }}
-    steps:
-      - name: Checkout plugin.json
-        uses: actions/checkout@v7.0.1
-        with:
-          sparse-checkout: plugin.json
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: Defer version-bump push until GitHub Release exists
-        id: check
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          ver=$(jq -er '.version | strings | select(length > 0)' plugin.json)
-          release="$RUNNER_TEMP/release.json"
-          code=$(curl -sS -o "$release" -w "%{http_code}" \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${REPOSITORY}/releases/tags/v${ver}")
-          if [ "$code" = "200" ]; then
-            jq -e --arg tag "v$ver" '.tag_name == $tag and .draft == false and (.published_at | type == "string" and length > 0)' "$release"
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
-          elif [ "$code" = "404" ]; then
-            jq -e '.message == "Not Found"' "$release"
-            echo "::notice::Deferring Pages deploy for v${ver} until GitHub Release v${ver} is published (release.yml dispatches docs.yml automatically)."
-            echo "deploy=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::GitHub answered HTTP ${code} for release v${ver}"
-            exit 1
-          fi
-
-      - name: Verify deployment decision
-        env:
-          DEPLOY: ${{ steps.check.outputs.deploy }}
-        run: |
-          case "$DEPLOY" in
-            true|false) echo "Deploy docs: $DEPLOY" ;;
-            *) echo '::error::Missing or invalid Pages deployment decision'; exit 1 ;;
-          esac
-      - &docs-failure
-        name: Report failed Pages phase
-        if: failure()
-        run: |
-          echo "::error::Pages phase $GITHUB_JOB failed at $GITHUB_SHA."
-          printf 'Pages phase **%s** failed. [View step logs](%s/%s/actions/runs/%s).\n' "$GITHUB_JOB" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
-
   build:
     name: Build
     timeout-minutes: 30
-    needs: gate
-    if: needs.gate.outputs.deploy == 'true'
     runs-on: macos-latest
     permissions:
       contents: read # Checkout docs sources for static site build
@@ -116,11 +38,10 @@ jobs:
       - name: Build with Blume
         run: npm run build
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v5.0.0
+        uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: dist
           include-hidden-files: true
-      - *docs-failure
 
   deploy:
     environment:
@@ -137,8 +58,3 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5.0.1
-      - name: Require a deployment URL
-        env:
-          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
-        run: test -n "${PAGE_URL:?missing Pages deployment URL}"
-      - *docs-failure

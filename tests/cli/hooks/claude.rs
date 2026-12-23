@@ -15,7 +15,6 @@ use codemap::generated::claude_code_hooks::FileChangedHookInputEvent;
 use codemap::generated::claude_code_hooks::FileChangedHookInputHookEventName;
 use codemap::generated::claude_code_hooks::PostToolUseHookInput;
 use codemap::generated::claude_code_hooks::PostToolUseHookInputHookEventName;
-use codemap::generated::claude_code_hooks::PostToolUseHookSpecificOutputHookEventName;
 use codemap::generated::claude_code_hooks::PreToolUseHookSpecificOutputHookEventName;
 use codemap::generated::claude_code_hooks::SessionEndHookInput;
 use codemap::generated::claude_code_hooks::SessionEndHookInputHookEventName;
@@ -221,15 +220,10 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
     let out = f
         .claude_hook("post-edit", &input)?
         .ok_or_else(|| anyhow!("missing post-edit output"))?;
-    let Some(SyncHookJsonOutputHookSpecificOutput::PostToolUseHookSpecificOutput(post)) =
-        out.hook_specific_output
-    else {
-        bail!("expected PostToolUseHookSpecificOutput, got {out:?}");
-    };
-    if post.hook_event_name != PostToolUseHookSpecificOutputHookEventName::PostToolUse {
-        bail!("unexpected hookEventName: {:?}", post.hook_event_name);
+    if out.hook_specific_output.is_some() {
+        bail!("the block reason already reaches the model: {out:?}");
     }
-    let context = post.additional_context.as_deref().unwrap_or_default();
+    let context = out.reason.as_deref().unwrap_or_default();
     if !context.contains("src/ui/view.ts:3: import \"./nope\" does not resolve") {
         bail!("missing new problem in context: {context}");
     }
@@ -538,6 +532,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
         "git diff -U1 --output src/report",
     ] {
         read.tool_use_id = format!("write-{command}");
+        read.session_id = read.tool_use_id.clone();
         bash.command = command.into();
         read.tool_input = serde_json::to_value(&bash)?;
         if !post_edit(&read)?
@@ -550,6 +545,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     bash.command = "git diff --stat && sh ./change-files".into();
     read.tool_input = serde_json::to_value(&bash)?;
     read.tool_use_id = "status-and-mutation".into();
+    read.session_id = read.tool_use_id.clone();
     if !post_edit(&read)?
         .and_then(|reply| reply.reason)
         .is_some_and(|reason| reason.contains("cannot attribute"))
@@ -558,6 +554,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     }
     bash.command = "git status --short && sh ./change-files".into();
     read.tool_input = serde_json::to_value(&bash)?;
+    read.session_id = "short-status-and-mutation".into();
     if !post_edit(&read)?
         .and_then(|reply| reply.reason)
         .is_some_and(|reason| reason.contains("cannot attribute"))
@@ -577,6 +574,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     }
     read.tool_name = "mcp__other__create_issue".into();
     read.tool_use_id = "ambiguous-issue".into();
+    read.session_id = read.tool_use_id.clone();
     if !post_edit(&read)?
         .and_then(|reply| reply.reason)
         .is_some_and(|reason| reason.contains("cannot attribute"))
@@ -625,9 +623,22 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     if f.claude_hook("post-edit", &foreign)?.is_some() {
         bail!("a foreign event after delivery received the writer's finding");
     }
+    let compact = |session: &str| {
+        f.claude_hook(
+            "pre-compact",
+            &serde_json::json!({
+                "session_id": session, "transcript_path": "/t", "cwd": root,
+                "hook_event_name": "PreCompact", "trigger": "auto", "custom_instructions": null
+            }),
+        )
+    };
     opaque.tool_use_id = "next-turn".into();
+    if f.claude_hook("post-edit", &opaque)?.is_some() {
+        bail!("an unrelated operation repeated a delivered finding");
+    }
+    compact(&opaque.session_id)?;
     if f.claude_hook("post-edit", &opaque)?.is_none() {
-        bail!("a later turn lost the owner's unresolved finding");
+        bail!("a later context lost the owner's unresolved finding");
     }
 
     let mut replacement = input.clone();
@@ -672,6 +683,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
         bail!("writer-first delivery leaked to the control");
     }
     opaque.session_id = replacement.session_id;
+    compact(&opaque.session_id)?;
     if f.claude_hook("post-edit", &opaque)?.is_none() {
         bail!("the replacement writer lost the finding");
     }
@@ -721,6 +733,7 @@ fn post_edit_hooks_index_what_an_mcp_tool_wrote() -> Result<()> {
         transcript_path: codex_post_tool_use_input::NullableString(None),
         turn_id: "turn_1".to_string(),
         workspace_cwd: None,
+        workspace_roots: Vec::new(),
     };
     let antigravity = |name: &str| {
         serde_json::json!({
@@ -1122,6 +1135,241 @@ fn pre_edit_hook_emits_history_in_second_phase_once_history_arrives() -> Result<
     )?;
     if third.is_some() {
         bail!("phase 3 pre-edit should stay silent once history was reported: {third:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn prompt_context_reaches_a_session_once_and_ignores_prose_words() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let context = |action: &str, payload: serde_json::Value| -> Result<String> {
+        let reply = f.claude_hook(action, &payload)?;
+        Ok(reply
+            .and_then(|out| out.hook_specific_output)
+            .and_then(|specific| match specific {
+                SyncHookJsonOutputHookSpecificOutput::UserPromptSubmitHookSpecificOutput(o) => {
+                    o.additional_context
+                }
+                SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(o) => {
+                    o.additional_context
+                }
+                _ => None,
+            })
+            .unwrap_or_default())
+    };
+    let prompt = "Query src/a.ts and Twice check useA";
+    let submit = |session: &str| {
+        serde_json::json!({
+            "session_id": session, "transcript_path": "/t", "cwd": root,
+            "hook_event_name": "UserPromptSubmit", "prompt": prompt
+        })
+    };
+    let delegate = |session: &str| {
+        serde_json::json!({
+            "session_id": session, "transcript_path": "/t", "cwd": root,
+            "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": "u1",
+            "tool_input": {"description": "inspect", "prompt": prompt}
+        })
+    };
+    let first = context("user-prompt-submit", submit("s1"))?;
+    if !first.contains("codemap context for src/a.ts:") || !first.contains("`useA` -> src/b.ts") {
+        bail!("missing path or symbol context: {first}");
+    }
+    if first.contains("`twice`") || first.contains("`query`") {
+        bail!("capitalized prose matched an exported symbol: {first}");
+    }
+    for (action, payload) in [
+        ("user-prompt-submit", submit("s1")),
+        ("pre-edit", delegate("s1")),
+    ] {
+        let repeat = context(action, payload)?;
+        if !repeat.is_empty() {
+            bail!("{action} repeated context already delivered to the session: {repeat}");
+        }
+    }
+    let other = context("pre-edit", delegate("s2"))?;
+    if !other.contains("codemap context for src/a.ts:") || !other.contains("`useA` -> src/b.ts") {
+        bail!("another session must receive its own context: {other}");
+    }
+    f.claude_hook(
+        "pre-compact",
+        &serde_json::json!({
+            "session_id": "s1", "transcript_path": "/t", "cwd": root,
+            "hook_event_name": "PreCompact", "trigger": "auto", "custom_instructions": null
+        }),
+    )?;
+    let after = context("pre-edit", delegate("s1"))?;
+    if !after.contains("codemap context for src/a.ts:") || !after.contains("`useA` -> src/b.ts") {
+        bail!("compaction must allow the context to be delivered again: {after}");
+    }
+    Ok(())
+}
+
+#[test]
+fn size_advisory_reaches_a_session_once_until_it_changes() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let source = |lines: usize| {
+        format!(
+            "export function long(): number {{\n  let n = 0;\n{}  return n;\n}}\n",
+            "  n += 1;\n".repeat(lines)
+        )
+    };
+    let advisory = |content: &str| -> Result<String> {
+        let reply = f.claude_hook(
+            "pre-edit",
+            &serde_json::json!({
+                "session_id": "s1", "transcript_path": "/t", "cwd": root,
+                "hook_event_name": "PreToolUse", "tool_name": "Write", "tool_use_id": "u1",
+                "tool_input": {"file_path": root.join("src/long.ts"), "content": content}
+            }),
+        )?;
+        let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(pre)) =
+            reply.and_then(|out| out.hook_specific_output)
+        else {
+            return Ok(String::new());
+        };
+        if pre.permission_decision.is_some() {
+            bail!(
+                "advisory must not deny: {:?}",
+                pre.permission_decision_reason
+            );
+        }
+        Ok(pre.additional_context.unwrap_or_default())
+    };
+    let first = advisory(&source(120))?;
+    if !first.contains("advisory src/long.ts") || !first.contains("long functions: long:1") {
+        bail!("missing size advisory: {first}");
+    }
+    let repeat = advisory(&source(120))?;
+    if repeat.contains("advisory") {
+        bail!("unchanged advisory repeated in the same session: {repeat}");
+    }
+    let grown = advisory(&source(130))?;
+    if !grown.contains("advisory src/long.ts") {
+        bail!("changed advisory must be delivered: {grown}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pending_finding_reaches_each_context_once_until_it_is_resolved() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let broken = "import { n } from \"./nope\";\nexport const fresh = [n];\n";
+    let bash = serde_json::json!({"command": "sh ./generate"});
+    let deliver = |action: &str, agent: Option<&str>| -> Result<String> {
+        let mut event = serde_json::json!({
+            "session_id": "s1", "transcript_path": "/t", "cwd": root
+        });
+        if let Some(agent) = agent {
+            event["agent_id"] = agent.into();
+        }
+        match action {
+            "post-edit" => {
+                event["hook_event_name"] = "PostToolUse".into();
+                event["tool_name"] = "Bash".into();
+                event["tool_input"] = bash.clone();
+                event["tool_response"] = serde_json::json!({});
+                event["tool_use_id"] = "u1".into();
+            }
+            "post-tool-use-failure" => {
+                event["hook_event_name"] = "PostToolUseFailure".into();
+                event["tool_name"] = "mcp__other__lookup".into();
+                event["tool_input"] = serde_json::json!({});
+                event["error"] = "not found".into();
+                event["tool_use_id"] = "u2".into();
+            }
+            "post-tool-batch" => {
+                event["hook_event_name"] = "PostToolBatch".into();
+                event["tool_calls"] = serde_json::json!([
+                    {"tool_name": "Bash", "tool_input": bash, "tool_use_id": "u1"}
+                ]);
+            }
+            other => bail!("unexpected action {other}"),
+        }
+        Ok(match f.claude_hook(action, &event)? {
+            Some(reply) => serde_json::to_string(&reply)?,
+            None => String::new(),
+        })
+    };
+    f.write("src/fresh.ts", broken)?;
+    let first = deliver("post-edit", None)?;
+    if first.matches("./nope").count() != 1 {
+        bail!("expected one copy of the finding: {first}");
+    }
+    for action in ["post-tool-batch", "post-edit", "post-tool-use-failure"] {
+        let repeat = deliver(action, None)?;
+        if !repeat.is_empty() {
+            bail!("{action} repeated a delivered finding: {repeat}");
+        }
+    }
+    if !deliver("post-tool-batch", Some("a1"))?.contains("./nope") {
+        bail!("a subagent did not receive the finding in its own context");
+    }
+    if !deliver("post-edit", Some("a1"))?.is_empty() {
+        bail!("the subagent received the finding twice");
+    }
+    f.claude_hook(
+        "pre-compact",
+        &serde_json::json!({
+            "session_id": "s1", "agent_id": "a1", "transcript_path": "/t", "cwd": root,
+            "hook_event_name": "PreCompact", "trigger": "auto", "custom_instructions": null
+        }),
+    )?;
+    if !deliver("post-edit", None)?.is_empty() {
+        bail!("compacting a subagent cleared its parent's delivery state");
+    }
+    if !deliver("post-edit", Some("a1"))?.contains("./nope") {
+        bail!("compaction must allow the finding to be delivered again");
+    }
+    f.write("src/fresh.ts", &format!("{broken}export const more = 1;\n"))?;
+    if !deliver("post-edit", None)?.contains("./nope") {
+        bail!("rewriting the file kept its finding without a report");
+    }
+    f.write("src/fresh.ts", "export const fresh = 1;\n")?;
+    if !deliver("post-edit", None)?.is_empty() {
+        bail!("a resolved finding was reported");
+    }
+    f.write("src/fresh.ts", broken)?;
+    if !deliver("post-edit", None)?.contains("./nope") {
+        bail!("a reintroduced finding was hidden by its earlier delivery");
+    }
+    Ok(())
+}
+
+#[test]
+fn copying_a_directory_is_allowed_and_its_files_are_checked_afterwards() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let outside = tempfile::tempdir()?;
+    let source = outside.path().join("lib");
+    std::fs::create_dir(&source)?;
+    let broken = "import { n } from \"./nope\";\nexport const copied = [n];\n";
+    std::fs::write(source.join("copied.ts"), broken)?;
+    let mut event = serde_json::json!({
+        "session_id": "s1", "transcript_path": "/t", "cwd": root,
+        "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "u1",
+        "tool_input": {"command": format!("cp -R {} src/lib", source.display())}
+    });
+    if let Some(reply) = f.claude_hook("pre-edit", &event)?
+        && serde_json::to_string(&reply)?.contains("deny")
+    {
+        bail!("a directory copy was denied: {reply:?}");
+    }
+    f.write("src/lib/copied.ts", broken)?;
+    event["hook_event_name"] = "PostToolUse".into();
+    event["tool_response"] = serde_json::json!({});
+    let Some(reply) = f.claude_hook("post-edit", &event)? else {
+        bail!("the copied file was not checked");
+    };
+    if !serde_json::to_string(&reply)?.contains("./nope") {
+        bail!("the copied file's finding is missing: {reply:?}");
     }
     Ok(())
 }

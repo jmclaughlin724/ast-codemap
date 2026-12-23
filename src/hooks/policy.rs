@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tower_lsp_server::gen_lsp_types::Diagnostic;
@@ -31,6 +31,14 @@ pub struct PreEditOutcome {
     pub deny_reason: Option<String>,
     pub context: Option<String>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+pub struct PostEditCall<'a> {
+    pub agent: HookAgent,
+    pub session_id: &'a str,
+    pub context: &'a str,
+    pub tool_id: &'a str,
+    pub batch: bool,
 }
 
 pub struct PostEditOutcome {
@@ -182,18 +190,6 @@ fn format_divert_context(findings: &[ProposedFinding]) -> Option<String> {
                     cycle.join(" -> ")
                 ));
             }
-            FindingKind::UnresolvedImport { specifier } => {
-                lines.push(format!(
-                    "Import {specifier:?} in {}:{} does not resolve to an indexed file; verify the target path or create the target module first.",
-                    finding.path, finding.line
-                ));
-            }
-            FindingKind::ParseError { reason } => {
-                lines.push(format!(
-                    "Proposed file {}:{} failed AST parsing ({reason}); fix the syntax before writing.",
-                    finding.path, finding.line
-                ));
-            }
             FindingKind::IndirectImport {
                 name,
                 target,
@@ -217,7 +213,9 @@ fn format_divert_context(findings: &[ProposedFinding]) -> Option<String> {
                     finding.path, finding.line
                 ));
             }
-            FindingKind::TypeAssertion { .. } => {}
+            FindingKind::UnresolvedImport { .. }
+            | FindingKind::ParseError { .. }
+            | FindingKind::TypeAssertion { .. } => {}
             FindingKind::Alias { owners, .. } => {
                 for owner in owners {
                     lines.push(format!("- {}", format_owner_related(owner)));
@@ -585,7 +583,14 @@ pub fn evaluate_pre_edit(
     }
 
     let mut notes = pre_edit_notes_batch(repo, store, session_id, &intent.targets, readonly)?;
-    notes.extend(reviews);
+    let reviews = reviews
+        .into_iter()
+        .map(|review| {
+            let key = format!("/review/{}", blake3::hash(review.as_bytes()).to_hex());
+            (key, vec![review])
+        })
+        .collect();
+    notes.extend(first_delivery(store, session_id, readonly, reviews)?);
     let context = (!notes.is_empty()).then(|| bounded_text(&notes.join("\n"), CONTEXT_LIMIT));
     Ok(PreEditOutcome {
         deny_reason: None,
@@ -594,12 +599,57 @@ pub fn evaluate_pre_edit(
     })
 }
 
+fn delivered_findings(
+    store: &mut Store,
+    context: &str,
+    live: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    let (kept, resolved): (BTreeSet<_>, BTreeSet<_>) = store
+        .conn()
+        .prepare("SELECT path FROM hook_seen WHERE session_id = ?1 AND path GLOB '/finding/*'")?
+        .query_map([context], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .partition(|key| {
+            key.strip_prefix("/finding/")
+                .and_then(|rest| rest.split_once('/'))
+                .is_some_and(|(_, id)| live.contains(id))
+        });
+    if !resolved.is_empty() {
+        store.write(|tx| {
+            for key in &resolved {
+                tx.execute(
+                    "DELETE FROM hook_seen WHERE session_id = ?1 AND path = ?2",
+                    params![context, key],
+                )?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(kept)
+}
+
+fn finding_key(conn: &Connection, finding: &ProposedFinding) -> Result<String> {
+    let content: Option<String> = conn
+        .query_row(
+            "SELECT lower(hex(hash)) FROM files WHERE path = ?1",
+            [&finding.path],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(format!(
+        "/finding/{}/{}",
+        content.unwrap_or_default(),
+        finding.identity()
+    ))
+}
+
 pub fn evaluate_post_edit(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
     intent: &WriteIntent,
-    (agent, session_id, tool_id): (HookAgent, &str, &str),
+    call: &PostEditCall<'_>,
     inspect_unnamed: bool,
 ) -> Result<PostEditOutcome> {
     let mut named = BTreeSet::new();
@@ -620,14 +670,13 @@ pub fn evaluate_post_edit(
     let mut receipts = BTreeMap::new();
     crate::store::load_finding_receipts(store.conn(), &mut receipts)?;
     receipts.retain(|path, _| pending.contains_key(path));
-    let session = serde_json::to_string(&(agent, session_id))?;
+    let session = serde_json::to_string(&(call.agent, call.session_id))?;
     let mut expected = HashMap::new();
     for (file, content) in &intent.proposed_contents {
         if let Some(path) = repo.relative_or_uncreated(file)? {
             expected.insert(path, <[u8; 32]>::from(Sha256::digest(content.as_bytes())));
         }
     }
-    let mut ambiguous = false;
     let mut conflict = false;
     let mut inspect_list: Vec<String> = named.iter().cloned().collect();
     inspect_list.extend(
@@ -641,7 +690,15 @@ pub fn evaluate_post_edit(
             .cloned(),
     );
     let after = inventory::analyze_working_tree_paths(repo, store.conn(), ex, &inspect_list)?;
+    let live: BTreeSet<String> = pending
+        .values()
+        .flatten()
+        .cloned()
+        .chain(after.iter().map(ProposedFinding::identity))
+        .collect();
+    let delivered = delivered_findings(store, call.context, &live)?;
     let mut filtered = Vec::new();
+    let mut unclaimed = BTreeSet::new();
     let mut verified = HashMap::new();
     for finding in after {
         let direct = named.contains(&finding.path);
@@ -705,16 +762,20 @@ pub fn evaluate_post_edit(
                 }
             } else if named.contains(path)
                 && expected.contains_key(path)
-                && !session_id.trim().is_empty()
-                && !tool_id.trim().is_empty()
+                && !call.session_id.trim().is_empty()
+                && !call.tool_id.trim().is_empty()
             {
-                receipts.insert(path.clone(), (*digest, session.clone(), tool_id.into()));
+                receipts.insert(
+                    path.clone(),
+                    (*digest, session.clone(), call.tool_id.into()),
+                );
             } else {
-                ambiguous = true;
+                unclaimed.insert(id);
             }
-            filtered.push(finding);
+            let explicit = !call.batch && (direct || named.contains(path));
+            filtered.push((finding, explicit));
         } else if always_reported {
-            filtered.push(finding);
+            filtered.push((finding, !call.batch));
         }
     }
 
@@ -725,12 +786,26 @@ pub fn evaluate_post_edit(
         });
     }
 
+    let mut keys = Vec::new();
+    let mut fresh = Vec::new();
+    for (finding, explicit) in filtered {
+        let key = finding_key(store.conn(), &finding)?;
+        if explicit || call.context.is_empty() || !delivered.contains(&key) {
+            keys.push((key, finding.message()));
+            fresh.push(finding);
+        }
+    }
+    let filtered = fresh;
+
     let empty_texts = HashMap::new();
     let diagnostics = findings_to_lsp_diagnostics(repo, &filtered, &empty_texts)?;
     let summary = format_findings_summary(
         if conflict {
             "codemap cannot attribute the current bytes to this operation. The content changed before verification. Findings remain pending."
-        } else if ambiguous {
+        } else if filtered
+            .iter()
+            .any(|finding| unclaimed.contains(&finding.identity()))
+        {
             "codemap cannot attribute this opaque operation to a verified path. Unclaimed findings remain pending:"
         } else {
             "codemap post-edit verification found problems:"
@@ -751,8 +826,23 @@ pub fn evaluate_post_edit(
         {
             anyhow::bail!("finding receipts changed during post-edit verification");
         }
-        crate::store::save_finding_receipts(tx, &receipts)
+        crate::store::save_finding_receipts(tx, &receipts)?;
+        for (key, message) in &keys {
+            if !call.context.is_empty() && combined.contains(message) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO hook_seen(session_id, path) VALUES (?1, ?2)",
+                    params![call.context, key],
+                )?;
+            }
+        }
+        Ok(())
     })?;
+    if filtered.is_empty() && !conflict {
+        return Ok(PostEditOutcome {
+            block_reason: None,
+            diagnostics: Vec::new(),
+        });
+    }
     Ok(PostEditOutcome {
         block_reason: Some(combined),
         diagnostics,
@@ -812,6 +902,28 @@ pub fn referenced_repo_files(repo: &Repo, store: &Store, prompt: &str) -> Result
     Ok(super::dedup_paths(candidates))
 }
 
+fn first_delivery(
+    store: &mut Store,
+    session_id: &str,
+    readonly: bool,
+    notes: Vec<(String, Vec<String>)>,
+) -> Result<Vec<String>> {
+    if readonly || notes.is_empty() {
+        return Ok(notes.into_iter().flat_map(|(_, lines)| lines).collect());
+    }
+    store.write(|tx| {
+        let mut claim =
+            tx.prepare("INSERT OR IGNORE INTO hook_seen(session_id, path) VALUES (?1, ?2)")?;
+        let mut fresh = Vec::new();
+        for (key, lines) in notes {
+            if claim.execute(params![session_id, key])? > 0 {
+                fresh.extend(lines);
+            }
+        }
+        Ok(fresh)
+    })
+}
+
 fn referenced_symbol_tokens(prompt: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut seen = BTreeSet::new();
@@ -820,7 +932,10 @@ fn referenced_symbol_tokens(prompt: &str) -> Vec<String> {
             continue;
         }
         let has_code_shape = raw_tok.contains('_')
-            || (raw_tok.chars().any(char::is_lowercase) && raw_tok.chars().any(char::is_uppercase));
+            || raw_tok
+                .as_bytes()
+                .windows(2)
+                .any(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase());
         if !has_code_shape {
             continue;
         }
@@ -850,38 +965,46 @@ pub fn evaluate_prompt_context(
     if indexed_count == 0 {
         inventory::sync(repo, store, ex)?;
     }
+    let readonly = store.conn().is_readonly(rusqlite::MAIN_DB)?;
     let mut parts = Vec::new();
     let files = referenced_repo_files(repo, store, prompt)?;
     if !files.is_empty() {
         parts.extend(pre_edit_notes_batch(
-            repo, store, session_id, &files, false,
+            repo, store, session_id, &files, readonly,
         )?);
     }
     let sym_tokens = referenced_symbol_tokens(prompt);
     if !sym_tokens.is_empty() {
-        let mut sym_lines = Vec::new();
-        let mut stmt = store.conn().prepare(
-            "SELECT f.path, s.line, s.name, s.kind, s.signature
-             FROM symbols s
-             JOIN files f ON f.id = s.file_id
-             WHERE s.name = ?1 COLLATE NOCASE
-               AND s.exported = 1
-               AND s.test_only = 0
-               AND f.generated = 0
-             ORDER BY f.path, s.line
-             LIMIT 5",
-        )?;
-        for tok in &sym_tokens {
-            let mut rows = stmt.query([tok])?;
-            while let Some(r) = rows.next()? {
-                let path: String = r.get(0)?;
-                let line: u32 = r.get(1)?;
-                let name: String = r.get(2)?;
-                let kind: String = r.get(3)?;
-                let sig: String = r.get(4)?;
-                sym_lines.push(format!("- {kind} `{name}` -> {path}:{line} (`{sig}`)"));
+        let mut owners = Vec::new();
+        {
+            let mut stmt = store.conn().prepare(
+                "SELECT f.path, s.line, s.name, s.kind, s.signature
+                 FROM symbols s
+                 JOIN files f ON f.id = s.file_id
+                 WHERE s.name = ?1
+                   AND s.exported = 1
+                   AND s.test_only = 0
+                   AND f.generated = 0
+                 ORDER BY f.path, s.line
+                 LIMIT 5",
+            )?;
+            for tok in &sym_tokens {
+                let mut lines = Vec::new();
+                let mut rows = stmt.query([tok])?;
+                while let Some(r) = rows.next()? {
+                    let path: String = r.get(0)?;
+                    let line: u32 = r.get(1)?;
+                    let name: String = r.get(2)?;
+                    let kind: String = r.get(3)?;
+                    let sig: String = r.get(4)?;
+                    lines.push(format!("- {kind} `{name}` -> {path}:{line} (`{sig}`)"));
+                }
+                if !lines.is_empty() {
+                    owners.push((format!("/symbol/{tok}"), lines));
+                }
             }
         }
+        let sym_lines = first_delivery(store, session_id, readonly, owners)?;
         if !sym_lines.is_empty() {
             parts.push(bounded(
                 std::iter::once(
@@ -919,6 +1042,7 @@ pub fn evaluate_non_write_pre_tool(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
+    session_id: &str,
     tool_name: &str,
     tool_input: &serde_json::Value,
 ) -> Result<Option<String>> {
@@ -996,7 +1120,7 @@ pub fn evaluate_non_write_pre_tool(
         "Agent" => {
             let decoded: crate::generated::claude_code_tools::AgentInput =
                 serde_json::from_value(tool_input.clone())?;
-            evaluate_prompt_context(repo, store, ex, "agent-delegate", &decoded.prompt)
+            evaluate_prompt_context(repo, store, ex, session_id, &decoded.prompt)
         }
         "AskUserQuestion" => {
             let decoded: crate::generated::claude_code_tools::AskUserQuestionInput =
@@ -1010,13 +1134,7 @@ pub fn evaluate_non_write_pre_tool(
                     prompt_parts.push(opt.description.as_str());
                 }
             }
-            evaluate_prompt_context(
-                repo,
-                store,
-                ex,
-                "ask-user-question",
-                &prompt_parts.join("\n"),
-            )
+            evaluate_prompt_context(repo, store, ex, session_id, &prompt_parts.join("\n"))
         }
         "Workflow" => {
             let decoded: crate::generated::claude_code_tools::WorkflowInput =
@@ -1031,7 +1149,7 @@ pub fn evaluate_non_write_pre_tool(
             if let Some(script) = decoded.script.as_deref() {
                 prompt_parts.push(script);
             }
-            evaluate_prompt_context(repo, store, ex, "workflow", &prompt_parts.join("\n"))
+            evaluate_prompt_context(repo, store, ex, session_id, &prompt_parts.join("\n"))
         }
         "spawn_agent" => {
             let decoded: crate::generated::codex_tools::CodexSpawnAgentToolInput =
@@ -1044,11 +1162,13 @@ pub fn evaluate_non_write_pre_tool(
                 prompt_parts.push(msg);
             }
             for item in &decoded.items {
-                if let Some(text) = item.text.as_deref() {
+                if item.type_ == "text"
+                    && let Some(text) = item.text.as_deref()
+                {
                     prompt_parts.push(text);
                 }
             }
-            evaluate_prompt_context(repo, store, ex, "spawn-agent", &prompt_parts.join("\n"))
+            evaluate_prompt_context(repo, store, ex, session_id, &prompt_parts.join("\n"))
         }
         "search_files" => {
             let decoded: crate::generated::hermes_hooks::HermesSearchFilesArgs =
@@ -1131,13 +1251,7 @@ pub fn evaluate_non_write_pre_tool(
                     prompt_parts.push(context);
                 }
             }
-            evaluate_prompt_context(repo, store, ex, "delegate-task", &prompt_parts.join("\n"))
-        }
-        "invoke_subagent" => {
-            let decoded: crate::generated::antigravity_hooks::AntigravityInvokeSubagentArgs =
-                serde_json::from_value(tool_input.clone())?;
-            let prompt = format!("{}\n{}", decoded.role, decoded.prompt);
-            evaluate_prompt_context(repo, store, ex, "invoke-subagent", &prompt)
+            evaluate_prompt_context(repo, store, ex, session_id, &prompt_parts.join("\n"))
         }
         "ExitPlanMode" => {
             let dirty = match repo.open_git()? {

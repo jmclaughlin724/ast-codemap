@@ -32,8 +32,8 @@ use super::{
     },
     bounded_text, clear_hook_seen, configured, is_config_file, parse,
     policy::{
-        evaluate_invalid_config_pre_edit, evaluate_non_write_pre_tool, evaluate_post_edit,
-        evaluate_pre_edit, evaluate_prompt_context, session_start_summary,
+        PostEditCall, evaluate_invalid_config_pre_edit, evaluate_post_edit, evaluate_pre_edit,
+        evaluate_prompt_context, session_start_summary,
     },
     write_intent::{IntentProblem, WriteIntent, antigravity_write_intent},
 };
@@ -596,12 +596,18 @@ fn antigravity_pre_edit(raw: &str, ex: &Extractors) -> Result<AntigravityPreTool
         ));
     }
     if input.tool_call.name == "invoke_subagent" {
-        let args_value = serde_json::Value::Object(input.tool_call.args);
-        let decoded: AntigravityInvokeSubagentArgs = serde_json::from_value(args_value.clone())
-            .context("parsing invoke_subagent tool arguments")?;
-        if decoded.type_name.trim().is_empty() {
+        let decoded: AntigravityInvokeSubagentArgs =
+            serde_json::from_value(serde_json::Value::Object(input.tool_call.args))
+                .context("parsing invoke_subagent tool arguments")?;
+        if decoded.subagents.is_empty()
+            || decoded.subagents.iter().any(|agent| {
+                agent.type_name.trim().is_empty()
+                    || agent.role.trim().is_empty()
+                    || agent.prompt.trim().is_empty()
+            })
+        {
             return Ok(deny_output(
-                "codemap: invoke_subagent TypeName must not be empty".to_string(),
+                "codemap: invoke_subagent requires nonempty Subagents with TypeName, Role and Prompt".to_string(),
             ));
         }
         let Some(active_cwd) = resolution.active_cwd() else {
@@ -614,13 +620,20 @@ fn antigravity_pre_edit(raw: &str, ex: &Extractors) -> Result<AntigravityPreTool
             ))),
             Configured::Repo(repo) => {
                 let mut store = Store::open(&repo.db_path)?;
-                if let Some(note) = evaluate_non_write_pre_tool(
-                    &repo,
-                    &mut store,
-                    ex,
-                    &input.tool_call.name,
-                    &args_value,
-                )? {
+                let prompt = decoded
+                    .subagents
+                    .iter()
+                    .flat_map(|agent| [agent.role.as_str(), agent.prompt.as_str()])
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let session_id = input
+                    .conversation_id
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("default");
+                if let Some(note) =
+                    evaluate_prompt_context(&repo, &mut store, ex, session_id, &prompt)?
+                {
                     queue_diagnostic(
                         input.artifact_directory_path.as_deref(),
                         input.conversation_id.as_deref(),
@@ -894,16 +907,19 @@ fn antigravity_post_edit(raw: &str, ex: &Extractors) -> Result<Option<String>> {
     }
     for (repo, bucket) in &groups.repos {
         let mut store = Store::open(&repo.db_path)?;
+        let session_id = input.conversation_id.as_deref().unwrap_or("");
         let outcome = evaluate_post_edit(
             repo,
             &mut store,
             ex,
             bucket,
-            (
-                HookAgent::Antigravity,
-                input.conversation_id.as_deref().unwrap_or(""),
-                &input.tool_call.id,
-            ),
+            &PostEditCall {
+                agent: HookAgent::Antigravity,
+                session_id,
+                context: session_id,
+                tool_id: &input.tool_call.id,
+                batch: false,
+            },
             !intent.read_only && intent.direct_file.is_none(),
         )?;
         if let Some(text) = outcome.block_reason {

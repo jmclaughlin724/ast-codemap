@@ -1,6 +1,4 @@
-import { defineComponents } from "blume";
-
-export default defineComponents({
+export default {
   layout: {
     Logo: "./components/Logo.astro",
     Footer: "./components/Footer.astro",
@@ -22,4 +20,4 @@ export default defineComponents({
     EnvironmentTable: "./components/EnvironmentTable.astro",
     AgentSetupPrompt: "./components/AgentSetupPrompt.astro",
   },
-});
+};

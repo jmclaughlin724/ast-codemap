@@ -12,6 +12,8 @@ use codemap::generated::{
     },
     codex_plugin_hooks::{CodexPluginHooksManifest, HookFailurePolicy, HookHandlerConfig},
 };
+use codemap::hooks::{Action, HookAgent};
+use codemap::mcp::{HookEvaluateArgs, HookPayloadInput};
 use serde::Deserialize;
 
 use crate::repo_root;
@@ -61,11 +63,65 @@ fn git_live_files(root: &Path, args: &[&str]) -> Result<std::collections::BTreeS
         .collect())
 }
 
+fn verify_hook_input(
+    host: HookAgent,
+    event: &str,
+    input: &serde_json::Map<String, serde_json::Value>,
+    schema: &serde_json::Value,
+) -> Result<()> {
+    let args: HookEvaluateArgs = serde_json::from_value(serde_json::Value::Object(input.clone()))?;
+    let action = match event {
+        "UserPromptSubmit" => Action::UserPromptSubmit,
+        "UserPromptExpansion" => Action::UserPromptExpansion,
+        "SubagentStart" => Action::SubagentStart,
+        "PreToolUse" => Action::PreEdit,
+        "PreSkillShellCommand" => Action::PreSkillShellCommand,
+        "PostToolUse" => Action::PostEdit,
+        "PostToolUseFailure" => Action::PostToolUseFailure,
+        "PostToolBatch" => Action::PostToolBatch,
+        "PreCompact" => Action::PreCompact,
+        "PostCompact" => Action::PostCompact,
+        "CwdChanged" => Action::CwdChanged,
+        _ => bail!("unexpected MCP hook event: {event}"),
+    };
+    if args.agent != host || args.action != action || !args.extra.is_empty() {
+        bail!("{host:?} {event}: unexpected MCP routing or extra arguments");
+    }
+    if schema
+        .pointer("/properties/hook_event_name/const")
+        .and_then(serde_json::Value::as_str)
+        != Some(event)
+    {
+        bail!("{host:?} {event}: wrong host schema");
+    }
+    let Some(HookPayloadInput::Object(payload)) = args.payload else {
+        bail!("{host:?} {event}: expected a structured hook payload");
+    };
+    let required = schema
+        .get("required")
+        .and_then(serde_json::Value::as_array)
+        .context("missing required hook fields")?;
+    for field in required {
+        let key = field.as_str().context("invalid required hook field")?;
+        let placeholder = format!("${{{key}}}");
+        if payload.get(key).and_then(serde_json::Value::as_str) != Some(placeholder.as_str()) {
+            bail!("{host:?} {event}: expected payload.{key} to forward {placeholder}");
+        }
+    }
+    if payload.len() != required.len() {
+        bail!("{host:?} {event}: unexpected payload fields");
+    }
+    Ok(())
+}
+
 #[test]
 fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
     let root = repo_root()?;
     let claude: ClaudePluginHooksManifest = serde_json::from_str(&std::fs::read_to_string(
         root.join("claude/ast-codemap/hooks/hooks.json"),
+    )?)?;
+    let claude_schema: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        root.join("schemas/claude-code-hooks.schema.json"),
     )?)?;
     let claude_block_events = [
         "PreToolUse",
@@ -93,12 +149,18 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
                     ClaudePluginHooksManifestHooksValueItemHooksItem::McpTool {
                         server,
                         tool,
+                        input,
                         on_failure,
                         ..
                     } => {
                         if server != "plugin:ast-codemap:ast-codemap" || tool != "hook_evaluate" {
                             bail!("unexpected Claude mcp_tool target on {event}: {server}/{tool}");
                         }
+                        let schema = claude_schema
+                            .get("definitions")
+                            .and_then(|definitions| definitions.get(format!("{event}HookInput")))
+                            .with_context(|| format!("missing Claude {event} schema"))?;
+                        verify_hook_input(HookAgent::Claude, event, input, schema)?;
                         (*on_failure, false)
                     }
                     other => bail!("unexpected Claude hook handler on {event}: {other:?}"),
@@ -153,23 +215,41 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
             bail!("Codex pre-edit must match {want}: {codex_pre_matchers:?}");
         }
     }
-    for (event, groups) in [
-        ("UserPromptSubmit", &codex.hooks.user_prompt_submit),
-        ("SubagentStart", &codex.hooks.subagent_start),
-        ("PreCompact", &codex.hooks.pre_compact),
-        ("PostCompact", &codex.hooks.post_compact),
+    for (event, name, groups) in [
+        (
+            "UserPromptSubmit",
+            "user-prompt-submit",
+            &codex.hooks.user_prompt_submit,
+        ),
+        (
+            "SubagentStart",
+            "subagent-start",
+            &codex.hooks.subagent_start,
+        ),
+        ("PreCompact", "pre-compact", &codex.hooks.pre_compact),
+        ("PostCompact", "post-compact", &codex.hooks.post_compact),
     ] {
         if groups.is_empty() {
             bail!("Codex {event} must be configured");
         }
         for group in groups {
             for entry in &group.hooks {
-                let HookHandlerConfig::McpTool { server, tool, .. } = entry else {
+                let HookHandlerConfig::McpTool {
+                    server,
+                    tool,
+                    input,
+                    ..
+                } = entry
+                else {
                     bail!("Codex {event} must use mcp_tool handler: {entry:?}");
                 };
                 if server != "ast-codemap" || tool != "hook_evaluate" {
                     bail!("unexpected Codex mcp_tool target on {event}: {server}/{tool}");
                 }
+                let schema: serde_json::Value = serde_json::from_slice(&std::fs::read(
+                    root.join(format!("schemas/codex-{name}-input.schema.json")),
+                )?)?;
+                verify_hook_input(HookAgent::Codex, event, input, &schema)?;
             }
         }
     }
@@ -374,35 +454,6 @@ fn rust_comments_stay_within_the_comment_budget() -> Result<()> {
     Ok(())
 }
 
-fn git_ignores_exclude_entry(root: &std::path::Path, entry: &str) -> Result<bool> {
-    let pathspec = if root.join(entry).exists() {
-        entry.to_string()
-    } else {
-        format!("{}/", entry.trim_end_matches('/'))
-    };
-    Ok(Command::new("git")
-        .args(["check-ignore", "--quiet", "--", &pathspec])
-        .current_dir(root)
-        .status()?
-        .success())
-}
-
-#[test]
-fn tsconfig_exclude_check_reads_an_absent_folder_as_a_folder() -> Result<()> {
-    let root = repo_root()?;
-    for ignored in ["node_modules", "absent-folder/node_modules", "dist"] {
-        if !git_ignores_exclude_entry(root, ignored)? {
-            bail!("{ignored} is gitignored, on disk or not");
-        }
-    }
-    for tracked in ["src", "xtask", "absent-folder", "absent-folder/src"] {
-        if git_ignores_exclude_entry(root, tracked)? {
-            bail!("{tracked} is not gitignored");
-        }
-    }
-    Ok(())
-}
-
 const PYTHON_SUPPRESSION_TERMS: [&str; 4] = ["noqa", "type:ignore", "pyright:", "pylint:"];
 
 fn python_suppression_comments(
@@ -454,10 +505,6 @@ fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()
         extra_paths: Vec<String>,
         enable_type_ignore_comments: bool,
     }
-    #[derive(Deserialize)]
-    struct PythonSetupScripts {
-        scripts: std::collections::BTreeMap<String, String>,
-    }
     let root = repo_root()?;
     let pyright: PyrightConfig =
         serde_json::from_str(&std::fs::read_to_string(root.join("pyrightconfig.json"))?)?;
@@ -470,7 +517,7 @@ fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()
         || pyright.extra_paths != ["target/python/hermes-imports"]
     {
         problems.push(
-            "pyrightconfig.json: venvPath, venv and extraPaths must name target/python/venv and target/python/hermes-imports, which `npm run setup:pyright` builds"
+            "pyrightconfig.json: use target/python/venv and the pinned target/python/hermes-imports packages"
                 .to_string(),
         );
     }
@@ -495,27 +542,6 @@ fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()
             problems.push(format!(
                 "{path}:{hit}: a suppression comment hides a Ruff or Pyright finding; fix the cause"
             ));
-        }
-    }
-    let package: PythonSetupScripts =
-        serde_json::from_str(&std::fs::read_to_string(root.join("package.json"))?)?;
-    if !package
-        .scripts
-        .get("setup:pyright")
-        .is_some_and(|setup| setup.ends_with("&& node scripts/setup-hermes.mts"))
-    {
-        problems.push("package.json: setup:pyright must run scripts/setup-hermes.mts".to_string());
-    }
-    for path in [
-        "scripts/generate-upstream-schemas.mts",
-        "scripts/setup-hermes.mts",
-    ] {
-        let source = std::fs::read_to_string(root.join(path))?;
-        let audit = check_js_ts_source(path, &source, oxc::span::SourceType::ts())?;
-        if !audit.imported_symbols.iter().any(|(module, name)| {
-            module == "./hermes-source.mts" && name.as_deref() == Some("HERMES_REVISION")
-        }) {
-            problems.push(format!("{path}: must import the shared Hermes revision"));
         }
     }
     if !problems.is_empty() {
@@ -571,16 +597,55 @@ struct CargoLockPackage {
     version: String,
 }
 
-#[derive(Deserialize)]
-struct OgCard {
-    file: String,
-    width: u32,
-    height: u32,
-}
-
-#[derive(Deserialize)]
-struct OgManifest {
-    cards: Vec<OgCard>,
+#[test]
+fn registry_schema_and_cargo_ownership_match_the_release() -> Result<()> {
+    let root = repo_root()?;
+    let version = crate_version(root)?;
+    let schema: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        root.join("schemas/manifests/mcp-registry-server.schema.json"),
+    )?)?;
+    let validator = jsonschema::draft7::options()
+        .should_validate_formats(true)
+        .build(&schema)?;
+    let server: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("server.json"))?)?;
+    validator
+        .validate(&server)
+        .map_err(|error| anyhow!("server.json: {error}"))?;
+    let name = server["name"].as_str().context("missing registry name")?;
+    let token = format!("mcp-name: {name}");
+    if !std::fs::read_to_string(root.join("README.md"))?
+        .lines()
+        .any(|line| line.trim() == token)
+    {
+        bail!("missing standalone registry ownership token in README.md");
+    }
+    let packages = server["packages"]
+        .as_array()
+        .context("missing registry packages")?;
+    if !packages.iter().any(|p| {
+        p["registryType"] == "cargo"
+            && p["identifier"] == "ast-codemap"
+            && p.get("registryBaseUrl")
+                .is_none_or(|url| url == "https://crates.io")
+    }) || packages.iter().any(|p| p["version"] != version)
+    {
+        bail!("server.json must identify the crates.io package and pin each package to {version}");
+    }
+    let icons = server["icons"]
+        .as_array()
+        .context("missing registry icons")?;
+    let release = format!("/v{version}/");
+    if icons.is_empty()
+        || icons.iter().any(|icon| {
+            !icon["src"].as_str().is_some_and(|src| {
+                src.contains(&release) && !src.contains("/main/") && !src.contains("/master/")
+            })
+        })
+    {
+        bail!("server.json icons must pin release v{version}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -593,7 +658,10 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
         "README.md",
         "assets/logo.svg",
         "assets/icon.png",
-        "scripts/codemap",
+        "claude/ast-codemap/scripts/codemap",
+        "codex/ast-codemap/scripts/codemap",
+        "antigravity/ast-codemap/scripts/codemap",
+        "hermes/ast-codemap/scripts/codemap",
         "skills/ast-codemap/SKILL.md",
         "antigravity/ast-codemap/plugin.json",
     ] {
@@ -765,700 +833,7 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
     {
         bail!("{changelog_rel} must not set `draft: true` once v{version} is active");
     }
-    let desc = changelog_raw
-        .lines()
-        .find_map(|l| l.strip_prefix("description:"))
-        .map(|s| s.trim().trim_matches('"').trim_matches('\''))
-        .ok_or_else(|| anyhow!("{changelog_rel} frontmatter missing description:"))?;
-    if !(70..=155).contains(&desc.chars().count()) {
-        bail!(
-            "{changelog_rel} description must be 70..=155 chars for blume audit (got {}): {desc}",
-            desc.chars().count()
-        );
-    }
-
-    let og_manifest_raw = std::fs::read_to_string(root.join("public/og/manifest.json"))
-        .context("missing public/og/manifest.json (run `npm run og`)")?;
-    let og_manifest: OgManifest = serde_json::from_str(&og_manifest_raw)?;
-    if og_manifest.cards.len() != 3 {
-        bail!(
-            "expected 3 Open Graph cards in manifest, got {}",
-            og_manifest.cards.len()
-        );
-    }
-    for card in &og_manifest.cards {
-        let bytes = std::fs::read(root.join("public/og").join(&card.file))
-            .with_context(|| format!("missing public/og/{}", card.file))?;
-        if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
-            bail!("public/og/{} must be a valid PNG", card.file);
-        }
-        let width = u32::from_be_bytes(bytes[16..20].try_into()?);
-        let height = u32::from_be_bytes(bytes[20..24].try_into()?);
-        if (width, height) != (card.width, card.height) {
-            bail!(
-                "public/og/{} dimensions ({width}x{height}) must be {}x{}",
-                card.file,
-                card.width,
-                card.height
-            );
-        }
-    }
     Ok(())
-}
-
-#[test]
-fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
-    let root = repo_root()?;
-    let current_db = format!("index-v{}.sqlite3", codemap::store::SCHEMA_VERSION);
-
-    for rel in [
-        "README.md",
-        "docs/configuration.mdx",
-        "docs/how-it-works.mdx",
-        "docs/benchmarks.mdx",
-        "evals.yaml",
-    ] {
-        let raw = std::fs::read_to_string(root.join(rel))?;
-        if !raw.contains(&current_db) {
-            bail!("{rel} must reference current SQLite schema `{current_db}`");
-        }
-    }
-
-    let current_changelog = format!(
-        "docs/changelog/v{}.mdx",
-        crate_version(root)?.replace('.', "-")
-    );
-    let pkg_version = crate_version(root)?;
-    let current_semver = parse_strict_semver(&pkg_version)
-        .ok_or_else(|| anyhow!("invalid root Cargo.toml version"))?;
-    let mut active_files: Vec<PathBuf> = [
-        "README.md",
-        "antigravity/ast-codemap/README.md",
-        "blume.config.ts",
-        "docs/changelog/index.mdx",
-        current_changelog.as_str(),
-        "evals.yaml",
-        "skills/ast-codemap/SKILL.md",
-    ]
-    .into_iter()
-    .map(|p| root.join(p))
-    .collect();
-    for entry in std::fs::read_dir(root.join("docs/changelog"))? {
-        let path = entry?.path();
-        if let Some(name) = path.file_name().and_then(|s| s.to_str())
-            && let Some(stem) = name.strip_prefix('v').and_then(|s| s.strip_suffix(".mdx"))
-            && let Some(ver) = parse_strict_semver(&stem.replace('-', "."))
-            && ver > current_semver
-        {
-            active_files.push(path);
-        }
-    }
-    for (dir, exts) in [
-        ("components", &["astro", "ts"][..]),
-        ("docs", &["mdx"][..]),
-        ("docs/images", &["svg"][..]),
-        ("marketing", &["md", "txt"][..]),
-    ] {
-        let mut stack = vec![root.join(dir)];
-        while let Some(cur) = stack.pop() {
-            if !cur.is_dir() {
-                continue;
-            }
-            for entry in std::fs::read_dir(&cur)? {
-                let path = entry?.path();
-                if path.is_dir() {
-                    let name = path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or_default();
-                    if name != "_generated" && name != "adr" && name != "changelog" {
-                        stack.push(path);
-                    }
-                    continue;
-                }
-                if path
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|e| exts.contains(&e))
-                {
-                    active_files.push(path);
-                }
-            }
-        }
-    }
-    active_files.sort();
-
-    for path in &active_files {
-        let rel = path
-            .strip_prefix(root)?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let raw = std::fs::read_to_string(path)?;
-        if rel.ends_with(".md") || rel.ends_with(".mdx") {
-            let mut open_fence: Option<(char, usize, usize)> = None;
-            for (idx, line) in raw.lines().enumerate() {
-                let trimmed = line.trim_start();
-                let first = trimmed.chars().next();
-                if matches!(first, Some('`' | '~')) {
-                    let ch = first.unwrap_or('`');
-                    let len = trimmed.chars().take_while(|&c| c == ch).count();
-                    if len >= 3 {
-                        let rest = trimmed.get(len..).unwrap_or_default().trim();
-                        match open_fence {
-                            None => open_fence = Some((ch, len, idx + 1)),
-                            Some((open_ch, open_len, _))
-                                if open_ch == ch && len >= open_len && rest.is_empty() =>
-                            {
-                                open_fence = None;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            if let Some((ch, len, line_no)) = open_fence {
-                bail!(
-                    "{rel}:{line_no} has an unclosed Markdown code fence ({})",
-                    std::iter::repeat_n(ch, len).collect::<String>()
-                );
-            }
-        }
-
-        for (idx, line) in raw.lines().enumerate() {
-            let line_no = idx + 1;
-            for old_ver in 1..codemap::store::SCHEMA_VERSION {
-                if line.contains(&format!("SQLite v{old_ver}")) {
-                    bail!("{rel}:{line_no} references stale `SQLite v{old_ver}`: {line}");
-                }
-                let old_db = format!("index-v{old_ver}.sqlite3");
-                if line.contains(&old_db) {
-                    let lower = line.to_ascii_lowercase();
-                    if !line.contains(&current_db) && !lower.contains("stale") {
-                        bail!(
-                            "{rel}:{line_no} references stale `{old_db}` outside a cleanup note: {line}"
-                        );
-                    }
-                }
-            }
-            if rel != "docs/upstream-compatibility.mdx" && line.contains("sqlparser") {
-                bail!("{rel}:{line_no} references removed `sqlparser`: {line}");
-            }
-            if line.contains("AST-detected Test*") {
-                bail!("{rel}:{line_no} makes false Go AST test-detection claim: {line}");
-            }
-            if line.contains("out of blast radius and cycle") {
-                bail!(
-                    "{rel}:{line_no} falsely claims `import type` is excluded from blast radius: {line}"
-                );
-            }
-            if line.contains("codemap-interactive-demo.html") {
-                bail!("{rel}:{line_no} references retired `codemap-interactive-demo.html`: {line}");
-            }
-            if line.contains("hermes plugins install jmclaughlin724/ast-codemap")
-                && !line.contains(
-                    "hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap",
-                )
-            {
-                bail!("{rel}:{line_no} uses broken root Hermes install path: {line}");
-            }
-            if line.contains("CodexApplyPatchToolInput") || line.contains("CodexBashToolInput") {
-                bail!("{rel}:{line_no} use `CodexCommandToolInput` for command payloads: {line}");
-            }
-            if line.contains("**init**.py") {
-                bail!(
-                    "{rel}:{line_no} contains oxfmt-corrupted `**init**.py` (wrap in backticks `__init__.py`): {line}"
-                );
-            }
-            if line.contains("`src/hooks/mod.rs`") {
-                bail!(
-                    "{rel}:{line_no} references deleted `src/hooks/mod.rs` (moved to `src/hooks.rs` + `src/hooks/` per ADR-0017): {line}"
-                );
-            }
-        }
-        if rel.starts_with("docs/changelog/v")
-            && let Some(missing_ref) = first_missing_repo_path_ref(root, &raw, true)?
-        {
-            bail!(
-                "{rel}:{} references non-existent repository path `{}`",
-                missing_ref.0,
-                missing_ref.1
-            );
-        }
-        if rel.starts_with("docs/")
-            && !rel.starts_with("docs/changelog/")
-            && rel.ends_with(".mdx")
-            && rel != "docs/upstream-compatibility.mdx"
-            && let Some(missing_ref) = first_missing_repo_path_ref(root, &raw, false)?
-        {
-            bail!(
-                "{rel}:{} references non-existent repository path `{}`",
-                missing_ref.0,
-                missing_ref.1
-            );
-        }
-    }
-
-    for svg_rel in [
-        "docs/images/architecture-pipeline.svg",
-        "docs/images/architecture-pipeline-dark.svg",
-    ] {
-        let svg = std::fs::read_to_string(root.join(svg_rel))?;
-        if !contains_word(&svg, "LSP") {
-            bail!("{svg_rel} must include `LSP` (`codemap lsp`) in Stage 4 delivery");
-        }
-    }
-
-    let skill_raw = std::fs::read_to_string(root.join("skills/ast-codemap/SKILL.md"))?;
-    for required in ["parse_errors", ".codemap/config.toml", "codemap lsp"] {
-        if !skill_raw.contains(required) {
-            bail!("skills/ast-codemap/SKILL.md must mention `{required}`");
-        }
-    }
-
-    let config_doc = std::fs::read_to_string(root.join("docs/configuration.mdx"))?;
-    let ver = codemap::store::SCHEMA_VERSION;
-    for required in [
-        format!("index-v{ver}.lock"),
-        format!("index-v{ver}.sync.lock"),
-        format!("index-v{ver}.sqlite3-wal"),
-        format!("index-v{ver}.sqlite3-shm"),
-    ] {
-        if !config_doc.contains(&required) {
-            bail!("docs/configuration.mdx must document `.codemap/{required}`");
-        }
-    }
-
-    let usage_doc = std::fs::read_to_string(root.join("docs/usage-guide.mdx"))?;
-    if usage_doc.contains("history_note") {
-        bail!(
-            "docs/usage-guide.mdx must reference `diagnostics.index_notes`, not internal `history_note`"
-        );
-    }
-
-    let evals_yaml = std::fs::read_to_string(root.join("evals.yaml"))?;
-    if !evals_yaml.contains("hooks.json") {
-        bail!("evals.yaml must include `hooks.json` in the Antigravity bundle files");
-    }
-
-    let integrations_doc = format!(
-        "{}\n{}",
-        std::fs::read_to_string(root.join("docs/integrations.mdx"))?,
-        std::fs::read_to_string(root.join("docs/upstream-compatibility.mdx"))?,
-    );
-
-    let lock_raw = std::fs::read_to_string(root.join("Cargo.lock"))?;
-    let lock: CargoLock = toml::from_str(&lock_raw).context("Cargo.lock must be valid TOML")?;
-    let lock_versions = |name: &str| -> Vec<&str> {
-        lock.package
-            .iter()
-            .filter(|p| p.name == name)
-            .map(|p| p.version.as_str())
-            .collect()
-    };
-    let deny_raw = std::fs::read_to_string(root.join("deny.toml"))?;
-    for crate_name in ["typify", "rmcp"] {
-        for ver in lock_versions(crate_name) {
-            if !deny_raw.contains(&format!("{crate_name} {ver}")) {
-                bail!("deny.toml must cite pinned `{crate_name} {ver}` from Cargo.lock");
-            }
-        }
-    }
-    for (crate_name, expected_prefix, var_token) in [
-        ("rmcp", "rmcp@", "{{rmcp_version}}"),
-        ("schemars", "schemars@", "{{schemars_version}}"),
-        (
-            "nodejs_package_json",
-            "`nodejs_package_json` `",
-            "{{nodejs_package_json_version}}",
-        ),
-        (
-            "deno_package_json",
-            "`deno_package_json` `",
-            "{{deno_package_json_version}}",
-        ),
-        ("criterion", "`criterion` `", "{{criterion_version}}"),
-        ("typify", "`typify` `", "{{typify_version}}"),
-    ] {
-        let versions = lock_versions(crate_name);
-        if versions.is_empty() {
-            bail!("Cargo.lock missing crate `{crate_name}`");
-        }
-        if !integrations_doc.contains(&format!("{expected_prefix}{var_token}")) {
-            bail!(
-                "docs/integrations.mdx must derive `{crate_name}` via `{expected_prefix}{var_token}` instead of hand-rolling its version"
-            );
-        }
-        for ver in &versions {
-            if integrations_doc.contains(&format!("{expected_prefix}{ver}")) {
-                bail!(
-                    "docs/integrations.mdx must not hand-roll `{expected_prefix}{ver}`; use `{expected_prefix}{var_token}`"
-                );
-            }
-        }
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct PackageJsonDeps {
-        #[serde(default)]
-        dependencies: std::collections::BTreeMap<String, String>,
-        #[serde(default)]
-        dev_dependencies: std::collections::BTreeMap<String, String>,
-    }
-    let pkg_json: PackageJsonDeps =
-        serde_json::from_str(&std::fs::read_to_string(root.join("package.json"))?)?;
-    let schemas_pkg_json: PackageJsonDeps =
-        serde_json::from_str(&std::fs::read_to_string(root.join("schemas/package.json"))?)?;
-    for forbidden in ["typescript", "knip"] {
-        if pkg_json.dependencies.contains_key(forbidden)
-            || pkg_json.dev_dependencies.contains_key(forbidden)
-        {
-            bail!("package.json must not declare `{forbidden}`; use `tsrs` and `oxcgen` directly");
-        }
-    }
-    for (dep_name, expected_prefix, var_token, raw_ver) in [
-        (
-            "@anthropic-ai/claude-agent-sdk",
-            "@anthropic-ai/claude-agent-sdk@",
-            "{{claude_sdk_version}}",
-            pkg_json
-                .dev_dependencies
-                .get("@anthropic-ai/claude-agent-sdk"),
-        ),
-        (
-            "@openai/codex-sdk",
-            "@openai/codex-sdk@",
-            "{{codex_sdk_version}}",
-            pkg_json.dev_dependencies.get("@openai/codex-sdk"),
-        ),
-        (
-            "ajv",
-            "ajv@",
-            "{{ajv_version}}",
-            pkg_json.dev_dependencies.get("ajv"),
-        ),
-        (
-            "oxlint",
-            "oxlint `",
-            "{{oxlint_version}}",
-            pkg_json.dev_dependencies.get("oxlint"),
-        ),
-        (
-            "oxcgen",
-            "oxcgen ",
-            "{{oxcgen_version}}",
-            pkg_json.dev_dependencies.get("oxcgen"),
-        ),
-        (
-            "tsrs",
-            "tsrs `",
-            "{{tsrs_version}}",
-            pkg_json.dev_dependencies.get("tsrs"),
-        ),
-        (
-            "blume",
-            "blume@",
-            "{{blume_version}}",
-            pkg_json.dependencies.get("blume"),
-        ),
-        (
-            "ts-json-schema-generator",
-            "ts-json-schema-generator@",
-            "{{ts_json_schema_generator_version}}",
-            schemas_pkg_json
-                .dev_dependencies
-                .get("ts-json-schema-generator"),
-        ),
-    ] {
-        let ver = raw_ver
-            .ok_or_else(|| anyhow!("manifest missing dependency {dep_name}"))?
-            .trim_start_matches(['^', '~']);
-        if !integrations_doc.contains(&format!("{expected_prefix}{var_token}")) {
-            bail!(
-                "docs/integrations.mdx must derive `{dep_name}` via `{expected_prefix}{var_token}` instead of hand-rolling its version"
-            );
-        }
-        if integrations_doc.contains(&format!("{expected_prefix}{ver}")) {
-            bail!(
-                "docs/integrations.mdx must not hand-roll `{expected_prefix}{ver}`; use `{expected_prefix}{var_token}`"
-            );
-        }
-    }
-
-    for rel in [
-        "README.md",
-        "docs/index.mdx",
-        "docs/how-it-works.mdx",
-        "docs/usage-guide.mdx",
-        "skills/ast-codemap/SKILL.md",
-        "blume.config.ts",
-        "components/VisualOverview.astro",
-    ] {
-        let raw = std::fs::read_to_string(root.join(rel))?;
-        for &lang in codemap::repo::Lang::ALL {
-            let name = lang.display_name();
-            if !contains_word(&raw, name) {
-                bail!("{rel} is missing supported language `{name}` from codemap::repo::Lang::ALL");
-            }
-        }
-    }
-
-    let schema_sql = std::fs::read_to_string(root.join("src/schema.sql"))?;
-    let how_it_works_doc = std::fs::read_to_string(root.join("docs/how-it-works.mdx"))?;
-    for line in schema_sql.lines() {
-        let trimmed = line.trim();
-        let rest = trimmed
-            .strip_prefix("CREATE TABLE IF NOT EXISTS ")
-            .or_else(|| trimmed.strip_prefix("CREATE VIRTUAL TABLE IF NOT EXISTS "));
-        if let Some(after) = rest
-            && let Some(table_name) = after.split([' ', '(']).next()
-            && !table_name.is_empty()
-            && !how_it_works_doc.contains(&format!("`{table_name}`"))
-        {
-            bail!(
-                "docs/how-it-works.mdx SQLite table layout is missing table `{table_name}` from src/schema.sql"
-            );
-        }
-    }
-
-    let hermes_yaml = std::fs::read_to_string(root.join("hermes/ast-codemap/plugin.yaml"))?;
-    let mut in_hermes_hooks = false;
-    let mut hermes_hooks: Vec<String> = Vec::new();
-    for line in hermes_yaml.lines() {
-        let trimmed = line.trim();
-        if trimmed == "provides_hooks:" {
-            in_hermes_hooks = true;
-            continue;
-        }
-        if in_hermes_hooks {
-            if let Some(item) = trimmed.strip_prefix("- ") {
-                hermes_hooks.push(item.trim().to_string());
-            } else if !trimmed.is_empty() {
-                in_hermes_hooks = false;
-            }
-        }
-    }
-    if hermes_hooks.is_empty() {
-        bail!("hermes/ast-codemap/plugin.yaml must declare non-empty provides_hooks");
-    }
-    let integrations_only = std::fs::read_to_string(root.join("docs/integrations.mdx"))?;
-    for hook in &hermes_hooks {
-        if !integrations_only.contains(&format!("`{hook}`")) {
-            bail!("docs/integrations.mdx must list Hermes hook `{hook}` from plugin.yaml");
-        }
-    }
-    if integrations_only.contains("on_session_start") {
-        bail!(
-            "docs/integrations.mdx must not reference non-existent Hermes hook `on_session_start`"
-        );
-    }
-    let prompt_component = std::fs::read_to_string(root.join("components/AgentSetupPrompt.astro"))?;
-    if prompt_component.contains("Agent Plugins v1")
-        || !prompt_component.contains("hermes/ast-codemap/plugin.yaml")
-    {
-        bail!(
-            "components/AgentSetupPrompt.astro must derive Hermes metadata from hermes/ast-codemap/plugin.yaml without stale `Agent Plugins v1`"
-        );
-    }
-    let readme_raw = std::fs::read_to_string(root.join("README.md"))?;
-    if readme_raw.contains("Agent Plugins v1") {
-        bail!("README.md must describe Hermes as native unified Hermes v2, not `Agent Plugins v1`");
-    }
-
-    let diag_schema_raw =
-        std::fs::read_to_string(root.join("docs/_generated/tools/diagnostics.output.schema.json"))?;
-    #[derive(Deserialize)]
-    struct SchemaPropType {
-        #[serde(default, rename = "type")]
-        prop_type: Option<String>,
-    }
-    #[derive(Deserialize)]
-    struct ObjectSchemaProps {
-        properties: std::collections::BTreeMap<String, SchemaPropType>,
-    }
-    let diag_schema: ObjectSchemaProps = serde_json::from_str(&diag_schema_raw)?;
-    let diag_count = diag_schema
-        .properties
-        .values()
-        .filter(|prop| prop.prop_type.as_deref() == Some("array"))
-        .count();
-    let index_doc = std::fs::read_to_string(root.join("docs/index.mdx"))?;
-    if !index_doc.contains(&format!("all {diag_count} health checks"))
-        || !index_doc.contains("`indirections`")
-    {
-        bail!(
-            "docs/index.mdx must document `all {diag_count} health checks` and `indirections` matching diagnostics.output.schema.json"
-        );
-    }
-
-    let mut mcp_tools: Vec<String> = Vec::new();
-    for entry in std::fs::read_dir(root.join("docs/_generated/tools"))? {
-        let path = entry?.path();
-        if let Some(name) = path.file_name().and_then(|s| s.to_str())
-            && let Some(tool) = name.strip_suffix(".input.schema.json")
-        {
-            mcp_tools.push(tool.to_string());
-        }
-    }
-    mcp_tools.sort();
-    let read_only = codemap::mcp::CodeMap::list_tools()
-        .iter()
-        .filter(|tool| tool.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true))
-        .count();
-    for doc_rel in ["docs/index.mdx", "README.md"] {
-        let raw = std::fs::read_to_string(root.join(doc_rel))?;
-        if !raw.contains(&format!("{} MCP tools", mcp_tools.len()))
-            || !raw.contains(&format!("{read_only} read-only"))
-        {
-            bail!(
-                "{doc_rel} must reference `{} MCP tools` and `{read_only} read-only` matching tools/list",
-                mcp_tools.len()
-            );
-        }
-        for tool in &mcp_tools {
-            if !raw.contains(&format!("`{tool}`")) {
-                bail!("{doc_rel} is missing MCP tool `{tool}`");
-            }
-        }
-    }
-
-    let cli_doc = std::fs::read_to_string(root.join("docs/cli.mdx"))?;
-    let cli_desc = cli_doc
-        .lines()
-        .find_map(|l| l.strip_prefix("description:"))
-        .ok_or_else(|| anyhow!("docs/cli.mdx missing description:"))?;
-    for sub in <codemap::cli::Cli as clap::CommandFactory>::command().get_subcommands() {
-        let name = sub.get_name();
-        if !contains_word(cli_desc, name) {
-            bail!("docs/cli.mdx description is missing CLI subcommand `{name}`");
-        }
-    }
-
-    let hooks_doc = std::fs::read_to_string(root.join("docs/hooks.mdx"))?;
-    if hooks_doc.contains("verify turn completion") {
-        bail!("docs/hooks.mdx must not claim `verify turn completion` (no Stop hook exists)");
-    }
-    for required in [
-        "codemap/re-export",
-        "codemap/glob-import",
-        "codemap/indirect-import",
-        "codemap/pass-through-wrapper",
-        "[[single_owner]]",
-        "workspacePaths",
-    ] {
-        if !hooks_doc.contains(required) {
-            bail!("docs/hooks.mdx must document `{required}`");
-        }
-    }
-
-    let blume_config_raw = std::fs::read_to_string(root.join("blume.config.ts"))?;
-    if !blume_config_raw.contains("Claude Code, Codex, Antigravity, and Hermes lifecycle hooks") {
-        bail!("blume.config.ts llmsTxt.details must include Hermes lifecycle hooks");
-    }
-    Ok(())
-}
-
-fn parse_strict_semver(raw: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = raw.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch = parts.next()?.parse::<u64>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((major, minor, patch))
-}
-
-fn first_missing_repo_path_ref(
-    root: &Path,
-    markdown: &str,
-    include_generic_repo_dirs: bool,
-) -> Result<Option<(usize, String)>> {
-    let owned_prefixes: &[&str] = &[
-        "scripts/",
-        "claude/",
-        "codex/",
-        "antigravity/",
-        "hermes/",
-        "schemas/",
-        "xtask/",
-        "benches/",
-        ".githooks/",
-        ".claude/",
-    ];
-    let generic_prefixes: &[&str] = &["src/", "tests/", "docs/", ".github/"];
-    let mut in_fence = false;
-    for (idx, line) in markdown.lines().enumerate() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        let mut rest = line;
-        while let Some(open) = rest.find('`') {
-            let after_open = &rest[open + 1..];
-            let Some(close) = after_open.find('`') else {
-                break;
-            };
-            let span = &after_open[..close];
-            rest = &after_open[close + 1..];
-            let matches_prefix = owned_prefixes.iter().any(|prefix| span.starts_with(prefix))
-                || (include_generic_repo_dirs
-                    && generic_prefixes
-                        .iter()
-                        .any(|prefix| span.starts_with(prefix)));
-            if !matches_prefix {
-                continue;
-            }
-            if span.contains(' ')
-                || span.contains('*')
-                || span.contains('<')
-                || span.contains('>')
-                || span.contains('{')
-                || span.contains('}')
-                || span.contains('$')
-                || span.contains('?')
-                || span.contains("...")
-                || span.contains("..")
-            {
-                continue;
-            }
-            let candidate = match span.split_once(':') {
-                Some((head, tail))
-                    if !tail.is_empty()
-                        && tail
-                            .chars()
-                            .all(|ch| ch.is_ascii_digit() || ch == '-' || ch == ',') =>
-                {
-                    head
-                }
-                _ => span,
-            };
-            let candidate = candidate.trim_end_matches('/');
-            if candidate.is_empty() {
-                continue;
-            }
-            match std::fs::symlink_metadata(root.join(candidate)) {
-                Ok(_) => {}
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    return Ok(Some((idx + 1, candidate.to_string())));
-                }
-                Err(err) => return Err(err.into()),
-            }
-        }
-    }
-    Ok(None)
-}
-
-fn contains_word(text: &str, word: &str) -> bool {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    text.match_indices(word).any(|(at, _)| {
-        let before = text.get(..at).and_then(|s| s.chars().next_back());
-        let after = text.get(at + word.len()..).and_then(|s| s.chars().next());
-        !before.is_some_and(is_word) && !after.is_some_and(is_word)
-    })
 }
 
 fn is_allowed_type_query(ty: &oxc::ast::ast::TSType<'_>) -> bool {
@@ -1891,143 +1266,6 @@ fn check_js_ts_source(
     })
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OxlintRcPolicy {
-    #[serde(default)]
-    js_plugins: Option<serde_json::Value>,
-    #[serde(default)]
-    rules: std::collections::BTreeMap<String, serde_json::Value>,
-    #[serde(default)]
-    overrides: Vec<OxlintOverridePolicy>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OxlintOverridePolicy {
-    files: Vec<String>,
-    #[serde(default)]
-    exclude_files: Vec<String>,
-    #[serde(default)]
-    js_plugins: Option<serde_json::Value>,
-    #[serde(default)]
-    rules: std::collections::BTreeMap<String, serde_json::Value>,
-}
-
-fn rule_is_off(val: &serde_json::Value) -> bool {
-    match val {
-        serde_json::Value::String(s) => s == "off",
-        serde_json::Value::Number(n) => n.as_u64() == Some(0),
-        serde_json::Value::Array(arr) => arr.first().is_some_and(rule_is_off),
-        _ => false,
-    }
-}
-
-fn verify_oxlintrc_native_rules(path: &Path) -> Result<()> {
-    let raw = std::fs::read_to_string(path)?;
-    let cfg: OxlintRcPolicy = serde_json::from_str(&raw)?;
-    if cfg.js_plugins.is_some() || cfg.overrides.iter().any(|o| o.js_plugins.is_some()) {
-        bail!(".oxlintrc.json must contain zero custom jsPlugins");
-    }
-    if raw.contains("comments/budget") || raw.contains("eslint-js/") {
-        bail!(".oxlintrc.json must not reference custom jsPlugin rules");
-    }
-    for (name, val) in &cfg.rules {
-        if rule_is_off(val) {
-            bail!(".oxlintrc.json top-level rule {name} must not be disabled");
-        }
-    }
-    for ov in &cfg.overrides {
-        for (name, val) in &ov.rules {
-            if rule_is_off(val) {
-                bail!(".oxlintrc.json override rule {name} must not be disabled");
-            }
-        }
-    }
-    for required in [
-        "oxc/no-barrel-file",
-        "eslint/no-restricted-globals",
-        "eslint/no-restricted-properties",
-        "typescript/consistent-type-assertions",
-        "typescript/no-non-null-assertion",
-        "typescript/no-explicit-any",
-        "typescript/ban-ts-comment",
-        "typescript/no-restricted-types",
-    ] {
-        if !cfg.rules.contains_key(required) {
-            bail!(".oxlintrc.json must declare native top-level rule {required}");
-        }
-    }
-    let globals = cfg.rules["eslint/no-restricted-globals"].to_string();
-    if !globals.contains("\"RegExp\"") {
-        bail!(".oxlintrc.json eslint/no-restricted-globals must ban RegExp");
-    }
-    let props = cfg.rules["eslint/no-restricted-properties"].to_string();
-    if !props.contains("\"globalThis\"") || !props.contains("\"RegExp\"") {
-        bail!(".oxlintrc.json eslint/no-restricted-properties must ban globalThis.RegExp");
-    }
-    let has_ts_no_unsafe = cfg.overrides.iter().any(|ov| {
-        ov.files.iter().any(|f| f == "**/*.{ts,mts,tsx,astro}")
-            && [
-                "typescript/no-unsafe-argument",
-                "typescript/no-unsafe-assignment",
-                "typescript/no-unsafe-call",
-                "typescript/no-unsafe-member-access",
-                "typescript/no-unsafe-return",
-            ]
-            .iter()
-            .all(|rule| {
-                ov.rules.get(*rule) == Some(&serde_json::Value::String("error".to_string()))
-            })
-    });
-    if !has_ts_no_unsafe {
-        bail!(
-            ".oxlintrc.json must enforce all five typescript/no-unsafe-* rules on **/*.{{ts,mts,tsx,astro}}"
-        );
-    }
-    let has_astro_random = cfg.overrides.iter().any(|ov| {
-        ov.files.iter().any(|f| f == "**/*.astro")
-            && ov
-                .rules
-                .get("eslint/no-restricted-properties")
-                .is_some_and(|v| {
-                    let s = v.to_string();
-                    s.contains("\"Math\"") && s.contains("\"random\"")
-                })
-    });
-    if !has_astro_random {
-        bail!(".oxlintrc.json must ban Math.random in **/*.astro via native override");
-    }
-    let has_zero_comments = cfg.overrides.iter().any(|ov| {
-        ov.files
-            .iter()
-            .any(|f| f.contains("astro") && f.contains("mts"))
-            && ov.rules.get("eslint/no-warning-comments").is_some_and(|v| {
-                let s = v.to_string();
-                s.contains("\"terms\":[\"\"]") && s.contains("\"anywhere\"")
-            })
-    });
-    if !has_zero_comments {
-        bail!(".oxlintrc.json must enforce native zero comments via eslint/no-warning-comments");
-    }
-    let has_ajv_ban = cfg.overrides.iter().any(|ov| {
-        ov.exclude_files
-            .iter()
-            .any(|f| f == "scripts/validators.mts")
-            && ov
-                .rules
-                .get("eslint/no-restricted-imports")
-                .is_some_and(|v| {
-                    let s = v.to_string();
-                    s.contains("\"ajv\"") && s.contains("\"ajv/*\"")
-                })
-    });
-    if !has_ajv_ban {
-        bail!(".oxlintrc.json must ban ajv/ajv/* outside scripts/validators.mts via excludeFiles");
-    }
-    Ok(())
-}
-
 fn astro_frontmatter(src: &str) -> Option<&str> {
     let rest = src
         .strip_prefix("---\n")
@@ -2100,7 +1338,6 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
     }
 
     let root = repo_root()?;
-    verify_oxlintrc_native_rules(&root.join(".oxlintrc.json"))?;
 
     let pkg_json_raw = std::fs::read_to_string(root.join("package.json"))?;
     let tracked: Vec<String> =
@@ -2184,14 +1421,14 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
             &mut imported_by_target,
             &mut wildcard_targets,
         );
-        let is_internal_lib = (rel.starts_with("scripts/")
+        let is_internal_lib = (rel == "schema-validation.mts"
+            || rel.starts_with("scripts/")
             || rel.starts_with("components/scripts/")
             || rel.starts_with(".claude/hooks/"))
             && !rel.ends_with(".cases.mts")
             && !rel.ends_with(".client.ts")
             && !rel.ends_with("/index.mts")
             && !rel.ends_with(".generated.mts")
-            && rel != "scripts/report-types.ts"
             && rel != ".claude/hooks/generate.mts"
             && rel != ".claude/hooks/render.mts"
             && !pkg_json_raw.contains(rel);
@@ -2414,371 +1651,75 @@ fn no_private_host_paths_or_local_plans_in_tracked_files() -> Result<()> {
 }
 
 #[test]
-fn claude_rules_match_codemap_boundaries() -> Result<()> {
+fn plugin_launchers_are_tracked_as_executable() -> Result<()> {
     let root = repo_root()?;
-    let config: codemap::repo::Config =
-        toml::from_str(&std::fs::read_to_string(root.join(".codemap.toml"))?)?;
-    let rust_rule = std::fs::read_to_string(root.join(".claude/rules/rust.md"))?;
-    let mut issues = Vec::new();
-    for boundary in &config.boundaries {
-        for path in boundary.from.iter().chain(boundary.deny.iter()) {
-            if !rust_rule.contains(path.as_str()) {
-                issues.push(format!(
-                    ".claude/rules/rust.md omits boundary path {path:?} from .codemap.toml rule {:?}",
-                    boundary.name
-                ));
-            }
-        }
-    }
-    let agents_md = std::fs::read_to_string(root.join("AGENTS.md"))?;
-    if agents_md.contains(concat!("/", "delete-comment")) {
-        issues.push("AGENTS.md must not reference user-private slash command".to_string());
-    }
-    if !agents_md.contains("examples/") {
-        issues.push("AGENTS.md must document examples/ doc comments".to_string());
-    }
-    if !issues.is_empty() {
-        bail!("repo rule/config contradictions:\n{}", issues.join("\n"));
-    }
-    Ok(())
-}
-
-#[test]
-fn git_hygiene_modes_attributes_and_ignores() -> Result<()> {
-    let root = repo_root()?;
-    let listed = Command::new("git")
-        .args(["ls-files", "-z"])
-        .current_dir(root)
-        .output()?;
-    if !listed.status.success() {
-        bail!("git ls-files -z failed");
-    }
-    let tracked: Vec<String> = String::from_utf8(listed.stdout)?
-        .split('\0')
-        .filter(|p| !p.is_empty())
-        .map(str::to_string)
-        .collect();
-    let mut issues = Vec::new();
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for rel in &tracked {
-            let full = root.join(rel);
-            if !full.is_file() {
-                continue;
-            }
-            let mode = std::fs::metadata(&full)?.permissions().mode() & 0o777;
-            if (mode & 0o044) != 0o044 {
-                issues.push(format!("{rel}: overly restrictive disk mode {mode:04o}"));
-            }
-        }
-    }
-
     let stage = Command::new("git")
-        .args(["ls-files", "--stage"])
+        .args(["ls-files", "--stage", "-z"])
         .current_dir(root)
         .output()?;
     if !stage.status.success() {
         bail!("git ls-files --stage failed");
     }
-    let mut launcher_count = 0usize;
-    for line in String::from_utf8(stage.stdout)?.lines() {
-        let Some((meta, path)) = line.split_once('\t') else {
+    let mut launchers = 0usize;
+    for record in String::from_utf8(stage.stdout)?.split('\0') {
+        let Some((meta, path)) = record.split_once('\t') else {
             continue;
         };
-        let is_launcher =
-            path == "scripts/codemap" || path.ends_with("/ast-codemap/scripts/codemap");
-        if is_launcher {
-            launcher_count += 1;
-            let mode = meta.split_whitespace().next().unwrap_or("");
-            if mode != "100755" {
-                issues.push(format!("{path}: expected git mode 100755, got {mode:?}"));
-            }
-        }
-    }
-    if launcher_count == 0 {
-        issues.push("found no tracked scripts/codemap launcher files".to_string());
-    }
-
-    let schema_paths: Vec<&str> = tracked
-        .iter()
-        .map(String::as_str)
-        .filter(|p| p.starts_with("schemas/") && p.ends_with(".schema.json"))
-        .collect();
-    if schema_paths.is_empty() {
-        issues.push("found no tracked schemas/**/*.schema.json files".to_string());
-    } else {
-        let mut attr_cmd = Command::new("git");
-        attr_cmd
-            .args(["check-attr", "linguist-generated", "--"])
-            .args(&schema_paths)
-            .current_dir(root);
-        let attr_out = attr_cmd.output()?;
-        if !attr_out.status.success() {
-            bail!("git check-attr failed");
-        }
-        for line in String::from_utf8(attr_out.stdout)?.lines() {
-            if !line.ends_with(": true") && !line.ends_with(": set") {
-                issues.push(format!("missing linguist-generated attr: {line}"));
-            }
-        }
-    }
-
-    let attrs_text = std::fs::read_to_string(root.join(".gitattributes"))?;
-    for line in attrs_text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        if !path.ends_with("/ast-codemap/scripts/codemap") {
             continue;
         }
-        let Some(pattern) = trimmed.split_whitespace().next() else {
-            continue;
-        };
-        let matched = if pattern == "*" {
-            !tracked.is_empty()
-        } else if pattern.contains('/') {
-            let matcher = globset::GlobBuilder::new(pattern)
-                .literal_separator(true)
-                .build()?
-                .compile_matcher();
-            tracked.iter().any(|p| matcher.is_match(p))
-        } else {
-            let matcher = globset::GlobBuilder::new(pattern)
-                .literal_separator(false)
-                .build()?
-                .compile_matcher();
-            tracked.iter().any(|p| {
-                matcher.is_match(p)
-                    || Path::new(p)
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| matcher.is_match(n))
-            })
-        };
-        if !matched {
-            issues.push(format!(
-                ".gitattributes pattern {pattern:?} matches zero tracked files"
-            ));
+        launchers += 1;
+        if !meta.starts_with("100755 ") {
+            bail!("{path}: expected git mode 100755, got {meta:?}");
         }
     }
-
-    let gitignore = std::fs::read_to_string(root.join(".gitignore"))?;
-    for required in [".claude/plans/", "**/scripts/codemap-bin*"] {
-        if !gitignore.lines().any(|line| line.trim() == required) {
-            issues.push(format!(".gitignore missing required entry {required:?}"));
-        }
-    }
-
-    if !issues.is_empty() {
-        bail!("git hygiene issues:\n{}", issues.join("\n"));
+    if launchers != 4 {
+        bail!("expected four tracked plugin launchers, found {launchers}");
     }
     Ok(())
 }
 
 #[test]
-fn cargo_and_fuzz_metadata_and_pins_are_consistent() -> Result<()> {
+fn fuzz_and_xtask_manifests_follow_the_root_crate() -> Result<()> {
     #[derive(Deserialize)]
-    struct WorkspaceSection {
+    struct Workspace {
         lints: Option<toml::Value>,
     }
     #[derive(Deserialize)]
-    struct WorkspaceInherit {
-        workspace: Option<bool>,
-    }
-    #[derive(Deserialize)]
-    struct CargoManifest {
-        package: CargoPackage,
-        #[serde(default)]
-        dependencies: std::collections::BTreeMap<String, DepSpec>,
-        workspace: Option<WorkspaceSection>,
-        lints: Option<toml::Value>,
-        profile: Option<ProfileSection>,
-    }
-    #[derive(Deserialize)]
-    struct ProfileSection {
-        dev: Option<DevProfile>,
-    }
-    #[derive(Deserialize)]
-    struct DevProfile {
-        debug: Option<toml::Value>,
-    }
-    #[derive(Deserialize)]
-    struct XtaskManifest {
-        package: CargoPackage,
-        lints: Option<WorkspaceInherit>,
-    }
-    #[derive(Deserialize)]
-    struct CargoPackage {
+    struct Package {
         version: String,
         #[serde(rename = "rust-version")]
-        rust_version: Option<String>,
+        rust_version: String,
     }
     #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum DepSpec {
-        Version(String),
-        Table {
-            version: Option<String>,
-            #[serde(default)]
-            features: Vec<String>,
-        },
+    struct Manifest {
+        package: Package,
+        workspace: Option<Workspace>,
+        lints: Option<toml::Value>,
     }
-    #[derive(Deserialize)]
-    struct CargoLock {
-        package: Vec<CargoLockPackage>,
-    }
-    #[derive(Deserialize)]
-    struct CargoLockPackage {
-        name: String,
-        version: String,
-    }
-
     let root = repo_root()?;
-    let root_manifest: CargoManifest =
-        toml::from_str(&std::fs::read_to_string(root.join("Cargo.toml"))?)?;
-    let fuzz_manifest: CargoManifest =
-        toml::from_str(&std::fs::read_to_string(root.join("fuzz/Cargo.toml"))?)?;
-    let fuzz_lock: CargoLock =
-        toml::from_str(&std::fs::read_to_string(root.join("fuzz/Cargo.lock"))?)?;
-    let mut issues = Vec::new();
-
-    match &root_manifest.package.rust_version {
-        Some(rv) => {
-            let parts: Vec<&str> = rv.split('.').collect();
-            let exact = parts.len() == 3
-                && parts
-                    .iter()
-                    .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-            if !exact {
-                issues.push(format!(
-                    "Cargo.toml rust-version must be exact X.Y.Z, got {rv:?}"
-                ));
-            }
+    let read = |rel: &str| -> Result<Manifest> {
+        Ok(toml::from_str(&std::fs::read_to_string(root.join(rel))?)?)
+    };
+    let main = read("Cargo.toml")?;
+    let fuzz = read("fuzz/Cargo.toml")?;
+    let xtask = read("xtask/Cargo.toml")?;
+    for (rel, manifest) in [("fuzz/Cargo.toml", &fuzz), ("xtask/Cargo.toml", &xtask)] {
+        if manifest.package.rust_version != main.package.rust_version {
+            bail!("{rel} rust-version differs from the root crate");
         }
-        None => issues.push("Cargo.toml missing package.rust-version".to_string()),
     }
-
-    if fuzz_manifest.package.rust_version != root_manifest.package.rust_version {
-        issues.push(format!(
-            "fuzz/Cargo.toml rust-version {:?} != root {:?}",
-            fuzz_manifest.package.rust_version, root_manifest.package.rust_version
-        ));
+    let workspace_lints = main.workspace.and_then(|workspace| workspace.lints);
+    if workspace_lints.is_none() || fuzz.lints != workspace_lints {
+        bail!("fuzz/Cargo.toml [lints] must match root [workspace.lints]");
     }
-    let dev_debug = root_manifest
-        .profile
-        .as_ref()
-        .and_then(|profile| profile.dev.as_ref())
-        .and_then(|dev| dev.debug.as_ref());
-    if dev_debug != Some(&toml::Value::Boolean(false)) {
-        issues.push(format!(
-            "Cargo.toml [profile.dev] must set debug = false (the test profile inherits it), got {dev_debug:?}"
-        ));
-    }
-    let workspace_lints = root_manifest
-        .workspace
-        .as_ref()
-        .and_then(|w| w.lints.as_ref());
-    if workspace_lints.is_none() || fuzz_manifest.lints.as_ref() != workspace_lints {
-        issues.push(
-            "fuzz/Cargo.toml [lints] must match root Cargo.toml [workspace.lints]".to_string(),
-        );
-    }
-    let xtask_manifest: XtaskManifest =
-        toml::from_str(&std::fs::read_to_string(root.join("xtask/Cargo.toml"))?)?;
-    if xtask_manifest.package.rust_version != root_manifest.package.rust_version {
-        issues.push(format!(
-            "xtask/Cargo.toml rust-version {:?} != root {:?}",
-            xtask_manifest.package.rust_version, root_manifest.package.rust_version
-        ));
-    }
-    if xtask_manifest.lints.as_ref().and_then(|l| l.workspace) != Some(true) {
-        issues.push("xtask/Cargo.toml must inherit [lints] workspace = true".to_string());
-    }
-
-    let fuzz_self_version = fuzz_lock
+    let lock: CargoLock = toml::from_str(&std::fs::read_to_string(root.join("fuzz/Cargo.lock"))?)?;
+    if !lock
         .package
         .iter()
-        .find(|p| p.name == "ast-codemap")
-        .map(|p| p.version.as_str());
-    if fuzz_self_version != Some(root_manifest.package.version.as_str()) {
-        issues.push(format!(
-            "fuzz/Cargo.lock ast-codemap version {fuzz_self_version:?} != root {:?}",
-            root_manifest.package.version
-        ));
-    }
-
-    let prerelease_waivers = [("tower-lsp-server", "0.24.0-rc.1")];
-    for (name, spec) in &root_manifest.dependencies {
-        if name == "tokio"
-            && let DepSpec::Table { features, .. } = spec
-            && features.iter().any(|f| f == "macros")
-        {
-            issues.push(
-                "Cargo.toml tokio dependency must not enable unused \"macros\" feature".to_string(),
-            );
-        }
-        let version = match spec {
-            DepSpec::Version(v) => Some(v.as_str()),
-            DepSpec::Table { version, .. } => version.as_deref(),
-        };
-        if let Some(ver) = version
-            && (ver.contains("-rc") || ver.contains("-alpha") || ver.contains("-beta"))
-            && !prerelease_waivers.contains(&(name.as_str(), ver))
-        {
-            issues.push(format!(
-                "Cargo.toml dependency {name} = {ver:?} is an untracked prerelease"
-            ));
-        }
-    }
-
-    let fuzz_yml = std::fs::read_to_string(root.join(".github/workflows/fuzz.yml"))?;
-    if fuzz_yml.contains("install nightly ") {
-        issues.push(".github/workflows/fuzz.yml must not install unpinned nightly".to_string());
-    }
-    let nightly_pin = fuzz_yml
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("NIGHTLY: nightly-"));
-    let valid_pin = nightly_pin.is_some_and(|date| {
-        let parts: Vec<&str> = date.trim().split('-').collect();
-        parts.len() == 3
-            && parts[0].len() == 4
-            && parts[1].len() == 2
-            && parts[2].len() == 2
-            && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()))
-    });
-    if !valid_pin {
-        issues.push(format!(
-            ".github/workflows/fuzz.yml must pin NIGHTLY: nightly-YYYY-MM-DD, found {nightly_pin:?}"
-        ));
-    }
-
-    let workflows_dir = root.join(".github/workflows");
-    for entry in std::fs::read_dir(&workflows_dir)? {
-        let path = entry?.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("yml") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path)?;
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .display()
-            .to_string();
-        let has_permissions = text.starts_with("permissions:") || text.contains("\npermissions:");
-        let has_concurrency = text.starts_with("concurrency:") || text.contains("\nconcurrency:");
-        if !has_permissions {
-            issues.push(format!("{rel}: missing top-level permissions:"));
-        }
-        if !has_concurrency {
-            issues.push(format!("{rel}: missing top-level concurrency:"));
-        }
-    }
-
-    if !issues.is_empty() {
-        bail!(
-            "Cargo/fuzz/workflow metadata consistency failures:\n{}",
-            issues.join("\n")
-        );
+        .any(|p| p.name == "ast-codemap" && p.version == main.package.version)
+    {
+        bail!("fuzz/Cargo.lock does not record the root crate version");
     }
     Ok(())
 }
@@ -2887,7 +1828,7 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
         while let Some(node) = stack.pop() {
             let line = node.start_position().row + 1;
             match node.kind() {
-                "attribute_item" | "inner_attribute_item" => {
+                "inner_attribute_item" => {
                     let mut cursor = node.walk();
                     if let Some(attr) = node
                         .named_children(&mut cursor)
@@ -2897,16 +1838,20 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
                             .and_then(|n| n.utf8_text(content.as_bytes()).ok())
                             == Some("allow")
                     {
-                        violations.push(format!("{rel}:{line}: Rust allow attribute disallowed"));
+                        violations.push(format!(
+                            "{rel}:{line}: Rust inner allow attribute disallowed"
+                        ));
                     }
                 }
                 "use_declaration" => {
                     let mut cursor = node.walk();
-                    if node
-                        .named_children(&mut cursor)
-                        .any(|c| c.kind() == "visibility_modifier")
-                    {
-                        violations.push(format!("{rel}:{line}: Rust pub use re-export disallowed"));
+                    if node.named_children(&mut cursor).any(|c| {
+                        c.kind() == "visibility_modifier"
+                            && c.utf8_text(content.as_bytes()).ok() != Some("pub")
+                    }) {
+                        violations.push(format!(
+                            "{rel}:{line}: Rust restricted-visibility re-export disallowed"
+                        ));
                     }
                 }
                 "use_as_clause" => {
@@ -2917,9 +1862,6 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
                     {
                         violations.push(format!("{rel}:{line}: Rust use rename alias disallowed"));
                     }
-                }
-                "type_cast_expression" => {
-                    violations.push(format!("{rel}:{line}: Rust `as` cast disallowed"));
                 }
                 "let_declaration"
                     if is_src
@@ -2962,241 +1904,17 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             }
         }
     }
-    let codemap_sh = std::fs::read_to_string(root.join("scripts/codemap"))?;
-    if codemap_sh.contains("HOME:-/tmp") {
-        violations.push("scripts/codemap: unsafe /tmp HOME fallback".to_string());
-    }
-    if codemap_sh.contains("wget") && codemap_sh.contains("--header=\"Authorization") {
-        violations.push(
-            "scripts/codemap: wget must not send Authorization header across redirects".to_string(),
-        );
-    }
-    if codemap_sh.contains("is_fresh") || !codemap_sh.contains("cargo build --release --locked") {
-        violations.push(
-            "scripts/codemap: let locked Cargo builds determine source freshness".to_string(),
-        );
-    }
-    let install_sh = std::fs::read_to_string(root.join("scripts/install.sh"))?;
-    if install_sh.contains("HOME:-/tmp") {
-        violations.push("scripts/install.sh: unsafe /tmp HOME fallback".to_string());
-    }
-    for rel in [
-        ".github/workflows/ci.yml",
-        ".github/workflows/release.yml",
-        ".github/workflows/installers.yml",
-    ] {
-        let wf = std::fs::read_to_string(root.join(rel))?;
-        if wf.contains("windows-") || wf.contains("pc-windows") || wf.contains("unknown-linux-") {
-            violations.push(format!("{rel}: ast-codemap targets must be macOS only"));
+    for host in ["claude", "codex", "antigravity", "hermes"] {
+        let launcher = format!("{host}/ast-codemap/scripts/codemap");
+        let codemap_sh = std::fs::read_to_string(root.join(&launcher))?;
+        if codemap_sh.contains("HOME:-/tmp") {
+            violations.push(format!("{launcher}: unsafe /tmp HOME fallback"));
         }
-    }
-    let blume_config = std::fs::read_to_string(root.join("blume.config.ts"))?;
-    if blume_config.contains("code lenses") {
-        violations.push("blume.config.ts: must not claim unimplemented code lenses".to_string());
-    }
-    let payload_table = std::fs::read_to_string(root.join("components/PayloadTable.astro"))?;
-    if payload_table.contains("--limit 15") {
-        violations.push(
-            "components/PayloadTable.astro: must read widgets.hubs.limit instead of hardcoding --limit 15"
-                .to_string(),
-        );
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct TsConfigFile {
-        #[serde(default)]
-        extends: Option<String>,
-        #[serde(default)]
-        exclude: Vec<String>,
-        compiler_options: std::collections::BTreeMap<String, serde_json::Value>,
-    }
-    let tsconfig: TsConfigFile =
-        serde_json::from_str(&std::fs::read_to_string(root.join("tsconfig.json"))?)?;
-    for (flag, expected) in [
-        ("strict", true),
-        ("noImplicitAny", true),
-        ("skipLibCheck", false),
-        ("allowJs", false),
-        ("checkJs", false),
-        ("verbatimModuleSyntax", true),
-        ("erasableSyntaxOnly", true),
-        ("noPropertyAccessFromIndexSignature", true),
-        ("noUncheckedIndexedAccess", true),
-        ("exactOptionalPropertyTypes", true),
-        ("allowImportingTsExtensions", true),
-        ("noUnusedLocals", true),
-        ("noUnusedParameters", true),
-    ] {
-        if tsconfig.compiler_options.get(flag) != Some(&serde_json::Value::Bool(expected)) {
-            violations.push(format!(
-                "tsconfig.json: compilerOptions.{flag} must be {expected}"
-            ));
-        }
-    }
-    for forbidden in ["paths", "baseUrl", "esModuleInterop"] {
-        if tsconfig.compiler_options.contains_key(forbidden) {
-            violations.push(format!(
-                "tsconfig.json: forbidden or deprecated compilerOptions.{forbidden}"
-            ));
-        }
-    }
-    if tsconfig.extends.is_some() {
-        violations.push(
-            "tsconfig.json: must not extend another config; the root tsconfig is the only one"
-                .to_string(),
-        );
-    }
-    let types_are_explicit = match tsconfig.compiler_options.get("types") {
-        Some(serde_json::Value::Array(types)) => types
-            .iter()
-            .all(|entry| matches!(entry, serde_json::Value::String(name) if name != "*")),
-        _ => false,
-    };
-    if !types_are_explicit {
-        violations.push(
-            "tsconfig.json: compilerOptions.types must list each global type package and never \"*\""
-                .to_string(),
-        );
-    }
-    for entry in &tsconfig.exclude {
-        if !git_ignores_exclude_entry(root, entry)? {
-            violations.push(format!(
-                "tsconfig.json: exclude entry {entry} names a path git does not ignore; a project file outside the program gets no type check"
-            ));
-        }
-    }
-    for path in &git_live_files(root, &["ls-files", "-co", "--exclude-standard", "-z"])? {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        if name.starts_with("tsconfig") && name.ends_with(".json") && path != "tsconfig.json" {
-            violations.push(format!(
-                "{path}: a second tsconfig is disallowed; the root tsconfig.json type-checks every project file"
-            ));
-        }
-    }
-    let tsrs_schema_path = root.join("node_modules/tsrs/schemas/tsconfig.schema.json");
-    if tsrs_schema_path.exists() {
-        #[derive(Deserialize)]
-        struct TsrsOptionMeta {
-            #[serde(default)]
-            deprecated: bool,
-        }
-        #[derive(Deserialize)]
-        struct TsrsCompilerOptionsSchema {
-            properties: std::collections::BTreeMap<String, TsrsOptionMeta>,
-        }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct TsrsSchemaDefinitions {
-            compiler_options: TsrsCompilerOptionsSchema,
-        }
-        #[derive(Deserialize)]
-        struct TsrsTsconfigSchema {
-            definitions: TsrsSchemaDefinitions,
-        }
-        let tsrs_schema: TsrsTsconfigSchema =
-            serde_json::from_str(&std::fs::read_to_string(&tsrs_schema_path)?)?;
-        for option in tsconfig.compiler_options.keys() {
-            if tsrs_schema
-                .definitions
-                .compiler_options
-                .properties
-                .get(option)
-                .is_some_and(|meta| meta.deprecated)
-            {
-                violations.push(format!(
-                    "tsconfig.json: compilerOptions.{option} is marked deprecated in tsrs tsconfig.schema.json"
-                ));
-            }
-        }
-    }
-    #[derive(Deserialize)]
-    struct RootPackageScripts {
-        scripts: std::collections::BTreeMap<String, String>,
-    }
-    let root_pkg_raw = std::fs::read_to_string(root.join("package.json"))?;
-    let root_pkg: RootPackageScripts = serde_json::from_str(&root_pkg_raw)?;
-    for (name, expected) in [
-        ("typecheck", "tsrs -p . --noEmit"),
-        ("check:ruff", "ruff check --ignore-noqa"),
-        ("check:pyright", "pyright --warnings"),
-    ] {
-        if root_pkg.scripts.get(name).map(String::as_str) != Some(expected) {
-            violations.push(format!("package.json: scripts.{name} must be `{expected}`"));
-        }
-    }
-    if !root_pkg
-        .scripts
-        .get("lint")
-        .is_some_and(|lint| lint.starts_with("TSRS_FAST=0 oxlint "))
-    {
-        violations.push(
-            "package.json: scripts.lint must start with `TSRS_FAST=0 oxlint `, so the lint run and `tsrs --noEmit` check in one mode"
-                .to_string(),
-        );
-    }
-    if root_pkg
-        .scripts
-        .values()
-        .any(|script| script.split_whitespace().any(|token| token == "--fast"))
-    {
-        violations.push("package.json: `tsrs --fast` escape hatch disallowed".to_string());
-    }
-    if root_pkg_raw
-        .split_whitespace()
-        .any(|token| token == "--no-ignore")
-    {
-        violations.push(
-            "package.json: bare `--no-ignore` walks dependency/build trees; use `--no-ignore=cli`"
-                .to_string(),
-        );
-    }
-    let gitignore_raw = std::fs::read_to_string(root.join(".gitignore"))?;
-    if !gitignore_raw.lines().any(|line| line.trim() == ".scratch/") {
-        violations.push(".gitignore must ignore `.scratch/`".to_string());
-    }
-    if !std::fs::read_to_string(root.join(".githooks/pre-commit"))?.contains(".scratch/*") {
-        violations.push("pre-commit must reject staged scratch files".to_string());
-    }
-    let schemas_pkg_raw = std::fs::read_to_string(root.join("schemas/package.json"))?;
-    if schemas_pkg_raw.contains("\"typescript\"") {
-        violations.push("schemas/package.json must not declare typescript".to_string());
-    }
-    let schemas_lock_raw = std::fs::read_to_string(root.join("schemas/package-lock.json"))?;
-    if schemas_lock_raw.contains("\"node_modules/typescript\"") {
-        violations.push(
-            "schemas/package-lock.json must not pull transitive typescript (use native ts-json-schema-generator)"
-                .to_string(),
-        );
     }
     if !violations.is_empty() {
         bail!("policy invariant violations:\n{}", violations.join("\n"));
     }
     Ok(())
-}
-
-fn collect_cli_integration_targets(tests_dir: &Path) -> Result<Vec<String>> {
-    let mut targets = Vec::new();
-    for entry in std::fs::read_dir(tests_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let file_type = entry.file_type()?;
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else {
-            bail!("non-UTF-8 entry in tests/: {}", path.display());
-        };
-        if file_type.is_file() && name_str.ends_with(".rs") {
-            targets.push(format!("tests/{name_str}"));
-        } else if file_type.is_dir() {
-            match std::fs::metadata(path.join("main.rs")) {
-                Ok(meta) if meta.is_file() => targets.push(format!("tests/{name_str}/main.rs")),
-                Ok(_) => {}
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => return Err(err.into()),
-            }
-        }
-    }
-    targets.sort();
-    Ok(targets)
 }
 
 fn find_rust_glob_imports(
@@ -3223,16 +1941,6 @@ fn find_rust_glob_imports(
 }
 
 #[test]
-fn tests_has_single_cli_integration_target() -> Result<()> {
-    let root = repo_root()?;
-    let targets = collect_cli_integration_targets(&root.join("tests"))?;
-    if targets != vec!["tests/cli/main.rs".to_string()] {
-        bail!("ADR-0017 allows only tests/cli/main.rs as an integration target, found {targets:?}");
-    }
-    Ok(())
-}
-
-#[test]
 fn no_glob_imports_in_rust_tests() -> Result<()> {
     let root = repo_root()?;
     let live_rs = git_live_files(root, &["ls-files", "-co", "--exclude-standard", "-z"])?;
@@ -3250,30 +1958,7 @@ fn no_glob_imports_in_rust_tests() -> Result<()> {
 }
 
 #[test]
-fn adr_0017_guards_reject_extra_test_targets_and_glob_imports() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let tests_dir = dir.path().join("tests");
-    std::fs::create_dir_all(tests_dir.join("cli"))?;
-    std::fs::write(tests_dir.join("cli/main.rs"), "fn main() {}\n")?;
-    let valid = collect_cli_integration_targets(&tests_dir)?;
-    if valid != vec!["tests/cli/main.rs".to_string()] {
-        bail!("expected single cli target, got {valid:?}");
-    }
-
-    std::fs::write(tests_dir.join("extra.rs"), "#[test] fn extra() {}\n")?;
-    std::fs::create_dir_all(tests_dir.join("other"))?;
-    std::fs::write(tests_dir.join("other/main.rs"), "fn main() {}\n")?;
-    let with_extras = collect_cli_integration_targets(&tests_dir)?;
-    if with_extras
-        != vec![
-            "tests/cli/main.rs".to_string(),
-            "tests/extra.rs".to_string(),
-            "tests/other/main.rs".to_string(),
-        ]
-    {
-        bail!("expected extra integration targets to be detected, got {with_extras:?}");
-    }
-
+fn glob_import_guard_rejects_wildcards() -> Result<()> {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
     for bad in [

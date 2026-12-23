@@ -1,9 +1,8 @@
 ---
 import { posix } from "node:path";
-import { measured, symbolLookup } from "../scripts/measurement-lookups.ts";
-import type { OracleComparison } from "../scripts/report-types.ts";
+import type { OracleComparison } from "../schemas/reports/oracle-measurements.schema.ts";
 import { COUNT, MILLISECONDS, PERCENT, SHARE } from "./scripts/format.ts";
-import { oracle, widgets } from "./scripts/measurements.ts";
+import { oracle, recallOf, symbolMeasurements, widgets } from "./scripts/measurements.ts";
 
 interface Section {
   task: string;
@@ -40,10 +39,10 @@ const sections: Section[] = [
     codemapTime: `${MILLISECONDS.format(widgets.hubs.map_ms)} (render::repo_map)`,
     comparisons: [...oracle.hubs.baselines, oracle.hubs.codemap],
   },
-  ...oracle.symbols.map((lookup) => ({
+  ...symbolMeasurements.map((lookup) => ({
     task: `04 Symbol Lookup (${lookup.query})`,
     truth: `${COUNT.format(lookup.declarations.oracle_items.length)} JS/TS declarations matching ${lookup.query} in the ${tsc} AST`,
-    codemapTime: `${MILLISECONDS.format(symbolLookup(widgets, lookup.query).search_ms)} (render::symbol_search)`,
+    codemapTime: `${MILLISECONDS.format(lookup.search_ms)} (render::symbol_search)`,
     comparisons: [...lookup.declarations.baselines, lookup.declarations.codemap],
   })),
 ];
@@ -86,7 +85,7 @@ const pairCount = COUNT.format(coupling.pairs);
                 {COUNT.format(comparison.true_positives)} / {COUNT.format(comparison.oracle_count)}
               </code>
             </td>
-            <td>{SHARE.format(measured(comparison.recall, `${comparison.candidate} recall`))}</td>
+            <td>{SHARE.format(recallOf(comparison))}</td>
             <td>
               {comparison.precision === null
                 ? "returned nothing"
@@ -107,6 +106,10 @@ const pairCount = COUNT.format(coupling.pairs);
     </tbody>
   </table>
 </div>
+
+<p>
+  These accuracy results were measured with <code>{oracle.codemap_version}</code>.
+</p>
 
 <p>
   The co-change task has no oracle: its ground truth is the {pairCount} <code>.ts</code> ↔{" "}

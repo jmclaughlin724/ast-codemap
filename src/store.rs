@@ -15,43 +15,6 @@ use crate::repo::Lang;
 pub const SCHEMA_VERSION: u32 = 12;
 const BUSY_TIMEOUT_SECS: u64 = 30;
 
-pub(crate) fn dispatch_directory() -> Result<Option<std::path::PathBuf>> {
-    let executable = std::env::current_exe()?.canonicalize()?;
-    if let Some(root) = executable.parent().and_then(Path::parent)
-        && root.ends_with("verified-tools")
-    {
-        return Ok(Some(root.join("dispatch")));
-    }
-    Ok(std::env::var_os("CODEMAP_DISPATCH_DIR").map(std::path::PathBuf::from))
-}
-
-pub(crate) fn claim_dispatch(dir: &Path, identity: &[u8]) -> Result<std::fs::File> {
-    use sha2::{Digest, Sha256};
-    use std::io::Write;
-
-    if !dir.is_absolute() || !dir.symlink_metadata()?.is_dir() {
-        bail!("invalid dispatch directory");
-    }
-    let mut key = String::from("codemap-");
-    for byte in Sha256::digest(identity) {
-        std::fmt::Write::write_fmt(&mut key, format_args!("{byte:02x}"))?;
-    }
-    let path = dir.join(&key);
-    let mut file = match std::fs::File::create_new(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            std::fs::File::create_new(path.with_extension("duplicate"))?.sync_all()?;
-            bail!("duplicate or interrupted hook dispatch: {key}");
-        }
-        Err(error) => return Err(error.into()),
-    };
-    file.write_all(identity)?;
-    writeln!(file)?;
-    file.sync_all()?;
-    std::fs::File::open(dir)?.sync_all()?;
-    Ok(file)
-}
-
 pub fn acquire_file_lock(path: &Path) -> Result<std::fs::File> {
     let file =
         std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;

@@ -8,6 +8,10 @@ export type HookHandlerConfig =
       command: string;
       commandWindows?: string;
       /**
+       * Include `workspace_roots` in PreToolUse, PostToolUse, Stop and SubagentStop input. Defaults to the legacy payload. Opted-in handlers receive an array, including `[]`. Older hosts may ignore this flag; roots-dependent hooks must check input presence.
+       */
+      includeWorkspaceRoots?: boolean;
+      /**
        * Failure policy for synchronous hooks that support blocking. Defaults to continue; block applies the event's blocking behavior on failure.
        */
       onFailure?: HookFailurePolicy;
@@ -20,6 +24,10 @@ export type HookHandlerConfig =
        * Approximate token threshold for spilling plaintext `additionalContext` to disk. Defaults to 2,500. For MCP hooks, `0` and values above 10,000 trigger a warning and use 10,000. Command hooks can disable spilling with `0` or set a higher threshold. The MCP ceiling mirrors the current default tool-output budget and may change in the future. Encrypted hook output has a separate byte limit.
        */
       additionalContextLimit?: number;
+      /**
+       * Include `workspace_roots` in PreToolUse, PostToolUse, Stop and SubagentStop input. Defaults to the legacy payload. Opted-in handlers receive an array, including `[]`. Older hosts may ignore this flag; roots-dependent hooks must check input presence.
+       */
+      includeWorkspaceRoots?: boolean;
       input?: {
         [k: string]: unknown;
       };
