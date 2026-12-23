@@ -891,8 +891,8 @@ fn every_symbol_kind_variant_is_emitted_by_an_extractor() -> Result<()> {
         bail!("SymbolKind variants never emitted by any extractor: {missing:?}");
     }
 
-    let schema_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("docs/_generated/tools/symbol_search.input.schema.json");
+    let schema_path =
+        std::env::current_dir()?.join("docs/_generated/tools/symbol_search.input.schema.json");
     let schema_text = std::fs::read_to_string(&schema_path)?;
     for kind in <codemap::inventory::SymbolKind as strum::VariantNames>::VARIANTS {
         let needle = format!("\"{kind}\"");

@@ -10,6 +10,7 @@ import {
   ToolSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { MAX_OUTPUT_BYTES, REPO_ROOT, VERIFICATION_BIN } from "./generated-inputs.mts";
+import { mapPooled } from "./oracle-graph.mts";
 import type { CheckEditsOutput } from "../docs/_generated/types/check_edits.output.schema.ts";
 import { ajv2020, validateDiagnostics, validateSyncHookOutput } from "./validators.mts";
 
@@ -85,45 +86,46 @@ if (!listed.success) {
   throw new Error(`tools/list returned no MCP tool list: ${listed.error.message}`);
 }
 const names = listed.data.tools.map((tool) => tool.name).toSorted();
-if (JSON.stringify(names) !== JSON.stringify(published)) {
+if (published.length === 0 || JSON.stringify(names) !== JSON.stringify(published)) {
   throw new Error(
     `codemap mcp lists ${names.join(", ")}, but docs/_generated/tools publishes ${published.join(", ")}`,
   );
 }
 
-const results = await Promise.all(
-  published.map(async (name): Promise<string | null> => {
-    const input = ToolSchema.shape.inputSchema.safeParse(
-      JSON.parse(readFileSync(join(TOOLS_DIR, `${name}.input.schema.json`), "utf8")),
+const results = await mapPooled(published, 2, async (name): Promise<string | null> => {
+  const input = ToolSchema.shape.inputSchema.safeParse(
+    JSON.parse(readFileSync(join(TOOLS_DIR, `${name}.input.schema.json`), "utf8")),
+  );
+  if (!input.success) {
+    throw new Error(
+      `${name}.input.schema.json is no MCP tool input schema: ${input.error.message}`,
     );
-    if (!input.success) {
+  }
+  const output: unknown = JSON.parse(
+    readFileSync(join(TOOLS_DIR, `${name}.output.schema.json`), "utf8"),
+  );
+  const toolArgs: string[] = [];
+  if (input.data.properties !== undefined && Object.hasOwn(input.data.properties, "repo")) {
+    toolArgs.push(`repo=${REPO_ROOT}`);
+  }
+  const extraToolArgs = EXTRA_TOOL_ARGUMENTS.get(name);
+  if (extraToolArgs !== undefined) {
+    toolArgs.push(...extraToolArgs);
+  }
+  for (const key of input.data.required ?? []) {
+    if (toolArgs.some((arg) => arg.startsWith(`${key}=`))) {
+      continue;
+    }
+    const value = REQUIRED_ARGUMENTS.get(key);
+    if (value === undefined) {
       throw new Error(
-        `${name}.input.schema.json is no MCP tool input schema: ${input.error.message}`,
+        `no test argument for the required ${name} input ${key}; add one to REQUIRED_ARGUMENTS`,
       );
     }
-    const output: unknown = JSON.parse(
-      readFileSync(join(TOOLS_DIR, `${name}.output.schema.json`), "utf8"),
-    );
-    const toolArgs: string[] = [];
-    if (input.data.properties !== undefined && Object.hasOwn(input.data.properties, "repo")) {
-      toolArgs.push(`repo=${REPO_ROOT}`);
-    }
-    const extraToolArgs = EXTRA_TOOL_ARGUMENTS.get(name);
-    if (extraToolArgs !== undefined) {
-      toolArgs.push(...extraToolArgs);
-    }
-    for (const key of input.data.required ?? []) {
-      if (toolArgs.some((arg) => arg.startsWith(`${key}=`))) {
-        continue;
-      }
-      const value = REQUIRED_ARGUMENTS.get(key);
-      if (value === undefined) {
-        throw new Error(
-          `no test argument for the required ${name} input ${key}; add one to REQUIRED_ARGUMENTS`,
-        );
-      }
-      toolArgs.push(`${key}=${value}`);
-    }
+    toolArgs.push(`${key}=${value}`);
+  }
+  let response: unknown;
+  try {
     const callResult = await inspector([
       "--method",
       "tools/call",
@@ -132,53 +134,56 @@ const results = await Promise.all(
       "--tool-arg",
       ...toolArgs,
     ]);
-    const call = CallToolResultSchema.safeParse(callResult.json);
-    if (!call.success) {
-      return `${name}: the result is no MCP tool result: ${call.error.message}`;
+    response = callResult.json;
+  } catch (error) {
+    return `${name}: Inspector failed: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  const call = CallToolResultSchema.safeParse(response);
+  if (!call.success) {
+    return `${name}: the result is no MCP tool result: ${call.error.message}`;
+  }
+  if (call.data.isError === true) {
+    return `${name}: the call returned isError`;
+  }
+  if (call.data.structuredContent === undefined) {
+    return `${name}: the result has no structuredContent`;
+  }
+  if (typeof output !== "object" || output === null || Array.isArray(output)) {
+    return `${name}: expected an object output schema`;
+  }
+  const result: unknown = call.data.structuredContent;
+  if (name === "check_edits") {
+    const validateCheck = ajv2020.compile<CheckEditsOutput>(output);
+    if (!validateCheck(result) || !result.ok || result.diagnostics.length !== 0) {
+      return `${name}: rejected working tree ${JSON.stringify(result)}`;
     }
-    if (call.data.isError === true) {
-      return `${name}: the call returned isError`;
+  } else if (name === "diagnostics") {
+    if (
+      !validateDiagnostics(result) ||
+      result.truncated ||
+      !result.coverage_complete ||
+      Object.values(result.totals).some((total) => total !== 0)
+    ) {
+      return `${name}: incomplete or failing diagnostics ${JSON.stringify(result)}`;
     }
-    if (call.data.structuredContent === undefined) {
-      return `${name}: the result has no structuredContent`;
+  } else {
+    const validateOutput = ajv2020.compile(output);
+    if (!validateOutput(result)) {
+      return `${name}: structuredContent fails its output schema: ${ajv2020.errorsText(validateOutput.errors)}`;
     }
-    if (typeof output !== "object" || output === null || Array.isArray(output)) {
-      return `${name}: expected an object output schema`;
+    if (
+      name === "hook_evaluate" &&
+      (!validateSyncHookOutput(result) ||
+        result.continue === false ||
+        result.decision === "block" ||
+        result.hookSpecificOutput?.hookEventName !== "SessionStart")
+    ) {
+      return `${name}: invalid session decision ${JSON.stringify(result)}`;
     }
-    const result: unknown = call.data.structuredContent;
-    if (name === "check_edits") {
-      const validateCheck = ajv2020.compile<CheckEditsOutput>(output);
-      if (!validateCheck(result) || !result.ok || result.diagnostics.length !== 0) {
-        return `${name}: rejected working tree ${JSON.stringify(result)}`;
-      }
-    } else if (name === "diagnostics") {
-      if (
-        !validateDiagnostics(result) ||
-        result.truncated ||
-        !result.coverage_complete ||
-        Object.values(result.totals).some((total) => total !== 0)
-      ) {
-        return `${name}: incomplete or failing diagnostics ${JSON.stringify(result)}`;
-      }
-    } else {
-      const validateOutput = ajv2020.compile(output);
-      if (!validateOutput(result)) {
-        return `${name}: structuredContent fails its output schema: ${ajv2020.errorsText(validateOutput.errors)}`;
-      }
-      if (
-        name === "hook_evaluate" &&
-        (!validateSyncHookOutput(result) ||
-          result.continue === false ||
-          result.decision === "block" ||
-          result.hookSpecificOutput?.hookEventName !== "SessionStart")
-      ) {
-        return `${name}: invalid session decision ${JSON.stringify(result)}`;
-      }
-    }
-    console.log(`${name}: valid through ${INSPECTOR}`);
-    return null;
-  }),
-);
+  }
+  console.log(`${name}: valid through ${INSPECTOR}`);
+  return null;
+});
 
 const failures = results.filter((entry) => entry !== null);
 for (const failure of failures) {

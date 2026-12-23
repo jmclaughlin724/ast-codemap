@@ -12,7 +12,7 @@ use tempfile::TempDir;
 #[cfg(unix)]
 #[test]
 fn plugin_folder_launchers_run_a_release_binary_or_name_the_release() -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = std::env::current_dir()?;
     let version = env!("CARGO_PKG_VERSION");
     let tmp = TempDir::new()?;
     let bin = tmp.path().join("bin");
@@ -70,7 +70,7 @@ fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let version = env!("CARGO_PKG_VERSION");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = std::env::current_dir()?;
     let release = fake_release()?;
     let archive = &release.archive;
     let sums_path = release.dir.path().join("SHA256SUMS");
@@ -143,7 +143,7 @@ fn launcher_prefers_path_over_cached_plugin_data_binary() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let version = env!("CARGO_PKG_VERSION");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = std::env::current_dir()?;
     let plugin = TempDir::new()?;
     let data = TempDir::new()?;
     let path_dir = TempDir::new()?;
@@ -281,7 +281,7 @@ fn launcher_uses_workspace_target_release_only_by_request() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let version = env!("CARGO_PKG_VERSION");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = std::env::current_dir()?;
     let workspace = TempDir::new()?;
     let path_dir = TempDir::new()?;
     std::fs::create_dir_all(workspace.path().join("scripts"))?;
@@ -403,7 +403,7 @@ fn launcher_uses_workspace_target_release_only_by_request() -> Result<()> {
 fn launcher_parses_minified_json_and_object_repository() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = std::env::current_dir()?;
     let plugin = TempDir::new()?;
     let data = TempDir::new()?;
     std::fs::create_dir_all(plugin.path().join("scripts"))?;
@@ -474,7 +474,7 @@ fn launcher_parses_minified_json_and_object_repository() -> Result<()> {
 fn launcher_scopes_cargo_toml_version_to_package_section() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = std::env::current_dir()?;
     let plugin = TempDir::new()?;
     let data = TempDir::new()?;
     std::fs::create_dir_all(plugin.path().join("scripts"))?;
@@ -534,7 +534,7 @@ fn launcher_scopes_cargo_toml_version_to_package_section() -> Result<()> {
 fn launcher_source_build_passes_locked_flag() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = std::env::current_dir()?;
     let workspace = TempDir::new()?;
     let bin_dir = TempDir::new()?;
     std::fs::create_dir_all(workspace.path().join("scripts"))?;
@@ -628,7 +628,7 @@ fn launcher_source_build_passes_locked_flag() -> Result<()> {
 fn launcher_refuses_unset_home_and_rebuilds_on_manifest_schema_change() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = std::env::current_dir()?;
     let plugin = TempDir::new()?;
     std::fs::create_dir_all(plugin.path().join("scripts"))?;
     copy_in_child_process(
@@ -718,7 +718,7 @@ fn launcher_refuses_unset_home_and_rebuilds_on_manifest_schema_change() -> Resul
 #[cfg(unix)]
 #[test]
 fn activated_binary_rejects_replacement_and_duplicate_dispatch() -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = std::env::current_dir()?;
     let temp = TempDir::new()?;
     let stage = temp.path().canonicalize()?;
     let cargo_dir = stage.join("build");

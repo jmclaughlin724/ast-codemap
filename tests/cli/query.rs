@@ -13,7 +13,7 @@ use codemap::render::Ownership;
 use codemap::render::ProjectInfo;
 use codemap::render::RepoMap;
 use codemap::render::SymbolHits;
-use std::path::Path;
+
 use std::process::Command;
 use tempfile::TempDir;
 
@@ -761,7 +761,7 @@ fn direct_dependents_matches_importers_and_never_exceeds_transitive() -> Result<
         );
     }
 
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = std::env::current_dir()?;
     let gen_out = Command::new(codemap_bin())
         .current_dir(repo_root)
         .args(["context", "src/generated.rs", "--json"])
@@ -810,8 +810,7 @@ fn file_context_tests_excludes_unimported_same_stem_test_and_schema_matches() ->
         );
     }
     let schema = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/_generated/tools/file_context.output.schema.json"),
+        std::env::current_dir()?.join("docs/_generated/tools/file_context.output.schema.json"),
     )?;
     if schema.contains("same stem") {
         bail!("file_context.output.schema.json still claims same-stem test matching");

@@ -11,7 +11,7 @@ import {
   rmSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { HERMES_IMPORTS_SHA256, HERMES_REVISION } from "./hermes-source.mts";
+import { HERMES_REVISION_IMPORTS_SHA256, HERMES_REVISION } from "./hermes-source.mts";
 
 export async function setupHermes(
   root: string,
@@ -108,7 +108,11 @@ export async function setupHermes(
         .update("\0")
         .update(createHash("sha256").update(readFileSync(file)).digest());
     }
-    const actual = hash.digest("hex");
+    const actual = createHash("sha256")
+      .update(revision)
+      .update("\0")
+      .update(hash.digest())
+      .digest("hex");
     if (actual !== expectedDigest)
       throw new Error(`Hermes imports SHA-256 mismatch: expected ${expectedDigest}, got ${actual}`);
     if (!cached) renameSync(candidate, source);
@@ -132,7 +136,7 @@ if (import.meta.main) {
       resolve("target/python"),
       "https://github.com/NousResearch/hermes-agent.git",
       HERMES_REVISION,
-      HERMES_IMPORTS_SHA256,
+      HERMES_REVISION_IMPORTS_SHA256,
     );
   } catch (error) {
     const status =

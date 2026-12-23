@@ -236,8 +236,7 @@ function assertExactKeys(
 }
 
 async function generateHermesUsageSchema(): Promise<void> {
-  const tag = process.env["HERMES_TAG"] ?? HERMES_REVISION;
-  const url = `https://raw.githubusercontent.com/NousResearch/hermes-agent/${tag}/hermes_cli/oneshot.py`;
+  const url = `https://raw.githubusercontent.com/NousResearch/hermes-agent/${HERMES_REVISION}/hermes_cli/oneshot.py`;
   const extracted = parseHermesOneshot(fetchText(url));
 
   const usageFieldTypes = new Map<string, unknown>([
@@ -465,8 +464,7 @@ function assertContainsAll(
 }
 
 async function generateHermesHooksSchema(): Promise<void> {
-  const tag = process.env["HERMES_TAG"] ?? HERMES_REVISION;
-  const base = `https://raw.githubusercontent.com/NousResearch/hermes-agent/${tag}`;
+  const base = `https://raw.githubusercontent.com/NousResearch/hermes-agent/${HERMES_REVISION}`;
   const ast = parseHermesToolsAndHooks(
     fetchText(`${base}/tools/builtin/files/tool.py`),
     fetchText(`${base}/tools/terminal_tool.py`),

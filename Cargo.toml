@@ -146,6 +146,9 @@ workspace = true
 [profile.dev]
 debug = false
 
+[profile.dev.package.blake3]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 

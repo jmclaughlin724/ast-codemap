@@ -499,6 +499,19 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
         run_in_background: None,
         timeout: None,
     };
+    let extractors = codemap::inventory::Extractors::new()?;
+    let post_edit = |event: &PostToolUseHookInput| -> Result<Option<SyncHookJsonOutput>> {
+        let raw = codemap::hooks::run_raw_with_extractors(
+            codemap::hooks::HookAgent::Claude,
+            codemap::hooks::Action::PostEdit,
+            &serde_json::to_string(event)?,
+            &extractors,
+        )?;
+        if raw.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::from_str(&raw)?))
+    };
     for command in [
         "pwd",
         "git status",
@@ -516,7 +529,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
         read.tool_use_id = format!("foreign-{command}");
         bash.command = command.into();
         read.tool_input = serde_json::to_value(&bash)?;
-        if f.claude_hook("post-edit", &read)?.is_some() {
+        if post_edit(&read)?.is_some() {
             bail!("foreign {command} received an unclaimed finding");
         }
     }
@@ -527,8 +540,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
         read.tool_use_id = format!("write-{command}");
         bash.command = command.into();
         read.tool_input = serde_json::to_value(&bash)?;
-        if !f
-            .claude_hook("post-edit", &read)?
+        if !post_edit(&read)?
             .and_then(|reply| reply.reason)
             .is_some_and(|reason| reason.contains("cannot attribute"))
         {
@@ -538,8 +550,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     bash.command = "git diff --stat && sh ./change-files".into();
     read.tool_input = serde_json::to_value(&bash)?;
     read.tool_use_id = "status-and-mutation".into();
-    if !f
-        .claude_hook("post-edit", &read)?
+    if !post_edit(&read)?
         .and_then(|reply| reply.reason)
         .is_some_and(|reason| reason.contains("cannot attribute"))
     {
@@ -547,8 +558,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     }
     bash.command = "git status --short && sh ./change-files".into();
     read.tool_input = serde_json::to_value(&bash)?;
-    if !f
-        .claude_hook("post-edit", &read)?
+    if !post_edit(&read)?
         .and_then(|reply| reply.reason)
         .is_some_and(|reason| reason.contains("cannot attribute"))
     {
@@ -561,14 +571,13 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     ] {
         read.tool_name = name.into();
         read.tool_use_id = format!("foreign-{name}");
-        if f.claude_hook("post-edit", &read)?.is_some() {
+        if post_edit(&read)?.is_some() {
             bail!("a remote issue received an unclaimed finding");
         }
     }
     read.tool_name = "mcp__other__create_issue".into();
     read.tool_use_id = "ambiguous-issue".into();
-    if !f
-        .claude_hook("post-edit", &read)?
+    if !post_edit(&read)?
         .and_then(|reply| reply.reason)
         .is_some_and(|reason| reason.contains("cannot attribute"))
     {
@@ -577,7 +586,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     read.tool_name = "mcp__oxcgen__oxcgen_inspect".into();
     read.tool_use_id = "foreign-inspect".into();
     read.tool_input = serde_json::to_value(std::collections::BTreeMap::from([("kind", "doctor")]))?;
-    if f.claude_hook("post-edit", &read)?.is_some() {
+    if post_edit(&read)?.is_some() {
         bail!("foreign inspection received an unclaimed finding");
     }
     let mut opaque = input.clone();

@@ -9,7 +9,6 @@ use codemap::render::Impact;
 use codemap::render::ProjectInfo;
 use codemap::render::SymbolHits;
 use codemap::render::UnresolvedImport;
-use std::path::Path;
 
 #[test]
 fn go_exports_follow_identifier_case() -> Result<()> {
@@ -187,7 +186,7 @@ fn go_work_behavior_matches_project_info_documentation() -> Result<()> {
         bail!("expected app/go.mod to parse cleanly: {:?}", info.manifests);
     }
     let doc = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/_generated/tools/_project_info.md"),
+        std::env::current_dir()?.join("docs/_generated/tools/_project_info.md"),
     )?;
     if !doc.contains("go.work") {
         bail!("_project_info.md must advertise supported go.work: {doc}");

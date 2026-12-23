@@ -1405,13 +1405,13 @@ pub fn extractor_identity() -> Result<&'static str> {
 
 fn read_extractor_identity() -> Result<String> {
     let exe = std::env::current_exe().context("locating the running codemap binary")?;
-    let bytes =
-        std::fs::read(&exe).with_context(|| format!("reading the executable {}", exe.display()))?;
-    Ok(format!(
-        "{}:{}",
-        env!("CARGO_PKG_VERSION"),
-        blake3::hash(&bytes).to_hex()
-    ))
+    let file = std::fs::File::open(&exe)
+        .with_context(|| format!("opening the executable {}", exe.display()))?;
+    let digest = blake3::Hasher::new()
+        .update_reader(file)
+        .with_context(|| format!("hashing the executable {}", exe.display()))?
+        .finalize();
+    Ok(format!("{}:{}", env!("CARGO_PKG_VERSION"), digest.to_hex()))
 }
 
 pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {

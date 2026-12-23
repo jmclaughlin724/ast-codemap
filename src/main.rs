@@ -102,7 +102,9 @@ fn run() -> Result<()> {
     {
         anyhow::bail!("--cursor requires a paged query");
     }
-    inventory::extractor_identity()?;
+    if matches!(cli.command, Command::Mcp | Command::Lsp) {
+        inventory::extractor_identity()?;
+    }
     match cli.command {
         Command::Mcp => return mcp::serve(),
         Command::Lsp => return lsp::serve(),

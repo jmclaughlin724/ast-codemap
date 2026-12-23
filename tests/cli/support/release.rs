@@ -170,7 +170,7 @@ pub fn installer_installs_a_verified_release_and_refuses_a_bad_checksum(
     let release = fake_release()?;
     let base = serve_directory(release.dir.path().to_path_buf())?;
     let install_dir = TempDir::new()?;
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join(script);
+    let script = std::env::current_dir()?.join(script);
     let install = || -> Result<Output> {
         Ok(Command::new(shell)
             .args(shell_args)

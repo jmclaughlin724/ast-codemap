@@ -739,6 +739,14 @@ void test("the required workflow check rejects missing, skipped, failed and canc
     changes: { result: "success", outputs },
     workflow_lint: success,
     rust: success,
+    rust_lint: success,
+    fuzz_lint: success,
+    rust_deps: success,
+    cli_1: success,
+    cli_2: success,
+    cli_3: success,
+    cli_4: success,
+    rust_checks: success,
     package: success,
     msrv: success,
     ts: success,
@@ -752,6 +760,14 @@ void test("the required workflow check rejects missing, skipped, failed and canc
     ...full,
     changes: { result: "success", outputs: { ...outputs, rust: "false", docs_site: "false" } },
     rust: skipped,
+    rust_lint: skipped,
+    fuzz_lint: skipped,
+    rust_deps: skipped,
+    cli_1: skipped,
+    cli_2: skipped,
+    cli_3: skipped,
+    cli_4: skipped,
+    rust_checks: skipped,
     msrv: skipped,
     package: skipped,
     docs: skipped,
@@ -778,6 +794,14 @@ void test("the required workflow check rejects missing, skipped, failed and canc
     { evidence: { ...full, msrv: skipped }, pass: false },
     { evidence: { ...full, package: { result: "cancelled" } }, pass: false },
     { evidence: { ...full, rust: { result: "failure" } }, pass: false },
+    { evidence: { ...full, cli_1: undefined }, pass: false },
+    { evidence: { ...full, cli_2: skipped }, pass: false },
+    { evidence: { ...full, cli_3: { result: "failure" } }, pass: false },
+    { evidence: { ...full, cli_4: { result: "cancelled" } }, pass: false },
+    { evidence: { ...full, rust_checks: skipped }, pass: false },
+    { evidence: { ...full, fuzz_lint: skipped }, pass: false },
+    { evidence: { ...full, rust_lint: skipped }, pass: false },
+    { evidence: { ...full, rust_deps: skipped }, pass: false },
     { evidence: { ...full, ts: { result: "neutral" } }, pass: false },
     { evidence: full, checks: "failure", pass: false },
   ];
@@ -1391,7 +1415,11 @@ void test("Hermes materializes both packages in bulk and reuses the verified tre
     ...options,
     encoding: "utf8",
   }).trim();
-  const digest = hash.digest("hex");
+  const digest = createHash("sha256")
+    .update(revision)
+    .update("\0")
+    .update(hash.digest())
+    .digest("hex");
   const trace = join(dir.path, "git.trace");
   const prior = process.env["GIT_TRACE2_EVENT"];
   try {
@@ -1410,10 +1438,54 @@ void test("Hermes materializes both packages in bulk and reuses the verified tre
     );
     assert.deepEqual(readdirSync(join(root, "hermes-imports")).toSorted(), ["agent", "hermes_cli"]);
     await setupHermes(root, "file:///missing", revision, digest);
+    await assert.rejects(
+      setupHermes(root, "file:///missing", "a".repeat(40), digest),
+      (error: unknown) => error instanceof Error && error.message.includes("SHA-256 mismatch"),
+    );
+    await setupHermes(root, "file:///missing", revision, digest);
+    rmSync(join(root, "hermes-imports", "hermes_cli", "a.py"));
+    await assert.rejects(
+      setupHermes(root, "file:///missing", revision, digest),
+      (error: unknown) => error instanceof Error && error.message.includes("SHA-256 mismatch"),
+    );
     assert.equal(readFileSync(trace, "utf8"), operations);
   } finally {
     if (prior === undefined) delete process.env["GIT_TRACE2_EVENT"];
     else process.env["GIT_TRACE2_EVENT"] = prior;
+  }
+});
+
+void test("Hermes revision override is scoped to the schema drift workflow", () => {
+  const tag = "v1.0.0";
+  const repository = "fixture/fixture";
+  for (const workflow of ["ci.yml", "schema-drift.yml"]) {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        'import {HERMES_REVISION} from "./scripts/hermes-source.mts"; console.log(HERMES_REVISION)',
+      ],
+      {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+        timeout: 5000,
+        env: {
+          HERMES_TAG: tag,
+          GITHUB_ACTIONS: "true",
+          GITHUB_REPOSITORY: repository,
+          GITHUB_WORKFLOW_REF: `${repository}/.github/workflows/${workflow}@refs/heads/master`,
+        },
+      },
+    );
+    if (result.error) throw result.error;
+    if (workflow === "schema-drift.yml") {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.trim(), tag);
+    } else {
+      assert.equal(result.status, 1);
+      assert.ok(result.stderr.includes("Hermes revision override"));
+    }
   }
 });
 
@@ -1727,14 +1799,32 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
     ciYml.includes("npx playwright install --with-deps --only-shell chromium"),
     "ci.yml docs job must install only chromium headless shell per Playwright CI guidance",
   );
-  assert.equal(
-    ciYml.includes("binary-checks:"),
-    false,
-    "ci.yml must run binary checks in the native Rust job",
-  );
   const ci = parseDocument(ciYml);
   assert.deepEqual(ci.errors, []);
-  for (const job of ["rust", "package", "msrv", "ts", "policy", "docs"]) {
+  for (const job of ["rust", "rust_lint", "fuzz_lint", "rust_deps"]) {
+    assert.equal(ci.getIn(["jobs", job, "needs"]), "changes");
+  }
+  for (const part of [1, 2, 3, 4]) {
+    const job = `cli_${String(part)}`;
+    assert.equal(ci.getIn(["jobs", job, "needs"]), "rust");
+    assert.equal(ci.getIn(["jobs", job, "env", "PARTITION"]), `slice:${String(part)}/4`);
+    assert.equal(ci.getIn(["jobs", job, "runs-on"]), "macos-latest");
+  }
+  assert.equal(ci.getIn(["jobs", "rust_checks", "needs"]), "rust");
+  assert.equal(ciYml.split("cargo nextest archive").length, 2);
+  assert.ok(ciYml.includes("--no-tests fail"));
+  for (const job of [
+    "rust",
+    "rust_lint",
+    "fuzz_lint",
+    "rust_deps",
+    "rust_checks",
+    "package",
+    "msrv",
+    "ts",
+    "policy",
+    "docs",
+  ]) {
     assert.equal(ci.getIn(["jobs", job, "runs-on"]), "macos-latest", job);
   }
   assert.ok(
