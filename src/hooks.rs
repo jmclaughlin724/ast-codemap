@@ -380,79 +380,6 @@ pub fn run_raw_with_extractors(
     raw: &str,
     ex: &Extractors,
 ) -> Result<String> {
-    let dir = crate::store::dispatch_directory()?;
-    let receipt = if matches!(
-        action,
-        Action::PreEdit | Action::PostEdit | Action::PostToolUseFailure
-    ) && let Some(dir) = dir
-    {
-        use crate::generated::{
-            antigravity_hooks, claude_code_hooks, codex_post_tool_use_input,
-            codex_pre_tool_use_input, hermes_hooks,
-        };
-        let (session, turn, call) = match (agent, action) {
-            (HookAgent::Claude, Action::PreEdit) => {
-                let event: claude_code_hooks::PreToolUseHookInput = parse(raw)?;
-                (Some(event.session_id), None, Some(event.tool_use_id))
-            }
-            (HookAgent::Claude, Action::PostEdit) => {
-                let event: claude_code_hooks::PostToolUseHookInput = parse(raw)?;
-                (Some(event.session_id), None, Some(event.tool_use_id))
-            }
-            (HookAgent::Claude, Action::PostToolUseFailure) => {
-                let event: claude_code_hooks::PostToolUseFailureHookInput = parse(raw)?;
-                (Some(event.session_id), None, Some(event.tool_use_id))
-            }
-            (HookAgent::Codex, Action::PreEdit) => {
-                let event: codex_pre_tool_use_input::PreToolUseCommandInput = parse(raw)?;
-                (
-                    Some(event.session_id),
-                    Some(event.turn_id),
-                    Some(event.tool_use_id),
-                )
-            }
-            (HookAgent::Codex, Action::PostEdit) => {
-                let event: codex_post_tool_use_input::PostToolUseCommandInput = parse(raw)?;
-                (
-                    Some(event.session_id),
-                    Some(event.turn_id),
-                    Some(event.tool_use_id),
-                )
-            }
-            (HookAgent::Antigravity, Action::PreEdit) => {
-                let event: antigravity_hooks::AntigravityPreToolUseInput = parse(raw)?;
-                (event.conversation_id, None, Some(event.tool_call.id))
-            }
-            (HookAgent::Antigravity, Action::PostEdit) => {
-                let event: antigravity_hooks::AntigravityPostToolUseInput = parse(raw)?;
-                (event.conversation_id, None, Some(event.tool_call.id))
-            }
-            (HookAgent::Hermes, Action::PreEdit) => {
-                let event: hermes_hooks::HermesPreToolCallInput = parse(raw)?;
-                (event.session_id, event.turn_id, event.tool_call_id)
-            }
-            (HookAgent::Hermes, Action::PostEdit) => {
-                let event: hermes_hooks::HermesPostToolCallInput = parse(raw)?;
-                (event.session_id, event.turn_id, event.tool_call_id)
-            }
-            _ => anyhow::bail!("unsupported dispatch identity"),
-        };
-        let session = session
-            .filter(|id| !id.trim().is_empty())
-            .context("missing session identity")?;
-        let call = call
-            .filter(|id| !id.trim().is_empty())
-            .context("missing tool-call identity")?;
-        if matches!(agent, HookAgent::Codex | HookAgent::Hermes)
-            && turn.as_deref().is_none_or(|id| id.trim().is_empty())
-        {
-            anyhow::bail!("missing turn identity");
-        }
-        let identity = serde_json::to_vec(&(agent, session, turn, call, action))?;
-        Some(crate::store::claim_dispatch(&dir, &identity)?)
-    } else {
-        None
-    };
     let mut out = Vec::new();
     match agent {
         HookAgent::Claude => claude::run(action, raw, ex, &mut out)?,
@@ -460,17 +387,7 @@ pub fn run_raw_with_extractors(
         HookAgent::Antigravity => antigravity::run(action, Ok(raw), ex, &mut out)?,
         HookAgent::Hermes => hermes::run(action, raw, ex, &mut out)?,
     }
-    let response = String::from_utf8(out).context("hook emitted non-UTF-8 output")?;
-    if let Some(mut file) = receipt {
-        use sha2::{Digest, Sha256};
-        write!(file, "returned ")?;
-        for byte in Sha256::digest(response.as_bytes()) {
-            write!(file, "{byte:02x}")?;
-        }
-        writeln!(file)?;
-        file.sync_all()?;
-    }
-    Ok(response)
+    String::from_utf8(out).context("hook emitted non-UTF-8 output")
 }
 
 #[cfg(test)]

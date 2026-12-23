@@ -20,9 +20,7 @@ Repository queries now report index coverage, list totals, omitted rows and a `n
 
 The Hermes plugin reads its session directory from the public plugin context. File resolution and index metadata failures now reach the caller.
 
-The plugin launchers check the selected binary’s version and verify a supplied SHA-256 receipt against the executable. Set `CODEMAP_BIN` to select a rebuilt candidate directly.
-
-For trusted local Claude Code checkouts on macOS, `activate-claude --watch` uses native FSEvents instead of polling. It runs `--sync` at startup and after relevant changes, outside the hook path. It leaves unchanged builds alone and checks replacements before switching. Reconnect an existing server in `/mcp` to pick up the change. Concurrent release downloads share a lock per version.
+The plugin launchers check the selected binary’s version and no longer build from source. Set `CODEMAP_BIN` to use a local build. Concurrent release downloads share a lock per version.
 
 A shell command can name one file and run a generator that edits another. The post-edit hook checks both. A stale callback cannot claim another writer’s diagnostics, and a read-only Git diff leaves them pending. Hermes forwards the turn ID on both sides of a tool call.
 
@@ -46,7 +44,7 @@ CI updates the installers for Zizmor and nextest and the GitHub Pages artifact u
 
 The source package and macOS archives include the MIT and Unicode notices for `unicode-id-start` 1.1.2. Release verification still requires comparing the notices in a fresh Cargo archive before the publish dry run.
 
-CI checks each pull request revision without repeating the full suite after merge. The release workflow installs Go before testing, checks both macOS archives and runs only when started by hand. It publishes only from `master` when asked, and GitHub creates the tag with the finished release. Dependabot pull requests use GitHub’s auto-merge. The Codex, Blume and Playwright packages are current, the Hermes contract is checked against v1.1.0, and patched parsers clear every npm advisory. GitHub’s `actions.lock` pins direct and transitive actions, and Dependabot maintains those pins.
+CI checks each pull request revision without repeating the full suite after merge. The release workflow installs Go before testing, checks both macOS archives and runs only when a version tag is pushed. Dependabot pull requests use GitHub’s auto-merge. The Codex, Blume and Playwright packages are current, the Hermes contract is checked against v1.1.0, and patched parsers clear every npm advisory. GitHub’s `actions.lock` pins direct and transitive actions, and Dependabot maintains those pins.
 
 CI builds the CLI tests once and splits them across four jobs. GitHub verifies the archive digest on download. The diagnostics job creates the extraction directory before unpacking the CLI on a fresh runner.
 

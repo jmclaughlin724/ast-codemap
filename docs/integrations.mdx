@@ -36,9 +36,7 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
     claude --plugin-dir /path/to/ast-codemap/claude/ast-codemap
     ```
 
-    For a trusted checkout, run `cargo run --locked -p xtask --bin activate-claude` from the workspace root. The launcher selects the verified local build before `PATH` and the release cache, unless `CODEMAP_BIN` overrides it. Without a local build, the launcher can download and verify a matching release. The plugin starts `codemap mcp` and registers the Claude Code [lifecycle hooks](/hooks).
-
-    For a trusted local marketplace or `--plugin-dir` checkout on macOS, run `cargo run --frozen -p xtask --bin activate-claude -- --watch` outside Claude Code with the toolchain and dependencies already installed. It checks once, then waits for native FSEvents. Builds and tests run as your user, including after branch changes. Stop the watcher before switching to untrusted code. Wait for successful activation after a version change. New processes use the selected binary; reconnect an existing server in `/mcp`.
+    To test a local build, run `cargo build --release --locked` and set `CODEMAP_BIN` to its absolute path before starting Claude Code. Otherwise the launcher uses a matching `codemap` on `PATH`, its cache or a verified release download. The plugin starts `codemap mcp` and registers the Claude Code [lifecycle hooks](/hooks).
 
     ### Option C: Standalone MCP (Claude Code or Claude Desktop)
 

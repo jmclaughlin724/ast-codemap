@@ -1,6 +1,6 @@
 # ast-codemap
 
-Use npm in the root and `schemas/`, each with its own lockfile. Preserve concurrent work. Never bypass a gate or hand-push a tag. [Publication](.github/RELEASING.md), plugin installation and activation require separate approval.
+Use npm in the root and `schemas/`, each with its own lockfile. Preserve concurrent work. Never bypass a gate. Pushing a `v*` tag publishes, so it needs explicit approval. [Publication](.github/RELEASING.md), plugin installation and activation require separate approval.
 
 Area rules: [Rust and schemas](.claude/rules/rust.md), [hooks](.claude/rules/hooks.md), [documentation](.claude/rules/docs.md), [plugins and releases](.claude/rules/release.md). Decisions live in `docs/adr/`. Never add a root `.mcp.json`. Serialize site builds.
 

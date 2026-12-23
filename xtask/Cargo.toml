@@ -13,9 +13,6 @@ serde_json = "1"
 sha2 = "0.11"
 tempfile = "3.27"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-notify = { version = "8.2.0", default-features = false, features = ["macos_fsevent"] }
-
 [dev-dependencies]
 codemap = { package = "ast-codemap", path = ".." }
 jsonschema = { version = "0.64", default-features = false }
