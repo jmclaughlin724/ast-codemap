@@ -1,7 +1,4 @@
 import { readFileSync } from "node:fs";
-import { defineConfig } from "blume";
-import { anthropic } from "blume/ai";
-import { node } from "blume/deploy";
 import { parse } from "smol-toml";
 import { pluginRepository, pluginVersion } from "./components/scripts/measurements.ts";
 import sdk from "./node_modules/@anthropic-ai/claude-agent-sdk/package.json" with { type: "json" };
@@ -10,7 +7,6 @@ import { ajvDraft07, validateCargoLock, validateNpmPackageManifest } from "./sch
 import schemaLock from "./schemas/package-lock.json" with { type: "json" };
 import type { CargoLockSchema } from "./schemas/reports/cargo-lock.schema.ts";
 
-const server = process.env["DOCS_SERVER"] === "1";
 const site = "https://jmclaughlin724.github.io";
 const base = "/ast-codemap";
 
@@ -73,7 +69,7 @@ const variables = {
 };
 const { repository } = variables;
 
-export default defineConfig({
+export default {
   title: "ast-codemap",
   description:
     "Local Rust + SQLite context engine that indexes AST imports, symbols, tests, manifests, CODEOWNERS, and git history to cut agent waste and context rot.",
@@ -168,7 +164,6 @@ export default defineConfig({
         "Use ast-codemap when an agent needs a repository's structure before editing it: which files matter most, what imports a file, what a change affects, its tests and owners, files that change together (including non-code files), import cycles, boundary violations, and project commands. It indexes TypeScript, JavaScript, Rust, Python, and Go natively (plus every non-ignored work-tree file, SQL included, for CODEOWNERS, ownership, and git co-change history), ships native plugin, MCP, and skill bundles for Claude Code, OpenAI Codex, Google Antigravity, and Nous Hermes Agent plus Claude Code, Codex, Antigravity, and Hermes lifecycle hooks, a `codemap lsp` server for structural diagnostics, and the `codemap` CLI, and activates in git work trees with a `.codemap.toml` (`codemap init`) or a gitignored `.codemap/config.toml` (`codemap init --local`). Definitions, references, and type errors come from the host's language server instead.",
     },
     skills: "./skills",
-    mcp: { enabled: server },
   },
   seo: {
     og: {
@@ -181,21 +176,5 @@ export default defineConfig({
       sameAs: [repository],
     },
   },
-  ai: {
-    assistant: server
-      ? {
-          enabled: true,
-          provider: anthropic({ model: "claude-sonnet-5-5" }),
-          suggestions: [
-            { label: "How do I set up ast-codemap in a repository?", icon: "rocket" },
-            { label: "How do I enforce architectural boundaries?", icon: "settings" },
-            { label: "Which MCP tool shows what a branch affects?", icon: "wrench" },
-            { label: "How fast is ast-codemap on a large monorepo?", icon: "gauge" },
-          ],
-          instructions:
-            "You are the ast-codemap docs assistant. ast-codemap is a Rust tool (`codemap` CLI); answer from these docs, and say when the docs do not cover something.",
-        }
-      : { enabled: false },
-  },
-  deployment: server ? node({ site, base }) : { site, base },
-});
+  deployment: { site, base },
+};

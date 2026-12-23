@@ -17,9 +17,8 @@ tempfile = "3.27"
 notify = { version = "8.2.0", default-features = false, features = ["macos_fsevent"] }
 
 [dev-dependencies]
-clap = { version = "4.6", features = ["derive"] }
 codemap = { package = "ast-codemap", path = ".." }
-globset = "0.4"
+jsonschema = { version = "0.64", default-features = false }
 oxc = { version = "0.163", default-features = false, features = [
   "codegen",
   "isolated_declarations",

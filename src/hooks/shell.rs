@@ -1068,7 +1068,14 @@ fn stage_copy_source(src: &Path, dst: PathBuf, out: &mut ShellAnalysis) -> Resul
     }
     match std::fs::read_to_string(src) {
         Ok(content) => out.stage_write(dst, content, false),
-        Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => Ok(()),
+        Err(err)
+            if matches!(
+                err.kind(),
+                ErrorKind::NotFound | ErrorKind::InvalidData | ErrorKind::IsADirectory
+            ) =>
+        {
+            Ok(())
+        }
         Err(err) => Err(err).with_context(|| format!("reading copy source {}", src.display())),
     }
 }

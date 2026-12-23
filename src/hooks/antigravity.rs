@@ -32,7 +32,7 @@ use super::{
     },
     bounded_text, clear_hook_seen, configured, is_config_file, parse,
     policy::{
-        evaluate_invalid_config_pre_edit, evaluate_post_edit, evaluate_pre_edit,
+        PostEditCall, evaluate_invalid_config_pre_edit, evaluate_post_edit, evaluate_pre_edit,
         evaluate_prompt_context, session_start_summary,
     },
     write_intent::{IntentProblem, WriteIntent, antigravity_write_intent},
@@ -626,8 +626,13 @@ fn antigravity_pre_edit(raw: &str, ex: &Extractors) -> Result<AntigravityPreTool
                     .flat_map(|agent| [agent.role.as_str(), agent.prompt.as_str()])
                     .collect::<Vec<_>>()
                     .join("\n");
+                let session_id = input
+                    .conversation_id
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("default");
                 if let Some(note) =
-                    evaluate_prompt_context(&repo, &mut store, ex, "invoke-subagent", &prompt)?
+                    evaluate_prompt_context(&repo, &mut store, ex, session_id, &prompt)?
                 {
                     queue_diagnostic(
                         input.artifact_directory_path.as_deref(),
@@ -902,16 +907,19 @@ fn antigravity_post_edit(raw: &str, ex: &Extractors) -> Result<Option<String>> {
     }
     for (repo, bucket) in &groups.repos {
         let mut store = Store::open(&repo.db_path)?;
+        let session_id = input.conversation_id.as_deref().unwrap_or("");
         let outcome = evaluate_post_edit(
             repo,
             &mut store,
             ex,
             bucket,
-            (
-                HookAgent::Antigravity,
-                input.conversation_id.as_deref().unwrap_or(""),
-                &input.tool_call.id,
-            ),
+            &PostEditCall {
+                agent: HookAgent::Antigravity,
+                session_id,
+                context: session_id,
+                tool_id: &input.tool_call.id,
+                batch: false,
+            },
             !intent.read_only && intent.direct_file.is_none(),
         )?;
         if let Some(text) = outcome.block_reason {

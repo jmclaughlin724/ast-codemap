@@ -6,10 +6,7 @@ use crate::{
     generated::{
         codex_post_compact_input::PostCompactCommandInput,
         codex_post_tool_use_input::PostToolUseCommandInput,
-        codex_post_tool_use_output::{
-            self, PostToolUseCommandOutput, PostToolUseHookSpecificOutputWire,
-            PostToolUseHookSpecificOutputWireHookEventName,
-        },
+        codex_post_tool_use_output::{self, PostToolUseCommandOutput},
         codex_pre_compact_input::PreCompactCommandInput,
         codex_pre_tool_use_input::PreToolUseCommandInput,
         codex_pre_tool_use_output::{
@@ -39,10 +36,11 @@ use crate::{
 
 use super::{
     Action, CONTEXT_LIMIT, Configured, HookAgent, bounded_text, clear_hook_seen, codex_configured,
-    codex_configured_readonly, is_config_file, parse,
+    codex_configured_readonly, context_window, is_config_file, parse,
     policy::{
-        evaluate_invalid_config_pre_edit, evaluate_non_write_pre_tool, evaluate_post_edit,
-        evaluate_pre_edit, evaluate_prompt_context, evaluate_subagent_start, session_start_summary,
+        PostEditCall, evaluate_invalid_config_pre_edit, evaluate_non_write_pre_tool,
+        evaluate_post_edit, evaluate_pre_edit, evaluate_prompt_context, evaluate_subagent_start,
+        session_start_summary,
     },
     write_intent::codex_write_intent,
 };
@@ -96,9 +94,13 @@ pub(crate) fn run(
                 return Ok(());
             };
             let mut store = Store::open(&repo.db_path)?;
-            if let Some(context) =
-                evaluate_prompt_context(&repo, &mut store, ex, &input.session_id, &input.prompt)?
-            {
+            if let Some(context) = evaluate_prompt_context(
+                &repo,
+                &mut store,
+                ex,
+                &context_window(&input.session_id, input.agent_id.as_deref()),
+                &input.prompt,
+            )? {
                 emit_json(
                     stdout,
                     &UserPromptSubmitCommandOutput {
@@ -165,6 +167,7 @@ pub(crate) fn run(
                         &repo,
                         &mut store,
                         ex,
+                        &context_window(&input.session_id, input.agent_id.as_deref()),
                         &input.tool_name,
                         &input.tool_input,
                     )?
@@ -266,7 +269,7 @@ pub(crate) fn run(
                         &repo,
                         &mut store,
                         ex,
-                        &input.session_id,
+                        &context_window(&input.session_id, input.agent_id.as_deref()),
                         &intent,
                         readonly,
                     )?;
@@ -291,12 +294,7 @@ pub(crate) fn run(
                         &PostToolUseCommandOutput {
                             continue_: true,
                             decision: Some(codex_post_tool_use_output::BlockDecisionWire::Block),
-                            hook_specific_output: Some(PostToolUseHookSpecificOutputWire {
-                                additional_context: Some(reason.clone()),
-                                hook_event_name:
-                                    PostToolUseHookSpecificOutputWireHookEventName::PostToolUse,
-                                updated_mcp_tool_output: None,
-                            }),
+                            hook_specific_output: None,
                             reason: Some(reason),
                             stop_reason: None,
                             suppress_output: false,
@@ -319,7 +317,13 @@ pub(crate) fn run(
                         &mut store,
                         ex,
                         &intent,
-                        (HookAgent::Codex, &input.session_id, &input.tool_use_id),
+                        &PostEditCall {
+                            agent: HookAgent::Codex,
+                            session_id: &input.session_id,
+                            context: &context_window(&input.session_id, input.agent_id.as_deref()),
+                            tool_id: &input.tool_use_id,
+                            batch: false,
+                        },
                         !intent.read_only && intent.direct_file.is_none(),
                     )?;
                     if let Some(reason) = outcome.block_reason {
@@ -330,12 +334,7 @@ pub(crate) fn run(
                                 decision: Some(
                                     codex_post_tool_use_output::BlockDecisionWire::Block,
                                 ),
-                                hook_specific_output: Some(PostToolUseHookSpecificOutputWire {
-                                    additional_context: Some(reason.clone()),
-                                    hook_event_name:
-                                        PostToolUseHookSpecificOutputWireHookEventName::PostToolUse,
-                                    updated_mcp_tool_output: None,
-                                }),
+                                hook_specific_output: None,
                                 reason: Some(reason),
                                 stop_reason: None,
                                 suppress_output: false,
@@ -350,14 +349,20 @@ pub(crate) fn run(
             let input: PreCompactCommandInput = parse(raw)?;
             if let Configured::Repo(repo) = configured_start(&input.cwd)? {
                 let mut store = Store::open(&repo.db_path)?;
-                clear_hook_seen(&mut store, &input.session_id)?;
+                clear_hook_seen(
+                    &mut store,
+                    &context_window(&input.session_id, input.agent_id.as_deref()),
+                )?;
             }
         }
         Action::PostCompact => {
             let input: PostCompactCommandInput = parse(raw)?;
             if let Configured::Repo(repo) = configured_start(&input.cwd)? {
                 let mut store = Store::open(&repo.db_path)?;
-                clear_hook_seen(&mut store, &input.session_id)?;
+                clear_hook_seen(
+                    &mut store,
+                    &context_window(&input.session_id, input.agent_id.as_deref()),
+                )?;
             }
         }
         Action::SessionEnd => {

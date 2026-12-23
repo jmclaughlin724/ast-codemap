@@ -108,6 +108,10 @@ const pairCount = COUNT.format(coupling.pairs);
 </div>
 
 <p>
+  These accuracy results were measured with <code>{oracle.codemap_version}</code>.
+</p>
+
+<p>
   The co-change task has no oracle: its ground truth is the {pairCount} <code>.ts</code> ↔{" "}
   <code>.sql</code> pairs that the {COUNT.format(coupling.commits)}-commit history fixture plants,
   so its recall counts planted fixture pairs, not oracle files.

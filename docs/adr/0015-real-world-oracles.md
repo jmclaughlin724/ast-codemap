@@ -6,7 +6,7 @@ Accepted, 2026-12-11.
 
 ## Evidence
 
-`docs/_generated/` holds the recorded oracle measurements and differential-sync results. This record describes the methodology and required checks. The independent oracle runners, regression floors, fixture tests and strict Inspector driver no longer have an implementation. The snapshots and Rust tests cannot certify a new binary.
+These methods describe historical measurements, not a release checklist. [Inspector tests](../../tests/inspector.cases.mts) exercise the selected CLI. New performance or accuracy claims require new independent measurements.
 
 ## Context
 

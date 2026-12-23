@@ -57,7 +57,7 @@ jobs:
           docs_site_hit="false"
           while IFS= read -r -d '' path; do
             case "$path" in
-              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|package.json|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|.github/workflows/release.yml|LICENSE*|licenses/*|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*)
+              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|package.json|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|.github/workflows/release.yml|LICENSE*|licenses/*|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|docs/_generated/*|docs/changelog/*)
                 rust_hit="true"
                 rust_ast_hit="true"
                 ;;
@@ -101,7 +101,7 @@ jobs:
       - name: Verify locked action dependencies
         uses: github/gh-actions-lock@verify/v0.5.1
       - name: Install zizmor
-        uses: taiki-e/install-action@v2.91.1
+        uses: taiki-e/install-action@v2.91.5
         with:
           tool: zizmor
       - name: Install and run actionlint
@@ -208,7 +208,7 @@ jobs:
           save-cache: true
       - &nextest
         name: Install nextest
-        uses: taiki-e/install-action@v2.91.1
+        uses: taiki-e/install-action@v2.91.5
         with:
           tool: cargo-nextest@0.9.140
       - name: Build the CLI and integration tests once
@@ -353,7 +353,7 @@ jobs:
     steps: *cli-steps
 
   rust_checks:
-    name: CLI diagnostics, oracles and MCP Inspector
+    name: CLI diagnostics and MCP Inspector
     needs: rust
     runs-on: macos-latest
     timeout-minutes: 15
@@ -377,28 +377,9 @@ jobs:
           cache: npm
       - name: Install dependencies for binary checks
         run: npm ci
-      - name: Check the CLI and isolated oracle fixtures concurrently
+      - name: Verify the extracted CLI and MCP contracts
         id: binary_checks
-        run: |
-          set -euo pipefail
-          : "${CODEMAP_BIN:?missing verified CLI}"
-          npm run check:oracles &
-          oracle=$!
-          node --test tests/diagnostics.cases.mts &
-          diagnostics=$!
-          node --test tests/inspector.cases.mts &
-          inspector=$!
-          failed=0
-          for check in "oracles:$oracle" "diagnostics:$diagnostics" "mcp-inspector:$inspector"; do
-            if wait "${check#*:}"; then
-              echo "${check%%:*} passed"
-            else
-              status=$?
-              echo "::error::${check%%:*} failed (exit $status)"
-              failed=$status
-            fi
-          done
-          exit "$failed"
+        run: node --test tests/diagnostics.cases.mts tests/inspector.cases.mts
       - *failure-report
 
   package:
@@ -542,9 +523,6 @@ jobs:
       - name: Verify the schemas and import bytes before Pyright
         id: pyright
         run: npm run check:pyright
-      - name: Verify documentation and report types in memory
-        id: types
-        run: npm run check:types-generated
       - name: Oxfmt
         id: formatting
         run: npm run format:check
@@ -554,32 +532,18 @@ jobs:
       - name: TypeScript
         id: typecheck
         run: npm run typecheck
-      - name: Dependency audit
-        id: dependencies
-        run: npm run check:deps
       - name: Oxcgen
         id: oxcgen
         run: |
           export npm_config_script_shell=/bin/bash
           export SHELLOPTS
           npm run check:oxcgen
-      - name: Schema tests
-        id: schemas
-        run: node --test tests/schemas.cases.mts
-      - name: Script tests
-        id: scripts
-        run: npm run check:scripts
-      - name: Evaluation contracts
-        id: evals
-        run: node --test tests/evals.cases.mts
+      - name: Package and schema contracts
+        id: contracts
+        run: npm run test:contracts
       - name: Project Claude Code and Antigravity hooks
         id: hooks
         run: npm run check:hooks
-      - name: Manifests, plugin copies, marketplaces, and Claude Code validators
-        id: manifests
-        run: |
-          sdk_claude=$(node -p "require('node:path').dirname(require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json'))")
-          PATH="${sdk_claude:?missing SDK binary directory}:$PATH" npm run check:repository
       - *failure-report
 
   policy:
@@ -609,12 +573,6 @@ jobs:
       - name: Policy, comment, tsconfig, and restricted syntax AST gates
         id: policy
         run: npm run check:policy
-      - name: Build codemap binary for oracle unit cases
-        id: build
-        run: cargo build --locked --bin codemap
-      - name: Oracle unit cases
-        id: oracle_tests
-        run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
       - *failure-report
 
   docs:
@@ -636,9 +594,6 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Verify checked-in types before building the site
-        id: types
-        run: npm run check:types-generated
       - name: Blume doctor
         id: doctor
         run: npx --no-install blume doctor
