@@ -961,10 +961,8 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
             {
                 bail!("{rel}:{line_no} uses broken root Hermes install path: {line}");
             }
-            if line.contains("CodexCommandToolInput") {
-                bail!(
-                    "{rel}:{line_no} references deleted `CodexCommandToolInput` (use `CodexApplyPatchToolInput`): {line}"
-                );
+            if line.contains("CodexApplyPatchToolInput") || line.contains("CodexBashToolInput") {
+                bail!("{rel}:{line_no} use `CodexCommandToolInput` for command payloads: {line}");
             }
             if line.contains("**init**.py") {
                 bail!(

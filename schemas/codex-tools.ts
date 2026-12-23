@@ -1,8 +1,4 @@
-export interface CodexApplyPatchToolInput {
-  command: string;
-}
-
-export interface CodexBashToolInput {
+export interface CodexCommandToolInput {
   command: string;
 }
 

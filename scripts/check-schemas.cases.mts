@@ -14,8 +14,9 @@ import { test } from "node:test";
 import { strictEqual } from "node:assert/strict";
 import { BUILTIN_TOOL_NAMES, HOOK_EVENTS } from "@anthropic-ai/claude-agent-sdk";
 import { parse } from "smol-toml";
+import codexToolSchema from "../schemas/codex-tools.schema.json" with { type: "json" };
 import YAML from "yaml";
-import { REPO_ROOT, readDocVariables } from "./generated-inputs.mts";
+import { REPO_ROOT, asRecord, readDocVariables } from "./generated-inputs.mts";
 import {
   buildAntigravityHooksManifest,
   buildClaudeHooksManifest,
@@ -88,6 +89,17 @@ void test("the npm lock and installed Oxcgen verify the same Apple Silicon relea
   strictEqual(reported.trim(), `oxcgen ${version} (native-rust)`);
 });
 
+void test("Codex patch and shell payloads require the same string command", () => {
+  const validate = ajvDraft07.compile({
+    ...codexToolSchema,
+    $ref: "#/definitions/CodexCommandToolInput",
+  });
+  for (const command of ["*** Begin Patch\n*** End Patch\n", "pwd"])
+    strictEqual(validate({ command }), true);
+  for (const invalid of [{}, { command: 42 }, { command: null }, { command: ["pwd"] }])
+    strictEqual(validate(invalid), false);
+});
+
 void test("Hermes forwards the host turn on both sides of the call", () => {
   const payloads = execFileSync(
     "python3",
@@ -117,9 +129,9 @@ void test("Hermes forwards the host turn on both sides of the call", () => {
 
 void test("Codex uses one Oxcgen plugin and its verifier refuses a missing executable from a nested directory", () => {
   const project = parse(readFileSync(join(REPO_ROOT, ".codex/config.toml"), "utf8"));
-  const plugins = objectEntries(project["plugins"]);
-  strictEqual(objectEntries(plugins?.get("oxcgen@oxcgen"))?.get("enabled"), true);
-  strictEqual(objectEntries(project["mcp_servers"])?.has("oxcgen") ?? false, false);
+  const plugins = asRecord(project["plugins"]);
+  strictEqual(asRecord(plugins?.get("oxcgen@oxcgen"))?.get("enabled"), true);
+  strictEqual(asRecord(project["mcp_servers"])?.has("oxcgen") ?? false, false);
   const plugin = join(REPO_ROOT, "node_modules/oxcgen/codex/oxcgen");
   const manifest: unknown = JSON.parse(readFileSync(join(plugin, "hooks/hooks.json"), "utf8"));
   if (!validateCodexPluginHooks(manifest))
@@ -154,13 +166,6 @@ void test("Codex uses one Oxcgen plugin and its verifier refuses a missing execu
   }
 });
 
-function objectEntries(value: unknown): Map<string, unknown> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  return new Map(Object.entries(value));
-}
-
 function collectDegenerateObjects(node: unknown, path: string, issues: string[]): void {
   if (Array.isArray(node)) {
     for (let i = 0; i < node.length; i += 1) {
@@ -168,7 +173,7 @@ function collectDegenerateObjects(node: unknown, path: string, issues: string[])
     }
     return;
   }
-  const fields = objectEntries(node);
+  const fields = asRecord(node);
   if (fields === undefined) {
     return;
   }
@@ -178,7 +183,7 @@ function collectDegenerateObjects(node: unknown, path: string, issues: string[])
     fields.has("oneOf") ||
     fields.has("allOf") ||
     fields.has("const");
-  const properties = objectEntries(fields.get("properties"));
+  const properties = asRecord(fields.get("properties"));
   if (
     fields.get("type") === "object" &&
     !hasCombinator &&
@@ -702,12 +707,7 @@ await test("shipped plugin hooks.json manifests validate against upstream schema
   }
   const skillText = readFileSync(join(REPO_ROOT, "skills/ast-codemap/SKILL.md"), "utf8");
   strictEqual(skillText.includes(".agent/"), false, "SKILL.md: forbidden legacy .agent/ directory");
-  strictEqual(
-    readFileSync(join(REPO_ROOT, "schemas/codex-tools.schema.json"), "utf8").includes(
-      "CodexApplyPatchToolInput",
-    ),
-    true,
-  );
+
   strictEqual(
     validateAntigravityHooksManifest({
       bad: {

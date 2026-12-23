@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read # Read repository contents for build, test, and validation
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
@@ -17,6 +21,7 @@ jobs:
   changes:
     name: Detect changed areas
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       rust_ast: ${{ steps.filter.outputs.rust_ast }}
@@ -35,24 +40,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
-            {
-              echo "rust=true"
-              echo "rust_ast=true"
-              echo "docs_site=true"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
+          set -euo pipefail
+          changed="$RUNNER_TEMP/ci-paths"
+          if [ "$EVENT_NAME" != workflow_dispatch ] && [ "$BASE_SHA" != 0000000000000000000000000000000000000000 ]; then
+            git diff --no-renames --name-only -z "${BASE_SHA:?missing base revision}" "${HEAD_SHA:?missing head revision}" -- > "$changed"
+          else
+            : > "$changed"
           fi
-          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-            {
-              echo "rust=true"
-              echo "rust_ast=true"
-              echo "docs_site=true"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
-          if [ -z "$changed" ]; then
+          if [ ! -s "$changed" ]; then
+            echo "::notice::No path selection available; running all applicable checks."
             {
               echo "rust=true"
               echo "rust_ast=true"
@@ -63,9 +59,9 @@ jobs:
           rust_hit="false"
           rust_ast_hit="false"
           docs_site_hit="false"
-          while IFS= read -r path; do
+          while IFS= read -r -d '' path; do
             case "$path" in
-              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*)
+              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|.github/workflows/release.yml|LICENSE*|licenses/*|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*)
                 rust_hit="true"
                 rust_ast_hit="true"
                 ;;
@@ -80,17 +76,35 @@ jobs:
                 docs_site_hit="true"
                 ;;
             esac
-          done <<< "$changed"
+          done < "$changed"
           {
             echo "rust=${rust_hit}"
             echo "rust_ast=${rust_ast_hit}"
             echo "docs_site=${docs_site_hit}"
           } >> "$GITHUB_OUTPUT"
+      - &failure-report
+        name: Report the failing check
+        if: failure()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          failed=$(jq -er '[to_entries[] | select(.value.outcome == "failure") | .key] | join(", ")' <<< "$STEPS")
+          message="$GITHUB_JOB: ${failed:-job setup or action} failed at $GITHUB_SHA. See the failing step for stderr."
+          echo "::error title=CI check failed::$message"
+          printf '### %s\n\n[Run logs](%s/%s/actions/runs/%s)\n' "$message" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
 
   workflows:
     name: Workflows (actionlint & zizmor)
+    needs: [changes, rust, package, msrv, ts, policy, docs]
+    if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
+      - name: Reject cancelled runs
+        if: cancelled()
+        run: |
+          echo '::error::CI was cancelled before verification completed.'
+          exit 1
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -112,6 +126,41 @@ jobs:
         run: zizmor --persona pedantic .github/workflows
       - name: Check POSIX launcher, installer, and git hooks with shellcheck
         run: shellcheck --severity=warning scripts/codemap scripts/install.sh .githooks/pre-commit .githooks/pre-push
+      - name: Verify all required CI results
+        id: verify_results
+        if: always()
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          WORKFLOW_CHECKS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          trap 'rc=$?; echo "::error::Cannot verify CI results (exit $rc). Check job selection and outputs."; echo "Invalid CI evidence (exit $rc); see the verification log." >> "$GITHUB_STEP_SUMMARY"; exit "$rc"' ERR
+          failures=$(jq -ner --argjson jobs "$RESULTS" --arg checks "$WORKFLOW_CHECKS" '
+            $jobs.changes.outputs as $flags |
+            if ($flags | type) != "object" or
+               ($flags | keys) != ["docs_site", "rust", "rust_ast"] or
+               any($flags[]; . != "true" and . != "false") or
+               ($flags.rust == "true" and $flags.rust_ast != "true")
+            then error("missing or invalid change classification") else . end |
+            def selected($run): if $run then "success" else "skipped" end;
+            selected($flags.rust == "true") as $rust |
+            {changes:"success", ts:"success", rust:$rust, package:$rust, msrv:$rust,
+             policy:selected($flags.rust == "false" and $flags.rust_ast == "true"),
+             docs:selected($flags.docs_site == "true")} as $expected |
+            if ($jobs | keys) != ($expected | keys) then error("missing or unknown CI jobs") else . end |
+            [if $checks != "success" then "workflows: \($checks)" else empty end,
+             ($expected | to_entries[] | select($jobs[.key].result != .value) |
+             "\(.key): expected \(.value), got \($jobs[.key].result // "missing")")] | join("; ")')
+          {
+            echo '### CI verification'
+            jq -r 'to_entries[] | "- \(.key): \(.value.result)"' <<< "$RESULTS"
+            echo "- workflows: $WORKFLOW_CHECKS"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$failures" ]; then
+            echo "::error title=CI verification failed::$failures"
+            printf '\n**Failed:** %s\n' "$failures" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
   rust:
     name: Rust (macOS)
@@ -140,17 +189,23 @@ jobs:
           go-version: "stable"
           cache: false
       - name: Check formatting
+        id: rustfmt
         run: cargo fmt --all -- --check
       - name: Clippy
+        id: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Clippy (fuzz crate)
+        id: fuzz_clippy
         run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
       - name: Test
+        id: workspace_tests
         run: cargo test --workspace --locked
-      - name: Check Rust dependency hygiene
-        run: |
-          cargo machete
-          cargo deny check bans advisories licenses sources
+      - name: Check unused dependencies
+        id: machete
+        run: cargo machete
+      - name: Check dependency policy
+        id: cargo_deny
+        run: cargo deny check bans advisories licenses sources
       - name: Setup Node for binary checks
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -158,11 +213,16 @@ jobs:
           cache: npm
       - name: Install dependencies for binary checks
         run: npm ci
-      - name: Run self-diagnostics, oracles, and MCP Inspector
-        run: |
-          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:diagnostics
-          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
-          CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:mcp-inspector
+      - name: Run self-diagnostics
+        id: diagnostics
+        run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:diagnostics
+      - name: Oracle unit cases
+        id: oracle_tests
+        run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
+      - name: MCP Inspector
+        id: mcp_inspector
+        run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:mcp-inspector
+      - *failure-report
 
   package:
     name: Verify crates.io package
@@ -181,7 +241,18 @@ jobs:
           cache-key: publish-verify-macos
           save-cache: ${{ github.ref_name == 'master' }}
       - name: Verify crates.io package (dry-run)
+        id: package_check
         run: cargo publish --dry-run --locked
+      - name: Verify notices in the packaged crate
+        id: crate_notices
+        run: |
+          version=$(cargo metadata --locked --format-version 1 --no-deps | jq -er '.packages[] | select(.name == "ast-codemap") | .version')
+          crate="ast-codemap-${version:?missing package version}"
+          for notice in LICENSE LICENSE-oxc LICENSE-oxcgen licenses/unicode-id-start-1.1.2/{LICENSE-MIT,LICENSE-UNICODE}; do
+            echo "Verifying $notice in $crate"
+            tar -xOzf "target/package/$crate.crate" "$crate/$notice" | cmp "$notice" -
+          done
+      - *failure-report
 
   msrv:
     name: Rust (rust-version)
@@ -211,9 +282,11 @@ jobs:
           shared-key: msrv-${{ steps.msrv.outputs.toolchain }}
           save-if: ${{ github.ref_name == 'master' }}
       - name: Check with the rust-version Cargo.toml declares
+        id: minimum_rust
         env:
           MSRV: ${{ steps.msrv.outputs.toolchain }}
-        run: cargo "+$MSRV" check --workspace --all-targets --locked
+        run: cargo "+${MSRV:?missing toolchain}" check --workspace --all-targets --locked
+      - *failure-report
 
   ts:
     name: TypeScript, schemas, manifests, and hooks
@@ -227,31 +300,39 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Ensure rustfmt is available for hook checks
-        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
-        run: rustfmt --version || rustup component add rustfmt
+        id: hook_rustfmt
+        run: |
+          if ! command -v rustfmt; then rustup component add rustfmt; fi
+          rustfmt --version
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: package.json
           cache: npm
       - name: Install dependencies
+        id: npm_ci
         run: npm ci
       - name: Install the Ruff version that ruff.toml requires
         uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
         with:
           version: "0.15.22"
           args: "--version"
-      - name: Cache the pinned Hermes source archive
+      - name: Ruff
+        id: ruff
+        run: npm run check:ruff
+      - name: Restore pinned Hermes imports
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: target/python/hermes-*.tar.gz
-          key: hermes-source-${{ hashFiles('scripts/hermes-source.mts') }}
-      - name: Ruff and Pyright checks of the Python files
-        run: |
-          npm run check:ruff
-          npm run setup:pyright
-          npm run check:pyright
-      - name: Generated types, Oxfmt, Oxlint, tsrs, and Oxcgen checks
+          path: target/python/hermes-imports
+          key: hermes-imports-${{ hashFiles('scripts/hermes-source.mts') }}
+      - name: Set up Pyright and verify pinned Hermes imports
+        id: python_setup
+        run: npm run setup:pyright
+      - name: Pyright
+        id: pyright
+        run: npm run check:pyright
+      - name: Verify generated types
+        id: types
         run: |
           npm run types
           drift=$(git status --porcelain -- docs/_generated)
@@ -260,23 +341,42 @@ jobs:
             echo "$drift"
             exit 1
           fi
-          npm run format:check
-          npm run lint
-          npm run typecheck
-          npm run check:deps
-          npm run check:oxcgen
-      - name: Schema, script, eval, and project hook checks
+      - name: Oxfmt
+        id: formatting
+        run: npm run format:check
+      - name: Oxlint
+        id: lint
+        run: npm run lint
+      - name: TypeScript
+        id: typecheck
+        run: npm run typecheck
+      - name: Dependency audit
+        id: dependencies
+        run: npm run check:deps
+      - name: Oxcgen
+        id: oxcgen
         run: |
-          npm run check:schemas
-          npm run check:scripts
-          npm run check:evals
+          export npm_config_script_shell=/bin/bash
+          export SHELLOPTS
+          npm run check:oxcgen
+      - name: Schema tests
+        id: schemas
+        run: npm run check:schemas
+      - name: Script tests
+        id: scripts
+        run: npm run check:scripts
+      - name: Evaluation contracts
+        id: evals
+        run: npm run check:evals
       - name: Project Claude Code and Antigravity hooks
-        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.rust_ast == 'true'
+        id: hooks
         run: npm run check:hooks
       - name: Manifests, plugin copies, marketplaces, and Claude Code validators
+        id: manifests
         run: |
-          sdk_claude=$(dirname "$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json')")")
-          PATH="$sdk_claude:$PATH" npm run check:repository
+          sdk_claude=$(node -p "require('node:path').dirname(require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json'))")
+          PATH="${sdk_claude:?missing SDK binary directory}:$PATH" npm run check:repository
+      - *failure-report
 
   policy:
     name: Rust AST policy (JS/TS-only changes)
@@ -303,11 +403,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Policy, comment, tsconfig, and restricted syntax AST gates
+        id: policy
         run: npm run check:policy
       - name: Build codemap binary for oracle unit cases
+        id: build
         run: cargo build --locked --bin codemap
       - name: Oracle unit cases
+        id: oracle_tests
         run: CODEMAP_BIN="$PWD/target/debug/codemap" npm run check:oracles
+      - *failure-report
 
   docs:
     name: Docs site, HTML5, and a11y
@@ -328,14 +432,31 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Doctor, check, validate, build, audit, HTML5, and a11y docs checks
-        run: |
-          npm run types
-          npx --no-install blume doctor
-          npx --no-install blume check
-          npx --no-install blume validate
-          npx --no-install blume build
-          npx --no-install blume audit
-          npm run check:html
-          npx playwright install --with-deps --only-shell chromium
-          npm run check:docs-a11y
+      - name: Generate documentation types
+        id: types
+        run: npm run types
+      - name: Blume doctor
+        id: doctor
+        run: npx --no-install blume doctor
+      - name: Blume check
+        id: check
+        run: npx --no-install blume check
+      - name: Validate links
+        id: validate
+        run: npx --no-install blume validate
+      - name: Build docs
+        id: build
+        run: npx --no-install blume build
+      - name: Audit docs
+        id: audit
+        run: npx --no-install blume audit
+      - name: Validate HTML
+        id: html
+        run: npm run check:html
+      - name: Install Chromium
+        id: chromium
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Test accessibility
+        id: accessibility
+        run: npm run check:docs-a11y
+      - *failure-report

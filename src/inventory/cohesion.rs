@@ -71,7 +71,7 @@ impl<'a> Consumers<'a> {
         &self,
         repo: &Repo,
         conn: &Connection,
-        resolvers: &js::OverlayResolvers,
+        resolvers: &js::Resolvers<js::OverlayFs>,
         workspaces: &HashMap<String, js::WorkspacePkg>,
         reviews: &mut Vec<String>,
     ) -> Result<()> {
@@ -94,7 +94,7 @@ impl<'a> Consumers<'a> {
             }
             let abs = repo.root.join(path);
             let source = indexed_source(&abs, path, &hash)?;
-            let facts = js::extract_overlay(&abs, &repo.root, &source, resolvers, workspaces)?;
+            let facts = js::extract(&abs, &repo.root, &source, resolvers, workspaces)?;
             let Bindings::Resolved(groups) = &facts.bindings else {
                 continue;
             };

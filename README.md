@@ -325,4 +325,8 @@ Every other tracked file (`.sql`, `.proto`, Markdown, configs) receives `CODEOWN
 
 Read the full guides, configuration schema, architecture internals, and benchmark methodology in the [local docs source](docs/index.mdx) or on the [ast-codemap documentation site](https://jmclaughlin724.github.io/ast-codemap).
 
+## Third-party notices
+
+`unicode-id-start` 1.1.2 includes generated Unicode data. Its [MIT notice](licenses/unicode-id-start-1.1.2/LICENSE-MIT) and [Unicode data and software notice](licenses/unicode-id-start-1.1.2/LICENSE-UNICODE) accompany the source package and macOS archives.
+
 mcp-name: io.github.jmclaughlin724/ast-codemap

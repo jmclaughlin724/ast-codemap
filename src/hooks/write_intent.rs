@@ -17,7 +17,7 @@ use crate::{
         claude_code_tools::{
             BashInput, FileEditInput, FileWriteInput, MonitorInput, NotebookEditInput,
         },
-        codex_tools::{CodexApplyPatchToolInput, CodexBashToolInput},
+        codex_tools::CodexCommandToolInput,
         hermes_hooks::{
             HermesExecuteCodeArgs, HermesPatchArgs, HermesTerminalArgs, HermesWriteFileArgs,
         },
@@ -281,6 +281,16 @@ pub fn resolve_codex_candidates(
     ))
 }
 
+fn parse_codex_patch(tool_input: &serde_json::Value) -> Result<(String, Tree)> {
+    let decoded: CodexCommandToolInput = serde::Deserialize::deserialize(tool_input)
+        .context("apply_patch tool_input has no string `command`")?;
+    let normalized = decoded.command.replace("\r\n", "\n");
+    let tree = apply_patch_parser()?
+        .parse(&normalized)
+        .map_err(|e| anyhow!("parsing Codex apply_patch via apply_patch.lark: {e}"))?;
+    Ok((normalized, tree))
+}
+
 #[cfg(test)]
 pub fn patched_relative_paths(
     tool_name: &str,
@@ -289,12 +299,7 @@ pub fn patched_relative_paths(
     if tool_name != "apply_patch" {
         return Ok(Vec::new());
     }
-    let decoded: CodexApplyPatchToolInput = serde_json::from_value(tool_input.clone())
-        .context("apply_patch tool_input has no string `command`")?;
-    let normalized = decoded.command.replace("\r\n", "\n");
-    let tree = apply_patch_parser()?
-        .parse(&normalized)
-        .map_err(|e| anyhow!("parsing Codex apply_patch via apply_patch.lark: {e}"))?;
+    let (_, tree) = parse_codex_patch(tool_input)?;
     let mut files = Vec::new();
     collect_patch_filenames(&tree, &mut files);
     Ok(files)
@@ -320,12 +325,7 @@ pub fn apply_patch_write_intent(
     tool_input: &serde_json::Value,
     compute_contents: bool,
 ) -> Result<WriteIntent> {
-    let decoded: CodexApplyPatchToolInput = serde_json::from_value(tool_input.clone())
-        .context("apply_patch tool_input has no string `command`")?;
-    let normalized = decoded.command.replace("\r\n", "\n");
-    let tree = apply_patch_parser()?
-        .parse(&normalized)
-        .map_err(|e| anyhow!("parsing Codex apply_patch via apply_patch.lark: {e}"))?;
+    let (normalized, tree) = parse_codex_patch(tool_input)?;
     let mut intent = WriteIntent::default();
     let mut staged: HashMap<PathBuf, String> = HashMap::new();
     let mut staged_order: Vec<PathBuf> = Vec::new();
@@ -662,7 +662,7 @@ pub fn codex_write_intent(
             apply_patch_write_intent(repo, cwd, workspace_cwd, tool_input, compute_contents)
         }
         "Bash" => {
-            let decoded: CodexBashToolInput = serde_json::from_value(tool_input.clone())?;
+            let decoded: CodexCommandToolInput = serde::Deserialize::deserialize(tool_input)?;
             let shell = shell_write_analysis(cwd, &decoded.command)?;
             let targets = match repo {
                 Some(r) => resolve_codex_candidates(r, cwd, workspace_cwd, shell.targets)?,

@@ -262,10 +262,6 @@ export interface AgyStreamInit {
   json_schema?: AgyJsonObject;
 }
 
-export interface AgyToolArguments {
-  [name: string]: unknown;
-}
-
 export interface AgyToolError {
   type: string;
   message: string;
@@ -273,7 +269,7 @@ export interface AgyToolError {
 
 export interface AgyToolInfo {
   name: string;
-  parameters: AgyToolArguments;
+  parameters: AgyJsonObject;
   output?: string;
   error?: AgyToolError;
 }

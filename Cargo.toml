@@ -55,6 +55,8 @@ include = [
   "/Cargo.lock",
   "/LICENSE",
   "/LICENSE-oxc",
+  "/licenses/unicode-id-start-1.1.2/LICENSE-MIT",
+  "/licenses/unicode-id-start-1.1.2/LICENSE-UNICODE",
   "/README.md",
 ]
 

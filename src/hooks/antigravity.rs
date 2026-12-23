@@ -983,8 +983,7 @@ pub(crate) fn run(
                 Err(e) => {
                     let msg = format!("codemap hook failed: {e:#}");
                     writeln!(std::io::stderr(), "{msg}")?;
-                    if let Err(q_err) = queue_hook_error::<AntigravityPreToolUseInput>(raw_ok, &msg)
-                    {
+                    if let Err(q_err) = queue_hook_error(raw_ok, &msg) {
                         writeln!(
                             std::io::stderr(),
                             "codemap could not queue pre-edit error: {q_err:#}"
@@ -1003,9 +1002,7 @@ pub(crate) fn run(
                 Err(e) => {
                     let msg = format!("codemap hook failed: {e:#}");
                     writeln!(std::io::stderr(), "{msg}")?;
-                    if let Err(q_err) =
-                        queue_hook_error::<AntigravityPostToolUseInput>(raw_ok, &msg)
-                    {
+                    if let Err(q_err) = queue_hook_error(raw_ok, &msg) {
                         writeln!(
                             std::io::stderr(),
                             "codemap could not queue post-edit error: {q_err:#}"

@@ -40,10 +40,14 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$COMPARE_MASTER" = false ]; then
-            cargo bench --locked --bench codemap
+            cargo bench --locked --bench codemap -- --color never 2>&1 | tee "$RUNNER_TEMP/measurement"
+            grep -F 'time:' "$RUNNER_TEMP/measurement"
             exit 0
           fi
-          test "$COMPARE_MASTER" = true
+          if [ "$COMPARE_MASTER" != true ]; then
+            echo '::error::Expected a boolean compare_master input'
+            exit 1
+          fi
           git checkout --detach refs/remotes/origin/master
           CODEMAP_BENCH_ROOT="$RUNNER_TEMP/base-corpora" cargo bench --locked --bench codemap -- --save-baseline base
           git checkout --detach "$HEAD_SHA"
@@ -52,4 +56,15 @@ jobs:
           if grep -F 'Performance has regressed.' "$RUNNER_TEMP/comparison"; then
             echo "::error::Criterion reported a regression above the 5% noise threshold"
             exit 1
+          else
+            status=$?
+            if [ "$status" -ne 1 ]; then
+              echo "::error::Reading the Criterion comparison failed (exit $status)"
+              exit "$status"
+            fi
           fi
+      - name: Report benchmark failure
+        if: failure()
+        run: |
+          echo "::error::Benchmark verification failed for $GITHUB_SHA."
+          printf 'Benchmark verification failed. [View step logs](%s/%s/actions/runs/%s).\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"

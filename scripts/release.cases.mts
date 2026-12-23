@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -19,7 +19,7 @@ import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { resolveSettings } from "@anthropic-ai/claude-agent-sdk";
 import { Octokit } from "@octokit/rest";
-import { isSeq, parseDocument } from "yaml";
+import { isMap, isSeq, parseDocument } from "yaml";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import { REPO_ROOT } from "./generated-inputs.mts";
 import {
@@ -50,11 +50,12 @@ import type {
   AgentId,
   BenchReport,
   RunMetrics,
+  RunMode,
   TaskComparison,
   TaskId,
 } from "./report-types.ts";
 
-function sampleRun(agent: AgentId, mode: "default" | "codemap", task: TaskId): RunMetrics {
+function sampleRun(agent: AgentId, mode: RunMode, task: TaskId): RunMetrics {
   return {
     agent,
     mode,
@@ -709,6 +710,217 @@ function extractNpmRunScripts(workflowText: string): string[] {
   return [...found].toSorted();
 }
 
+void test("the required workflow check rejects missing, skipped, failed and cancelled CI evidence", () => {
+  const ci = parseDocument(readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8"));
+  assert.deepEqual(ci.errors, []);
+  const jobs = ci.get("jobs");
+  if (!isMap(jobs)) throw new Error("Missing jobs");
+  const gate = jobs.get("workflows");
+  if (!isMap(gate)) throw new Error("Missing workflow gate");
+  assert.equal(gate.get("name"), "Workflows (actionlint & zizmor)");
+  assert.equal(gate.get("if"), "always()");
+  const needs = gate.get("needs");
+  const steps = gate.get("steps");
+  if (!isSeq(needs) || !isSeq(steps)) throw new Error("Missing workflow dependencies or steps");
+  const verify = steps.items.at(-1);
+  if (!isMap(verify)) throw new Error("Missing final verification");
+  assert.equal(verify.get("if"), "always()");
+  assert.equal(verify.getIn(["env", "RESULTS"]), "${{ toJSON(needs) }}");
+  assert.equal(verify.getIn(["env", "WORKFLOW_CHECKS"]), "${{ job.status }}");
+  const script = verify.get("run");
+  if (typeof script !== "string") throw new Error("Missing verification script");
+  using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-ci-"));
+  const success = { result: "success" };
+  const skipped = { result: "skipped" };
+  const outputs = { rust: "true", rust_ast: "true", docs_site: "true" };
+  const full = {
+    changes: { result: "success", outputs },
+    rust: success,
+    package: success,
+    msrv: success,
+    ts: success,
+    policy: skipped,
+    docs: success,
+  };
+  assert.deepEqual(needs.toJSON(), Object.keys(full));
+  assert.equal(jobs.items.length, Object.keys(full).length + 1);
+  const partial = {
+    ...full,
+    changes: { result: "success", outputs: { ...outputs, rust: "false", docs_site: "false" } },
+    rust: skipped,
+    msrv: skipped,
+    package: skipped,
+    docs: skipped,
+    policy: success,
+  };
+  const cases = [
+    { evidence: full, pass: true },
+    { evidence: partial, pass: true },
+    { evidence: { ...partial, policy: skipped }, pass: false },
+    {
+      evidence: { ...full, changes: { result: "success", outputs: { ...outputs, rust: "" } } },
+      pass: false,
+    },
+    {
+      evidence: {
+        ...full,
+        changes: { result: "success", outputs: { ...outputs, rust_ast: "false" } },
+      },
+      pass: false,
+    },
+    { evidence: { ...full, docs: undefined }, pass: false },
+    { evidence: { ...full, msrv: skipped }, pass: false },
+    { evidence: { ...full, package: { result: "cancelled" } }, pass: false },
+    { evidence: { ...full, rust: { result: "failure" } }, pass: false },
+    { evidence: { ...full, ts: { result: "neutral" } }, pass: false },
+    { evidence: full, checks: "failure", pass: false },
+  ];
+  for (const [index, scenario] of cases.entries()) {
+    const summary = join(dir.path, String(index));
+    const result: SpawnSyncReturns<string> = spawnSync(
+      "/bin/bash",
+      ["-eo", "pipefail", "-c", script],
+      {
+        encoding: "utf8",
+        env: {
+          PATH: process.env["PATH"],
+          RESULTS: JSON.stringify(scenario.evidence),
+          WORKFLOW_CHECKS: scenario.checks ?? "success",
+          GITHUB_STEP_SUMMARY: summary,
+        },
+      },
+    );
+    assert.equal(
+      result.status === 0,
+      scenario.pass,
+      `${String(index)} ${result.stdout} ${result.stderr}`,
+    );
+    assert.equal(result.stdout.includes("::error"), !scenario.pass);
+    assert.ok(readFileSync(summary, "utf8").length > 0);
+  }
+});
+
+void test("schema probes accept only a verified 404 and reject broken tool output", () => {
+  const workflow = parseDocument(
+    readFileSync(join(REPO_ROOT, ".github/workflows/schema-drift.yml"), "utf8"),
+  );
+  assert.deepEqual(workflow.errors, []);
+  const steps = workflow.getIn(["jobs", "drift", "steps"]);
+  if (!isSeq(steps)) throw new Error("Missing drift checks");
+  const http = steps.items.find(
+    (step) => isMap(step) && step.get("name") === "Probe upstream capability shifts",
+  );
+  const tools = steps.items.find(
+    (step) => isMap(step) && step.get("name") === "Check Oxlint and schema capabilities",
+  );
+  if (!isMap(http) || !isMap(tools)) throw new Error("Missing probes");
+  const probe = http.get("run");
+  const checks = tools.get("run");
+  if (typeof probe !== "string" || typeof checks !== "string")
+    throw new Error("Missing probe commands");
+  using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-probes-"));
+  writeFileSync(join(dir.path, "curl"), '#!/bin/sh\nprintf "%s" "$CODE"\nexit "$STATUS"\n', {
+    mode: 0o700,
+  });
+  for (const code of ["404", "200", "429", "500", "", "invalid", "transport"]) {
+    const result: SpawnSyncReturns<string> = spawnSync(
+      "/bin/bash",
+      ["-eo", "pipefail", "-c", probe],
+      {
+        encoding: "utf8",
+        env: { PATH: dir.path, CODE: code, STATUS: code === "transport" ? "56" : "0" },
+      },
+    );
+    assert.equal(result.status, code === "404" ? 0 : code === "transport" ? 56 : 1, result.stderr);
+  }
+  writeFileSync(
+    join(dir.path, "npx"),
+    '#!/bin/sh\nif [ "$3" = --help ]; then echo "Usage: --config"; else printf "%s" "$RULES"; exit "$STATUS"; fi\n',
+    { mode: 0o700 },
+  );
+  const valid = JSON.stringify([{ value: "valid-rule" }]);
+  for (const rules of [valid, "", "invalid", "[]", "[{}]", "failure"]) {
+    const result: SpawnSyncReturns<string> = spawnSync(
+      "/bin/bash",
+      ["-eo", "pipefail", "-c", checks],
+      {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+        env: {
+          RUNNER_TEMP: dir.path,
+          PATH: `${dir.path}${delimiter}${process.env["PATH"] ?? ""}`,
+          RULES: rules === "failure" ? valid : rules,
+          STATUS: rules === "failure" ? "9" : "0",
+        },
+      },
+    );
+    assert.equal(result.status === 0, rules === valid, `${rules}: ${result.stderr}`);
+  }
+});
+
+void test("Dependabot rejects untrusted check results and propagates merge failures", () => {
+  const workflow = parseDocument(
+    readFileSync(join(REPO_ROOT, ".github/workflows/dependabot-auto-merge.yml"), "utf8"),
+  );
+  assert.deepEqual(workflow.errors, []);
+  const script = workflow.getIn(["jobs", "merge", "steps", 0, "run"]);
+  if (typeof script !== "string") throw new Error("Missing merge step");
+  using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-merge-"));
+  const sha = "a".repeat(40);
+  const run = {
+    head_sha: sha,
+    event: "pull_request",
+    status: "completed",
+    conclusion: "success",
+    path: ".github/workflows/ci.yml",
+  };
+  const app = { id: 15368 };
+  const name = "Workflows (actionlint & zizmor)";
+  const gate = { ...run, name, app };
+  const ts = { ...run, name: "TypeScript, schemas, manifests, and hooks", app };
+  const operations = `#!/bin/sh
+case "$1 $2" in
+  'pr list') printf '%s' "$PRS" ;;
+  'api repos/fixture/actions/runs?'*) printf '%s' "$RUNS" ;;
+  'api repos/fixture/commits/'*'/check-runs?'*) printf '%s' "$CHECKS" ;;
+  'api repos/fixture/commits/'*'/status?'*) printf '%s' "$STATUSES" ;;
+  'pr merge') echo 'attempted merge'; exit 17 ;;
+  *) exit 19 ;;
+esac\n`;
+  writeFileSync(join(dir.path, "gh"), operations, { mode: 0o700 });
+  for (const check of [
+    gate,
+    { ...gate, name: `not ${name}` },
+    { ...gate, app: { id: 1 } },
+    { ...gate, conclusion: "skipped" },
+    { ...gate, head_sha: "b".repeat(40) },
+  ]) {
+    const result: SpawnSyncReturns<string> = spawnSync(
+      "/bin/bash",
+      ["-eo", "pipefail", "-c", script],
+      {
+        cwd: dir.path,
+        encoding: "utf8",
+        env: {
+          PATH: `${dir.path}${delimiter}${process.env["PATH"] ?? ""}`,
+          GH_REPO: "fixture",
+          RUNNER_TEMP: dir.path,
+          GITHUB_STEP_SUMMARY: join(dir.path, "summary"),
+          PRS: JSON.stringify([
+            { number: 1, headRefOid: sha, isDraft: false, mergeable: "MERGEABLE" },
+          ]),
+          RUNS: JSON.stringify({ total_count: 1, workflow_runs: [run] }),
+          CHECKS: JSON.stringify({ total_count: 2, check_runs: [check, ts] }),
+          STATUSES: JSON.stringify({ sha, statuses: [], total_count: 0 }),
+        },
+      },
+    );
+    assert.equal(result.status, check === gate ? 17 : 1, `${result.stdout} ${result.stderr}`);
+    assert.equal(result.stdout.includes("attempted merge"), check === gate);
+    assert.ok(result.stdout.includes("::error::"));
+  }
+});
+
 void test("release:verify executes every npm run script gated in .github/workflows/ci.yml", () => {
   const ciYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8");
   const ciScripts = extractNpmRunScripts(ciYml);
@@ -790,204 +1002,213 @@ void test("release:verify executes every npm run script gated in .github/workflo
   );
 });
 
-void test("pre-push hook skips redundantly only on clean matching release stamp, scopes Rust on docs-only pushes, and fails closed otherwise", () => {
-  const repo = mkdtempSync(join(tmpdir(), "codemap-pre-push-"));
-  const shimDir = mkdtempSync(join(tmpdir(), "codemap-pre-push-shims-"));
-  try {
-    const logFile = join(repo, ".invocations.log");
-    const makeShim = (name: string): void => {
-      const p = join(shimDir, name);
-      writeFileSync(
-        p,
-        `#!/bin/sh\nprintf '%s %s\\n' ${JSON.stringify(name)} "$*" >> ${JSON.stringify(logFile)}\nif [ "$*" = "run --silent lint" ]; then sleep 0.1; echo lint-finished >> ${JSON.stringify(logFile)}; if [ -f fail-lint ]; then exit 1; fi; fi\nexit 0\n`,
-        "utf8",
-      );
-      chmodSync(p, 0o755);
-    };
-    makeShim("cargo");
-    makeShim("npm");
-    makeShim("npx");
-    makeShim("actionlint");
-    makeShim("zizmor");
-    makeShim("shellcheck");
-
-    execFileSync("git", ["init", "-q", "-b", "master"], { cwd: repo });
-    execFileSync("git", ["config", "user.email", "test@ast-codemap.local"], { cwd: repo });
-    execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
-    mkdirSync(join(repo, ".githooks"), { recursive: true });
-    copyFileSync(join(REPO_ROOT, ".githooks", "pre-push"), join(repo, ".githooks", "pre-push"));
-    chmodSync(join(repo, ".githooks", "pre-push"), 0o755);
-    writeFileSync(join(repo, ".gitignore"), ".blume/\n.invocations.log\n.scratch/\n", "utf8");
-    mkdirSync(join(repo, "docs"), { recursive: true });
-    writeFileSync(join(repo, "docs", "a.mdx"), "# A\n", "utf8");
-    execFileSync("git", ["add", "-A"], { cwd: repo });
-    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repo });
-    const baseSha = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: repo,
+function prepareGitHookFixture(root: string, hook: "pre-push" | "pre-commit") {
+  const repo = join(root, "repo");
+  const shimDir = join(root, "tools");
+  mkdirSync(repo);
+  mkdirSync(shimDir);
+  const logFile = join(root, "invocations.log");
+  const localKeys = new Set(
+    execFileSync("git", ["rev-parse", "--local-env-vars"], {
+      cwd: REPO_ROOT,
       encoding: "utf8",
-    }).trim();
-
-    writeFileSync(join(repo, "docs", "a.mdx"), "# A updated\n", "utf8");
-    execFileSync("git", ["add", "-A"], { cwd: repo });
-    execFileSync("git", ["commit", "-q", "-m", "docs update"], { cwd: repo });
-    const headSha = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: repo,
-      encoding: "utf8",
-    }).trim();
-    const headTree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], {
-      cwd: repo,
-      encoding: "utf8",
-    }).trim();
-    execFileSync("git", ["tag", "-a", "v0.5.3", "-m", "Release v0.5.3"], { cwd: repo });
-    const tagOid = execFileSync("git", ["rev-parse", "refs/tags/v0.5.3"], {
-      cwd: repo,
-      encoding: "utf8",
-    }).trim();
-
-    const env = {
-      ...process.env,
-      PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
-    };
-    mkdirSync(join(repo, ".scratch"), { recursive: true });
-    writeFileSync(join(repo, ".scratch", "foreign.txt"), "another session", "utf8");
-    const runHook = (stdin: string, expectedExit = 0): string => {
-      rmSync(logFile, { force: true });
-      const res = spawnSync(
-        join(repo, ".githooks", "pre-push"),
-        ["origin", "https://example.invalid/repo.git"],
-        {
-          cwd: repo,
-          env,
-          input: stdin,
-          encoding: "utf8",
-        },
-      );
-      assert.equal(res.status, expectedExit, `pre-push: ${res.stdout}${res.stderr}`);
-      assert.equal(readFileSync(join(repo, ".scratch", "foreign.txt"), "utf8"), "another session");
-      return readFileSync(logFile, { encoding: "utf8", flag: "a+" });
-    };
-
-    const docsLog = runHook(`refs/heads/master ${headSha} refs/heads/master ${baseSha}\n`);
-    assert.equal(docsLog.includes("cargo "), false, `docs-only push must skip cargo: ${docsLog}`);
-    assert.ok(docsLog.includes("npm run --silent check:repository"), docsLog);
-    assert.ok(docsLog.includes("npx --no-install blume doctor"), docsLog);
-    assert.ok(docsLog.includes("npx --no-install blume validate"), docsLog);
-    assert.equal(
-      docsLog.includes("check:plugin-hooks:manifests"),
-      false,
-      "pre-push must not duplicate check:plugin-hooks:manifests outside check:repository",
-    );
-
-    writeFileSync(join(repo, "fail-lint"), "broken");
-    const failedLog = runHook("", 1);
-    const pushOrder = failedLog
-      .split("\n")
-      .filter((line) =>
-        [
-          "npm run --silent lint",
-          "lint-finished",
-          "npm run --silent typecheck",
-          "npm run --silent check:oxcgen",
-        ].includes(line),
-      );
-    assert.deepEqual(pushOrder, [
-      "npm run --silent lint",
-      "lint-finished",
-      "npm run --silent typecheck",
-      "npm run --silent check:oxcgen",
-    ]);
-    rmSync(join(repo, "fail-lint"));
-    mkdirSync(join(repo, ".blume"), { recursive: true });
+      timeout: 5000,
+    })
+      .trim()
+      .split("\n"),
+  );
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !localKeys.has(key))),
+    HOOK_TEST_LOG: logFile,
+    PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
+  };
+  const gitOptions = { cwd: repo, env, timeout: 15000 };
+  for (const name of ["cargo", "npm", "npx", "actionlint", "zizmor", "shellcheck"]) {
     writeFileSync(
-      join(repo, ".blume", "release-verified.json"),
-      JSON.stringify({
-        version: "0.5.3",
-        head_sha: headSha,
-        tree_sha: headTree,
-        dirty: false,
-        verified_at: new Date().toISOString(),
-      }),
-      "utf8",
+      join(shimDir, name),
+      `#!/bin/sh\nprintf '%s %s\\n' ${name} "$*" >> "$HOOK_TEST_LOG"\nif [ "$*" = "run --silent lint" ]; then sleep 0.1; echo lint-finished >> "$HOOK_TEST_LOG"; if [ -f fail-lint ]; then exit 1; fi; fi\nexit 0\n`,
+      { mode: 0o755, flag: "wx" },
     );
-    const stampedLog = runHook(
-      `refs/heads/master ${headSha} refs/heads/master ${baseSha}\nrefs/tags/v0.5.3 ${tagOid} refs/tags/v0.5.3 0000000000000000000000000000000000000000\n`,
-    );
-    assert.equal(
-      stampedLog,
-      "",
-      `clean matching release stamp must skip redundant re-run, got: ${stampedLog}`,
-    );
-
-    writeFileSync(join(repo, "docs", "untracked.mdx"), "dirty\n", "utf8");
-    const dirtyLog = runHook(`refs/heads/master ${headSha} refs/heads/master ${baseSha}\n`);
-    assert.ok(
-      dirtyLog.includes("cargo "),
-      `dirty tree must fail closed and run full gates: ${dirtyLog}`,
-    );
-    rmSync(join(repo, "docs", "untracked.mdx"), { force: true });
-
-    writeFileSync(
-      join(repo, ".blume", "release-verified.json"),
-      JSON.stringify({
-        version: "0.5.3",
-        head_sha: headSha,
-        tree_sha: "deadbeef",
-        dirty: false,
-        verified_at: new Date().toISOString(),
-      }),
-      "utf8",
-    );
-    const badTreeLog = runHook(`refs/heads/master ${headSha} refs/heads/master ${baseSha}\n`);
-    assert.ok(
-      badTreeLog.includes("npm run --silent check:repository"),
-      `mismatched tree_sha must not reuse stamp: ${badTreeLog}`,
-    );
-
-    mkdirSync(join(repo, "src"), { recursive: true });
-    writeFileSync(join(repo, "src", "lib.rs"), "pub fn x() {}\n", "utf8");
-    execFileSync("git", ["add", "-A"], { cwd: repo });
-    execFileSync("git", ["commit", "-q", "-m", "rust change"], { cwd: repo });
-    const rustHead = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: repo,
-      encoding: "utf8",
-    }).trim();
-    const rustLog = runHook(`refs/heads/master ${rustHead} refs/heads/master ${headSha}\n`);
-    assert.ok(
-      rustLog.includes("cargo clippy --workspace"),
-      `Rust commit must run workspace cargo clippy: ${rustLog}`,
-    );
-    assert.ok(
-      rustLog.includes("cargo test --workspace --locked"),
-      `Rust commit must run workspace cargo test: ${rustLog}`,
-    );
-    assert.equal(
-      rustLog.includes("npm run --silent check:repository"),
-      false,
-      `pure Rust push must skip redundant TS/plugin checks: ${rustLog}`,
-    );
-    assert.equal(runHook("refs/heads/master truncated\n", 1), "");
-    assert.equal(
-      runHook(
-        `refs/heads/master ${rustHead} refs/heads/master ${baseSha}\nrefs/heads/other ${headSha} refs/heads/other ${baseSha}\n`,
-        1,
-      ),
-      "",
-    );
-    writeFileSync(join(repo, "unclassified.input"), "verify\n");
-    execFileSync("git", ["add", "unclassified.input"], { cwd: repo });
-    execFileSync("git", ["commit", "-q", "-m", "unknown input"], { cwd: repo });
-    const unknownHead = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: repo,
-      encoding: "utf8",
-    }).trim();
-    const unknownLog = runHook(`refs/heads/master ${unknownHead} refs/heads/master ${rustHead}\n`);
-    assert.ok(unknownLog.includes("cargo test --workspace --locked"), unknownLog);
-    assert.ok(unknownLog.includes("npm run --silent check:repository"), unknownLog);
-    assert.ok(unknownLog.includes("blume validate"), unknownLog);
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(shimDir, { recursive: true, force: true });
   }
+  execFileSync("git", ["init", "-q", "-b", "master"], gitOptions);
+  execFileSync("git", ["config", "user.email", "test@ast-codemap.local"], gitOptions);
+  execFileSync("git", ["config", "user.name", "Test"], gitOptions);
+  mkdirSync(join(repo, ".githooks"), { recursive: true });
+  const path = join(repo, ".githooks", hook);
+  copyFileSync(join(REPO_ROOT, ".githooks", hook), path);
+  chmodSync(path, 0o755);
+  const args = hook === "pre-push" ? ["origin", "https://example.invalid/repo.git"] : [];
+  const run = (input = "") => {
+    writeFileSync(logFile, "");
+    const result = spawnSync(path, args, { ...gitOptions, input, encoding: "utf8" });
+    if (result.error) throw result.error;
+    if (result.signal) throw new Error(`${hook} terminated by ${result.signal}`);
+    return {
+      status: result.status,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      log: readFileSync(logFile, "utf8"),
+    };
+  };
+  return { repo, gitOptions, run };
+}
+
+void test("pre-push hook skips redundantly only on clean matching release stamp, scopes Rust on docs-only pushes, and fails closed otherwise", () => {
+  using fixture = mkdtempDisposableSync(join(tmpdir(), "codemap-pre-push-"));
+  const { repo, gitOptions, run } = prepareGitHookFixture(fixture.path, "pre-push");
+  writeFileSync(join(repo, ".gitignore"), ".blume/\n.scratch/\n", "utf8");
+  mkdirSync(join(repo, "docs"), { recursive: true });
+  writeFileSync(join(repo, "docs", "a.mdx"), "# A\n", "utf8");
+  execFileSync("git", ["add", "-A"], gitOptions);
+  execFileSync("git", ["commit", "-q", "-m", "init"], gitOptions);
+  const baseSha = execFileSync("git", ["rev-parse", "HEAD"], {
+    ...gitOptions,
+    encoding: "utf8",
+  }).trim();
+
+  writeFileSync(join(repo, "docs", "a.mdx"), "# A updated\n", "utf8");
+  execFileSync("git", ["add", "-A"], gitOptions);
+  execFileSync("git", ["commit", "-q", "-m", "docs update"], gitOptions);
+  const headSha = execFileSync("git", ["rev-parse", "HEAD"], {
+    ...gitOptions,
+    encoding: "utf8",
+  }).trim();
+  const headTree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], {
+    ...gitOptions,
+    encoding: "utf8",
+  }).trim();
+  execFileSync("git", ["tag", "-a", "v0.5.3", "-m", "Release v0.5.3"], gitOptions);
+  const tagOid = execFileSync("git", ["rev-parse", "refs/tags/v0.5.3"], {
+    ...gitOptions,
+    encoding: "utf8",
+  }).trim();
+
+  mkdirSync(join(repo, ".scratch"), { recursive: true });
+  writeFileSync(join(repo, ".scratch", "foreign.txt"), "another session", "utf8");
+  const runHook = (stdin: string, expectedExit = 0): string => {
+    const res = run(stdin);
+    assert.equal(res.status, expectedExit, `pre-push: ${res.stdout}${res.stderr}`);
+    assert.equal(readFileSync(join(repo, ".scratch", "foreign.txt"), "utf8"), "another session");
+    return res.log;
+  };
+
+  const docsLog = runHook(`refs/heads/master ${headSha} refs/heads/master ${baseSha}\n`);
+  assert.equal(docsLog.includes("cargo "), false, `docs-only push must skip cargo: ${docsLog}`);
+  assert.ok(docsLog.includes("npm run --silent check:repository"), docsLog);
+  assert.ok(docsLog.includes("npx --no-install blume doctor"), docsLog);
+  assert.ok(docsLog.includes("npx --no-install blume validate"), docsLog);
+  assert.equal(
+    docsLog.includes("check:plugin-hooks:manifests"),
+    false,
+    "pre-push must not duplicate check:plugin-hooks:manifests outside check:repository",
+  );
+
+  writeFileSync(join(repo, "fail-lint"), "broken");
+  const failedLog = runHook("", 1);
+  const pushOrder = failedLog
+    .split("\n")
+    .filter((line) =>
+      [
+        "npm run --silent lint",
+        "lint-finished",
+        "npm run --silent typecheck",
+        "npm run --silent check:oxcgen",
+      ].includes(line),
+    );
+  assert.deepEqual(pushOrder, [
+    "npm run --silent lint",
+    "lint-finished",
+    "npm run --silent typecheck",
+    "npm run --silent check:oxcgen",
+  ]);
+  rmSync(join(repo, "fail-lint"));
+  mkdirSync(join(repo, ".blume"), { recursive: true });
+  writeFileSync(
+    join(repo, ".blume", "release-verified.json"),
+    JSON.stringify({
+      version: "0.5.3",
+      head_sha: headSha,
+      tree_sha: headTree,
+      dirty: false,
+      verified_at: new Date().toISOString(),
+    }),
+    "utf8",
+  );
+  const stampedLog = runHook(
+    `refs/heads/master ${headSha} refs/heads/master ${baseSha}\nrefs/tags/v0.5.3 ${tagOid} refs/tags/v0.5.3 0000000000000000000000000000000000000000\n`,
+  );
+  assert.equal(
+    stampedLog,
+    "",
+    `clean matching release stamp must skip redundant re-run, got: ${stampedLog}`,
+  );
+
+  writeFileSync(join(repo, "docs", "untracked.mdx"), "dirty\n", "utf8");
+  const dirtyLog = runHook(`refs/heads/master ${headSha} refs/heads/master ${baseSha}\n`);
+  assert.ok(
+    dirtyLog.includes("cargo "),
+    `dirty tree must fail closed and run full gates: ${dirtyLog}`,
+  );
+  rmSync(join(repo, "docs", "untracked.mdx"), { force: true });
+
+  writeFileSync(
+    join(repo, ".blume", "release-verified.json"),
+    JSON.stringify({
+      version: "0.5.3",
+      head_sha: headSha,
+      tree_sha: "deadbeef",
+      dirty: false,
+      verified_at: new Date().toISOString(),
+    }),
+    "utf8",
+  );
+  const badTreeLog = runHook(`refs/heads/master ${headSha} refs/heads/master ${baseSha}\n`);
+  assert.ok(
+    badTreeLog.includes("npm run --silent check:repository"),
+    `mismatched tree_sha must not reuse stamp: ${badTreeLog}`,
+  );
+
+  mkdirSync(join(repo, "src"), { recursive: true });
+  writeFileSync(join(repo, "src", "lib.rs"), "pub fn x() {}\n", "utf8");
+  execFileSync("git", ["add", "-A"], gitOptions);
+  execFileSync("git", ["commit", "-q", "-m", "rust change"], gitOptions);
+  const rustHead = execFileSync("git", ["rev-parse", "HEAD"], {
+    ...gitOptions,
+    encoding: "utf8",
+  }).trim();
+  const rustLog = runHook(`refs/heads/master ${rustHead} refs/heads/master ${headSha}\n`);
+  assert.ok(
+    rustLog.includes("cargo clippy --workspace"),
+    `Rust commit must run workspace cargo clippy: ${rustLog}`,
+  );
+  assert.ok(
+    rustLog.includes("cargo test --workspace --locked"),
+    `Rust commit must run workspace cargo test: ${rustLog}`,
+  );
+  assert.equal(
+    rustLog.includes("npm run --silent check:repository"),
+    false,
+    `pure Rust push must skip redundant TS/plugin checks: ${rustLog}`,
+  );
+  assert.equal(runHook("refs/heads/master truncated\n", 1), "");
+  assert.equal(
+    runHook(
+      `refs/heads/master ${rustHead} refs/heads/master ${baseSha}\nrefs/heads/other ${headSha} refs/heads/other ${baseSha}\n`,
+      1,
+    ),
+    "",
+  );
+  writeFileSync(join(repo, "unclassified.input"), "verify\n");
+  execFileSync("git", ["add", "unclassified.input"], gitOptions);
+  execFileSync("git", ["commit", "-q", "-m", "unknown input"], gitOptions);
+  const unknownHead = execFileSync("git", ["rev-parse", "HEAD"], {
+    ...gitOptions,
+    encoding: "utf8",
+  }).trim();
+  const unknownLog = runHook(`refs/heads/master ${unknownHead} refs/heads/master ${rustHead}\n`);
+  assert.ok(unknownLog.includes("cargo test --workspace --locked"), unknownLog);
+  assert.ok(unknownLog.includes("npm run --silent check:repository"), unknownLog);
+  assert.ok(unknownLog.includes("blume validate"), unknownLog);
 });
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -1125,29 +1346,36 @@ void test("verifyServerRegistryCargoOwnership enforces cargo package version and
   );
 });
 
-void test("Hermes setup rejects failed and corrupt downloads without replacing working imports", () => {
+void test("Hermes setup rejects fetch failures and corrupt cached imports", () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-hermes-"));
   const source = join(dir.path, "target/python/hermes-imports/agent");
-  mkdirSync(source, { recursive: true });
   const previous = join(source, "context_references.py");
-  writeFileSync(previous, "previous");
-  for (const status of [22, 0]) {
-    writeFileSync(
-      join(dir.path, "curl"),
-      `#!/bin/sh\nwhile [ "$1" != --output ]; do shift || exit 2; done\nprintf invalid > "$2"\nexit ${String(status)}\n`,
-      { mode: 0o700 },
-    );
+  writeFileSync(join(dir.path, "git"), `#!/bin/sh\nif [ "$1" = fetch ]; then exit 22; fi\n`, {
+    mode: 0o700,
+  });
+  for (const cached of [false, true]) {
+    if (cached) {
+      mkdirSync(source, { recursive: true });
+      writeFileSync(previous, "previous");
+    }
+    const summary = join(dir.path, `summary-${String(cached)}`);
     const result = spawnSync(process.execPath, [join(REPO_ROOT, "scripts/setup-hermes.mts")], {
       cwd: dir.path,
-      env: { ...process.env, PATH: dir.path },
+      env: { PATH: dir.path, GITHUB_STEP_SUMMARY: summary },
       encoding: "utf8",
     });
-    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.status, cached ? 1 : 22, result.stderr);
     assert.ok(
-      result.stderr.includes(status === 22 ? "Command failed: curl" : "SHA-256 mismatch"),
+      result.stderr.includes(cached ? "SHA-256 mismatch" : "Command failed: git fetch"),
       result.stderr,
     );
-    assert.equal(readFileSync(previous, "utf8"), "previous");
+    assert.ok(result.stderr.includes("::error file=scripts/setup-hermes.mts"));
+    assert.ok(
+      readFileSync(summary, "utf8").includes(
+        cached ? "verify Python package contents" : "fetch pinned source",
+      ),
+    );
+    if (cached) assert.equal(readFileSync(previous, "utf8"), "previous");
   }
 });
 
@@ -1648,112 +1876,65 @@ void test("regenerating the project hooks twice preserves unrelated settings and
 });
 
 void test("pre-commit hook gates staged Blume docs, changelog, generated types, and .scratch exclusions", () => {
-  const repo = mkdtempSync(join(tmpdir(), "codemap-pre-commit-"));
-  const shimDir = mkdtempSync(join(tmpdir(), "codemap-pre-commit-shims-"));
-  try {
-    const logFile = join(repo, ".invocations.log");
-    const makeShim = (name: string): void => {
-      const p = join(shimDir, name);
-      writeFileSync(
-        p,
-        `#!/bin/sh\nprintf '%s %s\\n' ${JSON.stringify(name)} "$*" >> ${JSON.stringify(logFile)}\nif [ "$*" = "run --silent lint" ]; then sleep 0.1; echo lint-finished >> ${JSON.stringify(logFile)}; if [ -f fail-lint ]; then exit 1; fi; fi\nexit 0\n`,
-        "utf8",
-      );
-      chmodSync(p, 0o755);
-    };
-    makeShim("cargo");
-    makeShim("npm");
-    makeShim("npx");
-    makeShim("actionlint");
-    makeShim("zizmor");
-    makeShim("shellcheck");
-    makeShim("npx");
+  using fixture = mkdtempDisposableSync(join(tmpdir(), "codemap-pre-commit-"));
+  const { repo, gitOptions, run } = prepareGitHookFixture(fixture.path, "pre-commit");
 
-    execFileSync("git", ["init", "-q", "-b", "master"], { cwd: repo });
-    execFileSync("git", ["config", "user.email", "test@ast-codemap.local"], { cwd: repo });
-    execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
-    mkdirSync(join(repo, ".githooks"), { recursive: true });
-    copyFileSync(join(REPO_ROOT, ".githooks", "pre-commit"), join(repo, ".githooks", "pre-commit"));
-    chmodSync(join(repo, ".githooks", "pre-commit"), 0o755);
+  mkdirSync(join(repo, ".scratch"), { recursive: true });
+  writeFileSync(join(repo, ".scratch", "tmp.txt"), "x\n", "utf8");
+  execFileSync("git", ["add", "-f", ".scratch/tmp.txt"], gitOptions);
+  const scratchRes = run();
+  assert.equal(scratchRes.status, 1, "pre-commit must reject staged .scratch/ files");
+  assert.ok(scratchRes.stderr.includes(".scratch/"));
+  assert.equal(readFileSync(join(repo, ".scratch", "tmp.txt"), "utf8"), "x\n");
+  execFileSync("git", ["reset", "-q"], gitOptions);
 
-    const env = {
-      ...process.env,
-      PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
-    };
-    const runPreCommit = (): { status: number | null; stderr: string; log: string } => {
-      rmSync(logFile, { force: true });
-      const res = spawnSync(join(repo, ".githooks", "pre-commit"), [], {
-        cwd: repo,
-        env,
-        encoding: "utf8",
-      });
-      return {
-        status: res.status,
-        stderr: res.stderr,
-        log: readFileSync(logFile, { encoding: "utf8", flag: "a+" }),
-      };
-    };
+  mkdirSync(join(repo, "src"), { recursive: true });
+  writeFileSync(join(repo, "src", "lib.rs"), "pub fn a() {}\n", "utf8");
+  execFileSync("git", ["add", "src/lib.rs"], gitOptions);
+  const srcRes = run();
+  assert.equal(srcRes.status, 0, srcRes.stderr);
+  assert.ok(srcRes.log.includes("npm run --silent check:staged-docs"), srcRes.log);
+  assert.ok(srcRes.log.includes("cargo test --lib --locked -- docs_"), srcRes.log);
+  assert.ok(srcRes.log.includes("cargo test -p xtask --locked -- docs_"), srcRes.log);
+  assert.ok(srcRes.log.includes("npm run --silent check:types-generated"), srcRes.log);
+  assert.ok(srcRes.log.includes("npx --no-install blume doctor"), srcRes.log);
+  assert.ok(srcRes.log.includes("npx --no-install blume validate"), srcRes.log);
+  assert.equal(srcRes.log.includes("blume check --isolated"), false, srcRes.log);
 
-    mkdirSync(join(repo, ".scratch"), { recursive: true });
-    writeFileSync(join(repo, ".scratch", "tmp.txt"), "x\n", "utf8");
-    execFileSync("git", ["add", "-f", ".scratch/tmp.txt"], { cwd: repo });
-    const scratchRes = runPreCommit();
-    assert.equal(scratchRes.status, 1, "pre-commit must reject staged .scratch/ files");
-    assert.ok(scratchRes.stderr.includes(".scratch/"));
-    assert.equal(readFileSync(join(repo, ".scratch", "tmp.txt"), "utf8"), "x\n");
-    execFileSync("git", ["reset", "-q"], { cwd: repo });
+  execFileSync("git", ["reset", "-q"], gitOptions);
+  mkdirSync(join(repo, ".github", "workflows"), { recursive: true });
+  writeFileSync(join(repo, ".github", "workflows", "ci.yml"), "name: CI\n", "utf8");
+  execFileSync("git", ["add", ".github/workflows/ci.yml"], gitOptions);
+  const wfRes = run();
+  assert.equal(wfRes.status, 0, wfRes.stderr);
+  assert.ok(wfRes.log.includes("actionlint"), wfRes.log);
+  assert.ok(wfRes.log.includes("zizmor --persona pedantic .github/workflows"), wfRes.log);
+  assert.equal(
+    wfRes.log.includes("blume validate"),
+    false,
+    `workflow-only commit must not run Blume docs checks: ${wfRes.log}`,
+  );
+  assert.equal(
+    wfRes.log.includes("cargo test -p xtask"),
+    false,
+    `workflow-only commit must not run Rust doc tests: ${wfRes.log}`,
+  );
 
-    mkdirSync(join(repo, "src"), { recursive: true });
-    writeFileSync(join(repo, "src", "lib.rs"), "pub fn a() {}\n", "utf8");
-    execFileSync("git", ["add", "src/lib.rs"], { cwd: repo });
-    const srcRes = runPreCommit();
-    assert.equal(srcRes.status, 0, srcRes.stderr);
-    assert.ok(srcRes.log.includes("npm run --silent check:staged-docs"), srcRes.log);
-    assert.ok(srcRes.log.includes("cargo test --lib --locked -- docs_"), srcRes.log);
-    assert.ok(srcRes.log.includes("cargo test -p xtask --locked -- docs_"), srcRes.log);
-    assert.ok(srcRes.log.includes("npm run --silent check:types-generated"), srcRes.log);
-    assert.ok(srcRes.log.includes("npx --no-install blume doctor"), srcRes.log);
-    assert.ok(srcRes.log.includes("npx --no-install blume validate"), srcRes.log);
-    assert.equal(srcRes.log.includes("blume check --isolated"), false, srcRes.log);
-
-    execFileSync("git", ["reset", "-q"], { cwd: repo });
-    mkdirSync(join(repo, ".github", "workflows"), { recursive: true });
-    writeFileSync(join(repo, ".github", "workflows", "ci.yml"), "name: CI\n", "utf8");
-    execFileSync("git", ["add", ".github/workflows/ci.yml"], { cwd: repo });
-    const wfRes = runPreCommit();
-    assert.equal(wfRes.status, 0, wfRes.stderr);
-    assert.ok(wfRes.log.includes("actionlint"), wfRes.log);
-    assert.ok(wfRes.log.includes("zizmor --persona pedantic .github/workflows"), wfRes.log);
-    assert.equal(
-      wfRes.log.includes("blume validate"),
-      false,
-      `workflow-only commit must not run Blume docs checks: ${wfRes.log}`,
-    );
-    assert.equal(
-      wfRes.log.includes("cargo test -p xtask"),
-      false,
-      `workflow-only commit must not run Rust doc tests: ${wfRes.log}`,
-    );
-
-    mkdirSync(join(repo, "components"), { recursive: true });
-    writeFileSync(join(repo, "components", "X.astro"), "---\n---\n", "utf8");
-    execFileSync("git", ["add", "components/X.astro"], { cwd: repo });
-    const compRes = runPreCommit();
-    assert.equal(compRes.status, 0, compRes.stderr);
-    assert.ok(compRes.log.includes("npx --no-install blume check --isolated"), compRes.log);
-    writeFileSync(join(repo, "fail-lint"), "broken");
-    const failed = runPreCommit();
-    assert.equal(failed.status, 1, failed.stderr);
-    assert.deepEqual(
-      failed.log
-        .split("\n")
-        .filter((line) =>
-          ["npm run --silent lint", "lint-finished", "npm run --silent typecheck"].includes(line),
-        ),
-      ["npm run --silent lint", "lint-finished", "npm run --silent typecheck"],
-    );
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(shimDir, { recursive: true, force: true });
-  }
+  mkdirSync(join(repo, "components"), { recursive: true });
+  writeFileSync(join(repo, "components", "X.astro"), "---\n---\n", "utf8");
+  execFileSync("git", ["add", "components/X.astro"], gitOptions);
+  const compRes = run();
+  assert.equal(compRes.status, 0, compRes.stderr);
+  assert.ok(compRes.log.includes("npx --no-install blume check --isolated"), compRes.log);
+  writeFileSync(join(repo, "fail-lint"), "broken");
+  const failed = run();
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.deepEqual(
+    failed.log
+      .split("\n")
+      .filter((line) =>
+        ["npm run --silent lint", "lint-finished", "npm run --silent typecheck"].includes(line),
+      ),
+    ["npm run --silent lint", "lint-finished", "npm run --silent typecheck"],
+  );
 });

@@ -10,6 +10,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   oracles:
     name: Real-repository oracles
@@ -48,8 +52,8 @@ jobs:
       - name: Resolve Grafana corpus metadata
         id: corpus
         run: |
-          repo=$(node -p "require('./docs/_generated/visual-widgets.json').corpus.repo")
-          commit=$(node -p "require('./docs/_generated/visual-widgets.json').corpus.commit")
+          repo=$(jq -er '.corpus.repo | select(. == "grafana/grafana")' docs/_generated/visual-widgets.json)
+          commit=$(jq -er '.corpus.commit | strings | select(length == 40)' docs/_generated/visual-widgets.json)
           echo "repo=${repo}" >> "$GITHUB_OUTPUT"
           echo "commit=${commit}" >> "$GITHUB_OUTPUT"
       - name: Cache oracle tools and Python venv
@@ -91,8 +95,15 @@ jobs:
           git -C target/bench/grafana fetch -q --depth 1 "https://github.com/$REPO" "$COMMIT"
           git -C target/bench/grafana -c advice.detachedHead=false -c filter.lfs.smudge= -c filter.lfs.process= -c filter.lfs.required=false checkout -q FETCH_HEAD
           (cd target/bench/grafana && npx -y pnpm@12.28.0 install --frozen-lockfile --ignore-scripts)
-      - name: Ensure Grafana codemap config exists
+      - name: Verify the Grafana revision and ensure Codemap configuration exists
+        env:
+          COMMIT: ${{ steps.corpus.outputs.commit }}
         run: |
+          actual=$(git -C target/bench/grafana rev-parse --verify 'HEAD^{commit}')
+          if [ "$actual" != "$COMMIT" ]; then
+            echo "::error::Grafana checkout $actual does not match pinned commit $COMMIT"
+            exit 1
+          fi
           if [ ! -f target/bench/grafana/.codemap.toml ]; then
             ./scripts/codemap init --root target/bench/grafana
           fi
@@ -107,6 +118,8 @@ jobs:
           key: oracle-corpora-${{ runner.os }}-${{ hashFiles('scripts/corpora.mts') }}
       - name: Oracle unit cases
         run: npm run check:oracles
+      - name: Require fresh reports from this run
+        run: touch "$RUNNER_TEMP/oracle-start"
       - name: TypeScript oracle on grafana/grafana
         run: npm run bench:oracle
       - name: Python, Go and Rust oracles
@@ -115,9 +128,26 @@ jobs:
         run: npm run bench:oracle:history
       - name: Incremental sync against a full rebuild
         run: npm run bench:differential
+      - name: Check the four reports before upload
+        run: |
+          for report in oracle-measurements language-oracle-measurements history-oracle-measurements differential-sync; do
+            path="docs/_generated/$report.json"
+            if [ ! -s "$path" ] || [ ! "$path" -nt "$RUNNER_TEMP/oracle-start" ]; then
+              echo "::error::Missing or stale report: $path"
+              exit 1
+            fi
+            jq -e 'type == "object" and length > 0' "$path"
+          done
       - name: Upload the reports
-        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: oracle-reports
-          path: docs/_generated/*.json
+          if-no-files-found: error
+          path: |
+            docs/_generated/*oracle-measurements.json
+            docs/_generated/differential-sync.json
+      - name: Report oracle failure
+        if: failure()
+        run: |
+          echo '::error::Oracle verification failed. Check the failed step before using any report.'
+          printf 'Oracle verification failed. [View step logs](%s/%s/actions/runs/%s).\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"

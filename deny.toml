@@ -26,6 +26,11 @@ allow = [
   "Unlicense",
   "Zlib",
 ]
+unused-license-exception = "deny"
+
+[[licenses.exceptions]]
+crate = "unicode-id-start@1.1.2"
+allow = ["Unicode-DFS-2016"]
 
 [bans]
 multiple-versions = "warn"

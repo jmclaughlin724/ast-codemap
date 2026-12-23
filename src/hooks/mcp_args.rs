@@ -14,6 +14,8 @@ use super::{apply_simultaneous_edits, dedup_paths, read_existing_for_append};
 mod oxcgen_edits {
     use icu_normalizer::ComposingNormalizerBorrowed;
     use std::path::{Component, Path, PathBuf};
+    use tsrs_core::tspath;
+    use tsrs_vfs::osvfs;
 
     include!(concat!(env!("OUT_DIR"), "/oxcgen_edits.rs"));
 

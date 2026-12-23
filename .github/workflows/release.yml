@@ -23,15 +23,20 @@ concurrency:
   group: release
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   preflight:
     name: Verify tag & version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read # Read Cargo.toml, plugin.json, and existing tags
     outputs:
       should_run: ${{ steps.verify.outputs.should_run }}
-      checkout_ref: ${{ steps.resolve.outputs.checkout_ref }}
+      checkout_ref: ${{ steps.pin.outputs.commit }}
       release_tag: ${{ steps.verify.outputs.release_tag }}
       create_tag: ${{ steps.verify.outputs.create_tag }}
       version: ${{ steps.verify.outputs.version }}
@@ -49,6 +54,7 @@ jobs:
             tag="$REF_NAME"
           fi
           if [ -n "$tag" ]; then
+            git check-ref-format "refs/tags/$tag"
             echo "requested_tag=${tag}" >> "$GITHUB_OUTPUT"
             echo "checkout_ref=refs/tags/${tag}" >> "$GITHUB_OUTPUT"
           else
@@ -69,7 +75,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           REQUESTED_TAG: ${{ steps.resolve.outputs.requested_tag }}
         run: |
-          ver=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "ast-codemap") | .version')
+          ver=$(cargo metadata --locked --format-version 1 --no-deps | jq -er '[.packages[] | select(.name == "ast-codemap")] | select(length == 1) | .[0].version | strings | select(length > 0)')
           if [ -z "$ver" ]; then
             echo "::error::Could not read ast-codemap package version from cargo metadata"
             exit 1
@@ -100,11 +106,13 @@ jobs:
 
           if [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/master" ]; then
             candidate_tag="v${ver}"
-            code=$(curl -sS -o /dev/null -w "%{http_code}" \
+            response="$RUNNER_TEMP/tag.json"
+            code=$(curl -sS -o "$response" -w "%{http_code}" \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/${REPOSITORY}/git/ref/tags/${candidate_tag}")
             if [ "$code" = "200" ]; then
+              jq -e --arg tag "$candidate_tag" '.ref == ("refs/tags/" + $tag) and (.object.sha | type == "string" and length == 40)' "$response"
               echo "::notice::Tag ${candidate_tag} already exists on origin; skipping release build and publish."
               {
                 echo "should_run=false"
@@ -112,6 +120,7 @@ jobs:
                 echo "create_tag=false"
               } >> "$GITHUB_OUTPUT"
             elif [ "$code" = "404" ]; then
+              jq -e '.message == "Not Found"' "$response"
               echo "::notice::Tag ${candidate_tag} is missing on origin; running automated master release."
               {
                 echo "should_run=true"
@@ -130,6 +139,39 @@ jobs:
             echo "release_tag="
             echo "create_tag=false"
           } >> "$GITHUB_OUTPUT"
+      - name: Validate the release decision and pin the tested commit
+        id: pin
+        env:
+          VERSION: ${{ steps.verify.outputs.version }}
+          SHOULD_RUN: ${{ steps.verify.outputs.should_run }}
+          CREATE_TAG: ${{ steps.verify.outputs.create_tag }}
+          RELEASE_TAG: ${{ steps.verify.outputs.release_tag }}
+          EVENT: ${{ github.event_name }}
+          REQUESTED_TAG: ${{ steps.resolve.outputs.requested_tag }}
+        run: |
+          set -euo pipefail
+          : "${VERSION:?missing version}"
+          if [ -n "$REQUESTED_TAG" ]; then
+            test "$SHOULD_RUN:$CREATE_TAG:$RELEASE_TAG" = "true:false:v$VERSION"
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            test "$SHOULD_RUN:$CREATE_TAG:$RELEASE_TAG" = 'true:false:'
+          elif [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/master ]; then
+            case "$SHOULD_RUN:$CREATE_TAG:$RELEASE_TAG" in
+              "true:true:v$VERSION"|false:false:) ;;
+              *) echo '::error::Invalid automatic release decision'; exit 1 ;;
+            esac
+          else
+            echo '::error::Unexpected release trigger'
+            exit 1
+          fi
+          commit=$(git rev-parse --verify 'HEAD^{commit}')
+          echo "commit=${commit:?missing release commit}" >> "$GITHUB_OUTPUT"
+      - &release-failure
+        name: Report failed release phase
+        if: failure()
+        run: |
+          echo "::error::Release phase $GITHUB_JOB failed. Inspect the first failed step before retrying publication."
+          printf 'Release phase **%s** failed. [View step logs](%s/%s/actions/runs/%s).\n' "$GITHUB_JOB" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
 
   test:
     name: Test the release ref
@@ -151,11 +193,12 @@ jobs:
         with:
           restore-cache: false
           save-cache: false
-      - name: Format, Clippy, and tests
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test --workspace --locked
+      - name: Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Workspace tests
+        run: cargo test --workspace --locked
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -164,8 +207,9 @@ jobs:
       - name: Verify repository manifests and release metadata
         run: |
           npm ci
-          sdk_claude=$(dirname "$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json')")")
-          PATH="$sdk_claude:$PATH" npm run check:repository
+          sdk_claude=$(node -p "require('node:path').dirname(require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json'))")
+          PATH="${sdk_claude:?missing SDK binary directory}:$PATH" npm run check:repository
+      - *release-failure
 
   build:
     name: Build (${{ matrix.target }})
@@ -233,7 +277,10 @@ jobs:
           stage="codemap-${TARGET}"
           mkdir -p "$stage"
           cp "target/${TARGET}/release/codemap" "$stage/codemap"
-          cp LICENSE README.md "$stage/"
+          cp LICENSE LICENSE-oxc LICENSE-oxcgen README.md "$stage/"
+          notices=licenses/unicode-id-start-1.1.2
+          mkdir -p "$stage/$notices"
+          cp "$notices/LICENSE-MIT" "$notices/LICENSE-UNICODE" "$stage/$notices/"
           tar -czf "${stage}.tar.gz" "$stage"
       - name: Smoke-test packaged archive end-to-end (Unix)
         if: matrix.archive == 'tar.gz' && matrix.smoke_test
@@ -248,12 +295,14 @@ jobs:
           tar -xzf "codemap-${TARGET}.tar.gz" -C "$unpacked"
           pkg="$unpacked/codemap-${TARGET}"
           bin="$pkg/codemap"
-          for required in codemap LICENSE README.md; do
-            if [ ! -f "$pkg/$required" ]; then
+          for required in LICENSE LICENSE-oxc LICENSE-oxcgen README.md licenses/unicode-id-start-1.1.2/{LICENSE-MIT,LICENSE-UNICODE}; do
+            if [ ! -s "$pkg/$required" ]; then
               echo "::error::Archive codemap-${TARGET}.tar.gz missing ${required}"
               exit 1
             fi
+            cmp "$required" "$pkg/$required"
           done
+          test -x "$bin"
           got=$("$bin" --version)
           expected="codemap ${VERSION}"
           if [ "$got" != "$expected" ]; then
@@ -272,24 +321,33 @@ jobs:
           git -C "$repo" commit -q -m "init"
           "$bin" --root "$repo" init --local
           "$bin" --root "$repo" index
-          map_json=$("$bin" --root "$repo" --json map)
-          printf '%s' "$map_json" | grep -Fq 'src/lib.ts'
-          ctx_json=$("$bin" --root "$repo" --json context src/lib.ts)
-          printf '%s' "$ctx_json" | grep -Fq 'src/main.ts'
-          "$bin" --root "$repo" --json diagnostics >/dev/null
+          "$bin" --root "$repo" --json map | jq -es 'length == 1 and (.[0] | .coverage_complete == true and .truncated == false and any(.files[]; .path == "src/lib.ts"))'
+          "$bin" --root "$repo" --json context src/lib.ts | jq -es 'length == 1 and (.[0] | .coverage_complete == true and .truncated == false and .path == "src/lib.ts" and any(.dependents[]; .path == "src/main.ts"))'
+          "$bin" --root "$repo" --json diagnostics | jq -es --slurpfile schema docs/_generated/tools/diagnostics.output.schema.json '
+            .[0] as $report |
+            if length == 1 and ($schema | length) == 1 and ($schema[0].required | length) > 0 and
+              all($schema[0].required[]; . as $field | $report | has($field)) and
+              $report.coverage_complete == true and $report.truncated == false and
+              all($schema[0].properties | to_entries[] | select(.value.type == "array"); $report[.key] == [])
+            then true else error("Incomplete or failed diagnostics: \($report)") end'
           mcp_out=$(printf '%s\n%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1"}}}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
             | "$bin" mcp)
-          printf '%s' "$mcp_out" | grep -Fq '"file_context"'
+          jq -es 'length == 2 and all(.[]; .jsonrpc == "2.0" and (.error == null)) and
+            any(.[]; .id == 1 and (.result.protocolVersion | type == "string" and length > 0)) and
+            any(.[]; .id == 2 and any(.result.tools[]; .name == "file_context"))' <<< "$mcp_out"
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: codemap-${{ matrix.target }}
           path: codemap-${{ matrix.target }}.${{ matrix.archive }}
+          if-no-files-found: error
+      - *release-failure
 
   release:
     name: Publish GitHub Release
+    timeout-minutes: 15
     needs: [preflight, test, build]
     if: needs.preflight.outputs.should_run == 'true' && needs.preflight.outputs.release_tag != ''
     runs-on: ubuntu-latest
@@ -354,16 +412,13 @@ jobs:
               -f tag="$TAG" \
               -f message="Release ast-codemap ${TAG}" \
               -f object="$TARGET_SHA" \
-              -f type="commit" \
-              --jq '.sha')
-            if [ -z "$tag_sha" ]; then
-              echo "::error::GitHub Git Data API returned an empty tag object SHA for ${TAG}"
-              exit 1
-            fi
+              -f type="commit" | jq -er --arg tag "$TAG" --arg commit "$TARGET_SHA" \
+                'select(.tag == $tag and .object.type == "commit" and .object.sha == $commit) | .sha | strings | select(length == 40)')
             gh api "repos/${GH_REPO}/git/refs" \
               --method POST \
               -f ref="refs/tags/${TAG}" \
-              -f sha="$tag_sha" >/dev/null
+              -f sha="$tag_sha" | jq -e --arg tag "$TAG" --arg sha "$tag_sha" \
+                '.ref == ("refs/tags/" + $tag) and .object.type == "tag" and .object.sha == $sha'
             echo "Created annotated tag ${TAG} (${tag_sha}) -> ${TARGET_SHA}"
           else
             echo "::error::GitHub answered HTTP ${code} checking existing tag ${TAG}"
@@ -376,14 +431,25 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.preflight.outputs.release_tag }}
         run: |
-          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" --repo "$GH_REPO" dist/*.tar.gz dist/SHA256SUMS --clobber
-          else
-            gh release create "$TAG" --repo "$GH_REPO" --verify-tag dist/*.tar.gz dist/SHA256SUMS --generate-notes
-          fi
+          response="$RUNNER_TEMP/release.json"
+          code=$(curl -sS -o "$response" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GH_REPO/releases/tags/$TAG")
+          case "$code" in
+            200)
+              jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false and (.id | type == "number")' "$response"
+              gh release upload "$TAG" --repo "$GH_REPO" dist/*.tar.gz dist/SHA256SUMS --clobber
+              ;;
+            404)
+              jq -e '.message == "Not Found"' "$response"
+              gh release create "$TAG" --repo "$GH_REPO" --verify-tag dist/*.tar.gz dist/SHA256SUMS --generate-notes
+              ;;
+            *) echo "::error::Cannot look up release $TAG: HTTP $code"; exit 1 ;;
+          esac
+      - *release-failure
 
   crates-io:
     name: Publish to crates.io
+    timeout-minutes: 45
     needs: [preflight, test, build, release]
     if: needs.preflight.outputs.should_run == 'true' && needs.preflight.outputs.release_tag != ''
     runs-on: macos-latest
@@ -401,8 +467,10 @@ jobs:
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          code=$(curl -sS -o /dev/null -w "%{http_code}" -H "User-Agent: ast-codemap-release-workflow" "https://crates.io/api/v1/crates/ast-codemap/${VERSION}")
+          response="$RUNNER_TEMP/crate.json"
+          code=$(curl -sS -o "$response" -w "%{http_code}" -H "User-Agent: ast-codemap-release-workflow" "https://crates.io/api/v1/crates/ast-codemap/${VERSION:?missing version}")
           if [ "$code" = "200" ]; then
+            jq -e --arg version "$VERSION" '.version.crate == "ast-codemap" and .version.num == $version' "$response"
             echo "::notice::ast-codemap v${VERSION} is already published on crates.io; skipping."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           elif [ "$code" = "404" ]; then
@@ -411,24 +479,35 @@ jobs:
             echo "::error::crates.io answered HTTP ${code} for ast-codemap ${VERSION}"
             exit 1
           fi
+      - &verify-publication-decision
+        name: Require an explicit registry decision
+        env:
+          SKIP_PUBLICATION: ${{ steps.check.outputs.skip }}
+        run: |
+          case "$SKIP_PUBLICATION" in
+            true|false) echo "Already published: $SKIP_PUBLICATION" ;;
+            *) echo '::error::Invalid registry lookup result'; exit 1 ;;
+          esac
       - name: Install Rust toolchain
-        if: steps.check.outputs.skip != 'true'
+        if: steps.check.outputs.skip == 'false'
         uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           restore-cache: false
           save-cache: false
       - name: Authenticate with crates.io (Trusted Publishing OIDC)
         id: auth
-        if: steps.check.outputs.skip != 'true'
+        if: steps.check.outputs.skip == 'false'
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
       - name: Publish to crates.io
-        if: steps.check.outputs.skip != 'true'
+        if: steps.check.outputs.skip == 'false'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish --locked
+      - *release-failure
 
   mcp-registry:
     name: Publish to Official MCP Registry
+    timeout-minutes: 15
     needs: [preflight, test, build, crates-io]
     if: needs.preflight.outputs.should_run == 'true' && needs.preflight.outputs.release_tag != ''
     runs-on: ubuntu-latest
@@ -446,10 +525,12 @@ jobs:
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          name=$(jq -r '.name' server.json)
+          name=$(jq -er '.name | strings | select(length > 0)' server.json)
           encoded=$(jq -rn --arg v "$name" '$v | @uri')
-          code=$(curl -sS -o /dev/null -w "%{http_code}" "https://registry.modelcontextprotocol.io/v0.1/servers/${encoded}/versions/${VERSION}")
+          response="$RUNNER_TEMP/registry.json"
+          code=$(curl -sS -o "$response" -w "%{http_code}" "https://registry.modelcontextprotocol.io/v0.1/servers/${encoded}/versions/${VERSION:?missing version}")
           if [ "$code" = "200" ]; then
+            jq -e --arg name "$name" --arg version "$VERSION" '.server.name == $name and .server.version == $version' "$response"
             echo "::notice::${name} v${VERSION} is already published on the Official MCP Registry; skipping."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           elif [ "$code" = "404" ]; then
@@ -458,28 +539,35 @@ jobs:
             echo "::error::Official MCP Registry answered HTTP ${code} for ${name} ${VERSION}"
             exit 1
           fi
+      - *verify-publication-decision
       - name: Wait for crates.io rendered README to expose mcp-name token
-        if: steps.check.outputs.skip != 'true'
+        if: steps.check.outputs.skip == 'false'
         shell: bash
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          name=$(jq -r '.name' server.json)
+          name=$(jq -er '.name | strings | select(length > 0)' server.json)
           token="mcp-name: ${name}"
-          url="https://crates.io/api/v1/crates/ast-codemap/${VERSION}/readme"
+          url="https://crates.io/api/v1/crates/ast-codemap/${VERSION:?missing version}/readme"
           for attempt in {1..18}; do
-            body=$(curl -fsSL -H "User-Agent: ast-codemap-release-workflow" "$url" || true)
-            if printf '%s' "$body" | grep -Fq "$token"; then
-              echo "Verified crates.io rendered README exposes '${token}' on attempt ${attempt}."
-              exit 0
+            echo "Checking crates.io README for v${VERSION} (attempt ${attempt}/18)"
+            if body=$(curl -fsSL -H "User-Agent: ast-codemap-release-workflow" "$url" --max-time 15); then
+              if [[ "$body" == *"$token"* ]]; then
+                echo "Verified crates.io README ownership on attempt $attempt."
+                exit 0
+              fi
+              echo "README did not include the expected ownership token."
+              status=1
+            else
+              status=$?
+              echo "::warning::README request failed (attempt $attempt/18, curl exit $status)"
             fi
-            echo "Waiting for crates.io rendered README for v${VERSION} (attempt ${attempt}/18)..."
-            sleep 5
+            if [ "$attempt" -lt 18 ]; then sleep 5; fi
           done
-          echo "::error::crates.io README at ${url} did not expose '${token}' within 90s"
-          exit 1
+          echo "::error::Could not verify $url after 18 attempts (last exit $status)"
+          exit "$status"
       - name: Download and verify pinned mcp-publisher
-        if: steps.check.outputs.skip != 'true'
+        if: steps.check.outputs.skip == 'false'
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/mcp-publisher"
@@ -488,17 +576,19 @@ jobs:
           echo "0236fbded8db89b856ac1497158895350e29343e57d6106647ee30cd570af2e6  $RUNNER_TEMP/mcp-publisher/mcp-publisher.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/mcp-publisher/mcp-publisher.tar.gz" -C "$RUNNER_TEMP/mcp-publisher" mcp-publisher
       - name: Validate and publish server.json via GitHub OIDC
-        if: steps.check.outputs.skip != 'true'
+        if: steps.check.outputs.skip == 'false'
         shell: bash
         run: |
           "$RUNNER_TEMP/mcp-publisher/mcp-publisher" validate
           "$RUNNER_TEMP/mcp-publisher/mcp-publisher" login github-oidc
           "$RUNNER_TEMP/mcp-publisher/mcp-publisher" publish
+      - *release-failure
 
   sync-docs:
     name: Deploy docs after release
+    timeout-minutes: 10
     needs: [preflight, release, crates-io, mcp-registry]
-    if: always() && needs.preflight.outputs.should_run == 'true' && needs.preflight.outputs.release_tag != '' && needs.release.result == 'success' && (needs.crates-io.result == 'success' || needs.crates-io.result == 'skipped') && (needs.mcp-registry.result == 'success' || needs.mcp-registry.result == 'skipped')
+    if: needs.preflight.outputs.should_run == 'true' && needs.preflight.outputs.release_tag != '' && needs.release.result == 'success' && needs.crates-io.result == 'success' && needs.mcp-registry.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       actions: write # Dispatch docs.yml and installers.yml workflows
@@ -514,4 +604,5 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           VERSION: ${{ needs.preflight.outputs.version }}
-        run: gh workflow run installers.yml --repo "$REPOSITORY" --ref master -f version="$VERSION"
+        run: gh workflow run installers.yml --repo "$REPOSITORY" --ref master -f version="${VERSION:?missing release version}"
+      - *release-failure

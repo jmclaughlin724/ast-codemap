@@ -3725,8 +3725,8 @@ pub fn analyze_proposed_edits(
         HashMap::new()
     };
     let mut proposed_texts: HashMap<String, String> = HashMap::with_capacity(staged.len());
-    let overlay_resolvers =
-        has_js.then(|| js::OverlayResolvers::new(&repo.root, proposed, removed));
+    let overlay_resolvers = has_js
+        .then(|| js::Resolvers::new(js::OverlayFs::with_files(&repo.root, proposed, removed)));
     let mut reviews = Vec::new();
     let mut extracted: Vec<(String, Lang, Extracted)> = Vec::with_capacity(staged.len());
     let mut worker = tags::Worker::default();
@@ -3740,7 +3740,7 @@ pub fn analyze_proposed_edits(
             && let Ok(src) = std::str::from_utf8(bytes)
             && let Some(resolvers) = &overlay_resolvers
         {
-            js::extract_overlay(abs, &repo.root, src, resolvers, &js_workspaces)?
+            js::extract(abs, &repo.root, src, resolvers, &js_workspaces)?
         } else {
             ex.extract(repo, *lang, abs, bytes, &js_workspaces, &mut worker)?
         };

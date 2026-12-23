@@ -32,8 +32,8 @@ use oxc::{
     },
 };
 use oxc_resolver::{
-    FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, Resolver,
-    ResolverGeneric, ResolverImpl, TsconfigDiscovery,
+    FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, ResolverGeneric,
+    ResolverImpl, TsconfigDiscovery,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -47,21 +47,25 @@ use crate::{
     store::ImportKind,
 };
 
-pub struct Resolvers {
-    import: Resolver,
-    require: Resolver,
+pub struct Resolvers<Fs = FileSystemOs> {
+    import: ResolverGeneric<Fs>,
+    require: ResolverGeneric<Fs>,
 }
 
 impl Default for Resolvers {
-    fn default() -> Resolvers {
-        let import = Resolver::new(resolve_options("import"));
-        let require = import.clone_with_options(resolve_options("require"));
-        Resolvers { import, require }
+    fn default() -> Self {
+        Self::new(FileSystemOs)
     }
 }
 
-impl Resolvers {
-    pub fn of(&self, kind: ImportKind) -> &Resolver {
+impl<Fs: FileSystem + 'static> Resolvers<Fs> {
+    pub fn new(file_system: Fs) -> Self {
+        let import = ResolverGeneric::new_with_file_system(file_system, resolve_options("import"));
+        let require = import.clone_with_options(resolve_options("require"));
+        Self { import, require }
+    }
+
+    pub fn of(&self, kind: ImportKind) -> &ResolverGeneric<Fs> {
         if kind == ImportKind::Require {
             &self.require
         } else {
@@ -75,18 +79,8 @@ impl Resolvers {
     }
 }
 
-trait ResolverSet {
-    fn of(&self, kind: ImportKind) -> &ResolverImpl;
-}
-
-impl ResolverSet for Resolvers {
-    fn of(&self, kind: ImportKind) -> &ResolverImpl {
-        self.of(kind)
-    }
-}
-
 #[derive(Default)]
-struct OverlayFs {
+pub struct OverlayFs {
     root: PathBuf,
     files: HashMap<PathBuf, Vec<u8>>,
     directories: HashSet<PathBuf>,
@@ -94,7 +88,7 @@ struct OverlayFs {
 }
 
 impl OverlayFs {
-    fn with_files(root: &Path, proposed: &[(PathBuf, Vec<u8>)], removed: &[PathBuf]) -> OverlayFs {
+    pub fn with_files(root: &Path, proposed: &[(PathBuf, Vec<u8>)], removed: &[PathBuf]) -> Self {
         let files: HashMap<PathBuf, Vec<u8>> = proposed.iter().cloned().collect();
         let mut removed: HashSet<PathBuf> = removed.iter().cloned().collect();
         for path in files.keys() {
@@ -113,7 +107,7 @@ impl OverlayFs {
             root: root.to_path_buf(),
             files,
             directories,
-            removed: removed.into_iter().collect(),
+            removed,
         }
     }
 
@@ -191,32 +185,6 @@ impl FileSystem for OverlayFs {
     }
 }
 
-pub struct OverlayResolvers {
-    import: ResolverGeneric<OverlayFs>,
-    require: ResolverGeneric<OverlayFs>,
-}
-
-impl OverlayResolvers {
-    pub fn new(root: &Path, proposed: &[(PathBuf, Vec<u8>)], removed: &[PathBuf]) -> Self {
-        let import = ResolverGeneric::new_with_file_system(
-            OverlayFs::with_files(root, proposed, removed),
-            resolve_options("import"),
-        );
-        let require = import.clone_with_options(resolve_options("require"));
-        OverlayResolvers { import, require }
-    }
-}
-
-impl ResolverSet for OverlayResolvers {
-    fn of(&self, kind: ImportKind) -> &ResolverImpl {
-        if kind == ImportKind::Require {
-            &self.require
-        } else {
-            &self.import
-        }
-    }
-}
-
 fn resolve_options(condition: &str) -> ResolveOptions {
     ResolveOptions {
         tsconfig: Some(TsconfigDiscovery::Auto),
@@ -257,31 +225,11 @@ pub struct WorkspacePkg {
     pub has_exports: bool,
 }
 
-pub fn extract(
+pub fn extract<Fs: FileSystem + 'static>(
     abs: &Path,
     root: &Path,
     src: &str,
-    resolvers: &Resolvers,
-    workspaces: &HashMap<String, WorkspacePkg>,
-) -> Result<Extracted> {
-    extract_with_resolvers(abs, root, src, resolvers, workspaces)
-}
-
-pub fn extract_overlay(
-    abs: &Path,
-    root: &Path,
-    src: &str,
-    resolvers: &OverlayResolvers,
-    workspaces: &HashMap<String, WorkspacePkg>,
-) -> Result<Extracted> {
-    extract_with_resolvers(abs, root, src, resolvers, workspaces)
-}
-
-fn extract_with_resolvers<R: ResolverSet>(
-    abs: &Path,
-    root: &Path,
-    src: &str,
-    resolvers: &R,
+    resolvers: &Resolvers<Fs>,
     workspaces: &HashMap<String, WorkspacePkg>,
 ) -> Result<Extracted> {
     let mut source_type = match SourceType::from_path(abs) {

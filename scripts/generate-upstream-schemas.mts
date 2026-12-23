@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { format } from "oxfmt";
-import { REPO_ROOT, readDocVariables } from "./generated-inputs.mts";
+import { REPO_ROOT, asRecord, readDocVariables } from "./generated-inputs.mts";
 import { HERMES_REVISION } from "./hermes-source.mts";
 
 if (!import.meta.filename.endsWith(".mts")) {
@@ -19,13 +19,6 @@ const SCHEMAS_DIR = join(REPO_ROOT, "schemas");
 const MANIFESTS_DIR = join(SCHEMAS_DIR, "manifests");
 const AST_GREP_BIN = join(REPO_ROOT, "node_modules", ".bin", "ast-grep");
 const DEFAULT_HYPERFINE_TAG = "v2.0.0";
-
-function asRecord(value: unknown): Map<string, unknown> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  return new Map(Object.entries(value));
-}
 
 function requireRecord(value: unknown, where: string): Map<string, unknown> {
   const rec = asRecord(value);
@@ -1088,10 +1081,22 @@ function generateOxcgenPatch(): void {
     rustDeclaration(broker, "struct_item", "GenerateParams").end,
     rustDeclaration(broker, "struct_item", "PublishParams").end,
   );
-  const paths = vfs.slice(
+  const pathSource = vfs.slice(
     rustDeclaration(vfs, "function_item", "normalize_canonical_spelling").start,
     rustDeclaration(vfs, "function_item", "confined_path").end,
   );
+  const imports = JSON.stringify({
+    id: "oxcgen-module",
+    language: "Rust",
+    rule: {
+      any: [{ pattern: "tsrs_core::$MODULE::$FUNC" }, { pattern: "tsrs_vfs::$MODULE::$FUNC" }],
+    },
+    fix: "$MODULE::$FUNC",
+  });
+  const paths = execFileSync(AST_GREP_BIN, ["scan", "--inline-rules", imports, "--stdin", "-U"], {
+    input: pathSource,
+    encoding: "utf8",
+  }).trimEnd();
   const hash = rustDeclaration(vfs, "function_item", "is_sha256_hex");
   const expected = rustDeclaration(publication, "function_item", "normalize_expected_map");
   const reserved = config.slice(

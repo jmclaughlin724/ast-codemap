@@ -1,4 +1,4 @@
-0.7.5 e6784a9cfb1c59ce7502abc839e0c72f71a437ba 72d2933588162dfcc18c1af26346055dc7e2a731e9e1a040caeb90e0ce2a0de9
+0.7.5 e6784a9cfb1c59ce7502abc839e0c72f71a437ba 0bfabf5dcc208440c721b018cfb34fb0c7db48dbac7a1e2395d2d2186f433867
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -423,7 +423,7 @@ pub struct PublishParams {
 }
 
 pub fn normalize_canonical_spelling(raw: &str) -> String {
-    let normalized = tsrs_core::tspath::normalize_slashes(raw);
+    let normalized = tspath::normalize_slashes(raw);
     let stripped = if let Some(unc) = normalized.strip_prefix("//?/UNC/") {
         format!("//{unc}")
     } else if let Some(rest) = normalized.strip_prefix("//?/") {
@@ -628,8 +628,8 @@ fn path_compare_key(path: &str) -> String {
         normalized.pop();
     }
     let nfc = ComposingNormalizerBorrowed::new_nfc().normalize(&normalized);
-    if cfg!(target_os = "macos") || !tsrs_vfs::osvfs::fs().use_case_sensitive_file_names() {
-        tsrs_core::tspath::to_file_name_lower_case(&nfc)
+    if cfg!(target_os = "macos") || !osvfs::fs().use_case_sensitive_file_names() {
+        tspath::to_file_name_lower_case(&nfc)
     } else {
         nfc.into_owned()
     }
@@ -657,7 +657,7 @@ pub fn assert_project_relative(name: &str) -> Result<String, String> {
     }
     let normalized = name.replace('\\', "/");
     let bytes = normalized.as_bytes();
-    if tsrs_core::tspath::is_rooted_disk_path(&normalized)
+    if tspath::is_rooted_disk_path(&normalized)
         || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
         || normalized.starts_with("//?/")
         || normalized.starts_with("//./")
@@ -685,7 +685,7 @@ pub fn assert_project_relative(name: &str) -> Result<String, String> {
 pub fn project_path(root: &str, name: &str) -> Result<String, String> {
     let rel = assert_project_relative(name)?;
     let path =
-        normalize_canonical_spelling(&tsrs_core::tspath::get_normalized_absolute_path(&rel, root));
+        normalize_canonical_spelling(&tspath::get_normalized_absolute_path(&rel, root));
     if !inside(root, &path) {
         return Err(format!("path escapes project: {name}"));
     }

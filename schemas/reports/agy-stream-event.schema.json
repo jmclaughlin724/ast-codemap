@@ -165,10 +165,6 @@
       "required": ["cwd", "tools", "permission_mode"],
       "type": "object"
     },
-    "AgyToolArguments": {
-      "additionalProperties": {},
-      "type": "object"
-    },
     "AgyToolError": {
       "additionalProperties": false,
       "properties": {
@@ -195,7 +191,7 @@
           "type": "string"
         },
         "parameters": {
-          "$ref": "#/definitions/AgyToolArguments"
+          "$ref": "#/definitions/AgyJsonObject"
         }
       },
       "required": ["name", "parameters"],

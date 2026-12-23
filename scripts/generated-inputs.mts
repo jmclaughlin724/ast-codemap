@@ -47,6 +47,13 @@ export const FONT_FAMILIES: GoogleFontFamily[] = [
 export const DISPLAY = '"Hanken Grotesk"';
 export const MONO = '"IBM Plex Mono"';
 
+export function asRecord(value: unknown): Map<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  return new Map(Object.entries(value));
+}
+
 export function readPluginVersion(): string {
   return pluginIdentity(JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8"))).version;
 }

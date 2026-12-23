@@ -38,8 +38,8 @@ jobs:
       - name: Install the plugin from the marketplace into an empty home and call a tool
         shell: bash
         run: |
-          sdk_claude=$(dirname "$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json')")")
-          export PATH="$sdk_claude:$PATH"
+          sdk_claude=$(node -p "require('node:path').dirname(require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json'))")
+          export PATH="${sdk_claude:?missing SDK binary directory}:$PATH"
           export HOME="$RUNNER_TEMP/home"
           mkdir -p "$HOME"
           claude --version
@@ -54,7 +54,8 @@ jobs:
             }
             console.log(installed.installPath);
           ' "$RUNNER_TEMP/plugins.json")
-          echo "installed at $plugin_root, version $(node -p 'require(process.argv[1]).version' "$plugin_root/.claude-plugin/plugin.json")"
+          version=$(jq -er '.version | strings | select(length > 0)' "${plugin_root:?missing plugin root}/.claude-plugin/plugin.json")
+          echo "installed at $plugin_root, version $version"
           fixture="$RUNNER_TEMP/fixture"
           mkdir -p "$fixture/src"
           printf 'export const b = 1;\n' > "$fixture/src/b.ts"
@@ -74,6 +75,12 @@ jobs:
             }
             console.log("file_context through the installed plugin: src/b.ts has", context.direct_dependents, "dependent");
           ' "$RUNNER_TEMP/call.json"
+      - &installation-failure
+        name: Report failed installation check
+        if: failure()
+        run: |
+          echo "::error::Installation check $GITHUB_JOB failed on $RUNNER_ARCH."
+          printf 'Installation check **%s** failed on %s. [View step logs](%s/%s/actions/runs/%s).\n' "$GITHUB_JOB" "$RUNNER_ARCH" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
 
   install:
     name: Install the release (${{ matrix.os }})
@@ -97,13 +104,10 @@ jobs:
         run: |
           version="${INPUT_VERSION#v}"
           if [ -z "$version" ]; then
-            tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName | jq -er '.tagName | strings | select(startswith("v") and length > 1)')
             version="${tag#v}"
           fi
-          if [ -z "$version" ]; then
-            echo "::error::no release version to install"
-            exit 1
-          fi
+          git check-ref-format "refs/tags/v${version:?missing release version}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
       - name: Install with scripts/install.sh
         shell: bash
@@ -112,9 +116,11 @@ jobs:
           CODEMAP_INSTALL_DIR: ${{ runner.temp }}/codemap-bin
           EXPECTED: codemap ${{ steps.expected.outputs.version }}
         run: |
+          : "${CODEMAP_VERSION:?missing verified release version}"
           sh scripts/install.sh
           got=$("$CODEMAP_INSTALL_DIR/codemap" --version)
           if [ "$got" != "$EXPECTED" ]; then
             echo "::error::installed '$got', expected '$EXPECTED'"
             exit 1
           fi
+      - *installation-failure
