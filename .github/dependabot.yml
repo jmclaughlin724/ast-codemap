@@ -19,9 +19,6 @@ updates:
       - dependency-name: oxc-transform-react
         versions:
           - ">= 0.157.0"
-      - dependency-name: ts-json-schema-generator
-        versions:
-          - "< 3.0.0"
     commit-message:
       prefix: chore(deps)
   - package-ecosystem: cargo

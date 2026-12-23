@@ -22,8 +22,8 @@ The videos and cards render their figures from the generated benchmark data. The
 | `images/05-terminal-shot-pretooluse-hook.png`                                         | `1600×900` PNG                 | X, Bluesky, LinkedIn (high-bookmark code shot)                        | The compact `PreToolUse` hook output before editing `FolderPath.tsx`                                                        |
 | `images/06-terminal-shot-sql-cross-lang.png`                                          | `1600×900` PNG                 | X, `r/rust`, `r/golang`, Postgres channels                            | Split Rust `sqlx` + Go `//go:embed` + `codemap impact` output                                                               |
 | `images/07-terminal-shot-boundaries-toml.png`                                         | `1600×900` PNG                 | X, LinkedIn, DevOps / Platform Eng groups                             | `.codemap.toml` `[[boundaries]]` + post-edit violation catch (type-only imports excluded from cycles)                       |
-| `receipts/xray-receipt-{grafana-grafana,microsoft-vscode,ast-codemap}.{png,txt}`      | `1200×675` PNG + ASCII         | X, HN replies, Reddit, OSS Maintainer threads                         | Shareable diagnostic "X-Ray Receipt" for any git repo (`npm run marketing:receipt`)                                         |
-| `codemap-linkedin-carousel.pdf`                                                       | 4-page PDF (`1080×1350`)       | LinkedIn Document Carousel, slides                                    | 4-slide swipe deck generated directly from the portrait PNGs by `npm run marketing:assets`                                  |
+| `receipts/xray-receipt-{grafana-grafana,microsoft-vscode,ast-codemap}.{png,txt}`      | `1200×675` PNG + ASCII         | X, HN replies, Reddit, OSS Maintainer threads                         | Shareable diagnostic "X-Ray Receipt" for a git repo                                                                         |
+| `codemap-linkedin-carousel.pdf`                                                       | 4-page PDF (`1080×1350`)       | LinkedIn Document Carousel, slides                                    | 4-slide swipe deck made from the portrait PNGs                                                                              |
 
 ---
 
@@ -104,7 +104,7 @@ Adding a crisp human voiceover track that matches each vertical MP4's length (`f
 
 ## 4. Recurring Viral Series: "OSS Monorepo X-Ray of the Week"
 
-Turn `ast-codemap` from a one-day launch spike into a repeatable weekly developer series using [`scripts/repo-receipt.mts`](../../scripts/repo-receipt.mts):
+Turn `ast-codemap` from a one-day launch spike into a repeatable weekly developer series using [`scripts/repo-receipt.mts`](https://github.com/jmclaughlin724/ast-codemap/blob/v0.5.5/scripts/repo-receipt.mts), which is in the `v0.5.5` tag:
 
 ### How to Generate a Fresh X-Ray Receipt
 
@@ -114,10 +114,11 @@ git clone --depth=200 https://github.com/astral-sh/ruff.git /tmp/xray-ruff
 
 # 2. Initialize locally (zero repo footprint) & generate both ASCII + 1200×675 PNG receipt
 (cd /tmp/xray-ruff && codemap init --local && codemap index --full)
-npm run marketing:receipt -- /tmp/xray-ruff
+git clone --branch v0.5.5 --depth=1 https://github.com/jmclaughlin724/ast-codemap.git /tmp/ast-codemap-v0.5.5
+(cd /tmp/ast-codemap-v0.5.5 && npm ci && npm run marketing:receipt -- /tmp/xray-ruff)
 ```
 
-This writes `marketing/assets/receipts/xray-receipt-xray-ruff.{png,txt}` automatically.
+This writes `/tmp/ast-codemap-v0.5.5/marketing/assets/receipts/xray-receipt-xray-ruff.{png,txt}` automatically.
 
 ### 5 High-Engagement Target Repos for Weeks 1–5
 

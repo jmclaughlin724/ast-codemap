@@ -14,9 +14,9 @@ Confirm `readFromFolder` in `claude plugin list --json` points to this trusted c
 
 - Verify without switching: `cargo run --locked -p xtask --bin activate-claude -- --check`.
 - With activation approval, omit `--check` to build, probe and switch atomically. `--sync` skips unchanged verified selections.
-- Watch: `cargo run --quiet --frozen -p xtask --bin activate-claude -- --watch`. Use a per-user LaunchAgent with `RunAtLoad`, `KeepAlive = { Crashed = true; }`, absolute checkout and Cargo paths, `CARGO_NET_OFFLINE=true` and `RUSTUP_AUTO_INSTALL=0`.
+- Watch while developing: run `cargo run --quiet --frozen -p xtask --bin activate-claude -- --watch` in a terminal. Do not install it as a LaunchAgent: `launchd.plist(5)` advises against `RunAtLoad`, and a login job would activate builds nobody approved.
 
-**The watcher executes checkout code as your user.** Before switching to untrusted code, run `launchctl bootout gui/$(id -u)/local.ast-codemap.activate-claude` and move the plist out of `~/Library/LaunchAgents`. To resume on a trusted checkout, restore it and run `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.ast-codemap.activate-claude.plist`. Confirm `FSEvents: synchronized` and reconnect in `/mcp`.
+**The watcher executes checkout code as your user.** Stop it before switching to untrusted code. Start a new session or reconnect in `/mcp` to use an activated build.
 
 ## Required verification
 
@@ -29,8 +29,8 @@ Confirm `readFromFolder` in `claude plugin list --json` points to this trusted c
 
 ## Publication and recovery boundaries
 
-Workflow-only merges do not publish. Untagged dispatch is build-only. Create the annotated tag only after preflight, release-ref tests and both archive smoke tests pass. Reject conflicting tags.
+Merging never publishes. Run the [release workflow](workflows/release.yml) from `master`: by default it only builds and tests. With `publish` selected, `gh release create` uploads the archives to a draft, then publishes it and creates the tag, after the tests and both archive smoke tests pass. An existing tag stops the run.
 
 Verify the GitHub Release archives against `SHA256SUMS`, crates.io, the rendered README’s `mcp-name:`, the Official MCP Registry, docs and installation checks independently.
 
-Before recovery compare the failed revision, remote tag, active runs and all publication targets. Never assume a missing tag means an unpublished version. Do not bump, retag or duplicate a run to recover. External actions and local plugin refreshes require explicit authorization.
+To recover, compare the failed revision, remote tag, active runs and all publication targets, then use GitHub’s “Re-run failed jobs”, which keeps the same commit. If the fix needs a new commit and nothing was published, start a new run. Never move or reuse a published tag. External actions and local plugin refreshes require explicit authorization.

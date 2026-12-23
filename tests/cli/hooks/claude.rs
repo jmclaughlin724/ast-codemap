@@ -733,6 +733,7 @@ fn post_edit_hooks_index_what_an_mcp_tool_wrote() -> Result<()> {
         transcript_path: codex_post_tool_use_input::NullableString(None),
         turn_id: "turn_1".to_string(),
         workspace_cwd: None,
+        workspace_roots: Vec::new(),
     };
     let antigravity = |name: &str| {
         serde_json::json!({

@@ -2,13 +2,7 @@
 
 ## Carousel Asset Preparation
 
-LinkedIn document carousels get higher engagement than static link posts. `npm run marketing:assets` generates the 4 portrait slides (`1080×1350`) AND packages them directly into `marketing/assets/codemap-linkedin-carousel.pdf` (hashed in `marketing/assets/manifest.json`):
-
-```bash
-npm run marketing:assets
-# Writes marketing/assets/images/linkedin-slide-0{1..4}-*.png
-# and marketing/assets/codemap-linkedin-carousel.pdf
-```
+LinkedIn document carousels get higher engagement than static link posts. Upload `marketing/assets/codemap-linkedin-carousel.pdf`, which packages the 4 portrait slides (`marketing/assets/images/linkedin-slide-0{1..4}-*.png`, `1080×1350`).
 
 Alternatively, pair the post with `marketing/assets/videos/agent-race-grafana-1080p.mp4` as a native video upload.
 

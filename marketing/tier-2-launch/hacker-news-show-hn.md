@@ -31,7 +31,7 @@ What ast-codemap does instead:
 - Indexes `grafana/grafana` (18,472 source files) and `microsoft/vscode` (17,365 source files) in one cold parallel pass; after that, a `stat`-based incremental resync skips every file whose `mtime` and size are unchanged.
 - Delivers context via 9 read-only stdio MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`, `check_edits`, `hook_evaluate`), a diagnostics LSP (`codemap lsp`), and automatic fail-closed lifecycle hooks for Claude Code (16 events + resident `mcp_tool`), OpenAI Codex (8 events), Google Antigravity (5 events + always-on `rules/AGENTS.md`), and Nous Hermes Agent (native unified Hermes v2 plugin with 8 tools, 7 hooks, 2 middleware stages, and Desktop pane/chip) — plus standard stdio MCP for Cursor, Windsurf, Zed, and CI.
 
-We also wrote a reproducible headless A/B harness (`scripts/bench-headless-agents.mts`) that runs coding agent CLIs against a pinned `grafana/grafana` commit with and without ast-codemap (OpenAI Codex is also supported via `--only codex`):
+We also wrote a reproducible headless A/B harness (https://github.com/jmclaughlin724/ast-codemap/blob/v0.5.5/scripts/bench-headless-agents.mts) that runs coding agent CLIs against a pinned `grafana/grafana` commit with and without ast-codemap (OpenAI Codex is also supported via `--only codex`):
 - Claude Code: far fewer turns, fewer total tokens, and much faster.
 - Google Antigravity: fewer total tokens, faster, zero disk spillovers, and complete oracle recall.
 - Nous Hermes: far fewer total tokens, faster, and higher oracle recall.

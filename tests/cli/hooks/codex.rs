@@ -57,6 +57,7 @@ fn codex_hooks_refuse_file_changed_and_skip_remote_targets() -> Result<()> {
         transcript_path: codex_post_tool_use_input::NullableString(None),
         turn_id: "turn_1".to_string(),
         workspace_cwd: None,
+        workspace_roots: Vec::new(),
     };
     let out = f.codemap(
         &["hook", "--agent", "codex", "post-edit"],
@@ -267,6 +268,7 @@ fn codex_hook_adapter_matches_strict_codex_wire_format() -> Result<()> {
         transcript_path: codex_post_tool_use_input::NullableString(None),
         turn_id: "turn_1".to_string(),
         workspace_cwd: None,
+        workspace_roots: Vec::new(),
     };
     let post_raw = f.codemap(
         &["hook", "--agent", "codex", "post-edit"],
@@ -535,6 +537,7 @@ fn codex_post_edit_oversized_notes_are_bounded_not_dropped() -> Result<()> {
         transcript_path: codex_post_tool_use_input::NullableString(None),
         turn_id: "t-big".to_string(),
         workspace_cwd: None,
+        workspace_roots: Vec::new(),
     })?;
     let out = f.codemap(&["hook", "--agent", "codex", "post-edit"], &payload)?;
     if !out.status.success() {
