@@ -29,14 +29,14 @@ jobs:
       NIGHTLY: nightly-2026-12-11
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install pinned nightly toolchain
         run: rustup toolchain install "$NIGHTLY" --profile minimal
       - name: Cache cargo-fuzz binary
         id: cargo-fuzz-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache@v6.1.0
         with:
           path: ~/.cargo/bin/cargo-fuzz
           key: cargo-fuzz-${{ runner.os }}-${{ env.NIGHTLY }}-0.13.2
@@ -44,7 +44,7 @@ jobs:
         if: steps.cargo-fuzz-cache.outputs.cache-hit != 'true'
         run: cargo "+$NIGHTLY" install cargo-fuzz --version 0.13.2 --locked
       - name: Cache fuzz build dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: Swatinem/rust-cache@v2.9.3
         env:
           RUSTUP_TOOLCHAIN: ${{ env.NIGHTLY }}
         with:
@@ -66,7 +66,7 @@ jobs:
           printf 'Fuzz check failed for %s on %s.\n' "$TARGET" "$NIGHTLY" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the crashing inputs
         if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/

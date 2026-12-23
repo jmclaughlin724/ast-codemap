@@ -1794,7 +1794,7 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
 
 interface WaitWorkflowArgs {
   octokit: Octokit;
-  workflowFile: string;
+  workflowFile: "release.yml" | "docs.yml";
   sha: string;
   dispatchRef: string;
   dispatchInputs?: { [input: string]: string };
@@ -2002,38 +2002,6 @@ export async function findExistingReleaseRun({
   );
 }
 
-export interface CutWorkflowInputs {
-  head: string;
-  cutStartMs: number;
-  publishedAtMs: number;
-  retagUnpublished?: boolean;
-}
-
-export interface CutWorkflowTarget {
-  sha: string;
-  minCreatedAtMs: number;
-}
-
-export interface CutWorkflowTargets {
-  release: CutWorkflowTarget;
-  docs: CutWorkflowTarget;
-  ci: CutWorkflowTarget;
-}
-
-export function cutWorkflowPlan(inputs: CutWorkflowInputs): CutWorkflowTargets {
-  return {
-    release: {
-      sha: inputs.head,
-      minCreatedAtMs: inputs.retagUnpublished === true ? inputs.cutStartMs : 0,
-    },
-    docs: {
-      sha: inputs.head,
-      minCreatedAtMs: inputs.publishedAtMs,
-    },
-    ci: { sha: inputs.head, minCreatedAtMs: 0 },
-  };
-}
-
 async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> {
   const retagUnpublished = opts.retagUnpublished ?? false;
   const version = readPluginVersion();
@@ -2195,20 +2163,13 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     execFileSync("git", ["push", "--atomic", "origin", "master", `refs/tags/${tag}`], INHERIT);
   }
 
-  const initialPlan = cutWorkflowPlan({
-    head,
-    cutStartMs,
-    publishedAtMs: cutStartMs,
-    retagUnpublished: retagUnpublished || !reusingExistingRelease,
-  });
-
   const releaseRun = await waitForWorkflowRun({
     octokit,
     workflowFile: "release.yml",
-    sha: initialPlan.release.sha,
+    sha: head,
     dispatchRef: "master",
     dispatchInputs: { tag },
-    minCreatedAtMs: initialPlan.release.minCreatedAtMs,
+    minCreatedAtMs: reusingExistingRelease ? 0 : cutStartMs,
     requiredJobName: RELEASE_PUBLISH_JOB_NAME,
     timeoutMs: 30 * 60_000,
   });
@@ -2266,11 +2227,6 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
       `GitHub Release ${tag} has no published_at; it is still a draft: ${ghRel.html_url}`,
     );
   }
-  const workflowPlan = cutWorkflowPlan({
-    head,
-    cutStartMs,
-    publishedAtMs: Date.parse(publishedAt),
-  });
 
   const [crateLive, mcpLive] = await Promise.all([
     pollHttp200(crateRelease, `crates.io index for ast-codemap ${version}`, 1),
@@ -2278,18 +2234,10 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
     waitForWorkflowRun({
       octokit,
       workflowFile: "docs.yml",
-      sha: workflowPlan.docs.sha,
+      sha: head,
       dispatchRef: "master",
-      minCreatedAtMs: workflowPlan.docs.minCreatedAtMs,
+      minCreatedAtMs: Date.parse(publishedAt),
       timeoutMs: 10 * 60_000,
-    }),
-    waitForWorkflowRun({
-      octokit,
-      workflowFile: "ci.yml",
-      sha: workflowPlan.ci.sha,
-      dispatchRef: "master",
-      minCreatedAtMs: workflowPlan.ci.minCreatedAtMs,
-      timeoutMs: 15 * 60_000,
     }),
   ]);
   if (!crateLive) {
@@ -2306,7 +2254,7 @@ async function cmdCut(opts: { retagUnpublished?: boolean } = {}): Promise<void> 
   console.log(`✓ Official MCP Registry verified: ${mcpRegistryRelease.url}`);
 
   console.log(
-    `✓ RELEASE ${tag} COMPLETE — GitHub Release assets, crates.io, Official MCP Registry, CI, and GitHub Pages are all verified green.`,
+    `✓ RELEASE ${tag} COMPLETE — GitHub Release assets, crates.io, Official MCP Registry, and GitHub Pages verified.`,
   );
   await syncDogfoodTools({ astCodemapVersion: version });
 }

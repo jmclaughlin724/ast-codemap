@@ -31,7 +31,6 @@ import {
   assertClaudePluginVersions,
   assertInstalledAgyVersions,
   codexMarketplaceAction,
-  cutWorkflowPlan,
   expectedMarketplaces,
   findExistingReleaseRun,
   mcpRegistryVersionUrl,
@@ -217,29 +216,6 @@ const SAMPLE_WIDGETS: VisualWidgets = {
   micro: [],
 };
 
-void test("cutWorkflowPlan reuses auto-triggered release.yml and existing ci.yml for exact HEAD, and gates retagUnpublished on cutStartMs", () => {
-  const plan = cutWorkflowPlan({
-    head: "aaaa1111",
-    cutStartMs: 1000,
-    publishedAtMs: 2500,
-  });
-  assert.equal(plan.release.sha, "aaaa1111");
-  assert.equal(plan.release.minCreatedAtMs, 0);
-  assert.equal(plan.docs.sha, "aaaa1111");
-  assert.equal(plan.docs.minCreatedAtMs, 2500);
-  assert.equal(plan.ci.sha, "aaaa1111");
-  assert.equal(plan.ci.minCreatedAtMs, 0);
-
-  const retagPlan = cutWorkflowPlan({
-    head: "aaaa1111",
-    cutStartMs: 1000,
-    publishedAtMs: 2500,
-    retagUnpublished: true,
-  });
-  assert.equal(retagPlan.release.sha, "aaaa1111");
-  assert.equal(retagPlan.release.minCreatedAtMs, 1000);
-});
-
 void test("findExistingReleaseRun and waitForWorkflowRun reuse an auto-triggered push: master release.yml run without double-dispatching", async () => {
   const headSha = "cccc3333cccc3333cccc3333cccc3333cccc3333";
   let dispatched = false;
@@ -304,18 +280,13 @@ void test("findExistingReleaseRun and waitForWorkflowRun reuse an auto-triggered
   assert.ok(found !== null, "Expected active auto-triggered push: master release.yml run");
   assert.equal(found.id, 951);
 
-  const plan = cutWorkflowPlan({
-    head: headSha,
-    cutStartMs: Date.now(),
-    publishedAtMs: Date.now() + 5_000,
-  });
   const completed = await waitForWorkflowRun({
     octokit,
     workflowFile: "release.yml",
-    sha: plan.release.sha,
+    sha: headSha,
     dispatchRef: "master",
     dispatchInputs: { tag: "v0.5.5" },
-    minCreatedAtMs: plan.release.minCreatedAtMs,
+    minCreatedAtMs: 0,
     requiredJobName: "Publish GitHub Release",
     timeoutMs: 5_000,
     pollIntervalMs: 10,
@@ -436,71 +407,6 @@ void test("findExistingReleaseRun and waitForWorkflowRun ignore skipped no-op pu
   });
   assert.equal(completed.id, 961);
   assert.equal(dispatched, false);
-});
-
-void test("waitForWorkflowRun reuses pre-existing passing ci.yml run for exact HEAD without dispatching a duplicate", async () => {
-  const headSha = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222";
-  let dispatched = false;
-  const createdBeforeCut = new Date(Date.now() - 600_000).toISOString();
-
-  const fakeFetch: typeof fetch = async (input) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (url.includes("/actions/workflows/ci.yml/runs")) {
-      return jsonResponse({
-        workflow_runs: [
-          {
-            id: 901,
-            status: "completed",
-            conclusion: "success",
-            created_at: createdBeforeCut,
-            html_url: "https://example.test/runs/901",
-          },
-        ],
-      });
-    }
-    if (url.includes("/actions/workflows/ci.yml/dispatches")) {
-      dispatched = true;
-      return new Response(null, { status: 204 });
-    }
-    if (url.includes("/actions/runs/901/jobs")) {
-      return jsonResponse({
-        jobs: [{ id: 1, name: "Rust", status: "completed", conclusion: "success" }],
-      });
-    }
-    if (url.includes("/actions/runs/901")) {
-      return jsonResponse({
-        id: 901,
-        status: "completed",
-        conclusion: "success",
-        created_at: createdBeforeCut,
-        html_url: "https://example.test/runs/901",
-      });
-    }
-    throw new Error(`Unexpected Octokit request URL: ${url}`);
-  };
-
-  const plan = cutWorkflowPlan({
-    head: headSha,
-    cutStartMs: Date.now(),
-    publishedAtMs: Date.now() + 5_000,
-  });
-  const octokit = new Octokit({ auth: "test-token", request: { fetch: fakeFetch } });
-  const run = await waitForWorkflowRun({
-    octokit,
-    workflowFile: "ci.yml",
-    sha: plan.ci.sha,
-    dispatchRef: "master",
-    minCreatedAtMs: plan.ci.minCreatedAtMs,
-    timeoutMs: 5_000,
-    pollIntervalMs: 10,
-    dispatchDelayMs: 0,
-  });
-  assert.equal(run.id, 901);
-  assert.equal(
-    dispatched,
-    false,
-    "ci.yml must not dispatch a duplicate run when exact HEAD already passed",
-  );
 });
 
 void test("both marketplaces use unpinned local plugin paths with no ref or sha", () => {
@@ -715,6 +621,17 @@ function extractNpmRunScripts(workflowText: string): string[] {
 void test("the required workflow check rejects missing, skipped, failed and cancelled CI evidence", () => {
   const ci = parseDocument(readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8"));
   assert.deepEqual(ci.errors, []);
+  const triggers = ci.get("on");
+  if (!isMap(triggers)) throw new Error("Missing CI triggers");
+  assert.deepEqual(triggers.toJSON(), { pull_request: null, workflow_dispatch: null });
+  assert.equal(
+    ci.getIn(["concurrency", "group"]),
+    "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}",
+  );
+  assert.equal(
+    ci.getIn(["concurrency", "cancel-in-progress"]),
+    "${{ github.event_name == 'pull_request' }}",
+  );
   const jobs = ci.get("jobs");
   if (!isMap(jobs)) throw new Error("Missing jobs");
   const gate = jobs.get("workflows");

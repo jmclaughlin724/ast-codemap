@@ -8,7 +8,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/ast-codemap?style=flat-square&color=F26A1B&labelColor=141414)](https://crates.io/crates/ast-codemap)
 [![Docs](https://img.shields.io/badge/docs-live-141414?style=flat-square&labelColor=F26A1B)](https://jmclaughlin724.github.io/ast-codemap/)
-[![CI](https://img.shields.io/github/actions/workflow/status/jmclaughlin724/ast-codemap/ci.yml?branch=master&style=flat-square&labelColor=141414)](https://github.com/jmclaughlin724/ast-codemap/actions/workflows/ci.yml)
+[![PR checks](https://github.com/jmclaughlin724/ast-codemap/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/jmclaughlin724/ast-codemap/actions/workflows/ci.yml)
 [![Glama MCP](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap/badges/score.svg)](https://glama.ai/mcp/servers/jmclaughlin724/ast-codemap)
 
 [Documentation](https://jmclaughlin724.github.io/ast-codemap/) &middot; [What it absorbs](#what-context-ast-codemap-absorbs) &middot; [Agent data map](#data-points-mapped-to-coding-agents) &middot; [Why it stops context rot](#how-it-benefits-agents-and-stops-context-rot) &middot; [Install](#install) &middot; [Benchmarks](#measured-on-grafanagrafana)

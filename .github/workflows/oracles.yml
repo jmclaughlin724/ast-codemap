@@ -21,32 +21,32 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        uses: oxc-project/setup-rust@v1.0.19
         with:
           components: rust-analyzer
           cache-key: oracles-release
           save-cache: true
       - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: package.json
           cache: npm
       - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version: "1.26"
       - name: Setup Java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: "21"
       - name: Setup Python
         id: setup-python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.14"
       - name: Resolve Grafana corpus metadata
@@ -58,7 +58,7 @@ jobs:
           echo "commit=${commit}" >> "$GITHUB_OUTPUT"
       - name: Cache oracle tools and Python venv
         id: oracle-tools-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache@v6.1.0
         with:
           path: |
             target/bench/venv
@@ -81,7 +81,7 @@ jobs:
           GOBIN="$GITHUB_WORKSPACE/target/bench/tools" go install github.com/hmarr/codeowners/cmd/codeowners@v1.2.1
       - name: Cache Grafana corpus and workspaces
         id: grafana-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache@v6.1.0
         with:
           path: target/bench/grafana
           key: oracle-grafana-${{ runner.os }}-${{ steps.corpus.outputs.commit }}-pnpm12.28.0
@@ -108,7 +108,7 @@ jobs:
             ./scripts/codemap init --root target/bench/grafana
           fi
       - name: Cache language and history oracle corpora
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache@v6.1.0
         with:
           path: |
             target/bench/requests
@@ -139,7 +139,7 @@ jobs:
             jq -e 'type == "object" and length > 0' "$path"
           done
       - name: Upload the reports
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: oracle-reports
           if-no-files-found: error

@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [master]
   pull_request:
   workflow_dispatch:
 
@@ -14,8 +12,8 @@ defaults:
     shell: bash
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -28,25 +26,23 @@ jobs:
       docs_site: ${{ steps.filter.outputs.docs_site }}
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
       - name: Classify changed paths
         id: filter
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           changed="$RUNNER_TEMP/ci-paths"
-          if [ "$EVENT_NAME" != workflow_dispatch ] && [ "$BASE_SHA" != 0000000000000000000000000000000000000000 ]; then
-            git diff --no-renames --name-only -z "${BASE_SHA:?missing base revision}" "${HEAD_SHA:?missing head revision}" -- > "$changed"
-          else
-            : > "$changed"
-          fi
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              git rev-parse --verify 'HEAD^2' > /dev/null
+              git diff --no-renames --name-only -z HEAD^1 HEAD -- > "$changed"
+              ;;
+            workflow_dispatch) : > "$changed" ;;
+            *) exit 1 ;;
+          esac
           if [ ! -s "$changed" ]; then
             echo "::notice::No path selection available; running all applicable checks."
             {
@@ -99,11 +95,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Verify locked action dependencies
+        uses: github/gh-actions-lock@verify/v0.5.1
       - name: Install zizmor
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        uses: taiki-e/install-action@v2.91.1
         with:
           tool: zizmor
       - name: Install and run actionlint
@@ -196,45 +194,44 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
-    outputs:
-      checksum: ${{ steps.archive.outputs.checksum }}
     steps:
       - &rust-checkout
         name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        uses: oxc-project/setup-rust@v1.0.19
         with:
           cache-key: rust-macos-latest
-          save-cache: ${{ github.ref_name == 'master' }}
+          save-cache: true
       - &nextest
         name: Install nextest
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        uses: taiki-e/install-action@v2.91.1
         with:
           tool: cargo-nextest@0.9.140
       - name: Build the CLI and integration tests once
         id: archive
-        run: |
-          cargo nextest archive --locked --test cli --archive-file "$RUNNER_TEMP/cli.tar.zst"
-          digest=$(shasum -a 256 "$RUNNER_TEMP/cli.tar.zst")
-          echo "checksum=${digest%% *}" >> "$GITHUB_OUTPUT"
+        run: cargo nextest archive --locked --test cli --archive-file "$RUNNER_TEMP/cli.tar.zst"
       - name: Test libraries, binaries, examples and workspace policy
         id: unit_tests
         run: cargo test --workspace --locked --lib --bins --examples
       - name: Test documentation
         id: doc_tests
         run: cargo test --workspace --locked --doc
-      - name: Share the verified test build
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: Share the tested CLI archive
+        id: upload
+        uses: actions/upload-artifact@v7.0.2
         with:
-          name: cli-${{ github.sha }}
+          archive: false
           path: ${{ runner.temp }}/cli.tar.zst
           if-no-files-found: error
           retention-days: 1
-          compression-level: 0
+      - name: Require an upload digest
+        env:
+          DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: test -n "$DIGEST"
       - *failure-report
 
   rust_lint:
@@ -246,10 +243,10 @@ jobs:
     steps:
       - *rust-checkout
       - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        uses: oxc-project/setup-rust@v1.0.19
         with:
           cache-key: clippy-macos
-          save-cache: ${{ github.ref_name == 'master' }}
+          save-cache: true
       - name: Check formatting
         id: rustfmt
         run: cargo fmt --all -- --check
@@ -267,11 +264,11 @@ jobs:
     steps:
       - *rust-checkout
       - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        uses: oxc-project/setup-rust@v1.0.19
         with:
           cache-key: fuzz-clippy-macos
           workspaces: fuzz
-          save-cache: ${{ github.ref_name == 'master' }}
+          save-cache: true
       - name: Clippy (fuzz crate)
         id: fuzz_clippy
         run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
@@ -286,11 +283,11 @@ jobs:
     steps:
       - *rust-checkout
       - name: Install Rust and dependency checks
-        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        uses: oxc-project/setup-rust@v1.0.19
         with:
           tools: cargo-machete,cargo-deny
           cache-key: rust-deps-macos
-          save-cache: ${{ github.ref_name == 'master' }}
+          save-cache: true
       - name: Check unused dependencies
         id: machete
         run: cargo machete
@@ -310,24 +307,17 @@ jobs:
       - *rust-checkout
       - *nextest
       - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version: "stable"
           cache: false
       - &download-cli
         name: Download the test build
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        uses: actions/download-artifact@v8.0.2
         with:
-          name: cli-${{ github.sha }}
+          name: cli.tar.zst
           path: ${{ runner.temp }}
-      - &verify-cli
-        name: Verify the test build
-        id: verify_archive
-        env:
-          CHECKSUM: ${{ needs.rust.outputs.checksum }}
-        run: |
-          digest=$(shasum -a 256 "$RUNNER_TEMP/cli.tar.zst")
-          test "${digest%% *}" = "${CHECKSUM:?missing test archive checksum}"
+          digest-mismatch: error
       - name: Run the assigned CLI tests
         id: cli_tests
         run: |
@@ -371,7 +361,6 @@ jobs:
       - *rust-checkout
       - *nextest
       - *download-cli
-      - *verify-cli
       - name: Extract the tested CLI without rebuilding
         id: extract_cli
         run: |
@@ -382,7 +371,7 @@ jobs:
           test -x "$bin"
           echo "CODEMAP_BIN=$bin" >> "$GITHUB_ENV"
       - name: Setup Node for binary checks
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: package.json
           cache: npm
@@ -420,17 +409,17 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        uses: oxc-project/setup-rust@v1.0.19
         with:
           cache-key: publish-verify-macos
           workspaces: . -> target/publish-verify
-          save-cache: ${{ github.ref_name == 'master' }}
+          save-cache: true
       - name: Set up Node for package verification
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: package.json
           package-manager-cache: false
@@ -447,7 +436,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install rust-version toolchain declared in Cargo.toml
@@ -462,10 +451,9 @@ jobs:
           rustup toolchain install "$msrv" --profile minimal --no-self-update
           echo "toolchain=${msrv}" >> "$GITHUB_OUTPUT"
       - name: Cache MSRV dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: msrv-${{ steps.msrv.outputs.toolchain }}
-          save-if: ${{ github.ref_name == 'master' }}
       - name: Check with the rust-version Cargo.toml declares
         id: minimum_rust
         env:
@@ -480,7 +468,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -490,7 +478,7 @@ jobs:
           if ! command -v rustfmt; then rustup component add rustfmt; fi
           rustfmt --version
       - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: package.json
           cache: npm
@@ -498,7 +486,7 @@ jobs:
         id: npm_ci
         run: npm ci
       - name: Install the Ruff version that ruff.toml requires
-        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
+        uses: astral-sh/ruff-action@v4.1.0
         with:
           version: "0.15.22"
           args: "--version"
@@ -506,7 +494,7 @@ jobs:
         id: ruff
         run: npm run check:ruff
       - name: Restore pinned Hermes imports
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache@v6.1.0
         with:
           path: target/python/hermes-imports
           key: hermes-imports-${{ hashFiles('scripts/hermes-source.mts') }}
@@ -571,17 +559,17 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        uses: oxc-project/setup-rust@v1.0.19
         with:
           cache-key: rust-macos-latest
           save-cache: false
       - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: package.json
           cache: npm
@@ -606,12 +594,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: package.json
           cache: npm

@@ -22,12 +22,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682
+        uses: oxc-project/setup-rust@v1.0.19
         with:
           cache-key: benchmarks-macos
           save-cache: ${{ github.ref_name == 'master' }}
