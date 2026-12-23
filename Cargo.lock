@@ -2443,6 +2443,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "js_ecosystem"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6cfefe3faa4b6c30785bd7b1e6d3c38f57234b996532a4d99b7cb0fd7004d1fb"
+dependencies = [
+ "indexmap",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "json-escape-simd"
 version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2716,11 +2728,11 @@ checksum = "a5eb86a92577833b75522336f210c49d9ebd7dd55a44d80a92e68c668a75f27c"
 
 [[package]]
 name = "nodejs_package_json"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39a5dd9216ca01ff1992a4716f89ef0e823031ea382db0d92f425218953d2222"
+checksum = "00084c2b7ba1d784cc81c6774c297c45614ed70632b4b1d78e0c2d70b4f39d50"
 dependencies = [
- "indexmap",
+ "js_ecosystem",
  "rustc-hash",
  "serde",
  "serde_json",
@@ -3620,9 +3632,9 @@ dependencies = [
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.4"
+version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "rustix"
