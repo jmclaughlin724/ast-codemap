@@ -26,10 +26,10 @@ brew install jmclaughlin724/tap/ast-codemap
 # Alias also supported: brew install jmclaughlin724/tap/codemap
 ```
 
-### Generate Live SHA-256 Values from Release `v0.5.5`
+### Generate Live SHA-256 Values from Release `v0.5.6`
 
 ```bash
-curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.5/SHA256SUMS
+curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.6/SHA256SUMS
 ```
 
 ### `Formula/ast-codemap.rb` (`jmclaughlin724/homebrew-tap`)
@@ -38,17 +38,17 @@ curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.
 class AstCodemap < Formula
   desc "Local AST import graph, blast radius, tests, CODEOWNERS & git history for AI"
   homepage "https://jmclaughlin724.github.io/ast-codemap"
-  version "0.5.5"
+  version "0.5.6"
   license "MIT"
 
   depends_on :macos
 
   if Hardware::CPU.arm?
     url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-apple-darwin.tar.gz"
-    sha256 "<Apple Silicon SHA256 from v0.5.5 SHA256SUMS>"
+    sha256 "<Apple Silicon SHA256 from v0.5.6 SHA256SUMS>"
   else
     url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-apple-darwin.tar.gz"
-    sha256 "<Intel SHA256 from v0.5.5 SHA256SUMS>"
+    sha256 "<Intel SHA256 from v0.5.6 SHA256SUMS>"
   end
 
   def install
