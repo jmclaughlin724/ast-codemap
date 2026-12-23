@@ -10,13 +10,13 @@ Keep `Cargo.toml`, both Cargo locks, `plugin.json`, four packaged plugins, `serv
 
 ## Local Claude Code development
 
-Confirm `readFromFolder` in `claude plugin list --json` points to this trusted checkout. `CODEMAP_BIN` takes precedence.
+Build with `cargo build --release --locked`, then start Claude Code with [`--plugin-dir`](https://code.claude.com/docs/en/plugins/create#develop-without-a-marketplace) and `CODEMAP_BIN` set to the build:
 
-- Verify without switching: `cargo run --locked -p xtask --bin activate-claude -- --check`.
-- With activation approval, omit `--check` to build, probe and switch atomically. `--sync` skips unchanged verified selections.
-- Watch while developing: run `cargo run --quiet --frozen -p xtask --bin activate-claude -- --watch` in a terminal. Do not install it as a LaunchAgent: `launchd.plist(5)` advises against `RunAtLoad`, and a login job would activate builds nobody approved.
+```bash
+CODEMAP_BIN="$PWD/target/release/codemap" claude --plugin-dir "$PWD/claude/ast-codemap"
+```
 
-**The watcher executes checkout code as your user.** Stop it before switching to untrusted code. Start a new session or reconnect in `/mcp` to use an activated build.
+Run `/reload-plugins` after editing plugin files. Start a new session after rebuilding the binary.
 
 ## Required verification
 
@@ -29,8 +29,8 @@ Confirm `readFromFolder` in `claude plugin list --json` points to this trusted c
 
 ## Publication and recovery boundaries
 
-Merging never publishes. Run the [release workflow](workflows/release.yml) from `master`: by default it only builds and tests. With `publish` selected, `gh release create` uploads the archives to a draft, then publishes it and creates the tag, after the tests and both archive smoke tests pass. An existing tag stops the run.
+Merging never publishes. Pushing a version tag does, so push one only with explicit approval, from a verified `master` commit: `git tag vX.Y.Z && git push origin vX.Y.Z`. The [release workflow](workflows/release.yml) tests the tag, builds both macOS archives, then publishes to GitHub, crates.io and the MCP Registry.
 
 Verify the GitHub Release archives against `SHA256SUMS`, crates.io, the rendered README’s `mcp-name:`, the Official MCP Registry, docs and installation checks independently.
 
-To recover, compare the failed revision, remote tag, active runs and all publication targets, then use GitHub’s “Re-run failed jobs”, which keeps the same commit. If the fix needs a new commit and nothing was published, start a new run. Never move or reuse a published tag. External actions and local plugin refreshes require explicit authorization.
+To recover, use GitHub’s “Re-run failed jobs”. Never move or reuse a published tag; if the fix needs a new commit, release a new version. External actions and local plugin refreshes require explicit authorization.

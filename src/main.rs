@@ -61,33 +61,6 @@ impl std::fmt::Display for IndexOutput {
 }
 
 fn run() -> Result<()> {
-    let executable = std::env::current_exe()?.canonicalize()?;
-    let parent = executable.parent().context("missing binary directory")?;
-    if parent
-        .parent()
-        .is_some_and(|root| root.ends_with("verified-tools"))
-    {
-        use sha2::{Digest, Sha256};
-        let mut hash = Sha256::new();
-        use std::io::BufRead;
-        let mut input = std::io::BufReader::new(std::fs::File::open(&executable)?);
-        loop {
-            let bytes = input.fill_buf()?;
-            if bytes.is_empty() {
-                break;
-            }
-            hash.update(bytes);
-            let count = bytes.len();
-            input.consume(count);
-        }
-        let mut digest = String::with_capacity(64);
-        for byte in hash.finalize() {
-            std::fmt::Write::write_fmt(&mut digest, format_args!("{byte:02x}"))?;
-        }
-        if !parent.ends_with(&digest) {
-            anyhow::bail!("codemap executable SHA-256 mismatch");
-        }
-    }
     let cli = Cli::parse();
     if cli.cursor.is_some()
         && matches!(

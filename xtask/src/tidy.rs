@@ -1915,12 +1915,6 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
                 "{launcher}: wget must not send Authorization header across redirects"
             ));
         }
-        if codemap_sh.contains("is_fresh") || !codemap_sh.contains("cargo build --release --locked")
-        {
-            violations.push(format!(
-                "{launcher}: let locked Cargo builds determine source freshness"
-            ));
-        }
     }
     if !violations.is_empty() {
         bail!("policy invariant violations:\n{}", violations.join("\n"));

@@ -158,77 +158,8 @@ manifest_string() {
   ' "$file"
 }
 
-cargo_package_version() {
-  [ -f "$1" ] || return 0
-  in_pkg=0
-  while IFS= read -r raw || [ -n "$raw" ]; do
-    line=$(printf '%s' "$raw" | tr -d '\r')
-    while :; do
-      case "$line" in
-        ' '*|'	'*) line=${line#?} ;;
-        *) break ;;
-      esac
-    done
-    case "$line" in
-      ''|'#'*) continue ;;
-      '['*)
-        header=${line%%'#'*}
-        while :; do
-          case "$header" in
-            *' '|*'	') header=${header%?} ;;
-            *) break ;;
-          esac
-        done
-        if [ "$header" = "[package]" ]; then
-          in_pkg=1
-        else
-          in_pkg=0
-        fi
-        continue
-        ;;
-    esac
-    if [ "$in_pkg" -eq 1 ]; then
-      case "$line" in
-        version*)
-          rest=${line#version}
-          case "$rest" in
-            ''|' '*|'	'*|'='*)
-              while :; do
-                case "$rest" in
-                  ' '*|'	'*) rest=${rest#?} ;;
-                  *) break ;;
-                esac
-              done
-              case "$rest" in
-                '='*)
-                  rest=${rest#=}
-                  while :; do
-                    case "$rest" in
-                      ' '*|'	'*) rest=${rest#?} ;;
-                      *) break ;;
-                    esac
-                  done
-                  case "$rest" in
-                    '"'*'"'*)
-                      v=${rest#'"'}
-                      printf '%s' "${v%%'"'*}"
-                      return 0
-                      ;;
-                  esac
-                  ;;
-              esac
-              ;;
-          esac
-          ;;
-      esac
-    fi
-  done < "$1"
-}
-
 PKG_VER=""
-if [ -f "$ROOT/Cargo.toml" ]; then
-  PKG_VER=$(cargo_package_version "$ROOT/Cargo.toml")
-elif [ -f "$MANIFEST" ]; then
+if [ -f "$MANIFEST" ]; then
   PKG_VER=$(manifest_string version "$MANIFEST")
 elif [ -f "$YAML_MANIFEST" ]; then
   PKG_VER=$(yaml_string version "$YAML_MANIFEST")
@@ -246,13 +177,6 @@ if [ -n "${CODEMAP_BIN:-}" ]; then
     echo "codemap: CODEMAP_BIN is not executable: $CODEMAP_BIN" >&2
     exit 1
   fi
-  if [ -e "$CODEMAP_BIN.sha256" ] || [ -L "$CODEMAP_BIN.sha256" ] || [ "${CODEMAP_BIN%/active/codemap}" != "$CODEMAP_BIN" ]; then
-    actual=$(shasum -a 256 < "$CODEMAP_BIN")
-    if [ ! -f "$CODEMAP_BIN.sha256" ] || [ -L "$CODEMAP_BIN.sha256" ] || ! printf '%s  %s\n' "${actual%% *}" "${CODEMAP_BIN##*/}" | cmp -s - "$CODEMAP_BIN.sha256"; then
-      echo "codemap: missing or mismatched SHA-256 for $CODEMAP_BIN" >&2
-      exit 1
-    fi
-  fi
   reported=$("$CODEMAP_BIN" --version </dev/null)
   if [ "$reported" != "codemap $PKG_VER" ]; then
     echo "codemap: CODEMAP_BIN reports '$reported', expected codemap $PKG_VER" >&2
@@ -261,39 +185,6 @@ if [ -n "${CODEMAP_BIN:-}" ]; then
   exec "$CODEMAP_BIN" "$@"
 fi
 
-staged="$SCRIPT_DIR/codemap-bin"
-if [ -L "$staged" ]; then
-  link=$(readlink "$staged")
-  digest=${link#codemap-bin-}
-  case "$digest" in
-    *[!0-9a-f]*) echo 'codemap: invalid staged SHA-256 link' >&2; exit 1 ;;
-  esac
-  staged="$SCRIPT_DIR/$link"
-  if [ "$link" = "$digest" ] || [ "${#digest}" -ne 64 ] || [ -L "$staged" ] || [ ! -f "$staged" ] || [ ! -x "$staged" ]; then
-    echo 'codemap: invalid staged executable; rerun cargo run --locked -p xtask --bin activate-claude' >&2
-    exit 1
-  fi
-  actual=$(shasum -a 256 < "$staged")
-  if [ "${actual%% *}" != "$digest" ]; then
-    echo 'codemap: staged SHA-256 mismatch; rerun cargo run --locked -p xtask --bin activate-claude' >&2
-    exit 1
-  fi
-fi
-if [ -x "$staged" ]; then
-  reported=$("$staged" --version </dev/null)
-  if [ "$reported" != "codemap $PKG_VER" ]; then
-    echo "codemap: staged binary reports '$reported', expected codemap $PKG_VER" >&2
-    exit 1
-  fi
-  exec "$staged" "$@"
-fi
-BUILD_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
-LOCAL_BIN="$BUILD_DIR/release/codemap"
-SOURCE_BUILD="${CODEMAP_BUILD_FROM_SOURCE:-0}"
-case "$SOURCE_BUILD" in
-  0|1) ;;
-  *) echo 'codemap: CODEMAP_BUILD_FROM_SOURCE must be 0 or 1' >&2; exit 1 ;;
-esac
 if [ -f "$MANIFEST" ]; then
   REPO_URL=$(manifest_string repository "$MANIFEST")
 elif [ -f "$YAML_MANIFEST" ]; then
@@ -399,63 +290,30 @@ try_download_release() {
   mv -f "$EXTRACTED" "$RELEASE_BIN"
 }
 
-if [ "$SOURCE_BUILD" -eq 0 ]; then
-  if FOUND=$(command -v codemap) && [ -n "$FOUND" ] && [ "$FOUND" != "$SCRIPT_DIR/codemap" ] && [ -x "$FOUND" ]; then
-    if reported=$("$FOUND" --version </dev/null) && [ "$reported" = "codemap $PKG_VER" ]; then
-      exec "$FOUND" "$@"
-    fi
-    echo "codemap: rejected $FOUND on PATH, expected codemap $PKG_VER" >&2
+if FOUND=$(command -v codemap) && [ -n "$FOUND" ] && [ "$FOUND" != "$SCRIPT_DIR/codemap" ] && [ -x "$FOUND" ]; then
+  if reported=$("$FOUND" --version </dev/null) && [ "$reported" = "codemap $PKG_VER" ]; then
+    exec "$FOUND" "$@"
   fi
+  echo "codemap: rejected $FOUND on PATH, expected codemap $PKG_VER" >&2
+fi
 
-  if [ -n "$DATA_DIR" ]; then
-    RELEASE_BIN="$DATA_DIR/bin/v${PKG_VER}/codemap"
-    if [ -x "$RELEASE_BIN" ]; then
-      reported=$("$RELEASE_BIN" --version </dev/null)
-      if [ "$reported" != "codemap $PKG_VER" ]; then
-        echo "codemap: cached binary reports '$reported', expected codemap $PKG_VER" >&2
-        exit 1
-      fi
-      exec "$RELEASE_BIN" "$@"
+if [ -n "$DATA_DIR" ]; then
+  RELEASE_BIN="$DATA_DIR/bin/v${PKG_VER}/codemap"
+  if [ -x "$RELEASE_BIN" ]; then
+    reported=$("$RELEASE_BIN" --version </dev/null)
+    if [ "$reported" != "codemap $PKG_VER" ]; then
+      echo "codemap: cached binary reports '$reported', expected codemap $PKG_VER" >&2
+      exit 1
     fi
-  fi
-
-  if [ -z "${CODEMAP_NO_DOWNLOAD:-}" ]; then
-    if (try_download_release); then
-      exec "$RELEASE_BIN" "$@"
-    fi
+    exec "$RELEASE_BIN" "$@"
   fi
 fi
 
-if [ "$SOURCE_BUILD" -eq 0 ] || [ ! -f "$ROOT/Cargo.toml" ]; then
-  echo "codemap: no codemap ${PKG_VER} binary for this plugin: no \`codemap\` on PATH reports \`codemap ${PKG_VER}\`, none is cached in ${DATA_DIR:-<unset>}/bin, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: ${REPO_URL}/releases/tag/v${PKG_VER})" >&2
-  exit 1
+if [ -z "${CODEMAP_NO_DOWNLOAD:-}" ]; then
+  if (try_download_release); then
+    exec "$RELEASE_BIN" "$@"
+  fi
 fi
 
-for arg do
-  case "$arg" in
-    --version|-V|--help|-h|help)
-      if [ "$#" -eq 1 ] && [ -x "$LOCAL_BIN" ] && [ "$("$LOCAL_BIN" --version </dev/null)" = "codemap $PKG_VER" ]; then
-        exec "$LOCAL_BIN" "$arg"
-      fi
-      echo 'codemap: inspect an installed or previously built binary' >&2
-      exit 1 ;;
-  esac
-done
-
-if ! command -v cargo >/dev/null 2>&1; then
-  echo "codemap: cargo is not on PATH, so this source checkout cannot build codemap; install Rust (https://rustup.rs)" >&2
-  exit 1
-fi
-
-jobs=${CARGO_BUILD_JOBS:-2}
-case "$jobs" in
-  1|2) ;;
-  *) echo 'codemap: use one or two Cargo jobs' >&2; exit 1 ;;
-esac
-cargo build --release --locked --jobs "$jobs" --quiet --manifest-path "$ROOT/Cargo.toml" --target-dir "$BUILD_DIR" </dev/null >&2
-reported=$("$LOCAL_BIN" --version </dev/null)
-if [ "$reported" != "codemap $PKG_VER" ]; then
-  echo "codemap: built binary reports '$reported', expected codemap $PKG_VER" >&2
-  exit 1
-fi
-exec "$LOCAL_BIN" "$@"
+echo "codemap: no codemap ${PKG_VER} binary for this plugin: no \`codemap\` on PATH reports \`codemap ${PKG_VER}\`, none is cached in ${DATA_DIR:-<unset>}/bin, and the release download failed or CODEMAP_NO_DOWNLOAD is set (release: ${REPO_URL}/releases/tag/v${PKG_VER})" >&2
+exit 1
