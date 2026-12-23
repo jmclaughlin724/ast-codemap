@@ -4829,13 +4829,10 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "ast-codemap",
- "data-encoding",
  "jsonschema",
  "oxc",
  "serde",
  "serde_json",
- "sha2",
- "tempfile",
  "toml",
  "tree-sitter",
  "tree-sitter-python",

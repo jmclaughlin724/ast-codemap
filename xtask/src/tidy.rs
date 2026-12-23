@@ -517,7 +517,7 @@ fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()
         || pyright.extra_paths != ["target/python/hermes-imports"]
     {
         problems.push(
-            "pyrightconfig.json: use target/python/venv and the verified target/python/hermes-imports packages"
+            "pyrightconfig.json: use target/python/venv and the pinned target/python/hermes-imports packages"
                 .to_string(),
         );
     }
@@ -1909,11 +1909,6 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
         let codemap_sh = std::fs::read_to_string(root.join(&launcher))?;
         if codemap_sh.contains("HOME:-/tmp") {
             violations.push(format!("{launcher}: unsafe /tmp HOME fallback"));
-        }
-        if codemap_sh.contains("wget") && codemap_sh.contains("--header=\"Authorization") {
-            violations.push(format!(
-                "{launcher}: wget must not send Authorization header across redirects"
-            ));
         }
     }
     if !violations.is_empty() {

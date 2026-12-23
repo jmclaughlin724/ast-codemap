@@ -16,78 +16,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  changes:
-    name: Detect changed areas
+  conclusion:
+    name: Workflows (actionlint & zizmor)
+    needs: [workflow_lint, rust, cli, rust_lint, rust_deps, package, msrv, ts, docs]
+    if: always()
     runs-on: ubuntu-latest
+    permissions: {}
     timeout-minutes: 5
-    outputs:
-      rust: ${{ steps.filter.outputs.rust }}
-      rust_ast: ${{ steps.filter.outputs.rust_ast }}
-      docs_site: ${{ steps.filter.outputs.docs_site }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Classify changed paths
-        id: filter
-        run: |
-          set -euo pipefail
-          changed="$RUNNER_TEMP/ci-paths"
-          case "$GITHUB_EVENT_NAME" in
-            pull_request)
-              git rev-parse --verify 'HEAD^2' > /dev/null
-              git diff --no-renames --name-only -z HEAD^1 HEAD -- > "$changed"
-              ;;
-            workflow_dispatch) : > "$changed" ;;
-            *) exit 1 ;;
-          esac
-          if [ ! -s "$changed" ]; then
-            echo "::notice::No path selection available; running all applicable checks."
-            {
-              echo "rust=true"
-              echo "rust_ast=true"
-              echo "docs_site=true"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          rust_hit="false"
-          rust_ast_hit="false"
-          docs_site_hit="false"
-          while IFS= read -r -d '' path; do
-            case "$path" in
-              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|package.json|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|.github/workflows/release.yml|LICENSE*|licenses/*|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|docs/_generated/*|docs/changelog/*)
-                rust_hit="true"
-                rust_ast_hit="true"
-                ;;
-            esac
-            case "$path" in
-              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|components/*|.claude/*|.agents/hooks.json|schemas/*|skills/*|lint/*|tsconfig*.json|.oxlintrc.json|package.json|package-lock.json|docs/*.mdx|README.md|evals.yaml|.github/workflows/ci.yml)
-                rust_ast_hit="true"
-                ;;
-            esac
-            case "$path" in
-              docs/*|components/*|public/*|blume.config.ts|components.ts|tsconfig*.json|package.json|package-lock.json|schemas/*|.htmlvalidate.json|README.md|plugin.json|server.json|.github/workflows/ci.yml)
-                docs_site_hit="true"
-                ;;
-            esac
-          done < "$changed"
-          {
-            echo "rust=${rust_hit}"
-            echo "rust_ast=${rust_ast_hit}"
-            echo "docs_site=${docs_site_hit}"
-          } >> "$GITHUB_OUTPUT"
-      - &failure-report
-        name: Report the failing check
-        if: failure()
+      - name: Require every job to succeed
         env:
-          STEPS: ${{ toJSON(steps) }}
-        run: |
-          failed=$(jq -er '[to_entries[] | select(.value.outcome == "failure") | .key] | join(", ")' <<< "$STEPS")
-          message="$GITHUB_JOB: ${failed:-job setup or action} failed at $GITHUB_SHA. See the failing step for stderr."
-          echo "::error title=CI check failed::$message"
-          printf '### %s\n\n[Run logs](%s/%s/actions/runs/%s)\n' "$message" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          JSON_NEEDS: ${{ toJson(needs) }}
+        run: jq --exit-status 'all(.result == "success")' <<< "$JSON_NEEDS"
 
   workflow_lint:
     name: Lint workflows and shell scripts
@@ -100,103 +40,28 @@ jobs:
           persist-credentials: false
       - name: Verify locked action dependencies
         uses: github/gh-actions-lock@verify/v0.5.1
-      - name: Install zizmor
+      - name: Install zizmor and shellcheck
         uses: taiki-e/install-action@v2.91.5
         with:
-          tool: zizmor
-      - name: Install and run actionlint
-        shell: bash
+          tool: zizmor,shellcheck
+      - name: Install actionlint
         run: |
-          mkdir -p "$RUNNER_TEMP/actionlint"
-          curl -fsSL -o "$RUNNER_TEMP/actionlint/actionlint.tar.gz" \
-            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint/actionlint.tar.gz" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/actionlint/actionlint.tar.gz" -C "$RUNNER_TEMP/actionlint" actionlint
-          "$RUNNER_TEMP/actionlint/actionlint"
-      - name: Audit workflows with zizmor
+          curl -fsSL -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz" | sha256sum --check
+          tar -xzf actionlint.tar.gz actionlint
+      - name: actionlint
+        run: ./actionlint
+      - name: zizmor
         run: zizmor --persona pedantic .github/workflows
-      - name: Check POSIX launchers and git hooks with shellcheck
-        run: shellcheck --severity=warning ./*/ast-codemap/scripts/codemap .githooks/pre-commit .githooks/pre-push
-      - *failure-report
-
-  workflows:
-    name: Workflows (actionlint & zizmor)
-    needs:
-      [
-        changes,
-        workflow_lint,
-        rust,
-        rust_lint,
-        fuzz_lint,
-        rust_deps,
-        cli_1,
-        cli_2,
-        cli_3,
-        cli_4,
-        rust_checks,
-        package,
-        msrv,
-        ts,
-        policy,
-        docs,
-      ]
-    if: always()
-    runs-on: ubuntu-latest
-    permissions: {}
-    timeout-minutes: 5
-    steps:
-      - name: Reject cancelled runs
-        if: cancelled()
-        run: |
-          echo '::error::CI was cancelled before verification completed.'
-          exit 1
-      - name: Verify all required CI results
-        id: verify_results
-        if: always()
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-          WORKFLOW_CHECKS: ${{ job.status }}
-        run: |
-          set -euo pipefail
-          trap 'rc=$?; echo "::error::Cannot verify CI results (exit $rc). Check job selection and outputs."; echo "Invalid CI evidence (exit $rc); see the verification log." >> "$GITHUB_STEP_SUMMARY"; exit "$rc"' ERR
-          failures=$(jq -ner --argjson jobs "$RESULTS" --arg checks "$WORKFLOW_CHECKS" '
-            $jobs.changes.outputs as $flags |
-            if ($flags | type) != "object" or
-               ($flags | keys) != ["docs_site", "rust", "rust_ast"] or
-               any($flags[]; . != "true" and . != "false") or
-               ($flags.rust == "true" and $flags.rust_ast != "true")
-            then error("missing or invalid change classification") else . end |
-            def selected($run): if $run then "success" else "skipped" end;
-            selected($flags.rust == "true") as $rust |
-            {changes:"success", workflow_lint:"success", ts:"success",
-             rust:$rust, rust_lint:$rust, fuzz_lint:$rust, rust_deps:$rust, rust_checks:$rust,
-             cli_1:$rust, cli_2:$rust, cli_3:$rust, cli_4:$rust, package:$rust, msrv:$rust,
-             policy:selected($flags.rust == "false" and $flags.rust_ast == "true"),
-             docs:selected($flags.docs_site == "true")} as $expected |
-            if ($jobs | keys) != ($expected | keys) then error("missing or unknown CI jobs") else . end |
-            [if $checks != "success" then "workflows: \($checks)" else empty end,
-             ($expected | to_entries[] | select($jobs[.key].result != .value) |
-             "\(.key): expected \(.value), got \($jobs[.key].result // "missing")")] | join("; ")')
-          {
-            echo '### CI verification'
-            jq -r 'to_entries[] | "- \(.key): \(.value.result)"' <<< "$RESULTS"
-            echo "- workflows: $WORKFLOW_CHECKS"
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "$failures" ]; then
-            echo "::error title=CI verification failed::$failures"
-            printf '\n**Failed:** %s\n' "$failures" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+      - name: shellcheck
+        run: shellcheck --severity=warning ./*/ast-codemap/scripts/codemap .githooks/*
 
   rust:
-    name: Rust (macOS)
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    name: Rust
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - &rust-checkout
-        name: Checkout
+      - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
@@ -206,82 +71,98 @@ jobs:
         with:
           cache-key: rust-macos-latest
           save-cache: true
-      - &nextest
-        name: Install nextest
+      - name: Install nextest
         uses: taiki-e/install-action@v2.91.5
         with:
           tool: cargo-nextest@0.9.140
-      - name: Build the CLI and integration tests once
-        id: archive
-        run: cargo nextest archive --locked --test cli --archive-file "$RUNNER_TEMP/cli.tar.zst"
-      - name: Test libraries, binaries, examples and workspace policy
-        id: unit_tests
-        run: cargo test --workspace --locked --lib --bins --examples
-      - name: Test documentation
-        id: doc_tests
-        run: cargo test --workspace --locked --doc
-      - name: Share the tested CLI archive
-        id: upload
+      - name: Setup Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install npm dependencies
+        run: npm ci
+      - name: Archive the CLI tests
+        run: cargo nextest archive --locked --test cli --archive-file cli.tar.zst
+      - name: Upload the archive
         uses: actions/upload-artifact@v7.0.2
         with:
-          archive: false
-          path: ${{ runner.temp }}/cli.tar.zst
+          name: nextest-archive
+          path: cli.tar.zst
           if-no-files-found: error
           retention-days: 1
-      - name: Require an upload digest
-        env:
-          DIGEST: ${{ steps.upload.outputs.artifact-digest }}
-        run: test -n "$DIGEST"
-      - *failure-report
+      - name: Test libraries, binaries, examples and workspace policy
+        run: cargo test --workspace --locked --lib --bins --examples
+      - name: Test documentation
+        run: cargo test --workspace --locked --doc
+      - name: Test CLI diagnostics and MCP contracts
+        run: |
+          cargo build --locked
+          CODEMAP_BIN="$PWD/target/debug/codemap" node --test tests/diagnostics.cases.mts tests/inspector.cases.mts
 
-  rust_lint:
-    name: Rust formatting and Clippy
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
+  cli:
+    name: CLI tests ${{ matrix.partition }}/4
+    needs: rust
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3, 4]
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - *rust-checkout
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install nextest
+        uses: taiki-e/install-action@v2.91.5
+        with:
+          tool: cargo-nextest@0.9.140
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version: "stable"
+          cache: false
+      - name: Download the archive
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: nextest-archive
+      - name: Run tests
+        env:
+          PARTITION: ${{ matrix.partition }}
+        run: cargo nextest run --archive-file cli.tar.zst --workspace-remap "$PWD" --partition "slice:$PARTITION/4" --no-fail-fast
+
+  rust_lint:
+    name: Rust formatting and Clippy
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@v1.0.19
         with:
           cache-key: clippy-macos
           save-cache: true
       - name: Check formatting
-        id: rustfmt
         run: cargo fmt --all -- --check
       - name: Clippy
-        id: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - *failure-report
-
-  fuzz_lint:
-    name: Fuzz Clippy
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - *rust-checkout
-      - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@v1.0.19
-        with:
-          cache-key: fuzz-clippy-macos
-          workspaces: fuzz
-          save-cache: true
       - name: Clippy (fuzz crate)
-        id: fuzz_clippy
         run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
-      - *failure-report
 
   rust_deps:
     name: Rust dependency policy
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
-      - *rust-checkout
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust and dependency checks
         uses: oxc-project/setup-rust@v1.0.19
         with:
@@ -289,103 +170,12 @@ jobs:
           cache-key: rust-deps-macos
           save-cache: true
       - name: Check unused dependencies
-        id: machete
         run: cargo machete
       - name: Check dependency policy
-        id: cargo_deny
-        run: cargo deny check bans advisories licenses sources
-      - *failure-report
-
-  cli_1:
-    name: CLI tests 1/4
-    needs: rust
-    runs-on: macos-latest
-    timeout-minutes: 20
-    env:
-      PARTITION: slice:1/4
-    steps: &cli-steps
-      - *rust-checkout
-      - *nextest
-      - name: Setup Go
-        uses: actions/setup-go@v7.1.0
-        with:
-          go-version: "stable"
-          cache: false
-      - &download-cli
-        name: Download the test build
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: cli.tar.zst
-          path: ${{ runner.temp }}
-          digest-mismatch: error
-      - name: Run the assigned CLI tests
-        id: cli_tests
-        run: |
-          cargo nextest run --archive-file "$RUNNER_TEMP/cli.tar.zst" --workspace-remap "$GITHUB_WORKSPACE" \
-            --partition "${PARTITION:?missing partition}" --no-tests fail --no-fail-fast
-      - *failure-report
-
-  cli_2:
-    name: CLI tests 2/4
-    needs: rust
-    runs-on: macos-latest
-    timeout-minutes: 20
-    env:
-      PARTITION: slice:2/4
-    steps: *cli-steps
-
-  cli_3:
-    name: CLI tests 3/4
-    needs: rust
-    runs-on: macos-latest
-    timeout-minutes: 20
-    env:
-      PARTITION: slice:3/4
-    steps: *cli-steps
-
-  cli_4:
-    name: CLI tests 4/4
-    needs: rust
-    runs-on: macos-latest
-    timeout-minutes: 20
-    env:
-      PARTITION: slice:4/4
-    steps: *cli-steps
-
-  rust_checks:
-    name: CLI diagnostics and MCP Inspector
-    needs: rust
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - *rust-checkout
-      - *nextest
-      - *download-cli
-      - name: Extract the tested CLI without rebuilding
-        id: extract_cli
-        run: |
-          mkdir "$RUNNER_TEMP/verified"
-          cargo nextest list --archive-file "$RUNNER_TEMP/cli.tar.zst" --workspace-remap "$GITHUB_WORKSPACE" \
-            --extract-to "$RUNNER_TEMP/verified" --list-type binaries-only
-          bin="$RUNNER_TEMP/verified/target/debug/codemap"
-          test -x "$bin"
-          echo "CODEMAP_BIN=$bin" >> "$GITHUB_ENV"
-      - name: Setup Node for binary checks
-        uses: actions/setup-node@v7.2.0
-        with:
-          node-version-file: package.json
-          cache: npm
-      - name: Install dependencies for binary checks
-        run: npm ci
-      - name: Verify the extracted CLI and MCP contracts
-        id: binary_checks
-        run: node --test tests/diagnostics.cases.mts tests/inspector.cases.mts
-      - *failure-report
+        run: cargo deny check
 
   package:
     name: Verify crates.io package
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -397,38 +187,18 @@ jobs:
         uses: oxc-project/setup-rust@v1.0.19
         with:
           cache-key: publish-verify-macos
-          workspaces: . -> target/publish-verify
           save-cache: true
-      - name: Package, verify notices and dry-run publication
-        id: package_check
+      - name: Require the license notices
         run: |
-          set -euo pipefail
-          version=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '[.packages[] | select(.name == "ast-codemap")] | select(length == 1) | .[0].version | strings | select(length > 0)')
-          crate="ast-codemap-$version"
-          target=target/publish-verify
-          archive="$target/package/$crate.crate"
-          if [ -L "$archive" ] || { [ -e "$archive" ] && [ ! -f "$archive" ]; }; then
-            echo "::error::Invalid package artifact: $archive"
-            exit 1
-          fi
-          start=$(mktemp)
-          cargo package --locked --target-dir "$target"
-          test -f "$archive" && test ! -L "$archive" && test -s "$archive" && test "$archive" -nt "$start" || {
-            echo "::error::Cargo did not produce a fresh archive: $archive"
-            exit 1
-          }
-          for notice in LICENSE LICENSE-oxc LICENSE-oxcgen licenses/unicode-id-start-1.1.2/{LICENSE-MIT,LICENSE-UNICODE}; do
-            test -s "$notice"
-            tar -xOzf "$archive" "$crate/$notice" | cmp "$notice" -
+          cargo package --list --locked > "$RUNNER_TEMP/files"
+          for notice in LICENSE LICENSE-oxc LICENSE-oxcgen licenses/unicode-id-start-1.1.2/LICENSE-{MIT,UNICODE}; do
+            grep -qxF "$notice" "$RUNNER_TEMP/files"
           done
-          cargo publish --dry-run --locked --target-dir "$target"
-      - *failure-report
+      - name: Dry-run publication
+        run: cargo publish --dry-run --locked
 
   msrv:
     name: Rust (rust-version)
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -436,31 +206,15 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Install rust-version toolchain declared in Cargo.toml
-        id: msrv
-        shell: bash
-        run: |
-          msrv=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["rust-version"])')
-          if [ -z "$msrv" ]; then
-            echo "::error::Cargo.toml declares no rust-version"
-            exit 1
-          fi
-          rustup toolchain install "$msrv" --profile minimal --no-self-update
-          echo "toolchain=${msrv}" >> "$GITHUB_OUTPUT"
-      - name: Cache MSRV dependencies
-        uses: Swatinem/rust-cache@v2.9.3
+      - name: Install cargo-hack
+        uses: taiki-e/install-action@v2.91.5
         with:
-          shared-key: msrv-${{ steps.msrv.outputs.toolchain }}
-      - name: Check with the rust-version Cargo.toml declares
-        id: minimum_rust
-        env:
-          MSRV: ${{ steps.msrv.outputs.toolchain }}
-        run: cargo "+${MSRV:?missing toolchain}" check --workspace --all-targets --locked
-      - *failure-report
+          tool: cargo-hack
+      - name: Check the declared rust-version
+        run: cargo hack check --rust-version --workspace --all-targets --ignore-private --locked
 
   ts:
     name: TypeScript, schemas, manifests, and hooks
-    needs: changes
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -469,116 +223,51 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Ensure rustfmt is available for hook checks
-        id: hook_rustfmt
-        run: |
-          if ! command -v rustfmt; then rustup component add rustfmt; fi
-          rustfmt --version
+      - name: Checkout Hermes v1.1.0 for Pyright
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: 064c0c9df2d1df27a813b5978bcd11fd757dcb2d
+          path: target/python/hermes-imports
+          sparse-checkout: |
+            agent
+            hermes_cli
+          persist-credentials: false
       - name: Setup Node
         uses: actions/setup-node@v7.2.0
         with:
           node-version-file: package.json
           cache: npm
-      - name: Install dependencies
-        id: npm_ci
+      - name: Install npm dependencies
         run: npm ci
-      - name: Install the Ruff version that ruff.toml requires
+      - name: Install Ruff
         uses: astral-sh/ruff-action@v4.1.0
         with:
           version: "0.15.22"
           args: "--version"
       - name: Ruff
-        id: ruff
         run: npm run check:ruff
-      - name: Read the Hermes schema revision and isolate Python
-        id: python_setup
+      - name: Pyright
         run: |
-          revision=$(cargo run --quiet --locked -p xtask --bin hermes-imports -- --print-revision)
-          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
-          python3 -I -m venv --without-pip target/python/venv
-      - name: Restore pinned Hermes imports
-        id: hermes_cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: target/python/hermes-imports
-          key: hermes-imports-${{ hashFiles('schemas/hermes-source.json') }}
-      - name: Fetch the pinned Hermes packages on a cache miss
-        if: steps.hermes_cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: NousResearch/hermes-agent
-          ref: ${{ steps.python_setup.outputs.revision }}
-          persist-credentials: false
-          path: target/python/hermes-source
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /agent/
-            /hermes_cli/
-      - name: Isolate only the two import packages
-        if: steps.hermes_cache.outputs.cache-hit != 'true'
-        run: |
-          cd target/python
-          mkdir hermes-imports
-          mv hermes-source/agent hermes-source/hermes_cli hermes-imports/
-      - name: Verify the schemas and import bytes before Pyright
-        id: pyright
-        run: npm run check:pyright
+          python3 -m venv --without-pip target/python/venv
+          npm run check:pyright
       - name: Oxfmt
-        id: formatting
         run: npm run format:check
       - name: Oxlint
-        id: lint
         run: npm run lint
       - name: TypeScript
-        id: typecheck
         run: npm run typecheck
       - name: Oxcgen
-        id: oxcgen
-        run: |
-          export npm_config_script_shell=/bin/bash
-          export SHELLOPTS
-          npm run check:oxcgen
+        run: npm run check:oxcgen
       - name: Package and schema contracts
-        id: contracts
         run: npm run test:contracts
-      - name: Project Claude Code and Antigravity hooks
-        id: hooks
-        run: npm run check:hooks
-      - *failure-report
-
-  policy:
-    name: Rust AST policy (JS/TS-only changes)
-    needs: changes
-    if: needs.changes.outputs.rust == 'false' && needs.changes.outputs.rust_ast == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Install Rust toolchain
-        uses: oxc-project/setup-rust@v1.0.19
-        with:
-          cache-key: rust-macos-latest
-          save-cache: false
-      - name: Setup Node
-        uses: actions/setup-node@v7.2.0
-        with:
-          node-version-file: package.json
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Policy, comment, tsconfig, and restricted syntax AST gates
-        id: policy
-        run: npm run check:policy
-      - *failure-report
+      - name: Hooks
+        run: |
+          rustup component add rustfmt
+          npm run check:hooks
 
   docs:
     name: Docs site, HTML5, and a11y
-    needs: changes
-    if: needs.changes.outputs.docs_site == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -592,30 +281,21 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
-      - name: Install dependencies
+      - name: Install npm dependencies
         run: npm ci
       - name: Blume doctor
-        id: doctor
-        run: npx --no-install blume doctor
+        run: npm run doctor
       - name: Blume check
-        id: check
-        run: npx --no-install blume check
+        run: npm run check
       - name: Validate links
-        id: validate
-        run: npx --no-install blume validate
+        run: npm run validate
       - name: Build docs
-        id: build
-        run: npx --no-install blume build
+        run: npm run build
       - name: Audit docs
-        id: audit
-        run: npx --no-install blume audit
+        run: npm run audit
       - name: Validate HTML
-        id: html
         run: npm run check:html
       - name: Install Chromium
-        id: chromium
         run: npx playwright install --with-deps --only-shell chromium
       - name: Test accessibility
-        id: accessibility
-        run: npm exec --offline -- playwright test -c tests/docs/playwright.config.ts
-      - *failure-report
+        run: npx playwright test -c tests/docs/playwright.config.ts

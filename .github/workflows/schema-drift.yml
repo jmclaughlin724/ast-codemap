@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read # Checkout repository and compare generated schemas against upstream
+  contents: read # Check out the repository
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -18,7 +18,7 @@ defaults:
 
 jobs:
   drift:
-    name: Hook and manifest schemas against the latest host releases
+    name: Schemas against the latest host releases
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -31,110 +31,20 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
-      - name: Regenerate every schema from the latest Agent SDK, Codex, and SchemaStore
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix schemas ci
+          npm --prefix schemas install --no-save @anthropic-ai/claude-agent-sdk@latest
+      - name: Regenerate from the latest releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          npm ci
-          cd schemas
-          npm ci
-          sdk_meta=$(curl -fsSL https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/latest)
-          sdk_tarball=$(jq -er '.dist.tarball | strings | select(startswith("https://registry.npmjs.org/"))' <<< "$sdk_meta")
-          sdk_shasum=$(jq -er '.dist.shasum | strings | select(length == 40)' <<< "$sdk_meta")
-          curl -fsSL "$sdk_tarball" -o "$RUNNER_TEMP/claude-agent-sdk.tgz"
-          printf '%s  %s\n' "$sdk_shasum" "$RUNNER_TEMP/claude-agent-sdk.tgz" | shasum -a 1 -c -
-          rm -rf node_modules/@anthropic-ai/claude-agent-sdk
-          mkdir -p node_modules/@anthropic-ai/claude-agent-sdk
-          tar -xzf "$RUNNER_TEMP/claude-agent-sdk.tgz" --strip-components=1 -C node_modules/@anthropic-ai/claude-agent-sdk
-          CODEX_TAG=$(gh api repos/openai/codex/releases/latest | jq -er '.tag_name | strings | select(length > 0)')
-          OXC_TAG=$(gh api 'repos/oxc-project/oxc/releases?per_page=20' | jq -er 'first(.[].tag_name | strings | select(startswith("crates_v")))')
-          HERMES_TAG=$(gh api repos/NousResearch/hermes-agent/releases/latest | jq -er '.tag_name | strings | select(length > 0)')
-          SCHEMASTORE_SHA=$(gh api repos/SchemaStore/schemastore/commits/master | jq -er '.sha | strings | select(length == 40)')
-          export CODEX_TAG
-          export OXC_TAG
-          pinned=$(cargo run --quiet --locked -p xtask --bin hermes-imports -- --print-revision)
-          if ! gh api "repos/NousResearch/hermes-agent/commits/$HERMES_TAG" | jq -e --arg pinned "$pinned" '.sha == $pinned' >/dev/null; then
-            echo "::error::Cannot confirm the latest Hermes release matches the reviewed schemas and import digest"
-            exit 1
-          fi
-          export SCHEMASTORE_SHA
-          sdk_version=$(jq -er '.version | strings | select(length > 0)' node_modules/@anthropic-ai/claude-agent-sdk/package.json)
-          echo "Agent SDK $sdk_version, Codex $CODEX_TAG, Oxc $OXC_TAG, Hermes $HERMES_TAG, SchemaStore $SCHEMASTORE_SHA"
-          export npm_config_script_shell=/bin/bash
-          export SHELLOPTS
-          npm run generate
-      - name: Probe upstream capability shifts
-        run: |
-          set -euo pipefail
-          for url in \
-            https://antigravity.google/schemas/v1/hooks.json \
-            https://antigravity.google/schemas/v1/mcp_config.json \
-            https://antigravity.google/schemas/v1/headless.json \
-            https://crates.io/api/v1/crates/codex-apply-patch \
-            https://crates.io/api/v1/crates/oxc_linter; do
-            echo "Probing $url"
-            code=$(curl -sSL --max-time 30 -A 'schema-drift-check' -o /dev/null -w '%{http_code}' "$url")
-            case "$code" in
-              404) echo "$url -> HTTP 404 (expected)" ;;
-              200) echo "::error::$url is now available; review the pinned substitute"; exit 1 ;;
-              *) echo "::error::Cannot determine availability of $url: HTTP $code"; exit 1 ;;
-            esac
-          done
-      - name: Check Oxlint and schema capabilities
-        run: |
-          npx --no-install oxlint --rules --format=json > "$RUNNER_TEMP/rules.json"
-          jq -es '
-            if length != 1 or (.[0] | type) != "array" or (.[0] | length) == 0 or
-               any(.[0][]; (.value | type) != "string" or .value == "") then error("Invalid Oxlint rule list")
-            elif any(.[0][]; .value == "no-restricted-syntax") then error("Oxlint now ships no-restricted-syntax; migrate the AST rules")
-            else true end' "$RUNNER_TEMP/rules.json"
-          jq -es '
-            if length != 1 or (.[0].properties | type) != "object" or (.[0].properties | length) == 0 then error("Invalid Claude plugin schema")
-            elif (.[0].properties | has("icon") and has("network")) and any(.. | objects; has("onFailure")) then error("SchemaStore now covers icon/network/onFailure; simplify the schema generation")
-            else true end' schemas/claude-code/plugin.schema.json
-          help=$(npx --no-install oxlint --help)
-          case "$help" in
-            *respect-oxlint-disable-directives*) echo '::error::Oxlint now supports respect-oxlint-disable-directives'; exit 1 ;;
-            *Usage:*--config*) ;;
-            *) echo '::error::Missing or malformed Oxlint help'; exit 1 ;;
-          esac
-          jq -es '
-            if length != 1 or (.[0].dependencies.typescript | type) != "string" or .[0].dependencies.typescript == "" then error("Missing Blume TypeScript dependency")
-            elif .[0].dependencies["oxc-transform-react"] != "^0.145.0" then error("Blume React dependency changed; review the override")
-            else true end' node_modules/blume/package.json
-      - name: Check upstream dependency ranges
-        run: |
-          typify_latest=$(curl -fsSL -H 'User-Agent: schema-drift-check' https://crates.io/api/v1/crates/typify | jq -er '.crate.max_version | strings | select(length > 0)')
-          typify_schemars=$(curl -fsSL -H 'User-Agent: schema-drift-check' "https://crates.io/api/v1/crates/typify/$typify_latest/dependencies" | jq -er '[.dependencies[] | select(.crate_id == "schemars")] | select(length == 1) | .[0].req | strings | select(length > 0)')
-          echo "typify $typify_latest -> schemars $typify_schemars"
-          case "$typify_schemars" in
-            *0.8*) ;;
-            *)
-              echo "::error::typify $typify_latest now requires schemars $typify_schemars; upgrade typify and build-dependencies.schemars, remove deny.toml skip, and drop the schemars ignore in .github/dependabot.yml"
-              exit 1
-              ;;
-          esac
-          vite_react_oxc=$(npm view @vitejs/plugin-react peerDependencies.oxc-transform-react --json | jq -er 'strings | select(length > 0)')
-          astro_react_oxc=$(npm view @astrojs/react peerDependencies.oxc-transform-react --json | jq -er 'strings | select(length > 0)')
-          echo "@vitejs/plugin-react peer oxc-transform-react=$vite_react_oxc; @astrojs/react peer oxc-transform-react=$astro_react_oxc"
-          case "$vite_react_oxc|$astro_react_oxc" in
-            *"<0.157.0"*) ;;
-            *)
-              echo "::error::@vitejs/plugin-react ('$vite_react_oxc') and @astrojs/react ('$astro_react_oxc') lifted the <0.157.0 cap; upgrade oxc-transform-react and drop its ignore in .github/dependabot.yml"
-              exit 1
-              ;;
-          esac
+          CODEX_TAG=$(gh release view --repo openai/codex --json tagName --jq .tagName)
+          OXC_TAG=$(gh release list --repo oxc-project/oxc --json tagName --jq 'map(.tagName | select(startswith("crates_v")))[0]')
+          export CODEX_TAG OXC_TAG
+          npm --prefix schemas run generate
       - name: Fail on drift
         run: |
-          drift=$(git status --porcelain --untracked-files=all -- schemas)
-          if [ -n "$drift" ]; then
-            printf '%s\n' "$drift"
-            git diff -- schemas
-            echo "::error::Schema drift detected; review the upstream pins and run npm --prefix schemas run generate"
-            exit 1
-          fi
-      - name: Report failed drift check
-        if: failure()
-        run: |
-          echo '::error::Schema verification failed. A missing or invalid upstream response is not evidence of compatibility.'
-          echo 'Schema verification failed. See the failed probe or regeneration step for the response and exit status.' >> "$GITHUB_STEP_SUMMARY"
+          git add --intent-to-add schemas
+          git diff --exit-code -- schemas

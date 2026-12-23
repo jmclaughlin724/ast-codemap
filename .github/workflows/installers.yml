@@ -40,14 +40,7 @@ jobs:
           claude plugin marketplace add "$GITHUB_REPOSITORY"
           claude plugin install ast-codemap@ast-codemap
           claude plugin list --json > "$RUNNER_TEMP/plugins.json"
-          plugin_root=$(node -e '
-            const installed = require(process.argv[1]).find((plugin) => plugin.id === "ast-codemap@ast-codemap");
-            if (installed === undefined) {
-              console.error("::error::claude plugin list --json lists no ast-codemap@ast-codemap");
-              process.exit(1);
-            }
-            console.log(installed.installPath);
-          ' "$RUNNER_TEMP/plugins.json")
+          plugin_root=$(jq -er '.[] | select(.id == "ast-codemap@ast-codemap").installPath' "$RUNNER_TEMP/plugins.json")
           version=$(jq -er '.version | strings | select(length > 0)' "${plugin_root:?missing plugin root}/.claude-plugin/plugin.json")
           echo "installed at $plugin_root, version $version"
           fixture="$RUNNER_TEMP/fixture"
@@ -60,17 +53,4 @@ jobs:
           (cd "$fixture" && "$plugin_root/scripts/codemap" init)
           npx --no-install mcp-inspector --cli "$plugin_root/scripts/codemap" mcp \
             --method tools/call --tool-name file_context --tool-arg repo="$fixture" path=src/b.ts > "$RUNNER_TEMP/call.json"
-          node -e '
-            const call = require(process.argv[1]);
-            const context = call.structuredContent;
-            if (call.isError || !context || context.path !== "src/b.ts" || context.direct_dependents !== 1) {
-              console.error(JSON.stringify(call, null, 2));
-              process.exit(1);
-            }
-            console.log("file_context through the installed plugin: src/b.ts has", context.direct_dependents, "dependent");
-          ' "$RUNNER_TEMP/call.json"
-      - name: Report failed installation check
-        if: failure()
-        run: |
-          echo "::error::Installation check $GITHUB_JOB failed on $RUNNER_ARCH."
-          printf 'Installation check **%s** failed on %s. [View step logs](%s/%s/actions/runs/%s).\n' "$GITHUB_JOB" "$RUNNER_ARCH" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          jq -e '.isError != true and .structuredContent.path == "src/b.ts" and .structuredContent.direct_dependents == 1' "$RUNNER_TEMP/call.json"
