@@ -375,6 +375,7 @@ jobs:
       - name: Extract the tested CLI without rebuilding
         id: extract_cli
         run: |
+          mkdir "$RUNNER_TEMP/verified"
           cargo nextest list --archive-file "$RUNNER_TEMP/cli.tar.zst" --workspace-remap "$GITHUB_WORKSPACE" \
             --extract-to "$RUNNER_TEMP/verified" --list-type binaries-only
           bin="$RUNNER_TEMP/verified/target/debug/codemap"

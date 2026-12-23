@@ -35,7 +35,9 @@ Building Codemap now requires Rust 1.100.0 or later. Pyright setup fetches the p
 
 The source package and macOS archives include the MIT and Unicode notices for `unicode-id-start` 1.1.2. CI and local release verification compare the notices in a fresh Cargo archive before the publish dry run.
 
-Workflow linting now starts in parallel with other checks. CI builds the CLI tests once and splits them across four jobs. Each job verifies the archive checksum before running its tests. Pyright setup fetches the two Hermes packages in bulk, verifies their contents against the pinned revision and stops the Git process group on timeout.
+Workflow linting now starts in parallel with other checks. CI builds the CLI tests once and splits them across four jobs. Each job verifies the archive checksum before running its tests. The diagnostics job now creates the extraction directory before unpacking the verified CLI on a fresh runner.
+
+Pyright setup fetches the two Hermes packages in bulk, verifies their contents against the pinned revision and stops the Git process group on timeout.
 
 One-shot commands and hooks now compute the extractor identity only when they need to sync the index. Codemap hashes the executable as a stream instead of loading it all into memory.
 
