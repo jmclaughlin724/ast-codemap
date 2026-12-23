@@ -61,7 +61,7 @@ jobs:
           docs_site_hit="false"
           while IFS= read -r -d '' path; do
             case "$path" in
-              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|.github/workflows/release.yml|LICENSE*|licenses/*|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*)
+              src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|scripts/check-package.mts|package.json|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|.github/workflows/release.yml|LICENSE*|licenses/*|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*)
                 rust_hit="true"
                 rust_ast_hit="true"
                 ;;
@@ -93,18 +93,11 @@ jobs:
           echo "::error title=CI check failed::$message"
           printf '### %s\n\n[Run logs](%s/%s/actions/runs/%s)\n' "$message" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
 
-  workflows:
-    name: Workflows (actionlint & zizmor)
-    needs: [changes, rust, package, msrv, ts, policy, docs]
-    if: always()
+  workflow_lint:
+    name: Lint workflows and shell scripts
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Reject cancelled runs
-        if: cancelled()
-        run: |
-          echo '::error::CI was cancelled before verification completed.'
-          exit 1
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -126,6 +119,21 @@ jobs:
         run: zizmor --persona pedantic .github/workflows
       - name: Check POSIX launcher, installer, and git hooks with shellcheck
         run: shellcheck --severity=warning scripts/codemap scripts/install.sh .githooks/pre-commit .githooks/pre-push
+      - *failure-report
+
+  workflows:
+    name: Workflows (actionlint & zizmor)
+    needs: [changes, workflow_lint, rust, package, msrv, ts, policy, docs]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Reject cancelled runs
+        if: cancelled()
+        run: |
+          echo '::error::CI was cancelled before verification completed.'
+          exit 1
       - name: Verify all required CI results
         id: verify_results
         if: always()
@@ -144,7 +152,7 @@ jobs:
             then error("missing or invalid change classification") else . end |
             def selected($run): if $run then "success" else "skipped" end;
             selected($flags.rust == "true") as $rust |
-            {changes:"success", ts:"success", rust:$rust, package:$rust, msrv:$rust,
+            {changes:"success", workflow_lint:"success", ts:"success", rust:$rust, package:$rust, msrv:$rust,
              policy:selected($flags.rust == "false" and $flags.rust_ast == "true"),
              docs:selected($flags.docs_site == "true")} as $expected |
             if ($jobs | keys) != ($expected | keys) then error("missing or unknown CI jobs") else . end |
@@ -239,19 +247,16 @@ jobs:
         uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           cache-key: publish-verify-macos
+          workspaces: . -> target/publish-verify
           save-cache: ${{ github.ref_name == 'master' }}
-      - name: Verify crates.io package (dry-run)
+      - name: Set up Node for package verification
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: Package, verify notices and dry-run publication
         id: package_check
-        run: cargo publish --dry-run --locked
-      - name: Verify notices in the packaged crate
-        id: crate_notices
-        run: |
-          version=$(cargo metadata --locked --format-version 1 --no-deps | jq -er '.packages[] | select(.name == "ast-codemap") | .version')
-          crate="ast-codemap-${version:?missing package version}"
-          for notice in LICENSE LICENSE-oxc LICENSE-oxcgen licenses/unicode-id-start-1.1.2/{LICENSE-MIT,LICENSE-UNICODE}; do
-            echo "Verifying $notice in $crate"
-            tar -xOzf "target/package/$crate.crate" "$crate/$notice" | cmp "$notice" -
-          done
+        run: npm run check:package
       - *failure-report
 
   msrv:

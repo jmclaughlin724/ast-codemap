@@ -7,6 +7,8 @@ A release executes end-to-end in a single step through either of two equivalent 
 
 `release:verify` runs independent Rust, JS/TS, plugin, workflow, and docs gates in parallel locally. CI (`.github/workflows/ci.yml`) runs on each push the same gates through the same commands, except `agy plugin validate` and live `mcp-publisher validate` (which `release.yml` runs on the release ref): the Rust checks on macOS, `cargo check` with the `rust-version` that `Cargo.toml` declares, `npm run check:repository` (the repository-file gates of `release:verify`, with the Claude Code validators from the Agent SDK's pinned binary), the docs gates, and `npm run check:diagnostics`.
 
+`npm run check:package` is the package check for both CI and `release:verify`. It runs `cargo package` in `target/publish-verify`, verifies all five notices in the fresh archive, then runs the locked publish dry run in the same isolated target. The dry run alone does not produce the final archive.
+
 ## 1. Author changelog notes
 
 Create `docs/changelog/vX-Y-Z.mdx` with a `70..=155`-character frontmatter `description` and `changelog.version: X.Y.Z`.

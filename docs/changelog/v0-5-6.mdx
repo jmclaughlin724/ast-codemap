@@ -33,6 +33,8 @@ The macOS benchmarks and real-repository oracles now run only on manual request 
 
 Building Codemap now requires Rust 1.100.0 or later. Pyright setup fetches the pinned Hermes revision through Git and verifies the SHA-256 digest of the Python packages, including on cache hits.
 
-The source package and macOS archives include the MIT and Unicode notices for `unicode-id-start` 1.1.2.
+The source package and macOS archives include the MIT and Unicode notices for `unicode-id-start` 1.1.2. CI and local release verification compare the notices in a fresh Cargo archive before the publish dry run.
+
+Workflow linting now starts in parallel with other checks. Pyright setup fetches the two Hermes packages in bulk and stops the Git process group on timeout.
 
 The required workflow check reports each CI job’s result and rejects missing, failed, cancelled or unexpectedly skipped checks. Schema probes now distinguish an absent capability from a failed request, and Dependabot reports merge failures as errors.

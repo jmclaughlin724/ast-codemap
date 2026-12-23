@@ -9,6 +9,7 @@ import {
   mkdtempDisposableSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -22,6 +23,7 @@ import { Octokit } from "@octokit/rest";
 import { isMap, isSeq, parseDocument } from "yaml";
 import type { VisualWidgets } from "../docs/_generated/types/visual-widgets.schema.ts";
 import { REPO_ROOT } from "./generated-inputs.mts";
+import { setupHermes } from "./setup-hermes.mts";
 import {
   EXPECTED_BENCH_AGENTS,
   EXPECTED_BENCH_TASKS,
@@ -735,6 +737,7 @@ void test("the required workflow check rejects missing, skipped, failed and canc
   const outputs = { rust: "true", rust_ast: "true", docs_site: "true" };
   const full = {
     changes: { result: "success", outputs },
+    workflow_lint: success,
     rust: success,
     package: success,
     msrv: success,
@@ -742,6 +745,7 @@ void test("the required workflow check rejects missing, skipped, failed and canc
     policy: skipped,
     docs: success,
   };
+  assert.equal(ci.hasIn(["jobs", "workflow_lint", "needs"]), false);
   assert.deepEqual(needs.toJSON(), Object.keys(full));
   assert.equal(jobs.items.length, Object.keys(full).length + 1);
   const partial = {
@@ -769,6 +773,8 @@ void test("the required workflow check rejects missing, skipped, failed and canc
       pass: false,
     },
     { evidence: { ...full, docs: undefined }, pass: false },
+    { evidence: { ...full, workflow_lint: skipped }, pass: false },
+    { evidence: { ...full, workflow_lint: { result: "failure" } }, pass: false },
     { evidence: { ...full, msrv: skipped }, pass: false },
     { evidence: { ...full, package: { result: "cancelled" } }, pass: false },
     { evidence: { ...full, rust: { result: "failure" } }, pass: false },
@@ -986,7 +992,7 @@ void test("release:verify executes every npm run script gated in .github/workflo
     assert.equal(VERIFY_NPM_SCRIPTS.filter((name) => name === script).length, 1);
     assert.ok(cmdVerifyBody.includes(`["run", "${script}"], verifiedEnv`));
   }
-  for (const directScript of ["types", "setup:pyright"]) {
+  for (const directScript of ["types", "setup:pyright", "check:package"]) {
     assert.ok(
       cmdVerifyBody.includes(`"${directScript}"`),
       `cmdVerify must invoke npm script "${directScript}"`,
@@ -1346,6 +1352,102 @@ void test("verifyServerRegistryCargoOwnership enforces cargo package version and
   );
 });
 
+void test("Hermes materializes both packages in bulk and reuses the verified tree", async () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-sparse-"));
+  const remote = join(dir.path, "upstream");
+  const root = join(dir.path, "python");
+  const hash = createHash("sha256");
+  for (const name of ["agent", "hermes_cli", "unrelated"]) {
+    mkdirSync(join(remote, name), { recursive: true });
+    for (const file of ["a.py", "b.py", "c.py"]) {
+      const path = `${name}/${file}`;
+      writeFileSync(join(remote, path), path);
+      if (name !== "unrelated")
+        hash.update(path).update("\0").update(createHash("sha256").update(path).digest());
+    }
+  }
+  const options = {
+    cwd: remote,
+    env: { PATH: process.env["PATH"], HOME: dir.path },
+    timeout: 10000,
+  };
+  execFileSync("git", ["init", "-q"], options);
+  execFileSync("git", ["config", "uploadpack.allowFilter", "true"], options);
+  execFileSync("git", ["add", "."], options);
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "-qm",
+      "fixture",
+    ],
+    options,
+  );
+  const revision = execFileSync("git", ["rev-parse", "HEAD"], {
+    ...options,
+    encoding: "utf8",
+  }).trim();
+  const digest = hash.digest("hex");
+  const trace = join(dir.path, "git.trace");
+  const prior = process.env["GIT_TRACE2_EVENT"];
+  try {
+    process.env["GIT_TRACE2_EVENT"] = trace;
+    await setupHermes(root, pathToFileURL(remote).href, revision, digest);
+    const operations = readFileSync(trace, "utf8");
+    const fetches = operations
+      .split("\n")
+      .filter(
+        (line) =>
+          line.includes('"child_start"') && line.includes('"fetch"') && line.includes('"--stdin"'),
+      );
+    assert.ok(
+      fetches.length > 0 && fetches.length < 6,
+      `Expected batched fetches: ${String(fetches.length)}`,
+    );
+    assert.deepEqual(readdirSync(join(root, "hermes-imports")).toSorted(), ["agent", "hermes_cli"]);
+    await setupHermes(root, "file:///missing", revision, digest);
+    assert.equal(readFileSync(trace, "utf8"), operations);
+  } finally {
+    if (prior === undefined) delete process.env["GIT_TRACE2_EVENT"];
+    else process.env["GIT_TRACE2_EVENT"] = prior;
+  }
+});
+
+void test("Hermes timeout stops the owned Git process group before stage removal", async () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-timeout-"));
+  const root = join(dir.path, "python");
+  const pidFile = join(dir.path, "pid");
+  writeFileSync(
+    join(dir.path, "git"),
+    `#!/bin/sh\nif [ "$1" = fetch ]; then\n  /bin/sleep 15 &\n  echo $! > ../../pid\n  wait\nfi\n`,
+    { mode: 0o700 },
+  );
+  const prior = process.env["PATH"];
+  try {
+    process.env["PATH"] = dir.path;
+    await assert.rejects(
+      setupHermes(root, "unused", "test", "unused", 500),
+      (error: unknown) =>
+        error instanceof Error &&
+        error.message.includes("git fetch timeout") &&
+        error.message.includes("SIGKILL") &&
+        "status" in error &&
+        error.status === 124,
+    );
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    assert.ok(Number.isSafeInteger(pid) && pid > 0);
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    assert.deepEqual(readdirSync(root), []);
+  } finally {
+    if (prior === undefined) delete process.env["PATH"];
+    else process.env["PATH"] = prior;
+  }
+});
+
 void test("Hermes setup rejects fetch failures and corrupt cached imports", () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-hermes-"));
   const source = join(dir.path, "target/python/hermes-imports/agent");
@@ -1366,16 +1468,76 @@ void test("Hermes setup rejects fetch failures and corrupt cached imports", () =
     });
     assert.equal(result.status, cached ? 1 : 22, result.stderr);
     assert.ok(
-      result.stderr.includes(cached ? "SHA-256 mismatch" : "Command failed: git fetch"),
+      result.stderr.includes(cached ? "SHA-256 mismatch" : "git fetch failed"),
       result.stderr,
     );
     assert.ok(result.stderr.includes("::error file=scripts/setup-hermes.mts"));
     assert.ok(
-      readFileSync(summary, "utf8").includes(
-        cached ? "verify Python package contents" : "fetch pinned source",
-      ),
+      readFileSync(summary, "utf8").includes(cached ? "SHA-256 mismatch" : "git fetch failed"),
     );
     if (cached) assert.equal(readFileSync(previous, "utf8"), "previous");
+  }
+});
+
+void test("package verification requires a fresh Cargo archive with all original notices before the publish dry run", () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "codemap-package-"));
+  const output = join(dir.path, "target/publish-verify/package");
+  const crate = "ast-codemap-1.2.3";
+  const archive = join(output, `${crate}.crate`);
+  mkdirSync(output, { recursive: true });
+  const calls = join(dir.path, "calls");
+  writeFileSync(
+    join(dir.path, "cargo"),
+    `#!/bin/sh
+set -eu
+printf '%s\\n' "$*" >> calls
+case "$1" in
+  metadata) printf '%s' '{"packages":[{"name":"ast-codemap","version":"1.2.3"}]}' ;;
+  package)
+    case "$MODE" in
+      missing|stale) exit 0 ;;
+      empty) : > "$ARCHIVE" ;;
+      *) tar -czf "$ARCHIVE" "$CRATE" ;;
+    esac ;;
+  publish) test "$2" = --dry-run ;;
+  *) exit 9 ;;
+esac\n`,
+    { mode: 0o700 },
+  );
+  for (const file of ["LICENSE", "LICENSE-oxc", "LICENSE-oxcgen", "licenses"]) {
+    cpSync(join(REPO_ROOT, file), join(dir.path, file), { recursive: true });
+    cpSync(join(REPO_ROOT, file), join(dir.path, crate, file), { recursive: true });
+  }
+  const notice = join(dir.path, crate, "licenses/unicode-id-start-1.1.2/LICENSE-UNICODE");
+  const saved = readFileSync(notice);
+  for (const mode of ["missing", "valid", "stale", "empty", "modified", "omitted"]) {
+    if (mode === "modified") writeFileSync(notice, Buffer.concat([saved, Buffer.from("changed")]));
+    if (mode === "omitted") rmSync(notice);
+    writeFileSync(calls, "");
+    const result: SpawnSyncReturns<string> = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, "scripts/check-package.mts")],
+      {
+        cwd: dir.path,
+        env: {
+          PATH: `${dir.path}${delimiter}${process.env["PATH"] ?? ""}`,
+          MODE: mode,
+          ARCHIVE: archive,
+          CRATE: crate,
+        },
+        encoding: "utf8",
+        timeout: 10000,
+      },
+    );
+    assert.equal(result.status, mode === "valid" ? 0 : 1, `${mode}: ${result.stderr}`);
+    const commands = readFileSync(calls, "utf8").trim().split("\n");
+    assert.equal(commands[1], "package --locked -p ast-codemap --target-dir target/publish-verify");
+    assert.deepEqual(
+      commands.slice(2),
+      mode === "valid"
+        ? ["publish --dry-run --locked -p ast-codemap --target-dir target/publish-verify"]
+        : [],
+    );
   }
 });
 
@@ -1558,9 +1720,8 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
     "ci.yml docs job must invoke blume directly after npm run types instead of repeating npm run types four times",
   );
   assert.ok(
-    ciYml.includes("cache-key: publish-verify-macos") &&
-      ciYml.includes("run: cargo publish --dry-run --locked"),
-    "ci.yml must isolate cargo publish --dry-run into its own cached parallel package job",
+    ciYml.includes("run: npm run check:package"),
+    "CI must use the shared package verifier",
   );
   assert.ok(
     ciYml.includes("npx playwright install --with-deps --only-shell chromium"),

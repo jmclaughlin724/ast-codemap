@@ -631,6 +631,7 @@ const VERIFY_DOCS_COMMANDS: readonly (readonly [script: string, args: readonly s
 export const VERIFY_NPM_SCRIPTS: readonly string[] = [
   "types",
   "setup:pyright",
+  "check:package",
   ...VERIFY_TYPED_SCRIPTS,
   ...VERIFY_PARALLEL_TS_SCRIPTS,
   "check:policy",
@@ -1669,8 +1670,8 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
   }
 
   const msrv = readPackageMsrv();
-  const publishArgs = ["publish", "--dry-run", "--locked", "--target-dir", "target/publish-verify"];
-  if (allowDirty) publishArgs.push("--allow-dirty");
+  const packageArgs = ["run", "check:package"];
+  if (allowDirty) packageArgs.push("--", "--allow-dirty");
 
   const jobs = process.env["CARGO_BUILD_JOBS"] ?? "2";
   if (jobs !== "1" && jobs !== "2") throw new Error("Use one or two Cargo jobs.");
@@ -1733,7 +1734,7 @@ async function cmdVerify(opts: { allowDirty?: boolean } = {}): Promise<void> {
       "-D",
       "warnings",
     ]),
-    runAsync("cargo", publishArgs),
+    runAsync("npm", packageArgs),
   ]);
 
   const tsAndDocsTrack = (async (): Promise<void> => {

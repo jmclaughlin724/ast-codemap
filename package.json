@@ -59,6 +59,7 @@
     "check:plugin-copies": "oxnode ./scripts/release.mts check-plugin-copies",
     "write:plugin-copies": "oxnode ./scripts/release.mts write-plugin-copies",
     "check:diagnostics": "oxnode ./scripts/release.mts diagnostics",
+    "check:package": "node ./scripts/check-package.mts",
     "check:repository": "oxnode ./scripts/release.mts check-repository",
     "check:staged-docs": "oxnode ./scripts/release.mts check-staged-docs",
     "check:benchmarks:fresh": "oxnode ./scripts/release.mts check-benchmarks-fresh",
