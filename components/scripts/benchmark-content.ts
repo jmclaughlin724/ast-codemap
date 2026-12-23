@@ -2,24 +2,12 @@ import { posix } from "node:path";
 import type {
   AgentBenchSummary,
   BlastRadiusPayload,
-  OracleComparison,
   PackageMapPayload,
   RunMetrics,
   SymbolLookupPayload,
-  TaskComparison,
   TaskId,
-} from "../../scripts/report-types.ts";
-import {
-  benchComparison,
-  benchRun,
-  bestBaseline,
-  gradedByOracle,
-  measured,
-  measuredAgents,
-  oracleRecallPct,
-  oracleSymbols,
-  symbolLookup,
-} from "../../scripts/measurement-lookups.ts";
+} from "../../schemas/reports/headless-agent-benchmarks.schema.ts";
+import type { OracleComparison } from "../../schemas/reports/oracle-measurements.schema.ts";
 import {
   BYTES,
   COUNT,
@@ -32,7 +20,17 @@ import {
   change,
   quotient,
 } from "./format.ts";
-import { oracle, report, widgets } from "./measurements.ts";
+import {
+  dependentsBaseline,
+  hubsBaseline,
+  measuredAgents,
+  oracle,
+  recallOf,
+  report,
+  symbolMeasurements,
+  testsBaseline,
+  widgets,
+} from "./measurements.ts";
 
 export interface Stat {
   label: string;
@@ -62,7 +60,7 @@ function gradedSide(
 ): AccuracySide {
   return {
     score: `${COUNT.format(comparison.true_positives)} / ${COUNT.format(comparison.oracle_count)} ${unit}`,
-    pct: measured(comparison.recall, `${comparison.candidate} recall`) * 100,
+    pct: recallOf(comparison) * 100,
     description,
     stats: [
       { label: "False hits", value: COUNT.format(comparison.false_positives) },
@@ -74,18 +72,14 @@ function gradedSide(
 
 export function accuracyTasks(): AccuracyTask[] {
   const dependents = oracle.transitive_dependents;
-  const dependentsBaseline = bestBaseline(dependents.baselines, "transitive dependents");
   const tests = oracle.covering_tests;
-  const testsBaseline = bestBaseline(tests.baselines, "covering tests");
   const hubs = oracle.hubs;
-  const hubsBaseline = bestBaseline(hubs.baselines, "hubs");
   const targetName = posix.basename(oracle.target);
-  const primaryQuery = widgets.symbols[0]?.query;
-  if (primaryQuery === undefined) {
+  const [primarySymbol] = symbolMeasurements;
+  if (primarySymbol === undefined) {
     throw new Error("visual-widgets.json records no symbol query");
   }
-  const primarySymbol = oracleSymbols(oracle, primaryQuery);
-  const primarySymbolBaseline = bestBaseline(primarySymbol.declarations.baselines, primaryQuery);
+  const primarySymbolBaseline = primarySymbol.baseline;
   const coupling = widgets.coupling;
   const payloads = report.payloads;
   const tsc = `TypeScript ${oracle.typescript_version}`;
@@ -176,7 +170,7 @@ export function accuracyTasks(): AccuracyTask[] {
         `codemap symbols returns ${COUNT.format(primarySymbol.declarations.codemap.true_positives)} of the ${COUNT.format(primarySymbol.declarations.codemap.oracle_count)} JS/TS declarations the ${tsc} AST holds, with ${COUNT.format(primarySymbol.declarations.codemap.false_positives)} false hits.`,
         {
           label: "Latency",
-          value: MILLISECONDS.format(symbolLookup(widgets, primaryQuery).search_ms),
+          value: MILLISECONDS.format(primarySymbol.search_ms),
         },
       ),
     },
@@ -300,7 +294,7 @@ interface ModeTotals {
   turns: number;
 }
 
-export interface TokenDetail {
+interface TokenDetail {
   freshInput: number;
   cached: number;
   output: number;
@@ -321,40 +315,63 @@ interface Comparison {
   codemapRecallPct: number | undefined;
 }
 
-function completeRuns(entry: TaskComparison | undefined): CompleteRuns | undefined {
-  if (
-    entry === undefined ||
-    entry.quota_limited === true ||
-    entry.default === null ||
-    entry.codemap === null
-  ) {
-    return undefined;
+export function taskRuns(agent: AgentBenchSummary, task: TaskId) {
+  const entry = agent.tasks[task];
+  const source = `headless-agent-benchmarks.json: ${agent.id} / ${task}`;
+  if (entry === undefined || entry.default === null) {
+    throw new Error(`${source} lacks a default run`);
   }
-  return { default: entry.default, codemap: entry.codemap };
+  const { default: baseline, codemap } = entry;
+  if (baseline.agent !== agent.id || baseline.task !== task || baseline.mode !== "default") {
+    throw new Error(`${source} has a mismatched default run`);
+  }
+  if (entry.quota_limited === true) {
+    if (codemap !== null || !agent.note?.trim()) {
+      throw new Error(`${source} must disclose the missing quota-limited run`);
+    }
+    return { default: baseline, codemap: null };
+  }
+  if (
+    codemap === null ||
+    codemap.agent !== agent.id ||
+    codemap.task !== task ||
+    codemap.mode !== "codemap"
+  ) {
+    throw new Error(`${source} lacks a matching codemap run and is not marked quota_limited`);
+  }
+  return { default: baseline, codemap, reduction: entry.total_reduction_pct };
 }
 
 export function agentRuns(agent: AgentBenchSummary): CompleteRuns[] {
-  return report.tasks.flatMap((task) => {
-    const pair = completeRuns(agent.tasks[task.id]);
-    return pair === undefined ? [] : [pair];
+  const completed = report.tasks.flatMap(({ id }) => {
+    const pair = taskRuns(agent, id);
+    return pair.codemap === null ? [] : [pair];
   });
-}
-
-export function taskRuns(agent: AgentBenchSummary, task: TaskId): CompleteRuns | undefined {
-  const entry = benchComparison(agent, task);
-  if (entry.quota_limited === true) {
-    return undefined;
-  }
-  const runs = completeRuns(entry);
-  if (runs === undefined) {
+  if (completed.length !== agent.completed_task_count) {
     throw new Error(
-      `headless-agent-benchmarks.json: agent "${agent.id}" lacks a "${task}" run and is not marked quota_limited`,
+      `headless-agent-benchmarks.json: inconsistent completed task count for ${agent.id}`,
     );
   }
-  return runs;
+  return completed;
 }
 
-export function addDetail(sum: TokenDetail, run: RunMetrics): TokenDetail {
+const grader = `file-path recall against the typescript ${oracle.typescript_version} oracle at ${oracle.corpus_commit}`;
+
+export function oracleRecallPct(run: RunMetrics): number | undefined {
+  return run.graded_against === grader ? (run.recall_pct ?? undefined) : undefined;
+}
+
+export function gradedByOracle(runs: CompleteRuns[]): boolean {
+  return (
+    runs.length > 0 &&
+    runs.every(
+      (pair) =>
+        oracleRecallPct(pair.default) !== undefined && oracleRecallPct(pair.codemap) !== undefined,
+    )
+  );
+}
+
+function addDetail(sum: TokenDetail, run: RunMetrics): TokenDetail {
   if (
     run.fresh_input_tokens === undefined ||
     run.cached_input_tokens === undefined ||
@@ -392,6 +409,7 @@ function runTotals(run: RunMetrics): ModeTotals {
 function aggregateComparison(agent: AgentBenchSummary): Comparison {
   const aggregate = agent.aggregate;
   const runs = agentRuns(agent);
+  const graded = gradedByOracle(runs);
   return {
     default: {
       totalTokens: aggregate.default_total_tokens,
@@ -407,8 +425,8 @@ function aggregateComparison(agent: AgentBenchSummary): Comparison {
     },
     defaultDetail: tokenDetail(runs, "default"),
     codemapDetail: tokenDetail(runs, "codemap"),
-    defaultRecallPct: gradedByOracle(agent) ? aggregate.default_avg_recall_pct : undefined,
-    codemapRecallPct: gradedByOracle(agent) ? aggregate.codemap_avg_recall_pct : undefined,
+    defaultRecallPct: graded ? aggregate.default_avg_recall_pct : undefined,
+    codemapRecallPct: graded ? aggregate.codemap_avg_recall_pct : undefined,
   };
 }
 
@@ -514,19 +532,19 @@ function taskCard(
   metric: string,
 ): QuotaCard | ComparisonCard {
   const runs = taskRuns(agent, task);
-  if (runs === undefined) {
+  if (runs.codemap === null) {
     return {
       kind: "quota",
       name: agent.name,
       logo,
       subtitle: subtitle(agent, agent.cli_version),
       badge: `Quota cap (${String(agent.completed_task_count)}/${String(report.tasks.length)})`,
-      defaultTokens: `${TOKEN_COUNT.format(metricTokens(runTotals(benchRun(agent, task, "default")), metric))} tok`,
+      defaultTokens: `${TOKEN_COUNT.format(metricTokens(runTotals(runs.default), metric))} tok`,
       note: agent.note,
       completeTabs: [
         ALL_TASKS.label,
         ...report.tasks
-          .filter((candidate) => completeRuns(agent.tasks[candidate.id]) !== undefined)
+          .filter((candidate) => taskRuns(agent, candidate.id).codemap !== null)
           .map((candidate) => candidate.label),
       ],
     };
@@ -535,9 +553,7 @@ function taskCard(
 }
 
 export function headlessPanels(logoUrl: (logo: string) => string): HeadlessPanel[] {
-  const agents = measuredAgents(report).toSorted(
-    (a, b) => b.completed_task_count - a.completed_task_count,
-  );
+  const agents = measuredAgents.toSorted((a, b) => b.completed_task_count - a.completed_task_count);
   const allTasks = HEADLESS_METRIC_TABS.map((metric) => ({
     task: ALL_TASKS.id,
     metric: metric.id,

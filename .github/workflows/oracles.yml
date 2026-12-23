@@ -63,7 +63,7 @@ jobs:
           path: |
             target/bench/venv
             target/bench/tools
-          key: oracle-tools-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-ruff0.15.22-codemaat1.0.4-codeowners1.2.1-${{ hashFiles('scripts/oracle-requirements.txt') }}
+          key: oracle-tools-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-ruff0.15.22-codemaat1.0.4-codeowners1.2.1-${{ hashFiles('.github/workflows/oracles.yml') }}
       - name: Install dependencies and build codemap
         run: |
           npm ci
@@ -74,7 +74,7 @@ jobs:
         if: steps.oracle-tools-cache.outputs.cache-hit != 'true'
         run: |
           python -m venv target/bench/venv
-          target/bench/venv/bin/python -m pip install -r scripts/oracle-requirements.txt ruff==0.15.22
+          target/bench/venv/bin/python -m pip install networkx==3.7 numpy==2.5.5 scipy==1.18.1 ruff==0.15.22
           mkdir -p target/bench/tools
           curl -fsSL -o target/bench/tools/code-maat-1.0.4-standalone.jar https://github.com/adamtornhill/code-maat/releases/download/v1.0.4/code-maat-1.0.4-standalone.jar
           echo "4287ae2034901844450f769547bc4497a0da1a6d1c7fa6fadc858705e6743b5f  target/bench/tools/code-maat-1.0.4-standalone.jar" | shasum -a 256 -c -
@@ -105,7 +105,7 @@ jobs:
             exit 1
           fi
           if [ ! -f target/bench/grafana/.codemap.toml ]; then
-            ./scripts/codemap init --root target/bench/grafana
+            "${CODEMAP_BIN:?missing release binary}" init --root target/bench/grafana
           fi
       - name: Cache language and history oracle corpora
         uses: actions/cache@v6.1.0
@@ -115,7 +115,7 @@ jobs:
             target/bench/fzf
             target/bench/ripgrep
             target/bench/gh-cli
-          key: oracle-corpora-${{ runner.os }}-${{ hashFiles('scripts/corpora.mts') }}
+          key: oracle-corpora-${{ runner.os }}-${{ hashFiles('.github/workflows/oracles.yml', 'docs/_generated/language-oracle-measurements.json', 'docs/_generated/history-oracle-measurements.json') }}
       - name: Oracle unit cases
         run: npm run check:oracles
       - name: Require fresh reports from this run

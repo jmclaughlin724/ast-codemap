@@ -1044,7 +1044,9 @@ pub fn evaluate_non_write_pre_tool(
                 prompt_parts.push(msg);
             }
             for item in &decoded.items {
-                if let Some(text) = item.text.as_deref() {
+                if item.type_ == "text"
+                    && let Some(text) = item.text.as_deref()
+                {
                     prompt_parts.push(text);
                 }
             }
@@ -1132,12 +1134,6 @@ pub fn evaluate_non_write_pre_tool(
                 }
             }
             evaluate_prompt_context(repo, store, ex, "delegate-task", &prompt_parts.join("\n"))
-        }
-        "invoke_subagent" => {
-            let decoded: crate::generated::antigravity_hooks::AntigravityInvokeSubagentArgs =
-                serde_json::from_value(tool_input.clone())?;
-            let prompt = format!("{}\n{}", decoded.role, decoded.prompt);
-            evaluate_prompt_context(repo, store, ex, "invoke-subagent", &prompt)
         }
         "ExitPlanMode" => {
             let dirty = match repo.open_git()? {

@@ -261,13 +261,31 @@ if [ -n "${CODEMAP_BIN:-}" ]; then
   exec "$CODEMAP_BIN" "$@"
 fi
 
-if [ -x "$SCRIPT_DIR/codemap-bin" ]; then
-  reported=$("$SCRIPT_DIR/codemap-bin" --version </dev/null)
+staged="$SCRIPT_DIR/codemap-bin"
+if [ -L "$staged" ]; then
+  link=$(readlink "$staged")
+  digest=${link#codemap-bin-}
+  case "$digest" in
+    *[!0-9a-f]*) echo 'codemap: invalid staged SHA-256 link' >&2; exit 1 ;;
+  esac
+  staged="$SCRIPT_DIR/$link"
+  if [ "$link" = "$digest" ] || [ "${#digest}" -ne 64 ] || [ -L "$staged" ] || [ ! -f "$staged" ] || [ ! -x "$staged" ]; then
+    echo 'codemap: invalid staged executable; rerun cargo run --locked -p xtask --bin activate-claude' >&2
+    exit 1
+  fi
+  actual=$(shasum -a 256 < "$staged")
+  if [ "${actual%% *}" != "$digest" ]; then
+    echo 'codemap: staged SHA-256 mismatch; rerun cargo run --locked -p xtask --bin activate-claude' >&2
+    exit 1
+  fi
+fi
+if [ -x "$staged" ]; then
+  reported=$("$staged" --version </dev/null)
   if [ "$reported" != "codemap $PKG_VER" ]; then
     echo "codemap: staged binary reports '$reported', expected codemap $PKG_VER" >&2
     exit 1
   fi
-  exec "$SCRIPT_DIR/codemap-bin" "$@"
+  exec "$staged" "$@"
 fi
 BUILD_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 LOCAL_BIN="$BUILD_DIR/release/codemap"
@@ -301,20 +319,28 @@ sha256_file() {
 download_url() {
   url="$1"
   dest="$2"
+  now=$(date +%s) || return 1
+  remaining=$((deadline - now))
+  if [ "$remaining" -le 0 ]; then
+    echo 'codemap: release download deadline exceeded' >&2
+    return 1
+  fi
   token="${CODEMAP_GITHUB_TOKEN:-${GITHUB_TOKEN:-${GH_TOKEN:-}}}"
   if command -v curl >/dev/null 2>&1; then
+    set -- -q -fsSL --connect-timeout 5 --max-time "$remaining" -o "$dest" --url "$url"
     case "$url" in
       https://github.com/*)
         if [ -n "$token" ]; then
-          curl -fsSL --connect-timeout 5 --max-time 30 -H "Authorization: Bearer $token" -o "$dest" "$url" >&2
+          case "$token" in *[[:cntrl:]]*) echo 'codemap: invalid GitHub token format' >&2; return 1 ;; esac
+          printf 'Authorization: Bearer %s\n' "$token" | curl "$@" -H @- >&2
           return $?
         fi
         ;;
     esac
-    curl -fsSL --connect-timeout 5 --max-time 30 -o "$dest" "$url" >&2
+    curl "$@" >&2
     return $?
   elif command -v wget >/dev/null 2>&1; then
-    wget -q --timeout=30 -O "$dest" "$url" >&2
+    wget -q --tries=1 --timeout="$remaining" -O "$dest" "$url" >&2
     return $?
   fi
   echo "codemap: neither curl nor wget is on PATH, so the release cannot be downloaded" >&2
@@ -335,50 +361,42 @@ try_download_release() {
   RELEASE_DIR="$DATA_DIR/bin/v${PKG_VER}"
   RELEASE_BIN="$RELEASE_DIR/codemap"
 
-  mkdir -p "$DATA_DIR" "$RELEASE_DIR"
-  TMP_DIR=$(mktemp -d "$DATA_DIR/tmp.XXXXXX")
+  started=$(date +%s) || return 1
+  deadline=$((started + 12))
+  mkdir -p "$RELEASE_DIR" || return 1
+  exec 9>>"$RELEASE_DIR/.download.lock"
+  /usr/bin/lockf -t 12 9 || return 1
+  if [ -x "$RELEASE_BIN" ]; then
+    reported=$("$RELEASE_BIN" --version </dev/null) && [ "$reported" = "codemap $PKG_VER" ]
+    return $?
+  fi
+  TMP_DIR=$(mktemp -d "$RELEASE_DIR/.download.XXXXXX") || return 1
+  trap 'rm -rf "$TMP_DIR"' EXIT
   for asset in "$ARCHIVE" SHA256SUMS; do
     if ! download_url "${BASE_URL}/${asset}" "$TMP_DIR/$asset"; then
       echo "codemap: downloading ${BASE_URL}/${asset} failed" >&2
-      rm -rf "$TMP_DIR"
       return 1
     fi
   done
 
-  EXPECTED=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' "$TMP_DIR/SHA256SUMS")
-  ACTUAL=$(sha256_file "$TMP_DIR/$ARCHIVE" || true)
+  EXPECTED=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' "$TMP_DIR/SHA256SUMS") || return 1
+  ACTUAL=$(sha256_file "$TMP_DIR/$ARCHIVE") || return 1
   if [ -z "$EXPECTED" ] || [ -z "$ACTUAL" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
     echo "codemap: SHA-256 verification failed for $ARCHIVE (expected ${EXPECTED:-missing}, got ${ACTUAL:-missing})" >&2
-    rm -rf "$TMP_DIR"
-    if [ -n "${CODEMAP_RELEASE_BASE_URL:-}" ]; then
-      exit 1
-    fi
     return 1
   fi
 
-  if ! tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR" >&2; then
+  EXTRACTED="$TMP_DIR/codemap"
+  if ! tar -xOzf "$TMP_DIR/$ARCHIVE" "codemap-${TARGET}/codemap" > "$EXTRACTED"; then
     echo "codemap: extracting $ARCHIVE failed" >&2
-    rm -rf "$TMP_DIR"
     return 1
   fi
-  EXTRACTED="$TMP_DIR/codemap-${TARGET}/codemap"
-  if [ ! -f "$EXTRACTED" ]; then
-    echo "codemap: $ARCHIVE holds no codemap-${TARGET}/codemap" >&2
-    rm -rf "$TMP_DIR"
-    return 1
-  fi
-  chmod +x "$EXTRACTED"
+  chmod 700 "$EXTRACTED" || return 1
   if ! reported=$("$EXTRACTED" --version </dev/null) || [ "$reported" != "codemap $PKG_VER" ]; then
     echo "codemap: downloaded binary reports '$reported', expected codemap $PKG_VER" >&2
-    rm -rf "$TMP_DIR"
-    exit 1
+    return 1
   fi
-  STAGED=$(mktemp "$RELEASE_DIR/.codemap.tmp.XXXXXX")
-  cp "$EXTRACTED" "$STAGED"
-  chmod +x "$STAGED"
-  mv -f "$STAGED" "$RELEASE_BIN"
-  rm -rf "$TMP_DIR"
-  return 0
+  mv -f "$EXTRACTED" "$RELEASE_BIN"
 }
 
 if [ "$SOURCE_BUILD" -eq 0 ]; then
@@ -402,7 +420,7 @@ if [ "$SOURCE_BUILD" -eq 0 ]; then
   fi
 
   if [ -z "${CODEMAP_NO_DOWNLOAD:-}" ]; then
-    if try_download_release; then
+    if (try_download_release); then
       exec "$RELEASE_BIN" "$@"
     fi
   fi

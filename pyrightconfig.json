@@ -1,5 +1,5 @@
 {
-  "include": ["hermes", "scripts"],
+  "include": ["hermes"],
   "venvPath": "target/python",
   "venv": "venv",
   "extraPaths": ["target/python/hermes-imports"],

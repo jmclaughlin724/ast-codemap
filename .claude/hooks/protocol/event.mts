@@ -14,7 +14,7 @@ import {
   validateFileEditInput,
   validateFileWriteInput,
   validateNotebookEditInput,
-} from "../../../scripts/validators.mts";
+} from "../../../schema-validation.mts";
 
 export const PROJECT_ROOT = resolve(import.meta.dirname, "../../..");
 const REAL_PROJECT_ROOT = realpathSync(PROJECT_ROOT);

@@ -62,7 +62,6 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 - **Install Binary Prerequisites:**
   ```bash
   brew install jmclaughlin724/tap/ast-codemap
-  # or standalone installer: curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
   # or: cargo install ast-codemap
   ```
 

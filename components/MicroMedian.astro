@@ -1,6 +1,5 @@
 ---
-import { microMedianMs } from "../scripts/measurement-lookups.ts";
-import { widgets } from "./scripts/measurements.ts";
+import { microMedianMs } from "./scripts/measurements.ts";
 
 interface Props {
   name: string;
@@ -16,4 +15,4 @@ const median = new Intl.NumberFormat("en-US", {
 });
 ---
 
-{median.format(microMedianMs(widgets, name))}
+{median.format(microMedianMs(name))}

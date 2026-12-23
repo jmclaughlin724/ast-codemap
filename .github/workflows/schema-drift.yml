@@ -53,7 +53,11 @@ jobs:
           SCHEMASTORE_SHA=$(gh api repos/SchemaStore/schemastore/commits/master | jq -er '.sha | strings | select(length == 40)')
           export CODEX_TAG
           export OXC_TAG
-          export HERMES_TAG
+          pinned=$(cargo run --quiet --locked -p xtask --bin hermes-imports -- --print-revision)
+          if ! gh api "repos/NousResearch/hermes-agent/commits/$HERMES_TAG" | jq -e --arg pinned "$pinned" '.sha == $pinned' >/dev/null; then
+            echo "::error::Cannot confirm the latest Hermes release matches the reviewed schemas and import digest"
+            exit 1
+          fi
           export HYPERFINE_TAG
           export SCHEMASTORE_SHA
           sdk_version=$(jq -er '.version | strings | select(length > 0)' node_modules/@anthropic-ai/claude-agent-sdk/package.json)

@@ -2,44 +2,45 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
     "CodexCommandToolInput": {
+      "type": "object",
+      "required": ["command"],
       "properties": {
         "command": {
           "type": "string"
         }
-      },
-      "required": ["command"],
-      "type": "object"
+      }
     },
-    "CodexSpawnAgentItem": {
+    "UserInput": {
+      "type": "object",
+      "required": ["type"],
       "properties": {
-        "text": {
-          "type": "string"
-        },
         "type": {
           "type": "string"
+        },
+        "text": {
+          "type": "string"
         }
-      },
-      "type": "object"
+      }
     },
     "CodexSpawnAgentToolInput": {
+      "type": "object",
       "properties": {
+        "message": {
+          "type": "string"
+        },
         "agent_type": {
           "type": "string"
         },
         "items": {
+          "type": "array",
           "items": {
-            "$ref": "#/definitions/CodexSpawnAgentItem"
-          },
-          "type": "array"
-        },
-        "message": {
-          "type": "string"
+            "$ref": "#/definitions/UserInput"
+          }
         },
         "task_name": {
           "type": "string"
         }
-      },
-      "type": "object"
+      }
     }
   }
 }

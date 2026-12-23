@@ -217,9 +217,6 @@ Install the CLI and plugin once at the user level. Hooks stay silent in reposito
 # Homebrew (macOS)
 brew install jmclaughlin724/tap/ast-codemap
 
-# Standalone installer (macOS)
-curl -fsSL https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/master/scripts/install.sh | sh
-
 # Cargo / cargo-binstall
 cargo install ast-codemap
 # cargo binstall ast-codemap
@@ -299,11 +296,13 @@ Graded against the TypeScript 7.1.1-rc (`tsrs 7.1.0-rc.4`) compiler import graph
 </details>
 
 <details>
-<summary><strong>4. Reproduce locally</strong></summary>
+<summary><strong>4. Reproduce the Rust measurements locally</strong></summary>
+
+Run Criterion first. The example reads its samples and writes `docs/_generated/visual-widgets.json`. These commands do not rerun the independent accuracy or headless agent benchmarks.
 
 ```bash
-cargo run --release --example agent_vs_codemap
 cargo bench --bench codemap
+cargo run --release --example agent_vs_codemap
 ```
 
 </details>

@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { BUILTIN_TOOL_NAMES } from "@anthropic-ai/claude-agent-sdk";
 import { format } from "oxfmt";
 import type { AntigravityHooksManifest } from "../../docs/_generated/types/antigravity-hooks-manifest.schema.ts";
-import { ajvDraft07, validateAntigravityHooksManifest } from "../../scripts/validators.mts";
+import { ajvDraft07, validateAntigravityHooksManifest } from "../../schema-validation.mts";
 import { identifier } from "./naming/identifier.mts";
 import { PROJECT_ROOT } from "./protocol/event.mts";
 import { EVENTS } from "./registry.generated.mts";
@@ -89,7 +89,7 @@ function runnerText(event: string, actions: RegisteredAction[]): string {
   const calls = `[${actions.map((action) => `...run(${identifier(action.name)}, event)`).join(", ")}]`;
   const codec = `validate${event}HookInput`;
   return [
-    `import { ${codec} } from "../../../scripts/validators.mts";`,
+    `import { ${codec} } from "../../../schema-validation.mts";`,
     `import { readEvent, respond, run } from "../protocol/event.mts";`,
     ...actions.map(
       (action) => `import { ${identifier(action.name)} } from "./${action.name}.mts";`,
@@ -201,7 +201,7 @@ function antigravityRunnerText(): string {
     `  validateAntigravityPostInvocationInput,`,
     `  validateAntigravityPostToolUseInput,`,
     `  validateAntigravityWriteFileArgs,`,
-    `} from "../../../scripts/validators.mts";`,
+    `} from "../../../schema-validation.mts";`,
     `import { PROJECT_ROOT, formatReason, run } from "../protocol/event.mts";`,
     ...postActions.map(
       (action) => `import { ${identifier(action.name)} } from "../PostToolUse/${action.name}.mts";`,

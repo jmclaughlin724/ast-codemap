@@ -3,18 +3,16 @@ import type {
   AgentId,
   BenchTaskSummary,
   RunMetrics,
-} from "../../scripts/report-types.ts";
+} from "../../schemas/reports/headless-agent-benchmarks.schema.ts";
 import {
-  benchAgent,
-  benchComparison,
-  benchRun,
+  agentRuns,
   gradedByOracle,
-  measuredAgents,
   oracleRecallPct,
-} from "../../scripts/measurement-lookups.ts";
-import { agentRuns, taskRuns, type CompleteRuns } from "./benchmark-content.ts";
+  taskRuns,
+  type CompleteRuns,
+} from "./benchmark-content.ts";
 import { COUNT, DOLLARS, MULTIPLE, PERCENT, SECONDS, change, quotient } from "./format.ts";
-import { report } from "./measurements.ts";
+import { measuredAgents, report } from "./measurements.ts";
 
 const NOT_RECORDED = "not recorded";
 const NOT_RUN = "not run";
@@ -92,10 +90,11 @@ export interface AgentSummaryRow {
 }
 
 export function agentSummaryRows(): AgentSummaryRow[] {
-  return measuredAgents(report)
+  return measuredAgents
     .toSorted((a, b) => b.aggregate.total_reduction_pct - a.aggregate.total_reduction_pct)
     .map((agent) => {
       const aggregate = agent.aggregate;
+      const runs = agentRuns(agent);
       return {
         name: agent.name,
         version: agent.cli_version,
@@ -106,14 +105,14 @@ export function agentSummaryRows(): AgentSummaryRow[] {
         totalChange: change(aggregate.total_reduction_pct),
         freshTokens: `${COUNT.format(aggregate.default_fresh_tokens)} → ${COUNT.format(aggregate.codemap_fresh_tokens)}`,
         freshChange: change(aggregate.fresh_reduction_pct),
-        turns: aggregateTurns(agent, agentRuns(agent)),
+        turns: aggregateTurns(agent, runs),
         wallTime: `${SECONDS.format(aggregate.default_duration_ms / 1000)} → ${SECONDS.format(aggregate.codemap_duration_ms / 1000)}`,
         speed: speed(
           aggregate.default_duration_ms,
           aggregate.codemap_duration_ms,
           `${agent.id} aggregate duration`,
         ),
-        recall: agentRecall(agent),
+        recall: agentRecall(agent, runs),
       };
     });
 }
@@ -162,8 +161,8 @@ function runRecall(run: RunMetrics): string {
     : `${PERCENT.format(recall)} (${run.accuracy_detail})`;
 }
 
-function agentRecall(agent: AgentBenchSummary): string {
-  return gradedByOracle(agent)
+function agentRecall(agent: AgentBenchSummary, runs: CompleteRuns[]): string {
+  return gradedByOracle(runs)
     ? recallText(agent.aggregate.default_avg_recall_pct, agent.aggregate.codemap_avg_recall_pct)
     : NOT_GRADED;
 }
@@ -206,19 +205,17 @@ function notRunRow(task: string): RunRow {
 }
 
 function taskRows(agent: AgentBenchSummary, task: BenchTaskSummary): RunRow[] {
-  const defaultRun = benchRun(agent, task.id, "default");
+  const pair = taskRuns(agent, task.id);
   const defaultRow = runRow(
     task.label,
-    defaultRun,
+    pair.default,
     "baseline",
-    SECONDS.format(defaultRun.duration_ms / 1000),
+    SECONDS.format(pair.default.duration_ms / 1000),
   );
-  const pair = taskRuns(agent, task.id);
-  if (pair === undefined) {
+  if (pair.codemap === null) {
     return [defaultRow, notRunRow(task.label)];
   }
-  const reductionPct = benchComparison(agent, task.id).total_reduction_pct;
-  const totalChange = reductionPct === undefined ? NOT_RECORDED : change(reductionPct);
+  const totalChange = pair.reduction === undefined ? NOT_RECORDED : change(pair.reduction);
   const wallTime = `${SECONDS.format(pair.codemap.duration_ms / 1000)} (${speed(pair.default.duration_ms, pair.codemap.duration_ms, `${agent.id} ${task.id} duration`)})`;
   return [defaultRow, runRow(task.label, pair.codemap, totalChange, wallTime)];
 }
@@ -251,12 +248,15 @@ function aggregateRow(agent: AgentBenchSummary): RunRow {
       pairTotal(runs, (run) => run.cost_usd ?? undefined),
       (usd) => DOLLARS.format(usd),
     ),
-    recall: agentRecall(agent),
+    recall: agentRecall(agent, runs),
   };
 }
 
 export function agentRunTable(agentId: AgentId): AgentRunTable {
-  const agent = benchAgent(report, agentId);
+  const agent = report.agents[agentId];
+  if (agent === undefined) {
+    throw new Error(`headless-agent-benchmarks.json records no runs for ${agentId}`);
+  }
   return {
     rows: [...report.tasks.flatMap((task) => taskRows(agent, task)), aggregateRow(agent)],
     note: agent.note,

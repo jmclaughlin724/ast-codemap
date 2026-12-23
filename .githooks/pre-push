@@ -62,13 +62,13 @@ if [ ! -t 0 ]; then
       fi
       classified=0
       case "$path" in
-        src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|scripts/codemap|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|lint/*)
+        src/*|tests/*|xtask/*|benches/*|examples/*|fuzz/*|schemas/*|Cargo.toml|Cargo.lock|build.rs|clippy.toml|deny.toml|rust-toolchain.toml|.cargo/*|.codemap.toml|.github/workflows/ci.yml|plugin.json|mcp.json|server.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|lint/*)
           need_rust=1
           classified=1
           ;;
       esac
       case "$path" in
-        *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|scripts/*|components/*|schemas/*|docs/*|public/*|marketing/*|.claude/*|.agents/*|.githooks/*|.github/*|package.json|package-lock.json|tsconfig*.json|.oxlintrc.json|*.py|*.pyi|ruff.toml|pyrightconfig.json|oxcgen.toml|README.md|evals.yaml|plugin.json|mcp.json|server.json|glama.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|Cargo.toml|Cargo.lock)
+        *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.astro|components/*|schemas/*|docs/*|public/*|marketing/*|.claude/*|.agents/*|.githooks/*|.github/*|package.json|package-lock.json|tsconfig*.json|.oxlintrc.json|*.py|*.pyi|ruff.toml|pyrightconfig.json|oxcgen.toml|README.md|evals.yaml|plugin.json|mcp.json|server.json|glama.json|claude/*|codex/*|antigravity/*|hermes/*|skills/*|Cargo.toml|Cargo.lock)
           need_ts=1
           classified=1
           ;;
@@ -131,7 +131,7 @@ if [ "$need_ts" -eq 1 ]; then
   npm run --silent check:pyright &
   pids="$pids $!"
 
-  npm run --silent check:schemas &
+  node --test tests/schemas.cases.mts &
   pids="$pids $!"
 
   npm run --silent check:scripts &

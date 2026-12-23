@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import type { PostToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import type { Diagnostic } from "vscode-languageserver-types";
-import { validateCargoMetadata } from "../../../scripts/validators.mts";
+import { validateCargoMetadata } from "../../../schema-validation.mts";
 import { runCommand } from "../commands/process.mts";
 import { PROJECT_ROOT, editedFiles, finding } from "../protocol/event.mts";
 import type { Action } from "../protocol/event.mts";

@@ -197,6 +197,11 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version: "stable"
+          cache: false
       - name: Workspace tests
         run: cargo test --workspace --locked
       - name: Setup Node
@@ -599,10 +604,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
         run: gh workflow run docs.yml --repo "$REPOSITORY" --ref master
-      - name: Install the published release on both Mac architectures
+      - name: Trigger the Claude Code marketplace install check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
-          VERSION: ${{ needs.preflight.outputs.version }}
-        run: gh workflow run installers.yml --repo "$REPOSITORY" --ref master -f version="${VERSION:?missing release version}"
+        run: gh workflow run installers.yml --repo "$REPOSITORY" --ref master
       - *release-failure
