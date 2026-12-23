@@ -84,7 +84,7 @@
     "@modelcontextprotocol/inspector": "2.19.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@octokit/rest": "^22.0.1",
-    "@openai/codex-sdk": "^0.177.4",
+    "@openai/codex-sdk": "^0.179.0",
     "@oxc-node/cli": "^1.0.4",
     "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
