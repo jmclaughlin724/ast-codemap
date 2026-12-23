@@ -2050,9 +2050,9 @@ dependencies = [
 
 [[package]]
 name = "gomod-parser"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b77aececc3ff386ca8c5999ca0114b2c02da2846e4e3cfe87091fc593030814e"
+checksum = "0f5825a6834d38acc81b364220a9db4cc956122a1a4f396be4f76ed9bfead49d"
 dependencies = [
  "winnow",
 ]
