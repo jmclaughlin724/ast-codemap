@@ -1602,12 +1602,31 @@ void test("unsupported hosts cannot run an override or activate an installation"
 
 void test("release.yml guards push-to-master auto-release, tag-after-build ordering, checkout-free gh release, crates.io redirects and native Mac builds", () => {
   const releaseYml = readFileSync(join(REPO_ROOT, ".github", "workflows", "release.yml"), "utf8");
-  assert.ok(
-    releaseYml.includes(
-      '    branches:\n      - master\n    paths:\n      - "Cargo.toml"\n      - "plugin.json"\n    tags:\n      - "v*"',
-    ),
-    "release.yml must trigger on push to master (Cargo.toml/plugin.json) alongside v* tags",
+  const release = parseDocument(releaseYml);
+  assert.deepEqual(release.errors, []);
+  const steps = release.getIn(["jobs", "test", "steps"]);
+  if (!isSeq(steps)) throw new Error("Missing release test steps");
+  const setupGo = steps.items.findIndex((step) => {
+    if (!isMap(step)) return false;
+    const uses = step.get("uses");
+    return (
+      typeof uses === "string" &&
+      uses.startsWith("actions/setup-go@") &&
+      step.getIn(["with", "go-version"]) === "stable" &&
+      step.getIn(["with", "cache"]) === false
+    );
+  });
+  const workspaceTests = steps.items.findIndex(
+    (step) => isMap(step) && step.get("run") === "cargo test --workspace --locked",
   );
+  assert.ok(setupGo >= 0 && setupGo < workspaceTests, "Set up Go before running the go.work tests");
+  const push = release.getIn(["on", "push"]);
+  if (!isMap(push)) throw new Error("Missing release push trigger");
+  assert.deepEqual(push.toJSON(), {
+    branches: ["master"],
+    paths: ["Cargo.toml", "plugin.json", ".github/workflows/release.yml"],
+    tags: ["v*"],
+  });
   assert.ok(
     releaseYml.includes("concurrency:\n  group: release\n  cancel-in-progress: false"),
     "release.yml concurrency must prevent overlapping release runs across triggers",
@@ -1623,7 +1642,7 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
   );
   assert.ok(
     releaseYml.includes("needs: [preflight, test, build]"),
-    "release job must wait for preflight, test, and all 6 build jobs before creating tags or publishing",
+    "release job must wait for preflight, test, and both macOS builds before creating tags or publishing",
   );
   const createTagIdx = releaseYml.indexOf("- name: Create annotated release tag");
   const publishReleaseIdx = releaseYml.indexOf("- name: Publish release");
@@ -1671,8 +1690,6 @@ void test("release.yml guards push-to-master auto-release, tag-after-build order
     releaseYml.includes("restore-cache: false"),
     "release.yml must disable cache restoration per ADR-0003 supply-chain hardening",
   );
-  const release = parseDocument(releaseYml);
-  assert.deepEqual(release.errors, []);
   const matrix = release.getIn(["jobs", "build", "strategy", "matrix", "include"]);
   if (!isSeq(matrix)) throw new Error("Missing native build matrix");
   assert.deepEqual(matrix.toJSON(), [
