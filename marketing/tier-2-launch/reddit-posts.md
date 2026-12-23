@@ -13,7 +13,7 @@
 ````markdown
 I got tired of watching Claude Code burn turn after turn of `Glob`/`Grep`/`Read` figuring out what breaks when editing a file — and still missing indirect callers behind intermediate layers and many of the relevant test suites.
 
-So I built **ast-codemap** (`v0.5.5`, MIT, pure Rust + local SQLite WAL) as a native Claude Code marketplace plugin with **7 read-only MCP tools** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`, `FileChanged`, `SessionEnd`).
+So I built **ast-codemap** (`v0.5.6`, MIT, pure Rust + local SQLite WAL) as a native Claude Code marketplace plugin with **7 read-only MCP tools** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`, `FileChanged`, `SessionEnd`).
 
 ### What happens on a real monorepo (`grafana/grafana`)
 
@@ -45,7 +45,7 @@ claude plugin marketplace add jmclaughlin724/ast-codemap
 claude plugin install --scope user ast-codemap@ast-codemap
 ```
 
-No Rust toolchain needed — on macOS and Linux the plugin launcher auto-downloads and SHA-256-verifies the prebuilt binary. Then opt in per repo with `codemap init --local` (gitignored, zero repo footprint) or `codemap init` (committed `.codemap.toml`).
+No Rust toolchain needed — on macOS the plugin launcher auto-downloads and SHA-256-verifies the prebuilt binary. Then opt in per repo with `codemap init --local` (gitignored, zero repo footprint) or `codemap init` (committed `.codemap.toml`).
 
 Supports **TypeScript, JavaScript, Rust, Python, and Go** (plus `sqlx::query_file*!`, `include_str!`, and `//go:embed` edges plus rename-aware git co-change history for `.sql` and all other tracked files), fully locally with zero cloud bytes.
 
@@ -58,11 +58,11 @@ Supports **TypeScript, JavaScript, Rust, Python, and Go** (plus `sqlx::query_fil
 ## 2. `r/rust`
 
 - **Best Media:** `marketing/assets/images/04-ecosystem-architecture.png`
-- **Title:** `ast-codemap v0.5.5: Building a fast polyglot AST, LSP diagnostics, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
+- **Title:** `ast-codemap v0.5.6: Building a fast polyglot AST, LSP diagnostics, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
 - **Body:**
 
 ```markdown
-I just tagged **v0.5.5** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), diagnostics LSP (`codemap lsp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, and Go repositories (plus `CODEOWNERS` and git co-changes for every tracked file) into a single local SQLite WAL database (`index-v*.sqlite3`) so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
+I just tagged **v0.5.6** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), diagnostics LSP (`codemap lsp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, and Go repositories (plus `CODEOWNERS` and git co-changes for every tracked file) into a single local SQLite WAL database (`index-v*.sqlite3`) so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
 
 I wanted to share the Rust architecture and a few fun crate/systems details from building it:
 
@@ -89,7 +89,7 @@ The [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchm
 | `hooks/post_edit_unchanged`               | Incremental broken-import + `.codemap.toml` boundary check |
 | `codeowners/owners_of_every_tracked_file` | Every tracked file against the `CODEOWNERS` rules          |
 
-Install via `brew install jmclaughlin724/tap/ast-codemap`, `cargo install ast-codemap`, or `cargo binstall ast-codemap` (prebuilt SHA-256 releases for macOS and Linux x86_64 & arm64). Reproducible benchmarks: `cargo run --release --example agent_vs_codemap` and `cargo bench --bench codemap`.
+Install via `brew install jmclaughlin724/tap/ast-codemap`, `cargo install ast-codemap`, or `cargo binstall ast-codemap` (prebuilt SHA-256 releases for Intel and Apple Silicon Macs). Reproducible benchmarks: `cargo run --release --example agent_vs_codemap` and `cargo bench --bench codemap`.
 
 Repo: https://github.com/jmclaughlin724/ast-codemap · Docs: https://jmclaughlin724.github.io/ast-codemap/how-it-works
 ```

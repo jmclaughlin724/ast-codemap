@@ -145,6 +145,9 @@ pub(crate) fn run(
         Action::PreEdit => {
             let input: PreToolUseCommandInput = parse(raw)?;
             let readonly = input.review_only == Some(true);
+            if input.tool_target_is_remote == Some(true) && input.tool_name.starts_with("mcp__") {
+                return Ok(());
+            }
             let compute_contents = input.tool_target_is_remote != Some(true);
             let cfg = if readonly {
                 codex_configured_readonly(&input.cwd, input.workspace_cwd.as_deref())?
@@ -311,7 +314,14 @@ pub(crate) fn run(
                         false,
                     )?;
                     let mut store = Store::open(&repo.db_path)?;
-                    let outcome = evaluate_post_edit(&repo, &mut store, ex, &intent.targets)?;
+                    let outcome = evaluate_post_edit(
+                        &repo,
+                        &mut store,
+                        ex,
+                        &intent,
+                        (HookAgent::Codex, &input.session_id, &input.tool_use_id),
+                        !intent.read_only && intent.direct_file.is_none(),
+                    )?;
                     if let Some(reason) = outcome.block_reason {
                         emit_json(
                             stdout,

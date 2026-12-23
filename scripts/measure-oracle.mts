@@ -289,6 +289,9 @@ function impactOf(path: string): ImpactOutput {
       `codemap impact --json fails its output schema: ${ajv2020.errorsText(validateImpact.errors)}`,
     );
   }
+  if (!impact.coverage_complete || impact.truncated) {
+    throw new Error(`Incomplete codemap impact for ${path}`);
+  }
   return impact;
 }
 
@@ -589,9 +592,6 @@ const oracleDirect = importersOf(TARGET);
 indexFull(CORPUS);
 
 const impact = impactOf(TARGET);
-if (impact.truncated) {
-  throw new Error(`codemap impact truncated its lists for ${TARGET}`);
-}
 const grepRepoArgs = ["grep", "-l", "-z", "-F", TARGET_STEM];
 const grepScopedArgs = [...grepRepoArgs, "--", TARGET_SCOPE];
 const grepRepo = new Set(
@@ -662,6 +662,7 @@ for (const query of SYMBOL_QUERIES) {
       `codemap symbols --json fails its output schema: ${ajv2020.errorsText(validateSymbolSearch.errors)}`,
     );
   }
+  if (!hits.coverage_complete) throw new Error(`Incomplete index coverage for ${query}`);
   if (hits.truncated || hits.total_hits !== hits.hits.length) {
     throw new Error(
       `codemap symbols ${query} returned ${hits.hits.length} of ${hits.total_hits} hits`,
@@ -728,6 +729,7 @@ if (!validateRepoMap(map)) {
     `codemap map --json fails its output schema: ${ajv2020.errorsText(validateRepoMap.errors)}`,
   );
 }
+if (!map.coverage_complete) throw new Error("Incomplete index coverage for hub ranking");
 if (map.files.length !== HUB_LIMIT) {
   throw new Error(`codemap map returned ${map.files.length} of ${HUB_LIMIT} files`);
 }
@@ -809,9 +811,6 @@ for (const context of sampledContexts) {
 }
 const targetSamples: OracleTargetSample[] = sampledTargets.map((target) => {
   const sampleImpact = impactOf(target);
-  if (sampleImpact.truncated) {
-    throw new Error(`codemap impact truncated its lists for ${target}`);
-  }
   const dependents = dependentsOf(target);
   const codemapDependents = new Set(sampleImpact.dependents.map((dependent) => dependent.path));
   return {

@@ -1,6 +1,6 @@
 ---
 title: MCP server tools reference
-description: "The 9 read-only Model Context Protocol (MCP) tools served by codemap mcp over stdio: arguments, output schemas, locks, and response budgets."
+description: "The 9 Model Context Protocol (MCP) tools served by codemap mcp over stdio: arguments, output schemas, locks, and response budgets."
 icon: wrench
 sidebar:
   label: MCP tools
@@ -10,7 +10,7 @@ related:
   - /integrations
 ---
 
-Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent**) exposes these 9 read-only Model Context Protocol (MCP) tools over stdio via `codemap mcp` with structured JSON output schemas.
+`codemap mcp` serves 8 read-only queries and one lifecycle tool over stdio. Queries refresh the local cache. `hook_evaluate` may replace or remove durable finding receipts and affect later delivery. Review the host decision even when transport succeeds. Hermes exposes the queries through native tools.
 
 <SpecStrip
   items={[
@@ -22,7 +22,7 @@ Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google A
     },
     {
       label: "Tool Surface",
-      value: "Read-only tools",
+      value: "Queries and hook dispatch",
       note: "Bounded max_chars · structured JSON schemas",
     },
   ]}
@@ -30,12 +30,14 @@ Every supported agent integration (**Claude Code**, **OpenAI Codex**, **Google A
 
 ## How every MCP tool runs [#common-behavior]
 
-Every tool runs in the same resident `codemap mcp` process and shares these guarantees:
+The eight queries share a resident process.
 
-- **Always fresh:** Before answering, each tool updates the work-tree index via an incremental `stat` sync (<MicroMedian name="index/resync_unchanged" digits={1} /> Criterion median on an unchanged `grafana/grafana` work tree).
+- **Always fresh:** Before answering, each query updates the work-tree index via an incremental `stat` sync (<MicroMedian name="index/resync_unchanged" digits={1} /> Criterion median on an unchanged `grafana/grafana` work tree).
 - **Separate locks:** One sync lock serializes index updates across repositories because they share one `oxc_resolver` cache, while each repository keeps its own `history` lock. Tools that need no history (`repo_map`, `symbol_search`, `impact`, `diagnostics`, `project_info`) never wait for a commit walk; `file_context` and `ownership` refresh commit history first.
-- **Repository targeting:** Every tool accepts an optional `repo` path (any file or directory inside an opted-in configured Git or non-Git work tree). When `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR` is set, or when the server runs inside a workspace, `repo` defaults to that directory; when launched inside `PLUGIN_ROOT` as a global plugin (Antigravity, Hermes, Codex), callers pass the workspace path in `repo` (see [Agent integrations](/integrations)).
-- **Bounded responses (anti-context-rot budgeting):** Every tool returns typed `rmcp` `Json<T>` structured output (`structuredContent` alongside serialized JSON text content) capped by `max_chars`. When output exceeds the budget, `codemap` trims the largest list first and cuts oversized per-file skeletons at line boundaries so one large module never crowds out other hubs, pollutes the context window, or triggers disk spillovers.
+- **Repository targeting:** Every query accepts an optional `repo` path (any file or directory inside an opted-in configured Git or non-Git work tree). When `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR` is set, or when the server runs inside a workspace, `repo` defaults to that directory; when launched inside `PLUGIN_ROOT` as a global plugin (Antigravity, Hermes, Codex), callers pass the workspace path in `repo` (see [Agent integrations](/integrations)).
+- The seven list queries page results within `max_chars`. A shortened map skeleton has a separate per-file flag. Query `file_context` for its declarations. `check_edits` and `hook_evaluate` return their full decisions.
+- Check `coverage_complete`, `unparsed_count`, `parse_error_count` and `index_notes` separately from `truncated`. Coverage reflects known limitations in the configured work tree. A complete page can still omit files the index could not parse.
+- `totals` counts all matching rows in each list. `omitted` counts rows absent from this page, including earlier pages. Repeat the same query with `next_cursor` as `cursor` until null. A stale cursor requires a restart. If one row cannot fit, `required_max_chars` gives a retry budget. Use CLI `--max-chars` above the MCP cap. Coverage metadata remains visible even if it exceeds a small budget.
 - **Type errors and go-to-definition:** Use your host's language server ([When to use ast-codemap, an LSP, or Grep](/#tool-scope)).
 
 <include>./_generated/_max-chars.md</include>
@@ -152,6 +154,10 @@ This summary table, as well as each tool's description, arguments, and result be
 />
 
 ## `check_edits`
+
+Each proposed file requires `path` and `content`. Supply null for deletion and a string for writes, including an empty string for an empty file. Include the removal, destination and all changed callers in one move proposal. Duplicate paths and mixtures of working-tree paths with proposals fail. Inspect `ok` and `diagnostics` even on a successful tool call.
+
+The `summary` can include [advisory review findings](/cli). An advisory does not block the edit. Recheck the complete proposal if its content or source changes. The preview does not publish files or grant permission.
 
 <include>./_generated/tools/_check_edits.md</include>
 

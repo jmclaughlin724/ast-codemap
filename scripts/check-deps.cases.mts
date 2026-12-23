@@ -1,27 +1,38 @@
-import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { parse } from "@astrojs/compiler/sync";
+import { is } from "@astrojs/compiler/utils";
+import { deepStrictEqual, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import {
   activePeerDependencies,
   checkDependencyHygiene,
-  extractAstroFrontmatter,
   extractAstroScriptSrcs,
 } from "./check-deps.mts";
 
-await test("extractAstroFrontmatter and extractAstroScriptSrcs parse Astro blocks without regex", () => {
+await test("Astro parser distinguishes nested scripts, comments and dynamic sources", () => {
   const astro = [
     "---",
     'import { x } from "./scripts/a.ts";',
     "---",
-    "<div>{x}</div>",
+    '<!-- <script src="ignored.ts"></script> -->',
+    '<div data-info=">">{x}',
     '<script src="./scripts/widget.client.ts"></script>',
+    "</div>",
     "<script src='./scripts/other.client.ts'></script>",
   ].join("\n");
-  strictEqual(extractAstroFrontmatter(astro), 'import { x } from "./scripts/a.ts";');
-  deepStrictEqual(extractAstroScriptSrcs(astro), [
+  const { ast } = parse(astro, undefined);
+  strictEqual(
+    ast.children.find(is.frontmatter)?.value.trim(),
+    'import { x } from "./scripts/a.ts";',
+  );
+  deepStrictEqual(extractAstroScriptSrcs(ast), [
     "./scripts/widget.client.ts",
     "./scripts/other.client.ts",
   ]);
-  strictEqual(extractAstroFrontmatter("<div>no frontmatter</div>"), undefined);
+  strictEqual(
+    parse("<div>no frontmatter</div>", undefined).ast.children.find(is.frontmatter),
+    undefined,
+  );
+  throws(() => extractAstroScriptSrcs(parse("<script src={dynamic}></script>", undefined).ast));
 });
 
 await test("checkDependencyHygiene flags unused deps, unlisted imports, and unreachable files", () => {

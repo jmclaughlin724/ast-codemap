@@ -18,10 +18,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tempfile::TempDir;
 
 pub fn codemap_bin() -> PathBuf {
-    std::env::var_os("CODEMAP_TEST_BINARY").map_or_else(
-        || PathBuf::from(env!("CARGO_BIN_EXE_codemap")),
-        PathBuf::from,
-    )
+    std::env::var_os("CODEMAP_TEST_BINARY")
+        .or_else(|| std::env::var_os("CARGO_BIN_EXE_codemap"))
+        .map_or_else(
+            || PathBuf::from(env!("CARGO_BIN_EXE_codemap")),
+            PathBuf::from,
+        )
 }
 
 pub struct Fixture {

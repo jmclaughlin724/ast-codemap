@@ -438,6 +438,7 @@ pub(crate) fn run(
                 shell_write_analysis(&input.cwd, &input.tool_input.command)?
             };
             let intent = WriteIntent {
+                read_only: shell.read_only,
                 direct_file: None,
                 targets: shell.targets,
                 removed_paths: shell.removed_paths,
@@ -550,7 +551,14 @@ pub(crate) fn run(
                 }
                 Configured::Repo(repo) => {
                     let mut store = Store::open(&repo.db_path)?;
-                    let outcome = evaluate_post_edit(&repo, &mut store, ex, &intent.targets)?;
+                    let outcome = evaluate_post_edit(
+                        &repo,
+                        &mut store,
+                        ex,
+                        &intent,
+                        (HookAgent::Claude, &input.session_id, &input.tool_use_id),
+                        !intent.read_only && intent.direct_file.is_none(),
+                    )?;
                     if let Some(reason) = outcome.block_reason {
                         emit_json(
                             stdout,
@@ -582,14 +590,21 @@ pub(crate) fn run(
                 input.tool_name.as_str(),
                 "Write" | "Edit" | "NotebookEdit" | "Bash" | "PowerShell" | "Monitor" | "REPL"
             ) || input.tool_name.starts_with("mcp__");
-            let targets = if is_write_tool {
-                claude_write_intent(&input.cwd, &input.tool_name, &input.tool_input, false)?.targets
+            let intent = if is_write_tool {
+                claude_write_intent(&input.cwd, &input.tool_name, &input.tool_input, false)?
             } else {
-                Vec::new()
+                WriteIntent::default()
             };
             if let Configured::Repo(repo) = configured(&input.cwd)? {
                 let mut store = Store::open(&repo.db_path)?;
-                let outcome = evaluate_post_edit(&repo, &mut store, ex, &targets)?;
+                let outcome = evaluate_post_edit(
+                    &repo,
+                    &mut store,
+                    ex,
+                    &intent,
+                    (HookAgent::Claude, &input.session_id, &input.tool_use_id),
+                    is_write_tool && !intent.read_only && intent.direct_file.is_none(),
+                )?;
                 if let Some(reason) = outcome.block_reason {
                     emit_json(
                         stdout,
@@ -611,7 +626,9 @@ pub(crate) fn run(
         }
         Action::PostToolBatch => {
             let input: PostToolBatchHookInput = parse(raw)?;
-            let mut targets = Vec::new();
+            let mut batch = WriteIntent::default();
+            let mut inspect_unnamed = false;
+            let mut operations = Vec::new();
             for call in &input.tool_calls {
                 let is_write_tool = matches!(
                     call.tool_name.as_str(),
@@ -620,12 +637,28 @@ pub(crate) fn run(
                 if is_write_tool {
                     let intent =
                         claude_write_intent(&input.cwd, &call.tool_name, &call.tool_input, false)?;
-                    targets.extend(intent.targets);
+                    if !intent.read_only {
+                        inspect_unnamed |= intent.direct_file.is_none();
+                        operations.push(&call.tool_use_id);
+                    }
+                    batch.targets.extend(intent.targets);
+                    batch.proposed_contents.extend(intent.proposed_contents);
                 }
             }
             if let Configured::Repo(repo) = configured(&input.cwd)? {
                 let mut store = Store::open(&repo.db_path)?;
-                let outcome = evaluate_post_edit(&repo, &mut store, ex, &targets)?;
+                let outcome = evaluate_post_edit(
+                    &repo,
+                    &mut store,
+                    ex,
+                    &batch,
+                    (
+                        HookAgent::Claude,
+                        &input.session_id,
+                        &serde_json::to_string(&operations)?,
+                    ),
+                    inspect_unnamed,
+                )?;
                 if let Some(reason) = outcome.block_reason {
                     emit_json(
                         stdout,
@@ -728,7 +761,7 @@ pub(crate) fn run(
                     let mut store = Store::open(&repo.db_path)?;
                     inventory::sync(&repo, &mut store, ex)?;
                     history::update(&repo, &mut store)?;
-                } else if let Some(rel) = repo.relative_or_uncreated(changed)
+                } else if let Some(rel) = repo.relative_or_uncreated(changed)?
                     && is_inventory_input(&repo, &rel)?
                 {
                     let mut store = Store::open(&repo.db_path)?;

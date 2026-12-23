@@ -351,11 +351,15 @@ pub fn run_with_extractors(
         .read_to_string(&mut raw)
         .map(|_| ())
         .context("reading hook input");
-    match agent {
-        HookAgent::Claude => read.and_then(|()| claude::run(action, &raw, ex, stdout)),
-        HookAgent::Codex => read.and_then(|()| codex::run(action, &raw, ex, stdout)),
-        HookAgent::Antigravity => antigravity::run(action, read.map(|()| raw.as_str()), ex, stdout),
-        HookAgent::Hermes => read.and_then(|()| hermes::run(action, &raw, ex, stdout)),
+    let response = read.and_then(|()| run_raw_with_extractors(agent, action, &raw, ex));
+    match response {
+        Ok(text) => stdout
+            .write_all(text.as_bytes())
+            .context("writing hook output"),
+        Err(error) if agent == HookAgent::Antigravity => {
+            antigravity::run(action, Err(error), ex, stdout)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -365,6 +369,79 @@ pub fn run_raw_with_extractors(
     raw: &str,
     ex: &Extractors,
 ) -> Result<String> {
+    let dir = crate::store::dispatch_directory()?;
+    let receipt = if matches!(
+        action,
+        Action::PreEdit | Action::PostEdit | Action::PostToolUseFailure
+    ) && let Some(dir) = dir
+    {
+        use crate::generated::{
+            antigravity_hooks, claude_code_hooks, codex_post_tool_use_input,
+            codex_pre_tool_use_input, hermes_hooks,
+        };
+        let (session, turn, call) = match (agent, action) {
+            (HookAgent::Claude, Action::PreEdit) => {
+                let event: claude_code_hooks::PreToolUseHookInput = parse(raw)?;
+                (Some(event.session_id), None, Some(event.tool_use_id))
+            }
+            (HookAgent::Claude, Action::PostEdit) => {
+                let event: claude_code_hooks::PostToolUseHookInput = parse(raw)?;
+                (Some(event.session_id), None, Some(event.tool_use_id))
+            }
+            (HookAgent::Claude, Action::PostToolUseFailure) => {
+                let event: claude_code_hooks::PostToolUseFailureHookInput = parse(raw)?;
+                (Some(event.session_id), None, Some(event.tool_use_id))
+            }
+            (HookAgent::Codex, Action::PreEdit) => {
+                let event: codex_pre_tool_use_input::PreToolUseCommandInput = parse(raw)?;
+                (
+                    Some(event.session_id),
+                    Some(event.turn_id),
+                    Some(event.tool_use_id),
+                )
+            }
+            (HookAgent::Codex, Action::PostEdit) => {
+                let event: codex_post_tool_use_input::PostToolUseCommandInput = parse(raw)?;
+                (
+                    Some(event.session_id),
+                    Some(event.turn_id),
+                    Some(event.tool_use_id),
+                )
+            }
+            (HookAgent::Antigravity, Action::PreEdit) => {
+                let event: antigravity_hooks::AntigravityPreToolUseInput = parse(raw)?;
+                (event.conversation_id, None, Some(event.tool_call.id))
+            }
+            (HookAgent::Antigravity, Action::PostEdit) => {
+                let event: antigravity_hooks::AntigravityPostToolUseInput = parse(raw)?;
+                (event.conversation_id, None, Some(event.tool_call.id))
+            }
+            (HookAgent::Hermes, Action::PreEdit) => {
+                let event: hermes_hooks::HermesPreToolCallInput = parse(raw)?;
+                (event.session_id, event.turn_id, event.tool_call_id)
+            }
+            (HookAgent::Hermes, Action::PostEdit) => {
+                let event: hermes_hooks::HermesPostToolCallInput = parse(raw)?;
+                (event.session_id, event.turn_id, event.tool_call_id)
+            }
+            _ => anyhow::bail!("unsupported dispatch identity"),
+        };
+        let session = session
+            .filter(|id| !id.trim().is_empty())
+            .context("missing session identity")?;
+        let call = call
+            .filter(|id| !id.trim().is_empty())
+            .context("missing tool-call identity")?;
+        if matches!(agent, HookAgent::Codex | HookAgent::Hermes)
+            && turn.as_deref().is_none_or(|id| id.trim().is_empty())
+        {
+            anyhow::bail!("missing turn identity");
+        }
+        let identity = serde_json::to_vec(&(agent, session, turn, call, action))?;
+        Some(crate::store::claim_dispatch(&dir, &identity)?)
+    } else {
+        None
+    };
     let mut out = Vec::new();
     match agent {
         HookAgent::Claude => claude::run(action, raw, ex, &mut out)?,
@@ -372,7 +449,17 @@ pub fn run_raw_with_extractors(
         HookAgent::Antigravity => antigravity::run(action, Ok(raw), ex, &mut out)?,
         HookAgent::Hermes => hermes::run(action, raw, ex, &mut out)?,
     }
-    String::from_utf8(out).context("hook emitted non-UTF-8 output")
+    let response = String::from_utf8(out).context("hook emitted non-UTF-8 output")?;
+    if let Some(mut file) = receipt {
+        use sha2::{Digest, Sha256};
+        write!(file, "returned ")?;
+        for byte in Sha256::digest(response.as_bytes()) {
+            write!(file, "{byte:02x}")?;
+        }
+        writeln!(file)?;
+        file.sync_all()?;
+    }
+    Ok(response)
 }
 
 #[cfg(test)]
@@ -1224,14 +1311,17 @@ mod tests {
                 non_verb_mcp.proposed_contents
             );
         }
+        let workspace = tempfile::tempdir()?;
+        let root = workspace.path().canonicalize()?;
         let publish = mcp_write_analysis(
-            "/r",
+            root.to_str()
+                .ok_or_else(|| anyhow::anyhow!("non-UTF8 root"))?,
             Some("oxcgen_oxcgen"),
             "oxcgen_publish",
-            &serde_json::json!({"artifacts": [{"path": "src/a.ts", "content": "x"}]}),
+            &serde_json::json!({"expected":{"src/a.ts":null}, "artifacts": [{"path": "src/a.ts", "content": "x"}]}),
             true,
         )?;
-        if publish.targets != [PathBuf::from("/r/src/a.ts")] {
+        if publish.targets != [root.join("src/a.ts")] {
             bail!("oxcgen_publish targets mismatch: {:?}", publish.targets);
         }
         let rename_preview = mcp_write_analysis(
@@ -1319,6 +1409,34 @@ mod tests {
         .is_empty()
         {
             bail!("read-only MCP tool must be skipped");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn filesystem_deletes_and_remote_issues_keep_their_server_identity() -> Result<()> {
+        let file = serde_json::to_value(std::collections::BTreeMap::from([("path", "src/a.ts")]))?;
+        for (server, name) in [
+            (None, "mcp_filesystem_delete_file"),
+            (None, "mcp__filesystem__delete_file"),
+            (Some("filesystem"), "delete_file"),
+        ] {
+            let analysis = mcp_write_analysis("/r", server, name, &file, true)?;
+            if analysis.read_only || analysis.removed_paths != [PathBuf::from("/r/src/a.ts")] {
+                bail!("missed the deletion from {name}");
+            }
+        }
+        let issue = serde_json::to_value(std::collections::BTreeMap::from([("title", "test")]))?;
+        for (server, name) in [
+            (Some("github"), "create_issue"),
+            (None, "mcp__github__create_issue"),
+            (None, "mcp__codex_apps__github_create_issue"),
+        ] {
+            if !mcp_write_analysis("/r", server, name, &issue, false)?.read_only
+                || mcp_write_analysis("/r", server, name, &file, false)?.read_only
+            {
+                bail!("wrong local mutation classification for {name}");
+            }
         }
         Ok(())
     }

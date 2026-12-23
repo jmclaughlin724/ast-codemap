@@ -26,6 +26,7 @@ pub struct Repo {
     pub git_dir: Option<PathBuf>,
     pub db_path: PathBuf,
     pub config: Config,
+    pub query_cursor: Option<String>,
 }
 
 #[derive(Debug)]
@@ -37,7 +38,7 @@ impl fmt::Display for MissingConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} not found; run `codemap init` to create it",
+            "No configuration at {} or {LOCAL_CONFIG_FILE}. Run `codemap init --local` for private exploration or `codemap init` for shared repository policy.",
             self.path.display()
         )
     }
@@ -87,7 +88,7 @@ fn non_git_config_root(start: &Path) -> Result<Option<PathBuf>> {
         canonical
     };
     for ancestor in dir.ancestors() {
-        if Config::find_path(ancestor).is_some() {
+        if Config::find_path(ancestor)?.is_some() {
             return Ok(Some(ancestor.to_path_buf()));
         }
     }
@@ -105,7 +106,7 @@ pub fn config_file(start: &Path) -> Result<Option<PathBuf>> {
     let Some((root, _)) = configured_root(start)? else {
         return Ok(None);
     };
-    Ok(Config::find_path(&root))
+    Config::find_path(&root)
 }
 
 pub fn discover_existing_db(start: &Path) -> Result<Option<PathBuf>> {
@@ -139,6 +140,15 @@ pub fn anchor_server_cwd() -> Result<()> {
 }
 
 impl Repo {
+    pub fn require(start: &Path) -> Result<Repo> {
+        Self::discover(start)?.ok_or_else(|| {
+            MissingConfig {
+                path: start.join(CONFIG_FILE),
+            }
+            .into()
+        })
+    }
+
     pub fn discover(start: &Path) -> Result<Option<Repo>> {
         Self::discover_with_state(start, true)
     }
@@ -168,34 +178,47 @@ impl Repo {
             db_path: state.join(format!("index-v{}.sqlite3", crate::store::SCHEMA_VERSION)),
             root,
             git_dir,
+            query_cursor: None,
             config,
         }))
     }
 
-    pub fn relative(&self, abs: &Path) -> Option<String> {
-        let parent = abs.parent()?;
-        let name = abs.file_name()?;
-        let canonical = dunce::canonicalize(parent).ok()?.join(name);
-        let rel = canonical.strip_prefix(&self.root).ok()?;
-        rel_string(rel)
+    pub fn relative(&self, abs: &Path) -> Result<Option<String>> {
+        let (Some(parent), Some(name)) = (abs.parent(), abs.file_name()) else {
+            return Ok(None);
+        };
+        let canonical = match dunce::canonicalize(parent) {
+            Ok(dir) => dir.join(name),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(error).with_context(|| format!("resolving {}", parent.display()));
+            }
+        };
+        Ok(canonical.strip_prefix(&self.root).ok().and_then(rel_string))
     }
 
-    pub fn relative_or_uncreated(&self, abs: &Path) -> Option<String> {
-        if let Some(rel) = self.relative(abs) {
-            return Some(rel);
+    pub fn relative_or_uncreated(&self, abs: &Path) -> Result<Option<String>> {
+        if let Some(rel) = self.relative(abs)? {
+            return Ok(Some(rel));
         }
         let mut cur = abs;
         let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
-        while !cur.exists() {
-            tail.push(cur.file_name()?);
-            cur = cur.parent()?;
+        while !cur
+            .try_exists()
+            .with_context(|| format!("checking {}", cur.display()))?
+        {
+            let (Some(name), Some(parent)) = (cur.file_name(), cur.parent()) else {
+                return Ok(None);
+            };
+            tail.push(name);
+            cur = parent;
         }
-        let mut canonical = dunce::canonicalize(cur).ok()?;
+        let mut canonical =
+            dunce::canonicalize(cur).with_context(|| format!("resolving {}", cur.display()))?;
         for seg in tail.into_iter().rev() {
             canonical.push(seg);
         }
-        let rel = canonical.strip_prefix(&self.root).ok()?;
-        rel_string(rel)
+        Ok(canonical.strip_prefix(&self.root).ok().and_then(rel_string))
     }
 
     pub fn open_git(&self) -> Result<Option<gix::Repository>> {
@@ -455,6 +478,8 @@ pub struct Config {
         description = "Glob patterns (gitignore-style, relative to the root) to leave out of the index."
     )]
     pub exclude: Vec<String>,
+    #[serde(skip)]
+    pub source_path: PathBuf,
     #[schemars(
         description = "Import rules: files matching `from` must not import files matching `deny`."
     )]
@@ -663,6 +688,7 @@ impl Config {
     pub fn recommended() -> Config {
         Config {
             exclude: Vec::new(),
+            source_path: PathBuf::new(),
             boundaries: Vec::new(),
             single_owner: Vec::new(),
             coupling: Coupling::default(),
@@ -675,42 +701,34 @@ impl Config {
         }
     }
 
-    pub fn find_path(root: &Path) -> Option<PathBuf> {
-        let primary = root.join(CONFIG_FILE);
-        if primary.is_file() {
-            return Some(primary);
+    pub fn find_path(root: &Path) -> Result<Option<PathBuf>> {
+        for name in [CONFIG_FILE, LOCAL_CONFIG_FILE] {
+            let path = root.join(name);
+            match path.symlink_metadata() {
+                Ok(_) => return Ok(Some(path)),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error).with_context(|| format!("inspecting {}", path.display()));
+                }
+            }
         }
-        let local = root.join(LOCAL_CONFIG_FILE);
-        if local.is_file() {
-            return Some(local);
-        }
-        None
+        Ok(None)
     }
 
     pub fn load(root: &Path) -> Result<Config> {
-        let primary = root.join(CONFIG_FILE);
-        let (path, text) = match fs::read_to_string(&primary) {
-            Ok(text) => (primary, text),
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                let local = root.join(LOCAL_CONFIG_FILE);
-                match fs::read_to_string(&local) {
-                    Ok(text) => (local, text),
-                    Err(e2) if e2.kind() == ErrorKind::NotFound => {
-                        return Err(MissingConfig { path: primary }.into());
-                    }
-                    Err(e2) => {
-                        return Err(e2).with_context(|| format!("reading {}", local.display()));
-                    }
-                }
-            }
-            Err(e) => return Err(e).with_context(|| format!("reading {}", primary.display())),
-        };
+        let path = Self::find_path(root)?.ok_or_else(|| MissingConfig {
+            path: root.join(CONFIG_FILE),
+        })?;
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
         Config::parse(&path, &text)
+            .with_context(|| format!("invalid configuration at {}", path.display()))
     }
 
     pub fn parse(path: &Path, text: &str) -> Result<Config> {
         let mut config: Config =
             toml::from_str(text).with_context(|| format!("parsing {}", path.display()))?;
+        config.source_path = path.to_path_buf();
         if config.coupling.min_coupling > 100 {
             bail!(
                 "{}: coupling.min_coupling must be <= 100, got {}",

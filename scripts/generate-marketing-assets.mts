@@ -1,15 +1,7 @@
 #!/usr/bin/env oxnode
 
 import { createHash } from "node:crypto";
-import {
-  copyFileSync,
-  existsSync,
-  globSync,
-  mkdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, globSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { render } from "takumi-js";
 import { googleFonts } from "takumi-js/helpers";
@@ -92,7 +84,6 @@ function buildRaceFrames(): SlideFrame[] {
 interface VideoSpec {
   file: string;
   gif: { file: string; width: number } | null;
-  publicMedia: boolean;
   width: number;
   height: number;
   buildFrames: () => SlideFrame[];
@@ -246,7 +237,6 @@ async function main(): Promise<void> {
     {
       file: "agent-race-grafana-1080p.mp4",
       gif: { file: "agent-race-grafana.gif", width: 1040 },
-      publicMedia: true,
       width: 1920,
       height: 1080,
       buildFrames: buildRaceFrames,
@@ -254,7 +244,6 @@ async function main(): Promise<void> {
     {
       file: "lifecycle-guardrails-square.mp4",
       gif: { file: "lifecycle-guardrails-square.gif", width: 760 },
-      publicMedia: true,
       width: 1080,
       height: 1080,
       buildFrames: () => [
@@ -265,7 +254,6 @@ async function main(): Promise<void> {
     {
       file: "zero-touch-install-1080p.mp4",
       gif: { file: "zero-touch-install.gif", width: 1040 },
-      publicMedia: false,
       width: 1920,
       height: 1080,
       buildFrames: () => [
@@ -276,7 +264,6 @@ async function main(): Promise<void> {
     {
       file: "agent-battle-royale-1080p.mp4",
       gif: { file: "agent-battle-royale.gif", width: 1040 },
-      publicMedia: true,
       width: 1920,
       height: 1080,
       buildFrames: () => [
@@ -287,7 +274,6 @@ async function main(): Promise<void> {
     {
       file: "polyglot-sql-cochange-1080p.mp4",
       gif: { file: "polyglot-sql-cochange.gif", width: 1040 },
-      publicMedia: true,
       width: 1920,
       height: 1080,
       buildFrames: () => [
@@ -298,7 +284,6 @@ async function main(): Promise<void> {
     {
       file: "pagerank-context-crush-square.mp4",
       gif: { file: "pagerank-context-crush-square.gif", width: 760 },
-      publicMedia: true,
       width: 1080,
       height: 1080,
       buildFrames: () => [
@@ -309,7 +294,6 @@ async function main(): Promise<void> {
     {
       file: "vertical-short-grep-lie-9x16.mp4",
       gif: null,
-      publicMedia: false,
       width: 1080,
       height: 1920,
       buildFrames: () => [
@@ -320,7 +304,6 @@ async function main(): Promise<void> {
     {
       file: "vertical-short-context-9x16.mp4",
       gif: null,
-      publicMedia: false,
       width: 1080,
       height: 1920,
       buildFrames: () => [
@@ -416,14 +399,6 @@ async function main(): Promise<void> {
   };
   writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   console.log(`✓ Wrote ${MANIFEST_PATH}`);
-
-  const publicMediaDir = join(REPO_ROOT, "public", "media");
-  mkdirSync(publicMediaDir, { recursive: true });
-  const publicVideos = videoSpecs.filter((spec) => spec.publicMedia);
-  for (const spec of publicVideos) {
-    copyFileSync(join(VID_DIR, spec.file), join(publicMediaDir, spec.file));
-  }
-  console.log(`✓ Synced ${String(publicVideos.length)} MP4 videos to ${publicMediaDir}`);
 }
 
 main().catch((err: unknown) => {

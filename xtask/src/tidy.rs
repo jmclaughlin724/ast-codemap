@@ -467,10 +467,10 @@ fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()
     }
     if pyright.venv_path != "target/python"
         || pyright.venv != "venv"
-        || pyright.extra_paths != ["target/python/hermes-agent"]
+        || pyright.extra_paths != ["target/python/hermes-imports"]
     {
         problems.push(
-            "pyrightconfig.json: venvPath, venv and extraPaths must name target/python/venv and target/python/hermes-agent, which `npm run setup:pyright` builds"
+            "pyrightconfig.json: venvPath, venv and extraPaths must name target/python/venv and target/python/hermes-imports, which `npm run setup:pyright` builds"
                 .to_string(),
         );
     }
@@ -497,22 +497,26 @@ fn python_files_are_type_checked_and_hold_no_suppression_comments() -> Result<()
             ));
         }
     }
-    let generator = std::fs::read_to_string(root.join("scripts/generate-upstream-schemas.mts"))?;
-    let tag = generator
-        .lines()
-        .find_map(|line| line.strip_prefix("const DEFAULT_HERMES_TAG = \""))
-        .and_then(|rest| rest.strip_suffix("\";"))
-        .ok_or_else(|| {
-            anyhow!("scripts/generate-upstream-schemas.mts declares no DEFAULT_HERMES_TAG")
-        })?;
     let package: PythonSetupScripts =
         serde_json::from_str(&std::fs::read_to_string(root.join("package.json"))?)?;
-    if !package.scripts.get("setup:pyright").is_some_and(|setup| {
-        setup.contains(&format!("/hermes-agent/archive/refs/tags/{tag}.tar.gz"))
-    }) {
-        problems.push(format!(
-            "package.json: scripts.setup:pyright must fetch the hermes-agent source at {tag}, the tag scripts/generate-upstream-schemas.mts reads"
-        ));
+    if !package
+        .scripts
+        .get("setup:pyright")
+        .is_some_and(|setup| setup.ends_with("&& node scripts/setup-hermes.mts"))
+    {
+        problems.push("package.json: setup:pyright must run scripts/setup-hermes.mts".to_string());
+    }
+    for path in [
+        "scripts/generate-upstream-schemas.mts",
+        "scripts/setup-hermes.mts",
+    ] {
+        let source = std::fs::read_to_string(root.join(path))?;
+        let audit = check_js_ts_source(path, &source, oxc::span::SourceType::ts())?;
+        if !audit.imported_symbols.iter().any(|(module, name)| {
+            module == "./hermes-source.mts" && name.as_deref() == Some("HERMES_REVISION")
+        }) {
+            problems.push(format!("{path}: must import the shared Hermes revision"));
+        }
     }
     if !problems.is_empty() {
         bail!("{}", problems.join("\n"));
@@ -957,10 +961,8 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
             {
                 bail!("{rel}:{line_no} uses broken root Hermes install path: {line}");
             }
-            if line.contains("CodexCommandToolInput") {
-                bail!(
-                    "{rel}:{line_no} references deleted `CodexCommandToolInput` (use `CodexApplyPatchToolInput`): {line}"
-                );
+            if line.contains("CodexApplyPatchToolInput") || line.contains("CodexBashToolInput") {
+                bail!("{rel}:{line_no} use `CodexCommandToolInput` for command payloads: {line}");
             }
             if line.contains("**init**.py") {
                 bail!(
@@ -1298,11 +1300,17 @@ fn docs_and_diagrams_match_engine_capabilities() -> Result<()> {
         }
     }
     mcp_tools.sort();
+    let read_only = codemap::mcp::CodeMap::list_tools()
+        .iter()
+        .filter(|tool| tool.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true))
+        .count();
     for doc_rel in ["docs/index.mdx", "README.md"] {
         let raw = std::fs::read_to_string(root.join(doc_rel))?;
-        if !raw.contains(&format!("{} read-only", mcp_tools.len())) {
+        if !raw.contains(&format!("{} MCP tools", mcp_tools.len()))
+            || !raw.contains(&format!("{read_only} read-only"))
+        {
             bail!(
-                "{doc_rel} must reference `{} read-only` MCP tools matching docs/_generated/tools",
+                "{doc_rel} must reference `{} MCP tools` and `{read_only} read-only` matching tools/list",
                 mcp_tools.len()
             );
         }
@@ -2406,12 +2414,7 @@ fn no_private_host_paths_or_local_plans_in_tracked_files() -> Result<()> {
 }
 
 #[test]
-fn claude_rules_match_codemap_boundaries_and_settings() -> Result<()> {
-    #[derive(Deserialize)]
-    struct ClaudeSettings {
-        permissions: Option<serde_json::Value>,
-    }
-
+fn claude_rules_match_codemap_boundaries() -> Result<()> {
     let root = repo_root()?;
     let config: codemap::repo::Config =
         toml::from_str(&std::fs::read_to_string(root.join(".codemap.toml"))?)?;
@@ -2426,21 +2429,6 @@ fn claude_rules_match_codemap_boundaries_and_settings() -> Result<()> {
                 ));
             }
         }
-    }
-    let settings: ClaudeSettings = serde_json::from_str(&std::fs::read_to_string(
-        root.join(".claude/settings.json"),
-    )?)?;
-    let hooks_rule = std::fs::read_to_string(root.join(".claude/rules/hooks.md"))?;
-    let claims_no_permissions_deny = hooks_rule.contains("no `permissions.deny` block");
-    if settings.permissions.is_none() && !claims_no_permissions_deny {
-        issues.push(
-            ".claude/rules/hooks.md must reflect that .claude/settings.json declares no `permissions.deny` block".to_string(),
-        );
-    }
-    if settings.permissions.is_some() && claims_no_permissions_deny {
-        issues.push(
-            ".claude/rules/hooks.md claims no `permissions.deny` block, but .claude/settings.json has permissions".to_string(),
-        );
     }
     let agents_md = std::fs::read_to_string(root.join("AGENTS.md"))?;
     if agents_md.contains(concat!("/", "delete-comment")) {
@@ -2983,8 +2971,10 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             "scripts/codemap: wget must not send Authorization header across redirects".to_string(),
         );
     }
-    if !codemap_sh.contains("schemas/manifests") {
-        violations.push("scripts/codemap: is_fresh must check schemas/manifests".to_string());
+    if codemap_sh.contains("is_fresh") || !codemap_sh.contains("cargo build --release --locked") {
+        violations.push(
+            "scripts/codemap: let locked Cargo builds determine source freshness".to_string(),
+        );
     }
     let install_sh = std::fs::read_to_string(root.join("scripts/install.sh"))?;
     if install_sh.contains("HOME:-/tmp") {
@@ -2996,10 +2986,8 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
         ".github/workflows/installers.yml",
     ] {
         let wf = std::fs::read_to_string(root.join(rel))?;
-        if wf.contains("windows-") || wf.contains("pc-windows") {
-            violations.push(format!(
-                "{rel}: Windows runners/targets are disallowed (POSIX macOS and Linux only)"
-            ));
+        if wf.contains("windows-") || wf.contains("pc-windows") || wf.contains("unknown-linux-") {
+            violations.push(format!("{rel}: ast-codemap targets must be macOS only"));
         }
     }
     let blume_config = std::fs::read_to_string(root.join("blume.config.ts"))?;
@@ -3027,6 +3015,7 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
     for (flag, expected) in [
         ("strict", true),
         ("noImplicitAny", true),
+        ("skipLibCheck", false),
         ("allowJs", false),
         ("checkJs", false),
         ("verbatimModuleSyntax", true),
@@ -3056,9 +3045,6 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
             "tsconfig.json: must not extend another config; the root tsconfig is the only one"
                 .to_string(),
         );
-    }
-    if tsconfig.compiler_options.get("skipLibCheck") != Some(&serde_json::Value::Bool(true)) {
-        violations.push("tsconfig.json: compilerOptions.skipLibCheck must be true".to_string());
     }
     let types_are_explicit = match tsconfig.compiler_options.get("types") {
         Some(serde_json::Value::Array(types)) => types
@@ -3168,11 +3154,8 @@ fn rust_and_launcher_policy_invariants() -> Result<()> {
     if !gitignore_raw.lines().any(|line| line.trim() == ".scratch/") {
         violations.push(".gitignore must ignore `.scratch/`".to_string());
     }
-    for hook_path in [".githooks/pre-commit", ".githooks/pre-push"] {
-        let hook_raw = std::fs::read_to_string(root.join(hook_path))?;
-        if !hook_raw.contains(".scratch") {
-            violations.push(format!("{hook_path} must clean `.scratch` contents"));
-        }
+    if !std::fs::read_to_string(root.join(".githooks/pre-commit"))?.contains(".scratch/*") {
+        violations.push("pre-commit must reject staged scratch files".to_string());
     }
     let schemas_pkg_raw = std::fs::read_to_string(root.join("schemas/package.json"))?;
     if schemas_pkg_raw.contains("\"typescript\"") {

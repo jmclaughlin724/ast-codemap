@@ -1,4 +1,7 @@
 #!/usr/bin/env oxnode
+import { parse } from "@astrojs/compiler/sync";
+import type { RootNode } from "@astrojs/compiler/types";
+import { is } from "@astrojs/compiler/utils";
 import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -32,46 +35,22 @@ export interface DependencyAuditInput {
   schemasScriptCorpus?: string;
 }
 
-export function extractAstroFrontmatter(source: string): string | undefined {
-  let start = 0;
-  if (source.startsWith("---\n")) {
-    start = 4;
-  } else if (source.startsWith("---\r\n")) {
-    start = 5;
-  } else {
-    return undefined;
-  }
-  const end = source.indexOf("\n---", start);
-  if (end < 0) {
-    return undefined;
-  }
-  return source.slice(start, end);
-}
-
-export function extractAstroScriptSrcs(source: string): string[] {
+export function extractAstroScriptSrcs(root: RootNode): string[] {
   const results: string[] = [];
-  let cursor = 0;
-  while (cursor < source.length) {
-    const open = source.indexOf("<script", cursor);
-    if (open < 0) {
-      break;
-    }
-    const close = source.indexOf(">", open);
-    if (close < 0) {
-      break;
-    }
-    const tag = source.slice(open, close);
-    const srcIdx = tag.indexOf("src=");
-    if (srcIdx >= 0) {
-      const quote = tag[srcIdx + 4];
-      if (quote === '"' || quote === "'") {
-        const valueEnd = tag.indexOf(quote, srcIdx + 5);
-        if (valueEnd > srcIdx + 5) {
-          results.push(tag.slice(srcIdx + 5, valueEnd));
+  const nodes = root.children.toReversed();
+  while (nodes.length > 0) {
+    const node = nodes.pop();
+    if (node === undefined) throw new Error("Missing Astro node");
+    if (is.element(node) && node.name === "script") {
+      for (const attribute of node.attributes) {
+        if (attribute.name === "src") {
+          if (attribute.kind !== "quoted")
+            throw new Error("Cannot resolve a dynamic Astro script source");
+          results.push(attribute.value);
         }
       }
     }
-    cursor = close + 1;
+    if (is.parent(node)) nodes.push(...node.children.toReversed());
   }
   return results;
 }
@@ -156,8 +135,10 @@ function readManifest(filePath: string): NpmPackageManifest {
   return parsed;
 }
 
+const oxcgen = join(REPO_ROOT, "node_modules", ".bin", "oxcgen");
+
 function runOxcgenInspect(args: string[], stdinText?: string): OxcgenInspectionResponse {
-  const raw = execFileSync("npx", ["oxcgen", "inspect", ...args], {
+  const raw = execFileSync(oxcgen, ["inspect", ...args], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     maxBuffer: MAX_OUTPUT_BYTES,
@@ -278,7 +259,29 @@ function main(): void {
     ...Object.keys(rootPkg.devDependencies ?? {}),
   ];
 
-  const report = runOxcgenInspect(["scripts/measurement-lookups.ts"]);
+  const version = rootPkg.devDependencies?.["oxcgen"];
+  const reported = execFileSync(oxcgen, ["--version"], { encoding: "utf8" }).trim();
+  if (!version || reported !== `oxcgen ${version} (native-rust)`) {
+    throw new Error(`Expected the pinned Oxcgen release at ${oxcgen}, received ${reported}`);
+  }
+  const selection = runOxcgenInspect(["scripts/measurement-lookups.ts"]);
+  const roots = new Set(
+    selection.programs.flatMap((program) => program.roots).map(normalizeTarget),
+  );
+  if (roots.size === 0) throw new Error("Oxcgen returned no program roots");
+  const report = runOxcgenInspect([...roots].toSorted());
+  const checked = new Set(
+    report.coverage.filter((file) => file.checked).map((file) => normalizeTarget(file.path)),
+  );
+  const missing = [...roots].filter((file) => !checked.has(file));
+  const failures = report.diagnostics.filter(
+    (item) => item.rule === "oxcgen/incomplete-module-graph" || item.severity === "error",
+  );
+  if (missing.length > 0 || failures.length > 0) {
+    throw new Error(
+      `Incomplete Oxcgen dependency graph: ${missing.join(", ")} ${failures.map((item) => item.message).join("\n")}`,
+    );
+  }
   const usedExternalPkgs = new Set<string>();
   const usedExternalSpecifiers = new Set<string>();
   const resolvedEdges = new Map<string, string[]>();
@@ -292,7 +295,10 @@ function main(): void {
   const astroFiles = globSync("components/*.astro", { cwd: REPO_ROOT }).toSorted();
   for (const rel of astroFiles) {
     const src = readFileSync(join(REPO_ROOT, rel), "utf8");
-    const frontmatter = extractAstroFrontmatter(src);
+    const { ast, diagnostics } = parse(src, undefined);
+    if (diagnostics.length > 0)
+      throw new Error(`${rel}: ${diagnostics.map(({ text }) => text).join("\n")}`);
+    const frontmatter = ast.children.find(is.frontmatter)?.value;
     if (frontmatter !== undefined) {
       const astroReport = runOxcgenInspect([`${rel}.ts`, "--stdin"], frontmatter);
       if (
@@ -307,7 +313,7 @@ function main(): void {
         usedNodeBuiltins = true;
       }
     }
-    for (const scriptSrc of extractAstroScriptSrcs(src)) {
+    for (const scriptSrc of extractAstroScriptSrcs(ast)) {
       if (scriptSrc.startsWith(".")) {
         const target = normalizeTarget(resolve(join(REPO_ROOT, dirname(rel)), scriptSrc));
         addEdge(resolvedEdges, rel, target);
@@ -315,6 +321,14 @@ function main(): void {
     }
   }
 
+  const programFiles = execFileSync(
+    join(REPO_ROOT, "node_modules", ".bin", "tsrs"),
+    ["-p", ".", "--listFilesOnly"],
+    { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: MAX_OUTPUT_BYTES },
+  )
+    .trim()
+    .split("\n");
+  if (programFiles.length === 0 || programFiles[0] === "") throw new Error("tsrs listed no inputs");
   const binLookup = new Map<string, string[]>();
   const peerDepsLookup = new Map<string, string[]>();
   for (const dep of declaredDeps) {
@@ -324,6 +338,12 @@ function main(): void {
     }
     const manifest = readManifest(manifestPath);
     binLookup.set(dep, manifestBinNames(dep, manifest));
+    if (
+      dep.startsWith("@types/") &&
+      programFiles.some((path) => path.startsWith(dirname(manifestPath) + "/"))
+    ) {
+      usedExternalPkgs.add(dep);
+    }
     const depOwnDeps = new Set<string>(Object.keys(manifest.dependencies ?? {}));
     const peers = new Set<string>(
       activePeerDependencies(manifest, depOwnDeps, (peer) =>
@@ -336,8 +356,12 @@ function main(): void {
         continue;
       }
       const subManifest = readManifest(subPath);
-      for (const peer of activePeerDependencies(subManifest, depOwnDeps, (p) =>
-        subpathUsesOptionalPeer(subDep, p, usedExternalSpecifiers),
+      for (const peer of activePeerDependencies(
+        subManifest,
+        depOwnDeps,
+        (p) =>
+          subpathUsesOptionalPeer(subDep, p, usedExternalSpecifiers) ||
+          programFiles.some((path) => path.startsWith(join(REPO_ROOT, "node_modules", p) + "/")),
       )) {
         peers.add(peer);
       }

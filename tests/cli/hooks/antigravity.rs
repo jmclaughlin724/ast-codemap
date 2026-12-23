@@ -582,25 +582,38 @@ fn antigravity_pre_tool_use_gates_invalid_config_and_boundaries_and_queues_blast
         bail!("queued blast-radius note missed dependents: {msg}");
     }
 
-    let mcp_write = f.codemap(
-        &["hook", "--agent", "antigravity", "pre-edit"],
-        &serde_json::to_string(&serde_json::json!({
-            "hookEventName": "PreToolUse",
-            "cwd": root,
-            "conversationId": "conv-pre-mcp",
-            "artifactDirectoryPath": artifacts.path(),
-            "stepIdx": 1,
-            "toolCall": {
-                "id": "call-mcp-pub",
-                "name": "call_mcp_tool",
-                "args": {
-                    "ServerName": "oxcgen_oxcgen",
-                    "ToolName": "oxcgen_publish",
-                    "Arguments": {"artifacts": [{"path": "src/db/query.ts"}]}
-                }
+    let mut publish = serde_json::json!({
+        "hookEventName": "PreToolUse",
+        "cwd": root,
+        "conversationId": "conv-pre-mcp-invalid",
+        "artifactDirectoryPath": artifacts.path(),
+        "stepIdx": 1,
+        "toolCall": {
+            "id": "call-mcp-pub",
+            "name": "call_mcp_tool",
+            "args": {
+                "ServerName": "oxcgen_oxcgen",
+                "ToolName": "oxcgen_publish",
+                "Arguments": {"expected":{"src/db/query.ts": crate::support::release::sha256_hex(&root.join("src/db/query.ts"))?}, "artifacts": [{"path": "src/db/query.ts"}]}
             }
-        }))?,
-    )?;
+        }
+    });
+    let command = ["hook", "--agent", "antigravity", "pre-edit"];
+    let invalid = f.codemap(&command, &serde_json::to_string(&publish)?)?;
+    let denied: AntigravityPreToolUseOutput = serde_json::from_slice(&invalid.stdout)?;
+    if !invalid.status.success()
+        || denied.decision != Some(AntigravityPreToolUseDecision::Deny)
+        || !denied
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("requires content or non-empty edits"))
+    {
+        bail!("malformed artifact did not receive a specific denial: {denied:?}");
+    }
+    publish["conversationId"] = serde_json::json!("conv-pre-mcp");
+    publish["toolCall"]["args"]["Arguments"]["artifacts"][0]["content"] =
+        serde_json::json!("export const query = 2;\n");
+    let mcp_write = f.codemap(&command, &serde_json::to_string(&publish)?)?;
     let mcp_out: AntigravityPreToolUseOutput = serde_json::from_slice(&mcp_write.stdout)?;
     if mcp_out.decision != Some(AntigravityPreToolUseDecision::Allow) {
         bail!("advisory MCP write must allow: {mcp_out:?}");
@@ -865,6 +878,7 @@ fn antigravity_pre_tool_use_gates_shell_heredoc_and_mcp_content_and_reports_corr
                     "ServerName": "oxcgen_oxcgen",
                     "ToolName": "oxcgen_publish",
                     "Arguments": {
+                        "expected": {"src/ui/mcp_bad.ts":null},
                         "artifacts": [{
                             "path": "src/ui/mcp_bad.ts",
                             "content": "import { query } from '../db/query';\nexport const x = query;\n"

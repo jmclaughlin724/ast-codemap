@@ -6,12 +6,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    generated::antigravity_hooks::{
-        AntigravityCommonInput, AntigravityPostToolUseInput, AntigravityPreToolUseInput,
-    },
+    generated::antigravity_hooks::AntigravityCommonInput,
     store::{Store, delete_meta, get_meta, set_meta},
 };
 
@@ -303,58 +301,11 @@ pub fn drain_diagnostics(
     Ok(Some(bounded_text(&parts.join("\n"), CONTEXT_LIMIT)))
 }
 
-pub struct AntigravityEnvelope {
-    pub cwd: String,
-    pub workspace_paths: Vec<String>,
-    pub artifact_directory_path: Option<String>,
-    pub conversation_id: Option<String>,
-}
-
-pub trait AntigravityHookEnvelope {
-    fn envelope(&self) -> AntigravityEnvelope;
-}
-
-impl AntigravityHookEnvelope for AntigravityPreToolUseInput {
-    fn envelope(&self) -> AntigravityEnvelope {
-        AntigravityEnvelope {
-            cwd: self.cwd.clone(),
-            workspace_paths: self.workspace_paths.clone(),
-            artifact_directory_path: self.artifact_directory_path.clone(),
-            conversation_id: self.conversation_id.clone(),
-        }
-    }
-}
-
-impl AntigravityHookEnvelope for AntigravityPostToolUseInput {
-    fn envelope(&self) -> AntigravityEnvelope {
-        AntigravityEnvelope {
-            cwd: self.cwd.clone(),
-            workspace_paths: self.workspace_paths.clone(),
-            artifact_directory_path: self.artifact_directory_path.clone(),
-            conversation_id: self.conversation_id.clone(),
-        }
-    }
-}
-
-pub fn queue_hook_error<T: DeserializeOwned + AntigravityHookEnvelope>(
-    raw_ok: Option<&str>,
-    msg: &str,
-) -> Result<()> {
+pub fn queue_hook_error(raw_ok: Option<&str>, msg: &str) -> Result<()> {
     let Some(raw) = raw_ok else {
         return Ok(());
     };
-    let env = match parse::<T>(raw) {
-        Ok(input) => input.envelope(),
-        Err(_) => {
-            let common = parse::<AntigravityCommonInput>(raw)?;
-            AntigravityEnvelope {
-                cwd: common.cwd,
-                workspace_paths: common.workspace_paths,
-                artifact_directory_path: common.artifact_directory_path,
-                conversation_id: common.conversation_id,
-            }
-        }
-    };
+    let env = parse::<AntigravityCommonInput>(raw)?;
     let mut store = if antigravity_pending_file(env.artifact_directory_path.as_deref()).is_some() {
         None
     } else if let WorkspaceResolution::Active { cwd, .. } =

@@ -28,13 +28,21 @@ pub struct Cli {
         help = "Print JSON (the same schema as the MCP tools) instead of text"
     )]
     pub json: bool,
+    #[arg(
+        long,
+        global = true,
+        help = "Continue a map, context, symbols, impact, owners, diagnostics or project query using its next_cursor"
+    )]
+    pub cursor: Option<String>,
     #[command(subcommand)]
     pub command: Command,
 }
 
 #[derive(Subcommand)]
 pub enum Command {
-    #[command(about = "Write `.codemap.toml` with every setting at its recommended value")]
+    #[command(
+        about = "Create shared repository policy in `.codemap.toml` or use --local for private exploration"
+    )]
     Init {
         #[arg(
             long,
@@ -132,7 +140,7 @@ pub enum Command {
     Check {
         #[arg(
             long,
-            help = "Read a JSON array of `{path, content}` proposed file edits from stdin"
+            help = "Read a JSON array of proposals with path and content fields. Use null to delete or an empty string for an empty file"
         )]
         stdin_json: bool,
         paths: Vec<String>,

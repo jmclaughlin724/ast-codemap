@@ -14,8 +14,6 @@ pub fn release_target() -> Result<&'static str> {
     Ok(match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "aarch64-apple-darwin",
         ("macos", "x86_64") => "x86_64-apple-darwin",
-        ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
-        ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
         other => bail!("release.yml builds no archive for {other:?}"),
     })
 }
@@ -172,7 +170,7 @@ pub fn installer_installs_a_verified_release_and_refuses_a_bad_checksum(
     let release = fake_release()?;
     let base = serve_directory(release.dir.path().to_path_buf())?;
     let install_dir = TempDir::new()?;
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join(script);
+    let script = std::env::current_dir()?.join(script);
     let install = || -> Result<Output> {
         Ok(Command::new(shell)
             .args(shell_args)

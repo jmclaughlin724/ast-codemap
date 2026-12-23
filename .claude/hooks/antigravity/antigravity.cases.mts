@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type {
@@ -50,6 +51,66 @@ function postInvocation(conversationId: string): AntigravityPostInvocationInput 
 export async function antigravityCases(): Promise<void> {
   await test("Antigravity hook cases", { concurrency: true }, async (t) => {
     await Promise.all([
+      t.test(
+        "corrupt queued evidence remains visible through repeated invocations and a repair",
+        async () => {
+          const temp = mkdtempSync(join(tmpdir(), "codemap-queue-"));
+          try {
+            const env = { ...process.env, TMPDIR: temp };
+            const request = JSON.stringify(postInvocation("evidence"));
+            const first = await runNodeScript(RUNNER, ["PostInvocation"], request, env);
+            if (first.status !== 0 || first.stdout.trim() !== "{}") throw new Error(first.stderr);
+            const root = join(temp, "ast-codemap-agy-hooks");
+            const [folder] = readdirSync(root);
+            if (!folder) throw new Error("missing diagnostics directory");
+            const bad = join(root, folder, "notes.json");
+            const good = join(root, folder, "pending.json");
+            writeFileSync(good, JSON.stringify(["prior finding"]));
+            const invalid = "{";
+            {
+              writeFileSync(bad, invalid);
+              const failure = await runNodeScript(RUNNER, ["PostInvocation"], request, env);
+              if (
+                failure.status !== 0 ||
+                !failure.stdout.includes("#crashed") ||
+                readFileSync(bad, "utf8") !== invalid ||
+                !readFileSync(good, "utf8").includes("prior finding")
+              ) {
+                throw new Error(`corrupt queue lost evidence: ${failure.stdout}${failure.stderr}`);
+              }
+            }
+            writeFileSync(bad, "[1]");
+            const second = await runNodeScript(RUNNER, ["PostInvocation"], request, env);
+            if (
+              second.status !== 0 ||
+              !second.stdout.includes("#crashed") ||
+              readFileSync(bad, "utf8") !== "[1]"
+            ) {
+              throw new Error("invalid queue entry was discarded");
+            }
+            const foreign = await runNodeScript(
+              RUNNER,
+              ["PostInvocation"],
+              JSON.stringify(postInvocation("foreign")),
+              env,
+            );
+            if (foreign.status !== 0 || foreign.stdout.trim() !== "{}")
+              throw new Error("cross-session leak");
+            writeFileSync(bad, JSON.stringify(["repaired"]));
+            const repaired = await runNodeScript(RUNNER, ["PostInvocation"], request, env);
+            if (
+              repaired.status !== 0 ||
+              !repaired.stdout.includes("prior finding") ||
+              !repaired.stdout.includes("repaired") ||
+              readdirSync(join(root, folder)).length !== 0
+            ) {
+              throw new Error("expected both diagnostics to be delivered once");
+            }
+          } finally {
+            rmSync(temp, { recursive: true, force: true });
+          }
+        },
+      ),
       t.test(
         "antigravity PostToolUse formats edited files and emits strict empty JSON, while PostInvocation drains queued lint findings once",
         async () => {

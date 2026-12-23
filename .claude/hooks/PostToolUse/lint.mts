@@ -5,7 +5,17 @@ import { runCommand } from "../commands/process.mts";
 import { editedFiles, finding } from "../protocol/event.mts";
 import type { Action } from "../protocol/event.mts";
 
-const LINT_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".tsx", ".astro"]);
+const LINT_EXTENSIONS = new Set([
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".jsx",
+  ".ts",
+  ".mts",
+  ".cts",
+  ".tsx",
+  ".astro",
+]);
 const RUFF_EXTENSIONS = new Set([".py", ".pyi"]);
 
 function oxlintFindings(files: string[]): Diagnostic[] {

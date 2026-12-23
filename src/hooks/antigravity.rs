@@ -113,16 +113,11 @@ fn nearest_existing_dir(path: &Path) -> Result<Option<PathBuf>> {
 }
 
 fn repo_config_stamp(repo_root: &Path) -> Result<Option<String>> {
-    let Some(cfg) = Config::find_path(repo_root) else {
+    let Some(cfg) = Config::find_path(repo_root)? else {
         return Ok(None);
     };
-    let meta = match std::fs::metadata(&cfg) {
-        Ok(m) => m,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(err) => {
-            return Err(err).with_context(|| format!("reading metadata of {}", cfg.display()));
-        }
-    };
+    let meta = std::fs::metadata(&cfg)
+        .with_context(|| format!("reading metadata of {}", cfg.display()))?;
     let mtime = meta
         .modified()
         .with_context(|| format!("reading modified time of {}", cfg.display()))?
@@ -859,6 +854,14 @@ fn antigravity_post_edit(raw: &str, ex: &Extractors) -> Result<Option<String>> {
             TargetBucketKey::None => {}
         }
     }
+    for (path, text) in &intent.proposed_contents {
+        if let TargetBucketKey::Repo(idx) = groups.classify_target(path)? {
+            groups.repos[idx]
+                .1
+                .proposed_contents
+                .push((path.clone(), text.clone()));
+        }
+    }
     if intent.direct_file.is_none()
         && let Some(active_cwd) = resolution.active_cwd()
     {
@@ -891,7 +894,18 @@ fn antigravity_post_edit(raw: &str, ex: &Extractors) -> Result<Option<String>> {
     }
     for (repo, bucket) in &groups.repos {
         let mut store = Store::open(&repo.db_path)?;
-        let outcome = evaluate_post_edit(repo, &mut store, ex, &bucket.targets)?;
+        let outcome = evaluate_post_edit(
+            repo,
+            &mut store,
+            ex,
+            bucket,
+            (
+                HookAgent::Antigravity,
+                input.conversation_id.as_deref().unwrap_or(""),
+                &input.tool_call.id,
+            ),
+            !intent.read_only && intent.direct_file.is_none(),
+        )?;
         if let Some(text) = outcome.block_reason {
             queue_diagnostic(
                 input.artifact_directory_path.as_deref(),
@@ -969,8 +983,7 @@ pub(crate) fn run(
                 Err(e) => {
                     let msg = format!("codemap hook failed: {e:#}");
                     writeln!(std::io::stderr(), "{msg}")?;
-                    if let Err(q_err) = queue_hook_error::<AntigravityPreToolUseInput>(raw_ok, &msg)
-                    {
+                    if let Err(q_err) = queue_hook_error(raw_ok, &msg) {
                         writeln!(
                             std::io::stderr(),
                             "codemap could not queue pre-edit error: {q_err:#}"
@@ -989,9 +1002,7 @@ pub(crate) fn run(
                 Err(e) => {
                     let msg = format!("codemap hook failed: {e:#}");
                     writeln!(std::io::stderr(), "{msg}")?;
-                    if let Err(q_err) =
-                        queue_hook_error::<AntigravityPostToolUseInput>(raw_ok, &msg)
-                    {
+                    if let Err(q_err) = queue_hook_error(raw_ok, &msg) {
                         writeln!(
                             std::io::stderr(),
                             "codemap could not queue post-edit error: {q_err:#}"

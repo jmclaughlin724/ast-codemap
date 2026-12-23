@@ -10,7 +10,7 @@ related:
   - /cli
 ---
 
-Each indexed Git or non-Git work tree requires either a `.codemap.toml` at its root (`codemap init`) or a local config at `.codemap/config.toml` (`codemap init --local`). If both exist, `.codemap.toml` takes precedence.
+Each indexed Git or non-Git work tree requires either a `.codemap.toml` at its root (`codemap init`) or a local config at `.codemap/config.toml` (`codemap init --local`). Use the private option for exploration and shared policy for team enforcement. If both exist, `.codemap.toml` takes precedence. Invalid shared policy fails even if the private file is valid. Run `codemap project --json` from a nested directory to see the effective `config_path` and `readiness_reason`. Missing policy produces setup guidance without initializing the project.
 
 ## Defaults and strict validation
 

@@ -1,18 +1,22 @@
 # ast-codemap
 
-`ast-codemap` is a Rust binary, `codemap`, that indexes a configured Git or non-Git work tree into SQLite and serves the index to coding agents through a CLI, an MCP stdio server and lifecycle hooks. The TypeScript in this repository is the docs site, the release script and the benchmarks.
+Keep repository analysis independent of each agent’s wire format. Changes to shared hook policy require coverage through each affected host.
 
 ## Checks
 
+Use npm in this checkout and in `schemas/`. Each owns a `package-lock.json`. Use pnpm only in workspaces that declare it, including the Grafana benchmark checkout and the separate `~/.claude` verification project. Run the host checks with `pnpm --dir ~/.claude verify project` and `pnpm --dir ~/.claude verify runtime`.
+
+The oracle, self-diagnostic and MCP Inspector checks use `target/release-verify/release/codemap` by default. The release verifier builds it from this checkout and checks its SHA-256 before and after the plugin and CLI tests. For a separate test build, point `CODEMAP_BIN` at its absolute path. The installed CLI can report the same version while implementing an older protocol.
+
 - Rust: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. One CLI integration test: `cargo test --test cli <test_name>`. Repository/policy checks: `cargo test -p xtask --locked`.
 - TypeScript and docs: `npm run lint`, `npm run typecheck`, `npm run format:check`, `npm run check:oxcgen`.
-- Python: `npm run check:ruff` (Ruff with `ruff.toml`, and `--ignore-noqa`) and `npm run check:pyright` (Pyright with `pyrightconfig.json`, after `npm run setup:pyright` builds `target/python/venv` from `scripts/oracle-requirements.txt` and fetches the pinned Hermes Agent source into `target/python/hermes-agent`, because upstream refuses a wheel build).
-- Dogfooding: `npm run dogfood:sync` (syncs the installed `codemap` binary and Claude Code, Codex, Antigravity, and Hermes plugins to the latest published `ast-codemap` and `oxcgen` releases; pass `-- --update-npm` to bump `oxcgen` in `package.json`).
+- Python: `npm run check:ruff` (Ruff with `ruff.toml`, and `--ignore-noqa`) and `npm run check:pyright` (Pyright with `pyrightconfig.json`, after `npm run setup:pyright` builds `target/python/venv` from `scripts/oracle-requirements.txt` and extracts the verified `agent` and `hermes_cli` packages into `target/python/hermes-imports`).
+- Codex uses the installed `oxcgen@oxcgen` plugin for verification. Confirm its hooks are enabled and trusted before relying on them. A duplicate project hook can run the checker twice. Use the locked Oxcgen 0.7.5 on Apple Silicon for local checks and CI. The CLI supports both Apple Silicon and Intel Macs.
 - Plugin manifests: `npm run check:repository` (each manifest against its schema in `schemas/manifests/` and `schemas/claude-code/`, the plugin copies, the unpinned local marketplace entries, and both `claude plugin validate` commands, as CI runs it) and `agy plugin validate antigravity/ast-codemap --strict`, which only a local run has; `npm run release:verify` runs both.
 - This repository's hooks (Claude Code, Antigravity, and git pre-commit/pre-push): `npm run check:hooks` (and `npm run hooks:install` to enable `.githooks/pre-commit` — which also enforces Blume docs and changelog freshness via `check:staged-docs`, `check:types-generated`, `docs_*`, and `blume doctor`/`validate`/`check` — and `.githooks/pre-push`).
 - Restricted syntax: `.oxlintrc.json` owns every rule supported natively by pure-Rust `oxlint`; `npm run check:restricted-syntax` (`cargo test -p xtask --locked -- js_ts_comments_and_restricted_syntax` using `oxc_parser`) enforces only the remaining syntax and directive rules proven absent from the pinned `oxlint` version ([ADR-0016](docs/adr/0016-restricted-syntax.md) records the rationale, and must be re-verified against `oxlint --rules --format=json` whenever `oxlint` is upgraded).
 - Comments: `npm run check:comments` (`cargo test -p xtask --locked -- rust_comments_stay_within_the_comment_budget js_ts_comments_and_restricted_syntax`). Rust files are held to `lint/comment-budget.json` (`CODEMAP_UPDATE_COMMENT_BUDGET=1` lowers Rust entries), and non-generated JS/TS files allow zero comments.
-- Release: unified single-step release via either direct-on-`master` `npm run release:ship -- <X.Y.Z>` (prepare -> commit -> clean verify -> atomic push -> publish verification -> `dogfood:sync`) or merging a prepared release PR to `master` (auto-triggering `.github/workflows/release.yml` on `Cargo.toml`/`plugin.json` pushes, creating the annotated tag via GitHub Git Data API after `preflight`/`test`/4x `build` pass, publishing everywhere, and letting `npm run release:cut` attach idempotently to verify and run `dogfood:sync`). Any directive to merge or ship a release runs end-to-end through verified publication and `dogfood:sync`, never stopping after the PR merge; never hand-push a release tag.
+- For an explicitly authorized release, follow [release policy](.claude/rules/release.md). Do not hand-push a tag. A review, audit or verification request does not authorize releasing or changing installed plugins.
 
 ## Before you touch a file
 

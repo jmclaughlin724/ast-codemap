@@ -50,6 +50,7 @@ impl std::fmt::Display for ShellProblem {
 
 #[derive(Default)]
 pub struct ShellAnalysis {
+    pub read_only: bool,
     pub targets: Vec<PathBuf>,
     pub removed_paths: Vec<PathBuf>,
     pub proposed_contents: Vec<(PathBuf, String)>,
@@ -2319,7 +2320,57 @@ fn walk_bash_command(
             redirects: &redirects,
             piped_stdin: outer.piped_stdin,
         };
-        return analyze_bash_command(&words, &call_outer, dir, &local_vars, depth, out);
+        let stdout = analyze_bash_command(&words, &call_outer, dir, &local_vars, depth, out)?;
+        if depth == 0
+            && node
+                .parent()
+                .is_some_and(|parent| parent.kind() == "program" && parent.named_child_count() == 1)
+            && node
+                .named_children(&mut node.walk())
+                .all(|child| match child.kind() {
+                    "command_name" => child
+                        .named_child(0)
+                        .is_some_and(|name| name.kind() == "word"),
+                    "word" | "raw_string" | "number" => true,
+                    _ => false,
+                })
+            && let Some(argv) = words
+                .iter()
+                .map(Option::as_deref)
+                .collect::<Option<Vec<_>>>()
+        {
+            out.read_only = match argv.as_slice() {
+                ["true" | ":"] | ["pwd"] | ["pwd", "-P" | "-L"] => true,
+                ["git", "status", args @ ..] | ["git", "-C", _, "status", args @ ..] => args
+                    .iter()
+                    .all(|arg| matches!(*arg, "-s" | "--short" | "--porcelain")),
+                ["git", "diff", args @ ..] | ["git", "-C", _, "diff", args @ ..] => {
+                    args.iter().take_while(|arg| **arg != "--").all(|arg| {
+                        !arg.starts_with('-')
+                            || arg
+                                .strip_prefix("-U")
+                                .or_else(|| arg.strip_prefix("--unified="))
+                                .is_some_and(|n| {
+                                    !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+                                })
+                            || matches!(
+                                *arg,
+                                "--stat"
+                                    | "--name-only"
+                                    | "--name-status"
+                                    | "--numstat"
+                                    | "--cached"
+                                    | "--staged"
+                                    | "--check"
+                                    | "--no-renames"
+                            )
+                    })
+                }
+                ["cat" | "echo" | "printf", ..] => stdout.is_some(),
+                _ => false,
+            };
+        }
+        return Ok(stdout);
     }
     Ok(None)
 }
@@ -2382,6 +2433,12 @@ fn collect_shell_write_analysis(
         piped_stdin: None,
     };
     walk_bash_node(root, command, &empty, &mut dir, &mut vars, depth, out)?;
+    if depth == 0 {
+        out.read_only &= out.problems.is_empty()
+            && out.targets.is_empty()
+            && out.staged.is_empty()
+            && out.removed_paths.is_empty();
+    }
     Ok(())
 }
 

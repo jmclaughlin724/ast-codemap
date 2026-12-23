@@ -340,11 +340,17 @@
         "cached_input_tokens": {
           "type": "number"
         },
+        "cli_version": {
+          "type": "string"
+        },
         "codemap": {
           "$ref": "#/definitions/CodemapBinary"
         },
         "codemap_tool_calls": {
           "type": "number"
+        },
+        "completed_at": {
+          "type": "string"
         },
         "conversation_id": {
           "type": "string"
@@ -385,14 +391,26 @@
         "recall_pct": {
           "type": ["number", "null"]
         },
+        "result_is_error": {
+          "type": "boolean"
+        },
+        "result_ms": {
+          "type": "number"
+        },
         "spillovers": {
           "type": "number"
+        },
+        "started_at": {
+          "type": "string"
         },
         "steps": {
           "items": {
             "$ref": "#/definitions/RunStep"
           },
           "type": "array"
+        },
+        "stream_closed_ms": {
+          "type": "number"
         },
         "task": {
           "$ref": "#/definitions/TaskId"

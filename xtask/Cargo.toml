@@ -3,7 +3,7 @@ name = "xtask"
 version = "0.0.0"
 publish = false
 edition = "2024"
-rust-version = "1.98.0"
+rust-version = "1.100.0"
 
 [dev-dependencies]
 anyhow = "1.0.105"
@@ -17,7 +17,6 @@ oxc = { version = "0.163", default-features = false, features = [
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-strum = { version = "0.28", features = ["derive"] }
 tempfile = "3.27"
 toml = "1.2"
 tree-sitter = "0.27"

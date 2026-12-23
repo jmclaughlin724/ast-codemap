@@ -269,10 +269,10 @@ fn rust_inline_ancestry(mut node: Node<'_>, src: &str) -> Vec<RustInlineMod> {
     mods
 }
 
-fn rust_in_test_mod(mut node: Node<'_>, src: &str) -> bool {
+fn rust_test_only(mut node: Node<'_>, src: &str) -> bool {
     while let Some(parent) = node.parent() {
-        if parent.kind() == "mod_item" {
-            let mut prev = parent.prev_named_sibling();
+        if matches!(parent.kind(), "source_file" | "declaration_list" | "block") {
+            let mut prev = node.prev_named_sibling();
             while let Some(sib) = prev {
                 match sib.kind() {
                     "attribute_item" => {
@@ -458,6 +458,7 @@ pub fn extract(
     let (tags_iter, _had_err) = worker
         .tags_ctx
         .generate_tags(tags_cfg, src.as_bytes(), None)?;
+    let mut public_functions = Vec::new();
     let mut by_name_span: HashMap<(usize, usize), (SymbolKind, Symbol, bool)> = HashMap::new();
     for tag_res in tags_iter {
         let tag = tag_res?;
@@ -516,7 +517,7 @@ pub fn extract(
             .unwrap_or_default()
             .trim()
             .to_string();
-        let test_only = lang == Lang::Rust && rust_in_test_mod(node, src);
+        let test_only = lang == Lang::Rust && rust_test_only(node, src);
         let sym = Symbol {
             name: name.to_string(),
             kind,
@@ -533,6 +534,23 @@ pub fn extract(
             ),
         };
         let include_in_skel = is_direct_declaration_member(lang, node) && !test_only;
+        if lang == Lang::Rust
+            && include_in_skel
+            && kind == SymbolKind::Function
+            && exported
+            && let Some(visibility) = node.named_child(0)
+            && visibility.kind() == "visibility_modifier"
+        {
+            let private_body = body_syntax.normalized_body_hash(
+                src,
+                visibility.end_byte()..tag.range.end,
+                tag.name_range.clone(),
+                kind,
+            );
+            if !private_body.is_empty() {
+                public_functions.push((name.to_string(), sym.line, private_body));
+            }
+        }
         let key = (tag.name_range.start, tag.name_range.end);
         let replace = match by_name_span.get(&key) {
             None => true,
@@ -651,6 +669,12 @@ pub fn extract(
         parsed: true,
         unparsed_reason: None,
         parse_errors: syntax_errors(root, &lines),
+        bindings: if lang == Lang::Rust {
+            crate::inventory::cohesion::Bindings::Rust { public_functions }
+        } else {
+            crate::inventory::cohesion::Bindings::SyntaxOnly
+        },
+        callable_variables: std::collections::BTreeSet::new(),
         has_tests,
         go_is_main,
         symbols,

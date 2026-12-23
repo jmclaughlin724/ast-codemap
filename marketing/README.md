@@ -1,4 +1,4 @@
-# `ast-codemap` Tier 1 & Tier 2 Launch Kit (`v0.5.5`)
+# `ast-codemap` Tier 1 & Tier 2 Launch Kit (`v0.5.6`)
 
 Everything needed to publish `ast-codemap` across **Tier 1 (Ecosystem Registries & Directories)** and **Tier 2 (High-Velocity Launch Channels)**. The copy in this kit states each benchmark claim without its figure and links to the live [benchmarks page](https://jmclaughlin724.github.io/ast-codemap/benchmarks), which reads every `grafana/grafana` and `microsoft/vscode` figure from the generated benchmark data.
 
@@ -24,7 +24,7 @@ npm run marketing:receipt -- --all-presets
 - `public/og/github-social-preview.png` (`1280×640`) — Upload in GitHub `Settings → General → Social preview`
 - `server.json` — Official MCP Registry manifest (`io.github.jmclaughlin724/ast-codemap`, synced by `npm run release:prepare`)
 - `glama.json` — Glama.ai MCP server ownership manifest
-- `scripts/install.sh` — Standalone SHA-256-verified binary installer for macOS and Linux (no Rust toolchain required)
+- `scripts/install.sh` — Standalone SHA-256-verified binary installer for Apple Silicon and Intel Macs (no Rust toolchain required)
 - `Cargo.toml` `[package.metadata.binstall]` — Prebuilt binary support for `cargo binstall ast-codemap`
 
 ### Tier 1 — Ecosystem Registries & Directories (`marketing/tier-1-registries/`)

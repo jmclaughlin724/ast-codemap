@@ -9,7 +9,7 @@ use codemap::render::FileContext;
 use codemap::render::Impact;
 use codemap::render::RepoMap;
 use codemap::render::SymbolHits;
-use std::path::Path;
+
 use std::process::Command;
 
 #[test]
@@ -374,7 +374,7 @@ fn rust_inline_mod_free_functions_are_functions_not_methods() -> Result<()> {
             );
         }
     }
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = std::env::current_dir()?;
     let self_out = Command::new(codemap_bin())
         .current_dir(repo_root)
         .args(["symbols", "lines_map_offsets", "--json"])

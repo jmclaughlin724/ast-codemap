@@ -37,6 +37,11 @@ export async function contextOf(root: string, path: string): Promise<FileContext
       `codemap context ${path} --json fails its output schema: ${ajv2020.errorsText(validateFileContext.errors)}`,
     );
   }
+  if (!context.coverage_complete) {
+    throw new Error(
+      `Incomplete context index coverage: ${context.index_notes.join(", ")} (${context.unparsed_count} unparsed, ${context.parse_error_count} parse errors)`,
+    );
+  }
   if (context.truncated) {
     throw new Error(`codemap context truncated its lists for ${path}`);
   }
@@ -55,6 +60,11 @@ export function ownershipOf(root: string): OwnershipOutput {
       `codemap owners --json fails its output schema: ${ajv2020.errorsText(validateOwnership.errors)}`,
     );
   }
+  if (!ownership.coverage_complete) {
+    throw new Error(
+      `Incomplete ownership index coverage: ${ownership.index_notes.join(", ")} (${ownership.unparsed_count} unparsed, ${ownership.parse_error_count} parse errors)`,
+    );
+  }
   if (ownership.truncated) {
     throw new Error("codemap owners truncated its lists");
   }
@@ -71,6 +81,11 @@ export function diagnosticsOf(root: string): DiagnosticsOutput {
   if (!validateDiagnostics(diagnostics)) {
     throw new Error(
       `codemap diagnostics --json fails its output schema: ${ajv2020.errorsText(validateDiagnostics.errors)}`,
+    );
+  }
+  if (!diagnostics.coverage_complete) {
+    throw new Error(
+      `Incomplete diagnostics index coverage: ${diagnostics.index_notes.join(", ")} (${diagnostics.unparsed_count} unparsed, ${diagnostics.parse_error_count} parse errors)`,
     );
   }
   if (diagnostics.truncated) {

@@ -14,5 +14,19 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "deny": [
+      "Read(/.env)",
+      "Read(/.env.local)",
+      "Read(/.envrc)",
+      "Read(/.env.*.local)",
+      "Read(/.env.production)",
+      "Bash(git reset --hard *)",
+      "Bash(git clean *)",
+      "Bash(cargo publish *)",
+      "Bash(gh pr merge *)",
+      "Bash(npm run release:ship *)"
+    ]
   }
 }

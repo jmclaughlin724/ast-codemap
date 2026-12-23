@@ -1,10 +1,12 @@
 #!/usr/bin/env oxnode
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { format } from "oxfmt";
-import { REPO_ROOT, readDocVariables } from "./generated-inputs.mts";
+import { REPO_ROOT, asRecord, readDocVariables } from "./generated-inputs.mts";
+import { HERMES_REVISION } from "./hermes-source.mts";
 
 if (!import.meta.filename.endsWith(".mts")) {
   throw new Error(
@@ -16,15 +18,7 @@ const DRAFT_07 = "http://json-schema.org/draft-07/schema#";
 const SCHEMAS_DIR = join(REPO_ROOT, "schemas");
 const MANIFESTS_DIR = join(SCHEMAS_DIR, "manifests");
 const AST_GREP_BIN = join(REPO_ROOT, "node_modules", ".bin", "ast-grep");
-const DEFAULT_HERMES_TAG = "v1.0.4";
 const DEFAULT_HYPERFINE_TAG = "v2.0.0";
-
-function asRecord(value: unknown): Map<string, unknown> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  return new Map(Object.entries(value));
-}
 
 function requireRecord(value: unknown, where: string): Map<string, unknown> {
   const rec = asRecord(value);
@@ -242,8 +236,7 @@ function assertExactKeys(
 }
 
 async function generateHermesUsageSchema(): Promise<void> {
-  const tag = process.env["HERMES_TAG"] ?? DEFAULT_HERMES_TAG;
-  const url = `https://raw.githubusercontent.com/NousResearch/hermes-agent/${tag}/hermes_cli/oneshot.py`;
+  const url = `https://raw.githubusercontent.com/NousResearch/hermes-agent/${HERMES_REVISION}/hermes_cli/oneshot.py`;
   const extracted = parseHermesOneshot(fetchText(url));
 
   const usageFieldTypes = new Map<string, unknown>([
@@ -350,6 +343,7 @@ async function generateHermesUsageSchema(): Promise<void> {
 }
 
 interface HermesToolsAndHooksAst {
+  callIds: string[];
   writeFileProps: string[];
   patchProps: string[];
   hasPatchV4aParam: boolean;
@@ -366,6 +360,7 @@ function parseHermesToolsAndHooks(
   terminalToolSrc: string,
   codeExecSrc: string,
   dispatchSrc: string,
+  contextSrc: string,
 ): HermesToolsAndHooksAst {
   const py = [
     "import ast, json, sys",
@@ -404,6 +399,8 @@ function parseHermesToolsAndHooks(
     "term_tree = ast.parse(payload['terminal'])",
     "code_tree = ast.parse(payload['code_exec'])",
     "disp_tree = ast.parse(payload['dispatch'])",
+    "identity = next(n for n in ast.parse(payload['context']).body if isinstance(n, ast.ClassDef) and n.name == 'CallHookKwargs')",
+    "call_ids = [n.target.id for n in identity.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and isinstance(n.annotation, ast.Name) and n.annotation.id == 'str']",
     "exec_props = []",
     "for node in code_tree.body:",
     "    if isinstance(node, ast.FunctionDef) and node.name == 'build_execute_code_schema':",
@@ -411,6 +408,7 @@ function parseHermesToolsAndHooks(
     "            if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Dict):",
     "                exec_props = prop_keys(sub.value)",
     "print(json.dumps({",
+    "    'callIds': call_ids,",
     "    'writeFileProps': prop_keys(find_assign_value(files_tree, 'WRITE_FILE_SCHEMA')),",
     "    'patchProps': prop_keys(find_assign_value(files_tree, 'PATCH_SCHEMA')),",
     "    'hasPatchV4aParam': find_assign_value(files_tree, '_PATCH_V4A_PARAM') is not None,",
@@ -428,6 +426,7 @@ function parseHermesToolsAndHooks(
       terminal: terminalToolSrc,
       code_exec: codeExecSrc,
       dispatch: dispatchSrc,
+      context: contextSrc,
     }),
     encoding: "utf8",
   });
@@ -437,6 +436,7 @@ function parseHermesToolsAndHooks(
     throw new Error("hermes AST: expected boolean hasPatchV4aParam");
   }
   return {
+    callIds: requireStringArray(rec.get("callIds"), "callIds"),
     writeFileProps: requireStringArray(rec.get("writeFileProps"), "writeFileProps"),
     patchProps: requireStringArray(rec.get("patchProps"), "patchProps"),
     hasPatchV4aParam,
@@ -464,15 +464,20 @@ function assertContainsAll(
 }
 
 async function generateHermesHooksSchema(): Promise<void> {
-  const tag = process.env["HERMES_TAG"] ?? DEFAULT_HERMES_TAG;
-  const base = `https://raw.githubusercontent.com/NousResearch/hermes-agent/${tag}`;
+  const base = `https://raw.githubusercontent.com/NousResearch/hermes-agent/${HERMES_REVISION}`;
   const ast = parseHermesToolsAndHooks(
     fetchText(`${base}/tools/builtin/files/tool.py`),
     fetchText(`${base}/tools/terminal_tool.py`),
     fetchText(`${base}/tools/code_execution_tool.py`),
     fetchText(`${base}/hermes_cli/plugins_dispatch.py`),
+    fetchText(`${base}/tools/context.py`),
   );
 
+  assertContainsAll(
+    ast.callIds,
+    ["session_id", "task_id", "tool_call_id"],
+    "hermes CallHookKwargs",
+  );
   assertContainsAll(ast.writeFileProps, ["path", "content"], "hermes WRITE_FILE_SCHEMA");
   assertContainsAll(
     ast.patchProps,
@@ -580,8 +585,9 @@ async function generateHermesHooksSchema(): Promise<void> {
         required: ["cwd", "tool_name", "args"],
         properties: {
           cwd: { type: "string" },
-          session_id: { type: "string" },
-          task_id: { type: "string" },
+          ...Object.fromEntries(
+            ast.callIds.map((key) => [key, Object.fromEntries([["type", "string"]])]),
+          ),
           tool_name: { type: "string" },
           args: { type: "object", additionalProperties: true },
         },
@@ -605,8 +611,9 @@ async function generateHermesHooksSchema(): Promise<void> {
         required: ["cwd", "tool_name", "args"],
         properties: {
           cwd: { type: "string" },
-          session_id: { type: "string" },
-          task_id: { type: "string" },
+          ...Object.fromEntries(
+            ast.callIds.map((key) => [key, Object.fromEntries([["type", "string"]])]),
+          ),
           tool_name: { type: "string" },
           args: { type: "object", additionalProperties: true },
           result: { type: "string" },
@@ -1006,11 +1013,130 @@ async function generateHyperfineExportSchema(): Promise<void> {
   });
 }
 
-await generateOxcgenInspectSchema();
-await generateHermesUsageSchema();
-await generateHermesHooksSchema();
-await generateCodexMarketplaceListSchema();
-await generateHyperfineExportSchema();
-console.log(
-  "✓ Generated 5 upstream schemas (oxcgen-inspect, hermes-usage, hermes-hooks, codex-marketplace-list, hyperfine-export)",
-);
+function rustDeclaration(
+  input: string,
+  kind: "struct_item" | "function_item" | "const_item",
+  name: string,
+) {
+  const pattern =
+    kind === "struct_item" ? { context: `struct ${name} {}`, selector: "type_identifier" } : name;
+  const rule = JSON.stringify({
+    id: "oxcgen-owner",
+    language: "Rust",
+    rule: { kind, has: { field: "name", pattern } },
+  });
+  const raw = execFileSync(AST_GREP_BIN, ["scan", "--inline-rules", rule, "--stdin", "--json"], {
+    input,
+    encoding: "utf8",
+  });
+  const matches: unknown = JSON.parse(raw);
+  if (!Array.isArray(matches) || matches.length !== 1)
+    throw new Error(`Expected one ${name} declaration`);
+  const text = requireString(requireRecord(matches[0], name).get("text"), name);
+  const start = input.indexOf(text);
+  if (start < 0 || start !== input.lastIndexOf(text)) throw new Error(`Ambiguous ${name} source`);
+  return { start, end: start + text.length };
+}
+
+function generateOxcgenPatch(): void {
+  const version = readDocVariables().oxcgen_version;
+  const cwd = process.env["OXCGEN_REPO"] ?? resolve(REPO_ROOT, "../oxcgen");
+  const revision = execFileSync(
+    "git",
+    ["rev-parse", "--verify", `refs/tags/v${version}^{commit}`],
+    { cwd, encoding: "utf8" },
+  ).trim();
+  const patch = execFileSync("git", ["show", `${revision}:crates/oxcgen-vfs/src/patch.rs`], {
+    cwd,
+    encoding: "utf8",
+  });
+  const license = execFileSync("git", ["show", `${revision}:LICENSE`], { cwd, encoding: "utf8" });
+  const project = execFileSync("git", ["show", `${revision}:crates/oxcgen-engine/src/project.rs`], {
+    cwd,
+    encoding: "utf8",
+  });
+  const end = rustDeclaration(patch, "function_item", "fuzzy_find_and_replace_lf").end;
+  const first = rustDeclaration(project, "function_item", "deserialize_present_option").start;
+  const last = rustDeclaration(project, "struct_item", "PublishRequest").end;
+  const broker = execFileSync("git", ["show", `${revision}:crates/oxcgen-cli/src/broker.rs`], {
+    cwd,
+    encoding: "utf8",
+  });
+  const vfs = execFileSync("git", ["show", `${revision}:crates/oxcgen-vfs/src/lib.rs`], {
+    cwd,
+    encoding: "utf8",
+  });
+  const publication = execFileSync(
+    "git",
+    ["show", `${revision}:crates/oxcgen-vfs/src/publication.rs`],
+    { cwd, encoding: "utf8" },
+  );
+  const config = execFileSync("git", ["show", `${revision}:crates/oxcgen-engine/src/config.rs`], {
+    cwd,
+    encoding: "utf8",
+  });
+  const envelope = broker.slice(
+    rustDeclaration(broker, "struct_item", "GenerateParams").end,
+    rustDeclaration(broker, "struct_item", "PublishParams").end,
+  );
+  const pathSource = vfs.slice(
+    rustDeclaration(vfs, "function_item", "normalize_canonical_spelling").start,
+    rustDeclaration(vfs, "function_item", "confined_path").end,
+  );
+  const imports = JSON.stringify({
+    id: "oxcgen-module",
+    language: "Rust",
+    rule: {
+      any: [{ pattern: "tsrs_core::$MODULE::$FUNC" }, { pattern: "tsrs_vfs::$MODULE::$FUNC" }],
+    },
+    fix: "$MODULE::$FUNC",
+  });
+  const paths = execFileSync(AST_GREP_BIN, ["scan", "--inline-rules", imports, "--stdin", "-U"], {
+    input: pathSource,
+    encoding: "utf8",
+  }).trimEnd();
+  const hash = rustDeclaration(vfs, "function_item", "is_sha256_hex");
+  const expected = rustDeclaration(publication, "function_item", "normalize_expected_map");
+  const reserved = config.slice(
+    rustDeclaration(config, "const_item", "OXCGEN_CONFIG_FILES").start,
+    rustDeclaration(config, "const_item", "RESERVED_LAUNCHERS").end,
+  );
+  if (last <= first || !license.trim() || !paths || !envelope || !reserved)
+    throw new Error("Invalid oxcgen patch input");
+  const source =
+    [
+      patch.slice(0, end),
+      project.slice(first, last),
+      envelope,
+      paths,
+      vfs.slice(hash.start, hash.end),
+      publication
+        .slice(expected.start, expected.end)
+        .replace("crate::protected_path", "protected_path"),
+      reserved,
+    ].join("\n\n") + "\n";
+  const digest = createHash("sha256").update(source).digest("hex");
+  writeFileSync(
+    join(SCHEMAS_DIR, "oxcgen-patch.upstream"),
+    `${version} ${revision} ${digest}\n${source}`,
+  );
+  writeFileSync(join(REPO_ROOT, "LICENSE-oxcgen"), license);
+}
+
+if (process.argv.length === 2) {
+  await Promise.all([
+    generateOxcgenInspectSchema(),
+    generateHermesUsageSchema(),
+    generateHermesHooksSchema(),
+    generateCodexMarketplaceListSchema(),
+    generateHyperfineExportSchema(),
+  ]);
+  console.log("✓ Generated 5 upstream schemas");
+} else if (process.argv.length === 3 && process.argv[2] === "hermes-hooks") {
+  await generateHermesHooksSchema();
+  console.log("✓ Generated hermes-hooks.schema.json");
+} else {
+  if (process.argv.length !== 3 || process.argv[2] !== "oxcgen-patch")
+    throw new Error("Usage: generate-upstream-schemas.mts [hermes-hooks|oxcgen-patch]");
+  generateOxcgenPatch();
+}

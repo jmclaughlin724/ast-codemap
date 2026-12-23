@@ -26,6 +26,10 @@ import {
 } from "./validators.mts";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "..");
+export const SOURCE_BIN =
+  process.env["CODEMAP_BIN"] ?? join(REPO_ROOT, "target", "release", "codemap");
+export const VERIFICATION_TARGET = join(REPO_ROOT, "target", "release-verify");
+export const VERIFICATION_BIN = join(VERIFICATION_TARGET, "release", "codemap");
 export const GRAFANA_CORPUS = join(REPO_ROOT, "target", "bench", "grafana");
 export const VSCODE_CORPUS = join(REPO_ROOT, "target", "bench", "vscode");
 export const VSCODE_REPO = "microsoft/vscode";
@@ -42,6 +46,13 @@ export const FONT_FAMILIES: GoogleFontFamily[] = [
 ];
 export const DISPLAY = '"Hanken Grotesk"';
 export const MONO = '"IBM Plex Mono"';
+
+export function asRecord(value: unknown): Map<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  return new Map(Object.entries(value));
+}
 
 export function readPluginVersion(): string {
   return pluginIdentity(JSON.parse(readFileSync(join(REPO_ROOT, "plugin.json"), "utf8"))).version;
@@ -261,7 +272,7 @@ export function readBenchReport(): BenchReport {
   return report;
 }
 
-function fileSha256(path: string): string {
+export function fileSha256(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 

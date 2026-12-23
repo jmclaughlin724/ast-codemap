@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -7,6 +7,7 @@ use std::{
 use anyhow::{Context, Result, anyhow};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tower_lsp_server::gen_lsp_types::Diagnostic;
 
 use crate::{
@@ -16,7 +17,7 @@ use crate::{
     owners::LOCATIONS,
     project,
     render::{self, BatchContext, Ctx},
-    repo::{CONFIG_FILE, Config, Repo},
+    repo::{Config, Repo},
     store::{Store, get_meta},
 };
 
@@ -48,15 +49,7 @@ pub struct CheckReport {
 
 impl std::fmt::Display for CheckReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.ok {
-            writeln!(
-                f,
-                "codemap check: ok ({} checked)",
-                self.checked_paths.len()
-            )
-        } else {
-            writeln!(f, "{}", self.summary)
-        }
+        writeln!(f, "{}", self.summary)
     }
 }
 
@@ -224,6 +217,12 @@ fn format_divert_context(findings: &[ProposedFinding]) -> Option<String> {
                     finding.path, finding.line
                 ));
             }
+            FindingKind::TypeAssertion { .. } => {}
+            FindingKind::Alias { owners, .. } => {
+                for owner in owners {
+                    lines.push(format!("- {}", format_owner_related(owner)));
+                }
+            }
             FindingKind::ReExport {
                 name,
                 specifier,
@@ -340,7 +339,7 @@ pub fn pre_edit_notes_batch(
     let mut rels = Vec::new();
     let mut seen_rels = BTreeSet::new();
     for file in files {
-        if let Some(rel) = repo.relative_or_uncreated(file)
+        if let Some(rel) = repo.relative_or_uncreated(file)?
             && seen_rels.insert(rel.clone())
         {
             rels.push(rel);
@@ -502,7 +501,7 @@ pub fn evaluate_pre_edit(
                 msg,
                 Vec::new(),
                 Some(serde_json::json!({
-                    "path": repo.relative_or_uncreated(&path_rel).unwrap_or_else(|| path_rel.display().to_string()),
+                    "path": repo.relative_or_uncreated(&path_rel)?.unwrap_or_else(|| path_rel.display().to_string()),
                 })),
             ));
         }
@@ -518,7 +517,7 @@ pub fn evaluate_pre_edit(
             && let Err(e) = Config::parse(file, text)
         {
             let label = repo
-                .relative_or_uncreated(file)
+                .relative_or_uncreated(file)?
                 .unwrap_or_else(|| file.display().to_string());
             let reason = format!("codemap: proposed {label} is invalid: {e:#}");
             let diag = build_diagnostic(
@@ -537,18 +536,20 @@ pub fn evaluate_pre_edit(
         }
     }
 
-    if !readonly && (!intent.proposed_contents.is_empty() || !intent.targets.is_empty()) {
+    let mut reviews = Vec::new();
+    let proposal = !intent.proposed_contents.is_empty() || !intent.removed_paths.is_empty();
+    if !readonly && !intent.read_only {
         inventory::sync(repo, store, ex)?;
     }
 
-    if !intent.proposed_contents.is_empty() {
+    if proposal {
         let proposed_bytes: Vec<(PathBuf, Vec<u8>)> = intent
             .proposed_contents
             .iter()
             .filter(|(p, _)| !is_config_file(p))
             .map(|(p, text)| (p.clone(), text.as_bytes().to_vec()))
             .collect();
-        if !proposed_bytes.is_empty() {
+        if !proposed_bytes.is_empty() || !intent.removed_paths.is_empty() {
             let analysis = inventory::analyze_proposed_edits(
                 repo,
                 store,
@@ -556,6 +557,7 @@ pub fn evaluate_pre_edit(
                 &proposed_bytes,
                 &intent.removed_paths,
             )?;
+            reviews = analysis.reviews;
             if !analysis.findings.is_empty() {
                 let diagnostics = findings_to_lsp_diagnostics(
                     repo,
@@ -582,7 +584,8 @@ pub fn evaluate_pre_edit(
         });
     }
 
-    let notes = pre_edit_notes_batch(repo, store, session_id, &intent.targets, readonly)?;
+    let mut notes = pre_edit_notes_batch(repo, store, session_id, &intent.targets, readonly)?;
+    notes.extend(reviews);
     let context = (!notes.is_empty()).then(|| bounded_text(&notes.join("\n"), CONTEXT_LIMIT));
     Ok(PreEditOutcome {
         deny_reason: None,
@@ -595,67 +598,127 @@ pub fn evaluate_post_edit(
     repo: &Repo,
     store: &mut Store,
     ex: &Extractors,
-    explicit_targets: &[PathBuf],
+    intent: &WriteIntent,
+    (agent, session_id, tool_id): (HookAgent, &str, &str),
+    inspect_unnamed: bool,
 ) -> Result<PostEditOutcome> {
     let mut named = BTreeSet::new();
-    for file in explicit_targets {
-        if let Some(rel) = repo.relative_or_uncreated(file) {
+    for file in &intent.targets {
+        if let Some(rel) = repo.relative_or_uncreated(file)? {
             named.insert(rel);
         }
     }
-    let (_, _, synced_changed, baseline) = inventory::sync_tracking_changes(repo, store, ex)?;
-    let pending = inventory::pending_findings(store.conn())?;
-    let compared_rels: BTreeSet<String> = named.iter().chain(&synced_changed).cloned().collect();
-    let inspect_list: Vec<String> = compared_rels
-        .iter()
-        .chain(pending.keys())
-        .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let after = inventory::analyze_working_tree_paths(repo, store, ex, &inspect_list)?;
-
+    if !inspect_unnamed && named.is_empty() {
+        return Ok(PostEditOutcome {
+            block_reason: None,
+            diagnostics: Vec::new(),
+        });
+    }
+    let lock = inventory::acquire_sync_lock(repo)?;
+    inventory::sync_tracking_changes(repo, store, ex, &lock, named.clone())?;
+    let mut pending = inventory::pending_findings(store.conn())?;
+    let mut receipts = BTreeMap::new();
+    crate::store::load_finding_receipts(store.conn(), &mut receipts)?;
+    receipts.retain(|path, _| pending.contains_key(path));
+    let session = serde_json::to_string(&(agent, session_id))?;
+    let mut expected = HashMap::new();
+    for (file, content) in &intent.proposed_contents {
+        if let Some(path) = repo.relative_or_uncreated(file)? {
+            expected.insert(path, <[u8; 32]>::from(Sha256::digest(content.as_bytes())));
+        }
+    }
+    let mut ambiguous = false;
+    let mut conflict = false;
+    let mut inspect_list: Vec<String> = named.iter().cloned().collect();
+    inspect_list.extend(
+        pending
+            .keys()
+            .filter(|path| {
+                receipts
+                    .get(*path)
+                    .map_or(inspect_unnamed, |(_, writer, _)| writer == &session)
+            })
+            .cloned(),
+    );
+    let after = inventory::analyze_working_tree_paths(repo, store.conn(), ex, &inspect_list)?;
     let mut filtered = Vec::new();
-    let mut compared = Vec::new();
+    let mut verified = HashMap::new();
     for finding in after {
-        let always_reported = named.contains(&finding.path)
+        let direct = named.contains(&finding.path);
+        let always_reported = direct
             && matches!(
                 finding.kind,
-                FindingKind::ReExport { .. }
+                FindingKind::Alias { .. }
+                    | FindingKind::TypeAssertion { .. }
+                    | FindingKind::ReExport { .. }
                     | FindingKind::GlobImport { .. }
                     | FindingKind::IndirectImport { .. }
                     | FindingKind::PassThroughWrapper { .. }
             );
-        let queued = pending
-            .get(&finding.path)
-            .is_some_and(|identities| identities.contains(&finding.identity()));
-        if always_reported || queued {
-            filtered.push(finding);
-        } else if compared_rels.contains(&finding.path)
-            || matches!(
-                &finding.kind,
-                FindingKind::Boundary { chain, .. }
-                    if chain.iter().any(|hop| compared_rels.contains(hop))
-            )
+        let chain = match &finding.kind {
+            FindingKind::Boundary { chain, .. } => chain.as_slice(),
+            FindingKind::Cycle { cycle } => cycle.as_slice(),
+            _ => &[],
+        };
+        let id = finding.identity();
+        let origin = std::iter::once(&finding.path)
+            .chain(chain)
+            .find(|path| pending.get(*path).is_some_and(|ids| ids.contains(&id)));
+        if let Some(path) = origin
+            && let Some(ids) = pending.get_mut(path)
+            && let Some(index) = ids.iter().position(|item| *item == id)
         {
-            compared.push(finding);
+            ids.swap_remove(index);
+            if !named.contains(path)
+                && !inspect_unnamed
+                && !receipts
+                    .get(path)
+                    .is_some_and(|(_, writer, _)| writer == &session)
+            {
+                continue;
+            }
+            let digest = match verified.entry(path.clone()) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let bytes = std::fs::read(repo.root.join(path))?;
+                    let indexed: Vec<u8> = store.conn().query_row(
+                        "SELECT hash FROM files WHERE path = ?1",
+                        [path],
+                        |row| row.get(0),
+                    )?;
+                    if blake3::hash(&bytes).as_bytes() != indexed.as_slice() {
+                        anyhow::bail!("file changed during post-edit verification: {path}");
+                    }
+                    entry.insert(<[u8; 32]>::from(Sha256::digest(bytes)))
+                }
+            };
+            if expected.get(path).is_some_and(|hash| hash != digest) {
+                conflict = true;
+                continue;
+            }
+            if let Some((sha, writer, _)) = receipts.get(path) {
+                if sha != digest {
+                    anyhow::bail!("stale post-edit receipt for {path}");
+                }
+                if writer != &session && !named.contains(path) && !always_reported {
+                    continue;
+                }
+            } else if named.contains(path)
+                && expected.contains_key(path)
+                && !session_id.trim().is_empty()
+                && !tool_id.trim().is_empty()
+            {
+                receipts.insert(path.clone(), (*digest, session.clone(), tool_id.into()));
+            } else {
+                ambiguous = true;
+            }
+            filtered.push(finding);
+        } else if always_reported {
+            filtered.push(finding);
         }
     }
-    if !compared.is_empty() {
-        let compared_paths: Vec<String> = compared
-            .iter()
-            .map(|finding| finding.path.clone())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let before = inventory::analyze_working_tree_paths(repo, &baseline, ex, &compared_paths)?;
-        filtered.extend(inventory::introduced_findings(before, compared));
-    }
-    if !pending.is_empty() {
-        inventory::drain_pending_findings(store, &pending)?;
-    }
 
-    if filtered.is_empty() {
+    if filtered.is_empty() && !conflict {
         return Ok(PostEditOutcome {
             block_reason: None,
             diagnostics: Vec::new(),
@@ -664,13 +727,32 @@ pub fn evaluate_post_edit(
 
     let empty_texts = HashMap::new();
     let diagnostics = findings_to_lsp_diagnostics(repo, &filtered, &empty_texts)?;
-    let summary =
-        format_findings_summary("codemap post-edit verification found problems:", &filtered);
+    let summary = format_findings_summary(
+        if conflict {
+            "codemap cannot attribute the current bytes to this operation. The content changed before verification. Findings remain pending."
+        } else if ambiguous {
+            "codemap cannot attribute this opaque operation to a verified path. Unclaimed findings remain pending:"
+        } else {
+            "codemap post-edit verification found problems:"
+        },
+        &filtered,
+    );
     let divert = format_divert_context(&filtered);
     let combined = match divert {
         Some(extra) => bounded_text(&format!("{summary}\n{extra}"), CONTEXT_LIMIT),
         None => summary,
     };
+    store.write(|tx| {
+        let mut current = BTreeMap::new();
+        crate::store::load_finding_receipts(tx, &mut current)?;
+        if current
+            .iter()
+            .any(|(path, receipt)| receipts.get(path) != Some(receipt))
+        {
+            anyhow::bail!("finding receipts changed during post-edit verification");
+        }
+        crate::store::save_finding_receipts(tx, &receipts)
+    })?;
     Ok(PostEditOutcome {
         block_reason: Some(combined),
         diagnostics,
@@ -713,7 +795,7 @@ pub fn referenced_repo_files(repo: &Repo, store: &Store, prompt: &str) -> Result
         } else {
             repo.root.join(cleaned)
         };
-        let Some(rel) = repo.relative(&abs) else {
+        let Some(rel) = repo.relative(&abs)? else {
             continue;
         };
         let indexed: bool =
@@ -886,7 +968,9 @@ pub fn evaluate_non_write_pre_tool(
             let focus: Vec<String> = decoded
                 .path
                 .as_deref()
-                .and_then(|p| repo.relative(Path::new(p)))
+                .map(|p| repo.relative(Path::new(p)))
+                .transpose()?
+                .flatten()
                 .into_iter()
                 .collect();
             let ctx = Ctx { repo, store };
@@ -975,7 +1059,9 @@ pub fn evaluate_non_write_pre_tool(
                 let focus: Vec<String> = decoded
                     .path
                     .as_deref()
-                    .and_then(|p| repo.relative(Path::new(p)))
+                    .map(|p| repo.relative(Path::new(p)))
+                    .transpose()?
+                    .flatten()
                     .into_iter()
                     .collect();
                 let ctx = Ctx { repo, store };
@@ -1217,11 +1303,11 @@ pub fn session_start_summary(
     };
     let tool_surface = match agent {
         HookAgent::Hermes => format!(
-            "Prefer the native ast-codemap tools (codemap_repo_map, codemap_file_context, codemap_impact, codemap_symbol_search, codemap_ownership, codemap_diagnostics, codemap_project_info, codemap_check_edits; repo defaults to the active workspace {:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `codemap_impact` before editing a depended-on file. Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `codemap_symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and any response with `truncated: false` is complete and verified — do not cross-check it with {crosscheck_tools}; {type_fallback}.",
+            "Prefer the native ast-codemap tools (codemap_repo_map, codemap_file_context, codemap_impact, codemap_symbol_search, codemap_ownership, codemap_diagnostics, codemap_project_info, codemap_check_edits; repo defaults to the active workspace {:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `codemap_impact` before editing a depended-on file. Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `codemap_symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and reports output truncation separately from index coverage. Follow next_cursor and check coverage_complete and diagnostics before concluding absence. Avoid redundant {crosscheck_tools} and {type_fallback}.",
             repo.root.display().to_string()
         ),
         HookAgent::Claude | HookAgent::Codex | HookAgent::Antigravity => format!(
-            "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}), check_edits({{proposed_files?,paths?,repo?}}). Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and any response with `truncated: false` is complete and verified — do not cross-check it with {crosscheck_tools}; {type_fallback}.",
+            "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}), check_edits({{proposed_files?,paths?,repo?}}). Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and reports output truncation separately from index coverage. Follow next_cursor and check coverage_complete and diagnostics before concluding absence. Avoid redundant {crosscheck_tools} and {type_fallback}.",
             repo.root.display().to_string()
         ),
     };
@@ -1270,11 +1356,7 @@ pub fn watch_paths_for_repo(repo: &Repo, scan: &inventory::Scan) -> Vec<String> 
     if let Some(git_dir) = &repo.git_dir {
         watch.push(git_dir.join("HEAD").display().to_string());
     }
-    if let Some(cfg) = Config::find_path(&repo.root) {
-        watch.push(cfg.display().to_string());
-    } else {
-        watch.push(repo.root.join(CONFIG_FILE).display().to_string());
-    }
+    watch.push(repo.config.source_path.display().to_string());
     for rel in LOCATIONS.iter().chain([".gitattributes"].iter()) {
         let p = repo.root.join(rel);
         if p.is_file() {
@@ -1296,7 +1378,7 @@ fn validated_check_path(repo: &Repo, raw: &Path) -> Result<String> {
     } else {
         repo.root.join(raw)
     };
-    repo.relative_or_uncreated(&abs).ok_or_else(|| {
+    repo.relative_or_uncreated(&abs)?.ok_or_else(|| {
         anyhow!(
             "{} is outside repository {}",
             abs.display(),
@@ -1305,19 +1387,70 @@ fn validated_check_path(repo: &Repo, raw: &Path) -> Result<String> {
     })
 }
 
+#[derive(Debug, serde::Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum ProposedFileArg {
+    Write { path: String, content: String },
+    Delete { path: String, content: () },
+}
+
 pub fn check_edits_report(
     repo: &Repo,
-    store: &mut Store,
+    store: &Store,
     ex: &Extractors,
-    proposed: &[(PathBuf, Vec<u8>)],
+    proposed: Vec<ProposedFileArg>,
     paths: &[String],
 ) -> Result<CheckReport> {
     if !proposed.is_empty() {
-        let checked_paths: Vec<String> = proposed
-            .iter()
-            .map(|(path, _)| validated_check_path(repo, path))
-            .collect::<Result<_>>()?;
-        let analysis = inventory::analyze_proposed_edits(repo, store, ex, proposed, &[])?;
+        if !paths.is_empty() {
+            anyhow::bail!("choose either proposed files or working-tree paths");
+        }
+        let mut checked_paths = Vec::with_capacity(proposed.len());
+        let mut seen = BTreeSet::new();
+        let mut writes = Vec::new();
+        let mut removed = Vec::new();
+        for item in proposed {
+            let (path, content) = match item {
+                ProposedFileArg::Write { path, content } => (path, Some(content)),
+                ProposedFileArg::Delete { path, .. } => (path, None),
+            };
+            if path.is_empty() || path.ends_with('/') || path.contains('\0') {
+                anyhow::bail!("invalid file path {path:?}");
+            }
+            let rel = validated_check_path(repo, Path::new(&path))?;
+            let abs = repo.root.join(&rel);
+            if !seen.insert(abs.clone()) {
+                anyhow::bail!("duplicate proposed path: {rel}");
+            }
+            if repo.root.join(&path) != abs {
+                anyhow::bail!("redirected proposed path: {path}");
+            }
+            for parent in Path::new(&rel).ancestors().skip(1) {
+                match std::fs::symlink_metadata(repo.root.join(parent)) {
+                    Ok(meta) if !meta.is_dir() => anyhow::bail!("invalid parent of {rel}"),
+                    Ok(_) => break,
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e).with_context(|| format!("checking parent of {rel}")),
+                }
+            }
+            match std::fs::symlink_metadata(&abs) {
+                Ok(meta) if !meta.is_file() => anyhow::bail!("not a regular file: {rel}"),
+                Ok(_) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound && content.is_some() => {}
+                Err(e) => return Err(e).with_context(|| format!("checking proposed path {rel}")),
+            }
+            match content {
+                Some(text) => writes.push((abs, text.into_bytes())),
+                None => removed.push(abs),
+            }
+            checked_paths.push(rel);
+        }
+        for path in &seen {
+            if path.ancestors().skip(1).any(|p| seen.contains(p)) {
+                anyhow::bail!("proposed file collides with parent: {}", path.display());
+            }
+        }
+        let analysis = inventory::analyze_proposed_edits(repo, store, ex, &writes, &removed)?;
         let diagnostics =
             findings_to_lsp_diagnostics(repo, &analysis.findings, &analysis.proposed_texts)?;
         let ok = analysis.findings.is_empty();
@@ -1330,6 +1463,10 @@ pub fn check_edits_report(
                 None => base,
             }
         };
+        let summary = std::iter::once(summary)
+            .chain(analysis.reviews)
+            .collect::<Vec<_>>()
+            .join("\n");
         return Ok(CheckReport {
             ok,
             checked_paths,
@@ -1353,7 +1490,7 @@ pub fn check_edits_report(
             .map(|path| validated_check_path(repo, Path::new(path)))
             .collect::<Result<_>>()?
     };
-    let findings = inventory::analyze_working_tree_paths(repo, store, ex, &check_paths)?;
+    let findings = inventory::analyze_working_tree_paths(repo, store.conn(), ex, &check_paths)?;
     let empty_texts = HashMap::new();
     let diagnostics = findings_to_lsp_diagnostics(repo, &findings, &empty_texts)?;
     let ok = findings.is_empty();
@@ -1366,6 +1503,15 @@ pub fn check_edits_report(
             None => base,
         }
     };
+    let summary = std::iter::once(summary)
+        .chain(inventory::cohesion::indexed_reviews(
+            repo,
+            store.conn(),
+            ex,
+            &check_paths,
+        )?)
+        .collect::<Vec<_>>()
+        .join("\n");
     Ok(CheckReport {
         ok,
         checked_paths: check_paths,

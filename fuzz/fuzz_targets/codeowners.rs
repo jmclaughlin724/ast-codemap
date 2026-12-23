@@ -16,6 +16,6 @@ const PATHS: [&str; 7] = [
 fuzz_target!(|text: &str| {
     let owners = CodeOwners::parse("CODEOWNERS", text);
     for path in PATHS {
-        let _ = owners.owners_of(path);
+        std::hint::black_box(owners.owners_of(path));
     }
 });

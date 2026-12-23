@@ -34,7 +34,10 @@ fn git_line(dir: &Path, args: &[&str]) -> Result<String> {
 }
 
 pub fn grafana_corpus() -> Result<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench/grafana");
+    let dir = std::env::var_os("CODEMAP_BENCH_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench"))
+        .join("grafana");
     if !dir.join(".git").is_dir() {
         std::fs::create_dir_all(&dir)?;
         git(&dir, &["init", "-q"])?;
@@ -80,7 +83,10 @@ pub fn grafana_corpus() -> Result<PathBuf> {
 }
 
 pub fn history_fixture() -> Result<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench/history-fixture");
+    let dir = std::env::var_os("CODEMAP_BENCH_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench"))
+        .join("history-fixture");
     if !dir.join(".git").is_dir() {
         std::fs::create_dir_all(&dir)?;
         git(&dir, &["init", "-q", "-b", "main"])?;

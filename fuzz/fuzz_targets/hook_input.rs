@@ -64,13 +64,22 @@ fn work_in_scratch_repository() {
     });
 }
 
-fuzz_target!(|data: &[u8]| {
+fuzz_target!(|data: &[u8]| -> libfuzzer_sys::Corpus {
     work_in_scratch_repository();
     let Some((&selector, mut input)) = data.split_first() else {
-        return;
+        return libfuzzer_sys::Corpus::Reject;
     };
     let agent = AGENTS[usize::from(selector) % AGENTS.len()];
     let action = ACTIONS[usize::from(selector) / AGENTS.len() % ACTIONS.len()];
     let mut output = Vec::new();
-    let _ = hooks::run(agent, action, &mut input, &mut output);
+    match hooks::run(agent, action, &mut input, &mut output) {
+        Ok(_) => libfuzzer_sys::Corpus::Keep,
+        Err(error) => {
+            if let Some(io) = error.downcast_ref::<std::io::Error>() {
+                common::or_exit(Err::<(), _>(io), "running the fuzz hook");
+            }
+            std::hint::black_box(error);
+            libfuzzer_sys::Corpus::Reject
+        }
+    }
 });

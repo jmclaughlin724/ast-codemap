@@ -373,21 +373,6 @@ fn docs_reference_is_current() -> Result<()> {
             &hook_rows,
         ),
     });
-    let kinds = |load_time: bool| {
-        <codemap::store::ImportKind as strum::IntoEnumIterator>::iter()
-            .filter(|kind| kind.is_load_time() == load_time)
-            .map(|kind| format!("`{kind}`"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    expected.push(Generated {
-        path: dir.join("_edge-kinds.md"),
-        text: format!(
-            "An edge's `kind` is one of these. Load-time kinds, which can form an import cycle: {}. Other kinds, which cannot: {}.\n",
-            kinds(true),
-            kinds(false)
-        ),
-    });
     let update = std::env::var_os("CODEMAP_UPDATE_DOCS").is_some();
     let mut stale = Vec::new();
     for g in &expected {

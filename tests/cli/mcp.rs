@@ -24,13 +24,14 @@ use std::process::Command;
 use std::process::Stdio;
 
 #[test]
-fn mcp_server_lists_read_only_tools_and_returns_structured_content() -> Result<()> {
+fn mcp_server_lists_method_specific_annotations_and_returns_structured_content() -> Result<()> {
     let f = typescript()?;
     let nowhere_args: JsonObject =
         serde_json::from_value(serde_json::to_value(codemap::mcp::PathArgs {
             path: "src/nowhere.ts".to_string(),
             repo: None,
             max_chars: None,
+            cursor: None,
         })?)?;
     let responses = mcp_exchange(
         &f,
@@ -84,8 +85,26 @@ fn mcp_server_lists_read_only_tools_and_returns_structured_content() -> Result<(
         bail!("unexpected tool names: {names:?}");
     }
     for t in &list.tools {
-        if t.annotations.as_ref().and_then(|a| a.read_only_hint) != Some(true) {
-            bail!("{} missing readOnlyHint=true", t.name);
+        let annotations = t
+            .annotations
+            .as_ref()
+            .ok_or_else(|| anyhow!("missing hints for {}", t.name))?;
+        let expected = match t.name.as_ref() {
+            "hook_evaluate" => (Some(false), Some(true), Some(false), Some(false)),
+            "check_edits" | "diagnostics" | "file_context" | "impact" | "ownership"
+            | "project_info" | "repo_map" | "symbol_search" => {
+                (Some(true), None, None, Some(false))
+            }
+            other => bail!("unclassified tool {other}"),
+        };
+        if (
+            annotations.read_only_hint,
+            annotations.destructive_hint,
+            annotations.idempotent_hint,
+            annotations.open_world_hint,
+        ) != expected
+        {
+            bail!("unexpected hints for {}: {annotations:?}", t.name);
         }
         let Some(output_schema) = t.output_schema.as_ref() else {
             bail!("{} missing outputSchema", t.name);
@@ -148,6 +167,7 @@ fn mcp_requires_explicit_repo_when_spawned_inside_plugin_root() -> Result<()> {
         serde_json::from_value(serde_json::to_value(codemap::mcp::RepoArgs {
             repo: Some(root.display().to_string()),
             max_chars: None,
+            cursor: None,
         })?)?;
     let requests = [
         mcp_init_request(1, "plugin-test"),
@@ -416,7 +436,8 @@ fn cli_check_and_mcp_check_edits_and_hook_evaluate_emit_lsp_diagnostics_and_hook
         .structured_content
         .clone()
         .ok_or_else(|| anyhow!("missing check_edits structuredContent"))?;
-    if check_val["ok"] != serde_json::Value::Bool(false)
+    if check_res.is_error == Some(true)
+        || check_val["ok"] != serde_json::Value::Bool(false)
         || check_val["diagnostics"][0]["code"] != "codemap/duplicate-symbol"
         || check_val["diagnostics"][0]["relatedInformation"][0]["location"]["uri"]
             .as_str()
@@ -431,8 +452,399 @@ fn cli_check_and_mcp_check_edits_and_hook_evaluate_emit_lsp_diagnostics_and_hook
         .clone()
         .ok_or_else(|| anyhow!("missing hook_evaluate structuredContent"))?;
     let eval_text = serde_json::to_string(&eval_val)?;
-    if !eval_text.contains("\"deny\"") || !eval_text.contains("codemap/duplicate-symbol") {
+    if eval_res.is_error == Some(true)
+        || !eval_text.contains("\"deny\"")
+        || !eval_text.contains("codemap/duplicate-symbol")
+    {
         bail!("MCP hook_evaluate failed to deny stringified PreToolUse duplicate: {eval_text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn resident_hook_checks_the_final_ordered_publish_without_writing() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let file = "src/db/query.ts";
+    let original = "\u{feff}export const query = 1;\r\n";
+    f.write(file, original)?;
+    let expected = crate::support::release::sha256_hex(&root.join(file))?;
+    f.json::<serde_json::Value>(&["index"])?;
+    for (case, (last, outcome)) in [
+        (
+            serde_json::json!({"target":"temp + temp","replacement":"2"}),
+            "context",
+        ),
+        (
+            serde_json::json!({"target":"temp","replacement":"2","replaceAll":true}),
+            "context",
+        ),
+        (
+            serde_json::json!({"target":"temp + temp","replacement":"2; export const view = 4"}),
+            "deny",
+        ),
+        (
+            serde_json::json!({"target":"temp","replacement":"2"}),
+            "error",
+        ),
+        (
+            serde_json::json!({"target":"missing","replacement":"2"}),
+            "error",
+        ),
+        (
+            serde_json::json!({"target":"temp","replacement":"2","replaceAll":"true"}),
+            "error",
+        ),
+        (serde_json::json!({"target":"temp"}), "error"),
+        (serde_json::json!({"target":"", "replacement":"x"}), "error"),
+        (serde_json::json!(["temp + temp", "2", false]), "error"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let input = serde_json::json!({"expected":{(file):expected},"artifacts":[{"path":file,"edits":[
+            {"target":"  export const query = 1;", "replacement":"  export const query = temp + temp;"},last
+        ]}]});
+        let args = serde_json::from_value(serde_json::json!({
+            "agent":"claude", "action":"pre-edit", "payload":{
+                "hook_event_name":"PreToolUse", "session_id":format!("ordered-{case}"), "transcript_path":"/t",
+                "cwd":root, "tool_name":"mcp__plugin_oxcgen_oxcgen__oxcgen_publish",
+                "tool_use_id":"publish", "tool_input":serde_json::to_string(&input)?
+            }
+        }))?;
+        let responses = mcp_exchange(
+            &f,
+            &[
+                mcp_init_request(1, "ordered-edits"),
+                mcp_initialized_notification(),
+                mcp_call_tool_request(2, "hook_evaluate", args),
+            ],
+        )?;
+        let result = mcp_call_result(&responses[1])?;
+        let reply = serde_json::to_string(&result.structured_content)?;
+        let denied = reply.contains("\"deny\"");
+        let matches = match outcome {
+            "context" => !denied && reply.contains("codemap context for src/db/query.ts"),
+            "deny" => denied && reply.contains("codemap/duplicate-symbol"),
+            "error" => denied && reply.contains("invalid edit payload"),
+            _ => bail!("unexpected test outcome"),
+        };
+        if !matches || result.is_error == Some(true) {
+            bail!("expected {outcome} for {last}, got {result:?}");
+        }
+        if std::fs::read_to_string(root.join(file))? != original {
+            bail!("preflight modified the file");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ordered_publish_rejects_invalid_scope_before_applying_edits() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let file = "src/db/query.ts";
+    let original = crate::support::release::sha256_hex(&root.join(file))?;
+    f.json::<serde_json::Value>(&["index"])?;
+    let outside = tempfile::tempdir()?;
+    std::os::unix::fs::symlink(outside.path(), root.join("outside"))?;
+    let valid = serde_json::json!({"path":file,"edits":[{"target":"1;","replacement":"2;"}]});
+    let mut frames = vec![
+        mcp_init_request(1, "publication-input"),
+        mcp_initialized_notification(),
+    ];
+    let mut reasons = Vec::new();
+    for (input, reason) in [
+        (
+            serde_json::json!({"artifacts":[valid]}),
+            "invalid oxcgen_publish request",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":1}),
+            "invalid oxcgen_publish request",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{},"cwd":42}),
+            "invalid oxcgen_publish request",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{}}),
+            "Missing expected source state",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{(file):"bad"}}),
+            "Invalid publication hash",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{(file):"0".repeat(64)}}),
+            "Stale source",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{(file):original,"./src/db/query.ts":null}}),
+            "Conflicting expected source state",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid,valid],"expected":{(file):original}}),
+            "Duplicate publication path",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid,{"path":"SRC/db/query.ts","content":null}],"expected":{(file):original}}),
+            "Duplicate publication path",
+        ),
+        (
+            serde_json::json!({"artifacts":[{"path":"../other.ts","content":null}],"expected":{}}),
+            "escapes project",
+        ),
+        (
+            serde_json::json!({"artifacts":[{"path":"outside/t.ts","content":null}],"expected":{"outside/t.ts":null}}),
+            "escapes project",
+        ),
+        (
+            serde_json::json!({"artifacts":[{"path":".git/config","content":null}],"expected":{".git/config":null}}),
+            "protected path",
+        ),
+        (
+            serde_json::json!({"artifacts":[{"path":"src/../.claude/a.ts","content":null}],"expected":{".claude/a.ts":null}}),
+            "Reserved publication path",
+        ),
+    ] {
+        let id = i64::try_from(frames.len())?;
+        let args = serde_json::from_value(serde_json::json!({
+            "agent":"claude","action":"pre-edit","payload":{
+                "hook_event_name":"PreToolUse","session_id":format!("invalid-{id}"),"transcript_path":"/t",
+                "cwd":root,"tool_name":"mcp__plugin_oxcgen_oxcgen__oxcgen_publish",
+                "tool_use_id":"publish","tool_input":input
+            }
+        }))?;
+        frames.push(mcp_call_tool_request(id, "hook_evaluate", args));
+        reasons.push(reason);
+    }
+    let responses = mcp_exchange(&f, &frames)?;
+    if responses.len() != reasons.len() + 1 {
+        bail!("missing preflight replies");
+    }
+    for (reply, reason) in responses.iter().skip(1).zip(reasons) {
+        let result = mcp_call_result(reply)?;
+        let text = serde_json::to_string(&result.structured_content)?;
+        if result.is_error == Some(true) || !text.contains("\"deny\"") || !text.contains(reason) {
+            bail!("expected native refusal {reason}: {result:?}");
+        }
+    }
+    if original != crate::support::release::sha256_hex(&root.join(file))?
+        || outside.path().join("t.ts").try_exists()?
+    {
+        bail!("invalid publication touched disk");
+    }
+    Ok(())
+}
+
+#[test]
+fn deletion_proposals_share_cli_and_mcp_verdicts_without_disk_changes() -> Result<()> {
+    use codemap::hooks::policy::ProposedFileArg;
+    use codemap::mcp::CheckEditsArgs;
+
+    let f = Fixture::new()?;
+    let source = "export const old = 123;\n";
+    let caller = "import { old } from './old';\nconsole.log(old);\n";
+    f.write("old.ts", source)?;
+    f.write("caller.ts", caller)?;
+    f.init()?;
+    let root = f.root()?;
+    for (destination, update, expected) in [
+        (None, false, false),
+        (Some("new.ts"), false, false),
+        (Some("new.ts"), true, true),
+        (Some("old/index.ts"), false, true),
+    ] {
+        let mut proposed_files = vec![ProposedFileArg::Delete {
+            path: "old.ts".into(),
+            content: (),
+        }];
+        if let Some(path) = destination {
+            proposed_files.push(ProposedFileArg::Write {
+                path: path.into(),
+                content: source.into(),
+            });
+        }
+        if update {
+            proposed_files.push(ProposedFileArg::Write {
+                path: "caller.ts".into(),
+                content: caller.replace("./old", "./new"),
+            });
+            proposed_files.push(ProposedFileArg::Write {
+                path: "empty.ts".into(),
+                content: String::new(),
+            });
+        }
+        let count = proposed_files.len();
+        let cli = f.codemap(
+            &["check", "--json", "--stdin-json"],
+            &serde_json::to_string(&proposed_files)?,
+        )?;
+        let report: serde_json::Value = serde_json::from_slice(&cli.stdout)?;
+        let args = CheckEditsArgs {
+            proposed_files,
+            paths: Vec::new(),
+            repo: None,
+        };
+        let responses = mcp_exchange(
+            &f,
+            &[
+                mcp_init_request(1, "proposal-test"),
+                mcp_initialized_notification(),
+                mcp_call_tool_request(
+                    2,
+                    "check_edits",
+                    serde_json::from_value(serde_json::to_value(args)?)?,
+                ),
+            ],
+        )?;
+        let result = mcp_call_result(&responses[1])?;
+        if result.is_error == Some(true)
+            || result.structured_content.as_ref() != Some(&report)
+            || cli.status.success() != expected
+            || report["ok"] != expected
+            || report["checked_paths"].as_array().map(Vec::len) != Some(count)
+            || report["diagnostics"].as_array().map(Vec::is_empty) != Some(expected)
+            || (!expected && report["diagnostics"][0]["code"] != "codemap/unresolved-import")
+        {
+            bail!("inconsistent proposal verdict: {cli:?} {result:?}");
+        }
+        if std::fs::read_to_string(root.join("old.ts"))? != source
+            || std::fs::read_to_string(root.join("caller.ts"))? != caller
+            || root.join("new.ts").try_exists()?
+            || root.join("old/index.ts").try_exists()?
+            || root.join("empty.ts").try_exists()?
+        {
+            bail!("proposal changed disk");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn proposals_reject_missing_content_aliases_and_collisions() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("a.ts", "export const a = 1;")?;
+    f.init()?;
+    std::os::unix::fs::symlink(f.root()?, f.root()?.join("redirect"))?;
+    std::os::unix::fs::symlink("absent", f.root()?.join("dangling"))?;
+    for bad in [
+        "[]",
+        r#"[{"path":"redirect/a.ts","content":""}]"#,
+        r#"[{"path":"dangling/new.ts","content":""}]"#,
+        r#"[{"path":"a.ts"}]"#,
+        r#"[{"path":"missing.ts","content":null}]"#,
+        r#"[{"path":"a.ts","content":null},{"path":"./a.ts","content":""}]"#,
+        r#"[{"path":"a.ts","content":""},{"path":"a.ts","content":""}]"#,
+        r#"[{"path":"new.ts","content":""},{"path":"new.ts/file.ts","content":""}]"#,
+        r#"[{"path":"a.ts","content":"","delete":true}]"#,
+        r#"[{"path":"a.ts","content":null}"#,
+    ] {
+        let out = f.codemap(&["check", "--stdin-json", "--json"], bad)?;
+        if out.status.code() != Some(1) || !out.stdout.is_empty() || out.stderr.is_empty() {
+            bail!("invalid overlay produced a verdict: {bad} {out:?}");
+        }
+    }
+    let mixed = f.codemap(
+        &["check", "--stdin-json", "a.ts"],
+        r#"[{"path":"a.ts","content":null}]"#,
+    )?;
+    if mixed.status.success()
+        || !String::from_utf8_lossy(&mixed.stderr).contains("working-tree paths")
+    {
+        bail!("mixed checks ignored input: {mixed:?}");
+    }
+    let overlay = r#"[{"path":"a.ts","content":null},{"path":"./a.ts","content":""}]"#;
+    let mut args = JsonObject::new();
+    args.insert("proposed_files".into(), serde_json::from_str(overlay)?);
+    let responses = mcp_exchange(
+        &f,
+        &[
+            mcp_init_request(1, "collision"),
+            mcp_initialized_notification(),
+            mcp_call_tool_request(2, "check_edits", args),
+        ],
+    )?;
+    let error = mcp_call_result(&responses[1])?;
+    if error.is_error != Some(true)
+        || !first_text_content(error)?.contains("duplicate proposed path")
+        || std::fs::read_to_string(f.root()?.join("a.ts"))? != "export const a = 1;"
+    {
+        bail!("collision not rejected: {error:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn mcp_symbol_cursor_continues_on_cli_and_rejects_refreshed_index() -> Result<()> {
+    use codemap::mcp::SymbolArgs;
+    use codemap::render::SymbolHits;
+    let f = Fixture::new()?;
+    f.write(
+        "base.ts",
+        "export const unitOne = 1;\nexport const unitTwo = 2;\n",
+    )?;
+    f.init()?;
+    let mut args = SymbolArgs {
+        repo: None,
+        query: "unit".into(),
+        kind: None,
+        path_prefix: None,
+        exported_only: false,
+        limit: Some(1),
+        max_chars: None,
+        cursor: None,
+    };
+    let responses = mcp_exchange(
+        &f,
+        &[
+            mcp_init_request(1, "cursor"),
+            mcp_initialized_notification(),
+            mcp_call_tool_request(
+                2,
+                "symbol_search",
+                serde_json::from_value(serde_json::to_value(&args)?)?,
+            ),
+        ],
+    )?;
+    let result = mcp_call_result(&responses[1])?;
+    let first: SymbolHits = serde_json::from_str(first_text_content(result)?)?;
+    let cursor = first
+        .page
+        .next_cursor
+        .ok_or_else(|| anyhow!("missing next cursor"))?;
+    let second: SymbolHits = f.json(&["symbols", "unit", "--limit", "1", "--cursor", &cursor])?;
+    if result.is_error == Some(true)
+        || !first.truncated
+        || !first.page.coverage_complete
+        || first.total_hits != 2
+        || first.hits.len() != 1
+        || second.hits.len() != 1
+        || first.hits == second.hits
+        || second.page.next_cursor.is_some()
+    {
+        bail!("inconsistent symbol pages: {result:?} {second:?}");
+    }
+    f.write("other.ts", "export const unrelated = 3;\n")?;
+    args.cursor = Some(cursor);
+    let responses = mcp_exchange(
+        &f,
+        &[
+            mcp_init_request(1, "refresh"),
+            mcp_initialized_notification(),
+            mcp_call_tool_request(
+                2,
+                "symbol_search",
+                serde_json::from_value(serde_json::to_value(args)?)?,
+            ),
+        ],
+    )?;
+    let rejected = mcp_call_result(&responses[1])?;
+    if rejected.is_error != Some(true)
+        || !first_text_content(rejected)?.contains("stale or invalid cursor")
+    {
+        bail!("stale cursor accepted: {rejected:?}");
     }
     Ok(())
 }

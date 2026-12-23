@@ -75,7 +75,7 @@ One local Rust binary (#![forbid(unsafe_code)], 0 cloud bytes):
 _(252 chars)_
 
 ```text
-MIT open source, prebuilt binaries (macOS/Linux/Win), and reproducible Grafana benchmarks (`cargo run --release --example agent_vs_codemap`):
+MIT open source, prebuilt binaries (macOS), and reproducible Grafana benchmarks (`cargo run --release --example agent_vs_codemap`):
 
 GitHub: https://github.com/jmclaughlin724/ast-codemap
 Benchmarks: https://jmclaughlin724.github.io/ast-codemap/benchmarks
@@ -94,7 +94,7 @@ Quick CLI: `cargo install ast-codemap`
 - **Post 5** _(attach `04-ecosystem-architecture.png`)_: Same as X Post 5.
 - **Post 6** _(link card to `https://github.com/jmclaughlin724/ast-codemap`)_:
   ```text
-  MIT open source, prebuilt SHA-256 binaries (macOS/Linux/Win), and reproducible benchmarks (`cargo run --release --example agent_vs_codemap`).
+  MIT open source, prebuilt SHA-256 binaries (macOS), and reproducible benchmarks (`cargo run --release --example agent_vs_codemap`).
 
   Install: `brew install jmclaughlin724/tap/ast-codemap` or `cargo install ast-codemap`
   Docs: https://jmclaughlin724.github.io/ast-codemap/benchmarks

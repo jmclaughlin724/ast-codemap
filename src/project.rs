@@ -304,23 +304,22 @@ pub fn entry_point_files(repo: &Repo, store: &Store) -> Result<Vec<String>> {
         .collect::<rusqlite::Result<_>>()?;
     for rel in pkg_paths {
         let abs = repo.root.join(&rel);
-        let Ok(text) = std::fs::read_to_string(&abs) else {
-            continue;
-        };
-        let Ok(v) = serde_json::from_str::<PackageJson>(&text) else {
-            continue;
-        };
+        let text = std::fs::read_to_string(&abs).with_context(|| format!("reading {rel}"))?;
+        let v: PackageJson =
+            serde_json::from_str(&text).with_context(|| format!("parsing {rel}"))?;
         let base_dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
         let mut raw_paths = Vec::new();
         if let Some(m) = v.main {
             raw_paths.push(m.to_string_lossy().into_owned());
         }
         if v.other_fields.contains_key("bin")
-            && let Ok(deno_pkg) =
-                deno_package_json::PackageJson::load_from_string(abs.clone(), &text)
-            && let Ok(PackageJsonBins::Bins(m)) = deno_pkg.resolve_bins()
+            && let PackageJsonBins::Bins(bins) =
+                deno_package_json::PackageJson::load_from_string(abs, &text)
+                    .with_context(|| format!("parsing bins in {rel}"))?
+                    .resolve_bins()
+                    .with_context(|| format!("resolving bins in {rel}"))?
         {
-            for p in m.into_values() {
+            for p in bins.into_values() {
                 if let Ok(r) = p.strip_prefix(&repo.root)
                     && let Some(norm) = rel_string(r)
                     && indexed.contains(&norm)
@@ -357,7 +356,10 @@ pub fn git_state(repo: &Repo) -> Result<GitState> {
         });
     };
     let branch = git.head_name()?.map(|n| n.shorten().to_string());
-    let head = git.head_id().ok().map(|id| id.shorten_or_id().to_string());
+    let head = git
+        .head()?
+        .try_peel_to_id()?
+        .map(|id| id.shorten_or_id().to_string());
     Ok(GitState {
         branch,
         head,

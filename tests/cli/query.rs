@@ -13,9 +13,308 @@ use codemap::render::Ownership;
 use codemap::render::ProjectInfo;
 use codemap::render::RepoMap;
 use codemap::render::SymbolHits;
-use std::path::Path;
+
 use std::process::Command;
 use tempfile::TempDir;
+
+#[test]
+fn cohesion_span_evidence_is_deterministic_and_excludes_non_implementation() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write(".gitattributes", "generated.js linguist-generated\n")?;
+    let body = "    n += 1;\n".repeat(105);
+    let js = format!("export function grow(n) {{\n{body}    return n;\n}}");
+    f.write(
+        "generated.js",
+        &js.replace("grow", "generated").replace("+=", "-="),
+    )?;
+    f.write(
+        "fixtures/mock.js",
+        &js.replace("grow", "mock").replace("+=", "*="),
+    )?;
+    f.write("main.js", &js)?;
+    f.write(
+        "typed.ts",
+        &js.replace("function grow(n)", "const typed = (n: number) =>")
+            .replace("+=", "^="),
+    )?;
+    f.write("module.py", &format!("def bump(n):\n{body}    return n\n"))?;
+    f.write(
+        "module.go",
+        &format!("package main\nfunc Next(n int) int {{\n{body}return n\n}}\n"),
+    )?;
+    f.write("src/lib.rs", &format!("fn step(mut n: usize) -> usize {{\n{}n\n}}\n#[cfg(test)]\nmod tests {{ fn hidden() {{\n{} }} }}\n", body.repeat(5), "    assert!(true);\n".repeat(110)))?;
+    f.init()?;
+    let args = [
+        "check",
+        "main.js",
+        "typed.ts",
+        "module.py",
+        "module.go",
+        "src/lib.rs",
+        "generated.js",
+        "fixtures/mock.js",
+    ];
+    let first: serde_json::Value = f.json(&args)?;
+    let second: serde_json::Value = f.json(&args)?;
+    let summary = first["summary"]
+        .as_str()
+        .ok_or_else(|| anyhow!("missing summary"))?;
+    if first != second
+        || first["ok"] != true
+        || ["grow:", "typed:", "bump:", "Next:", "step:", "review: "]
+            .iter()
+            .any(|text| !summary.contains(text))
+        || [
+            "generated.js",
+            "fixtures/mock.js",
+            "hidden:",
+            "separate public surfaces",
+        ]
+        .iter()
+        .any(|text| summary.contains(text))
+    {
+        bail!("unexpected language evidence: {first} {second}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cohesion_filters_new_generated_sources_and_inline_rust_tests() -> Result<()> {
+    use codemap::hooks::policy::ProposedFileArg;
+    let f = Fixture::new()?;
+    f.write(
+        ".gitattributes",
+        "generated/** linguist-generated\nvendor/** linguist-vendored=true\n",
+    )?;
+    f.init()?;
+    let body = "    n += 1;\n".repeat(101);
+    let edits = [
+        ProposedFileArg::Write {
+            path: "generated/api.js".into(),
+            content: format!("export function computed(n) {{\n{body}return n;\n}}"),
+        },
+        ProposedFileArg::Write {
+            path: "vendor/library.py".into(),
+            content: format!("def library(n):\n{body}    return n\n"),
+        },
+        ProposedFileArg::Write {
+            path: "generated-local/hand.rs".into(),
+            content: format!(
+                "#[test]\nfn isolated() {{ let mut n = 0;\n{body}}}\nstruct Checks;\n#[cfg(test)]\nimpl Checks {{ fn scoped() {{ let mut n = 0;\n{body}}} }}\n#[cfg(not(test))]\nfn genuine(mut n: usize) -> usize {{\n{body}n\n}}"
+            ),
+        },
+    ];
+    let out = f.codemap(
+        &["check", "--json", "--stdin-json"],
+        &serde_json::to_string(&edits)?,
+    )?;
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    let summary = report["summary"]
+        .as_str()
+        .ok_or_else(|| anyhow!("missing summary"))?;
+    if !out.status.success()
+        || report["ok"] != true
+        || !summary.contains("genuine:")
+        || ["computed:", "library:", "isolated:", "scoped:"]
+            .iter()
+            .any(|name| summary.contains(name))
+    {
+        bail!("incorrect proposed implementation scope: {report}");
+    }
+    Ok(())
+}
+
+#[test]
+fn cohesion_distinguishes_restricted_rust_moves_from_public_expansion() -> Result<()> {
+    let f = Fixture::new()?;
+    let source = "fn conversion(input: usize) -> usize { input.saturating_add(5) * 100 }";
+    f.write("src/lib.rs", source)?;
+    f.init()?;
+    for (visibility, review) in [("pub(super)", false), ("pub", true)] {
+        let edits = [
+            codemap::hooks::policy::ProposedFileArg::Write {
+                path: "src/lib.rs".into(),
+                content: "mod units;".into(),
+            },
+            codemap::hooks::policy::ProposedFileArg::Write {
+                path: "src/units.rs".into(),
+                content: format!("{visibility} {source}"),
+            },
+        ];
+        let output = f.codemap(
+            &["check", "--json", "--stdin-json"],
+            &serde_json::to_string(&edits)?,
+        )?;
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        let summary = report["summary"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing summary"))?;
+        if !output.status.success()
+            || report["ok"] != true
+            || summary.contains("review public visibility of conversion") != review
+        {
+            bail!("wrong visibility evidence for {visibility}: {report}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cohesion_uses_resolved_state_and_distinct_consumers_without_veto() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("util.ts", "export const padding = 2;")?;
+    f.write("left.ts", "import { left } from './api'; left();")?;
+    f.write("right.ts", "import { right } from './api'; right();")?;
+    f.write(
+        "api.ts",
+        "export function left() { return 1 } export function right() { return 2 }",
+    )?;
+    f.init()?;
+    for (source, separate) in [
+        (
+            "export function left() { return 1 } export function right() { return 2 }",
+            true,
+        ),
+        (
+            "import { padding } from './util'; export function left() { return padding + 1 } export function right() { return padding - 1 }",
+            true,
+        ),
+        (
+            "let count = 0; export function left() { return ++count } export function right() { return count }",
+            false,
+        ),
+        (
+            "export function left() { return missing() } export function right() { return 2 }",
+            false,
+        ),
+        (
+            "export function left() { return 1 } export function right() { return left() + 2 }",
+            false,
+        ),
+        (
+            "export function left() { return 1 } export function right(left: number) { return left + 2 }",
+            true,
+        ),
+    ] {
+        let request = serde_json::to_string(&[codemap::hooks::policy::ProposedFileArg::Write {
+            path: "api.ts".into(),
+            content: source.into(),
+        }])?;
+        let result = f.codemap(&["check", "--json", "--stdin-json"], &request)?;
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+        let summary = report["summary"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing summary"))?;
+        if !result.status.success()
+            || report["ok"] != true
+            || summary.contains("separate public surfaces") != separate
+            || (separate && (!summary.contains("left.ts") || !summary.contains("right.ts")))
+        {
+            bail!("incorrect cohesion evidence for {source}: {report}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cohesion_uses_proposed_callers_instead_of_stale_imports() -> Result<()> {
+    use codemap::hooks::policy::ProposedFileArg;
+    let f = Fixture::new()?;
+    let api = "export function left() { return 1 } export function right() { return 2 }";
+    f.write("api.js", api)?;
+    f.write("left.js", "import {left} from './api'; left();")?;
+    f.write("right.js", "import {right} from './api'; right();")?;
+    f.init()?;
+    for (caller, separate) in [
+        (None, false),
+        (
+            Some("import {left,right} from './api'; left(); right();"),
+            false,
+        ),
+        (Some("import {right} from './api'; right();"), true),
+    ] {
+        let mut edits = vec![
+            ProposedFileArg::Write {
+                path: "api.js".into(),
+                content: api.into(),
+            },
+            ProposedFileArg::Delete {
+                path: "right.js".into(),
+                content: (),
+            },
+        ];
+        if let Some(content) = caller {
+            edits.push(ProposedFileArg::Write {
+                path: "replacement.js".into(),
+                content: content.into(),
+            });
+        }
+        let out = f.codemap(
+            &["check", "--json", "--stdin-json"],
+            &serde_json::to_string(&edits)?,
+        )?;
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        let summary = report["summary"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing summary"))?;
+        if !out.status.success()
+            || report["ok"] != true
+            || summary.contains("separate public surfaces") != separate
+            || summary.contains("right.js")
+            || (separate && !summary.contains("replacement.js"))
+        {
+            bail!("stale proposed consumers: {report}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cohesion_checks_unchanged_provider_when_only_consumers_change() -> Result<()> {
+    use codemap::hooks::policy::ProposedFileArg;
+    let f = Fixture::new()?;
+    f.write(".gitattributes", "generated/** linguist-generated\n")?;
+    f.write(
+        "api.js",
+        "export function left() { return 1 } export function right() { return 2 }",
+    )?;
+    f.write("first.js", "import {left} from './api'; left();")?;
+    f.init()?;
+    for (dir, expected) in [
+        ("generated", false),
+        ("fixtures", false),
+        ("__tests__", false),
+        ("fixtures-next", true),
+        ("__tests__-next", true),
+        ("generated-local", true),
+    ] {
+        let path = format!("{dir}/second.js");
+        let edit = ProposedFileArg::Write {
+            path: path.clone(),
+            content: "import {right} from '../api'; right();".into(),
+        };
+        let out = f.codemap(
+            &["check", "--json", "--stdin-json"],
+            &serde_json::to_string(&[edit])?,
+        )?;
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        let summary = report["summary"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing summary"))?;
+        if !out.status.success()
+            || report["ok"] != true
+            || report["checked_paths"] != serde_json::json!([path])
+            || summary.contains("separate public surfaces") != expected
+            || (expected
+                && !["api.js", "first.js", &path]
+                    .iter()
+                    .all(|s| summary.contains(s)))
+        {
+            bail!("incorrect provider evidence for {dir}: {report}");
+        }
+    }
+    Ok(())
+}
 
 #[test]
 fn file_context_reports_dependents_tests_owners_and_generated_files() -> Result<()> {
@@ -82,6 +381,13 @@ fn repo_map_cuts_the_first_skeleton_to_fit_a_small_budget() -> Result<()> {
     }
     let first_json_len = serde_json::to_string(first)?.len();
     full.files.clear();
+    let limited: RepoMap = f.json(&["map", "--limit", "1"])?;
+    full.page.next_cursor = Some(
+        limited
+            .page
+            .next_cursor
+            .ok_or_else(|| anyhow!("missing continuation for ranked files"))?,
+    );
     let header = serde_json::to_string(&full)?.len();
     let budget = header + first_json_len - 1;
     let map: RepoMap = f.json(&["map", "--max-chars", &budget.to_string()])?;
@@ -380,7 +686,7 @@ fn queries_refuse_filters_they_cannot_apply() -> Result<()> {
 }
 
 #[test]
-fn cli_fails_outside_a_git_work_tree() -> Result<()> {
+fn cli_reports_setup_for_an_unconfigured_non_git_directory() -> Result<()> {
     let f = Fixture::new()?;
     let elsewhere = TempDir::new()?;
     let path_str = elsewhere
@@ -391,8 +697,12 @@ fn cli_fails_outside_a_git_work_tree() -> Result<()> {
     if out.status.code() != Some(1) {
         bail!("expected exit code 1, got {:?}", out.status.code());
     }
-    if !String::from_utf8_lossy(&out.stderr).contains("is not inside a git work tree") {
-        bail!("expected git work tree error");
+    let error = String::from_utf8_lossy(&out.stderr);
+    if !error.contains("codemap init --local")
+        || !error.contains("`codemap init`")
+        || elsewhere.path().join(".codemap").try_exists()?
+    {
+        bail!("unexpected setup guidance: {error}");
     }
     Ok(())
 }
@@ -451,7 +761,7 @@ fn direct_dependents_matches_importers_and_never_exceeds_transitive() -> Result<
         );
     }
 
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = std::env::current_dir()?;
     let gen_out = Command::new(codemap_bin())
         .current_dir(repo_root)
         .args(["context", "src/generated.rs", "--json"])
@@ -500,8 +810,7 @@ fn file_context_tests_excludes_unimported_same_stem_test_and_schema_matches() ->
         );
     }
     let schema = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/_generated/tools/file_context.output.schema.json"),
+        std::env::current_dir()?.join("docs/_generated/tools/file_context.output.schema.json"),
     )?;
     if schema.contains("same stem") {
         bail!("file_context.output.schema.json still claims same-stem test matching");
@@ -539,6 +848,105 @@ fn cli_survives_deleted_process_cwd_with_absolute_root() -> Result<()> {
     let map: RepoMap = serde_json::from_slice(&out.stdout)?;
     if map.files.is_empty() {
         bail!("expected indexed files from codemap map");
+    }
+    Ok(())
+}
+
+#[test]
+fn diagnostics_preserve_coverage_and_exact_counts_across_pages() -> Result<()> {
+    use codemap::render::Diagnostics;
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write("tsconfig.json", r#"{"extends":"./missing.json"}"#)?;
+    f.write("owner.ts", "export const source = 1;\n")?;
+    std::fs::write(f.root()?.join("broken.ts"), [255, 254, 0])?;
+    for i in 0..80 {
+        f.write(&format!("page{i}.ts"), "export * from './owner';\n")?;
+    }
+    let all: Diagnostics = f.json(&["diagnostics"])?;
+    if all.truncated
+        || all.page.coverage_complete
+        || all.page.unparsed_count != 1
+        || all.indirections.len() != 80
+        || !all
+            .page
+            .index_notes
+            .iter()
+            .any(|n| n.contains("missing.json"))
+    {
+        bail!("wrong full diagnostics: {all:?}");
+    }
+    let mut page: Diagnostics = f.json(&["diagnostics", "--max-chars", "2500"])?;
+    let mut entries = Vec::new();
+    let mut unparsed = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    loop {
+        if !page.truncated
+            || page.page.coverage_complete
+            || page.page.index_notes != all.page.index_notes
+            || page.page.unparsed_count != 1
+            || page.page.totals.get("indirections") != Some(&80)
+            || page.page.omitted.get("indirections") != Some(&(80 - page.indirections.len()))
+            || page.page.required_max_chars.is_some()
+            || serde_json::to_string(&page)?.chars().count() > 2500
+        {
+            bail!("bad diagnostic page: {page:?}");
+        }
+        entries.extend(page.indirections);
+        unparsed.extend(page.unparsed_files);
+        let Some(cursor) = page.page.next_cursor else {
+            break;
+        };
+        if !seen.insert(cursor.clone()) || entries.len() > all.indirections.len() {
+            bail!("non-progressing diagnostic cursor");
+        }
+        page = f.json(&["diagnostics", "--max-chars", "2500", "--cursor", &cursor])?;
+    }
+    if seen.is_empty() || entries != all.indirections || unparsed != all.unparsed_files {
+        bail!("lost or repeated diagnostics");
+    }
+    let symbols: SymbolHits = f.json(&["symbols", "unmatched"])?;
+    if symbols.truncated
+        || symbols.page.coverage_complete
+        || symbols.page.index_notes != all.page.index_notes
+    {
+        bail!("negative search hid index limitations: {symbols:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn oversized_manifest_reports_retry_budget_without_a_loop() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    let command = "x".repeat(30000);
+    f.write(
+        "package.json",
+        &format!(r#"{{"scripts":{{"build":"{command}"}}}}"#),
+    )?;
+    let small: ProjectInfo = f.json(&["project", "--max-chars", "2000"])?;
+    if !small.truncated
+        || !small.page.coverage_complete
+        || !small.manifests.is_empty()
+        || small.page.next_cursor.is_some()
+        || small.page.totals.get("manifests") != Some(&1)
+        || small.page.omitted.get("manifests") != Some(&1)
+    {
+        bail!("oversized manifest vanished: {small:?}");
+    }
+    let required = small
+        .page
+        .required_max_chars
+        .ok_or_else(|| anyhow!("no retry budget"))?;
+    let retry: ProjectInfo = f.json(&["project", "--max-chars", &required.to_string()])?;
+    if retry
+        .manifests
+        .first()
+        .and_then(|m| m.scripts.first())
+        .map(|s| &s.command)
+        != Some(&command)
+    {
+        bail!("retry did not return full manifest");
     }
     Ok(())
 }

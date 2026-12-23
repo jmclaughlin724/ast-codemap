@@ -1,6 +1,16 @@
+export type ProposedFileArg =
+  | {
+      path: string;
+      content: string;
+    }
+  | {
+      path: string;
+      content: null;
+    };
+
 export interface CheckEditsInput {
   /**
-   * Proposed in-memory file contents to validate as an atomic multi-file overlay before writing to disk.
+   * One overlay. Each path requires content (string to write, empty string for an empty file, null to delete). Include all caller updates.
    */
   proposed_files?: ProposedFileArg[];
   /**
@@ -11,14 +21,4 @@ export interface CheckEditsInput {
    * Any path inside the target configured work tree.
    */
   repo?: string | null;
-}
-export interface ProposedFileArg {
-  /**
-   * File path, relative to the repository root or absolute.
-   */
-  path: string;
-  /**
-   * Full proposed file contents to validate before writing.
-   */
-  content: string;
 }
