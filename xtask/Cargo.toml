@@ -12,7 +12,7 @@ serde_json = "1"
 
 [dev-dependencies]
 codemap = { package = "ast-codemap", path = ".." }
-jsonschema = { version = "0.64", default-features = false }
+jsonschema = { version = "0.67", default-features = false }
 oxc = { version = "0.163", default-features = false, features = [
   "codegen",
   "isolated_declarations",
