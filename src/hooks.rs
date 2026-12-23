@@ -250,9 +250,20 @@ fn codex_configured_with(
     configured_with(cwd, readonly)
 }
 
-pub(crate) fn clear_hook_seen(store: &mut Store, session_id: &str) -> Result<()> {
+pub(crate) fn context_window(session_id: &str, agent_id: Option<&str>) -> String {
+    match agent_id {
+        Some(agent) => format!("{session_id}/{agent}"),
+        None => session_id.to_string(),
+    }
+}
+
+pub(crate) fn clear_hook_seen(store: &mut Store, context: &str) -> Result<()> {
     store.write(|tx| {
-        tx.execute("DELETE FROM hook_seen WHERE session_id = ?1", [session_id])?;
+        tx.execute(
+            "DELETE FROM hook_seen WHERE session_id = ?1
+             OR substr(session_id, 1, length(?1) + 1) = ?1 || '/'",
+            [context],
+        )?;
         Ok(())
     })
 }

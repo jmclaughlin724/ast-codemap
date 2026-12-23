@@ -19,7 +19,7 @@ export default defineConfig({
   webServer: {
     command: `npm run preview -- --host=127.0.0.1 --port=${port}`,
     cwd: resolve(import.meta.dirname, "../.."),
-    env: { ASTRO_TELEMETRY_DISABLED: "1", DOCS_SERVER: "0", npm_config_offline: "true" },
+    env: { ASTRO_TELEMETRY_DISABLED: "1", npm_config_offline: "true" },
     port,
     reuseExistingServer: false,
   },

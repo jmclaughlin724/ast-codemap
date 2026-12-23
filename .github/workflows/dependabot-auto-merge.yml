@@ -60,7 +60,7 @@ jobs:
                   (.name == "Rust AST policy (JS/TS-only changes)" or .name == "Rust (macOS)" or
                    .name == "Rust formatting and Clippy" or .name == "Fuzz Clippy" or .name == "Rust dependency policy" or
                    .name == "CLI tests 1/4" or .name == "CLI tests 2/4" or .name == "CLI tests 3/4" or .name == "CLI tests 4/4" or
-                   .name == "CLI diagnostics, oracles and MCP Inspector" or
+                   .name == "CLI diagnostics and MCP Inspector" or
                    .name == "Verify crates.io package" or .name == "Rust (rust-version)" or .name == "Docs site, HTML5, and a11y")))) and
               ([.check_runs[] | select(.app.id == 15368 and .conclusion == "success") | .name] as $passed |
                 all(["Workflows (actionlint & zizmor)", "TypeScript, schemas, manifests, and hooks"][];

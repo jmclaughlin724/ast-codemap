@@ -12,6 +12,10 @@ Git hooks reject staged scratch paths and leave other sessions’ files in place
 
 The Codex adapter checks the same required `command` field for patch and shell calls before parsing each command with its own grammar. The Codex configuration uses the installed Oxcgen plugin for both hooks and MCP. Confirm the plugin’s trust state before relying on verification. The verification gate uses the project installation of Oxcgen.
 
+Hooks deliver a pending finding, symbol owner or size advisory once per context window instead of after every tool call. An edit that names the file still reports in full, and changed files, compaction and subagents receive findings again. Prompt context matches symbol names by exact case, so ordinary words no longer select exported symbols.
+
+Shell commands that copy or move a directory no longer fail the pre-edit check. Codemap checks the copied files after the command runs.
+
 Repository queries now report index coverage, list totals, omitted rows and a `next_cursor` for continuation. Project information identifies the effective private or shared configuration. Proposed edits accept null content for deletion and reject collisions. The MCP server marks lifecycle dispatch as stateful because it can update finding receipts.
 
 The Hermes plugin reads its session directory from the public plugin context. File resolution and index metadata failures now reach the caller.
@@ -26,7 +30,7 @@ When a proposal removes a file, Codemap resolves its callers again. An import of
 
 The CLI and four plugin launchers now support macOS on Apple Silicon and Intel. Release checks require exactly those two archives. Oxcgen stays at 0.7.5 and runs on Apple Silicon.
 
-The root launcher, standalone installer and automation for release preparation, report capture and verification have been retired. Release remains blocked without the required checks.
+The root launcher, standalone installer and automation for release preparation, report capture and verification have been retired.
 
 Before Oxcgen writes files, Codemap previews edits in order and checks the final contents. It rejects requests that name the same file twice, even through different paths. `codemap check` also flags long functions and unrelated exports for review without failing the check.
 
@@ -35,6 +39,10 @@ When a proposed edit changes which callers use a module’s exports, Codemap can
 The macOS benchmarks run only on manual request in GitHub Actions. Select `compare_master` to compare the selected revision with `master` on the same Mac. The separate real-repository oracle runners are unavailable.
 
 Building Codemap now requires Rust 1.100.0 or later.
+
+The CLI and fuzz tests now use the same updated Go module and Tree-sitter parsers. The MCP server and Inspector checks use updated SDKs. The project and schema generator both use Agent SDK 0.3.353, and TypeScript checks use the stable tsrs 7.1.0 release.
+
+CI updates the installers for Zizmor and nextest and the GitHub Pages artifact uploader. Pull requests that change only generated references or the changelog now run the Rust checks that cover them.
 
 The source package and macOS archives include the MIT and Unicode notices for `unicode-id-start` 1.1.2. Release verification still requires comparing the notices in a fresh Cargo archive before the publish dry run.
 
@@ -46,4 +54,4 @@ CI fetches only the two required Hermes packages at the pinned revision. Before 
 
 One-shot commands and hooks now compute the extractor identity only when they need to sync the index. Codemap hashes the executable as a stream instead of loading it all into memory.
 
-The required workflow check reports each CI job’s result and rejects missing, failed, cancelled or unexpectedly skipped checks. Schema probes now distinguish an absent capability from a failed request, and Dependabot reports merge failures as errors.
+Git hooks now protect staged files and pushed refs without rerunning CI. The required workflow rejects missing, failed, cancelled or unexpectedly skipped checks. Browser tests cover both themes, reduced motion and disabled JavaScript. Historical benchmarks no longer require corpus downloads.

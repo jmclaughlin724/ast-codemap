@@ -279,10 +279,7 @@ fn codex_hook_adapter_matches_strict_codex_wire_format() -> Result<()> {
         );
     }
     let post: PostToolUseCommandOutput = serde_json::from_slice(&post_raw.stdout)?;
-    let context = post
-        .hook_specific_output
-        .and_then(|o| o.additional_context)
-        .unwrap_or_default();
+    let context = post.reason.unwrap_or_default();
     if !context.contains("src/a.ts:1") || !context.contains("./does-not-exist") {
         bail!("apply_patch post-edit must report the import it broke, got {context:?}");
     }
@@ -547,10 +544,10 @@ fn codex_post_edit_oversized_notes_are_bounded_not_dropped() -> Result<()> {
         );
     }
     let parsed: PostToolUseCommandOutput = serde_json::from_slice(&out.stdout)?;
-    let ctx = parsed
-        .hook_specific_output
-        .and_then(|h| h.additional_context)
-        .unwrap_or_default();
+    if parsed.hook_specific_output.is_some() {
+        bail!("the block reason already reaches the model");
+    }
+    let ctx = parsed.reason.unwrap_or_default();
     if ctx.is_empty() || !ctx.contains("missing-module-with-a-very-long-descriptive-name-0000") {
         bail!(
             "codex post-edit dropped oversized diagnostics: len={}",

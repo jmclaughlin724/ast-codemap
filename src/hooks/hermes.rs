@@ -17,8 +17,9 @@ use super::{
     Action, CONTEXT_LIMIT, Configured, HookAgent, bounded_text, clear_hook_seen, configured,
     is_config_file, parse,
     policy::{
-        evaluate_invalid_config_pre_edit, evaluate_non_write_pre_tool, evaluate_post_edit,
-        evaluate_pre_edit, evaluate_prompt_context, evaluate_subagent_start, session_start_summary,
+        PostEditCall, evaluate_invalid_config_pre_edit, evaluate_non_write_pre_tool,
+        evaluate_post_edit, evaluate_pre_edit, evaluate_prompt_context, evaluate_subagent_start,
+        session_start_summary,
     },
     write_intent::hermes_write_intent,
 };
@@ -109,6 +110,10 @@ pub(crate) fn run(
                             &repo,
                             &mut store,
                             ex,
+                            effective_session_id(
+                                input.session_id.as_deref(),
+                                input.task_id.as_deref(),
+                            ),
                             &input.tool_name,
                             &args_value,
                         )?
@@ -211,20 +216,23 @@ pub(crate) fn run(
                 },
                 Configured::Repo(repo) => {
                     let mut store = Store::open(&repo.db_path)?;
+                    let session_id = input
+                        .session_id
+                        .as_deref()
+                        .filter(|id| *id != "default")
+                        .unwrap_or("");
                     let outcome = evaluate_post_edit(
                         &repo,
                         &mut store,
                         ex,
                         &intent,
-                        (
-                            HookAgent::Hermes,
-                            input
-                                .session_id
-                                .as_deref()
-                                .filter(|id| *id != "default")
-                                .unwrap_or(""),
-                            input.tool_call_id.as_deref().unwrap_or(""),
-                        ),
+                        &PostEditCall {
+                            agent: HookAgent::Hermes,
+                            session_id,
+                            context: session_id,
+                            tool_id: input.tool_call_id.as_deref().unwrap_or(""),
+                            batch: false,
+                        },
                         !intent.read_only && intent.direct_file.is_none(),
                     )?;
                     HermesPostToolCallOutput {

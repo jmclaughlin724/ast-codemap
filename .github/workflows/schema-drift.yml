@@ -49,7 +49,6 @@ jobs:
           CODEX_TAG=$(gh api repos/openai/codex/releases/latest | jq -er '.tag_name | strings | select(length > 0)')
           OXC_TAG=$(gh api 'repos/oxc-project/oxc/releases?per_page=20' | jq -er 'first(.[].tag_name | strings | select(startswith("crates_v")))')
           HERMES_TAG=$(gh api repos/NousResearch/hermes-agent/releases/latest | jq -er '.tag_name | strings | select(length > 0)')
-          HYPERFINE_TAG=$(gh api repos/sharkdp/hyperfine/releases/latest | jq -er '.tag_name | strings | select(length > 0)')
           SCHEMASTORE_SHA=$(gh api repos/SchemaStore/schemastore/commits/master | jq -er '.sha | strings | select(length == 40)')
           export CODEX_TAG
           export OXC_TAG
@@ -58,10 +57,9 @@ jobs:
             echo "::error::Cannot confirm the latest Hermes release matches the reviewed schemas and import digest"
             exit 1
           fi
-          export HYPERFINE_TAG
           export SCHEMASTORE_SHA
           sdk_version=$(jq -er '.version | strings | select(length > 0)' node_modules/@anthropic-ai/claude-agent-sdk/package.json)
-          echo "Agent SDK $sdk_version, Codex $CODEX_TAG, Oxc $OXC_TAG, Hermes $HERMES_TAG, Hyperfine $HYPERFINE_TAG, SchemaStore $SCHEMASTORE_SHA"
+          echo "Agent SDK $sdk_version, Codex $CODEX_TAG, Oxc $OXC_TAG, Hermes $HERMES_TAG, SchemaStore $SCHEMASTORE_SHA"
           export npm_config_script_shell=/bin/bash
           export SHELLOPTS
           npm run generate
