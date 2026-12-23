@@ -22,14 +22,14 @@ Run `/reload-plugins` after editing plugin files. Start a new session after rebu
 
 [CI](workflows/ci.yml) checks the PR. The [release workflow](workflows/release.yml) independently checks the pinned commit. See [ADR-0003](../docs/adr/0003-ci-workflows-and-tests.md).
 
-- Require [project checks](../AGENTS.md#checks), minimum Rust, workflow locks, dependency, license and fuzz checks, plus both macOS smoke tests. Compare all five notices in a fresh `target/publish-verify` archive before the dry run.
+- Require [project checks](../AGENTS.md#checks), minimum Rust, workflow locks, dependency, license and fuzz checks, plus both macOS smoke tests. CI requires all five license notices in the package file list.
 - Run `npm run check:hooks` and `mcp-publisher validate`. Where the host CLI is installed, run `hermes plugins validate hermes/ast-codemap`, `hermes plugins doctor hermes/ast-codemap --ci` and `agy plugin validate antigravity/ast-codemap --strict`. Report a missing host CLI; do not install one.
 - Require [documentation checks](../.claude/rules/docs.md), a fresh build, audit, HTML validation and accessibility tests.
 - Run Inspector and diagnostics against the same verified `CODEMAP_BIN`. [Recorded results](../docs/adr/0015-real-world-oracles.md) certify no new binary. Paid or live evaluations require separate approval.
 
 ## Publication and recovery boundaries
 
-Merging never publishes. Pushing a version tag does, so push one only with explicit approval, from a verified `master` commit: `git tag vX.Y.Z && git push origin vX.Y.Z`. The [release workflow](workflows/release.yml) tests the tag, builds both macOS archives, then publishes to GitHub, crates.io and the MCP Registry.
+Merging never publishes. Pushing a version tag does, so push one only with explicit approval, from a verified `master` commit: `git tag vX.Y.Z && git push origin vX.Y.Z`. The [release workflow](workflows/release.yml) tests the tag, builds both macOS archives, then publishes to GitHub, crates.io and the MCP Registry, and deploys the docs. To deploy a docs fix between releases, run the [docs workflow](workflows/docs.yml) manually.
 
 Verify the GitHub Release archives against `SHA256SUMS`, crates.io, the rendered README’s `mcp-name:`, the Official MCP Registry, docs and installation checks independently.
 

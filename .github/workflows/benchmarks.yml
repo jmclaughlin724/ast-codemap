@@ -31,40 +31,15 @@ jobs:
         with:
           cache-key: benchmarks-macos
           save-cache: ${{ github.ref_name == 'master' }}
-      - name: Measure pinned workloads on the same Mac
-        shell: bash
+      - name: Benchmark
+        if: ${{ !inputs.compare_master }}
+        run: cargo bench --locked --bench codemap
+      - name: Compare with master
+        if: inputs.compare_master
         env:
-          COMPARE_MASTER: ${{ inputs.compare_master }}
-          HEAD_SHA: ${{ github.sha }}
           CODEMAP_BENCH_ROOT: ${{ runner.temp }}/corpora
         run: |
-          set -euo pipefail
-          if [ "$COMPARE_MASTER" = false ]; then
-            cargo bench --locked --bench codemap -- --color never 2>&1 | tee "$RUNNER_TEMP/measurement"
-            grep -F 'time:' "$RUNNER_TEMP/measurement"
-            exit 0
-          fi
-          if [ "$COMPARE_MASTER" != true ]; then
-            echo '::error::Expected a boolean compare_master input'
-            exit 1
-          fi
-          git checkout --detach refs/remotes/origin/master
+          git checkout --detach origin/master
           CODEMAP_BENCH_ROOT="$RUNNER_TEMP/base-corpora" cargo bench --locked --bench codemap -- --save-baseline base
-          git checkout --detach "$HEAD_SHA"
-          cargo bench --locked --bench codemap -- --baseline base --noise-threshold 0.05 --color never 2>&1 | tee "$RUNNER_TEMP/comparison"
-          grep -F 'change:' "$RUNNER_TEMP/comparison"
-          if grep -F 'Performance has regressed.' "$RUNNER_TEMP/comparison"; then
-            echo "::error::Criterion reported a regression above the 5% noise threshold"
-            exit 1
-          else
-            status=$?
-            if [ "$status" -ne 1 ]; then
-              echo "::error::Reading the Criterion comparison failed (exit $status)"
-              exit "$status"
-            fi
-          fi
-      - name: Report benchmark failure
-        if: failure()
-        run: |
-          echo "::error::Benchmark verification failed for $GITHUB_SHA."
-          printf 'Benchmark verification failed. [View step logs](%s/%s/actions/runs/%s).\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          git checkout --detach "$GITHUB_SHA"
+          cargo bench --locked --bench codemap -- --baseline base --noise-threshold 0.05

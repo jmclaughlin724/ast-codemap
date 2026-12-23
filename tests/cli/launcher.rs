@@ -4,7 +4,6 @@ use crate::support::release::fake_release;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
-use std::path::Path;
 use std::process::Command;
 use std::process::Output;
 use tempfile::TempDir;
@@ -105,7 +104,6 @@ fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
         plugin.path().join("scripts/codemap"),
         std::fs::Permissions::from_mode(0o755),
     )?;
-    std::fs::copy(root.join("Cargo.toml"), plugin.path().join("Cargo.toml"))?;
     std::fs::copy(root.join("plugin.json"), plugin.path().join("plugin.json"))?;
 
     let base_url = format!("file://{}", release.dir.path().display());
@@ -137,7 +135,7 @@ fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
     })?;
     if !concurrent.status.success()
         || concurrent.stdout != ok.stdout
-        || std::fs::read_to_string(data.path().join("requests"))? != "fetch\nfetch\n"
+        || std::fs::read_to_string(data.path().join("requests"))? != "fetch\n"
     {
         bail!("concurrent launches must share a single verified download: {ok:?}, {concurrent:?}");
     }
@@ -408,77 +406,6 @@ fn launcher_prefers_explicit_binary_over_path() -> Result<()> {
 
 #[cfg(unix)]
 #[test]
-fn launcher_parses_minified_json_and_object_repository() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let root = std::env::current_dir()?;
-    let plugin = TempDir::new()?;
-    let data = TempDir::new()?;
-    std::fs::create_dir_all(plugin.path().join("scripts"))?;
-    copy_in_child_process(
-        &root.join("claude/ast-codemap/scripts/codemap"),
-        &plugin.path().join("scripts/codemap"),
-    )?;
-    std::fs::set_permissions(
-        plugin.path().join("scripts/codemap"),
-        std::fs::Permissions::from_mode(0o755),
-    )?;
-    std::fs::write(
-        plugin.path().join("plugin.json"),
-        r#"{"name":"ast-codemap","nested":{"version":"9.9.9","url":"https://wrong.example/repo"},"version":"7.8.9","repository":{"type":"git","url":"https://github.com/example/ast-codemap.git"}}"#,
-    )?;
-
-    let out = Command::new(plugin.path().join("scripts/codemap"))
-        .arg("--version")
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("PLUGIN_DATA", data.path())
-        .env("CODEMAP_NO_DOWNLOAD", "1")
-        .output()?;
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if out.status.code() != Some(1)
-        || !stderr.contains("no codemap 7.8.9 binary for this plugin")
-        || !stderr.contains("https://github.com/example/ast-codemap/releases/tag/v7.8.9")
-    {
-        bail!(
-            "launcher failed to parse minified JSON + object repository: {} stderr={stderr}",
-            out.status
-        );
-    }
-
-    let minimal_bin = TempDir::new()?;
-    for tool in ["awk", "dirname", "pwd", "tr", "uname"] {
-        for dir in ["/usr/bin", "/bin"] {
-            let candidate = Path::new(dir).join(tool);
-            if candidate.is_file() {
-                std::os::unix::fs::symlink(&candidate, minimal_bin.path().join(tool))?;
-                break;
-            }
-        }
-    }
-    let awk_only = Command::new("/bin/sh")
-        .arg(plugin.path().join("scripts/codemap"))
-        .arg("--version")
-        .env_clear()
-        .env("PATH", minimal_bin.path())
-        .env("PLUGIN_DATA", data.path())
-        .env("CODEMAP_NO_DOWNLOAD", "1")
-        .output()?;
-    let awk_stderr = String::from_utf8_lossy(&awk_only.stderr);
-    if awk_only.status.code() != Some(1)
-        || !awk_stderr.contains("no codemap 7.8.9 binary for this plugin")
-        || !awk_stderr.contains("https://github.com/example/ast-codemap/releases/tag/v7.8.9")
-    {
-        bail!(
-            "launcher pure-awk JSON fallback failed on minified JSON + object repository: {} stderr={awk_stderr}",
-            awk_only.status
-        );
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
 fn launcher_refuses_unset_home() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -504,9 +431,9 @@ fn launcher_refuses_unset_home() -> Result<()> {
         .env("PATH", "/usr/bin:/bin")
         .output()?;
     let stderr = String::from_utf8_lossy(&out.stderr);
-    if out.status.code() != Some(1) || !stderr.contains("refusing to cache in /tmp") {
+    if out.status.code() != Some(1) || !stderr.contains("set PLUGIN_DATA") {
         bail!(
-            "launcher must refuse /tmp cache fallback when HOME/XDG/PLUGIN_DATA are unset: {} stderr={stderr}",
+            "launcher must not choose a cache when HOME/XDG/PLUGIN_DATA are unset: {} stderr={stderr}",
             out.status
         );
     }

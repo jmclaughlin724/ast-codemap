@@ -7,11 +7,8 @@ rust-version = "1.100.0"
 
 [dependencies]
 anyhow = "1.0.105"
-data-encoding = "2.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.11"
-tempfile = "3.27"
 
 [dev-dependencies]
 codemap = { package = "ast-codemap", path = ".." }

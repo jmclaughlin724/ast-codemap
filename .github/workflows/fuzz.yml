@@ -57,13 +57,6 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: cargo "+${NIGHTLY:?missing nightly}" fuzz run "${TARGET:?missing fuzz target}" -- -max_total_time=120
-      - name: Report failed fuzz check
-        if: failure()
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          echo "::error::Fuzz check failed for $TARGET on $NIGHTLY. See the first failed step."
-          printf 'Fuzz check failed for %s on %s.\n' "$TARGET" "$NIGHTLY" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the crashing inputs
         if: failure()
         uses: actions/upload-artifact@v7.0.2

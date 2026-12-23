@@ -23,7 +23,7 @@
     "check:policy": "cargo test -p xtask --locked",
     "typecheck": "tsrs -p . --noEmit",
     "check:ruff": "ruff check --ignore-noqa",
-    "check:pyright": "cargo run --locked -p xtask --bin hermes-imports && pyright --warnings"
+    "check:pyright": "pyright --warnings"
   },
   "dependencies": {
     "blume": "^2.3.2",
