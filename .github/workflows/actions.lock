@@ -28,6 +28,8 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
         - 'swatinem/rust-cache@v2.9.3'
+    '.github/workflows/homebrew.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/installers.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@v7.2.0'

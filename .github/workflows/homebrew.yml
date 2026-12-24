@@ -1,0 +1,76 @@
+name: Homebrew formula
+
+on:
+  schedule:
+    - cron: "43 6 * * *" # Retry an update that could not merge
+  workflow_dispatch:
+
+permissions: {} # Granted per job below
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  update:
+    name: Update the formula to the latest release
+    if: github.repository == 'jmclaughlin724/ast-codemap'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write # Start CI on the update branch
+      contents: write # Push the update branch and merge it
+      pull-requests: write # Open the pull request
+    env:
+      BRANCH: homebrew-formula
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: master
+          persist-credentials: false
+      - name: Write the latest version and checksums
+        id: formula
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          gh release download "$tag" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+          arm=$(awk '$2 ~ /aarch64-apple-darwin/ { print $1 }' "$RUNNER_TEMP/SHA256SUMS")
+          intel=$(awk '$2 ~ /x86_64-apple-darwin/ { print $1 }' "$RUNNER_TEMP/SHA256SUMS")
+          sed -i '' -E \
+            -e "s#/download/v[^/]+/#/download/$tag/#" \
+            -e "/aarch64-apple-darwin/{n;s/\"[0-9a-f]+\"/\"${arm:?}\"/;}" \
+            -e "/x86_64-apple-darwin/{n;s/\"[0-9a-f]+\"/\"${intel:?}\"/;}" \
+            Formula/ast-codemap.rb
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          git diff --quiet || echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: Install and test the new formula
+        if: steps.formula.outputs.changed
+        env:
+          TAG: ${{ steps.formula.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -m "Update the Homebrew formula to $TAG" -- Formula/ast-codemap.rb
+          brew tap jmclaughlin724/ast-codemap "$GITHUB_WORKSPACE"
+          brew install jmclaughlin724/ast-codemap/ast-codemap
+          brew test jmclaughlin724/ast-codemap/ast-codemap
+          brew audit --strict jmclaughlin724/ast-codemap/ast-codemap
+      - name: Open the pull request and merge it after CI
+        if: steps.formula.outputs.changed
+        env:
+          TAG: ${{ steps.formula.outputs.tag }}
+        run: |
+          gh auth setup-git
+          git push --force origin "$BRANCH"
+          if [ -z "$(gh pr list --head "$BRANCH" --json number --jq '.[].number')" ]; then
+            gh pr create --base master --head "$BRANCH" --title "Update the Homebrew formula to $TAG" --body "Written by the Homebrew formula workflow from the release checksums."
+          fi
+          gh workflow run ci.yml --ref "$BRANCH"
+          gh pr merge "$BRANCH" --auto --squash
