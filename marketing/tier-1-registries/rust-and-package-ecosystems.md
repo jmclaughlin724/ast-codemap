@@ -1,4 +1,4 @@
-# Tier 1: GitHub Metadata, Homebrew Tap, Oxc & Rust/CLI Awesome Lists
+# Tier 1: GitHub Metadata, Oxc & Rust/CLI Awesome Lists
 
 ---
 
@@ -17,53 +17,7 @@ Apply these on `https://github.com/jmclaughlin724/ast-codemap` before launching:
 
 ---
 
-## 2. Homebrew Tap (`jmclaughlin724/homebrew-tap`)
-
-Create a public repository `jmclaughlin724/homebrew-tap` containing `Formula/ast-codemap.rb` (and symlink `Aliases/codemap -> ../Formula/ast-codemap.rb`), allowing Mac developers to run:
-
-```bash
-brew install jmclaughlin724/tap/ast-codemap
-# Alias also supported: brew install jmclaughlin724/tap/codemap
-```
-
-### Generate Live SHA-256 Values from Release `v0.5.6`
-
-```bash
-curl -fsSL https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.6/SHA256SUMS
-```
-
-### `Formula/ast-codemap.rb` (`jmclaughlin724/homebrew-tap`)
-
-```ruby
-class AstCodemap < Formula
-  desc "Local AST import graph, blast radius, tests, CODEOWNERS & git history for AI"
-  homepage "https://jmclaughlin724.github.io/ast-codemap"
-  version "0.5.6"
-  license "MIT"
-
-  depends_on :macos
-
-  if Hardware::CPU.arm?
-    url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-aarch64-apple-darwin.tar.gz"
-    sha256 "<Apple Silicon SHA256 from v0.5.6 SHA256SUMS>"
-  else
-    url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v#{version}/codemap-x86_64-apple-darwin.tar.gz"
-    sha256 "<Intel SHA256 from v0.5.6 SHA256SUMS>"
-  end
-
-  def install
-    bin.install "codemap"
-  end
-
-  test do
-    assert_match "codemap #{version}", shell_output("#{bin}/codemap --version")
-  end
-end
-```
-
----
-
-## 3. Oxc Ecosystem Showcase (`oxc-project`)
+## 2. Oxc Ecosystem Showcase (`oxc-project`)
 
 Submit to Oxc's _"Who's using Oxc"_ GitHub Discussion / Discord `#showcase`:
 
@@ -81,7 +35,7 @@ A local Rust + SQLite repository map, MCP server, diagnostics LSP, and lifecycle
 
 ---
 
-## 4. `rust-unofficial/awesome-rust` PR Entry
+## 3. `rust-unofficial/awesome-rust` PR Entry
 
 - **Target File:** `README.md`
 - **Target Section:** `### Development tools` (alphabetical)
@@ -94,7 +48,7 @@ A local Rust + SQLite repository map, MCP server, diagnostics LSP, and lifecycle
 
 ---
 
-## 5. `agarrharr/awesome-cli-apps` PR Entry
+## 4. `agarrharr/awesome-cli-apps` PR Entry
 
 - **Target File:** `readme.md`
 - **Target Section:** `### Development` (alphabetical)

@@ -89,7 +89,7 @@ The [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchm
 | `hooks/post_edit_unchanged`               | Incremental broken-import + `.codemap.toml` boundary check |
 | `codeowners/owners_of_every_tracked_file` | Every tracked file against the `CODEOWNERS` rules          |
 
-Install via `brew install jmclaughlin724/tap/ast-codemap`, `cargo install ast-codemap`, or `cargo binstall ast-codemap` (prebuilt SHA-256 releases for Intel and Apple Silicon Macs). Reproducible benchmarks: `cargo run --release --example agent_vs_codemap` and `cargo bench --bench codemap`.
+Install via `cargo install ast-codemap`, or `cargo binstall ast-codemap` (prebuilt SHA-256 releases for Intel and Apple Silicon Macs). Reproducible benchmarks: `cargo run --release --example agent_vs_codemap` and `cargo bench --bench codemap`.
 
 Repo: https://github.com/jmclaughlin724/ast-codemap · Docs: https://jmclaughlin724.github.io/ast-codemap/how-it-works
 ```
@@ -166,10 +166,10 @@ Per-agent figures: https://jmclaughlin724.github.io/ast-codemap/benchmarks#2-end
 
 Works with **Cursor, Windsurf, Cline, Zed** via standard stdio MCP (`codemap mcp`) and `codemap lsp`, and ships native plugins with fail-closed lifecycle hooks for **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** (unified Hermes v2 plugin). Indexes TS/JS, Rust, Python, and Go (plus `.sql` and config embeds/co-changes), fully locally (zero cloud bytes).
 
-One-line CLI install (no Rust needed):
+Install the prebuilt CLI:
 
 ```bash
-brew install jmclaughlin724/tap/ast-codemap
+cargo binstall ast-codemap
 ```
 
 Then run `codemap init --local` in any repo.

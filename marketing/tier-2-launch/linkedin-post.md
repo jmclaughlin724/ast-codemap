@@ -46,7 +46,7 @@ GitHub (MIT, prebuilt binaries + copy-paste AI agent setup prompts):
 https://github.com/jmclaughlin724/ast-codemap
 
 Install CLI:
-`brew install jmclaughlin724/tap/ast-codemap`  |  `cargo install ast-codemap`
+`cargo install ast-codemap`
 
 Every benchmark figure, interactive tables & CLI isolation methodology:
 https://jmclaughlin724.github.io/ast-codemap/benchmarks
