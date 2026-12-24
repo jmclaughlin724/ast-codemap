@@ -45,7 +45,7 @@
     "json-schema-to-typescript": "16.0.0",
     "oxcgen": "0.7.5",
     "oxfmt": "^0.83.0",
-    "oxlint": "^1.98.0",
+    "oxlint": "^1.99.0",
     "pyright": "1.1.414",
     "smol-toml": "^1.9.1",
     "tsrs": "^7.1.0",
