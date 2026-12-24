@@ -879,6 +879,22 @@ fn plugin_manifests_and_versions_are_consistent() -> Result<()> {
             serde_json::from_str(&raw).with_context(|| format!("invalid JSON in {json_file}"))?;
     }
 
+    for doc in [
+        "README.md",
+        "marketing/tier-1-registries/agent-ecosystems.md",
+        "marketing/tier-2-launch/reddit-posts.md",
+    ] {
+        let text = std::fs::read_to_string(root.join(doc))?;
+        let pins: Vec<&str> = ["--branch v", "refs/tags/v"]
+            .iter()
+            .flat_map(|marker| text.split(marker).skip(1))
+            .filter_map(|rest| rest.split_whitespace().next())
+            .collect();
+        if pins.is_empty() || pins.iter().any(|pin| *pin != version) {
+            bail!("{doc} must install plugins from v{version}, found {pins:?}");
+        }
+    }
+
     let lock_raw = std::fs::read_to_string(root.join("Cargo.lock"))?;
     let lock: CargoLock = toml::from_str(&lock_raw).context("Cargo.lock must be valid TOML")?;
     let lock_ver = lock

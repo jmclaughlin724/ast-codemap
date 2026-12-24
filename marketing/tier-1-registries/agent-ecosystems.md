@@ -63,7 +63,7 @@ It gives Hermes a fully local Rust + SQLite AST import graph, PageRank architect
 **Install:**
 
 ```bash
-hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap
+hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$(git ls-remote https://github.com/jmclaughlin724/ast-codemap refs/tags/v0.5.7 | cut -f1)"
 hermes plugins enable ast-codemap
 ```
 
@@ -116,7 +116,7 @@ Repo & docs: https://github.com/jmclaughlin724/ast-codemap · https://jmclaughli
 **Install:**
 
 ```bash
-git clone --depth 1 https://github.com/jmclaughlin724/ast-codemap.git ~/.local/share/ast-codemap
+git clone --depth 1 --branch v0.5.7 https://github.com/jmclaughlin724/ast-codemap.git ~/.local/share/ast-codemap
 agy plugin validate ~/.local/share/ast-codemap/antigravity/ast-codemap --strict
 agy plugin install ~/.local/share/ast-codemap/antigravity/ast-codemap
 ```

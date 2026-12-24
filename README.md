@@ -154,7 +154,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
    - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin` or `x86_64-apple-darwin`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin`.
 
 2. Install the `ast-codemap` Antigravity plugin into your **user-level** profile (`~/.gemini/config/plugins/`, install once):
-   - Clone the repository with `git clone --depth 1 https://github.com/jmclaughlin724/ast-codemap.git ~/.local/share/ast-codemap` (remove an older clone first), then run `agy plugin validate ~/.local/share/ast-codemap/antigravity/ast-codemap --strict && agy plugin install ~/.local/share/ast-codemap/antigravity/ast-codemap`.
+   - Clone the repository with `git clone --depth 1 --branch v0.5.7 https://github.com/jmclaughlin724/ast-codemap.git ~/.local/share/ast-codemap` (remove an older clone first), then run `agy plugin validate ~/.local/share/ast-codemap/antigravity/ast-codemap --strict && agy plugin install ~/.local/share/ast-codemap/antigravity/ast-codemap`.
    - (If `agy` CLI is not on PATH, register `"ast-codemap": { "command": "codemap", "args": ["mcp"] }` under `"mcpServers"` in `~/.gemini/config/mcp_config.json`. Pass this workspace's path in the `repo` argument when calling `ast-codemap` MCP tools.)
 
 3. Activate and verify `ast-codemap` in this git project:
@@ -176,7 +176,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
    - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin` or `x86_64-apple-darwin`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin`.
 
 2. Install and enable the native unified Hermes v2 `ast-codemap` plugin at the **user level** (`~/.hermes/`, install once — registers 8 native `codemap_*` tools, 7 lifecycle hooks, 2 middleware stages, and a Desktop pane/chip):
-   - Run `hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap && hermes plugins enable ast-codemap`.
+   - Run `hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$(git ls-remote https://github.com/jmclaughlin724/ast-codemap refs/tags/v0.5.7 | cut -f1)" && hermes plugins enable ast-codemap`.
    - Validate with `hermes plugins validate ~/.hermes/plugins/ast-codemap` (workspace targeting resolves automatically via `CODEMAP_PROJECT_DIR` or the active `cwd`).
 
 3. Activate and verify `ast-codemap` in this git project:
@@ -242,7 +242,7 @@ codex plugin add ast-codemap@ast-codemap
 #### Google Antigravity
 
 ```bash
-git clone --depth 1 https://github.com/jmclaughlin724/ast-codemap.git
+git clone --depth 1 --branch v0.5.7 https://github.com/jmclaughlin724/ast-codemap.git
 agy plugin validate ast-codemap/antigravity/ast-codemap --strict
 agy plugin install ./ast-codemap/antigravity/ast-codemap
 ```
@@ -250,7 +250,7 @@ agy plugin install ./ast-codemap/antigravity/ast-codemap
 #### Nous Hermes Agent
 
 ```bash
-hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap
+hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$(git ls-remote https://github.com/jmclaughlin724/ast-codemap refs/tags/v0.5.7 | cut -f1)"
 hermes plugins enable ast-codemap
 ```
 

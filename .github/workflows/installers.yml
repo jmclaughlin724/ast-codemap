@@ -1,6 +1,7 @@
 name: Installers
 
 on:
+  pull_request:
   schedule:
     - cron: "11 7 * * 1"
   workflow_dispatch:
@@ -10,7 +11,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   claude-marketplace:
@@ -31,13 +32,16 @@ jobs:
         run: npm ci
       - name: Install the plugin from the marketplace into an empty home and call a tool
         shell: bash
+        env:
+          REF: ${{ github.head_ref }}
+          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         run: |
           sdk_claude=$(node -p "require('node:path').dirname(require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json'))")
           export PATH="${sdk_claude:?missing SDK binary directory}:$PATH"
           export HOME="$RUNNER_TEMP/home"
           mkdir -p "$HOME"
           claude --version
-          claude plugin marketplace add "$GITHUB_REPOSITORY"
+          claude plugin marketplace add "$REPO${REF:+#$REF}"
           claude plugin install ast-codemap@ast-codemap
           claude plugin list --json > "$RUNNER_TEMP/plugins.json"
           plugin_root=$(jq -er '.[] | select(.id == "ast-codemap@ast-codemap").installPath' "$RUNNER_TEMP/plugins.json")
@@ -54,3 +58,32 @@ jobs:
           npx --no-install mcp-inspector --cli "$plugin_root/scripts/codemap" mcp \
             --method tools/call --tool-name file_context --tool-arg repo="$fixture" path=src/b.ts > "$RUNNER_TEMP/call.json"
           jq -e '.isError != true and .structuredContent.path == "src/b.ts" and .structuredContent.direct_dependents == 1' "$RUNNER_TEMP/call.json"
+
+  codex-marketplace:
+    name: Codex marketplace install (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install the plugin from the marketplace into an empty home
+        shell: bash
+        env:
+          REF: ${{ github.head_ref }}
+          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+        run: |
+          export CODEX_HOME="$RUNNER_TEMP/codex"
+          mkdir -p "$CODEX_HOME"
+          npx --no-install codex --version
+          npx --no-install codex plugin marketplace add "$REPO" ${REF:+--ref "$REF"}
+          npx --no-install codex plugin add ast-codemap@ast-codemap --json > "$RUNNER_TEMP/codex.json"
+          test "v$(jq -er .version "$RUNNER_TEMP/codex.json")" = "$(jq -er '.plugins[0].source.ref' .agents/plugins/marketplace.json)"
