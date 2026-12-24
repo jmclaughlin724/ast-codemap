@@ -21,7 +21,7 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
 
 - [mcp-registries.md](tier-1-registries/mcp-registries.md) — Official MCP Registry (`mcp-publisher`), Smithery, Glama, PulseMCP (directory + newsletter pitch), `mcp.so`, `cursor.directory`, and exact PR diffs for `punkpeye/awesome-mcp-servers`, `wong2/awesome-mcp-servers`, and `appcypher/awesome-mcp-servers`
 - [agent-ecosystems.md](tier-1-registries/agent-ecosystems.md) — `hesreallyhim/awesome-claude-code`, Claude Developers Discord, Nous Research / Hermes Discord `#showcase`, OpenAI Codex & Google Antigravity posts, and Cursor / Windsurf / Cline / Zed copy-paste recipes
-- [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md) — GitHub repo metadata & topics checklist, Homebrew tap formula (`Formula/ast-codemap.rb`, `brew install jmclaughlin724/tap/ast-codemap`), Oxc `"Who's using Oxc"` showcase entry, `rust-unofficial/awesome-rust`, and `agarrharr/awesome-cli-apps`
+- [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md) — GitHub repo metadata & topics checklist, Oxc `"Who's using Oxc"` showcase entry, `rust-unofficial/awesome-rust`, and `agarrharr/awesome-cli-apps`
 
 ### Tier 2 — Visuals, Videos, GIFs, Receipts, Carousel PDF & Launch Copy (`marketing/tier-2-launch/` & `marketing/assets/`)
 
@@ -60,7 +60,7 @@ Seed these **before** public launch day so searchers find `ast-codemap` natively
 
 - [x] Commit & push updated `public/og/*.png`, `docs/images/*.svg`, `server.json`, `glama.json`, `scripts/install.{sh,ps1}`, `Cargo.toml` binstall metadata, and redesigned billboard visuals (`marketing/assets/*`)
 - [x] Apply GitHub Repo description, homepage, 12 topics in [rust-and-package-ecosystems.md](tier-1-registries/rust-and-package-ecosystems.md), and upload redesigned `public/og/github-social-preview.png` in GitHub `Settings → General → Social preview`
-- [x] Publish to Official MCP Registry (`mcp-publisher publish`, `io.github.jmclaughlin724/ast-codemap@0.3.1`) and launch `jmclaughlin724/homebrew-tap` (`brew install jmclaughlin724/tap/ast-codemap`)
+- [x] Publish to Official MCP Registry (`mcp-publisher publish`, `io.github.jmclaughlin724/ast-codemap@0.3.1`)
 - [x] Audit & seed web MCP directories (Glama.ai indexed at `glama.ai/mcp/servers/jmclaughlin724/ast-codemap` — ready to claim via GitHub OAuth; PulseMCP auto-syncs Official MCP Registry; Smithery retired; `mcp.so` paid-only; `cursor.directory` → `grok-build.directory`)
 - [x] Submit eligible Awesome-list & ecosystem entries (`punkpeye/awesome-mcp-servers` PR #22202, `oxc-project/oxc` Discussion #31007; remaining repos archived, PRs disabled, or eligibility-gated — `awesome-claude-code` manual form eligible `2026-12-13`, `awesome-rust` requires `> 50` stars)
 - [ ] Launch Wave 1 (LinkedIn published; X 6-post thread & `r/ClaudeCode` staged; remaining: Bluesky, Nous/Claude Discord, Show HN, staggered `r/rust` + TWiR)

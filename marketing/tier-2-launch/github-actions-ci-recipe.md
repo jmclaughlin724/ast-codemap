@@ -43,7 +43,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install ast-codemap
-        run: brew install jmclaughlin724/tap/ast-codemap
+        run: cargo install ast-codemap --locked
 
       - name: Run codemap diagnostics gate
         run: |

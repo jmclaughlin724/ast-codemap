@@ -116,10 +116,7 @@ It complements — rather than replaces — your editor's LSP: use **LSP** for t
 ## 6. Try It or Reproduce Every Number Locally
 
 ```bash
-# Install via Homebrew (macOS)
-brew install jmclaughlin724/tap/ast-codemap
-
-# Or via Cargo / cargo-binstall
+# Install via Cargo
 cargo install ast-codemap
 
 # Activate privately in any git repo (gitignored, zero repo footprint)

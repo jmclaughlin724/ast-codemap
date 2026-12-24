@@ -37,7 +37,7 @@ No daemon. No cloud upload. No Rust toolchain required.
 1-line install -> `codemap init --local` -> indexes all of grafana/grafana in one parallel pass and ranks the top PageRank hubs:
 ```
 
-_(Reply with: `brew install jmclaughlin724/tap/ast-codemap` + repo link)_
+_(Reply with: `cargo install ast-codemap` + repo link)_
 
 ### B. `agent-battle-royale-1080p.mp4`
 

@@ -42,7 +42,7 @@ Two unexpected engineering findings while benchmarking MCP wire behavior:
 1. Large MCP JSON responses cause some harnesses (Antigravity) to spill tool outputs to temp files and burn extra turns reading them back; bounding inline text with `max_chars` fixed all spillovers.
 2. Eagerly disabling deferred ToolSearch in Claude Code or leaking unrelated global MCP servers in Hermes bloats turn-1 context before the agent makes a single call; symmetric deferred tool discovery and isolated profiles keep overhead minimal.
 
-You can reproduce the 5-task accuracy & payload benchmark on your own machine with `cargo run --release --example agent_vs_codemap` (auto-fetches the pinned Grafana commit), or try it locally on any repo via `brew install jmclaughlin724/tap/ast-codemap` / `cargo install ast-codemap` and `codemap init --local` (gitignored, zero repo footprint).
+You can reproduce the 5-task accuracy & payload benchmark on your own machine with `cargo run --release --example agent_vs_codemap` (auto-fetches the pinned Grafana commit), or try it locally on any repo via `cargo install ast-codemap` and `codemap init --local` (gitignored, zero repo footprint).
 
 Docs & full benchmark tables: https://jmclaughlin724.github.io/ast-codemap/benchmarks
 

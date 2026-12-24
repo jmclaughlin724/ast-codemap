@@ -142,7 +142,7 @@ I built **ast-codemap** (`MIT`, pure Rust + local SQLite WAL, fast incremental s
 1. **Install the binary (no Rust toolchain needed):**
 
    ```bash
-   brew install jmclaughlin724/tap/ast-codemap
+   cargo binstall ast-codemap
    ```
 
 2. **Initialize your repo locally (gitignored, zero repo footprint):**

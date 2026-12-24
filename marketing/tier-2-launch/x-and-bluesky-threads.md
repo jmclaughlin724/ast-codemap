@@ -96,7 +96,7 @@ Quick CLI: `cargo install ast-codemap`
   ```text
   MIT open source, prebuilt SHA-256 binaries (macOS), and reproducible benchmarks (`cargo run --release --example agent_vs_codemap`).
 
-  Install: `brew install jmclaughlin724/tap/ast-codemap` or `cargo install ast-codemap`
+  Install: `cargo install ast-codemap`
   Docs: https://jmclaughlin724.github.io/ast-codemap/benchmarks
   ```
 
