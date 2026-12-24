@@ -78,13 +78,6 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
     codex plugin add ast-codemap@ast-codemap
     ```
 
-    For a local checkout, pass the directory path instead:
-
-    ```bash
-    codex plugin marketplace add /path/to/ast-codemap
-    codex plugin add ast-codemap@ast-codemap
-    ```
-
     ### Option B: Standalone MCP and hooks
 
     Register the stdio MCP server in `~/.codex/config.toml`:
@@ -208,7 +201,7 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
     `ast-codemap` ships an isolated Antigravity plugin directory at `antigravity/ast-codemap/` (`plugin.json`, `mcp_config.json`, `hooks.json`, `rules/AGENTS.md`, `assets/logo.svg`, `skills/ast-codemap/SKILL.md`, and the plugin-local `./scripts/codemap`). Validate strictly and install with `agy`:
 
     ```bash
-    git clone --depth 1 {{repository}}.git
+    git clone --depth 1 --branch v{{version}} {{repository}}.git
     cd ast-codemap
     agy plugin validate antigravity/ast-codemap --strict
     agy plugin install ./antigravity/ast-codemap
@@ -248,7 +241,7 @@ To install manually, put `codemap` on your `PATH` (see [Quickstart](/quickstart#
     `ast-codemap` ships a native unified Hermes v2 plugin at `hermes/ast-codemap/` (`plugin.yaml` with `manifest_version: 2` and `api_version: 1`, `__init__.py`, `desktop/plugin.js`, `skills/ast-codemap/SKILL.md`, and the plugin-local `./scripts/codemap`). It registers 8 native `codemap_*` tools, 7 lifecycle hooks (`pre_tool_call`, `transform_tool_result`, `pre_llm_call`, `post_compaction`, `on_session_end`, `on_session_reset`, `on_session_finalize`), 2 middleware stages (`tool_request`, `tool_execution`), `@codemap:` / `@impact:` / `@symbol:` context reference providers, `/codemap` slash command, `hermes codemap` CLI subcommand, RPC endpoints (`plugin.ast-codemap.diagnostics`, `plugin.ast-codemap.repo_map`), and a Hermes Desktop pane, status bar chip, and command palette action:
 
     ```bash
-    hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap
+    hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$(git ls-remote {{repository}} refs/tags/v{{version}} | cut -f1)"
     hermes plugins enable ast-codemap
     hermes plugins validate ~/.hermes/plugins/ast-codemap
     hermes plugins doctor ~/.hermes/plugins/ast-codemap --ci
@@ -330,10 +323,10 @@ Every agent harness reads its own isolated manifest folder in `ast-codemap` with
     - ast-codemap/
       - SKILL.md (Shared Agent Skills v1 instructions)
   - .claude-plugin/
-    - marketplace.json (Claude Code marketplace; tracks `./claude/ast-codemap` on the default branch)
+    - marketplace.json (Claude Code marketplace; pins `claude/ast-codemap` to the commit of the latest release)
   - .agents/
     - plugins/
-      - marketplace.json (Codex repository marketplace; tracks `./codex/ast-codemap` on the default branch)
+      - marketplace.json (Codex repository marketplace; pins `./codex/ast-codemap` to the commit of the latest release)
   - claude/
     - ast-codemap/
       - .claude-plugin/

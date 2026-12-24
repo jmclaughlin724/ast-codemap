@@ -1,9 +1,9 @@
-name: Homebrew formula
+name: Install pins
 
 on:
   schedule:
     - cron: "43 6 * * *" # Retry an update that could not merge
-  workflow_dispatch:
+  workflow_dispatch: # Also dispatched by release.yml after publication
 
 permissions: {} # Granted per job below
 
@@ -17,16 +17,15 @@ defaults:
 
 jobs:
   update:
-    name: Update the formula to the latest release
+    name: Pin the latest release
     if: github.repository == 'jmclaughlin724/ast-codemap'
     runs-on: macos-latest
     timeout-minutes: 20
     permissions:
-      actions: write # Start CI on the update branch
       contents: write # Push the update branch and merge it
       pull-requests: write # Open the pull request
     env:
-      BRANCH: homebrew-formula
+      BRANCH: install-pins
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
@@ -35,10 +34,11 @@ jobs:
         with:
           ref: master
           persist-credentials: false
-      - name: Write the latest version and checksums
-        id: formula
+      - name: Write the released version, commit and checksums
+        id: pins
         run: |
           tag=$(gh release view --json tagName --jq .tagName)
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
           gh release download "$tag" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
           arm=$(awk '$2 ~ /aarch64-apple-darwin/ { print $1 }' "$RUNNER_TEMP/SHA256SUMS")
           intel=$(awk '$2 ~ /x86_64-apple-darwin/ { print $1 }' "$RUNNER_TEMP/SHA256SUMS")
@@ -47,30 +47,33 @@ jobs:
             -e "/aarch64-apple-darwin/{n;s/\"[0-9a-f]+\"/\"${arm:?}\"/;}" \
             -e "/x86_64-apple-darwin/{n;s/\"[0-9a-f]+\"/\"${intel:?}\"/;}" \
             Formula/ast-codemap.rb
+          for catalog in .claude-plugin/marketplace.json .agents/plugins/marketplace.json; do
+            jq --arg ref "$tag" --arg sha "${commit:?}" '.plugins[].source |= (.ref = $ref | .sha = $sha)' "$catalog" > "$RUNNER_TEMP/catalog.json"
+            cp "$RUNNER_TEMP/catalog.json" "$catalog"
+          done
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           git diff --quiet || echo "changed=true" >> "$GITHUB_OUTPUT"
-      - name: Install and test the new formula
-        if: steps.formula.outputs.changed
+      - name: Install and test the formula
+        if: steps.pins.outputs.changed
         env:
-          TAG: ${{ steps.formula.outputs.tag }}
+          TAG: ${{ steps.pins.outputs.tag }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
-          git commit -m "Update the Homebrew formula to $TAG" -- Formula/ast-codemap.rb
+          git commit -am "Point installs at $TAG"
           brew tap jmclaughlin724/ast-codemap "$GITHUB_WORKSPACE"
           brew install jmclaughlin724/ast-codemap/ast-codemap
           brew test jmclaughlin724/ast-codemap/ast-codemap
           brew audit --strict jmclaughlin724/ast-codemap/ast-codemap
       - name: Open the pull request and merge it after CI
-        if: steps.formula.outputs.changed
+        if: steps.pins.outputs.changed
         env:
-          TAG: ${{ steps.formula.outputs.tag }}
+          TAG: ${{ steps.pins.outputs.tag }}
         run: |
           gh auth setup-git
           git push --force origin "$BRANCH"
           if [ -z "$(gh pr list --head "$BRANCH" --json number --jq '.[].number')" ]; then
-            gh pr create --base master --head "$BRANCH" --title "Update the Homebrew formula to $TAG" --body "Written by the Homebrew formula workflow from the release checksums."
+            gh pr create --base master --head "$BRANCH" --title "Point installs at $TAG" --body "Written by the install pins workflow from the published release."
           fi
-          gh workflow run ci.yml --ref "$BRANCH"
           gh pr merge "$BRANCH" --auto --squash

@@ -1,12 +1,20 @@
 {
   "name": "ast-codemap",
   "description": "Local Rust + SQLite context engine: indexes AST imports, symbols, tests, manifests, CODEOWNERS, and git history to stop agent context rot.",
-  "owner": { "name": "jmclaughlin724" },
+  "owner": {
+    "name": "jmclaughlin724"
+  },
   "plugins": [
     {
       "name": "ast-codemap",
       "description": "Local Rust + SQLite context engine: indexes AST imports, symbols, tests, manifests, CODEOWNERS, and git history to stop agent context rot.",
-      "source": "./claude/ast-codemap"
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/jmclaughlin724/ast-codemap.git",
+        "path": "claude/ast-codemap",
+        "ref": "v0.5.7",
+        "sha": "6440839a1e265a94ecee4abccd538ffed7e5fcd1"
+      }
     }
   ]
 }

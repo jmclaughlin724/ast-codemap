@@ -3,11 +3,12 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch: # Build and test without publishing
 
 permissions: {} # Granted per job below
 
 concurrency:
-  group: release
+  group: release-${{ github.event_name }}
   cancel-in-progress: false
 
 defaults:
@@ -16,7 +17,7 @@ defaults:
 
 jobs:
   test:
-    name: Test the release tag
+    name: Test the release commit
     runs-on: macos-latest
     timeout-minutes: 60
     permissions:
@@ -27,6 +28,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Require a master commit tagged with its own version
+        if: github.event_name == 'push'
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master
+          test "$GITHUB_REF_NAME" = "v$(jq -er .version plugin.json)"
       - name: Install Rust toolchain
         uses: oxc-project/setup-rust@v1.0.19
         with:
@@ -57,12 +63,8 @@ jobs:
     name: Build (${{ matrix.target }})
     strategy:
       matrix:
-        include:
-          - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-    runs-on: ${{ matrix.os }}
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    runs-on: macos-latest
     timeout-minutes: 60
     permissions:
       contents: read # Check out the tag
@@ -89,12 +91,44 @@ jobs:
           cp "target/$TARGET/release/codemap" LICENSE LICENSE-oxc LICENSE-oxcgen README.md "$stage/"
           cp -R licenses/unicode-id-start-1.1.2 "$stage/licenses/"
           tar -czf "$stage.tar.gz" "$stage"
-      - name: Smoke-test the archive
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: codemap-${{ matrix.target }}
+          path: codemap-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  smoke:
+    name: Smoke test (${{ matrix.target }})
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read # Read the version from plugin.json
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the archive
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: codemap-${{ matrix.target }}
+      - name: Run the archived binary
         run: |
           mkdir "$RUNNER_TEMP/unpacked" "$RUNNER_TEMP/repo"
           tar -xzf "codemap-$TARGET.tar.gz" -C "$RUNNER_TEMP/unpacked"
           bin="$RUNNER_TEMP/unpacked/codemap-$TARGET/codemap"
-          test "$("$bin" --version)" = "codemap ${GITHUB_REF_NAME#v}"
+          test "$("$bin" --version)" = "codemap $(jq -er .version plugin.json)"
           printf 'export const a = 1;\n' > "$RUNNER_TEMP/repo/a.ts"
           printf 'import { a } from "./a.ts";\nexport const b = a;\n' > "$RUNNER_TEMP/repo/b.ts"
           git -C "$RUNNER_TEMP/repo" init -q
@@ -104,26 +138,28 @@ jobs:
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1"}}}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' |
             "$bin" mcp | jq -es 'any(.[]; .id == 2 and any(.result.tools[]; .name == "file_context"))'
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: codemap-${{ matrix.target }}
-          path: codemap-${{ matrix.target }}.tar.gz
-          if-no-files-found: error
 
   github:
     name: Publish GitHub release
-    needs: [test, build]
+    needs: [test, smoke]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: release
     permissions:
+      attestations: write # Record the build provenance
       contents: write # Create the release
+      id-token: write # Sign the build provenance
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@v8.0.2
         with:
           path: dist
           merge-multiple: true
+      - name: Attest the archives
+        uses: actions/attest@v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
       - name: Publish
         working-directory: dist
         env:
@@ -138,6 +174,7 @@ jobs:
     needs: github
     runs-on: macos-latest
     timeout-minutes: 45
+    environment: release
     permissions:
       contents: read # Check out the tag
       id-token: write # Trusted Publishing
@@ -164,6 +201,7 @@ jobs:
     needs: crates-io
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: release
     permissions:
       contents: read # Check out server.json
       id-token: write # OIDC login
@@ -193,8 +231,8 @@ jobs:
       - name: Publish
         run: ./mcp-publisher publish
 
-  docs:
-    name: Deploy docs, update Homebrew and check installers
+  follow-up:
+    name: Deploy docs and move the install pins
     needs: mcp-registry
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -206,7 +244,5 @@ jobs:
     steps:
       - name: Deploy docs
         run: gh workflow run docs.yml --ref master
-      - name: Update the Homebrew formula
-        run: gh workflow run homebrew.yml --ref master
-      - name: Check installers
-        run: gh workflow run installers.yml --ref master
+      - name: Move the install pins
+        run: gh workflow run install-pins.yml --ref master

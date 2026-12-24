@@ -1,0 +1,16 @@
+---
+title: 0.5.8
+description: Install the Claude Code and Codex plugins from the latest published release, and verify where the release archives were built.
+type: changelog
+date: "2026-12-24T00:00:00Z"
+draft: true
+changelog:
+  version: 0.5.8
+  category: Improvements
+---
+
+The Claude Code and Codex marketplaces now install the latest published release instead of the default branch. Previously, an update could arrive before its binary was published, which blocked edits and shell commands. Existing installs move over on their next plugin update.
+
+The Antigravity and Hermes instructions now install a release too.
+
+Release archives now carry build provenance. To check one, run `gh attestation verify <archive> --repo jmclaughlin724/ast-codemap`.
