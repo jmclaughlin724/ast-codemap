@@ -36,7 +36,7 @@
     "@modelcontextprotocol/inspector": "2.19.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@openai/codex-sdk": "^0.180.0",
-    "@oxc-node/cli": "^1.0.4",
+    "@oxc-node/cli": "^1.1.0",
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "ajv": "^8.20.0",
