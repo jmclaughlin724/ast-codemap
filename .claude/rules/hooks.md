@@ -23,4 +23,4 @@ Use [host registrations](../../docs/hooks.mdx#shipped-plugin-hook-registrations)
 
 ## Project hooks
 
-Keep one named action per `.claude/hooks/<Event>/<action>.mts`. `generate.mts` and `render.mts` own runners, cases, manifests and the [action table](../hooks/ACTIONS.generated.md). Run `npm run check:hooks`. Leave settings, activation and permissions under user control.
+Keep one named action per `.claude/hooks/<Event>/<action>.mts`. `generate.mts` and `render.mts` own runners, cases, manifests and the [action table](../hooks/ACTIONS.generated.md). Run `npm run check:hooks`.
