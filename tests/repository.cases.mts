@@ -1,4 +1,4 @@
-import { deepStrictEqual, ok } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -62,7 +62,9 @@ void test("host and registry manifests satisfy their published schemas", () => {
 
 void test("both marketplaces pin the commit of the release that Homebrew installs", () => {
   const formula = readFileSync("Formula/ast-codemap.rb", "utf8");
-  const [, ref = ""] = /\/releases\/download\/(v[^/]+)\//u.exec(formula) ?? [];
+  const [, arm = "", intel = ""] = formula.split("/releases/download/");
+  const [ref = ""] = arm.split("/", 1);
+  strictEqual(intel.split("/", 1)[0], ref);
   const sha = execFileSync("git", ["rev-parse", "--verify", `refs/tags/${ref}^{commit}`], {
     encoding: "utf8",
   }).trim();
