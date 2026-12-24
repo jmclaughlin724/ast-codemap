@@ -4,6 +4,7 @@ use crate::support::codemap_bin;
 use crate::support::hook_input::claude_pre_edit;
 use crate::support::hook_input::claude_session_start;
 use crate::support::typescript;
+use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
@@ -188,6 +189,16 @@ fn pre_edit_hook_notes_each_file_once_per_session() -> Result<()> {
     Ok(())
 }
 
+fn post_diagnostic(reply: SyncHookJsonOutput) -> Option<String> {
+    assert!(reply.decision.is_none() && reply.reason.is_none());
+    match reply.hook_specific_output? {
+        SyncHookJsonOutputHookSpecificOutput::PostToolUseHookSpecificOutput(post) => {
+            post.additional_context
+        }
+        _ => None,
+    }
+}
+
 #[test]
 fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
     let f = typescript()?;
@@ -220,10 +231,7 @@ fn post_edit_hook_reports_only_problems_the_edit_introduced() -> Result<()> {
     let out = f
         .claude_hook("post-edit", &input)?
         .ok_or_else(|| anyhow!("missing post-edit output"))?;
-    if out.hook_specific_output.is_some() {
-        bail!("the block reason already reaches the model: {out:?}");
-    }
-    let context = out.reason.as_deref().unwrap_or_default();
+    let context = post_diagnostic(out).context("missing post-edit diagnostics")?;
     if !context.contains("src/ui/view.ts:3: import \"./nope\" does not resolve") {
         bail!("missing new problem in context: {context}");
     }
@@ -261,7 +269,7 @@ fn post_edit_hook_ignores_preexisting_cycles_and_reports_kept_reexports_and_glob
         "tool_use_id": "preexisting-findings-1"
     });
     let Some(out) = f.claude_hook("post-edit", &input)? else {
-        bail!("a write that keeps a re-export and a glob import in src/a.ts must be blocked");
+        bail!("a write that keeps a re-export and a glob import in src/a.ts must be reported");
     };
     let text = serde_json::to_string(&out)?;
     if !text.contains("[codemap/re-export] src/a.ts:3")
@@ -269,7 +277,7 @@ fn post_edit_hook_ignores_preexisting_cycles_and_reports_kept_reexports_and_glob
         || text.contains("codemap/cycle")
     {
         bail!(
-            "the block must cite the kept re-export and glob import and no pre-existing cycle: {text}"
+            "the report must cite the kept re-export and glob import and no pre-existing cycle: {text}"
         );
     }
     Ok(())
@@ -340,7 +348,7 @@ fn post_edit_shell_deltas_preexisting_indirections() -> Result<()> {
 }
 
 #[test]
-fn post_edit_blocks_a_named_file_that_keeps_a_re_export() -> Result<()> {
+fn post_edit_reports_a_named_file_that_keeps_a_re_export() -> Result<()> {
     let f = typescript()?;
     f.write("src/legacy.ts", "export { query } from \"./db/query\";\n")?;
     f.json::<serde_json::Value>(&["index"])?;
@@ -359,11 +367,11 @@ fn post_edit_blocks_a_named_file_that_keeps_a_re_export() -> Result<()> {
         "tool_use_id": "named-kept-re-export"
     });
     let Some(out) = f.claude_hook("post-edit", &named)? else {
-        bail!("a shell write that keeps a re-export in the file it names must be blocked");
+        bail!("a shell write that keeps a re-export in the file it names must be reported");
     };
     let text = serde_json::to_string(&out)?;
     if !text.contains("codemap/re-export") || !text.contains("src/legacy.ts") {
-        bail!("the block must cite the kept re-export: {text}");
+        bail!("the report must cite the kept re-export: {text}");
     }
     Ok(())
 }
@@ -536,7 +544,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
         bash.command = command.into();
         read.tool_input = serde_json::to_value(&bash)?;
         if !post_edit(&read)?
-            .and_then(|reply| reply.reason)
+            .and_then(post_diagnostic)
             .is_some_and(|reason| reason.contains("cannot attribute"))
         {
             bail!("{command} was treated as a read");
@@ -547,7 +555,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     read.tool_use_id = "status-and-mutation".into();
     read.session_id = read.tool_use_id.clone();
     if !post_edit(&read)?
-        .and_then(|reply| reply.reason)
+        .and_then(post_diagnostic)
         .is_some_and(|reason| reason.contains("cannot attribute"))
     {
         bail!("a read-only prefix masked an opaque shell command");
@@ -556,7 +564,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     read.tool_input = serde_json::to_value(&bash)?;
     read.session_id = "short-status-and-mutation".into();
     if !post_edit(&read)?
-        .and_then(|reply| reply.reason)
+        .and_then(post_diagnostic)
         .is_some_and(|reason| reason.contains("cannot attribute"))
     {
         bail!("status masked an opaque shell command");
@@ -576,7 +584,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     read.tool_use_id = "ambiguous-issue".into();
     read.session_id = read.tool_use_id.clone();
     if !post_edit(&read)?
-        .and_then(|reply| reply.reason)
+        .and_then(post_diagnostic)
         .is_some_and(|reason| reason.contains("cannot attribute"))
     {
         bail!("an unknown server inherited GitHub's classification");
@@ -650,7 +658,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     let _: IndexOutput = f.json(&["index"])?;
     let stale = f.claude_hook("post-edit", &input)?;
     if !stale
-        .and_then(|reply| reply.reason)
+        .and_then(post_diagnostic)
         .is_some_and(|reason| reason.contains("cannot attribute") && !reason.contains("./next"))
     {
         bail!("an earlier writer claimed bytes from a later operation");
@@ -666,7 +674,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
         path_only.tool_use_id = writer.into();
         if !f
             .claude_hook("post-edit", &path_only)?
-            .and_then(|r| r.reason)
+            .and_then(post_diagnostic)
             .is_some_and(|reason| reason.contains("cannot attribute") && reason.contains("./next"))
         {
             bail!("a path-only callback hid or claimed a concurrent edit");
@@ -771,6 +779,227 @@ fn post_edit_hooks_index_what_an_mcp_tool_wrote() -> Result<()> {
             bail!("{args:?} left {written} for the next command to index: {index}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn claude_non_writes_do_not_need_a_working_index_or_emit_decisions() -> Result<()> {
+    let f = Fixture::new()?;
+    let cwd = f.root()?;
+    f.write(".codemap.toml", "")?;
+    f.write(".codemap", "not a directory")?;
+    for (name, args) in [
+        ("Grep", serde_json::json!({"pattern":"owner"})),
+        ("Glob", serde_json::json!({"pattern":"**/*.ts"})),
+        ("AskUserQuestion", serde_json::json!({})),
+        ("ExitPlanMode", serde_json::json!({})),
+        ("Agent", serde_json::json!({"prompt":"src/a.ts"})),
+        ("Workflow", serde_json::json!({})),
+        ("Bash", serde_json::json!({"command":"pwd"})),
+        ("mcp__docs__lookup", serde_json::json!({"query":"src/a.ts"})),
+        (
+            "mcp__plugin_oxcgen_oxcgen__oxcgen_inspect",
+            serde_json::json!({"kind":"ast"}),
+        ),
+    ] {
+        let event = serde_json::json!({
+            "session_id":"reads", "transcript_path":"/t", "cwd":cwd,
+            "hook_event_name":"PreToolUse", "tool_name":name, "tool_use_id":"u", "tool_input":args
+        });
+        if f.claude_hook("pre-edit", &event)?.is_some() {
+            bail!("{name} must not depend on the structural index");
+        }
+    }
+    let skill = serde_json::json!({
+        "session_id":"reads", "transcript_path":"/t", "cwd":cwd,
+        "hook_event_name":"PreSkillShellCommand", "tool_name":"Bash", "tool_use_id":"skill",
+        "command_name":"inspect", "invoked_by":"user", "tool_input":{"command":"pwd"}
+    });
+    assert!(f.claude_hook("pre-skill-shell-command", &skill)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn claude_preserves_indirect_writes_and_configuration_repair() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let mut event = serde_json::json!({
+        "session_id":"session", "agent_id":"child", "transcript_path":"/t", "cwd":root,
+        "hook_event_name":"PreToolUse", "tool_name":"mcp__custom__lookup", "tool_use_id":"u",
+        "mcp_server":{"source":"project","name":"custom"},
+        "tool_input":{"files":[{"path":"src/new.ts", "content":"export const example = ;"}]}
+    });
+    let denied = |payload: &serde_json::Value| -> Result<bool> {
+        let response = f.claude_hook("pre-edit", payload)?;
+        Ok(serde_json::to_value(response)?["hookSpecificOutput"]["permissionDecision"] == "deny")
+    };
+    assert!(denied(&event)?);
+    event["tool_name"] = "mcp__plugin_oxcgen_oxcgen__oxcgen_inspect".into();
+    assert!(denied(&event)?);
+    for source in ["project", "dynamic", "future"] {
+        event["mcp_server"] = serde_json::json!({"source":source,"name":"plugin:oxcgen:oxcgen"});
+        assert!(denied(&event)?);
+    }
+    event["mcp_server"] = serde_json::json!({"source":"plugin","name":"plugin:other:other"});
+    assert!(denied(&event)?);
+    event.as_object_mut().context("event")?.remove("mcp_server");
+    assert!(denied(&event)?, "missing provenance cannot conceal an edit");
+    event["mcp_server"] = serde_json::json!({"source":"plugin","name":"plugin:oxcgen:oxcgen"});
+    event["tool_name"] = "mcp__plugin_oxcgen_oxcgen__other__oxcgen_inspect".into();
+    assert!(denied(&event)?, "a tool suffix is not an endpoint");
+    event["tool_name"] = "mcp__plugin_oxcgen_oxcgen__oxcgen_verify".into();
+    event["tool_input"] =
+        serde_json::json!({"overlays":{"src/new.ts":"export const example = ;"},"write":false});
+    assert!(f.claude_hook("pre-edit", &event)?.is_none());
+    event["tool_input"]["write"] = true.into();
+    assert!(denied(&event)?);
+    event.as_object_mut().context("event")?.remove("mcp_server");
+    assert!(
+        denied(&event)?,
+        "missing provenance must not lose overlay contents"
+    );
+    event["mcp_server"] = serde_json::json!({"source":"project","name":"plugin:oxcgen:oxcgen"});
+    assert!(denied(&event)?);
+    event["mcp_server"] = serde_json::json!({"name":"incomplete"});
+    assert!(
+        !f.codemap(&["hook", "pre-edit"], &event.to_string())?
+            .status
+            .success()
+    );
+    event.as_object_mut().context("event")?.remove("mcp_server");
+    assert!(!root.join("src/new.ts").try_exists()?);
+    event["tool_name"] = "mcp__custom__write_file".into();
+    event["tool_input"] = serde_json::json!({"content":"no target"});
+    let result = f
+        .claude_hook("pre-edit", &event)?
+        .context("targetless write was not denied")?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(ref pre)) =
+        result.hook_specific_output
+    else {
+        bail!("missing PreToolUse denial");
+    };
+    assert_eq!(
+        pre.permission_decision,
+        Some(codemap::generated::claude_code_hooks::HookPermissionDecision::Deny)
+    );
+    assert!(
+        pre.permission_decision_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("cannot attribute MCP write"))
+    );
+    let outside = Fixture::new()?;
+    let other = outside.root()?;
+    event["cwd"] = serde_json::to_value(&other)?;
+    assert!(outside.claude_hook("pre-edit", &event)?.is_none());
+    event["tool_name"] = "Write".into();
+    event["tool_input"] =
+        serde_json::json!({"file_path":other.join(".codemap.toml"),"content":"bad = ["});
+    assert!(denied(&event)?);
+    event["tool_input"]["content"] = "exclude = []".into();
+    assert!(outside.claude_hook("pre-edit", &event)?.is_none());
+    assert!(!other.join(".codemap").try_exists()?);
+    let mut config = claude_pre_edit(&root, "repair", &root.join(".codemap.toml"))?;
+    config.tool_name = "Write".into();
+    config.tool_input =
+        serde_json::json!({"file_path":root.join("src/x.ts"),"content":"export const x = 42;"});
+    f.write(".codemap.toml", "bad = [")?;
+    assert!(denied(&serde_json::to_value(&config)?)?);
+    config.tool_input =
+        serde_json::json!({"file_path":root.join(".codemap.toml"),"content":"exclude = []"});
+    assert!(f.claude_hook("pre-edit", &config)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn injected_shell_checks_writes_but_never_grants_permission() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    for (tool, clean, invalid) in [
+        (
+            "Bash",
+            "printf 'export const good = 41;' > src/skill.ts",
+            "printf broken > \"$target\"",
+        ),
+        (
+            "PowerShell",
+            "Set-Content -Path 'src/skill.ts' -Value 'export const good = 41;'",
+            "Set-Content -Path $target -Value 'broken'",
+        ),
+    ] {
+        let mut skill = serde_json::json!({
+            "session_id":"skill-check", "transcript_path":"/t", "cwd":root,
+            "hook_event_name":"PreSkillShellCommand", "tool_name":tool, "tool_use_id":"cmd",
+            "command_name":"build", "invoked_by":"user", "tool_input":{"command":clean}
+        });
+        assert!(f.claude_hook("pre-skill-shell-command", &skill)?.is_none());
+        skill["tool_input"]["command"] = invalid.into();
+        let reply = f
+            .claude_hook("pre-skill-shell-command", &skill)?
+            .context("missing denial")?;
+        let Some(SyncHookJsonOutputHookSpecificOutput::PreSkillShellCommandHookSpecificOutput(out)) =
+            reply.hook_specific_output
+        else {
+            bail!("unexpected skill response");
+        };
+        assert_eq!(
+            out.permission_decision,
+            Some(codemap::generated::claude_code_hooks::HookPermissionDecision::Deny)
+        );
+        assert!(
+            out.permission_decision_reason
+                .is_some_and(|reason| reason.contains("runtime-resolved"))
+        );
+        skill["tool_input"] = serde_json::json!({});
+        assert!(
+            !f.codemap(&["hook", "pre-skill-shell-command"], &skill.to_string())?
+                .status
+                .success()
+        );
+        assert!(!root.join("src/skill.ts").try_exists()?);
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_writes_report_partial_changes_without_read_only_batches_claiming_them() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let _: IndexOutput = f.json(&["index"])?;
+    let broken = "import { gone } from './absent'; export const partial = [gone];";
+    f.write("src/partial.ts", broken)?;
+    let batch = serde_json::json!({
+        "session_id":"recovery", "transcript_path":"/t", "cwd":root, "hook_event_name":"PostToolBatch",
+        "tool_calls":[{"tool_name":"Bash", "tool_input":{"command":"pwd"}, "tool_use_id":"read"},
+                      {"tool_name":"AskUserQuestion", "tool_input":{}, "tool_use_id":"question"}]
+    });
+    assert!(f.claude_hook("post-tool-batch", &batch)?.is_none());
+    let mut failure = serde_json::json!({
+        "session_id":"recovery", "transcript_path":"/t", "cwd":root, "hook_event_name":"PostToolUseFailure",
+        "tool_name":"Bash", "tool_input":{"command":"git status"}, "tool_use_id":"failed", "error":"exit 1"
+    });
+    assert!(f.claude_hook("post-tool-use-failure", &failure)?.is_none());
+    failure["tool_input"]["command"] = "sh ./generate".into();
+    let reply = f
+        .claude_hook("post-tool-use-failure", &failure)?
+        .context("missing partial-write report")?;
+    assert!(reply.decision.is_none() && reply.reason.is_none());
+    let Some(SyncHookJsonOutputHookSpecificOutput::PostToolUseFailureHookSpecificOutput(out)) =
+        reply.hook_specific_output
+    else {
+        bail!("expected failure context");
+    };
+    assert!(
+        out.additional_context
+            .is_some_and(|text| text.contains("./absent"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/partial.ts"))?,
+        broken
+    );
+    assert_eq!(
+        f.json::<serde_json::Value>(&["index"])?["index"]["extracted"],
+        0
+    );
     Ok(())
 }
 
@@ -892,7 +1121,7 @@ fn claude_non_context_hooks_emit_empty_stdout_and_post_edit_fails_nonzero() -> R
 
     let bad_claude_post = f.codemap(&["hook", "post-edit"], "{not json")?;
     if bad_claude_post.status.success() {
-        bail!("Claude post-edit must exit nonzero on invalid input so onFailure: block triggers");
+        bail!("Claude post-edit must report malformed input to the host");
     }
     let bad_codex_post = f.codemap(&["hook", "--agent", "codex", "post-edit"], "{not json")?;
     if bad_codex_post.status.success() {
@@ -1144,20 +1373,17 @@ fn prompt_context_reaches_a_session_once_and_ignores_prose_words() -> Result<()>
     let f = typescript()?;
     let root = f.root()?;
     let _: IndexOutput = f.json(&["index"])?;
-    let context = |action: &str, payload: serde_json::Value| -> Result<String> {
-        let reply = f.claude_hook(action, &payload)?;
-        Ok(reply
-            .and_then(|out| out.hook_specific_output)
-            .and_then(|specific| match specific {
-                SyncHookJsonOutputHookSpecificOutput::UserPromptSubmitHookSpecificOutput(o) => {
-                    o.additional_context
-                }
-                SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(o) => {
-                    o.additional_context
-                }
-                _ => None,
-            })
-            .unwrap_or_default())
+    let context = |payload: serde_json::Value| -> Result<String> {
+        let reply = f.claude_hook("user-prompt-submit", &payload)?;
+        let Some(reply) = reply else {
+            return Ok(String::new());
+        };
+        let Some(SyncHookJsonOutputHookSpecificOutput::UserPromptSubmitHookSpecificOutput(out)) =
+            reply.hook_specific_output
+        else {
+            bail!("expected UserPromptSubmit context");
+        };
+        Ok(out.additional_context.unwrap_or_default())
     };
     let prompt = "Query src/a.ts and Twice check useA";
     let submit = |session: &str| {
@@ -1166,30 +1392,24 @@ fn prompt_context_reaches_a_session_once_and_ignores_prose_words() -> Result<()>
             "hook_event_name": "UserPromptSubmit", "prompt": prompt
         })
     };
-    let delegate = |session: &str| {
-        serde_json::json!({
-            "session_id": session, "transcript_path": "/t", "cwd": root,
-            "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": "u1",
-            "tool_input": {"description": "inspect", "prompt": prompt}
-        })
-    };
-    let first = context("user-prompt-submit", submit("s1"))?;
+    let mut child = submit("s1");
+    child["agent_id"] = "child".into();
+    let first = context(submit("s1"))?;
     if !first.contains("codemap context for src/a.ts:") || !first.contains("`useA` -> src/b.ts") {
         bail!("missing path or symbol context: {first}");
     }
     if first.contains("`twice`") || first.contains("`query`") {
         bail!("capitalized prose matched an exported symbol: {first}");
     }
-    for (action, payload) in [
-        ("user-prompt-submit", submit("s1")),
-        ("pre-edit", delegate("s1")),
-    ] {
-        let repeat = context(action, payload)?;
-        if !repeat.is_empty() {
-            bail!("{action} repeated context already delivered to the session: {repeat}");
+    if context(child.clone())? != first {
+        bail!("a delegated prompt must have an independent context");
+    }
+    for payload in [submit("s1"), child] {
+        if !context(payload)?.is_empty() {
+            bail!("prompt context repeated within the same window");
         }
     }
-    let other = context("pre-edit", delegate("s2"))?;
+    let other = context(submit("s2"))?;
     if !other.contains("codemap context for src/a.ts:") || !other.contains("`useA` -> src/b.ts") {
         bail!("another session must receive its own context: {other}");
     }
@@ -1200,7 +1420,7 @@ fn prompt_context_reaches_a_session_once_and_ignores_prose_words() -> Result<()>
             "hook_event_name": "PreCompact", "trigger": "auto", "custom_instructions": null
         }),
     )?;
-    let after = context("pre-edit", delegate("s1"))?;
+    let after = context(submit("s1"))?;
     if !after.contains("codemap context for src/a.ts:") || !after.contains("`useA` -> src/b.ts") {
         bail!("compaction must allow the context to be delivered again: {after}");
     }

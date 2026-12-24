@@ -1051,7 +1051,6 @@ pub(crate) fn run(
         }
         Action::History
         | Action::UserPromptSubmit
-        | Action::UserPromptExpansion
         | Action::SubagentStart
         | Action::PreSkillShellCommand
         | Action::PostToolUseFailure
@@ -1060,7 +1059,6 @@ pub(crate) fn run(
         | Action::PostCompact
         | Action::CwdChanged
         | Action::DirectoryAdded
-        | Action::ConfigChange
         | Action::FileChanged
         | Action::SessionEnd => {
             let msg = format!(

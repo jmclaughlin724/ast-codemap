@@ -78,38 +78,16 @@ function rustfmt(files: string[]): Diagnostic[] {
   return found;
 }
 
-function oxfmt(files: string[]): Diagnostic[] {
-  if (files.length === 0) {
-    return [];
-  }
-  const result = runCommand([
-    "npm",
-    "run",
-    "--silent",
-    "format",
-    "--",
-    "--no-error-on-unmatched-pattern",
-    ...files,
-  ]);
-  return result.status === 0
-    ? []
-    : [finding("oxfmt", `\`npm run format -- ${files.join(" ")}\` failed:\n${result.output}`)];
-}
-
 function findings(event: PostToolUseHookInput): Diagnostic[] {
-  const files = editedFiles(event);
-  return [
-    ...rustfmt(files.filter((file) => extname(file) === ".rs")),
-    ...oxfmt(files.filter((file) => extname(file) !== ".rs")),
-  ];
+  return rustfmt(editedFiles(event).filter((file) => extname(file) === ".rs"));
 }
 
 export const format: Action<PostToolUseHookInput> = {
   name: "format",
   tools: ["Bash", "Edit", "Write", "NotebookEdit"],
-  runsAfter: ["lint"],
+  runsAfter: [],
   decides:
-    "Formats the file an edit wrote, or the files a Bash command changed as Claude Code lists them in `tool_response.bashEditDiff.changedFiles`: Oxfmt through the `format` script, and `rustfmt` with each crate's edition for `.rs` files.",
+    "Runs `rustfmt` with each crate's edition on edited `.rs` files, or those listed in `tool_response.bashEditDiff.changedFiles`. The Oxcgen plugin formats every other file type.",
   href: import.meta.url,
   findings,
 };

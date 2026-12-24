@@ -14,11 +14,10 @@ const AGENTS: [HookAgent; 4] = [
     HookAgent::Antigravity,
     HookAgent::Hermes,
 ];
-const ACTIONS: [Action; 19] = [
+const ACTIONS: [Action; 17] = [
     Action::SessionStart,
     Action::History,
     Action::UserPromptSubmit,
-    Action::UserPromptExpansion,
     Action::SubagentStart,
     Action::PreInvocation,
     Action::PreEdit,
@@ -31,7 +30,6 @@ const ACTIONS: [Action; 19] = [
     Action::PostCompact,
     Action::CwdChanged,
     Action::DirectoryAdded,
-    Action::ConfigChange,
     Action::FileChanged,
     Action::SessionEnd,
 ];

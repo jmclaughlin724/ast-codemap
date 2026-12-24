@@ -1,6 +1,6 @@
 ---
 title: 0.5.7
-description: Homebrew installs now come from the ast-codemap repository, and each release updates the formula.
+description: Check Claude Code writes locally, stop intercepting other tools, support shadcn/ui primitives and install from an in-repo Homebrew formula.
 type: changelog
 date: "2026-12-23T00:00:00Z"
 draft: true
@@ -8,6 +8,10 @@ changelog:
   version: 0.5.7
   category: Improvements
 ---
+
+The Claude Code plugin no longer intercepts search, questions, planning, delegation or workflow calls, expands command prompts, or blocks settings reloads. Structural checks run locally before writes, including writes in injected skill commands. They receive the host's full event, including subagent identity when available. Post-action hooks report diagnostics without claiming to prevent completed writes.
+
+Codemap now recognizes shadcn/ui components that render external Base UI or `cmdk` primitives. `codemap/alias` no longer asks you to give the primitive and its styled component the same name.
 
 The Homebrew formula now lives in the ast-codemap repository, and each release updates it. The old `jmclaughlin724/tap` is gone. If you installed from it, run `brew uninstall ast-codemap` and `brew untap jmclaughlin724/tap`, then:
 

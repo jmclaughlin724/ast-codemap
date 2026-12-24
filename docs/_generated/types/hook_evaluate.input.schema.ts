@@ -16,7 +16,6 @@ export interface HookEvaluateInput {
     | "session-start"
     | "history"
     | "user-prompt-submit"
-    | "user-prompt-expansion"
     | "subagent-start"
     | "pre-invocation"
     | "pre-edit"
@@ -29,7 +28,6 @@ export interface HookEvaluateInput {
     | "post-compact"
     | "cwd-changed"
     | "directory-added"
-    | "config-change"
     | "file-changed"
     | "session-end";
   /**

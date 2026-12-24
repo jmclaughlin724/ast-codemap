@@ -100,6 +100,7 @@ impl McpPayloadInfo {
             || self.has_move_key
             || self.has_artifacts_key
             || !self.proposed_contents.is_empty()
+            || !self.removed_paths.is_empty()
             || !self.edits_by_path.is_empty()
             || !self.appends.is_empty()
             || (!self.raw_paths.is_empty() && has_path_only_mutation_verb(tool_name))
@@ -454,6 +455,35 @@ fn collect_mcp_object(
     Ok(())
 }
 
+pub(super) fn claude_mcp_endpoint<'a>(
+    name: &'a str,
+    server: Option<&crate::generated::claude_code_hooks::McpServerProvenance>,
+    preflight: bool,
+) -> (Option<&'a str>, &'a str) {
+    let Some((namespace, operation)) = name.rsplit_once("__") else {
+        return (None, name);
+    };
+    let origin = server.map(|s| (s.source.as_str(), s.name.as_str()));
+    let recognized = match (origin, namespace) {
+        (Some(("plugin", "plugin:oxcgen:oxcgen")), "mcp__plugin_oxcgen_oxcgen")
+        | (
+            Some(("plugin", "plugin:ast-codemap:ast-codemap")),
+            "mcp__plugin_ast-codemap_ast-codemap",
+        )
+        | (Some(("user" | "managed" | "enterprise", "oxcgen")), "mcp__oxcgen")
+        | (Some(("user" | "managed" | "enterprise", "github")), "mcp__github") => true,
+        (None, "mcp__github" | "mcp__codex_apps" | "mcp__plugin_ast-codemap_ast-codemap") => {
+            !preflight
+        }
+        _ => false,
+    };
+    if recognized {
+        (None, name)
+    } else {
+        (Some(namespace), operation)
+    }
+}
+
 pub fn mcp_write_analysis(
     cwd: &str,
     server_name: Option<&str>,
@@ -475,7 +505,12 @@ pub fn mcp_write_analysis(
         .as_object()
         .context("MCP tool arguments must be an object")?;
     let mut info = McpPayloadInfo::default();
+    let unverified_oxcgen = matches!(
+        server_name,
+        Some("mcp__oxcgen" | "mcp__plugin_oxcgen_oxcgen")
+    );
     let oxcgen = match server_name {
+        Some(_) if unverified_oxcgen => Some(tool_name),
         Some("oxcgen" | "oxcgen_oxcgen" | "plugin:oxcgen:oxcgen") => Some(tool_name),
         Some(_) => None,
         None => tool_name
@@ -496,6 +531,7 @@ pub fn mcp_write_analysis(
     }
     collect_mcp_object(map, &mut info, true, oxcgen)?;
     let read_only = match oxcgen {
+        Some(_) if unverified_oxcgen && info.has_mutation_payload(tool_name) => false,
         Some("oxcgen_inspect" | "oxcgen_lsp") => true,
         Some("oxcgen_verify") => !map.contains_key("write") || info.write == Some(false),
         Some("oxcgen_refactor") => !map.contains_key("publish") || info.publish == Some(false),
@@ -533,7 +569,13 @@ pub fn mcp_write_analysis(
         && (file_operation || info.has_mutation_payload(tool_name))
         && info.raw_paths.is_empty()
     {
-        bail!("cannot attribute MCP write {tool_name} without a target path");
+        return Ok(McpWriteAnalysis {
+            invalid_edit: Some((
+                PathBuf::from(cwd),
+                format!("cannot attribute MCP write {tool_name} without a target path"),
+            )),
+            ..Default::default()
+        });
     }
     if read_only || !info.has_mutation_payload(tool_name) {
         return Ok(McpWriteAnalysis {

@@ -18,7 +18,6 @@ import { PROJECT_ROOT } from "../protocol/event.mts";
 const DIR = join(PROJECT_ROOT, "target", "hook-cases", "format");
 
 const UNFORMATTED_TS = "export const  spaced=1\n";
-const FORMATTED_TS = "export const spaced = 1;\n";
 const UNFORMATTED_RS = "pub fn f(a:Option<u8>,b:bool)->bool{if let Some(x)=a&&b{x>0}else{false}}\n";
 const FORMATTED_RS_CHAIN = "if let Some(x) = a\n        && b\n";
 
@@ -78,10 +77,10 @@ function findOnPath(command: string): string {
 export async function formatCases(): Promise<void> {
   await test("PostToolUse format cases", { concurrency: true }, async (t) => {
     await Promise.all([
-      t.test("format runs oxfmt on an edited TypeScript file", async () => {
+      t.test("format leaves an edited TypeScript file to the Oxcgen plugin", async () => {
         const [text] = await formatted([{ name: "spaced.mts", text: UNFORMATTED_TS }], editOf);
-        if (text !== FORMATTED_TS) {
-          throw new Error(`oxfmt did not format the file: ${JSON.stringify(text)}`);
+        if (text !== UNFORMATTED_TS) {
+          throw new Error(`the project hook rewrote a TypeScript file: ${JSON.stringify(text)}`);
         }
       }),
       t.test(
@@ -127,33 +126,25 @@ export async function formatCases(): Promise<void> {
           }
         },
       ),
-      t.test("format runs oxfmt and rustfmt on the files that bashEditDiff lists", async () => {
-        const [ts, rs] = await formatted(
-          [
-            { name: "bash-spaced.mts", text: UNFORMATTED_TS },
-            { name: "bash-chain.rs", text: UNFORMATTED_RS },
-          ],
-          (paths) =>
-            bashEvent(PROJECT_ROOT, {
-              stdout: "",
-              stderr: "",
-              interrupted: false,
-              bashEditDiff: { changedFiles: paths },
-            }),
+      t.test("format runs rustfmt on the files that bashEditDiff lists", async () => {
+        const [rs] = await formatted([{ name: "bash-chain.rs", text: UNFORMATTED_RS }], (paths) =>
+          bashEvent(PROJECT_ROOT, {
+            stdout: "",
+            stderr: "",
+            interrupted: false,
+            bashEditDiff: { changedFiles: paths },
+          }),
         );
-        if (ts !== FORMATTED_TS) {
-          throw new Error(`oxfmt did not format the Bash-changed file: ${JSON.stringify(ts)}`);
-        }
         if (rs === undefined || !rs.includes(FORMATTED_RS_CHAIN)) {
           throw new Error(`rustfmt did not format the Bash-changed file: ${JSON.stringify(rs)}`);
         }
       }),
       t.test("format ignores symlinks escaping the project root", async () => {
         const outsideDir = mkdtempSync(join(tmpdir(), "codemap-outside-"));
-        const outsideFile = join(outsideDir, "escape.mts");
-        writeFileSync(outsideFile, UNFORMATTED_TS, "utf8");
+        const outsideFile = join(outsideDir, "escape.rs");
+        writeFileSync(outsideFile, UNFORMATTED_RS, "utf8");
         mkdirSync(DIR, { recursive: true });
-        const linkPath = join(DIR, "escape-link.mts");
+        const linkPath = join(DIR, "escape-link.rs");
         rmSync(linkPath, { force: true });
         symlinkSync(outsideFile, linkPath);
         try {
@@ -164,7 +155,7 @@ export async function formatCases(): Promise<void> {
             );
           }
           const after = readFileSync(outsideFile, "utf8");
-          if (after !== UNFORMATTED_TS) {
+          if (after !== UNFORMATTED_RS) {
             throw new Error(`format modified file outside project via symlink: ${after}`);
           }
         } finally {
@@ -175,9 +166,9 @@ export async function formatCases(): Promise<void> {
       t.test(
         "format accepts double-dot filenames inside the project root and dash-prefixed Rust files",
         async () => {
-          const [dotTs, dashRs] = await formatted(
+          const [dotRs, dashRs] = await formatted(
             [
-              { name: "..dotfile.mts", text: UNFORMATTED_TS },
+              { name: "..dotfile.rs", text: UNFORMATTED_RS },
               { name: "-leading.rs", text: UNFORMATTED_RS },
             ],
             (paths) =>
@@ -188,8 +179,8 @@ export async function formatCases(): Promise<void> {
                 bashEditDiff: { changedFiles: paths },
               }),
           );
-          if (dotTs !== FORMATTED_TS) {
-            throw new Error(`oxfmt skipped ..dotfile.mts: ${JSON.stringify(dotTs)}`);
+          if (dotRs === undefined || !dotRs.includes(FORMATTED_RS_CHAIN)) {
+            throw new Error(`rustfmt skipped ..dotfile.rs: ${JSON.stringify(dotRs)}`);
           }
           if (dashRs === undefined || !dashRs.includes(FORMATTED_RS_CHAIN)) {
             throw new Error(`rustfmt failed on -leading.rs: ${JSON.stringify(dashRs)}`);

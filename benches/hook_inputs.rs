@@ -120,7 +120,6 @@ impl HookInputs {
             Action::SessionEnd => Ok(self.session_end.clone()),
             Action::History
             | Action::UserPromptSubmit
-            | Action::UserPromptExpansion
             | Action::SubagentStart
             | Action::PreInvocation
             | Action::PreSkillShellCommand
@@ -131,7 +130,6 @@ impl HookInputs {
             | Action::PostCompact
             | Action::CwdChanged
             | Action::DirectoryAdded
-            | Action::ConfigChange
             | Action::FileChanged => {
                 bail!("no benchmark measures the {action:?} hook")
             }

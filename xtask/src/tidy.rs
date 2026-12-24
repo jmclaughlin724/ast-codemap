@@ -72,7 +72,6 @@ fn verify_hook_input(
     let args: HookEvaluateArgs = serde_json::from_value(serde_json::Value::Object(input.clone()))?;
     let action = match event {
         "UserPromptSubmit" => Action::UserPromptSubmit,
-        "UserPromptExpansion" => Action::UserPromptExpansion,
         "SubagentStart" => Action::SubagentStart,
         "PreToolUse" => Action::PreEdit,
         "PreSkillShellCommand" => Action::PreSkillShellCommand,
@@ -108,8 +107,14 @@ fn verify_hook_input(
             bail!("{host:?} {event}: expected payload.{key} to forward {placeholder}");
         }
     }
-    if payload.len() != required.len() {
-        bail!("{host:?} {event}: unexpected payload fields");
+    let properties = schema
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .context("missing hook input properties")?;
+    for (key, value) in &payload {
+        if !properties.contains_key(key) || value != &format!("${{{key}}}") {
+            bail!("{host:?} {event}: unknown or misrouted payload field {key}");
+        }
     }
     Ok(())
 }
@@ -123,29 +128,60 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
     let claude_schema: serde_json::Value = serde_json::from_slice(&std::fs::read(
         root.join("schemas/claude-code-hooks.schema.json"),
     )?)?;
-    let claude_block_events = [
-        "PreToolUse",
-        "PreSkillShellCommand",
-        "PostToolUse",
-        "PostToolUseFailure",
+    for event in [
         "ConfigChange",
-    ];
-    if !claude.hooks.contains_key("UserPromptExpansion") {
-        bail!("Claude hooks.json must register UserPromptExpansion");
+        "Stop",
+        "SubagentStop",
+        "UserPromptExpansion",
+    ] {
+        if claude.hooks.contains_key(event) {
+            bail!("Claude plugin must not own {event}");
+        }
+    }
+    if !matches!(claude.hooks.get("PostToolBatch").map(Vec::as_slice), Some([group]) if group.matcher.is_none() && group.hooks.len() == 1)
+    {
+        bail!("Claude must reconcile each tool batch once");
     }
     for (event, groups) in &claude.hooks {
         for group in groups {
             for entry in &group.hooks {
                 let (on_failure, is_async) = match entry {
                     ClaudePluginHooksManifestHooksValueItemHooksItem::Command {
+                        command,
+                        args,
                         async_,
                         async_rewake,
                         on_failure,
                         ..
-                    } => (
-                        *on_failure,
-                        *async_ == Some(true) || *async_rewake == Some(true),
-                    ),
+                    } => {
+                        let expected = match event.as_str() {
+                            "PreToolUse" => "pre-edit",
+                            "PreSkillShellCommand" => "pre-skill-shell-command",
+                            "PostToolUse" => "post-edit",
+                            "PostToolUseFailure" => "post-tool-use-failure",
+                            "PostToolBatch" => "post-tool-batch",
+                            "UserPromptSubmit" => "user-prompt-submit",
+                            "PreCompact" => "pre-compact",
+                            "PostCompact" => "post-compact",
+                            "SessionStart" if *async_ == Some(true) => "history",
+                            "SessionStart" => "session-start",
+                            "DirectoryAdded" => "directory-added",
+                            "FileChanged" => "file-changed",
+                            "SessionEnd" => "session-end",
+                            other => bail!("unexpected Claude command hook: {other}"),
+                        };
+                        if command != "${CLAUDE_PLUGIN_ROOT}/scripts/codemap"
+                            || args != &["hook", expected]
+                        {
+                            bail!(
+                                "Claude {event} must use the plugin launcher with action {expected}"
+                            );
+                        }
+                        (
+                            *on_failure,
+                            *async_ == Some(true) || *async_rewake == Some(true),
+                        )
+                    }
                     ClaudePluginHooksManifestHooksValueItemHooksItem::McpTool {
                         server,
                         tool,
@@ -153,7 +189,10 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
                         on_failure,
                         ..
                     } => {
-                        if server != "plugin:ast-codemap:ast-codemap" || tool != "hook_evaluate" {
+                        if !matches!(event.as_str(), "SubagentStart" | "CwdChanged")
+                            || server != "plugin:ast-codemap:ast-codemap"
+                            || tool != "hook_evaluate"
+                        {
                             bail!("unexpected Claude mcp_tool target on {event}: {server}/{tool}");
                         }
                         let schema = claude_schema
@@ -165,7 +204,7 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
                     }
                     other => bail!("unexpected Claude hook handler on {event}: {other:?}"),
                 };
-                let expects_block = claude_block_events.contains(&event.as_str());
+                let expects_block = matches!(event.as_str(), "PreToolUse" | "PreSkillShellCommand");
                 if expects_block {
                     if on_failure
                         != Some(ClaudePluginHooksManifestHooksValueItemHooksItemOnFailure::Block)
@@ -177,27 +216,57 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
                 {
                     bail!("Claude {event} must not set onFailure: block: {group:?}");
                 }
-                if is_async && on_failure.is_some() {
-                    bail!("Claude async hook {event} must not set onFailure: {group:?}");
+                if is_async
+                    && (on_failure.is_some()
+                        || !matches!(event.as_str(), "FileChanged" | "SessionStart"))
+                {
+                    bail!(
+                        "only Claude history and file refresh may be asynchronous, without onFailure: {group:?}"
+                    );
                 }
             }
         }
     }
 
-    let claude_pre_matchers: Vec<&str> = claude
-        .hooks
-        .get("PreToolUse")
-        .into_iter()
-        .flatten()
-        .filter_map(|group| group.matcher.as_deref())
-        .collect();
-    for want in [
-        "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor",
-        "Grep|Glob|Agent|ExitPlanMode|AskUserQuestion|Workflow",
-        "^mcp__(?!plugin_ast-codemap_ast-codemap__).*$",
+    for event in [
+        "PreToolUse",
+        "PreSkillShellCommand",
+        "PostToolUse",
+        "PostToolUseFailure",
     ] {
-        if !claude_pre_matchers.contains(&want) {
-            bail!("Claude PreToolUse must match {want}: {claude_pre_matchers:?}");
+        let groups = claude
+            .hooks
+            .get(event)
+            .with_context(|| format!("missing Claude {event}"))?;
+        let mut tools = std::collections::BTreeSet::new();
+        let mut mcp = false;
+        for group in groups {
+            if group.hooks.len() != 1 {
+                bail!("expected one Claude {event} handler per route");
+            }
+            let matcher = group.matcher.as_deref().context("missing tool matcher")?;
+            if matcher == "^mcp__(?!plugin_ast-codemap_ast-codemap__).*$" {
+                if mcp {
+                    bail!("duplicate Claude {event} MCP routing");
+                }
+                mcp = true;
+            } else {
+                for tool in matcher.split(['|', ',']).map(str::trim) {
+                    if !tools.insert(tool) {
+                        bail!("duplicate Claude {event} route for {tool}");
+                    }
+                }
+            }
+        }
+        let mut expected = std::collections::BTreeSet::from(["Bash", "PowerShell"]);
+        if event != "PreSkillShellCommand" {
+            expected.extend(["Edit", "Write", "NotebookEdit", "Monitor"]);
+        }
+        if matches!(event, "PostToolUse" | "PostToolUseFailure") {
+            expected.insert("REPL");
+        }
+        if tools != expected || mcp != (event != "PreSkillShellCommand") {
+            bail!("Claude {event} must cover only structural write surfaces: {tools:?}, MCP={mcp}");
         }
     }
 

@@ -208,8 +208,6 @@ Handle an agent lifecycle hook event read from stdin
     SessionStart (async): bring commit history up to date
   - `user-prompt-submit`:
     UserPromptSubmit: inject canonical owners and blast-radius context for paths and symbols referenced in the prompt
-  - `user-prompt-expansion`:
-    UserPromptExpansion (Claude Code): inject canonical owners and blast-radius context for expanded slash commands and MCP prompts
   - `subagent-start`:
     SubagentStart: inject repository map and canonical-owner orientation into subagents before their first prompt
   - `pre-invocation`:
@@ -219,7 +217,7 @@ Handle an agent lifecycle hook event read from stdin
   - `pre-skill-shell-command`:
     PreSkillShellCommand (Claude Code): fail-closed AST validation of shell commands embedded inside skills and slash commands
   - `post-edit`:
-    PostToolUse: re-sync changed files on disk and block on newly introduced structural, parse, or duplicate problems
+    PostToolUse: re-sync changed files on disk and report newly introduced structural, parse, or duplicate problems
   - `post-tool-use-failure`:
     PostToolUseFailure (Claude Code): re-sync after failed tool calls that may leave partial writes on disk and report introduced problems
   - `post-tool-batch`:
@@ -234,8 +232,6 @@ Handle an agent lifecycle hook event read from stdin
     CwdChanged (Claude Code): return updated FileChanged watchPaths for the new working directory
   - `directory-added`:
     DirectoryAdded (Claude Code): sync newly added repository directories
-  - `config-change`:
-    ConfigChange (Claude Code): block settings reloads that enable disableAllHooks
   - `file-changed`:
     FileChanged (async): re-sync after HEAD or a watched configuration file changes
   - `session-end`:
