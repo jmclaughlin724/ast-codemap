@@ -8,6 +8,8 @@ import { PROJECT_ROOT } from "../protocol/event.mts";
 
 const DIR = join(PROJECT_ROOT, "target", "hook-cases", "lint");
 
+const BANNED_PY = "import re\n\nPATTERN = re.compile('a')\n";
+
 const BASH_OUTPUT = { stdout: "", stderr: "", interrupted: false };
 
 async function edited(
@@ -32,7 +34,7 @@ async function edited(
 }
 
 function blocksWithLintFinding(status: number | null, stdout: string): string | undefined {
-  if (status !== 0 || !stdout.includes("[PostToolUse/lint#oxlint]")) {
+  if (status !== 0 || !stdout.includes("[PostToolUse/lint#ruff]")) {
     return "expected a lint finding from the lint action";
   }
   return stdout.includes('"decision":"block"')
@@ -50,28 +52,10 @@ async function silent(event: PostToolUseHookInput): Promise<void> {
 export async function lintCases(): Promise<void> {
   await test("PostToolUse lint cases", { concurrency: true }, async (t) => {
     await Promise.all([
-      ...["js", "mjs", "cjs", "jsx"].map((extension) =>
-        t.test(`lint reports unresolved findings in .${extension}`, async () => {
-          await edited(
-            `unused.${extension}`,
-            "const unused = 1;\nexport {};\n",
-            (path) => editEvent(PROJECT_ROOT, path),
-            blocksWithLintFinding,
-          );
-        }),
-      ),
-      t.test("lint reports what --fix leaves in an edited TypeScript file", async () => {
+      t.test("lint reports what Ruff refuses in a file that bashEditDiff lists", async () => {
         await edited(
-          "unused.mts",
-          "const unused = 1;\nexport {};\n",
-          (path) => editEvent(PROJECT_ROOT, path),
-          blocksWithLintFinding,
-        );
-      }),
-      t.test("lint reports what --fix leaves in a file that bashEditDiff lists", async () => {
-        await edited(
-          "bash-unused.mts",
-          "const unused = 1;\nexport {};\n",
+          "bash_banned.py",
+          BANNED_PY,
           (path) =>
             bashEvent(PROJECT_ROOT, { ...BASH_OUTPUT, bashEditDiff: { changedFiles: [path] } }),
           blocksWithLintFinding,
@@ -80,7 +64,7 @@ export async function lintCases(): Promise<void> {
       t.test("lint reports what Ruff refuses in an edited Python file", async () => {
         await edited(
           "banned.py",
-          "import re\n\nPATTERN = re.compile('a')\n",
+          BANNED_PY,
           (path) => editEvent(PROJECT_ROOT, path),
           (status, stdout) =>
             status === 0 &&
@@ -99,40 +83,30 @@ export async function lintCases(): Promise<void> {
           (status, stdout) => (status === 0 && stdout === "" ? undefined : "expected no output"),
         );
       }),
-      t.test("lint and format print nothing for a clean file", async () => {
-        await edited(
-          "clean.mts",
-          "export const clean = 1;\n",
-          (path) => editEvent(PROJECT_ROOT, path),
-          (status, stdout) => (status === 0 && stdout === "" ? undefined : "expected no output"),
-        );
-      }),
-      t.test("lint skips oxlint on edited Rust files", async () => {
-        const shimDir = mkdtempSync(join(tmpdir(), "codemap-no-npm-"));
-        try {
-          const fakeNpm = join(shimDir, "npm");
-          writeFileSync(
-            fakeNpm,
-            "#!/bin/sh\necho 'npm must not run for .rs edits' >&2\nexit 99\n",
-            "utf8",
-          );
-          chmodSync(fakeNpm, 0o755);
-          const env = {
-            ...process.env,
-            PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}`,
-          };
-          await edited(
-            "skip.rs",
-            "pub fn clean() -> u8 {\n    1\n}\n",
-            (path) => editEvent(PROJECT_ROOT, path),
-            (status, stdout) =>
-              status === 0 && stdout === "" ? undefined : "expected .rs edit to skip npm/oxlint",
-            env,
-          );
-        } finally {
-          rmSync(shimDir, { recursive: true, force: true });
-        }
-      }),
+      ...[
+        { file: "unused.mts", text: "const  unused = 1;\nexport {};\n" },
+        { file: "unused.js", text: "const  unused = 1;\nexport {};\n" },
+        { file: "unused.astro", text: "---\nconst  unused = 1;\n---\n" },
+      ].map(({ file, text }) =>
+        t.test(`lint and format leave ${file} to the Oxcgen plugin`, async () => {
+          const shimDir = mkdtempSync(join(tmpdir(), "codemap-no-npm-"));
+          try {
+            const fakeNpm = join(shimDir, "npm");
+            writeFileSync(fakeNpm, "#!/bin/sh\necho 'npm must not run' >&2\nexit 99\n", "utf8");
+            chmodSync(fakeNpm, 0o755);
+            await edited(
+              file,
+              text,
+              (path) => editEvent(PROJECT_ROOT, path),
+              (status, stdout) =>
+                status === 0 && stdout === "" ? undefined : "expected no check and no output",
+              { ...process.env, PATH: `${shimDir}${delimiter}${process.env["PATH"] ?? ""}` },
+            );
+          } finally {
+            rmSync(shimDir, { recursive: true, force: true });
+          }
+        }),
+      ),
       t.test("a file outside the project is not the project's to check", async () => {
         await silent(editEvent(PROJECT_ROOT, "/tmp/elsewhere.mts"));
       }),

@@ -26,7 +26,8 @@ use oxc::{
     span::{GetSpan, SourceType},
     syntax::{
         module_record::{
-            ExportExportName, ExportImportName, ExportLocalName, ImportImportName, ModuleRecord,
+            ExportExportName, ExportImportName, ExportLocalName, ImportEntry, ImportImportName,
+            ModuleRecord,
         },
         symbol::{SymbolFlags, SymbolId},
     },
@@ -383,8 +384,15 @@ pub fn extract<Fs: FileSystem + 'static>(
         scoping.get_root_binding("require".into()).is_none() || create_require_sym.is_some();
 
     let aliases = ModuleAliases::new(module, &ret.program);
-    let mut indirections =
-        indirections(module, &ret.program, &aliases, &lines, root_require_allowed)?;
+    let mut indirections = indirections(
+        module,
+        &ret.program,
+        &aliases,
+        &lines,
+        root_require_allowed,
+        &semantic,
+        &imports,
+    )?;
     let mut has_tests = false;
     for node in semantic.nodes().iter() {
         match node.kind() {
@@ -1962,12 +1970,87 @@ fn commonjs_reexports(
     Ok(())
 }
 
+fn is_shadcn_primitive(
+    entry: &ImportEntry<'_>,
+    imported: &str,
+    imports: &[Import],
+    module: &ModuleRecord<'_>,
+    semantic: &Semantic<'_>,
+) -> bool {
+    let specifier = entry.module_request.name.as_str();
+    let Some(role) = entry.local_name.name.as_str().strip_suffix("Primitive") else {
+        return false;
+    };
+    let supported = match specifier {
+        "cmdk" => imported == "Command" && role == imported,
+        "@base-ui/react/dialog" if role == "Sheet" => imported == "Dialog",
+        _ => specifier
+            .strip_prefix("@base-ui/react/")
+            .is_some_and(|part| {
+                role == imported
+                    && imported.starts_with(char::is_uppercase)
+                    && part
+                        .split('-')
+                        .flat_map(str::chars)
+                        .eq(imported.chars().map(|c| c.to_ascii_lowercase()))
+            }),
+    };
+    if !supported
+        || entry.is_type
+        || !imports
+            .iter()
+            .any(|i| i.external && i.specifier == specifier)
+    {
+        return false;
+    }
+    let scope = semantic.scoping();
+    let Some(binding) = scope.get_root_binding(entry.local_name.name.as_str().into()) else {
+        return false;
+    };
+    semantic.symbol_references(binding).any(|reference| {
+        let mut parents = semantic.nodes().ancestor_kinds(reference.node_id());
+        let Some(AstKind::JSXOpeningElement(tag)) =
+            parents.find(|node| !matches!(node, AstKind::JSXMemberExpression(_)))
+        else {
+            return false;
+        };
+        if !tag.attributes.iter().any(|item| {
+            item.as_attribute()
+                .is_some_and(|a| a.is_identifier("data-slot"))
+        }) {
+            return false;
+        }
+        module.local_export_entries.iter().any(|export| {
+            let ExportLocalName::Name(local) = &export.local_name else {
+                return false;
+            };
+            let name = local.name.as_str();
+            if export.is_type || !name.starts_with(char::is_uppercase) {
+                return false;
+            }
+            let Some(owner) = scope.get_root_binding(name.into()) else {
+                return false;
+            };
+            match semantic.symbol_declaration(owner).kind() {
+                AstKind::Function(function) => function.span.contains_inclusive(tag.span),
+                AstKind::VariableDeclarator(decl) => decl.init.as_ref().is_some_and(|init| {
+                    init.get_inner_expression().is_function()
+                        && init.span().contains_inclusive(tag.span)
+                }),
+                _ => false,
+            }
+        })
+    })
+}
+
 fn indirections(
     module: &ModuleRecord<'_>,
     program: &Program<'_>,
     aliases: &ModuleAliases<'_>,
     lines: &Lines,
     root_require_allowed: bool,
+    semantic: &Semantic<'_>,
+    imports: &[Import],
 ) -> Result<Vec<Indirection>> {
     let line_of = |offset: u32| -> Result<u32> { Ok(lines.line_of(usize::try_from(offset)?)) };
     let mut out = Vec::new();
@@ -2002,6 +2085,7 @@ fn indirections(
     for entry in &module.import_entries {
         if let ImportImportName::Name(imported) = &entry.import_name
             && imported.name != entry.local_name.name
+            && !is_shadcn_primitive(entry, imported.name.as_str(), imports, module, semantic)
         {
             out.push(Indirection {
                 kind: IndirectionKind::Alias,
@@ -2223,7 +2307,7 @@ mod tests {
     use anyhow::Result;
 
     use super::{JestMatcher, JestRootConfig, OverlayFs, Resolvers, WorkspacePkg, extract};
-    use crate::inventory::{Extracted, Import};
+    use crate::inventory::{Extracted, Import, IndirectionKind};
     use crate::store::ImportKind;
     use anyhow::bail;
     use oxc_resolver::FileSystem;
@@ -2268,6 +2352,132 @@ mod tests {
             }
         }
         extract(&abs, &root, &src, &Resolvers::default(), &workspaces)
+    }
+
+    #[test]
+    fn shadcn_primitive_imports_keep_their_owners() -> Result<()> {
+        let path = "components/ui/controls.tsx";
+        let source = r#"import { Button as ButtonPrimitive } from '@base-ui/react/button';
+import { Dialog as SheetPrimitive } from '@base-ui/react/dialog';
+import { Command as CommandPrimitive } from 'cmdk';
+import { Switch as SwitchPrimitive } from '@base-ui/react/switch';
+import { Toggle as TogglePrimitive } from '@base-ui/react/toggle';
+import { ToggleGroup as ToggleGroupPrimitive } from '@base-ui/react/toggle-group';
+function Button(props: ButtonPrimitive.Props) { return <ButtonPrimitive data-slot="button" {...props} />; }
+export { Button };
+export function Sheet() { return <SheetPrimitive.Root data-slot="sheet" />; }
+export function Command() { return <CommandPrimitive.Input data-slot="command-input" />; }
+export const MotionSwitch = () => <SwitchPrimitive.Root data-slot="switch" />;
+export function ToggleGroup() {
+    return <ToggleGroupPrimitive data-slot="toggle-group"><TogglePrimitive data-slot="toggle-group-item" /></ToggleGroupPrimitive>;
+}"#;
+        let result = run(&[file(path, source)], path)?;
+        assert!(result.parsed && result.parse_errors.is_empty());
+        assert!(result.indirections.is_empty(), "{:?}", result.indirections);
+        assert_eq!(result.imports.len(), 6);
+        assert!(
+            result
+                .imports
+                .iter()
+                .any(|i| i.external && i.symbols == "Dialog")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn primitive_composition_cannot_mask_a_local_owner_or_reexport() -> Result<()> {
+        let path = "ui/button.tsx";
+        let source = r#"import { Button as ButtonPrimitive } from '@base-ui/react/button';
+export function Button() { return <ButtonPrimitive data-slot="button" />; }
+export { ButtonPrimitive };"#;
+        let result = run(&[file(path, source)], path)?;
+        assert!(result.parsed && result.parse_errors.is_empty());
+        assert!(
+            result
+                .indirections
+                .iter()
+                .any(|i| i.kind == IndirectionKind::ReExport)
+        );
+        let local = run(
+            &[
+                file(path, source),
+                file(
+                    "tsconfig.json",
+                    r#"{"compilerOptions":{"paths":{"@base-ui/react/*":["./local/*"]}}}"#,
+                ),
+                file("local/button.ts", "export const Button = 1;"),
+            ],
+            path,
+        )?;
+        assert!(local.parsed && local.parse_errors.is_empty());
+        assert!(
+            local
+                .indirections
+                .iter()
+                .any(|i| i.kind == IndirectionKind::Alias)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn primitive_spelling_does_not_excuse_unrelated_aliases() -> Result<()> {
+        let path = "components/ui/button.tsx";
+        for (import, body) in [
+            (
+                "Button as Wrong",
+                "export function Button() { return <Wrong data-slot='button' />; }",
+            ),
+            (
+                "Button as ButtonPrimitive",
+                "export function Button(ButtonPrimitive) { return <ButtonPrimitive data-slot='button' />; }",
+            ),
+            (
+                "Button as ButtonPrimitive",
+                "export function Button() { return <div data-slot='button'>{ButtonPrimitive}</div>; }",
+            ),
+            (
+                "Button as ButtonPrimitive",
+                "export function Button() { return <ButtonPrimitive />; }",
+            ),
+            (
+                "Button as ButtonPrimitive",
+                "function Button() { return <ButtonPrimitive data-slot='button' />; }",
+            ),
+            (
+                "Button as ButtonPrimitive",
+                "export const Example = <ButtonPrimitive data-slot='button' />;",
+            ),
+            (
+                "type Button as ButtonPrimitive",
+                "export type Props = ButtonPrimitive.Props;",
+            ),
+        ] {
+            let source = format!("import {{ {import} }} from '@base-ui/react/button';\n{body}");
+            let result = run(&[file(path, &source)], path)?;
+            assert!(result.parsed && result.parse_errors.is_empty());
+            assert!(
+                result
+                    .indirections
+                    .iter()
+                    .any(|i| i.kind == IndirectionKind::Alias),
+                "{source}"
+            );
+        }
+        for specifier in ["./button-core", "@base-ui/reactive/button", "other", "cmdk"] {
+            let source = format!(
+                "import {{ Button as ButtonPrimitive }} from '{specifier}';\nexport function Button() {{ return <ButtonPrimitive data-slot='button' />; }}"
+            );
+            let result = run(&[file(path, &source)], path)?;
+            assert!(result.parsed && result.parse_errors.is_empty());
+            assert!(
+                result
+                    .indirections
+                    .iter()
+                    .any(|i| i.kind == IndirectionKind::Alias),
+                "{source}"
+            );
+        }
+        Ok(())
     }
 
     #[cfg(unix)]

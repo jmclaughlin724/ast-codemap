@@ -128,8 +128,10 @@ kinds = ["function"]
 Once configured, structural gates run at three stages (alongside always-on duplicate exported-symbol, body-clone, re-export, glob-import, JS/TS, Rust and Python indirect-import, and JS/TS pass-through-wrapper checks):
 
 1. **Before edits land:** `PreToolUse` (`pre-edit`) and `codemap check` / MCP `check_edits` deny proposed writes that violate `[[boundaries]]`, `[[single_owner]]`, cycles, parse errors, duplicates, re-exports, glob imports, or JS/TS indirect imports and pass-through wrappers, diverting to canonical owners.
-2. **Immediately after edits:** `PostToolUse` re-indexes every disk-changed file and blocks when an edit introduces a new violation.
+2. **Immediately after edits:** `PostToolUse` reconciles changed files with the index and reports structural problems. It does not undo the write.
 3. **Across the repository:** `codemap diagnostics` (CLI and MCP) lists every boundary violation, cycle, unresolved import, recorded `indirections` entry, `indirect_imports` entry, and `pass_through_wrappers` entry with file path, line number, target, and rule name.
+
+**Primitive imports in shadcn/ui.** A [Base UI button](https://ui.shadcn.com/docs/components/base/button) can import `Button as ButtonPrimitive` and export its own styled `Button`. Codemap distinguishes that composition from an alias by resolving the JSX tag to the external primitive and checking for `data-slot` inside an exported component. This also covers compound tags such as `SheetPrimitive.Root` from Base UI's `Dialog` and `CommandPrimitive.Input` from `cmdk`. Renaming an internal import, adding a `Primitive` suffix alone, or re-exporting the imported binding still produces a finding.
 
 ## 5. Tune history, bots, and ownership
 

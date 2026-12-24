@@ -5,6 +5,7 @@ use anyhow::anyhow;
 use anyhow::bail;
 use codemap::generated::antigravity_hooks::AntigravityPreToolUseDecision;
 use codemap::generated::antigravity_hooks::AntigravityPreToolUseOutput;
+use codemap::generated::claude_code_hooks::SyncHookJsonOutputHookSpecificOutput;
 use codemap::render::BoundaryViolation;
 use codemap::render::Diagnostics;
 use codemap::render::FileContext;
@@ -857,9 +858,15 @@ fn transitive_runtime_boundaries_catch_multi_hop_leaks_and_allow_type_only() -> 
                 "tool_use_id": "u-trans"
             }),
         )?
-        .ok_or_else(|| anyhow!("PostToolUse must block 3-hop transitive runtime leak"))?;
-    let post_text = serde_json::to_string(&post)?;
-    if !post_text.contains("\"block\"") || !post_text.contains(expected_chain) {
+        .ok_or_else(|| anyhow!("PostToolUse must report 3-hop transitive runtime leak"))?;
+    assert!(post.decision.is_none() && post.reason.is_none());
+    let Some(SyncHookJsonOutputHookSpecificOutput::PostToolUseHookSpecificOutput(report)) =
+        post.hook_specific_output
+    else {
+        bail!("missing PostToolUse diagnostics");
+    };
+    let post_text = report.additional_context.unwrap_or_default();
+    if !post_text.contains("[codemap/boundary]") || !post_text.contains(expected_chain) {
         bail!("PostToolUse missed transitive hop chain: {post_text}");
     }
 

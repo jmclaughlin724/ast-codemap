@@ -59,6 +59,15 @@ pub struct WriteIntent {
     pub problems: Vec<IntentProblem>,
 }
 
+impl WriteIntent {
+    pub(super) fn has_proposal(&self) -> bool {
+        !self.targets.is_empty()
+            || !self.proposed_contents.is_empty()
+            || !self.removed_paths.is_empty()
+            || !self.problems.is_empty()
+    }
+}
+
 impl From<McpWriteAnalysis> for WriteIntent {
     fn from(mcp: McpWriteAnalysis) -> Self {
         Self {
@@ -496,10 +505,40 @@ pub fn claude_edited_file(
     })
 }
 
+pub(super) fn claude_shell_intent(
+    cwd: &str,
+    tool_name: &str,
+    command: &str,
+    compute_contents: bool,
+) -> Result<WriteIntent> {
+    let shell = match tool_name {
+        "Bash" | "Monitor" => shell_write_analysis(cwd, command)?,
+        "PowerShell" => powershell_write_analysis(cwd, command)?,
+        _ => bail!("unsupported Claude shell {tool_name:?}"),
+    };
+    Ok(WriteIntent {
+        read_only: shell.read_only,
+        direct_file: None,
+        targets: shell.targets,
+        removed_paths: shell.removed_paths,
+        proposed_contents: if compute_contents {
+            shell.proposed_contents
+        } else {
+            Vec::new()
+        },
+        problems: shell
+            .problems
+            .into_iter()
+            .map(IntentProblem::Shell)
+            .collect(),
+    })
+}
+
 pub fn claude_write_intent(
     cwd: &str,
     tool_name: &str,
     tool_input: &serde_json::Value,
+    server: Option<&crate::generated::claude_code_hooks::McpServerProvenance>,
     compute_contents: bool,
 ) -> Result<WriteIntent> {
     match tool_name {
@@ -575,75 +614,25 @@ pub fn claude_write_intent(
                 problems: Vec::new(),
             })
         }
-        "Bash" => {
+        "Bash" | "PowerShell" => {
             let decoded: BashInput = serde_json::from_value(tool_input.clone())?;
-            let shell = shell_write_analysis(cwd, &decoded.command)?;
-            Ok(WriteIntent {
-                read_only: shell.read_only,
-                direct_file: None,
-                targets: shell.targets,
-                removed_paths: shell.removed_paths,
-                proposed_contents: if compute_contents {
-                    shell.proposed_contents
-                } else {
-                    Vec::new()
-                },
-                problems: shell
-                    .problems
-                    .into_iter()
-                    .map(IntentProblem::Shell)
-                    .collect(),
-            })
-        }
-        "PowerShell" => {
-            let decoded: BashInput = serde_json::from_value(tool_input.clone())?;
-            let shell = powershell_write_analysis(cwd, &decoded.command)?;
-            Ok(WriteIntent {
-                read_only: shell.read_only,
-                direct_file: None,
-                targets: shell.targets,
-                removed_paths: shell.removed_paths,
-                proposed_contents: if compute_contents {
-                    shell.proposed_contents
-                } else {
-                    Vec::new()
-                },
-                problems: shell
-                    .problems
-                    .into_iter()
-                    .map(IntentProblem::Shell)
-                    .collect(),
-            })
+            claude_shell_intent(cwd, tool_name, &decoded.command, compute_contents)
         }
         "Monitor" => {
             let decoded: MonitorInput = serde_json::from_value(tool_input.clone())?;
             match decoded.command.as_deref() {
-                Some(cmd) => {
-                    let shell = shell_write_analysis(cwd, cmd)?;
-                    Ok(WriteIntent {
-                        read_only: shell.read_only,
-                        direct_file: None,
-                        targets: shell.targets,
-                        removed_paths: shell.removed_paths,
-                        proposed_contents: if compute_contents {
-                            shell.proposed_contents
-                        } else {
-                            Vec::new()
-                        },
-                        problems: shell
-                            .problems
-                            .into_iter()
-                            .map(IntentProblem::Shell)
-                            .collect(),
-                    })
-                }
-                None => Ok(WriteIntent::default()),
+                Some(cmd) => claude_shell_intent(cwd, tool_name, cmd, compute_contents),
+                None => Ok(WriteIntent {
+                    read_only: true,
+                    ..WriteIntent::default()
+                }),
             }
         }
         "REPL" => Ok(WriteIntent::default()),
         name if name.starts_with("mcp__") => {
-            let mcp = mcp_write_analysis(cwd, None, name, tool_input, compute_contents)?;
-            Ok(mcp.into())
+            let (namespace, operation) =
+                super::mcp_args::claude_mcp_endpoint(name, server, compute_contents);
+            Ok(mcp_write_analysis(cwd, namespace, operation, tool_input, compute_contents)?.into())
         }
         other => bail!("unsupported Claude tool {other:?} in edit hook"),
     }

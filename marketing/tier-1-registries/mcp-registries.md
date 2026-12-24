@@ -44,7 +44,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 - **Short Description (~70 words):**
   > `ast-codemap` replaces blind `Glob`/`Grep` exploration with a single local Rust + SQLite binary (`codemap`). It parses TypeScript, JavaScript, Rust, Python, and Go — plus `CODEOWNERS` and rename-aware `.git` co-change history for every tracked file — into a local WAL index (`index-v*.sqlite3`) that an incremental `stat` sync keeps fresh. Exposes 9 read-only MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`, `check_edits`, `hook_evaluate`), a diagnostics LSP (`codemap lsp`), and native plugins for Claude Code, OpenAI Codex, Google Antigravity (with fail-closed lifecycle hooks), and Nous Hermes Agent (MCP + skill).
 - **Categories / Tags:** `developer-tools`, `code-analysis`, `ast`, `git`, `monorepo`, `refactoring`, `rust`, `sqlite`, `local-first`
-- **Logo / Icon URL:** `https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/v0.5.6/assets/icon.png`
+- **Logo / Icon URL:** `https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/v0.5.7/assets/icon.png`
 - **Social Preview URL:** `https://jmclaughlin724.github.io/ast-codemap/og/social-card.png`
 - **Install & Run Config (stdio):**
 
@@ -80,7 +80,7 @@ Use these exact values across **Smithery.ai**, **Glama.ai**, **PulseMCP**, **mcp
 3. **PulseMCP (`https://www.pulsemcp.com/submit`):**
    - Submit `https://github.com/jmclaughlin724/ast-codemap` with the short description above.
    - **Editorial Note for PulseMCP Weekly Newsletter:**
-     > Worth flagging for the weekly newsletter: `ast-codemap` v0.5.6 includes reproducible headless A/B MCP benchmarks across Claude Code, Google Antigravity, and Nous Hermes Agent on `grafana/grafana` (plus scaling measurements through `microsoft/vscode`), where every harness used fewer total session tokens and less wall time, and documents real MCP wire-size and isolation lessons (including eliminating Antigravity disk spillovers, isolating Hermes profiles, and avoiding eager ToolSearch bloat). Live benchmark tables: https://jmclaughlin724.github.io/ast-codemap/benchmarks
+     > Worth flagging for the weekly newsletter: `ast-codemap` v0.5.7 includes reproducible headless A/B MCP benchmarks across Claude Code, Google Antigravity, and Nous Hermes Agent on `grafana/grafana` (plus scaling measurements through `microsoft/vscode`), where every harness used fewer total session tokens and less wall time, and documents real MCP wire-size and isolation lessons (including eliminating Antigravity disk spillovers, isolating Hermes profiles, and avoiding eager ToolSearch bloat). Live benchmark tables: https://jmclaughlin724.github.io/ast-codemap/benchmarks
 4. **mcp.so (`https://mcp.so/submit`)** & **Cursor Directory (`https://cursor.directory/mcp`):**
    - Submit using the shared fields and `mcpServers` JSON above; highlight zero cloud bytes and TypeScript/JS/Rust/Python/Go monorepo support.
 

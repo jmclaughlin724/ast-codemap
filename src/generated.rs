@@ -10,10 +10,6 @@ pub mod claude_code_hooks {
     include!(concat!(env!("OUT_DIR"), "/claude_code_hooks.rs"));
 }
 
-pub mod claude_code_settings {
-    include!(concat!(env!("OUT_DIR"), "/claude_code_settings.rs"));
-}
-
 pub mod claude_plugin_hooks {
     include!(concat!(env!("OUT_DIR"), "/claude_plugin_hooks.rs"));
 }

@@ -112,12 +112,12 @@ export async function antigravityCases(): Promise<void> {
         },
       ),
       t.test(
-        "antigravity PostToolUse formats edited files and emits strict empty JSON, while PostInvocation drains queued lint findings once",
+        "antigravity PostToolUse emits strict empty JSON, while PostInvocation drains queued lint findings once",
         async () => {
           const conversationId = `agy-case-post-${String(process.pid)}`;
           mkdirSync(DIR, { recursive: true });
-          const filePath = join(DIR, "unformatted-unused.mts");
-          writeFileSync(filePath, "const   unused=1\nexport {};\n", "utf8");
+          const filePath = join(DIR, "banned.py");
+          writeFileSync(filePath, "import re\n\nPATTERN = re.compile('a')\n", "utf8");
           try {
             const postOut = await runAntigravity(
               "PostToolUse",
@@ -135,13 +135,6 @@ export async function antigravityCases(): Promise<void> {
             ) {
               throw new Error(`expected strict {} from PostToolUse, got: ${postOut.stdout}`);
             }
-            const afterDisk = readFileSync(filePath, "utf8");
-            if (afterDisk !== "const unused = 1;\n") {
-              throw new Error(
-                `expected PostToolUse to format file on disk, got: ${JSON.stringify(afterDisk)}`,
-              );
-            }
-
             const invOut = await runAntigravity("PostInvocation", postInvocation(conversationId));
             if (invOut.status !== 0) {
               throw new Error(
@@ -156,7 +149,7 @@ export async function antigravityCases(): Promise<void> {
             if (
               firstStep === undefined ||
               !("systemMessage" in firstStep) ||
-              !firstStep.systemMessage.systemMessage.includes("[PostToolUse/lint#oxlint]")
+              !firstStep.systemMessage.systemMessage.includes("[PostToolUse/lint#ruff]")
             ) {
               throw new Error(
                 `expected PostInvocation to inject lint finding, got: ${invOut.stdout}`,

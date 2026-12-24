@@ -84,6 +84,99 @@ fn plugin_folder_launchers_run_a_release_binary_or_name_the_release() -> Result<
 
 #[cfg(unix)]
 #[test]
+fn claude_preflight_receives_the_native_event_without_a_resident_server() -> Result<()> {
+    use crate::support::{codemap_bin, typescript};
+    use codemap::generated::claude_code_hooks::{
+        HookPermissionDecision, SyncHookJsonOutput, SyncHookJsonOutputHookSpecificOutput,
+    };
+    use codemap::generated::claude_plugin_hooks::{
+        ClaudePluginHooksManifest, ClaudePluginHooksManifestHooksValueItemHooksItem,
+    };
+    use std::process::Stdio;
+
+    let f = typescript()?;
+    let root = f.root()?;
+    let plugin = std::env::current_dir()?.join("claude/ast-codemap");
+    let manifest: ClaudePluginHooksManifest =
+        serde_json::from_slice(&std::fs::read(plugin.join("hooks/hooks.json"))?)?;
+    let group = manifest.hooks["PreToolUse"]
+        .iter()
+        .find(|group| {
+            group
+                .matcher
+                .as_deref()
+                .is_some_and(|names| names.split('|').any(|name| name == "Write"))
+        })
+        .context("missing Write registration")?;
+    let [ClaudePluginHooksManifestHooksValueItemHooksItem::Command { command, args, .. }] =
+        group.hooks.as_slice()
+    else {
+        bail!("Write must work without a resident server");
+    };
+    let launcher = plugin.join(
+        command
+            .strip_prefix("${CLAUDE_PLUGIN_ROOT}/")
+            .context("plugin launcher")?,
+    );
+    let run = |event: &serde_json::Value| -> Result<Output> {
+        let mut child = f
+            .isolate(Command::new(&launcher).env_clear())
+            .env("PATH", "/usr/bin:/bin")
+            .env("CODEMAP_NO_DOWNLOAD", "1")
+            .env("CODEMAP_BIN", codemap_bin())
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        serde_json::to_writer(child.stdin.take().context("hook stdin")?, event)?;
+        Ok(child.wait_with_output()?)
+    };
+    let mut event = serde_json::json!({
+        "session_id":"parent", "transcript_path":"/t", "cwd":root, "hook_event_name":"PreToolUse",
+        "tool_name":"Write", "tool_use_id":"write", "tool_input":{"file_path":root.join("src/db/query.ts"),"content":"export const query = 2;"}
+    });
+    for agent in [None, Some("worker")] {
+        if let Some(id) = agent {
+            event["agent_id"] = id.into();
+        }
+        let output = run(&event)?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let reply: SyncHookJsonOutput = serde_json::from_slice(&output.stdout)?;
+        let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(pre)) =
+            reply.hook_specific_output
+        else {
+            bail!("missing first-edit context");
+        };
+        assert!(pre.permission_decision.is_none() && pre.additional_context.is_some());
+        let repeat = run(&event)?;
+        assert!(repeat.status.success() && repeat.stdout.is_empty());
+    }
+    event["tool_input"]["content"] = "export const query = ;".into();
+    let output = run(&event)?;
+    assert!(output.status.success());
+    let reply: SyncHookJsonOutput = serde_json::from_slice(&output.stdout)?;
+    let Some(SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(pre)) =
+        reply.hook_specific_output
+    else {
+        bail!("invalid write must be denied");
+    };
+    assert_eq!(pre.permission_decision, Some(HookPermissionDecision::Deny));
+    assert!(pre.permission_decision_reason.is_some());
+    assert!(!run(&serde_json::json!({}))?.status.success());
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/db/query.ts"))?,
+        "export const query = 1;\n"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
 fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 

@@ -4,29 +4,23 @@ use anyhow::{Context, Result, bail};
 use ignore::{Match, gitignore::GitignoreBuilder, overrides::OverrideBuilder};
 
 use crate::{
-    generated::{
-        claude_code_hooks::{
-            ConfigChangeHookInput, ConfigChangeHookInputSource, CwdChangedHookInput,
-            CwdChangedHookSpecificOutput, CwdChangedHookSpecificOutputHookEventName,
-            DirectoryAddedHookInput, FileChangedHookInput, HookPermissionDecision,
-            PostCompactHookInput, PostToolBatchHookInput, PostToolBatchHookSpecificOutput,
-            PostToolBatchHookSpecificOutputHookEventName, PostToolUseFailureHookInput,
-            PostToolUseFailureHookSpecificOutput,
-            PostToolUseFailureHookSpecificOutputHookEventName, PostToolUseHookInput,
-            PreCompactHookInput, PreSkillShellCommandHookInput,
-            PreSkillShellCommandHookSpecificOutput,
-            PreSkillShellCommandHookSpecificOutputHookEventName, PreToolUseHookInput,
-            PreToolUseHookSpecificOutput, PreToolUseHookSpecificOutputHookEventName,
-            SessionEndHookInput, SessionStartHookInput, SessionStartHookInputSource,
-            SessionStartHookSpecificOutput, SessionStartHookSpecificOutputHookEventName,
-            SubagentStartHookInput, SubagentStartHookSpecificOutput,
-            SubagentStartHookSpecificOutputHookEventName, SyncHookJsonOutput,
-            SyncHookJsonOutputDecision, SyncHookJsonOutputHookSpecificOutput,
-            UserPromptExpansionHookInput, UserPromptExpansionHookSpecificOutput,
-            UserPromptExpansionHookSpecificOutputHookEventName, UserPromptSubmitHookInput,
-            UserPromptSubmitHookSpecificOutput, UserPromptSubmitHookSpecificOutputHookEventName,
-        },
-        claude_code_settings::ClaudeCodeSettings,
+    generated::claude_code_hooks::{
+        CwdChangedHookInput, CwdChangedHookSpecificOutput,
+        CwdChangedHookSpecificOutputHookEventName, DirectoryAddedHookInput, FileChangedHookInput,
+        HookPermissionDecision, PostCompactHookInput, PostToolBatchHookInput,
+        PostToolBatchHookSpecificOutput, PostToolBatchHookSpecificOutputHookEventName,
+        PostToolUseFailureHookInput, PostToolUseFailureHookSpecificOutput,
+        PostToolUseFailureHookSpecificOutputHookEventName, PostToolUseHookInput,
+        PostToolUseHookSpecificOutput, PostToolUseHookSpecificOutputHookEventName,
+        PreCompactHookInput, PreSkillShellCommandHookInput, PreSkillShellCommandHookSpecificOutput,
+        PreSkillShellCommandHookSpecificOutputHookEventName, PreToolUseHookInput,
+        PreToolUseHookSpecificOutput, PreToolUseHookSpecificOutputHookEventName,
+        SessionEndHookInput, SessionStartHookInput, SessionStartHookInputSource,
+        SessionStartHookSpecificOutput, SessionStartHookSpecificOutputHookEventName,
+        SubagentStartHookInput, SubagentStartHookSpecificOutput,
+        SubagentStartHookSpecificOutputHookEventName, SyncHookJsonOutput,
+        SyncHookJsonOutputHookSpecificOutput, UserPromptSubmitHookInput,
+        UserPromptSubmitHookSpecificOutput, UserPromptSubmitHookSpecificOutputHookEventName,
     },
     history,
     inventory::{self, Extractors},
@@ -38,18 +32,106 @@ use super::{
     Action, CONTEXT_LIMIT, Configured, HookAgent, bounded_text, clear_hook_seen, configured,
     context_window, is_config_file, parse,
     policy::{
-        PostEditCall, evaluate_invalid_config_pre_edit, evaluate_non_write_pre_tool,
-        evaluate_post_edit, evaluate_pre_edit, evaluate_prompt_context, evaluate_subagent_start,
+        PostEditCall, PreEditOutcome, evaluate_invalid_config_pre_edit, evaluate_post_edit,
+        evaluate_pre_edit, evaluate_prompt_context, evaluate_subagent_start,
         repo_watch_paths_for_cwd, session_start_summary,
     },
-    shell::{powershell_write_analysis, shell_write_analysis},
-    write_intent::{IntentProblem, WriteIntent, claude_write_intent},
+    write_intent::{WriteIntent, claude_shell_intent, claude_write_intent},
 };
 
 fn emit_json(stdout: &mut impl Write, output: &SyncHookJsonOutput) -> Result<()> {
     serde_json::to_writer(&mut *stdout, output)?;
     stdout.flush()?;
     Ok(())
+}
+
+fn is_write_surface(name: &str) -> bool {
+    matches!(
+        name,
+        "Write" | "Edit" | "NotebookEdit" | "Bash" | "PowerShell" | "Monitor" | "REPL"
+    ) || name.starts_with("mcp__")
+}
+
+fn preflight(
+    cwd: &str,
+    context: &str,
+    intent: &WriteIntent,
+    ex: &Extractors,
+) -> Result<PreEditOutcome> {
+    if !intent.has_proposal() {
+        return Ok(PreEditOutcome::default());
+    }
+    match configured(cwd)? {
+        Configured::None => {
+            for (file, text) in &intent.proposed_contents {
+                if is_config_file(file)
+                    && let Err(error) = crate::repo::Config::parse(file, text)
+                {
+                    return Ok(PreEditOutcome {
+                        deny_reason: Some(bounded_text(
+                            &format!("codemap: proposed {} is invalid: {error:#}", file.display()),
+                            CONTEXT_LIMIT,
+                        )),
+                        ..Default::default()
+                    });
+                }
+            }
+            Ok(PreEditOutcome::default())
+        }
+        Configured::InvalidConfig { message, .. } => {
+            Ok(evaluate_invalid_config_pre_edit(&message, intent))
+        }
+        Configured::Repo(repo) => {
+            let mut store = Store::open(&repo.db_path)?;
+            evaluate_pre_edit(&repo, &mut store, ex, context, intent, false)
+        }
+    }
+}
+
+fn reconcile(
+    cwd: &str,
+    intent: &WriteIntent,
+    call: &PostEditCall<'_>,
+    inspect_unnamed: bool,
+    ex: &Extractors,
+) -> Result<Option<String>> {
+    if intent.read_only {
+        return Ok(None);
+    }
+    match configured(cwd)? {
+        Configured::None => Ok(None),
+        Configured::InvalidConfig { message, .. } => Ok(Some(bounded_text(
+            &format!("codemap configuration error: {message}"),
+            CONTEXT_LIMIT,
+        ))),
+        Configured::Repo(repo) => {
+            let mut store = Store::open(&repo.db_path)?;
+            Ok(
+                evaluate_post_edit(&repo, &mut store, ex, intent, call, inspect_unnamed)?
+                    .block_reason,
+            )
+        }
+    }
+}
+
+fn post_context(stdout: &mut impl Write, message: String) -> Result<()> {
+    emit_json(
+        stdout,
+        &SyncHookJsonOutput {
+            hook_specific_output: Some(
+                SyncHookJsonOutputHookSpecificOutput::PostToolUseHookSpecificOutput(
+                    PostToolUseHookSpecificOutput {
+                        additional_context: Some(message),
+                        hook_event_name: PostToolUseHookSpecificOutputHookEventName::PostToolUse,
+                        classifier_context: None,
+                        updated_mcp_tool_output: None,
+                        updated_tool_output: None,
+                    },
+                ),
+            ),
+            ..Default::default()
+        },
+    )
 }
 
 fn is_git_head(repo: &Repo, changed: &Path) -> Result<bool> {
@@ -243,49 +325,6 @@ pub(crate) fn run(
                 )?;
             }
         }
-        Action::UserPromptExpansion => {
-            let input: UserPromptExpansionHookInput = parse(raw)?;
-            let combined_prompt = if input.command_args.trim().is_empty() {
-                input.prompt.clone()
-            } else {
-                format!("{}\n{}", input.command_args, input.prompt)
-            };
-            let context = match configured(&input.cwd)? {
-                Configured::None => None,
-                Configured::InvalidConfig { message, .. } => Some(bounded_text(
-                    &format!("codemap configuration error: {message}"),
-                    CONTEXT_LIMIT,
-                )),
-                Configured::Repo(repo) => {
-                    let mut store = Store::open(&repo.db_path)?;
-                    evaluate_prompt_context(
-                        &repo,
-                        &mut store,
-                        ex,
-                        &context_window(&input.session_id, input.agent_id.as_deref()),
-                        &combined_prompt,
-                    )?
-                }
-            };
-            if let Some(text) = context {
-                emit_json(
-                    stdout,
-                    &SyncHookJsonOutput {
-                        hook_specific_output: Some(
-                            SyncHookJsonOutputHookSpecificOutput::UserPromptExpansionHookSpecificOutput(
-                                UserPromptExpansionHookSpecificOutput {
-                                    additional_context: Some(text),
-                                    hook_event_name:
-                                        UserPromptExpansionHookSpecificOutputHookEventName::UserPromptExpansion,
-                                    suppress_original_prompt: None,
-                                },
-                            ),
-                        ),
-                        ..Default::default()
-                    },
-                )?;
-            }
-        }
         Action::SubagentStart => {
             let input: SubagentStartHookInput = parse(raw)?;
             let context = match configured(&input.cwd)? {
@@ -325,94 +364,22 @@ pub(crate) fn run(
         }
         Action::PreEdit => {
             let input: PreToolUseHookInput = parse(raw)?;
-            if matches!(
-                input.tool_name.as_str(),
-                "Grep" | "Glob" | "Agent" | "ExitPlanMode" | "AskUserQuestion" | "Workflow"
-            ) {
-                if let Configured::Repo(repo) = configured(&input.cwd)? {
-                    let mut store = Store::open(&repo.db_path)?;
-                    if let Some(text) = evaluate_non_write_pre_tool(
-                        &repo,
-                        &mut store,
-                        ex,
-                        &context_window(&input.session_id, input.agent_id.as_deref()),
-                        &input.tool_name,
-                        &input.tool_input,
-                    )? {
-                        emit_json(
-                            stdout,
-                            &SyncHookJsonOutput {
-                                hook_specific_output: Some(
-                                    SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(
-                                        PreToolUseHookSpecificOutput {
-                                            additional_context: Some(text),
-                                            hook_event_name:
-                                                PreToolUseHookSpecificOutputHookEventName::PreToolUse,
-                                            permission_decision: None,
-                                            permission_decision_reason: None,
-                                            updated_input: serde_json::Map::new(),
-                                        },
-                                    ),
-                                ),
-                                ..Default::default()
-                            },
-                        )?;
-                    }
-                }
+            if !is_write_surface(&input.tool_name) {
                 return Ok(());
             }
-            let intent =
-                claude_write_intent(&input.cwd, &input.tool_name, &input.tool_input, true)?;
-            let outcome = match configured(&input.cwd)? {
-                Configured::None => {
-                    for (file, text) in &intent.proposed_contents {
-                        if is_config_file(file)
-                            && let Err(e) = crate::repo::Config::parse(file, text)
-                        {
-                            emit_json(
-                                stdout,
-                                &SyncHookJsonOutput {
-                                    hook_specific_output: Some(
-                                        SyncHookJsonOutputHookSpecificOutput::PreToolUseHookSpecificOutput(
-                                            PreToolUseHookSpecificOutput {
-                                                additional_context: None,
-                                                hook_event_name:
-                                                    PreToolUseHookSpecificOutputHookEventName::PreToolUse,
-                                                permission_decision: Some(HookPermissionDecision::Deny),
-                                                permission_decision_reason: Some(bounded_text(
-                                                    &format!(
-                                                        "codemap: proposed {} is invalid: {e:#}",
-                                                        file.display()
-                                                    ),
-                                                    CONTEXT_LIMIT,
-                                                )),
-                                                updated_input: serde_json::Map::new(),
-                                            },
-                                        ),
-                                    ),
-                                    ..Default::default()
-                                },
-                            )?;
-                            return Ok(());
-                        }
-                    }
-                    return Ok(());
-                }
-                Configured::InvalidConfig { message, .. } => {
-                    evaluate_invalid_config_pre_edit(&message, &intent)
-                }
-                Configured::Repo(repo) => {
-                    let mut store = Store::open(&repo.db_path)?;
-                    evaluate_pre_edit(
-                        &repo,
-                        &mut store,
-                        ex,
-                        &context_window(&input.session_id, input.agent_id.as_deref()),
-                        &intent,
-                        false,
-                    )?
-                }
-            };
+            let intent = claude_write_intent(
+                &input.cwd,
+                &input.tool_name,
+                &input.tool_input,
+                input.mcp_server.as_ref(),
+                true,
+            )?;
+            let outcome = preflight(
+                &input.cwd,
+                &context_window(&input.session_id, input.agent_id.as_deref()),
+                &intent,
+                ex,
+            )?;
             if outcome.deny_reason.is_some() || outcome.context.is_some() {
                 emit_json(
                     stdout,
@@ -439,74 +406,18 @@ pub(crate) fn run(
         }
         Action::PreSkillShellCommand => {
             let input: PreSkillShellCommandHookInput = parse(raw)?;
-            let shell = if input.tool_name.eq_ignore_ascii_case("PowerShell") {
-                powershell_write_analysis(&input.cwd, &input.tool_input.command)?
-            } else {
-                shell_write_analysis(&input.cwd, &input.tool_input.command)?
-            };
-            let intent = WriteIntent {
-                read_only: shell.read_only,
-                direct_file: None,
-                targets: shell.targets,
-                removed_paths: shell.removed_paths,
-                proposed_contents: shell.proposed_contents,
-                problems: shell
-                    .problems
-                    .into_iter()
-                    .map(IntentProblem::Shell)
-                    .collect(),
-            };
-            let outcome = match configured(&input.cwd)? {
-                Configured::None => {
-                    for (file, text) in &intent.proposed_contents {
-                        if is_config_file(file)
-                            && let Err(e) = crate::repo::Config::parse(file, text)
-                        {
-                            emit_json(
-                                stdout,
-                                &SyncHookJsonOutput {
-                                    hook_specific_output: Some(
-                                        SyncHookJsonOutputHookSpecificOutput::PreSkillShellCommandHookSpecificOutput(
-                                            PreSkillShellCommandHookSpecificOutput {
-                                                hook_event_name:
-                                                    PreSkillShellCommandHookSpecificOutputHookEventName::PreSkillShellCommand,
-                                                permission_decision: Some(
-                                                    HookPermissionDecision::Deny,
-                                                ),
-                                                permission_decision_reason: Some(bounded_text(
-                                                    &format!(
-                                                        "codemap: proposed {} is invalid: {e:#}",
-                                                        file.display()
-                                                    ),
-                                                    CONTEXT_LIMIT,
-                                                )),
-                                                updated_input: serde_json::Map::new(),
-                                            },
-                                        ),
-                                    ),
-                                    ..Default::default()
-                                },
-                            )?;
-                            return Ok(());
-                        }
-                    }
-                    return Ok(());
-                }
-                Configured::InvalidConfig { message, .. } => {
-                    evaluate_invalid_config_pre_edit(&message, &intent)
-                }
-                Configured::Repo(repo) => {
-                    let mut store = Store::open(&repo.db_path)?;
-                    evaluate_pre_edit(
-                        &repo,
-                        &mut store,
-                        ex,
-                        &context_window(&input.session_id, input.agent_id.as_deref()),
-                        &intent,
-                        false,
-                    )?
-                }
-            };
+            let intent = claude_shell_intent(
+                &input.cwd,
+                &input.tool_name,
+                &input.tool_input.command,
+                true,
+            )?;
+            let outcome = preflight(
+                &input.cwd,
+                &context_window(&input.session_id, input.agent_id.as_deref()),
+                &intent,
+                ex,
+            )?;
             if let Some(reason) = outcome.deny_reason {
                 let full_reason = match outcome.context {
                     Some(divert) => bounded_text(&format!("{reason}\n{divert}"), CONTEXT_LIMIT),
@@ -533,97 +444,72 @@ pub(crate) fn run(
         }
         Action::PostEdit => {
             let input: PostToolUseHookInput = parse(raw)?;
-            let intent =
-                claude_write_intent(&input.cwd, &input.tool_name, &input.tool_input, false)?;
-            match configured(&input.cwd)? {
-                Configured::None => return Ok(()),
-                Configured::InvalidConfig { message, .. } => {
-                    let msg = bounded_text(
-                        &format!("codemap configuration error: {message}"),
-                        CONTEXT_LIMIT,
-                    );
-                    emit_json(
-                        stdout,
-                        &SyncHookJsonOutput {
-                            decision: Some(SyncHookJsonOutputDecision::Block),
-                            reason: Some(msg),
-                            ..Default::default()
-                        },
-                    )?;
-                }
-                Configured::Repo(repo) => {
-                    let mut store = Store::open(&repo.db_path)?;
-                    let outcome = evaluate_post_edit(
-                        &repo,
-                        &mut store,
-                        ex,
-                        &intent,
-                        &PostEditCall {
-                            agent: HookAgent::Claude,
-                            session_id: &input.session_id,
-                            context: &context_window(&input.session_id, input.agent_id.as_deref()),
-                            tool_id: &input.tool_use_id,
-                            batch: false,
-                        },
-                        !intent.read_only && intent.direct_file.is_none(),
-                    )?;
-                    if let Some(reason) = outcome.block_reason {
-                        emit_json(
-                            stdout,
-                            &SyncHookJsonOutput {
-                                decision: Some(SyncHookJsonOutputDecision::Block),
-                                reason: Some(reason),
-                                ..Default::default()
-                            },
-                        )?;
-                    }
-                }
+            if !is_write_surface(&input.tool_name) {
+                return Ok(());
+            }
+            let intent = claude_write_intent(
+                &input.cwd,
+                &input.tool_name,
+                &input.tool_input,
+                input.mcp_server.as_ref(),
+                false,
+            )?;
+            if let Some(reason) = reconcile(
+                &input.cwd,
+                &intent,
+                &PostEditCall {
+                    agent: HookAgent::Claude,
+                    session_id: &input.session_id,
+                    context: &context_window(&input.session_id, input.agent_id.as_deref()),
+                    tool_id: &input.tool_use_id,
+                    batch: false,
+                },
+                intent.direct_file.is_none(),
+                ex,
+            )? {
+                post_context(stdout, reason)?;
             }
         }
         Action::PostToolUseFailure => {
             let input: PostToolUseFailureHookInput = parse(raw)?;
-            let is_write_tool = matches!(
-                input.tool_name.as_str(),
-                "Write" | "Edit" | "NotebookEdit" | "Bash" | "PowerShell" | "Monitor" | "REPL"
-            ) || input.tool_name.starts_with("mcp__");
-            let intent = if is_write_tool {
-                claude_write_intent(&input.cwd, &input.tool_name, &input.tool_input, false)?
-            } else {
-                WriteIntent::default()
-            };
-            if let Configured::Repo(repo) = configured(&input.cwd)? {
-                let mut store = Store::open(&repo.db_path)?;
-                let outcome = evaluate_post_edit(
-                    &repo,
-                    &mut store,
-                    ex,
-                    &intent,
-                    &PostEditCall {
-                        agent: HookAgent::Claude,
-                        session_id: &input.session_id,
-                        context: &context_window(&input.session_id, input.agent_id.as_deref()),
-                        tool_id: &input.tool_use_id,
-                        batch: false,
-                    },
-                    is_write_tool && !intent.read_only && intent.direct_file.is_none(),
-                )?;
-                if let Some(reason) = outcome.block_reason {
-                    emit_json(
-                        stdout,
-                        &SyncHookJsonOutput {
-                            hook_specific_output: Some(
-                                SyncHookJsonOutputHookSpecificOutput::PostToolUseFailureHookSpecificOutput(
-                                    PostToolUseFailureHookSpecificOutput {
-                                        additional_context: Some(reason),
-                                        hook_event_name:
-                                            PostToolUseFailureHookSpecificOutputHookEventName::PostToolUseFailure,
-                                    },
-                                ),
+            if !is_write_surface(&input.tool_name) {
+                return Ok(());
+            }
+            let intent = claude_write_intent(
+                &input.cwd,
+                &input.tool_name,
+                &input.tool_input,
+                input.mcp_server.as_ref(),
+                false,
+            )?;
+            if let Some(reason) = reconcile(
+                &input.cwd,
+                &intent,
+                &PostEditCall {
+                    agent: HookAgent::Claude,
+                    session_id: &input.session_id,
+                    context: &context_window(&input.session_id, input.agent_id.as_deref()),
+                    tool_id: &input.tool_use_id,
+                    batch: false,
+                },
+                intent.direct_file.is_none(),
+                ex,
+            )? {
+                emit_json(
+                    stdout,
+                    &SyncHookJsonOutput {
+                        hook_specific_output: Some(
+                            SyncHookJsonOutputHookSpecificOutput::PostToolUseFailureHookSpecificOutput(
+                                PostToolUseFailureHookSpecificOutput {
+                                    additional_context: Some(reason),
+                                    hook_event_name:
+                                        PostToolUseFailureHookSpecificOutputHookEventName::PostToolUseFailure,
+                                },
                             ),
-                            ..Default::default()
-                        },
-                    )?;
-                }
+                        ),
+                        ..Default::default()
+                    },
+                )?;
             }
         }
         Action::PostToolBatch => {
@@ -632,54 +518,55 @@ pub(crate) fn run(
             let mut inspect_unnamed = false;
             let mut operations = Vec::new();
             for call in &input.tool_calls {
-                let is_write_tool = matches!(
-                    call.tool_name.as_str(),
-                    "Write" | "Edit" | "NotebookEdit" | "Bash" | "PowerShell" | "Monitor" | "REPL"
-                ) || call.tool_name.starts_with("mcp__");
-                if is_write_tool {
-                    let intent =
-                        claude_write_intent(&input.cwd, &call.tool_name, &call.tool_input, false)?;
-                    if !intent.read_only {
-                        inspect_unnamed |= intent.direct_file.is_none();
-                        operations.push(&call.tool_use_id);
-                    }
-                    batch.targets.extend(intent.targets);
-                    batch.proposed_contents.extend(intent.proposed_contents);
+                if !is_write_surface(&call.tool_name) {
+                    continue;
                 }
-            }
-            if let Configured::Repo(repo) = configured(&input.cwd)? {
-                let mut store = Store::open(&repo.db_path)?;
-                let outcome = evaluate_post_edit(
-                    &repo,
-                    &mut store,
-                    ex,
-                    &batch,
-                    &PostEditCall {
-                        agent: HookAgent::Claude,
-                        session_id: &input.session_id,
-                        context: &context_window(&input.session_id, input.agent_id.as_deref()),
-                        tool_id: &serde_json::to_string(&operations)?,
-                        batch: true,
-                    },
-                    inspect_unnamed,
+                let intent = claude_write_intent(
+                    &input.cwd,
+                    &call.tool_name,
+                    &call.tool_input,
+                    None,
+                    false,
                 )?;
-                if let Some(reason) = outcome.block_reason {
-                    emit_json(
-                        stdout,
-                        &SyncHookJsonOutput {
-                            hook_specific_output: Some(
-                                SyncHookJsonOutputHookSpecificOutput::PostToolBatchHookSpecificOutput(
-                                    PostToolBatchHookSpecificOutput {
-                                        additional_context: Some(reason),
-                                        hook_event_name:
-                                            PostToolBatchHookSpecificOutputHookEventName::PostToolBatch,
-                                    },
-                                ),
-                            ),
-                            ..Default::default()
-                        },
-                    )?;
+                if intent.read_only {
+                    continue;
                 }
+                inspect_unnamed |= intent.direct_file.is_none();
+                operations.push(&call.tool_use_id);
+                batch.targets.extend(intent.targets);
+                batch.proposed_contents.extend(intent.proposed_contents);
+            }
+            if operations.is_empty() {
+                return Ok(());
+            }
+            if let Some(reason) = reconcile(
+                &input.cwd,
+                &batch,
+                &PostEditCall {
+                    agent: HookAgent::Claude,
+                    session_id: &input.session_id,
+                    context: &context_window(&input.session_id, input.agent_id.as_deref()),
+                    tool_id: &serde_json::to_string(&operations)?,
+                    batch: true,
+                },
+                inspect_unnamed,
+                ex,
+            )? {
+                emit_json(
+                    stdout,
+                    &SyncHookJsonOutput {
+                        hook_specific_output: Some(
+                            SyncHookJsonOutputHookSpecificOutput::PostToolBatchHookSpecificOutput(
+                                PostToolBatchHookSpecificOutput {
+                                    additional_context: Some(reason),
+                                    hook_event_name:
+                                        PostToolBatchHookSpecificOutputHookEventName::PostToolBatch,
+                                },
+                            ),
+                        ),
+                        ..Default::default()
+                    },
+                )?;
             }
         }
         Action::PreCompact => {
@@ -734,33 +621,6 @@ pub(crate) fn run(
             if let Configured::Repo(repo) = configured(&input.directory)? {
                 let mut store = Store::open(&repo.db_path)?;
                 inventory::sync(&repo, &mut store, ex)?;
-            }
-        }
-        Action::ConfigChange => {
-            let input: ConfigChangeHookInput = parse(raw)?;
-            if input.source == ConfigChangeHookInputSource::PolicySettings {
-                return Ok(());
-            }
-            if let Some(file_path) = input.file_path.as_deref()
-                && !file_path.is_empty()
-                && Path::new(file_path).is_file()
-            {
-                let text = std::fs::read_to_string(file_path)
-                    .with_context(|| format!("reading settings file {file_path}"))?;
-                let parsed: ClaudeCodeSettings = serde_json::from_str(&text)
-                    .with_context(|| format!("parsing settings file {file_path}"))?;
-                if parsed.disable_all_hooks == Some(true) {
-                    emit_json(
-                        stdout,
-                        &SyncHookJsonOutput {
-                            decision: Some(SyncHookJsonOutputDecision::Block),
-                            reason: Some(format!(
-                                "codemap blocked settings reload for {file_path}: disableAllHooks=true disables structural enforcement hooks"
-                            )),
-                            ..Default::default()
-                        },
-                    )?;
-                }
             }
         }
         Action::FileChanged => {

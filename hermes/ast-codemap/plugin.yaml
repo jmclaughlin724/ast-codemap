@@ -1,7 +1,7 @@
 manifest_version: 2
 api_version: 1
 name: ast-codemap
-version: "0.5.6"
+version: "0.5.7"
 description: Deterministic Oxc and tree-sitter AST code intelligence, blast-radius analysis, canonical-owner diversion, and fail-closed architectural guardrails for Hermes Agent.
 author: John McLaughlin
 license: MIT

@@ -3,11 +3,11 @@
   "name": "io.github.jmclaughlin724/ast-codemap",
   "title": "ast-codemap",
   "description": "Local Rust + SQLite context engine: AST imports, symbols, tests, manifests, owners & git history.",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "websiteUrl": "https://jmclaughlin724.github.io/ast-codemap",
   "icons": [
     {
-      "src": "https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/v0.5.6/assets/icon.png",
+      "src": "https://raw.githubusercontent.com/jmclaughlin724/ast-codemap/v0.5.7/assets/icon.png",
       "mimeType": "image/png",
       "sizes": ["1024x1024"]
     }
@@ -21,7 +21,7 @@
       "registryType": "cargo",
       "registryBaseUrl": "https://crates.io",
       "identifier": "ast-codemap",
-      "version": "0.5.6",
+      "version": "0.5.7",
       "transport": {
         "type": "stdio"
       },

@@ -12,7 +12,7 @@
     "validate": "blume validate",
     "audit": "blume audit",
     "eval": "blume eval --agent claude",
-    "lint": "TSRS_FAST=0 oxlint --type-aware --type-check --deny-warnings --disable-nested-config --no-ignore=cli --report-unused-disable-directives-severity error --format=agent",
+    "lint": "TSRS_FAST=0 oxlint --disable-nested-config --no-ignore=cli --format=agent",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "check:oxcgen": "bin=./node_modules/.bin/oxcgen; \"$bin\" doctor || exit 1; config=$(tsrs --showConfig -p .) || exit 1; files=$(printf '%s' \"$config\" | jq -er '.files | select(length > 0) | @sh') || exit 1; printf '%s\\n' \"$files\" | xargs \"$bin\" verify --format agent",

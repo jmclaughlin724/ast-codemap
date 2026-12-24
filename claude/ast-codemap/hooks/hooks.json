@@ -1,5 +1,5 @@
 {
-  "description": "ast-codemap: fail-closed multi-file AST policy, duplicate/boundary/cycle enforcement, canonical-owner diversion, and session lifecycle context",
+  "description": "ast-codemap: validate proposed source changes, report disk changes and provide repository context",
   "hooks": {
     "SessionStart": [
       {
@@ -23,46 +23,9 @@
       {
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "user-prompt-submit",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "prompt": "${prompt}"
-              }
-            },
-            "timeout": 15
-          }
-        ]
-      }
-    ],
-    "UserPromptExpansion": [
-      {
-        "hooks": [
-          {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "user-prompt-expansion",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "expansion_type": "${expansion_type}",
-                "command_name": "${command_name}",
-                "command_args": "${command_args}",
-                "prompt": "${prompt}"
-              }
-            },
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "user-prompt-submit"],
             "timeout": 15
           }
         ]
@@ -97,47 +60,9 @@
         "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor",
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "pre-edit",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "tool_name": "${tool_name}",
-                "tool_input": "${tool_input}",
-                "tool_use_id": "${tool_use_id}"
-              }
-            },
-            "timeout": 15,
-            "onFailure": "block"
-          }
-        ]
-      },
-      {
-        "matcher": "Grep|Glob|Agent|ExitPlanMode|AskUserQuestion|Workflow",
-        "hooks": [
-          {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "pre-edit",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "tool_name": "${tool_name}",
-                "tool_input": "${tool_input}",
-                "tool_use_id": "${tool_use_id}"
-              }
-            },
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "pre-edit"],
             "timeout": 15,
             "onFailure": "block"
           }
@@ -147,22 +72,9 @@
         "matcher": "^mcp__(?!plugin_ast-codemap_ast-codemap__).*$",
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "pre-edit",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "tool_name": "${tool_name}",
-                "tool_input": "${tool_input}",
-                "tool_use_id": "${tool_use_id}"
-              }
-            },
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "pre-edit"],
             "timeout": 15,
             "onFailure": "block"
           }
@@ -174,24 +86,9 @@
         "matcher": "Bash|PowerShell",
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "pre-skill-shell-command",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "tool_name": "${tool_name}",
-                "tool_input": "${tool_input}",
-                "tool_use_id": "${tool_use_id}",
-                "command_name": "${command_name}",
-                "invoked_by": "${invoked_by}"
-              }
-            },
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "pre-skill-shell-command"],
             "timeout": 15,
             "onFailure": "block"
           }
@@ -203,25 +100,10 @@
         "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|REPL",
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "post-edit",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "tool_name": "${tool_name}",
-                "tool_input": "${tool_input}",
-                "tool_use_id": "${tool_use_id}",
-                "tool_response": "${tool_response}"
-              }
-            },
-            "timeout": 15,
-            "onFailure": "block"
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "post-edit"],
+            "timeout": 15
           }
         ]
       },
@@ -229,25 +111,10 @@
         "matcher": "^mcp__(?!plugin_ast-codemap_ast-codemap__).*$",
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "post-edit",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "tool_name": "${tool_name}",
-                "tool_input": "${tool_input}",
-                "tool_use_id": "${tool_use_id}",
-                "tool_response": "${tool_response}"
-              }
-            },
-            "timeout": 15,
-            "onFailure": "block"
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "post-edit"],
+            "timeout": 15
           }
         ]
       }
@@ -257,25 +124,10 @@
         "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|REPL",
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "post-tool-use-failure",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "tool_name": "${tool_name}",
-                "tool_input": "${tool_input}",
-                "tool_use_id": "${tool_use_id}",
-                "error": "${error}"
-              }
-            },
-            "timeout": 15,
-            "onFailure": "block"
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "post-tool-use-failure"],
+            "timeout": 15
           }
         ]
       },
@@ -283,25 +135,10 @@
         "matcher": "^mcp__(?!plugin_ast-codemap_ast-codemap__).*$",
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "post-tool-use-failure",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "tool_name": "${tool_name}",
-                "tool_input": "${tool_input}",
-                "tool_use_id": "${tool_use_id}",
-                "error": "${error}"
-              }
-            },
-            "timeout": 15,
-            "onFailure": "block"
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "post-tool-use-failure"],
+            "timeout": 15
           }
         ]
       }
@@ -310,20 +147,9 @@
       {
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "post-tool-batch",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "tool_calls": "${tool_calls}"
-              }
-            },
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "post-tool-batch"],
             "timeout": 15
           }
         ]
@@ -333,21 +159,9 @@
       {
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "pre-compact",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "trigger": "${trigger}",
-                "custom_instructions": "${custom_instructions}"
-              }
-            },
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "pre-compact"],
             "timeout": 10
           }
         ]
@@ -357,21 +171,9 @@
       {
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "plugin:ast-codemap:ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "claude",
-              "action": "post-compact",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "trigger": "${trigger}",
-                "compact_summary": "${compact_summary}"
-              }
-            },
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
+            "args": ["hook", "post-compact"],
             "timeout": 10
           }
         ]
@@ -409,20 +211,6 @@
             "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
             "args": ["hook", "directory-added"],
             "timeout": 15
-          }
-        ]
-      }
-    ],
-    "ConfigChange": [
-      {
-        "matcher": "project_settings|local_settings|user_settings",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/codemap",
-            "args": ["hook", "config-change"],
-            "timeout": 10,
-            "onFailure": "block"
           }
         ]
       }

@@ -27,6 +27,7 @@ use super::{
     write_intent::{IntentProblem, WriteIntent},
 };
 
+#[derive(Default)]
 pub struct PreEditOutcome {
     pub deny_reason: Option<String>,
     pub context: Option<String>,
@@ -1053,104 +1054,6 @@ pub fn evaluate_non_write_pre_tool(
         inventory::sync(repo, store, ex)?;
     }
     match tool_name {
-        "Grep" => {
-            let decoded: crate::generated::claude_code_tools::GrepInput =
-                serde_json::from_value(tool_input.clone())?;
-            let pat = decoded.pattern.trim();
-            if pat.len() < 3 || pat.len() > 80 {
-                return Ok(None);
-            }
-            let ident_only = pat
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$'));
-            if !ident_only {
-                return Ok(None);
-            }
-            let ctx = Ctx { repo, store };
-            let hits = render::symbol_search(&ctx, pat, None, None, false, Some(8), Some(4_000))?;
-            if hits.hits.is_empty() {
-                return Ok(None);
-            }
-            let lines = hits.hits.iter().map(|h| {
-                format!(
-                    "- {} `{}` at {}:{} (`{}`)",
-                    h.kind, h.name, h.path, h.line, h.signature
-                )
-            });
-            Ok(Some(bounded(
-                std::iter::once(format!(
-                    "codemap AST symbol matches for {pat:?} ({} total; prefer ast-codemap symbol_search/file_context over Grep sweeps):",
-                    hits.total_hits
-                ))
-                .chain(lines),
-                CONTEXT_LIMIT / 2,
-            )))
-        }
-        "Glob" => {
-            let decoded: crate::generated::claude_code_tools::GlobInput =
-                serde_json::from_value(tool_input.clone())?;
-            let focus: Vec<String> = decoded
-                .path
-                .as_deref()
-                .map(|p| repo.relative(Path::new(p)))
-                .transpose()?
-                .flatten()
-                .into_iter()
-                .collect();
-            let ctx = Ctx { repo, store };
-            let map = render::repo_map(&ctx, &focus, Some(8), Some(3_000))?;
-            if map.files.is_empty() {
-                return Ok(None);
-            }
-            let lines = map.files.iter().map(|f| {
-                format!(
-                    "- {} ({} importers, {} transitive)",
-                    f.path, f.importers, f.transitive_dependents
-                )
-            });
-            Ok(Some(bounded(
-                std::iter::once(format!(
-                    "codemap ranked hubs for Glob {:?} (prefer ast-codemap repo_map for structural discovery):",
-                    decoded.pattern
-                ))
-                .chain(lines),
-                CONTEXT_LIMIT / 2,
-            )))
-        }
-        "Agent" => {
-            let decoded: crate::generated::claude_code_tools::AgentInput =
-                serde_json::from_value(tool_input.clone())?;
-            evaluate_prompt_context(repo, store, ex, session_id, &decoded.prompt)
-        }
-        "AskUserQuestion" => {
-            let decoded: crate::generated::claude_code_tools::AskUserQuestionInput =
-                serde_json::from_value(tool_input.clone())?;
-            let mut prompt_parts = Vec::new();
-            for q in &decoded.questions {
-                prompt_parts.push(q.header.as_str());
-                prompt_parts.push(q.question.as_str());
-                for opt in &q.options {
-                    prompt_parts.push(opt.label.as_str());
-                    prompt_parts.push(opt.description.as_str());
-                }
-            }
-            evaluate_prompt_context(repo, store, ex, session_id, &prompt_parts.join("\n"))
-        }
-        "Workflow" => {
-            let decoded: crate::generated::claude_code_tools::WorkflowInput =
-                serde_json::from_value(tool_input.clone())?;
-            let mut prompt_parts = Vec::new();
-            if let Some(name) = decoded.name.as_deref() {
-                prompt_parts.push(name);
-            }
-            if let Some(path) = decoded.script_path.as_deref() {
-                prompt_parts.push(path);
-            }
-            if let Some(script) = decoded.script.as_deref() {
-                prompt_parts.push(script);
-            }
-            evaluate_prompt_context(repo, store, ex, session_id, &prompt_parts.join("\n"))
-        }
         "spawn_agent" => {
             let decoded: crate::generated::codex_tools::CodexSpawnAgentToolInput =
                 serde_json::from_value(tool_input.clone())?;
@@ -1252,32 +1155,6 @@ pub fn evaluate_non_write_pre_tool(
                 }
             }
             evaluate_prompt_context(repo, store, ex, session_id, &prompt_parts.join("\n"))
-        }
-        "ExitPlanMode" => {
-            let dirty = match repo.open_git()? {
-                Some(git) => project::working_changes(&git)?,
-                None => Vec::new(),
-            };
-            let ctx = Ctx { repo, store };
-            let graph = Graph::load(ctx.store.conn())?;
-            let diag = render::structural_diagnostics(&ctx, &graph, None)?;
-            let mut lines = vec![format!(
-                "codemap pre-execution check: {} import cycles, {} boundary violations, {} unresolved imports, {} dirty files.",
-                diag.import_cycles.len(),
-                diag.boundary_violations.len(),
-                diag.unresolved_imports.len(),
-                dirty.len()
-            )];
-            if !diag.boundary_violations.is_empty() {
-                for b in diag.boundary_violations.iter().take(5) {
-                    if b.chain.is_empty() {
-                        lines.push(format!("- boundary {:?}: {} -> {}", b.rule, b.from, b.to));
-                    } else {
-                        lines.push(format!("- boundary {:?}: {}", b.rule, b.chain.join(" -> ")));
-                    }
-                }
-            }
-            Ok(Some(bounded(lines, CONTEXT_LIMIT / 2)))
         }
         _ => Ok(None),
     }

@@ -80,10 +80,6 @@ pub enum Action {
     )]
     UserPromptSubmit,
     #[value(
-        help = "UserPromptExpansion (Claude Code): inject canonical owners and blast-radius context for expanded slash commands and MCP prompts"
-    )]
-    UserPromptExpansion,
-    #[value(
         help = "SubagentStart: inject repository map and canonical-owner orientation into subagents before their first prompt"
     )]
     SubagentStart,
@@ -100,7 +96,7 @@ pub enum Action {
     )]
     PreSkillShellCommand,
     #[value(
-        help = "PostToolUse: re-sync changed files on disk and block on newly introduced structural, parse, or duplicate problems"
+        help = "PostToolUse: re-sync changed files on disk and report newly introduced structural, parse, or duplicate problems"
     )]
     PostEdit,
     #[value(
@@ -125,10 +121,6 @@ pub enum Action {
     CwdChanged,
     #[value(help = "DirectoryAdded (Claude Code): sync newly added repository directories")]
     DirectoryAdded,
-    #[value(
-        help = "ConfigChange (Claude Code): block settings reloads that enable disableAllHooks"
-    )]
-    ConfigChange,
     #[value(
         help = "FileChanged (async): re-sync after HEAD or a watched configuration file changes"
     )]

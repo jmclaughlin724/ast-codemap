@@ -23,8 +23,8 @@ import {
   validateAntigravityWriteFileArgs,
 } from "../../../schema-validation.mts";
 import { PROJECT_ROOT, formatReason, run } from "../protocol/event.mts";
-import { lint } from "../PostToolUse/lint.mts";
 import { format } from "../PostToolUse/format.mts";
+import { lint } from "../PostToolUse/lint.mts";
 
 function noteDirectory(conversationId: string | undefined): string {
   if (!conversationId?.trim()) throw new Error("Missing conversationId for hook diagnostics");
@@ -98,7 +98,7 @@ function handlePostToolUse(input: unknown): void {
     };
   }
   if (claudeEvent !== undefined) {
-    const findings = [...run(lint, claudeEvent), ...run(format, claudeEvent)];
+    const findings = [...run(format, claudeEvent), ...run(lint, claudeEvent)];
     if (findings.length > 0) {
       queueNote(input.conversationId, formatReason("PostToolUse", findings));
     }
