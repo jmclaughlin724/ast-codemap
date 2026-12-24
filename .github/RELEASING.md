@@ -29,8 +29,8 @@ Run `/reload-plugins` after editing plugin files. Start a new session after rebu
 
 ## Publication and recovery boundaries
 
-Merging never publishes. Pushing a version tag does, so push one only for a requested release, from a verified `master` commit: `git tag vX.Y.Z && git push origin vX.Y.Z`. The [release workflow](workflows/release.yml) tests the tag, builds both macOS archives, then publishes to GitHub, crates.io and the MCP Registry, and deploys the docs. To deploy a docs fix between releases, run the [docs workflow](workflows/docs.yml) manually.
+Merging never publishes. Pushing a version tag does, so push one only for a requested release, from a verified `master` commit: `git tag vX.Y.Z && git push origin vX.Y.Z`. The [release workflow](workflows/release.yml) tests the tag, builds both macOS archives, then publishes to GitHub, crates.io and the MCP Registry, and deploys the docs. It also starts the [Homebrew workflow](workflows/homebrew.yml), which writes the new version and checksums to `Formula/ast-codemap.rb`, tests the install and merges the change through a pull request. To deploy a docs fix between releases, run the [docs workflow](workflows/docs.yml) manually.
 
-Verify the GitHub Release archives against `SHA256SUMS`, crates.io, the rendered README’s `mcp-name:`, the Official MCP Registry, docs and installation checks independently.
+Verify the GitHub Release archives against `SHA256SUMS`, crates.io, the rendered README’s `mcp-name:`, the Official MCP Registry, Homebrew formula, docs and installation checks independently.
 
 To recover, use GitHub’s “Re-run failed jobs”. Never move or reuse a published tag; if the fix needs a new commit, release a new version.

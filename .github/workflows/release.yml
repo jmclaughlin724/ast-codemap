@@ -194,7 +194,7 @@ jobs:
         run: ./mcp-publisher publish
 
   docs:
-    name: Deploy docs and check installers
+    name: Deploy docs, update Homebrew and check installers
     needs: mcp-registry
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -206,5 +206,7 @@ jobs:
     steps:
       - name: Deploy docs
         run: gh workflow run docs.yml --ref master
+      - name: Update the Homebrew formula
+        run: gh workflow run homebrew.yml --ref master
       - name: Check installers
         run: gh workflow run installers.yml --ref master

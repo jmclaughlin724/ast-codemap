@@ -45,9 +45,14 @@ Install the `codemap` CLI and agent plugin once at the **user level** (hooks exi
 
 <Steps>
   <Step title="Install the codemap CLI">
-    Install the `codemap` binary onto your `PATH` from GitHub Releases or crates.io ([changelog](/changelog)):
+    Install the `codemap` binary onto your `PATH` from Homebrew, GitHub Releases or crates.io ([changelog](/changelog)):
 
     ```bash
+    # Homebrew (macOS)
+    brew tap jmclaughlin724/ast-codemap https://github.com/jmclaughlin724/ast-codemap
+    brew install jmclaughlin724/ast-codemap/ast-codemap
+
+    # Cargo / cargo-binstall
     cargo install ast-codemap
     # cargo binstall ast-codemap
     ```

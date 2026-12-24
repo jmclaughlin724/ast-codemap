@@ -1,6 +1,6 @@
 ---
 title: 0.5.7
-description: Remove the Homebrew install option. Install the CLI from crates.io, cargo binstall or the GitHub release archives.
+description: Homebrew installs now come from the ast-codemap repository, and each release updates the formula.
 type: changelog
 date: "2026-12-23T00:00:00Z"
 draft: true
@@ -9,4 +9,9 @@ changelog:
   category: Improvements
 ---
 
-The Homebrew install option is gone. Install or update the CLI with `cargo install ast-codemap`, `cargo binstall ast-codemap` or a GitHub release archive.
+The Homebrew formula now lives in the ast-codemap repository, and each release updates it. The old `jmclaughlin724/tap` is gone. If you installed from it, run `brew uninstall ast-codemap` and `brew untap jmclaughlin724/tap`, then:
+
+```bash
+brew tap jmclaughlin724/ast-codemap https://github.com/jmclaughlin724/ast-codemap
+brew install jmclaughlin724/ast-codemap/ast-codemap
+```
