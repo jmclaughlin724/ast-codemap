@@ -2,11 +2,11 @@ class AstCodemap < Formula
   desc "Local AST import graph, blast radius, tests, CODEOWNERS & git history for AI"
   homepage "https://jmclaughlin724.github.io/ast-codemap"
   if Hardware::CPU.arm?
-    url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.6/codemap-aarch64-apple-darwin.tar.gz"
-    sha256 "85e4854d7e0c663689e022ccef5cc9e077e98bf62b6fc60a62de46ad87d45205"
+    url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.7/codemap-aarch64-apple-darwin.tar.gz"
+    sha256 "9d83836fd929d13e10654233ff5b67e5801ad95032e7920a188c5af76127e086"
   else
-    url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.6/codemap-x86_64-apple-darwin.tar.gz"
-    sha256 "e999462108904b1686425bb4e1c0d4c0d2f01f40c461fe0df446f02ebc125795"
+    url "https://github.com/jmclaughlin724/ast-codemap/releases/download/v0.5.7/codemap-x86_64-apple-darwin.tar.gz"
+    sha256 "0fa3863d1df0a9003888950af3c4c9b40ef35883693594b4f1a02277849b8f18"
   end
   license "MIT"
 
