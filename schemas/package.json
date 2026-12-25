@@ -11,7 +11,7 @@
     "generate:oxc-jest": "tag=${OXC_TAG:-crates_v$(node --input-type=module -e 'import { readFileSync } from \"node:fs\"; import { parse } from \"../node_modules/smol-toml/dist/index.js\"; const lock = parse(readFileSync(\"../Cargo.lock\", \"utf8\")); const pkg = lock.package.find((p) => p.name === \"oxc\"); if (!pkg) process.exit(1); process.stdout.write(pkg.version);')} && curl -fsSL https://raw.githubusercontent.com/oxc-project/oxc/$tag/crates/oxc_linter/src/utils/jest.rs -o oxc-linter-jest.upstream"
   },
   "devDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.354",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.356",
     "ts-json-schema-generator": "^3.0.0"
   }
 }
