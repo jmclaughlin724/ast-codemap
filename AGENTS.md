@@ -4,6 +4,8 @@ Use npm in the root and `schemas/`, each with its own lockfile. Preserve concurr
 
 Area rules: [Rust and schemas](.claude/rules/rust.md), [hooks](.claude/rules/hooks.md), [documentation](.claude/rules/docs.md), [plugins and releases](.claude/rules/release.md). Decisions live in `docs/adr/`. Never add a root `.mcp.json`. Serialize site builds.
 
+For moves and removals, [check selection coverage](skills/ast-codemap/SKILL.md#pick-the-tool-by-question) and migrate the owner, callers, tests and policy selectors together. Follow [test placement](docs/adr/0017-test-placement-and-repository-checks.md#decisions).
+
 ## Checks
 
 Format changed files with `npm run format -- <paths>` and edition-matched `rustfmt`, then run what covers the change:

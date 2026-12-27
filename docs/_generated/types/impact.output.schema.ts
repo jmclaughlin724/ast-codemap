@@ -5,7 +5,11 @@ export interface ImpactOutput {
   base: string | null;
   changed: string[];
   /**
-   * Changed files that are not indexed source files (docs, configs, ...).
+   * All selected paths have graph nodes, before pagination. Check coverage_complete separately for index health.
+   */
+  selection_complete: boolean;
+  /**
+   * Selected paths with no graph node (including missing files and directories without indexed descendants). Counts exclude these paths.
    */
   changed_not_indexed: string[];
   /**

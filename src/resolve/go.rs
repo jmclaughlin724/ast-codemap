@@ -12,9 +12,9 @@ use gomod_parser::{GoMod, Replacement};
 use serde::Deserialize;
 
 use crate::{
-    inventory::Import,
+    facts::Import,
+    facts::ImportKind,
     repo::{join_rel, rel_string},
-    store::ImportKind,
 };
 
 #[derive(Debug, Default, Clone)]
@@ -469,7 +469,7 @@ mod tests {
     use anyhow::Result;
 
     use super::{Item, link, parse_go_mod, resolve_go_embed};
-    use crate::store::ImportKind;
+    use crate::facts::ImportKind;
     use anyhow::bail;
 
     #[test]

@@ -1,0 +1,30 @@
+---
+title: 0.6.0
+description: Install the Claude Code and Codex plugins from the latest published release, and verify where the release archives were built.
+type: changelog
+date: "2026-12-24T00:00:00Z"
+draft: true
+changelog:
+  version: 0.6.0
+  category: Breaking changes
+---
+
+The Claude Code and Codex marketplaces now pin a published release instead of the default branch. Previously, an update could arrive before its binary was published, which blocked edits and shell commands. Refresh the marketplace, update the plugin and verify the active server before relying on new behavior.
+
+The Antigravity and Hermes instructions now install a release too.
+
+`codemap impact` expands directories and reports `selection_complete` separately from index health. Older servers omit this field: treat their selection as unknown. Rust consumers constructing `Impact` must supply it.
+
+Pre-edit checks distinguish tracked Git removals from filesystem deletions. They evaluate directory moves with their updated callers and reject uncertain conditional rewrites instead of assuming a fallback always runs.
+
+Release smoke tests use MCP Inspector against the unpacked executable. Documentation deployment and install pin updates receive the published tag and commit.
+
+`codemap/alias` now recognizes external JSX composition in exported components, including shadcn/ui wrappers. It checks the resolved binding and returned JSX rather than package or alias names. An unused tag or a shadowed import does not qualify.
+
+Indexing validates inherited and local ignore rules and hashes source contents even when size and modification time match. It rejects a changed input during publication. Proposed edits now check whether an import target belongs to the final selection instead of accepting any file the resolver finds.
+
+`codemap index --full` publishes the graph and Git history together. A failed publication retains both previous results. A successful rebuild reconciles pending hook findings without clearing delivery receipts or sessions.
+
+Rust library consumers must update imports: source records and `ImportKind` moved to `codemap::facts`, `Extractors` to `codemap::lang`, and scan types to `codemap::inventory::discovery`. Use `inventory::rebuild` instead of resetting a live store. Edit analysis is internal; use `codemap check` or MCP `check_edits` for diagnostics.
+
+Release archives now carry build provenance. To check one, run `gh attestation verify <archive> --repo jmclaughlin724/ast-codemap`.

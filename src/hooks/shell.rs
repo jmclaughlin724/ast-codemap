@@ -27,6 +27,7 @@ fn is_checked_source_or_config(path: &Path) -> bool {
 pub enum ShellProblem {
     ParseError { shell: &'static str, detail: String },
     DynamicWriteTarget { detail: String },
+    UnresolvedEffects { detail: String },
 }
 
 impl std::fmt::Display for ShellProblem {
@@ -37,6 +38,9 @@ impl std::fmt::Display for ShellProblem {
                     f,
                     "{shell} command has a syntax error and cannot be statically verified: {detail}"
                 )
+            }
+            ShellProblem::UnresolvedEffects { detail } => {
+                write!(f, "cannot verify shell effects: {detail}")
             }
             ShellProblem::DynamicWriteTarget { detail } => {
                 write!(
@@ -60,10 +64,22 @@ pub struct ShellAnalysis {
 }
 
 impl ShellAnalysis {
+    fn stage_remove(&mut self, path: PathBuf) {
+        self.staged.retain(|staged, _| !staged.starts_with(&path));
+        self.removed_paths.push(path);
+    }
+
+    fn was_removed(&self, path: &Path) -> bool {
+        self.removed_paths
+            .iter()
+            .any(|target| path.starts_with(target))
+    }
+
     fn stage_write(&mut self, path: PathBuf, content: String, append: bool) -> Result<()> {
         let proposed = if append {
             let existing = match self.staged.get(&path) {
                 Some(prev) => prev.clone(),
+                None if self.was_removed(&path) => String::new(),
                 None => read_existing_for_append(&path)?,
             };
             format!("{existing}{content}")
@@ -644,7 +660,7 @@ fn js_eval_write_analysis(code: &str, dir: &Path, out: &mut ShellAnalysis) -> Re
                     let target = dir.join(&p);
                     out.targets.push(target.clone());
                     if matches!(name, "rmSync" | "rm" | "unlinkSync" | "unlink") {
-                        out.removed_paths.push(target);
+                        out.stage_remove(target);
                     } else if name == "createWriteStream" && is_checked_source_or_config(&target) {
                         out.problems.push(ShellProblem::DynamicWriteTarget {
                             detail: format!("opaque stream write in JS `createWriteStream({p:?})`"),
@@ -665,15 +681,14 @@ fn js_eval_write_analysis(code: &str, dir: &Path, out: &mut ShellAnalysis) -> Re
                 {
                     let src = dir.join(p);
                     out.targets.push(src.clone());
-                    out.removed_paths.push(src);
-                }
-                if let Some(dst_raw) = second.as_deref()
-                    && !is_dev_null_or_fd(dst_raw)
-                {
-                    let dst = dir.join(dst_raw);
-                    out.targets.push(dst.clone());
-                    if let Some(src_raw) = first.as_deref() {
-                        stage_copy_source(&dir.join(src_raw), dst, out)?;
+                    if let Some(dst_raw) = second.as_deref()
+                        && !is_dev_null_or_fd(dst_raw)
+                    {
+                        let dst = dir.join(dst_raw);
+                        out.targets.push(dst.clone());
+                        stage_move(src, dst, out)?;
+                    } else {
+                        out.stage_remove(src);
                     }
                 }
             }
@@ -959,7 +974,7 @@ fn python_eval_write_analysis(code: &str, dir: &Path, out: &mut ShellAnalysis) -
                                 let target = dir.join(&p);
                                 out.targets.push(target.clone());
                                 if attr_name == "unlink" {
-                                    out.removed_paths.push(target);
+                                    out.stage_remove(target);
                                 } else if matches!(attr_name, "write_text" | "write_bytes") {
                                     if let Some(body) = pos_args
                                         .first()
@@ -991,7 +1006,7 @@ fn python_eval_write_analysis(code: &str, dir: &Path, out: &mut ShellAnalysis) -
                             if !is_dev_null_or_fd(&p) {
                                 let target = dir.join(p);
                                 out.targets.push(target.clone());
-                                out.removed_paths.push(target);
+                                out.stage_remove(target);
                             }
                         }
                     }
@@ -1010,7 +1025,6 @@ fn python_eval_write_analysis(code: &str, dir: &Path, out: &mut ShellAnalysis) -
                         {
                             let src = dir.join(p);
                             out.targets.push(src.clone());
-                            out.removed_paths.push(src.clone());
                             src_opt = Some(src);
                         }
                         let mut lit_args = Vec::new();
@@ -1026,10 +1040,13 @@ fn python_eval_write_analysis(code: &str, dir: &Path, out: &mut ShellAnalysis) -
                         if let Some(src) = src_opt
                             && let Some(dst) = lit_args.first()
                         {
-                            stage_copy_source(&src, dst.clone(), out)?;
+                            stage_move(src, dst.clone(), out)?;
                         } else if let [src, dst] = lit_args.as_slice() {
-                            out.removed_paths.push(src.clone());
-                            stage_copy_source(src, dst.clone(), out)?;
+                            stage_move(src.clone(), dst.clone(), out)?;
+                        } else if matches!(func_text, "os.rename" | "os.replace" | "shutil.move") {
+                            out.problems.push(ShellProblem::DynamicWriteTarget {
+                                detail: format!("dynamic path in Python `{func_text}()`"),
+                            });
                         }
                     }
                     "copy" | "copy2" | "copyfile" => {
@@ -1061,9 +1078,61 @@ fn python_eval_write_analysis(code: &str, dir: &Path, out: &mut ShellAnalysis) -
     Ok(())
 }
 
+fn tracked_removals(dir: &Path, operands: &[String], recursive: bool) -> Result<Vec<PathBuf>> {
+    use gix::index::entry::{Flags, Mode, Stage};
+    let git = gix::discover(dir)?;
+    let root = dunce::canonicalize(git.workdir().context("Git removal needs a work tree")?)?;
+    let index = git.index()?;
+    let mut files = Vec::new();
+    for operand in operands {
+        let path = dir.join(operand);
+        let parent = path.parent().context("missing removal parent")?;
+        let target =
+            dunce::canonicalize(parent)?.join(path.file_name().context("invalid removal path")?);
+        let rel = target
+            .strip_prefix(&root)?
+            .to_str()
+            .context("non-UTF-8 Git path")?;
+        let entries = if let Some(range) = index.entry_range(rel.as_bytes().into()) {
+            &index.entries()[range]
+        } else if recursive {
+            index
+                .prefixed_entries(format!("{rel}/").as_bytes().into())
+                .context("unmatched Git directory")?
+        } else {
+            bail!("not a tracked file: {rel}");
+        };
+        for entry in entries {
+            if entry.stage() != Stage::Unconflicted
+                || entry.mode.is_sparse()
+                || entry.mode == Mode::COMMIT
+                || entry.flags.contains(Flags::SKIP_WORKTREE)
+            {
+                bail!("ambiguous, sparse or nested Git entry under {rel}");
+            }
+            let name = std::str::from_utf8(entry.path(&index))?;
+            let file = root.join(name);
+            match std::fs::symlink_metadata(&file) {
+                Ok(meta) if meta.is_dir() => bail!("tracked file replaced by a directory: {name}"),
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error).with_context(|| format!("inspecting {name}")),
+            }
+            files.push(file);
+        }
+    }
+    Ok(files)
+}
+
 fn stage_copy_source(src: &Path, dst: PathBuf, out: &mut ShellAnalysis) -> Result<()> {
     if let Some(staged) = out.staged.get(src).cloned() {
         out.stage_write(dst, staged, false)?;
+        return Ok(());
+    }
+    if out.was_removed(src) {
+        out.problems.push(ShellProblem::DynamicWriteTarget {
+            detail: format!("copy or move from removed source {}", src.display()),
+        });
         return Ok(());
     }
     match std::fs::read_to_string(src) {
@@ -1080,6 +1149,125 @@ fn stage_copy_source(src: &Path, dst: PathBuf, out: &mut ShellAnalysis) -> Resul
     }
 }
 
+fn stage_directory_move(src: &Path, dst: &Path, out: &mut ShellAnalysis) -> Result<()> {
+    use crate::{inventory::selection::Selection, repo::Repo};
+    let parent = src.parent().context("missing directory move parent")?;
+    let Some(repo) = Repo::discover_readonly(parent)? else {
+        return Ok(());
+    };
+    let from = repo.relative(src)?.context("source outside work tree")?;
+    let to = repo
+        .relative_or_uncreated(dst)?
+        .context("destination outside work tree")?;
+    if Path::new(&to).starts_with(&from)
+        || dst.try_exists()?
+        || dst.is_symlink()
+        || out.staged.keys().any(|path| path.starts_with(dst))
+    {
+        bail!("colliding directory move from {from} to {to}");
+    }
+    let mut selection = Selection::new(&repo)?;
+    let mut paths: std::collections::BTreeSet<_> = out
+        .staged
+        .keys()
+        .filter(|path| path.starts_with(src))
+        .cloned()
+        .collect();
+    if src.try_exists()? && !out.was_removed(src) {
+        let walker = ignore::WalkBuilder::new(src)
+            .standard_filters(false)
+            .follow_links(false)
+            .build();
+        for (index, entry) in walker.enumerate() {
+            if index > 4096 {
+                bail!("directory move exceeds the pre-edit limit of 4096 descendants");
+            }
+            let entry = entry?;
+            let path = entry.path();
+            if entry.path_is_symlink() || entry.file_name() == ".git" {
+                bail!("cannot relocate a link or Git metadata: {}", path.display());
+            }
+            if entry.file_type().is_some_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+                bail!("unsupported directory entry: {}", path.display());
+            }
+            if !out.was_removed(path) {
+                paths.insert(path.to_owned());
+            }
+        }
+    } else if paths.is_empty() {
+        bail!("directory move has no remaining source: {from}");
+    }
+    let mut budget = 16 * 1024 * 1024_u64;
+    for path in paths {
+        let tail = path.strip_prefix(src)?;
+        let target = dst.join(tail);
+        let relative = repo
+            .relative_or_uncreated(&target)?
+            .context("redirected destination")?;
+        if !selection.includes(&relative)? {
+            continue;
+        }
+        let content = match out.staged.get(&path) {
+            Some(content) => content.clone(),
+            None => {
+                use std::io::Read;
+                let source = repo.relative(&path)?.context("redirected move source")?;
+                if !selection.includes(&source)? {
+                    bail!("move would expose excluded source {source}");
+                }
+                if path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|name| name.starts_with(".env"))
+                    || !std::fs::symlink_metadata(&path)?.is_file()
+                {
+                    bail!("cannot inspect move source {source}");
+                }
+                let mut text = String::new();
+                std::fs::File::open(&path)?
+                    .take(budget + 1)
+                    .read_to_string(&mut text)
+                    .with_context(|| format!("reading {source}"))?;
+                budget = budget
+                    .checked_sub(u64::try_from(text.len())?)
+                    .context("directory move exceeds the 16 MiB pre-edit read limit")?;
+                text
+            }
+        };
+        out.stage_write(target, content, false)?;
+    }
+    Ok(())
+}
+
+fn stage_move(src: PathBuf, dst: PathBuf, out: &mut ShellAnalysis) -> Result<()> {
+    if src == dst {
+        return Ok(());
+    }
+    if src.is_symlink() || dst.is_symlink() {
+        out.problems.push(ShellProblem::DynamicWriteTarget {
+            detail: "move involving a symbolic link".into(),
+        });
+    } else if src.is_dir()
+        || out
+            .staged
+            .keys()
+            .any(|path| path != &src && path.starts_with(&src))
+    {
+        if let Err(error) = stage_directory_move(&src, &dst, out) {
+            out.problems.push(ShellProblem::UnresolvedEffects {
+                detail: format!("incomplete directory move: {error:#}"),
+            });
+        }
+    } else {
+        stage_copy_source(&src, dst, out)?;
+    }
+    out.stage_remove(src);
+    Ok(())
+}
+
 fn push_mv_or_cp_targets(
     dir: &Path,
     operands: &[String],
@@ -1088,51 +1276,43 @@ fn push_mv_or_cp_targets(
     stage_contents: bool,
     out: &mut ShellAnalysis,
 ) -> Result<()> {
-    if let Some(dest_dir_raw) = target_dir {
-        let dest_dir = dir.join(dest_dir_raw);
-        for src in operands {
-            let src_path = dir.join(src);
-            if include_sources {
-                out.targets.push(src_path.clone());
-                out.removed_paths.push(src_path.clone());
-            }
-            if let Some(name) = src_path.file_name() {
-                let dst = dest_dir.join(name);
-                out.targets.push(dst.clone());
-                if stage_contents {
-                    stage_copy_source(&src_path, dst, out)?;
-                }
-            }
-        }
-        return Ok(());
-    }
-    if operands.len() < 2 {
-        return Ok(());
-    }
-    let Some((dst_raw, sources)) = operands.split_last() else {
-        return Ok(());
+    let (dst_raw, sources) = match target_dir {
+        Some(dest) => (dest, operands),
+        None => match operands.split_last() {
+            Some((dest, sources)) => (dest.as_str(), sources),
+            None => return Ok(()),
+        },
     };
     let dst = dir.join(dst_raw);
-    let dst_is_dir = dst_raw.ends_with('/') || dst.is_dir() || sources.len() > 1;
+    if include_sources && dst.is_symlink() {
+        out.problems.push(ShellProblem::UnresolvedEffects {
+            detail: "move destination is a symbolic link".into(),
+        });
+        return Ok(());
+    }
+    let dst_is_dir =
+        target_dir.is_some() || dst_raw.ends_with('/') || dst.is_dir() || sources.len() > 1;
     for src in sources {
         let src_path = dir.join(src);
+        let target = if dst_is_dir {
+            let Some(name) = src_path.file_name() else {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "ambiguous source basename".into(),
+                });
+                continue;
+            };
+            dst.join(name)
+        } else {
+            dst.clone()
+        };
         if include_sources {
             out.targets.push(src_path.clone());
-            out.removed_paths.push(src_path.clone());
         }
-        if dst_is_dir {
-            if let Some(name) = src_path.file_name() {
-                let resolved_dst = dst.join(name);
-                out.targets.push(resolved_dst.clone());
-                if stage_contents {
-                    stage_copy_source(&src_path, resolved_dst, out)?;
-                }
-            }
-        } else {
-            out.targets.push(dst.clone());
-            if stage_contents {
-                stage_copy_source(&src_path, dst.clone(), out)?;
-            }
+        out.targets.push(target.clone());
+        if include_sources {
+            stage_move(src_path, target, out)?;
+        } else if stage_contents {
+            stage_copy_source(&src_path, target, out)?;
         }
     }
     Ok(())
@@ -1661,7 +1841,11 @@ fn analyze_bash_command(
                     continue;
                 }
                 if !is_dev_null_or_fd(arg) {
-                    out.targets.push(cmd_dir.join(arg));
+                    let target = cmd_dir.join(arg);
+                    out.targets.push(target.clone());
+                    if matches!(cmd.as_str(), "rm" | "unlink") {
+                        out.stage_remove(target);
+                    }
                 }
                 i += 1;
             }
@@ -1809,17 +1993,31 @@ fn analyze_bash_command(
         }
         "git" => {
             let mut git_dir = cmd_dir.clone();
+            let mut redirected = false;
             let mut i = 0usize;
             while i < args.len() {
                 let Some(arg) = args[i].as_deref() else {
+                    out.problems.push(ShellProblem::DynamicWriteTarget {
+                        detail: "dynamic Git subcommand".into(),
+                    });
                     return Ok(None);
                 };
                 if arg == "-C" {
                     if let Some(d) = args.get(i + 1).and_then(|w| w.as_deref()) {
                         git_dir = git_dir.join(d);
+                    } else {
+                        redirected = true;
                     }
                     i += 2;
                     continue;
+                }
+                if let Some(d) = arg.strip_prefix("-C") {
+                    git_dir = git_dir.join(d);
+                    i += 1;
+                    continue;
+                }
+                if arg.starts_with("--git-dir") || arg.starts_with("--work-tree") {
+                    redirected = true;
                 }
                 if matches!(arg, "-c" | "--git-dir" | "--work-tree") {
                     i += 2;
@@ -1836,26 +2034,65 @@ fn analyze_bash_command(
             };
             let rest = args.get(i + 1..).unwrap_or(&[]);
             match subcmd {
-                "mv" => {
-                    let operands: Vec<String> = rest
-                        .iter()
-                        .flatten()
-                        .filter(|a| !a.starts_with('-'))
-                        .cloned()
-                        .collect();
-                    push_mv_or_cp_targets(&git_dir, &operands, None, true, true, out)?;
-                }
-                "rm" => {
+                "rm" | "mv" => {
+                    if redirected {
+                        out.problems.push(ShellProblem::DynamicWriteTarget {
+                            detail: format!("unresolved work tree for `git {subcmd}`"),
+                        });
+                        return Ok(None);
+                    }
                     let mut end_opts = false;
-                    for arg in rest.iter().flatten() {
+                    let mut recursive = false;
+                    let mut operands = Vec::new();
+                    for arg in rest {
+                        let Some(arg) = arg.as_deref() else {
+                            out.problems.push(ShellProblem::DynamicWriteTarget {
+                                detail: "dynamic `git rm` pathspec".into(),
+                            });
+                            continue;
+                        };
                         if !end_opts && arg == "--" {
                             end_opts = true;
                             continue;
                         }
                         if !end_opts && arg.starts_with('-') {
+                            if matches!(arg, "--cached" | "--dry-run")
+                                || (!arg.starts_with("--") && arg.contains('n'))
+                            {
+                                return Ok(None);
+                            }
+                            recursive |= !arg.starts_with("--") && arg.contains('r');
+                            if arg.starts_with("--pathspec-") || arg == "--sparse" {
+                                out.problems.push(ShellProblem::DynamicWriteTarget {
+                                    detail: "external `git rm` pathspec".into(),
+                                });
+                            }
                             continue;
                         }
-                        out.targets.push(git_dir.join(arg));
+                        if arg.starts_with(':') || arg.contains(['*', '?', '[']) {
+                            out.problems.push(ShellProblem::DynamicWriteTarget {
+                                detail: "nonliteral `git rm` pathspec".into(),
+                            });
+                            continue;
+                        }
+                        operands.push(arg.to_owned());
+                    }
+                    if subcmd == "mv" {
+                        push_mv_or_cp_targets(&git_dir, &operands, None, true, true, out)?;
+                    } else if out.problems.is_empty() {
+                        match tracked_removals(&git_dir, &operands, recursive) {
+                            Ok(files) => {
+                                for path in files {
+                                    out.targets.push(path.clone());
+                                    out.stage_remove(path);
+                                }
+                            }
+                            Err(error) => out.problems.push(ShellProblem::DynamicWriteTarget {
+                                detail: format!(
+                                    "cannot establish the tracked `git rm` selection: {error:#}"
+                                ),
+                            }),
+                        }
                     }
                 }
                 "restore" => {
@@ -2113,19 +2350,82 @@ fn walk_bash_node(
             record_bash_assignment(node, source, vars);
             Ok(None)
         }
+        "if_statement"
+        | "case_statement"
+        | "while_statement"
+        | "for_statement"
+        | "c_style_for_statement"
+        | "negated_command" => {
+            let before = out.targets.len();
+            let mut conditional_dir = dir.clone();
+            let mut conditional_vars = vars.clone();
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                walk_bash_node(
+                    child,
+                    source,
+                    outer,
+                    &mut conditional_dir,
+                    &mut conditional_vars,
+                    depth,
+                    out,
+                )?;
+            }
+            if out.targets.len() != before || conditional_dir != *dir || conditional_vars != *vars {
+                out.problems.push(ShellProblem::UnresolvedEffects {
+                    detail: format!(
+                        "{} changes files or target resolution conditionally",
+                        node.kind()
+                    ),
+                });
+            }
+            Ok(None)
+        }
         "list" => {
             let mut cursor = node.walk();
-            let children: Vec<tree_sitter::Node<'_>> = node.named_children(&mut cursor).collect();
             let mut last = None;
             let empty = BashCommandOuter {
                 heredocs: &[],
                 redirects: &[],
                 piped_stdin: None,
             };
-            for (idx, child) in children.iter().enumerate() {
-                let is_last = idx + 1 == children.len();
-                let child_outer = if is_last { outer } else { &empty };
-                last = walk_bash_node(*child, source, child_outer, dir, vars, depth, out)?;
+            let mut operator = None;
+            for child in node.children(&mut cursor) {
+                match child.kind() {
+                    "&&" | "||" => operator = Some(child.kind()),
+                    "comment" => {}
+                    _ if operator == Some("||") => {
+                        let mut alternate_dir = dir.clone();
+                        let mut alternate_vars = vars.clone();
+                        let mut alternate = ShellAnalysis::default();
+                        walk_bash_node(
+                            child,
+                            source,
+                            outer,
+                            &mut alternate_dir,
+                            &mut alternate_vars,
+                            depth,
+                            &mut alternate,
+                        )?;
+                        if !alternate.targets.is_empty()
+                            || !alternate.staged.is_empty()
+                            || !alternate.removed_paths.is_empty()
+                            || alternate_dir != *dir
+                            || alternate_vars != *vars
+                        {
+                            out.problems.push(ShellProblem::UnresolvedEffects {
+                                detail: "a failure-only branch changes files or target resolution; submit the recovery operation separately".into(),
+                            });
+                        }
+                        out.targets.extend(alternate.targets);
+                        out.problems.extend(alternate.problems);
+                        last = None;
+                    }
+                    _ => {
+                        let context = if operator.is_some() { outer } else { &empty };
+                        last = walk_bash_node(child, source, context, dir, vars, depth, out)?;
+                    }
+                }
             }
             Ok(last)
         }
@@ -2921,7 +3221,7 @@ fn walk_ps_node(
                         if !is_dev_null_or_fd(p) {
                             let target = state.dir.join(p);
                             state.out.targets.push(target.clone());
-                            state.out.removed_paths.push(target);
+                            state.out.stage_remove(target);
                         }
                     }
                     "move" | "copy" => {
@@ -3213,6 +3513,20 @@ fn analyze_ps_command(
             }
         }
     }
+    if matches!(cmd, "remove-item" | "ri" | "del" | "rm" | "erase") {
+        for raw in named_targets.into_iter().chain(positional) {
+            if raw.contains(['*', '?', '[']) {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "nonliteral PowerShell removal".into(),
+                });
+                continue;
+            }
+            let path = dir.join(raw);
+            out.targets.push(path.clone());
+            out.stage_remove(path);
+        }
+        return Ok(None);
+    }
     if matches!(cmd, "invoke-webrequest" | "iwr" | "curl" | "wget") {
         for raw in named_targets {
             out.targets.push(dir.join(raw));
@@ -3234,11 +3548,14 @@ fn analyze_ps_command(
         if let Some(src_raw) = src {
             let src_path = dir.join(src_raw);
             out.targets.push(src_path.clone());
-            out.removed_paths.push(src_path.clone());
             if let (Some(parent), Some(new_n)) = (src_path.parent(), new_name) {
                 let dst = parent.join(new_n);
                 out.targets.push(dst.clone());
-                stage_copy_source(&src_path, dst, out)?;
+                stage_move(src_path, dst, out)?;
+            } else {
+                out.problems.push(ShellProblem::UnresolvedEffects {
+                    detail: "missing PowerShell rename destination".into(),
+                });
             }
         }
         return Ok(None);

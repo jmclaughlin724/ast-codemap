@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parse } from "smol-toml";
-import { pluginRepository, pluginVersion } from "./components/scripts/measurements.ts";
+import { pluginRepository, pluginVersion } from "./components/shared/plugin.ts";
 import sdk from "./node_modules/@anthropic-ai/claude-agent-sdk/package.json" with { type: "json" };
 import lock from "./package-lock.json" with { type: "json" };
 import { ajvDraft07, validateCargoLock, validateNpmPackageManifest } from "./schema-validation.mts";
@@ -171,7 +171,7 @@ export default {
     },
     software: {
       license: "MIT",
-      operatingSystem: "macOS, Linux",
+      operatingSystem: "macOS",
       price: 0,
       sameAs: [repository],
     },

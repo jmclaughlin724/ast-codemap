@@ -17,7 +17,7 @@ related:
     { label: "Transport", value: "stdio JSON-RPC", note: "Long-lived local process" },
     {
       label: "Turn Freshness",
-      value: "Incremental stat sync",
+      value: "Content-verified sync",
       note: "Separate sync & history locks",
     },
     {
@@ -32,11 +32,12 @@ related:
 
 The eight queries share a resident process.
 
-- **Always fresh:** Before answering, each query updates the work-tree index via an incremental `stat` sync (<MicroMedian name="index/resync_unchanged" digits={1} /> Criterion median on an unchanged `grafana/grafana` work tree).
-- **Separate locks:** One sync lock serializes index updates across repositories because they share one `oxc_resolver` cache, while each repository keeps its own `history` lock. Tools that need no history (`repo_map`, `symbol_search`, `impact`, `diagnostics`, `project_info`) never wait for a commit walk; `file_context` and `ownership` refresh commit history first.
+- **Incremental sync:** Each query checks source contents before reusing cached facts. If an input changes during publication, retry the query. This is a snapshot, not a lock on future edits.
+- **Separate locks:** Each repository has its own sync and history locks. `file_context` and `ownership` refresh commit history; queries such as `repo_map` and `symbol_search` do not start a history walk.
 - **Repository targeting:** Every query accepts an optional `repo` path (any file or directory inside an opted-in configured Git or non-Git work tree). When `CODEMAP_PROJECT_DIR` or `CLAUDE_PROJECT_DIR` is set, or when the server runs inside a workspace, `repo` defaults to that directory; when launched inside `PLUGIN_ROOT` as a global plugin (Antigravity, Hermes, Codex), callers pass the workspace path in `repo` (see [Agent integrations](/integrations)).
 - The seven list queries page results within `max_chars`. A shortened map skeleton has a separate per-file flag. Query `file_context` for its declarations. `check_edits` and `hook_evaluate` return their full decisions.
 - Check `coverage_complete`, `unparsed_count`, `parse_error_count` and `index_notes` separately from `truncated`. Coverage reflects known limitations in the configured work tree. A complete page can still omit files the index could not parse.
+- Before using `impact` to justify a move or removal, require `selection_complete: true` and no `changed_not_indexed` entries across pages. Missing selection status means unknown. Check non-import consumers such as scripts, registrations and workflow steps separately.
 - `totals` counts all matching rows in each list. `omitted` counts rows absent from this page, including earlier pages. Repeat the same query with `next_cursor` as `cursor` until null. A stale cursor requires a restart. If one row cannot fit, `required_max_chars` gives a retry budget. Use CLI `--max-chars` above the MCP cap. Coverage metadata remains visible even if it exceeds a small budget.
 - **Type errors and go-to-definition:** Use your host's language server ([When to use ast-codemap, an LSP, or Grep](/#tool-scope)).
 

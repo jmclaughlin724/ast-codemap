@@ -16,7 +16,7 @@ use crate::{
         AntigravitySystemMessage,
     },
     history,
-    inventory::Extractors,
+    lang::Extractors,
     project,
     repo::{Config, Repo},
     store::{Store, get_meta},

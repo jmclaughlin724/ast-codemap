@@ -6,9 +6,9 @@ use std::{
 use cargo_metadata::Metadata;
 
 use crate::{
-    inventory::{Import, RustInlineMod, RustItem, RustItemKind},
+    facts::ImportKind,
+    facts::{Import, RustInlineMod, RustItem, RustItemKind},
     repo::{join_rel, rel_string},
-    store::ImportKind,
 };
 
 pub struct WorkspacesResult {
@@ -543,7 +543,7 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{Crate, Item, link, mod_candidates, path_attr_target};
-    use crate::inventory::{RustInlineMod, RustItem, RustItemKind};
+    use crate::facts::{RustInlineMod, RustItem, RustItemKind};
 
     fn inline_mod(name: &str, path: Option<&str>) -> RustInlineMod {
         RustInlineMod {

@@ -6,7 +6,7 @@ Accepted, 2026-12-11.
 
 ## Code
 
-`benches/`, `examples/agent_vs_codemap.rs`, `components/scripts/`, `docs/_generated/`, `schemas/reports/`
+`benches/`, `examples/agent_vs_codemap.rs`, `components/benchmarks/`, `components/shared/measurements.ts`, `docs/_generated/`, `schemas/reports/`
 
 The Rust benchmark and example remain available. The oracle and agent sections document past measurements. They are not setup steps or prerequisites for ordinary changes.
 
@@ -20,7 +20,7 @@ The docs site, the images and the README show figures that the benchmark program
 
 - The corpus is `grafana/grafana` at `GRAFANA_COMMIT` (`f293200029fa95d6a11f2e41be737520e671df44`, 25,920 tracked / 18,472 AST-indexed files across TypeScript, Go, JavaScript, Python, and SQL), in `target/bench/grafana`, paired with `microsoft/vscode` at `VSCODE_COMMIT` (`2d5ea84cb35cb9b98c2db8ce48f7eb68ef22192f`, 22,639 tracked / 17,365 AST-indexed files) for resource-footprint and differential-sync scaling tiers. A checkout at another commit is an error, because every figure names the commit.
 - History is measured on a generated fixture, `target/bench/history-fixture`, because the Grafana benchmark corpus is a `--depth 1` shallow clone. Commit `i` changes `src/mod_{i % COUPLED_PAIRS}.ts` and `src/schema_{i % COUPLED_PAIRS}.sql` together, so the coupled pairs are known by construction. A fixture with another commit count is an error.
-- `benches/support.rs` holds the shared Grafana and history fixtures (`autobenches = false` in `Cargo.toml`). `examples/agent_vs_codemap.rs` includes it with `#[path]`, so the bench and the example build each fixture from one definition. The previous instruction counter required Valgrind. The macOS workflow runs Criterion on both revisions of a pull request, using separate corpus directories and a shared baseline on one machine. A significant slowdown above the 5% noise threshold fails the comparison.
+- `benches/support.rs` holds the shared Grafana and history fixtures (`autobenches = false` in `Cargo.toml`). `examples/agent_vs_codemap.rs` includes it with `#[path]`, so the bench and the example build each fixture from one definition. The previous instruction counter required Valgrind. The [manual macOS workflow](../../.github/workflows/benchmarks.yml) runs Criterion on the selected revision. With `compare_master`, it measures `origin/master` first, using separate corpus directories and a shared baseline on one machine. Criterion’s [5% noise threshold](https://docs.rs/criterion/0.8.2/criterion/struct.Criterion.html#method.noise_threshold) controls reporting. A reported slowdown does not itself fail the workflow; inspect the comparison before claiming parity.
 - Criterion medians come from `raw.csv`, which the Criterion book documents as the stable machine-readable output and whose JSON neighbours it calls private (`book/src/user_guide/csv_output.md`). `Cargo.toml` enables the `csv_output` feature for this. Run `cargo bench --bench codemap` before the example, because the example reads `target/criterion`.
 
 The earlier instruction counts remain useful for interpreting the 0.5.5 changelog. Run `50451207023` compared `1a86c7c` with `0ffab00`. Recording pending findings raised `sync one_file_changed` from 1,373,044,863 to 8,194,357,603 instructions. Reporting three indirect imports and their owners raised `hook post_edit_unchanged` from 4,468,615,746 to 7,861,924,664. The current Mac checks measure elapsed time.

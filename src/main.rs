@@ -7,8 +7,8 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use codemap::{
     cli::{Cli, Command},
-    history, hooks,
-    inventory::{self, Extractors},
+    history, hooks, inventory,
+    lang::Extractors,
     lsp, mcp,
     render::{self, Ctx},
     repo::{self, Repo},
@@ -104,18 +104,17 @@ fn run() -> Result<()> {
     repo.query_cursor = cli.cursor;
     let mut store = Store::open(&repo.db_path)?;
     let extractors = Extractors::new()?;
-    if let Command::Index { full: true } = cli.command {
-        inventory::reset(&mut store)?;
-    }
-    let (index, _) = inventory::sync(&repo, &mut store, &extractors)?;
-    let needs_history = matches!(
-        cli.command,
-        Command::Index { .. } | Command::Context { .. } | Command::Owners { .. }
-    );
-    let history = if needs_history {
-        history::update(&repo, &mut store)?
+    let (index, history) = if let Command::Index { full: true } = cli.command {
+        inventory::rebuild(&repo, &mut store, &extractors)?
     } else {
-        history::HistoryReport::default()
+        let (index, _) = inventory::sync(&repo, &mut store, &extractors)?;
+        let history = match cli.command {
+            Command::Index { .. } | Command::Context { .. } | Command::Owners { .. } => {
+                history::update(&repo, &mut store)?
+            }
+            _ => history::HistoryReport::default(),
+        };
+        (index, history)
     };
     let _snapshot = if matches!(cli.command, Command::Index { .. }) {
         None

@@ -89,6 +89,26 @@ for (const theme of ["dark", "light"]) {
   }
 }
 
+for (const version of ["v0-5-5", "v0-5-6", "v0-5-7"]) {
+  test(`changelog/${version}: footer headings do not depend on article sections`, async ({
+    page,
+  }) => {
+    await openRoute(page, `changelog/${version}`);
+    const footer = page.locator("footer[data-blume-footer]");
+    await expect(footer.locator("h2").first()).toHaveText("Install CLI");
+    await expect(footer.locator("nav h2").first()).toBeVisible();
+    await expect(footer.locator("h1, h3, h4, h5, h6")).toHaveCount(0);
+    const levels = await page
+      .locator("h1, h2, h3, h4, h5, h6")
+      .evaluateAll((headings) => headings.map((heading) => Number(heading.tagName.slice(1))));
+    let previous = 0;
+    for (const level of levels) {
+      expect(level).toBeLessThanOrEqual(previous + 1);
+      previous = level;
+    }
+  });
+}
+
 async function checkTabs(list: Locator) {
   const tabs = list.getByRole("tab", { includeHidden: true });
   const count = await tabs.count();
@@ -259,8 +279,24 @@ test.describe("without JavaScript", () => {
   test("the server renders the warm execution path", async ({ page }) => {
     await openRoute(page, "how-it-works");
     const chart = page.locator("#cm-vp-root");
-    await expect(chart.locator(".vp-stage.is-on")).toHaveCount(3);
-    await expect(chart.locator(".vp-stage.is-skip")).toHaveCount(3);
+    await expect(chart.locator('[data-vp-sync="warm"]')).toHaveAttribute("aria-selected", "true");
+    const stages = await chart
+      .locator(".vp-stage")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => [
+          node.querySelector(".t")?.textContent.trim(),
+          node.classList.contains("is-on"),
+          node.classList.contains("is-skip"),
+        ]),
+      );
+    expect(stages).toEqual([
+      ["1. Walk Tree", true, false],
+      ["2. Verify Inputs", true, false],
+      ["3. blake3", true, false],
+      ["4. Rayon AST", false, true],
+      ["5. Resolve Edges", false, true],
+      ["6. SQLite WAL Query", true, false],
+    ]);
     await expect(chart.locator(".is-pruned").first()).toBeAttached();
   });
 });

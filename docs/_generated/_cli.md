@@ -120,7 +120,7 @@ Files affected by a change, their tests, and reviewers (default: uncommitted cha
 
 ### **Arguments:**
 
-- `<PATHS>`
+- `<PATHS>` — Files or directories to inspect. Directories select indexed descendants; skipped paths make impact incomplete.
 
 ### **Options:**
 

@@ -15,7 +15,8 @@ use codemap::{
     graph::Graph,
     history,
     hooks::Action,
-    inventory::{self, Extractors},
+    inventory,
+    lang::Extractors,
     owners::CodeOwners,
     repo::Repo,
     store::Store,
@@ -110,8 +111,11 @@ fn index(c: &mut Criterion, dir: &Path) -> Result<()> {
         .sample_size(10)
         .measurement_time(Duration::from_secs(30));
     bench_steps(&mut group, "first_sync", || {
-        inventory::reset(&mut store)?;
-        timed(|| inventory::sync(&repo, &mut store, &ex))
+        let temp = tempfile::tempdir()?;
+        let mut fresh = work_tree(dir)?;
+        fresh.db_path = temp.path().join("index.sqlite3");
+        let mut empty = Store::open(&fresh.db_path)?;
+        timed(|| inventory::sync(&fresh, &mut empty, &ex))
     })?;
     inventory::sync(&repo, &mut store, &ex)?;
     bench_steps(&mut group, "resync_unchanged", || {
@@ -214,14 +218,15 @@ fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
 }
 
 fn history_bench(c: &mut Criterion) -> Result<()> {
-    let repo = work_tree(&support::history_fixture()?)?;
-    let mut store = Store::open(&repo.db_path)?;
+    let mut repo = work_tree(&support::history_fixture()?)?;
     let mut group = c.benchmark_group("history");
     group.sample_size(10);
     let name = format!("full_{}_commits", support::HISTORY_COMMITS);
     bench_steps(&mut group, &name, || {
-        inventory::reset(&mut store)?;
-        timed(|| history::update(&repo, &mut store))
+        let temp = tempfile::tempdir()?;
+        repo.db_path = temp.path().join("history.sqlite3");
+        let mut empty = Store::open(&repo.db_path)?;
+        timed(|| history::update(&repo, &mut empty))
     })?;
     group.finish();
     Ok(())

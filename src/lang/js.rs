@@ -13,10 +13,11 @@ use oxc::{
         ast::{
             Argument, ArrowFunctionBody, AssignmentTarget, BindingPattern, CallExpression,
             ChainElement, Declaration, ExportDefaultDeclarationKind, Expression, FormalParameters,
-            FunctionBody, MethodDefinitionKind, ObjectPropertyKind, Program, PropertyKey,
-            Statement, TSAccessibility, TSImportTypeQualifier, TSInterfaceDeclaration,
-            TSModuleReference, TSSignature, TSType, TSTypeAliasDeclaration, TSTypeName,
-            TSTypeQueryExprName, VariableDeclaration, VariableDeclarator,
+            FunctionBody, JSXAttributeItem, JSXChild, JSXElementName, JSXOpeningElement,
+            MethodDefinitionKind, ObjectPropertyKind, Program, PropertyKey, Statement,
+            TSAccessibility, TSImportTypeQualifier, TSInterfaceDeclaration, TSModuleReference,
+            TSSignature, TSType, TSTypeAliasDeclaration, TSTypeName, TSTypeQueryExprName,
+            VariableDeclaration, VariableDeclarator,
         },
     },
     codegen::{Codegen, CodegenOptions, CommentOptions, Context, Gen},
@@ -40,12 +41,12 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    inventory::{
+    facts::ImportKind,
+    facts::{
         BodySyntax, Extracted, Forwarder, Import, Indirection, IndirectionKind, Lines, ParseError,
         Symbol, SymbolKind,
     },
     repo::{join_rel, rel_string},
-    store::ImportKind,
 };
 
 pub struct Resolvers<Fs = FileSystemOs> {
@@ -621,8 +622,8 @@ pub fn extract<Fs: FileSystem + 'static>(
 fn declaration_components(
     semantic: &Semantic<'_>,
     exported: &HashSet<String>,
-) -> crate::inventory::cohesion::Bindings {
-    use crate::inventory::cohesion::{Bindings, Component};
+) -> crate::facts::Bindings {
+    use crate::facts::{Bindings, Component};
     use petgraph::unionfind::UnionFind;
 
     let scope = semantic.scoping();
@@ -1970,7 +1971,32 @@ fn commonjs_reexports(
     Ok(())
 }
 
-fn is_shadcn_primitive(
+fn forwards_jsx_parameter(
+    tag: &JSXOpeningElement<'_>,
+    function: AstKind<'_>,
+    semantic: &Semantic<'_>,
+) -> bool {
+    let params = match function {
+        AstKind::Function(f) => &f.params,
+        AstKind::ArrowFunctionExpression(f) => &f.params,
+        _ => return false,
+    };
+    let scope = semantic.scoping();
+    tag.attributes.iter().any(|attr| {
+        let JSXAttributeItem::SpreadAttribute(spread) = attr else {
+            return false;
+        };
+        let Expression::Identifier(id) = spread.argument.get_inner_expression() else {
+            return false;
+        };
+        id.reference_id
+            .get()
+            .and_then(|r| scope.get_reference(r).symbol_id())
+            .is_some_and(|symbol| params.span.contains_inclusive(scope.symbol_span(symbol)))
+    })
+}
+
+fn composes_external_jsx(
     entry: &ImportEntry<'_>,
     imported: &str,
     imports: &[Import],
@@ -1978,25 +2004,7 @@ fn is_shadcn_primitive(
     semantic: &Semantic<'_>,
 ) -> bool {
     let specifier = entry.module_request.name.as_str();
-    let Some(role) = entry.local_name.name.as_str().strip_suffix("Primitive") else {
-        return false;
-    };
-    let supported = match specifier {
-        "cmdk" => imported == "Command" && role == imported,
-        "@base-ui/react/dialog" if role == "Sheet" => imported == "Dialog",
-        _ => specifier
-            .strip_prefix("@base-ui/react/")
-            .is_some_and(|part| {
-                role == imported
-                    && imported.starts_with(char::is_uppercase)
-                    && part
-                        .split('-')
-                        .flat_map(str::chars)
-                        .eq(imported.chars().map(|c| c.to_ascii_lowercase()))
-            }),
-    };
-    if !supported
-        || entry.is_type
+    if entry.is_type
         || !imports
             .iter()
             .any(|i| i.external && i.specifier == specifier)
@@ -2007,40 +2015,78 @@ fn is_shadcn_primitive(
     let Some(binding) = scope.get_root_binding(entry.local_name.name.as_str().into()) else {
         return false;
     };
-    semantic.symbol_references(binding).any(|reference| {
-        let mut parents = semantic.nodes().ancestor_kinds(reference.node_id());
-        let Some(AstKind::JSXOpeningElement(tag)) =
-            parents.find(|node| !matches!(node, AstKind::JSXMemberExpression(_)))
-        else {
-            return false;
-        };
-        if !tag.attributes.iter().any(|item| {
-            item.as_attribute()
-                .is_some_and(|a| a.is_identifier("data-slot"))
-        }) {
-            return false;
+    if !scope.symbol_flags(binding).is_import()
+        || scope.symbol_span(binding) != entry.local_name.span
+    {
+        return false;
+    }
+    let mut composed = false;
+    for reference in semantic.symbol_references(binding) {
+        if reference.is_type() || reference.flags().is_value_as_type() {
+            continue;
         }
-        module.local_export_entries.iter().any(|export| {
+        let mut parents = semantic.nodes().ancestor_kinds(reference.node_id());
+        let tag = match parents.find(|node| !matches!(node, AstKind::JSXMemberExpression(_))) {
+            Some(AstKind::JSXOpeningElement(tag)) => tag,
+            Some(AstKind::JSXClosingElement(_)) => continue,
+            _ => return false,
+        };
+        if composed || tag.attributes.is_empty() {
+            continue;
+        }
+        let Some(AstKind::JSXElement(element)) = parents.next() else {
+            continue;
+        };
+        let mut compound = matches!(tag.name, JSXElementName::MemberExpression(_))
+            || element.children.iter().any(|child| matches!(child, JSXChild::Element(nested) if nested.opening_element.name.get_identifier().is_some()));
+        let enclosing = parents.find(|node| match node {
+            AstKind::JSXElement(parent) => {
+                compound |= parent.opening_element.name.get_identifier().is_some();
+                false
+            }
+            AstKind::JSXFragment(_) | AstKind::ParenthesizedExpression(_) => false,
+            _ => true,
+        });
+        let function = match enclosing {
+            Some(AstKind::ReturnStatement(_)) => parents.find(|node| {
+                matches!(
+                    node,
+                    AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
+                )
+            }),
+            Some(arrow @ AstKind::ArrowFunctionExpression(_)) => Some(arrow),
+            _ => None,
+        };
+        let Some(function) = function else { continue };
+        if !compound && !forwards_jsx_parameter(tag, function, semantic) {
+            continue;
+        }
+        let decorated = tag
+            .attributes
+            .iter()
+            .any(|attr| attr.as_attribute().is_some());
+        composed = module.local_export_entries.iter().any(|export| {
             let ExportLocalName::Name(local) = &export.local_name else {
                 return false;
             };
             let name = local.name.as_str();
-            if export.is_type || !name.starts_with(char::is_uppercase) {
+            if export.is_type || !(compound || decorated || name == imported) {
                 return false;
             }
             let Some(owner) = scope.get_root_binding(name.into()) else {
                 return false;
             };
             match semantic.symbol_declaration(owner).kind() {
-                AstKind::Function(function) => function.span.contains_inclusive(tag.span),
-                AstKind::VariableDeclarator(decl) => decl.init.as_ref().is_some_and(|init| {
-                    init.get_inner_expression().is_function()
-                        && init.span().contains_inclusive(tag.span)
-                }),
+                AstKind::Function(decl) => decl.span == function.span(),
+                AstKind::VariableDeclarator(decl) => decl
+                    .init
+                    .as_ref()
+                    .is_some_and(|init| init.get_inner_expression().span() == function.span()),
                 _ => false,
             }
-        })
-    })
+        });
+    }
+    composed
 }
 
 fn indirections(
@@ -2085,7 +2131,7 @@ fn indirections(
     for entry in &module.import_entries {
         if let ImportImportName::Name(imported) = &entry.import_name
             && imported.name != entry.local_name.name
-            && !is_shadcn_primitive(entry, imported.name.as_str(), imports, module, semantic)
+            && !composes_external_jsx(entry, imported.name.as_str(), imports, module, semantic)
         {
             out.push(Indirection {
                 kind: IndirectionKind::Alias,
@@ -2307,8 +2353,8 @@ mod tests {
     use anyhow::Result;
 
     use super::{JestMatcher, JestRootConfig, OverlayFs, Resolvers, WorkspacePkg, extract};
-    use crate::inventory::{Extracted, Import, IndirectionKind};
-    use crate::store::ImportKind;
+    use crate::facts::ImportKind;
+    use crate::facts::{Extracted, Import, IndirectionKind};
     use anyhow::bail;
     use oxc_resolver::FileSystem;
 
@@ -2381,6 +2427,82 @@ export function ToggleGroup() {
                 .iter()
                 .any(|i| i.external && i.symbols == "Dialog")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn jsx_composition_is_independent_of_library_attributes_and_alias_names() -> Result<()> {
+        let path = "controls.tsx";
+        for (import, body) in [
+            (
+                "Button as Base",
+                "export function Button(props) { return <Base {...props} />; }",
+            ),
+            (
+                "Dialog as Overlay",
+                "export const Sheet = props => <Overlay.Root aria-modal {...props} />;",
+            ),
+            (
+                "Toggle as Control",
+                "export function ToggleGroupItem({ className, ...rest }) { return <Control className={className} {...rest} />; }",
+            ),
+            (
+                "Select as Choice",
+                "function SelectGroup(props: Choice.Group.Props) { return <Choice.Group {...props} />; } export { SelectGroup };",
+            ),
+            (
+                "Command as Widget",
+                "export function Palette({className, ...rest}: ComponentProps<typeof Widget>) { return (<Widget className={className} {...rest} />); }",
+            ),
+        ] {
+            let source = format!("import {{ {import} }} from 'external-controls';\n{body}");
+            let result = run(&[file(path, &source)], path)?;
+            assert!(result.parsed && result.parse_errors.is_empty());
+            assert!(
+                result.indirections.is_empty(),
+                "{source}: {:?}",
+                result.indirections
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn jsx_composition_requires_a_returned_tag_and_the_imported_binding() -> Result<()> {
+        let path = "button.tsx";
+        for body in [
+            "export function Button() { const unused = <ButtonPrimitive data-slot='x' />; return null; }",
+            "export function Button() { const mirror = () => <ButtonPrimitive data-slot='x' />; return null; }",
+            "export function Button(props) { return <button data-slot='x' value={ButtonPrimitive} {...props} />; }",
+            "export function Button(props) { const ButtonPrimitive = local; return <ButtonPrimitive data-slot='x' {...props} />; }",
+            "export function Button(props) { audit(ButtonPrimitive); return <ButtonPrimitive data-slot='x' {...props} />; }",
+            "export function Dashboard() { return <ButtonPrimitive data-slot='x' />; }",
+            "export function Dashboard(props) { return <ButtonPrimitive {...props} />; }",
+            "export function Dashboard() { return <ButtonPrimitive aria-hidden {...unrelated} />; }",
+            "export function Button(props) { return <ButtonPrimitive {...defaults} {...settings} />; }",
+            "export function Button(props) { return <ButtonPrimitive data-slot='button' {...props} />; } consume(ButtonPrimitive);",
+        ] {
+            let source = format!(
+                "import {{ Button as ButtonPrimitive }} from '@base-ui/react/button';\n{body}"
+            );
+            let result = run(&[file(path, &source)], path)?;
+            assert!(result.parsed && result.parse_errors.is_empty());
+            assert!(
+                result
+                    .indirections
+                    .iter()
+                    .any(|i| i.kind == IndirectionKind::Alias),
+                "{source}"
+            );
+        }
+        let broken = run(
+            &[file(
+                path,
+                "import { Button as Base } from 'ui'; export function Button(p) { return <Base {...p}>; }",
+            )],
+            path,
+        )?;
+        assert!(!broken.parsed || !broken.parse_errors.is_empty());
         Ok(())
     }
 

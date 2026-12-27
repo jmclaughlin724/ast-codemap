@@ -18,6 +18,81 @@ use std::process::Command;
 use tempfile::TempDir;
 
 #[test]
+fn extraction_boundaries_require_resolved_edges_and_checked_reports() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write(".codemap.toml", include_str!("../../.codemap.toml"))?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname='boundary_fixture'\nversion='0.1.0'\nedition='2024'\n",
+    )?;
+    f.write(
+        "src/lib.rs",
+        "pub mod facts; pub mod lang; pub mod analysis;",
+    )?;
+    f.write("src/facts.rs", "pub struct Fact;")?;
+    f.write("src/analysis.rs", "pub mod rules;")?;
+    f.write("src/analysis/rules.rs", "pub struct Rule;")?;
+    for (name, target, allowed) in [
+        ("facts::Fact", "src/facts.rs", true),
+        ("analysis::rules::Rule", "src/analysis/rules.rs", false),
+    ] {
+        f.write("src/lang.rs", &format!("use crate::{name};\n"))?;
+        let ctx: FileContext = f.json(&["context", "src/lang.rs"])?;
+        assert!(crate::support::imports_of(&ctx).contains(&target));
+        let report: codemap::render::Diagnostics = f.json(&["diagnostics"])?;
+        assert!(report.page.coverage_complete && !report.truncated);
+        assert_eq!(report.boundary_violations.is_empty(), allowed);
+        if !allowed {
+            assert_eq!(
+                report.boundary_violations[0].rule,
+                "extractors-no-orchestration"
+            );
+        }
+        let checked = f.codemap(&["check", "--json", "src/lang.rs"], "")?;
+        assert_eq!(checked.status.success(), allowed);
+    }
+    Ok(())
+}
+
+#[test]
+fn impact_selection_expands_directories_without_crossing_boundaries() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write("src/nested/value.ts", "export const v = 1;\n")?;
+    f.write("src-2/other.ts", "export const other = 1;\n")?;
+    f.write(
+        "caller.ts",
+        "import { v } from './src/nested/value'; export const x = v;\n",
+    )?;
+    let root = f.root()?;
+    std::os::unix::fs::symlink(root.join("src"), root.join("link"))?;
+    let tree: Impact = f.json(&["impact", "./src/", "src/nested"])?;
+    assert_eq!(tree.changed, ["src/nested/value.ts"]);
+    assert_eq!(tree.direct_dependents, 1);
+    assert!(tree.changed_not_indexed.is_empty());
+    let absolute = root.join("src");
+    let same: Impact = f.json(&["impact", absolute.to_str().ok_or_else(|| anyhow!("path"))?])?;
+    assert_eq!(tree, same);
+    let mixed: Impact = f.json(&["impact", "src", "missing.ts"])?;
+    assert_eq!(mixed.changed_not_indexed, ["missing.ts"]);
+    assert_eq!(mixed.total_dependents, 1);
+    assert!(!mixed.selection_complete);
+    assert!(tree.selection_complete);
+    assert!(
+        String::from_utf8(f.codemap(&["impact", "missing.ts"], "")?.stdout)?
+            .contains("incomplete impact")
+    );
+    let link: Impact = f.json(&["impact", "link"])?;
+    assert_eq!(link.changed, ["link"]);
+    let unused: Impact = f.json(&["impact", "src-2"])?;
+    assert_eq!(unused.total_dependents, 0);
+    assert!(unused.changed_not_indexed.is_empty());
+    assert!(!f.codemap(&["impact", "../outside"], "")?.status.success());
+    Ok(())
+}
+
+#[test]
 fn cohesion_span_evidence_is_deterministic_and_excludes_non_implementation() -> Result<()> {
     let f = Fixture::new()?;
     f.write(".gitattributes", "generated.js linguist-generated\n")?;

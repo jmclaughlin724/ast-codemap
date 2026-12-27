@@ -8,7 +8,10 @@ use pyproject_toml::PyProjectToml;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    inventory::{Manifest, ManifestKind, cached_workspaces},
+    inventory::{
+        discovery::{Manifest, ManifestKind},
+        workspace::{cached_workspaces, manifests_from_db},
+    },
     repo::{Lang, Repo, rel_string},
     resolve::go,
     store::Store,
@@ -202,7 +205,7 @@ fn golang(root: &Path, rel: &str, main_go_files: &[String]) -> Result<ManifestIn
 }
 
 pub fn manifests(repo: &Repo, store: &Store) -> Result<Vec<ManifestInfo>> {
-    let found = crate::inventory::manifests_from_db(store.conn())?;
+    let found = manifests_from_db(store.conn())?;
     manifests_from_scan(repo, store, &found)
 }
 

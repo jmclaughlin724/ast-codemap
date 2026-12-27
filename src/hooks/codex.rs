@@ -30,7 +30,7 @@ use crate::{
             UserPromptSubmitHookSpecificOutputWireHookEventName,
         },
     },
-    inventory::Extractors,
+    lang::Extractors,
     store::Store,
 };
 

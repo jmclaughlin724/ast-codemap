@@ -5,8 +5,8 @@ use petgraph::graph::{DiGraph, NodeIndex};
 use rusqlite::Connection;
 
 use crate::{
+    facts::ImportKind,
     repo::{Config, PageRankConfig},
-    store::ImportKind,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -686,8 +686,8 @@ mod tests {
     use anyhow::{Result, bail};
 
     use super::{Edge, Graph, Reached, TransitiveViolation};
+    use crate::facts::ImportKind;
     use crate::repo::Config;
-    use crate::store::ImportKind;
 
     fn graph(paths: &[&str], edges: &[Edge]) -> Graph {
         let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();

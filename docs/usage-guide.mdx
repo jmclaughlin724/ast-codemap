@@ -131,7 +131,7 @@ Once configured, structural gates run at three stages (alongside always-on dupli
 2. **Immediately after edits:** `PostToolUse` reconciles changed files with the index and reports structural problems. It does not undo the write.
 3. **Across the repository:** `codemap diagnostics` (CLI and MCP) lists every boundary violation, cycle, unresolved import, recorded `indirections` entry, `indirect_imports` entry, and `pass_through_wrappers` entry with file path, line number, target, and rule name.
 
-**Primitive imports in shadcn/ui.** A [Base UI button](https://ui.shadcn.com/docs/components/base/button) can import `Button as ButtonPrimitive` and export its own styled `Button`. Codemap distinguishes that composition from an alias by resolving the JSX tag to the external primitive and checking for `data-slot` inside an exported component. This also covers compound tags such as `SheetPrimitive.Root` from Base UI's `Dialog` and `CommandPrimitive.Input` from `cmdk`. Renaming an internal import, adding a `Primitive` suffix alone, or re-exporting the imported binding still produces a finding.
+**External JSX components.** An exported function can import `Button as Base` and return `<Base {...props} />` when the function itself is named `Button`. Codemap resolves the JSX tag and the spread parameter to their declarations. A wrapper with a different name can also add props to the forwarded ones or compose components through nested or compound tags with props. The package, file path, alias spelling and attribute names do not decide the result. Renaming an internal import, using the same binding as an ordinary runtime value or re-exporting it still produces a finding.
 
 ## 5. Tune history, bots, and ownership
 
@@ -185,6 +185,8 @@ codemap map --focus packages/billing/src --max-chars 20000
 ### Editing high-fan-in modules safely
 
 Before your agent runs `Edit` or `Write`, `PreToolUse` injects direct and transitive dependent counts, related tests, `CODEOWNERS`, main developer, and logically coupled files once per session. For a deep refactor, call `file_context` first to inspect the full lists and check whether co-changing `.sql`, schema, or config files need matching updates.
+
+To inspect a directory, run `codemap impact src/resolve`. Codemap selects its indexed descendants without matching sibling names such as `src/resolve-old`. Check `selection_complete` and `coverage_complete` separately in JSON. If either is false, zero dependents does not establish that removal is safe. Inspect `changed_not_indexed`, index notes and non-import callers such as workflow commands. Use `check_edits` with the old paths, new files and updated consumers together before a move.
 
 ### Pre-PR blast radius and reviewer checks
 

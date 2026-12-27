@@ -7,8 +7,6 @@ rust-version = "1.100.0"
 
 [dependencies]
 anyhow = "1.0.105"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 
 [dev-dependencies]
 codemap = { package = "ast-codemap", path = ".." }
@@ -18,6 +16,8 @@ oxc = { version = "0.163", default-features = false, features = [
   "isolated_declarations",
   "semantic",
 ] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "1.2"
 tree-sitter = "0.27"
 tree-sitter-python = "0.25"

@@ -10,8 +10,8 @@ use std::{
 use anyhow::{Context, Result, bail};
 use codemap::{
     graph::Graph,
-    history,
-    inventory::{self, Extractors},
+    history, inventory,
+    lang::Extractors,
     render::{self, CoupledPair, Ctx},
     repo::{Lang, Repo, portable_schema_settings},
     store::Store,

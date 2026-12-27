@@ -11,8 +11,18 @@ use sha2::{Digest, Sha256};
 use tower_lsp_server::gen_lsp_types::Diagnostic;
 
 use crate::{
+    analysis::{
+        cohesion::indexed_reviews,
+        findings::{CanonicalOwner, FindingKind, ProposedFinding},
+        proposed::analyze_proposed_edits,
+        working_tree::analyze_working_tree_paths,
+    },
     graph::Graph,
-    inventory::{self, CanonicalOwner, Extractors, FindingKind, ProposedFinding},
+    inventory::{
+        self,
+        discovery::{Scan, select_paths},
+    },
+    lang::Extractors,
     lsp::{DiagnosticRelatedTarget, build_diagnostic},
     owners::LOCATIONS,
     project,
@@ -486,6 +496,9 @@ pub fn evaluate_pre_edit(
                 IntentProblem::Shell(super::shell::ShellProblem::ParseError { .. }) => {
                     ("codemap/shell-parse-error", repo.root.clone())
                 }
+                IntentProblem::Shell(super::shell::ShellProblem::UnresolvedEffects { .. }) => {
+                    ("codemap/unresolved-shell-effects", repo.root.clone())
+                }
                 IntentProblem::Shell(super::shell::ShellProblem::DynamicWriteTarget { .. }) => {
                     ("codemap/dynamic-shell-target", repo.root.clone())
                 }
@@ -549,13 +562,36 @@ pub fn evaluate_pre_edit(
             .map(|(p, text)| (p.clone(), text.as_bytes().to_vec()))
             .collect();
         if !proposed_bytes.is_empty() || !intent.removed_paths.is_empty() {
-            let analysis = inventory::analyze_proposed_edits(
-                repo,
-                store,
-                ex,
-                &proposed_bytes,
-                &intent.removed_paths,
-            )?;
+            let mut removed = BTreeSet::new();
+            for path in &intent.removed_paths {
+                if path == &repo.root {
+                    return Ok(PreEditOutcome {
+                        deny_reason: Some(
+                            "codemap: cannot remove the configured repository root".into(),
+                        ),
+                        context: None,
+                        diagnostics: Vec::new(),
+                    });
+                }
+                let paths = match select_paths(repo, store.conn(), path) {
+                    Ok(paths) => paths,
+                    Err(error) => {
+                        return Ok(PreEditOutcome {
+                            deny_reason: Some(format!("codemap: unresolved removal: {error:#}")),
+                            context: None,
+                            diagnostics: Vec::new(),
+                        });
+                    }
+                };
+                removed.extend(paths.into_iter().map(|rel| repo.root.join(rel)));
+            }
+            for (path, _) in &proposed_bytes {
+                if let Some(rel) = repo.relative_or_uncreated(path)? {
+                    removed.remove(&repo.root.join(rel));
+                }
+            }
+            let removed: Vec<_> = removed.into_iter().collect();
+            let analysis = analyze_proposed_edits(repo, store, ex, &proposed_bytes, &removed)?;
             reviews = analysis.reviews;
             if !analysis.findings.is_empty() {
                 let diagnostics = findings_to_lsp_diagnostics(
@@ -666,7 +702,13 @@ pub fn evaluate_post_edit(
         });
     }
     let lock = inventory::acquire_sync_lock(repo)?;
-    inventory::sync_tracking_changes(repo, store, ex, &lock, named.clone())?;
+    inventory::sync_tracking_changes(
+        repo,
+        store,
+        ex,
+        &lock,
+        inventory::Refresh::Incremental(named.clone()),
+    )?;
     let mut pending = inventory::pending_findings(store.conn())?;
     let mut receipts = BTreeMap::new();
     crate::store::load_finding_receipts(store.conn(), &mut receipts)?;
@@ -690,7 +732,7 @@ pub fn evaluate_post_edit(
             })
             .cloned(),
     );
-    let after = inventory::analyze_working_tree_paths(repo, store.conn(), ex, &inspect_list)?;
+    let after = analyze_working_tree_paths(repo, store.conn(), ex, &inspect_list)?;
     let live: BTreeSet<String> = pending
         .values()
         .flatten()
@@ -1294,11 +1336,11 @@ pub fn session_start_summary(
     };
     let tool_surface = match agent {
         HookAgent::Hermes => format!(
-            "Prefer the native ast-codemap tools (codemap_repo_map, codemap_file_context, codemap_impact, codemap_symbol_search, codemap_ownership, codemap_diagnostics, codemap_project_info, codemap_check_edits; repo defaults to the active workspace {:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `codemap_impact` before editing a depended-on file. Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `codemap_symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and reports output truncation separately from index coverage. Follow next_cursor and check coverage_complete and diagnostics before concluding absence. Avoid redundant {crosscheck_tools} and {type_fallback}.",
+            "Prefer the native ast-codemap tools (codemap_repo_map, codemap_file_context, codemap_impact, codemap_symbol_search, codemap_ownership, codemap_diagnostics, codemap_project_info, codemap_check_edits; repo defaults to the active workspace {:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `codemap_impact` before editing a depended-on file. Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `codemap_symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and reports output truncation separately from index coverage. Follow next_cursor and check coverage_complete and diagnostics before concluding absence. For impact require selection_complete=true and no changed_not_indexed; missing means unknown. Check non-import consumers before removal. Avoid redundant {crosscheck_tools} and {type_fallback}.",
             repo.root.display().to_string()
         ),
         HookAgent::Claude | HookAgent::Codex | HookAgent::Antigravity => format!(
-            "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}), check_edits({{proposed_files?,paths?,repo?}}). Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and reports output truncation separately from index coverage. Follow next_cursor and check coverage_complete and diagnostics before concluding absence. Avoid redundant {crosscheck_tools} and {type_fallback}.",
+            "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}), check_edits({{proposed_files?,paths?,repo?}}). Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and reports output truncation separately from index coverage. Follow next_cursor and check coverage_complete and diagnostics before concluding absence. For impact require selection_complete=true and no changed_not_indexed; missing means unknown. Check non-import consumers before removal. Avoid redundant {crosscheck_tools} and {type_fallback}.",
             repo.root.display().to_string()
         ),
     };
@@ -1342,7 +1384,7 @@ pub fn session_start_summary(
     Ok((bounded(lines, SESSION_START_LIMIT), watch))
 }
 
-pub fn watch_paths_for_repo(repo: &Repo, scan: &inventory::Scan) -> Vec<String> {
+pub fn watch_paths_for_repo(repo: &Repo, scan: &Scan) -> Vec<String> {
     let mut watch = Vec::new();
     if let Some(git_dir) = &repo.git_dir {
         watch.push(git_dir.join("HEAD").display().to_string());
@@ -1441,7 +1483,7 @@ pub fn check_edits_report(
                 anyhow::bail!("proposed file collides with parent: {}", path.display());
             }
         }
-        let analysis = inventory::analyze_proposed_edits(repo, store, ex, &writes, &removed)?;
+        let analysis = analyze_proposed_edits(repo, store, ex, &writes, &removed)?;
         let diagnostics =
             findings_to_lsp_diagnostics(repo, &analysis.findings, &analysis.proposed_texts)?;
         let ok = analysis.findings.is_empty();
@@ -1481,7 +1523,7 @@ pub fn check_edits_report(
             .map(|path| validated_check_path(repo, Path::new(path)))
             .collect::<Result<_>>()?
     };
-    let findings = inventory::analyze_working_tree_paths(repo, store.conn(), ex, &check_paths)?;
+    let findings = analyze_working_tree_paths(repo, store.conn(), ex, &check_paths)?;
     let empty_texts = HashMap::new();
     let diagnostics = findings_to_lsp_diagnostics(repo, &findings, &empty_texts)?;
     let ok = findings.is_empty();
@@ -1495,12 +1537,7 @@ pub fn check_edits_report(
         }
     };
     let summary = std::iter::once(summary)
-        .chain(inventory::cohesion::indexed_reviews(
-            repo,
-            store.conn(),
-            ex,
-            &check_paths,
-        )?)
+        .chain(indexed_reviews(repo, store.conn(), ex, &check_paths)?)
         .collect::<Vec<_>>()
         .join("\n");
     Ok(CheckReport {

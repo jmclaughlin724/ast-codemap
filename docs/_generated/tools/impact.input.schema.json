@@ -3,7 +3,7 @@
   "type": "object",
   "properties": {
     "paths": {
-      "description": "Changed files; empty means the work tree's uncommitted changes (plus `base` changes).",
+      "description": "Files or directories (indexed descendants). Empty selects uncommitted changes plus `base`. Check selection_complete before interpreting dependent counts.",
       "type": "array",
       "default": [],
       "items": {

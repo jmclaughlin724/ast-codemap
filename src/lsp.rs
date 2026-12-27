@@ -25,7 +25,8 @@ use tower_lsp_server::{
 };
 
 use crate::{
-    inventory::{self, Indexer},
+    analysis::imports::{Problem, file_problems},
+    inventory::Indexer,
     repo::{CONFIG_FILE, LOCAL_CONFIG_FILE, MissingConfig, Repo},
 };
 
@@ -48,7 +49,7 @@ fn file_diagnostics_with_store(
         );
     };
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let problems = inventory::file_problems(store.conn(), repo, &rel)?;
+    let problems = file_problems(store.conn(), repo, &rel)?;
     if problems.is_empty() {
         return Ok(Some(Vec::new()));
     }
@@ -68,8 +69,8 @@ fn file_diagnostics_with_store(
             let range =
                 line_range(&text, p.line).ok_or_else(|| anyhow!("{rel} has no line {}", p.line))?;
             let code = match &p.problem {
-                inventory::Problem::Unresolved { .. } => "codemap/unresolved-import",
-                inventory::Problem::Boundary { .. } => "codemap/boundary",
+                Problem::Unresolved { .. } => "codemap/unresolved-import",
+                Problem::Boundary { .. } => "codemap/boundary",
             };
             Ok(Diagnostic {
                 range,

@@ -1,14 +1,52 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { test } from "node:test";
 import { CallToolResultSchema, ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { CheckEditsOutput } from "../docs/_generated/types/check_edits.output.schema.ts";
 import type { ClaudeSyncHookOutput } from "../docs/_generated/types/claude-sync-hook-output.schema.ts";
+import type { ImpactOutput } from "../docs/_generated/types/impact.output.schema.ts";
 import hookOutput from "../schemas/manifests/claude-sync-hook-output.schema.json" with { type: "json" };
 import { ajv2020, ajvDraft07, validateDiagnostics } from "../schema-validation.mts";
+
+void test("directory impact distinguishes complete, partial and unknown MCP selections", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "codemap-impact-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, ".codemap.toml"), "exclude = []\n");
+  mkdirSync(join(cwd, "src"));
+  writeFileSync(join(cwd, "src", "provider.ts"), "export const value = 1;\n");
+  writeFileSync(
+    join(cwd, "local.ts"),
+    'import { value } from "./src/provider"; export const y = value + 1;\n',
+  );
+  const valid = ajv2020.compile<ImpactOutput>(published("impact", "output"));
+  for (const paths of [["src"], ["src", "absent.ts"], ["absent.ts"]]) {
+    const result = CallToolResultSchema.parse(
+      invoke(cwd, [
+        "--method",
+        "tools/call",
+        "--tool-name",
+        "impact",
+        "--tool-arg",
+        `repo=${cwd}`,
+        `paths=${JSON.stringify(paths)}`,
+      ]),
+    );
+    ok(!result.isError);
+    const report: unknown = result.structuredContent;
+    ok(valid(report), ajv2020.errorsText(valid.errors));
+    equal(report.coverage_complete, true);
+    equal(report.selection_complete, !paths.includes("absent.ts"));
+    deepStrictEqual(
+      report.changed_not_indexed,
+      paths.filter((path) => path === "absent.ts"),
+    );
+    equal(report.total_dependents, paths.includes("src") ? 1 : 0);
+    equal(valid({ ...report, selection_complete: undefined }), false);
+  }
+});
 
 const root = resolve(import.meta.dirname, "..");
 const directory = join(root, "docs/_generated/tools");

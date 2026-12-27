@@ -6,7 +6,7 @@ use clap::{
 };
 use strum::VariantNames;
 
-use crate::{hooks, inventory::SymbolKind};
+use crate::{facts::SymbolKind, hooks};
 
 #[derive(Parser)]
 #[command(
@@ -111,6 +111,9 @@ pub enum Command {
             help = "Also include changes since the merge base with this revision"
         )]
         base: Option<String>,
+        #[arg(
+            help = "Files or directories to inspect. Directories select indexed descendants; skipped paths make impact incomplete."
+        )]
         paths: Vec<String>,
         #[arg(long, value_name = "N")]
         max_chars: Option<usize>,

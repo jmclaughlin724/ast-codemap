@@ -389,6 +389,7 @@ pub fn apply_patch_write_intent(
                 if let Some(rel) = first_filename(node) {
                     let abs = resolve_codex_path(repo, cwd, workspace_cwd, &rel)?;
                     intent.targets.push(abs.clone());
+                    staged.remove(&abs);
                     intent.removed_paths.push(abs);
                 }
             }
@@ -454,6 +455,9 @@ pub fn apply_patch_write_intent(
                             }
                             None => existing,
                         };
+                        if dst_abs != src_abs {
+                            staged.remove(&src_abs);
+                        }
                         if !staged.contains_key(&dst_abs) {
                             staged_order.push(dst_abs.clone());
                         }

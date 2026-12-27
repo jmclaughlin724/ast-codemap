@@ -968,7 +968,7 @@ fn check_js_ts_source(
     if ret.fatal_error {
         bail!("oxc failed to parse {rel}");
     }
-    let lines = codemap::inventory::Lines::new(src);
+    let lines = codemap::facts::Lines::new(src);
     let mut findings: Vec<(u32, String)> = Vec::new();
     let mut runtime_exports: Vec<(u32, String)> = Vec::new();
     let mut imported_symbols: Vec<(String, Option<String>)> = Vec::new();
@@ -1507,8 +1507,7 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
             &mut wildcard_targets,
         );
         let is_internal_lib = (rel == "schema-validation.mts"
-            || rel.starts_with("scripts/")
-            || rel.starts_with("components/scripts/")
+            || rel.starts_with("components/")
             || rel.starts_with(".claude/hooks/"))
             && !rel.ends_with(".cases.mts")
             && !rel.ends_with(".client.ts")

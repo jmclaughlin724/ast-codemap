@@ -10,7 +10,7 @@ use rusqlite::{
     types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef},
 };
 
-use crate::repo::Lang;
+use crate::{facts::ImportKind, repo::Lang};
 
 pub const SCHEMA_VERSION: u32 = 12;
 const BUSY_TIMEOUT_SECS: u64 = 30;
@@ -260,55 +260,6 @@ pub fn delete_meta(tx: &Transaction<'_>, key: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    strum::Display,
-    strum::EnumIter,
-    strum::EnumString,
-    strum::IntoStaticStr,
-)]
-#[strum(serialize_all = "snake_case")]
-pub enum ImportKind {
-    Static,
-    Type,
-    ReExport,
-    Dynamic,
-    Require,
-    Mod,
-    Use,
-    Python,
-    PythonType,
-    Go,
-    Include,
-}
-
-impl ImportKind {
-    pub fn is_load_time(self) -> bool {
-        matches!(
-            self,
-            ImportKind::Static
-                | ImportKind::ReExport
-                | ImportKind::Require
-                | ImportKind::Python
-                | ImportKind::Go
-                | ImportKind::Include
-        )
-    }
-
-    pub fn is_type_only(self) -> bool {
-        matches!(self, ImportKind::Type | ImportKind::PythonType)
-    }
-
-    pub fn propagates(self) -> bool {
-        self != ImportKind::Mod
-    }
-}
-
 impl ToSql for ImportKind {
     fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
         <&'static str>::from(self).to_sql(a)
@@ -343,8 +294,8 @@ impl FromSql for Lang {
 mod tests {
     use anyhow::Result;
 
-    use super::{ImportKind, Store, get_meta, set_meta};
-    use crate::repo::Lang;
+    use super::{Store, get_meta, set_meta};
+    use crate::{facts::ImportKind, repo::Lang};
     use anyhow::bail;
     use strum::IntoEnumIterator;
 

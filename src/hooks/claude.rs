@@ -23,7 +23,11 @@ use crate::{
         UserPromptSubmitHookSpecificOutput, UserPromptSubmitHookSpecificOutputHookEventName,
     },
     history,
-    inventory::{self, Extractors},
+    inventory::{
+        self,
+        discovery::{ManifestKind, is_ts_config_name},
+    },
+    lang::Extractors,
     repo::Repo,
     store::Store,
 };
@@ -164,8 +168,8 @@ fn is_inventory_input(repo: &Repo, rel: &str) -> Result<bool> {
     let relevant = is_config_file(rel_path)
         || crate::owners::LOCATIONS.contains(&rel)
         || rel == ".gitattributes"
-        || inventory::ManifestKind::from_name(name).is_some()
-        || inventory::is_ts_config_name(name);
+        || ManifestKind::from_name(name).is_some()
+        || is_ts_config_name(name);
     if !relevant {
         return Ok(false);
     }

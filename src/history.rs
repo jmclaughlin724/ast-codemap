@@ -232,15 +232,45 @@ fn migrate_sqlite_renames(tx: &Transaction<'_>, renames: &[(String, String)]) ->
 
 const MAX_CAS_ATTEMPTS: usize = 3;
 
-pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
+pub(crate) fn lock_history(repo: &Repo) -> Result<std::fs::File> {
     let lock_path = repo.db_path.with_extension("history.lock");
-    let _lock = acquire_file_lock(&lock_path)?;
+    acquire_file_lock(&lock_path)
+}
+
+pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
+    let _lock = lock_history(repo)?;
+    for _attempt in 0..MAX_CAS_ATTEMPTS {
+        let Some(plan) = prepare(repo, store.conn(), false)? else {
+            return Ok(HistoryReport::default());
+        };
+        if store.write(|tx| plan.publish(repo, tx))? {
+            return Ok(plan.report);
+        }
+    }
+    bail!(
+        "history update for {} did not commit after {MAX_CAS_ATTEMPTS} compare-and-swap attempts",
+        repo.root.display()
+    )
+}
+
+pub(crate) struct HistoryPlan {
+    pub(crate) report: HistoryReport,
+    expected: Option<String>,
+    head: gix::ObjectId,
+    params_key: String,
+    counts: Counts,
+    renames: Vec<Vec<(String, String)>>,
+    capped: bool,
+    note: Option<String>,
+}
+
+pub(crate) fn prepare(repo: &Repo, conn: &Connection, full: bool) -> Result<Option<HistoryPlan>> {
     let Some(mut git) = repo.open_git()? else {
-        return Ok(HistoryReport::default());
+        return Ok(None);
     };
     let head = match git.head_id() {
         Ok(id) => id.detach(),
-        Err(_) if git.head()?.is_unborn() => return Ok(HistoryReport::default()),
+        Err(_) if git.head()?.is_unborn() => return Ok(None),
         Err(e) => return Err(e).context("reading HEAD"),
     };
     let params_key = format!(
@@ -266,203 +296,223 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
         ..Default::default()
     };
 
-    for _attempt in 0..MAX_CAS_ATTEMPTS {
-        let stored_head = get_meta(store.conn(), "history_head")?;
-        let last: Option<gix::ObjectId> = stored_head
-            .as_deref()
-            .map(|s| gix::ObjectId::from_hex(s.as_bytes()))
-            .transpose()
-            .context("decoding stored history head")?;
-        let same_params =
-            get_meta(store.conn(), "history_params")?.as_deref() == Some(params_key.as_str());
-        if same_params && last == Some(head) {
-            return Ok(HistoryReport::default());
+    let stored_head = get_meta(conn, "history_head")?;
+    let last: Option<gix::ObjectId> = stored_head
+        .as_deref()
+        .map(|s| gix::ObjectId::from_hex(s.as_bytes()))
+        .transpose()
+        .context("decoding stored history head")?;
+    let same_params =
+        !full && get_meta(conn, "history_params")?.as_deref() == Some(params_key.as_str());
+    if same_params && last == Some(head) {
+        return Ok(None);
+    }
+    let incremental = match last {
+        Some(old) if same_params && git.has_object(old) => git
+            .merge_base(old, head)
+            .context("finding the merge base of the stored history head and HEAD")?
+            .is_some_and(|b| b.detach() == old),
+        _ => false,
+    };
+    let prior_capped = incremental && get_meta(conn, "history_capped")?.is_some();
+
+    let mut walk = git.rev_walk([head]);
+    if incremental && let Some(old) = last {
+        walk = walk.with_hidden([old]);
+    }
+
+    let mut commit_list: Vec<(gix::ObjectId, Option<gix::ObjectId>)> = Vec::new();
+    let mut capped = prior_capped;
+    for info in walk.all()? {
+        let info = info?;
+        let parents: Vec<gix::ObjectId> = info.parent_ids().map(gix::Id::detach).collect();
+        if parents.len() > 1 {
+            continue;
         }
-        let incremental = match last {
-            Some(old) if same_params && git.has_object(old) => git
-                .merge_base(old, head)
-                .context("finding the merge base of the stored history head and HEAD")?
-                .is_some_and(|b| b.detach() == old),
-            _ => false,
+        if !incremental && max_commits > 0 && commit_list.len() >= max_commits {
+            capped = true;
+            break;
+        }
+        commit_list.push((info.id, parents.first().copied()));
+    }
+    commit_list.reverse();
+
+    let mut counts = Counts::default();
+    let mut sqlite_renames: Vec<Vec<(String, String)>> = Vec::new();
+    let mut commits = 0;
+
+    for (cid, parent_id) in commit_list {
+        let commit = git.find_commit(cid)?;
+        let author = commit.author()?;
+        let resolved = mailmap.resolve(author);
+        let identity = format!("{} <{}>", resolved.name, resolved.email);
+        if repo.config.author_excluded(&identity) {
+            continue;
+        }
+        let name = resolved.name.to_string();
+        let tree = commit.tree()?;
+        let parent_tree = match parent_id {
+            Some(p) => git.find_commit(p)?.tree()?,
+            None => empty.clone(),
         };
-        let prior_capped = incremental && get_meta(store.conn(), "history_capped")?.is_some();
-
-        let mut walk = git.rev_walk([head]);
-        if incremental && let Some(old) = last {
-            walk = walk.with_hidden([old]);
-        }
-
-        let mut commit_list: Vec<(gix::ObjectId, Option<gix::ObjectId>)> = Vec::new();
-        let mut capped = prior_capped;
-        for info in walk.all()? {
-            let info = info?;
-            let parents: Vec<gix::ObjectId> = info.parent_ids().map(gix::Id::detach).collect();
-            if parents.len() > 1 {
-                continue;
-            }
-            if !incremental && max_commits > 0 && commit_list.len() >= max_commits {
-                capped = true;
-                break;
-            }
-            commit_list.push((info.id, parents.first().copied()));
-        }
-        commit_list.reverse();
-
-        let mut counts = Counts::default();
-        let mut sqlite_renames: Vec<Vec<(String, String)>> = Vec::new();
-        let mut commits = 0;
-
-        for (cid, parent_id) in commit_list {
-            let commit = git.find_commit(cid)?;
-            let author = commit.author()?;
-            let resolved = mailmap.resolve(author);
-            let identity = format!("{} <{}>", resolved.name, resolved.email);
-            if repo.config.author_excluded(&identity) {
-                continue;
-            }
-            let name = resolved.name.to_string();
-            let tree = commit.tree()?;
-            let parent_tree = match parent_id {
-                Some(p) => git.find_commit(p)?.tree()?,
-                None => empty.clone(),
-            };
-            let mut files: BTreeSet<String> = BTreeSet::new();
-            let mut commit_renames: Vec<(String, String)> = Vec::new();
-            parent_tree
-                .changes()?
-                .options(|o| {
-                    o.track_path().track_rewrites(Some(rewrites));
-                })
-                .for_each_to_obtain_tree(&tree, |change| {
-                    use gix::object::tree::diff::Change;
-                    match change {
-                        Change::Rewrite {
-                            source_location,
-                            source_id,
-                            location,
-                            id,
-                            entry_mode,
-                            copy: false,
-                            ..
-                        } => {
-                            if !entry_mode.is_tree() {
-                                let old = source_location.to_string();
-                                let new = location.to_string();
-                                commit_renames.push((old, new.clone()));
-                                if source_id != id {
-                                    files.insert(new);
-                                }
-                            }
-                        }
-                        other => {
-                            if !other.entry_mode().is_tree() {
-                                files.insert(other.location().to_string());
+        let mut files: BTreeSet<String> = BTreeSet::new();
+        let mut commit_renames: Vec<(String, String)> = Vec::new();
+        parent_tree
+            .changes()?
+            .options(|o| {
+                o.track_path().track_rewrites(Some(rewrites));
+            })
+            .for_each_to_obtain_tree(&tree, |change| {
+                use gix::object::tree::diff::Change;
+                match change {
+                    Change::Rewrite {
+                        source_location,
+                        source_id,
+                        location,
+                        id,
+                        entry_mode,
+                        copy: false,
+                        ..
+                    } => {
+                        if !entry_mode.is_tree() {
+                            let old = source_location.to_string();
+                            let new = location.to_string();
+                            commit_renames.push((old, new.clone()));
+                            if source_id != id {
+                                files.insert(new);
                             }
                         }
                     }
-                    Ok(std::ops::ControlFlow::Continue(()))
-                })?;
+                    other => {
+                        if !other.entry_mode().is_tree() {
+                            files.insert(other.location().to_string());
+                        }
+                    }
+                }
+                Ok(std::ops::ControlFlow::Continue(()))
+            })?;
 
-            if !commit_renames.is_empty() {
-                counts.apply_renames(&commit_renames);
-                if incremental {
-                    sqlite_renames.push(commit_renames);
-                }
+        if !commit_renames.is_empty() {
+            counts.apply_renames(&commit_renames);
+            if incremental {
+                sqlite_renames.push(commit_renames);
             }
-            if files.is_empty() {
-                continue;
-            }
-            commits += 1;
-            let small = files.len() <= max_files;
-            for f in &files {
-                let e = counts.revs.entry(f.clone()).or_default();
-                e.revs += 1;
-                if small {
-                    e.small_revs += 1;
-                }
-                counts.add_author(f.clone(), name.clone(), 1);
-            }
+        }
+        if files.is_empty() {
+            continue;
+        }
+        commits += 1;
+        let small = files.len() <= max_files;
+        for f in &files {
+            let e = counts.revs.entry(f.clone()).or_default();
+            e.revs += 1;
             if small {
-                let v: Vec<&String> = files.iter().collect();
-                for (i, a) in v.iter().enumerate() {
-                    for b in &v[i + 1..] {
-                        counts.add_pair((*a).clone(), (*b).clone(), 1);
-                    }
+                e.small_revs += 1;
+            }
+            counts.add_author(f.clone(), name.clone(), 1);
+        }
+        if small {
+            let v: Vec<&String> = files.iter().collect();
+            for (i, a) in v.iter().enumerate() {
+                for b in &v[i + 1..] {
+                    counts.add_pair((*a).clone(), (*b).clone(), 1);
                 }
             }
         }
+    }
 
-        let mut note_parts = Vec::new();
-        if shallow {
-            note_parts.push(
-                "git history is shallow; commit counts and logical coupling are partial"
-                    .to_string(),
-            );
-        }
-        if capped {
-            note_parts.push(format!(
-                "history walk capped at {max_commits} commits (`[history].max_commits`)"
-            ));
-        }
-        let history_note = (!note_parts.is_empty()).then(|| note_parts.join("; "));
+    let mut note_parts = Vec::new();
+    if shallow {
+        note_parts.push(
+            "git history is shallow; commit counts and logical coupling are partial".to_string(),
+        );
+    }
+    if capped {
+        note_parts.push(format!(
+            "history walk capped at {max_commits} commits (`[history].max_commits`)"
+        ));
+    }
+    let history_note = (!note_parts.is_empty()).then(|| note_parts.join("; "));
 
-        let written = store.write(|tx| {
-            if get_meta(tx, "history_head")? != stored_head {
-                return Ok(false);
+    Ok(Some(HistoryPlan {
+        report: HistoryReport {
+            commits,
+            rebuilt: !incremental,
+        },
+        expected: stored_head,
+        head,
+        params_key,
+        counts,
+        renames: sqlite_renames,
+        capped,
+        note: history_note,
+    }))
+}
+
+pub(crate) fn clear_history(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch("DELETE FROM file_revs; DELETE FROM author_revs; DELETE FROM pair_revs;")?;
+    for key in [
+        "history_head",
+        "history_params",
+        "history_capped",
+        "history_note",
+    ] {
+        delete_meta(tx, key)?;
+    }
+    Ok(())
+}
+
+impl HistoryPlan {
+    pub(crate) fn publish(&self, repo: &Repo, tx: &Transaction<'_>) -> Result<bool> {
+        if get_meta(tx, "history_head")? != self.expected {
+            return Ok(false);
+        }
+        let git = repo
+            .open_git()?
+            .context("repository disappeared during history preparation")?;
+        if git.head_id()?.detach() != self.head {
+            return Ok(false);
+        }
+        if self.report.rebuilt {
+            clear_history(tx)?;
+        } else {
+            for batch in &self.renames {
+                migrate_sqlite_renames(tx, batch)?;
             }
-            if !incremental {
-                tx.execute_batch(
-                    "DELETE FROM file_revs; DELETE FROM author_revs; DELETE FROM pair_revs;",
-                )?;
-            } else {
-                for batch in &sqlite_renames {
-                    migrate_sqlite_renames(tx, batch)?;
-                }
-            }
-            let mut revs = tx.prepare_cached(
+        }
+        let mut revs = tx.prepare_cached(
                 "INSERT INTO file_revs(path, revs, small_revs) VALUES (?1, ?2, ?3)
                  ON CONFLICT(path) DO UPDATE SET revs = revs + excluded.revs, small_revs = small_revs + excluded.small_revs",
             )?;
-            for (path, f) in &counts.revs {
-                revs.execute(params![path, f.revs, f.small_revs])?;
-            }
-            let mut authors = tx.prepare_cached(
-                "INSERT INTO author_revs(path, author, revs) VALUES (?1, ?2, ?3)
+        for (path, f) in &self.counts.revs {
+            revs.execute(params![path, f.revs, f.small_revs])?;
+        }
+        let mut authors = tx.prepare_cached(
+            "INSERT INTO author_revs(path, author, revs) VALUES (?1, ?2, ?3)
                  ON CONFLICT(path, author) DO UPDATE SET revs = revs + excluded.revs",
-            )?;
-            for (a, r) in &counts.authors {
-                authors.execute(params![a.path, a.author, r])?;
-            }
-            let mut pairs = tx.prepare_cached(
+        )?;
+        for (a, r) in &self.counts.authors {
+            authors.execute(params![a.path, a.author, r])?;
+        }
+        let mut pairs = tx.prepare_cached(
                 "INSERT INTO pair_revs(a, b, shared) VALUES (?1, ?2, ?3) ON CONFLICT(a, b) DO UPDATE SET shared = shared + excluded.shared",
             )?;
-            for (pair, n) in &counts.pairs {
-                pairs.execute(params![pair.a, pair.b, n])?;
-            }
-            set_meta(tx, "history_head", &head.to_string())?;
-            set_meta(tx, "history_params", &params_key)?;
-            if capped {
-                set_meta(tx, "history_capped", "1")?;
-            } else {
-                delete_meta(tx, "history_capped")?;
-            }
-            match &history_note {
-                Some(n) => set_meta(tx, "history_note", n)?,
-                None => delete_meta(tx, "history_note")?,
-            }
-            Ok(true)
-        })?;
-        if written {
-            return Ok(HistoryReport {
-                commits,
-                rebuilt: !incremental,
-            });
+        for (pair, n) in &self.counts.pairs {
+            pairs.execute(params![pair.a, pair.b, n])?;
         }
+        set_meta(tx, "history_head", &self.head.to_string())?;
+        set_meta(tx, "history_params", &self.params_key)?;
+        if self.capped {
+            set_meta(tx, "history_capped", "1")?;
+        } else {
+            delete_meta(tx, "history_capped")?;
+        }
+        match &self.note {
+            Some(n) => set_meta(tx, "history_note", n)?,
+            None => delete_meta(tx, "history_note")?,
+        }
+        Ok(true)
     }
-    bail!(
-        "history update for {} did not commit after {MAX_CAS_ATTEMPTS} compare-and-swap attempts",
-        repo.root.display()
-    )
 }
 
 pub fn degree(shared: i64, revs_a: i64, revs_b: i64) -> i64 {

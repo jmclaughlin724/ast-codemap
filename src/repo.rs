@@ -14,7 +14,7 @@ use schemars::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::inventory::SymbolKind;
+use crate::facts::SymbolKind;
 
 pub const CONFIG_FILE: &str = ".codemap.toml";
 pub const LOCAL_CONFIG_FILE: &str = ".codemap/config.toml";
@@ -480,6 +480,8 @@ pub struct Config {
     pub exclude: Vec<String>,
     #[serde(skip)]
     pub source_path: PathBuf,
+    #[serde(skip)]
+    source_digest: Option<blake3::Hash>,
     #[schemars(
         description = "Import rules: files matching `from` must not import files matching `deny`."
     )]
@@ -689,6 +691,7 @@ impl Config {
         Config {
             exclude: Vec::new(),
             source_path: PathBuf::new(),
+            source_digest: None,
             boundaries: Vec::new(),
             single_owner: Vec::new(),
             coupling: Coupling::default(),
@@ -715,6 +718,21 @@ impl Config {
         Ok(None)
     }
 
+    pub(crate) fn verify_source(&self, root: &Path) -> Result<()> {
+        let Some(expected) = self.source_digest else {
+            return Ok(());
+        };
+        if Self::find_path(root)?.as_ref() != Some(&self.source_path)
+            || blake3::hash(
+                &fs::read(&self.source_path)
+                    .with_context(|| format!("reading {}", self.source_path.display()))?,
+            ) != expected
+        {
+            bail!("repository configuration changed during index preparation; retry sync");
+        }
+        Ok(())
+    }
+
     pub fn load(root: &Path) -> Result<Config> {
         let path = Self::find_path(root)?.ok_or_else(|| MissingConfig {
             path: root.join(CONFIG_FILE),
@@ -729,6 +747,7 @@ impl Config {
         let mut config: Config =
             toml::from_str(text).with_context(|| format!("parsing {}", path.display()))?;
         config.source_path = path.to_path_buf();
+        config.source_digest = Some(blake3::hash(text.as_bytes()));
         if config.coupling.min_coupling > 100 {
             bail!(
                 "{}: coupling.min_coupling must be <= 100, got {}",

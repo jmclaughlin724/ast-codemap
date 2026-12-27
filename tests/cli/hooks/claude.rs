@@ -437,6 +437,42 @@ fn post_edit_deltas_findings_of_files_only_the_sync_discovers() -> Result<()> {
 }
 
 #[test]
+fn inventory_full_sync_preserves_pending_findings_and_delivery() -> Result<()> {
+    for intervening in [false, true] {
+        let f = Fixture::new()?;
+        let root = f.root()?;
+        f.write("entry.ts", "export const x = 1;\n")?;
+        f.init()?;
+        f.json::<IndexOutput>(&["index"])?;
+        let db = codemap::repo::Repo::require(&root)?.db_path;
+        let text = "import './missing';\nexport const x = 2;\n";
+        f.write("entry.ts", text)?;
+        if intervening {
+            f.json::<IndexOutput>(&["index"])?;
+        }
+        f.json::<IndexOutput>(&["index", "--full"])?;
+        let meta = |key| -> Result<Option<String>> {
+            let snapshot = codemap::store::Store::open_snapshot(&db)?;
+            codemap::store::get_meta(snapshot.conn(), key)
+        };
+        assert!(meta("pending_findings")?.is_some_and(|s| s.contains("./missing")));
+        let input: PostToolUseHookInput = serde_json::from_value(serde_json::json!({
+            "session_id":"full-sync", "transcript_path":"/t", "cwd":root, "hook_event_name":"PostToolUse", "tool_name":"Write", "tool_input":{"file_path":root.join("entry.ts"),"content":text},"tool_response":{}, "tool_use_id":"writer-1"
+        }))?;
+        let response = f.claude_hook("post-edit", &input)?;
+        assert!(serde_json::to_string(&response)?.contains("./missing"));
+        let receipt = meta("finding_receipts")?.context("no receipt")?;
+        f.json::<IndexOutput>(&["index", "--full"])?;
+        assert_eq!(meta("finding_receipts")?, Some(receipt));
+        f.write("entry.ts", "export const x = 3;\n")?;
+        f.json::<IndexOutput>(&["index", "--full"])?;
+        assert!(meta("pending_findings")?.is_none());
+        assert!(meta("finding_receipts")?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;
@@ -501,7 +537,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
         run_in_background: None,
         timeout: None,
     };
-    let extractors = codemap::inventory::Extractors::new()?;
+    let extractors = codemap::lang::Extractors::new()?;
     let post_edit = |event: &PostToolUseHookInput| -> Result<Option<SyncHookJsonOutput>> {
         let raw = codemap::hooks::run_raw_with_extractors(
             codemap::hooks::HookAgent::Claude,
@@ -1048,6 +1084,9 @@ fn session_start_preserves_hubs_and_mcp_guidance_with_many_manifests() -> Result
     if !ctx.contains("Most depended-on files:")
         || !ctx.contains("Import cycles: 1.")
         || !ctx.contains("repo_map(")
+        || !ctx.contains("coverage_complete")
+        || !ctx.contains("selection_complete")
+        || !ctx.contains("changed_not_indexed")
         || !ctx.contains("more manifests")
     {
         bail!("SessionStart missing expected sections: {ctx}");

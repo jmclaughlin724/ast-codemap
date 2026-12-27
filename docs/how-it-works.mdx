@@ -37,18 +37,18 @@ Every stage in `ast-codemap` is built to give coding agents high-signal reposito
 
 ## Incremental sync pipeline
 
-Before reading from SQLite, every query runs `inventory::sync` in six stages:
+Before serving a live query, `inventory::sync` compares the work tree with a snapshot of the SQLite index:
 
 <VisualPipelineChart />
 
-1. **Work-tree walk (`ignore`):** Walks the configured work tree respecting `.gitignore`, `.codemap.toml` `exclude` globs, and—inside Git—`.git/info/exclude` and global git excludes. Records `(mtime_ns, size)` for every non-ignored file, storing non-AST files (docs, configs, `.sql`, assets) as metadata-only rows (`lang = NULL`) without reading file contents, and reads `.gitattributes` `linguist-generated` and `linguist-vendored` flags via `gix` when Git exists.
-2. **`stat` short-circuit:** Skips reading any file whose `(mtime_ns, size)` matches the stored SQLite row. On `grafana/grafana` (18,472 indexed files / 25,920 tracked), an unchanged resync takes <MicroMedian name="index/resync_unchanged" digits={1} /> (Criterion median).
-3. **Content hashing (`blake3`):** When metadata changes on an AST-supported file (for example after `git checkout` or `touch`), `codemap` hashes the file with `blake3`. If the digest matches the stored hash, it updates only `(mtime_ns, size)` and skips re-parsing.
+1. **Discover files.** Walk the configured tree with `ignore`, respecting project exclusions, inherited and local ignore files, Git repository excludes and global patterns. An incomplete walk or invalid ignore input stops publication. Non-source files have metadata-only rows (`lang = NULL`).
+2. **Verify contents.** Hash source files with BLAKE3 even if `(mtime_ns, size)` matches the previous scan. Fingerprint the contents of manifests, recognized resolver and test configuration files, and attribute inputs separately.
+3. **Reuse extraction.** On incremental sync, a matching source digest and extractor identity allow reuse of stored facts. A timestamp-only change updates the file metadata. A fully unchanged sync reads totals from its snapshot without opening a write transaction.
 4. **Parallel Abstract Syntax Tree (AST) extraction (`rayon`):** Parses changed or new source files in parallel across CPU cores to extract declarations, skeletons, and raw import items.
 5. **Cross-file resolution:**
-   - **TypeScript and JavaScript (`relink_js`):** When files change paths or `tsconfig*.json` changes, `codemap` clears `oxc_resolver`'s cache and re-resolves affected importers so new targets resolve immediately and deleted targets surface as unresolved.
+   - **TypeScript and JavaScript (`JsRelink`):** When files change paths or `tsconfig*.json` changes, `codemap` clears `oxc_resolver`'s cache and re-resolves affected importers so new targets resolve immediately and deleted targets surface as unresolved.
    - **Rust, Python, and Go:** Resolves across the full file table with `resolve::rust`, `resolve::python`, and `resolve::go`, linking file embeds (`include_str!`, `sqlx::query_file*!`, `//go:embed`) to any tracked file, including `.sql` files.
-6. **Transactional SQLite writes:** Writes updated files, symbols, skeletons, and raw imports in one WAL-mode `BEGIN IMMEDIATE` transaction. Each cross-file pass then rewrites its edges in its own `IMMEDIATE` transaction so concurrent writers never interleave.
+6. **Publish atomically.** Recheck the prepared inputs after acquiring the SQLite writer. Commit files, symbols, edges and pending findings together. `index --full` includes the replacement Git history in that transaction and retains independent hook state. An error rolls back publication. The filesystem is not locked: if a change invalidates preparation, retry the operation.
 
 ## Language extractors and module resolvers [#language-extractors-and-module-resolvers]
 

@@ -84,7 +84,7 @@ Inspect the full per-task token decomposition (uncached input, prompt-cache read
 ## Engine microbenchmarks
 
 :::note[MCP queries skip process startup]
-Inside a running Claude Code, Codex, Antigravity, or Hermes session, `codemap mcp` stays resident over stdio, so a query pays no subprocess startup and keeps parsers warm in memory. Each query first runs the incremental `stat` sync, which takes <MicroMedian name="index/resync_unchanged" digits={1} /> on an unchanged `grafana/grafana` work tree (`index/resync_unchanged`).
+Inside a running Claude Code, Codex, Antigravity, or Hermes session, `codemap mcp` stays resident over stdio, so a query pays no subprocess startup and keeps parsers warm in memory. The recorded <MicroMedian name="index/resync_unchanged" digits={1} /> median on unchanged `grafana/grafana` (`index/resync_unchanged`) measured the earlier metadata fast path. It does not measure the current content verification pass.
 :::
 
 <Expandable title="View itemized Criterion microbenchmark table (medians)">

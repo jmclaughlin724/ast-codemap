@@ -13,6 +13,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  MARKETPLACE: ${{ github.ref == 'refs/heads/master' && github.repository || github.workspace }}
+
 jobs:
   claude-marketplace:
     name: Claude Code marketplace install (macOS)
@@ -22,6 +25,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Setup Node
         uses: actions/setup-node@v7.2.0
@@ -30,23 +34,56 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Install the plugin from the marketplace into an empty home and call a tool
+      - name: Install Claude Code plugin in a fresh home and exercise the prior release upgrade on master
         shell: bash
-        env:
-          REF: ${{ github.head_ref }}
-          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         run: |
           sdk_claude=$(node -p "require('node:path').dirname(require.resolve('@anthropic-ai/claude-agent-sdk-' + process.platform + '-' + process.arch + '/package.json'))")
           export PATH="${sdk_claude:?missing SDK binary directory}:$PATH"
           export HOME="$RUNNER_TEMP/home"
           mkdir -p "$HOME"
           claude --version
-          claude plugin marketplace add "$REPO${REF:+#$REF}"
+          claude plugin marketplace add "$MARKETPLACE"
           claude plugin install ast-codemap@ast-codemap
           claude plugin list --json > "$RUNNER_TEMP/plugins.json"
-          plugin_root=$(jq -er '.[] | select(.id == "ast-codemap@ast-codemap").installPath' "$RUNNER_TEMP/plugins.json")
-          version=$(jq -er '.version | strings | select(length > 0)' "${plugin_root:?missing plugin root}/.claude-plugin/plugin.json")
-          echo "installed at $plugin_root, version $version"
+          if [[ "$GITHUB_REF" = refs/heads/master ]]; then
+            catalog=.claude-plugin/marketplace.json
+            sha=$(jq -er '.plugins[0].source.sha' "$catalog")
+            previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$sha^")
+            export HOME="$RUNNER_TEMP/upgrade"
+            mkdir -p "$HOME/catalog"
+            git archive "$previous" "$catalog" claude/ast-codemap | tar -xf - -C "$HOME/catalog"
+            if jq -e '.plugins[0].source | type == "object"' "$HOME/catalog/$catalog"; then
+              git show "$sha:$catalog" > "$HOME/catalog/$catalog"
+            fi
+            claude plugin marketplace add "$HOME/catalog"
+            claude plugin install ast-codemap@ast-codemap
+            claude plugin list --json | jq -e --arg tag "$previous" '
+              [.[] | select(.id == "ast-codemap@ast-codemap") | "v" + .version] == [$tag]'
+            cp "$catalog" "$HOME/catalog/$catalog"
+            claude plugin marketplace update ast-codemap
+            claude plugin update ast-codemap@ast-codemap
+            claude plugin list --json > "$RUNNER_TEMP/upgraded.json"
+          fi
+      - &verify-installed
+        name: Verify installed payload and execute the released binary through MCP
+        shell: bash
+        run: |
+          case "$GITHUB_JOB" in
+            claude-marketplace) catalog=.claude-plugin/marketplace.json; manifest=.claude-plugin/plugin.json ;;
+            codex-marketplace) catalog=.agents/plugins/marketplace.json; manifest=plugin.json ;;
+            *) exit 1 ;;
+          esac
+          tag=$(jq -er '.plugins[0].source.ref | strings' "$catalog")
+          sha=$(jq -er '.plugins[0].source.sha | strings' "$catalog")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse --verify "refs/tags/$tag^{commit}")" = "$sha"
+          test -z "${CODEMAP_BIN:-}"
+          if command -v codemap; then exit 1; fi
+          archive=codemap-aarch64-apple-darwin.tar.gz
+          digest=$(awk -v name="/$tag/$archive\"" '$1 == "url" && index($2, name) { getline; print $2 }' Formula/ast-codemap.rb)
+          reference="$RUNNER_TEMP/$archive"
+          curl -fsSL --max-time 60 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/$archive" -o "$reference"
+          test "\"$(shasum -a 256 < "$reference" | cut -d' ' -f1)\"" = "$digest"
           fixture="$RUNNER_TEMP/fixture"
           mkdir -p "$fixture/src"
           printf 'export const b = 1;\n' > "$fixture/src/b.ts"
@@ -54,10 +91,23 @@ jobs:
           git -C "$fixture" init -q
           git -C "$fixture" -c user.name=ci -c user.email=ci@example.invalid add -A
           git -C "$fixture" -c user.name=ci -c user.email=ci@example.invalid commit -q -m fixture
-          (cd "$fixture" && "$plugin_root/scripts/codemap" init)
-          npx --no-install mcp-inspector --cli "$plugin_root/scripts/codemap" mcp \
-            --method tools/call --tool-name file_context --tool-arg repo="$fixture" path=src/b.ts > "$RUNNER_TEMP/call.json"
-          jq -e '.isError != true and .structuredContent.path == "src/b.ts" and .structuredContent.direct_dependents == 1' "$RUNNER_TEMP/call.json"
+          for installation in "$RUNNER_TEMP/plugins.json" "$RUNNER_TEMP/upgraded.json"; do
+            if [[ "$installation" = */upgraded.json && ( "$GITHUB_JOB" != claude-marketplace || "$GITHUB_REF" != refs/heads/master ) ]]; then continue; fi
+            plugin_root=$(jq -er --arg tag "$tag" '
+              if type == "array" then [.[] | select(.id == "ast-codemap@ast-codemap" and .enabled)] | select(length == 1) | .[0] else . end |
+              select(("v" + .version) == $tag) | (.readFromFolder // .installPath // .installedPath) | strings | select(length > 0)' "$installation")
+            for file in "$manifest" scripts/codemap hooks/hooks.json skills/ast-codemap/SKILL.md; do
+              git show "$sha:${GITHUB_JOB%-marketplace}/ast-codemap/$file" | cmp - "$plugin_root/$file"
+            done
+            PLUGIN_DATA=$(mktemp -d)
+            export PLUGIN_DATA
+            test "$("$plugin_root/scripts/codemap" --version)" = "codemap ${tag#v}"
+            tar -xOzf "$reference" codemap-aarch64-apple-darwin/codemap | cmp - "$PLUGIN_DATA/bin/$tag/codemap"
+            if [[ ! -e "$fixture/.codemap.toml" ]]; then (cd "$fixture" && "$plugin_root/scripts/codemap" init); fi
+            npx --no-install mcp-inspector --cli "$plugin_root/scripts/codemap" mcp \
+              --method tools/call --tool-name file_context --tool-arg repo="$fixture" path=src/b.ts > "$RUNNER_TEMP/call.json"
+            jq -e '.isError != true and .structuredContent.path == "src/b.ts" and .structuredContent.direct_dependents == 1' "$RUNNER_TEMP/call.json"
+          done
 
   codex-marketplace:
     name: Codex marketplace install (macOS)
@@ -67,6 +117,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Setup Node
         uses: actions/setup-node@v7.2.0
@@ -77,13 +128,10 @@ jobs:
         run: npm ci
       - name: Install the plugin from the marketplace into an empty home
         shell: bash
-        env:
-          REF: ${{ github.head_ref }}
-          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         run: |
           export CODEX_HOME="$RUNNER_TEMP/codex"
           mkdir -p "$CODEX_HOME"
           npx --no-install codex --version
-          npx --no-install codex plugin marketplace add "$REPO" ${REF:+--ref "$REF"}
-          npx --no-install codex plugin add ast-codemap@ast-codemap --json > "$RUNNER_TEMP/codex.json"
-          test "v$(jq -er .version "$RUNNER_TEMP/codex.json")" = "$(jq -er '.plugins[0].source.ref' .agents/plugins/marketplace.json)"
+          npx --no-install codex plugin marketplace add "$MARKETPLACE"
+          npx --no-install codex plugin add ast-codemap@ast-codemap --json > "$RUNNER_TEMP/plugins.json"
+      - *verify-installed
