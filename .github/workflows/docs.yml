@@ -2,6 +2,19 @@ name: Deploy docs to Pages
 
 on:
   workflow_dispatch: # Also dispatched by release.yml after publication
+    inputs:
+      release_tag:
+        description: Published tag (leave all four fields blank for a docs fix on master)
+        type: string
+      release_sha:
+        description: Commit of the published tag
+        type: string
+      release_run_id:
+        description: Originating Release workflow run ID
+        type: string
+      release_attempt:
+        description: Originating Release workflow attempt
+        type: string
 
 permissions: {} # Granted per job below
 
@@ -19,13 +32,69 @@ jobs:
     timeout-minutes: 30
     runs-on: macos-latest
     permissions:
+      actions: read # Bind release-triggered deployments to the originating workflow attempt
       contents: read # Checkout docs sources for static site build
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - &verify-release
+        name: Verify the published release and attempt
+        if: inputs.release_tag || inputs.release_sha || inputs.release_run_id || inputs.release_attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          SHA: ${{ inputs.release_sha }}
+          RUN_ID: ${{ inputs.release_run_id }}
+          ATTEMPT: ${{ inputs.release_attempt }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/master
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+
+          # A partial rerun retains successful publishers from earlier attempts.
+          gh api --paginate --slurp "$run/jobs?filter=all&per_page=100" |
+            jq -e --argjson attempt "$ATTEMPT" '
+              .[0].total_count as $total | [.[].jobs[]] as $jobs |
+              ($jobs | length) == $total and
+              all("Publish GitHub release", "Publish to crates.io", "Publish to MCP Registry";
+                . as $name | [$jobs[] | select(.name == $name)] |
+                length > 0 and all(.[]; (.run_id | tostring) == env.RUN_ID and .head_sha == env.SHA and
+                  (.run_attempt | type) == "number" and .run_attempt >= 1 and .run_attempt <= $attempt) and
+                (group_by(.run_attempt) | last | map(.conclusion)) == ["success"])'
+
+          # Read the remote tag (peeling annotated tags), not a cached checkout ref.
+          ref="refs/tags/$TAG"
+          commit=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$ref" "$ref^{}" |
+            awk -v ref="$ref" '$2 == ref {tag=$1} $2 == ref "^{}" {peeled=$1}
+              END {if (!tag) exit 1; print (peeled ? peeled : tag)}')
+          test "$commit" = "$SHA"
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          test "$latest" = "$TAG"
+          gh api "$run" | jq -e '
+            .event == "push" and .path == ".github/workflows/release.yml" and
+            .repository.full_name == env.GITHUB_REPOSITORY and .head_sha == env.SHA and
+            (.id | tostring) == env.RUN_ID and (.run_attempt | tostring) == env.ATTEMPT'
+      - name: Select the published source or a manual docs fix
+        id: source
+        env:
+          TAG: ${{ inputs.release_tag }}
+          SHA: ${{ inputs.release_sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/master
+          if [[ -n "$TAG" ]]; then
+            test "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" = "$SHA"
+            git merge-base --is-ancestor "$SHA" "$GITHUB_SHA"
+            git checkout --detach "$SHA"
+          fi
+          version=$(jq -er '.version | strings | select(length > 0)' plugin.json)
+          test "${TAG:-v$version}" = "v$version"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
       - name: Setup Node
         uses: actions/setup-node@v7.2.0
         with:
@@ -52,9 +121,20 @@ jobs:
     name: Deploy
     timeout-minutes: 15
     permissions:
+      actions: read # Recheck the release attempt after build and environment approval
+      contents: read # Do not deploy a superseded release
       pages: write # Deploy built artifact to GitHub Pages
       id-token: write # Authenticate GitHub Pages deployment via OIDC
     steps:
+      - name: Confirm a manual docs fix still matches the latest release
+        if: inputs.release_tag == ''
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          test "$latest" = "$TAG"
+      - *verify-release
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5.0.1

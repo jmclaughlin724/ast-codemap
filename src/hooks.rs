@@ -19,7 +19,7 @@ use serde::de::DeserializeOwned;
 
 use crate::{
     generated::antigravity_hooks::AntigravityEditFileEdit,
-    inventory::Extractors,
+    lang::Extractors,
     repo::{CONFIG_FILE, LOCAL_CONFIG_FILE, MissingConfig, Repo},
     store::Store,
 };
@@ -249,6 +249,13 @@ pub(crate) fn context_window(session_id: &str, agent_id: Option<&str>) -> String
     }
 }
 
+fn clear_compacted_window(store: &mut Store, context: &str) -> Result<()> {
+    store.write(|tx| {
+        tx.execute("DELETE FROM hook_seen WHERE session_id = ?1", [context])?;
+        Ok(())
+    })
+}
+
 pub(crate) fn clear_hook_seen(store: &mut Store, context: &str) -> Result<()> {
     store.write(|tx| {
         tx.execute(
@@ -467,7 +474,13 @@ mod tests {
                 let art_w = art.clone();
                 s.spawn(move || -> Result<()> {
                     for i in 0..per_writer {
-                        queue_diagnostic(Some(&art_w), Some("c"), None, &format!("w{w}-i{i}"))?;
+                        queue_diagnostic(
+                            Some(&art_w),
+                            Some("c"),
+                            None,
+                            None,
+                            &format!("w{w}-i{i}"),
+                        )?;
                     }
                     Ok(())
                 });
@@ -476,7 +489,7 @@ mod tests {
             let drainer = s.spawn(move || -> Result<Vec<String>> {
                 let mut seen = Vec::new();
                 for _ in 0..50 {
-                    if let Some(chunk) = drain_diagnostics(None, Some(&art_r), Some("c"))? {
+                    if let Some(chunk) = drain_diagnostics(None, &[], Some(&art_r), Some("c"))? {
                         seen.extend(chunk.lines().map(str::to_string));
                     }
                     std::thread::yield_now();
@@ -490,7 +503,7 @@ mod tests {
             Ok(())
         })?;
         let mut collected = rx.recv()?;
-        if let Some(rest) = drain_diagnostics(None, Some(&art), Some("c"))? {
+        if let Some(rest) = drain_diagnostics(None, &[], Some(&art), Some("c"))? {
             collected.extend(rest.lines().map(str::to_string));
         }
         let unique: std::collections::BTreeSet<String> = collected.iter().cloned().collect();
@@ -709,12 +722,12 @@ mod tests {
             .path()
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("artifact dir not utf-8"))?;
-        queue_diagnostic(Some(art_str), Some("conv-q"), None, "queued note")?;
-        let drained = drain_diagnostics(Some(&deleted), Some(art_str), Some("conv-q"))?;
+        queue_diagnostic(Some(art_str), Some("conv-q"), None, None, "queued note")?;
+        let drained = drain_diagnostics(Some(&deleted), &[], Some(art_str), Some("conv-q"))?;
         if drained.as_deref() != Some("queued note") {
             bail!("scratch drain failed with deleted cwd: {drained:?}");
         }
-        if drain_diagnostics(Some(&deleted), Some(art_str), Some("conv-q"))?.is_some() {
+        if drain_diagnostics(Some(&deleted), &[], Some(art_str), Some("conv-q"))?.is_some() {
             bail!("second scratch drain must be empty");
         }
 
@@ -897,6 +910,57 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn powershell_removal_modifiers_preserve_survivors() -> Result<()> {
+        for cmd in [
+            "Remove-Item -Path caller.ts -WhatIf",
+            "Rename-Item -Path caller.ts -NewName next.ts -WhatIf",
+        ] {
+            let plan = powershell_write_analysis("/r", cmd)?;
+            assert!(
+                plan.removed_paths.is_empty() && plan.proposed_contents.is_empty(),
+                "{cmd}"
+            );
+            assert!(plan.problems.is_empty(), "{cmd}");
+        }
+        for flag in ["-Include", "-Exclude", "-Filter", "-Stream"] {
+            let cmd = format!("Remove-Item -Path caller.ts {flag} pattern");
+            let plan = powershell_write_analysis("/r", &cmd)?;
+            assert!(
+                plan.removed_paths.is_empty() && !plan.problems.is_empty(),
+                "{cmd}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn shell_removals_observe_ordered_writes_and_moves() -> Result<()> {
+        let old = PathBuf::from("/r/src/old.ts");
+        let new = PathBuf::from("/r/src/new.ts");
+        for cmd in [
+            "printf body > src/old.ts && mv src/old.ts src/new.ts",
+            "printf body > src/old.ts && git mv -- src/old.ts src/new.ts",
+            r#"node -e "fs.writeFileSync('src/old.ts','body'); fs.renameSync('src/old.ts','src/new.ts')""#,
+            r#"python3 -c "Path('src/old.ts').write_text('body'); Path('src/old.ts').rename('src/new.ts')""#,
+        ] {
+            let change = shell_write_analysis("/r", cmd)?;
+            assert_eq!(change.removed_paths, std::slice::from_ref(&old), "{cmd}");
+            assert_eq!(
+                change.proposed_contents,
+                [(new.clone(), "body".to_owned())],
+                "{cmd}"
+            );
+        }
+        let ps = powershell_write_analysis(
+            "/r",
+            "Set-Content -Path src/old.ts -Value 'body'; Remove-Item -Path src/old.ts",
+        )?;
+        assert_eq!(ps.removed_paths, [old]);
+        assert!(ps.proposed_contents.is_empty());
         Ok(())
     }
 

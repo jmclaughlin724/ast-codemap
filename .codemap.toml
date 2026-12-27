@@ -3,8 +3,30 @@ exclude = []
 
 [[boundaries]]
 name = "core-no-interfaces"
-from = ["src/lang/**", "src/resolve/**", "src/store.rs", "src/graph.rs"]
+from = [
+  "src/facts.rs",
+  "src/analysis.rs",
+  "src/analysis/**",
+  "src/lang.rs",
+  "src/lang/**",
+  "src/resolve/**",
+  "src/store.rs",
+  "src/graph.rs",
+  "src/inventory.rs",
+  "src/inventory/**",
+]
 deny = ["src/cli.rs", "src/mcp.rs", "src/lsp.rs", "src/hooks.rs", "src/hooks/**", "src/main.rs"]
+
+[[boundaries]]
+name = "extractors-no-orchestration"
+from = ["src/facts.rs", "src/lang.rs", "src/lang/**", "src/resolve/**"]
+deny = [
+  "src/analysis.rs",
+  "src/analysis/**",
+  "src/inventory.rs",
+  "src/inventory/**",
+  "src/store.rs",
+]
 
 [[boundaries]]
 name = "hooks-core-no-adapters"

@@ -5,7 +5,7 @@ use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator}
 use tree_sitter_tags::{TagsConfiguration, TagsContext};
 
 use crate::{
-    inventory::{
+    facts::{
         BodySyntax, Extracted, GoItem, ImportBinding, Indirection, IndirectionKind, Lines,
         ParseError, PythonItem, RustInlineMod, RustItem, RustItemKind, Symbol, SymbolKind,
     },
@@ -670,9 +670,9 @@ pub fn extract(
         unparsed_reason: None,
         parse_errors: syntax_errors(root, &lines),
         bindings: if lang == Lang::Rust {
-            crate::inventory::cohesion::Bindings::Rust { public_functions }
+            crate::facts::Bindings::Rust { public_functions }
         } else {
-            crate::inventory::cohesion::Bindings::SyntaxOnly
+            crate::facts::Bindings::SyntaxOnly
         },
         callable_variables: std::collections::BTreeSet::new(),
         has_tests,
@@ -1383,7 +1383,7 @@ mod tests {
     use anyhow::Result;
 
     use super::{Configs, Worker, extract};
-    use crate::inventory::{Extracted, RustInlineMod, RustItem, RustItemKind};
+    use crate::facts::{Extracted, RustInlineMod, RustItem, RustItemKind};
     use crate::repo::Lang;
     use anyhow::bail;
 

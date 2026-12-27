@@ -14,8 +14,7 @@ use codemap::{
     hooks::Action,
 };
 
-pub const EDITED_FILE: &str =
-    "public/app/features/alerting/unified/gma-rule-list/rule-row/FolderPath.tsx";
+use crate::batch::EDITED_FILE;
 
 pub struct HookInputs {
     session_start: String,

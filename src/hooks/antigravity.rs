@@ -16,7 +16,7 @@ use crate::{
         AntigravitySystemMessage,
     },
     history,
-    inventory::Extractors,
+    lang::Extractors,
     project,
     repo::{Config, Repo},
     store::{Store, get_meta},
@@ -25,10 +25,9 @@ use crate::{
 use super::{
     Action, CONTEXT_LIMIT, Configured, HookAgent,
     antigravity_queue::{
-        AntigravityPreInvocationState, WorkspaceResolution, antigravity_pending_file,
-        antigravity_pre_invocation_file, drain_diagnostics, load_pre_invocation_state,
-        queue_diagnostic, queue_hook_error, resolve_antigravity_workspace,
-        save_pre_invocation_state,
+        AntigravityPreInvocationState, WorkspaceResolution, antigravity_pre_invocation_file,
+        drain_diagnostics, load_pre_invocation_state, queue_diagnostic, queue_hook_error,
+        resolve_antigravity_workspace, save_pre_invocation_state,
     },
     bounded_text, clear_hook_seen, configured, is_config_file, parse,
     policy::{
@@ -266,6 +265,7 @@ fn antigravity_pre_invocation(raw: &str, ex: &Extractors) -> Result<Option<Strin
     let resolution = resolve_antigravity_workspace(&input.cwd, &input.workspace_paths)?;
     let queued = drain_diagnostics(
         resolution.active_cwd(),
+        &input.workspace_paths,
         input.artifact_directory_path.as_deref(),
         input.conversation_id.as_deref(),
     )?;
@@ -580,7 +580,13 @@ fn evaluate_configured_pre_edit(
                 return Ok(deny_output(full_reason));
             }
             if let Some(note) = outcome.context {
-                queue_diagnostic(artifact_dir, conversation_id, Some(&mut store), &note)?;
+                queue_diagnostic(
+                    artifact_dir,
+                    conversation_id,
+                    Some(&repo.root),
+                    Some(&mut store),
+                    &note,
+                )?;
             }
             Ok(allow_output())
         }
@@ -637,6 +643,7 @@ fn antigravity_pre_edit(raw: &str, ex: &Extractors) -> Result<AntigravityPreTool
                     queue_diagnostic(
                         input.artifact_directory_path.as_deref(),
                         input.conversation_id.as_deref(),
+                        Some(&repo.root),
                         Some(&mut store),
                         &note,
                     )?;
@@ -802,6 +809,7 @@ fn antigravity_pre_edit(raw: &str, ex: &Extractors) -> Result<AntigravityPreTool
             queue_diagnostic(
                 input.artifact_directory_path.as_deref(),
                 input.conversation_id.as_deref(),
+                Some(&repo.root),
                 Some(&mut store),
                 &note,
             )?;
@@ -887,17 +895,21 @@ fn antigravity_post_edit(raw: &str, ex: &Extractors) -> Result<Option<String>> {
             &format!("codemap configuration error: {message}"),
             CONTEXT_LIMIT,
         );
-        let mut store =
-            if antigravity_pending_file(input.artifact_directory_path.as_deref()).is_some() {
-                None
-            } else {
-                crate::repo::discover_writable_db(dir)?
-                    .map(|db_path| Store::open(&db_path))
-                    .transpose()?
-            };
+        let mut store = if input
+            .artifact_directory_path
+            .as_deref()
+            .is_some_and(|s| !s.is_empty())
+        {
+            None
+        } else {
+            crate::repo::discover_writable_db(dir)?
+                .map(|db_path| Store::open(&db_path))
+                .transpose()?
+        };
         queue_diagnostic(
             input.artifact_directory_path.as_deref(),
             input.conversation_id.as_deref(),
+            Some(dir),
             store.as_mut(),
             &text,
         )?;
@@ -926,6 +938,7 @@ fn antigravity_post_edit(raw: &str, ex: &Extractors) -> Result<Option<String>> {
             queue_diagnostic(
                 input.artifact_directory_path.as_deref(),
                 input.conversation_id.as_deref(),
+                Some(&repo.root),
                 Some(&mut store),
                 &text,
             )?;
@@ -945,6 +958,7 @@ fn antigravity_post_invocation(raw: &str) -> Result<Option<String>> {
     let resolution = resolve_antigravity_workspace(&input.cwd, &input.workspace_paths)?;
     drain_diagnostics(
         resolution.active_cwd(),
+        &input.workspace_paths,
         input.artifact_directory_path.as_deref(),
         input.conversation_id.as_deref(),
     )

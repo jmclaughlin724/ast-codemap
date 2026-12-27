@@ -7,8 +7,8 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use codemap::{
     cli::{Cli, Command},
-    history, hooks,
-    inventory::{self, Extractors},
+    history, hooks, inventory,
+    lang::Extractors,
     lsp, mcp,
     render::{self, Ctx},
     repo::{self, Repo},
@@ -104,18 +104,17 @@ fn run() -> Result<()> {
     repo.query_cursor = cli.cursor;
     let mut store = Store::open(&repo.db_path)?;
     let extractors = Extractors::new()?;
-    if let Command::Index { full: true } = cli.command {
-        inventory::reset(&mut store)?;
-    }
-    let (index, _) = inventory::sync(&repo, &mut store, &extractors)?;
-    let needs_history = matches!(
-        cli.command,
-        Command::Index { .. } | Command::Context { .. } | Command::Owners { .. }
-    );
-    let history = if needs_history {
-        history::update(&repo, &mut store)?
+    let (index, history) = if let Command::Index { full: true } = cli.command {
+        inventory::rebuild(&repo, &mut store, &extractors)?
     } else {
-        history::HistoryReport::default()
+        let (index, _) = inventory::sync(&repo, &mut store, &extractors)?;
+        let history = match cli.command {
+            Command::Index { .. } | Command::Context { .. } | Command::Owners { .. } => {
+                history::update(&repo, &mut store)?
+            }
+            _ => history::HistoryReport::default(),
+        };
+        (index, history)
     };
     let _snapshot = if matches!(cli.command, Command::Index { .. }) {
         None
@@ -186,7 +185,11 @@ fn run() -> Result<()> {
             &render::diagnostics(&ctx, None, path_prefix.as_deref(), max_chars)?,
         ),
         Command::Project { max_chars } => emit(json, &render::project_info(&ctx, max_chars)?),
-        Command::Check { stdin_json, paths } => {
+        Command::Check {
+            stdin_json,
+            base,
+            paths,
+        } => {
             let proposed: Vec<hooks::policy::ProposedFileArg> = if stdin_json {
                 let mut raw = String::new();
                 io::stdin()
@@ -202,8 +205,14 @@ fn run() -> Result<()> {
             } else {
                 Vec::new()
             };
-            let report =
-                hooks::policy::check_edits_report(&repo, &store, &extractors, proposed, &paths)?;
+            let report = hooks::policy::check_edits_report(
+                &repo,
+                &store,
+                &extractors,
+                proposed,
+                &paths,
+                base.as_deref(),
+            )?;
             emit(json, &report)?;
             if !report.ok {
                 return Err(CheckFailed.into());

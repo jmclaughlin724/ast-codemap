@@ -1,3 +1,4 @@
+mod batch;
 mod hook_inputs;
 mod support;
 
@@ -11,14 +12,8 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use codemap::{
-    generated::claude_code_hooks::{PreToolUseHookInput, PreToolUseHookInputHookEventName},
-    graph::Graph,
-    history,
-    hooks::Action,
-    inventory::{self, Extractors},
-    owners::CodeOwners,
-    repo::Repo,
-    store::Store,
+    graph::Graph, history, hooks::Action, inventory, lang::Extractors, owners::CodeOwners,
+    repo::Repo, store::Store,
 };
 use criterion::{BenchmarkGroup, Criterion, measurement::WallTime};
 
@@ -110,8 +105,11 @@ fn index(c: &mut Criterion, dir: &Path) -> Result<()> {
         .sample_size(10)
         .measurement_time(Duration::from_secs(30));
     bench_steps(&mut group, "first_sync", || {
-        inventory::reset(&mut store)?;
-        timed(|| inventory::sync(&repo, &mut store, &ex))
+        let temp = tempfile::tempdir()?;
+        let mut fresh = work_tree(dir)?;
+        fresh.db_path = temp.path().join("index.sqlite3");
+        let mut empty = Store::open(&fresh.db_path)?;
+        timed(|| inventory::sync(&fresh, &mut empty, &ex))
     })?;
     inventory::sync(&repo, &mut store, &ex)?;
     bench_steps(&mut group, "resync_unchanged", || {
@@ -127,11 +125,11 @@ fn index(c: &mut Criterion, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn hook(action: &str, input: &str) -> Result<()> {
+fn hook(action: &str, input: &str) -> Result<Vec<u8>> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_codemap"))
         .args(["hook", action])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
         .context("spawning codemap")?;
@@ -141,40 +139,11 @@ fn hook(action: &str, input: &str) -> Result<()> {
         .context("codemap has no stdin pipe")?
         .write_all(input.as_bytes())
         .context("writing the hook input")?;
-    let status = child.wait().context("waiting for codemap")?;
-    if !status.success() {
-        bail!("codemap hook {action} failed with {status}");
+    let output = child.wait_with_output().context("waiting for codemap")?;
+    if !output.status.success() {
+        bail!("codemap hook {action} failed with {}", output.status);
     }
-    Ok(())
-}
-
-fn batch_pre_edit_payload(corpus: &Path, session_id: &str) -> Result<String> {
-    let cwd = dunce::canonicalize(corpus)
-        .context("resolving the corpus path")?
-        .display()
-        .to_string();
-    Ok(serde_json::to_string(&PreToolUseHookInput {
-        agent_id: None,
-        agent_type: None,
-        context_window: None,
-        cwd,
-        effort: None,
-        hook_event_name: PreToolUseHookInputHookEventName::PreToolUse,
-        mcp_server: None,
-        model: None,
-        permission_mode: None,
-        prompt_id: None,
-        session_id: session_id.to_string(),
-        tool_input: serde_json::json!({
-            "files": [
-                { "path": hook_inputs::EDITED_FILE, "content": "export const benchOne = 1;\n" },
-                { "path": "public/app/features/alerting/unified/gma-rule-list/rule-row/BenchTwo.ts", "content": "export const benchTwo = 2;\n" }
-            ]
-        }),
-        tool_name: "mcp__oxcgen__oxcgen_publish".to_string(),
-        tool_use_id: "u-batch".to_string(),
-        transcript_path: "/t".to_string(),
-    })?)
+    Ok(output.stdout)
 }
 
 fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
@@ -202,26 +171,34 @@ fn hooks(c: &mut Criterion, corpus: &Path) -> Result<()> {
     bench_steps(&mut group, "pre_edit_repeat", || {
         timed(|| hook("pre-edit", &pre_edit))
     })?;
-    let pre_edit_batch = batch_pre_edit_payload(corpus, "bench-batch")?;
+    let pre_edit_batch = batch::checked_payload(corpus, |input| hook("pre-edit", input))?;
     bench_steps(&mut group, "pre_edit_batch", || {
-        timed(|| hook("pre-edit", &pre_edit_batch))
+        let start = Instant::now();
+        let output = hook("pre-edit", &pre_edit_batch)?;
+        let elapsed = start.elapsed();
+        if let Some(reason) = batch::denial(&output)? {
+            bail!("benchmark batch denied: {reason}");
+        }
+        Ok(elapsed)
     })?;
     bench_steps(&mut group, "post_edit_unchanged", || {
         timed(|| hook("post-edit", &post_edit))
     })?;
     group.finish();
-    hook("session-end", &session_end)
+    hook("session-end", &session_end)?;
+    Ok(())
 }
 
 fn history_bench(c: &mut Criterion) -> Result<()> {
-    let repo = work_tree(&support::history_fixture()?)?;
-    let mut store = Store::open(&repo.db_path)?;
+    let mut repo = work_tree(&support::history_fixture()?)?;
     let mut group = c.benchmark_group("history");
     group.sample_size(10);
     let name = format!("full_{}_commits", support::HISTORY_COMMITS);
     bench_steps(&mut group, &name, || {
-        inventory::reset(&mut store)?;
-        timed(|| history::update(&repo, &mut store))
+        let temp = tempfile::tempdir()?;
+        repo.db_path = temp.path().join("history.sqlite3");
+        let mut empty = Store::open(&repo.db_path)?;
+        timed(|| history::update(&repo, &mut empty))
     })?;
     group.finish();
     Ok(())

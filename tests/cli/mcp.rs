@@ -8,6 +8,7 @@ use crate::support::mcp::mcp_init_request;
 use crate::support::mcp::mcp_initialized_notification;
 use crate::support::mcp::mcp_list_tools_request;
 use crate::support::typescript;
+use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
@@ -60,8 +61,21 @@ fn mcp_server_lists_method_specific_annotations_and_returns_structured_content()
     if init.server_info.title.as_deref() != Some("ast-codemap") {
         bail!("unexpected server_info.title: {:?}", init.server_info.title);
     }
-    if init.instructions.as_deref().unwrap_or_default().len() > 4096 {
+    let instructions = init
+        .instructions
+        .as_deref()
+        .context("missing MCP instructions")?;
+    if instructions.len() > 4096 {
         bail!("instructions exceeded 4096 bytes");
+    }
+    for field in [
+        "coverage_complete",
+        "selection_complete",
+        "changed_not_indexed",
+    ] {
+        if !instructions.contains(field) {
+            bail!("MCP instructions omitted {field}");
+        }
     }
 
     let ServerJsonRpcMessage::Response(JsonRpcResponse {
@@ -614,6 +628,22 @@ fn ordered_publish_rejects_invalid_scope_before_applying_edits() -> Result<()> {
             "Stale source",
         ),
         (
+            serde_json::json!({"artifacts":[{"path":file,"content":"export const query = 2;\n"}],"expected":{(file):null}}),
+            "Stale source",
+        ),
+        (
+            serde_json::json!({"artifacts":[{"path":file,"content":null}],"expected":{(file):"0".repeat(64)}}),
+            "Stale source",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{(file):original},"expectedHashes":{(file):null}}),
+            "expectedHashes",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{(file):original,"src/other.ts":null}}),
+            "Unexpected preimage",
+        ),
+        (
             serde_json::json!({"artifacts":[valid],"expected":{(file):original,"./src/db/query.ts":null}}),
             "Conflicting expected source state",
         ),
@@ -677,6 +707,197 @@ fn ordered_publish_rejects_invalid_scope_before_applying_edits() -> Result<()> {
 }
 
 #[test]
+fn rule_only_proposals_recheck_surviving_callers_and_newly_visible_sources() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write("provider.ts", "export const x = 1;")?;
+    f.write("caller.ts", "import './provider';")?;
+    f.write(".ignore", "hidden.ts\n")?;
+    f.write("hidden.ts", "import './missing';")?;
+    for (rule, extra, error_path) in [
+        ("hidden.ts\nprovider.ts\n", None, Some("caller.ts")),
+        (
+            "hidden.ts\nprovider.ts\n",
+            Some("other.ts"),
+            Some("caller.ts"),
+        ),
+        ("hidden.ts\nprovider.ts\ncaller.ts\n", None, None),
+        ("hidden.ts\nother.ts\n", None, None),
+        ("", None, Some("hidden.ts")),
+    ] {
+        let mut proposal = vec![serde_json::json!({"path":".ignore","content":rule})];
+        if let Some(path) = extra {
+            proposal.push(serde_json::json!({"path":path,"content":"export const fresh = 1;"}));
+        }
+        let result = f.codemap(
+            &["check", "--stdin-json", "--json"],
+            &serde_json::to_string(&proposal)?,
+        )?;
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+        assert_eq!(
+            result.status.success(),
+            error_path.is_none(),
+            "{proposal:?}: {report}"
+        );
+        assert_eq!(report["ok"], error_path.is_none(), "{report}");
+        if let Some(file) = error_path {
+            assert!(
+                report["summary"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(file)),
+                "{report}"
+            );
+        }
+    }
+    let bad = f.codemap(
+        &["check", "--stdin-json", "--json"],
+        r#"[{"path":".ignore","content":"{broken"}]"#,
+    )?;
+    assert!(!bad.status.success());
+    Ok(())
+}
+
+#[test]
+fn inventory_proposals_track_non_code_targets_and_rule_changes() -> Result<()> {
+    use codemap::hooks::policy::ProposedFileArg;
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write("entry.ts", "export const a = 0;")?;
+    let write = |path: &str, content: &str| ProposedFileArg::Write {
+        path: path.into(),
+        content: content.into(),
+    };
+    for (rules, allowed) in [("", true), ("data.json\n", false)] {
+        let proposal = [
+            write("entry.ts", "import './data.json';"),
+            write("data.json", "{}"),
+            write(".ignore", rules),
+        ];
+        let result = f.codemap(
+            &["check", "--stdin-json", "--json"],
+            &serde_json::to_string(&proposal)?,
+        )?;
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+        assert_eq!(report["ok"], allowed, "{report}");
+        assert_eq!(result.status.success(), allowed);
+    }
+    f.write(".ignore", "data.json\n")?;
+    f.write("data.json", "{}")?;
+    let proposal = [
+        write("entry.ts", "import './data.json';"),
+        ProposedFileArg::Delete {
+            path: ".ignore".into(),
+            content: (),
+        },
+    ];
+    let result = f.codemap(
+        &["check", "--stdin-json", "--json"],
+        &serde_json::to_string(&proposal)?,
+    )?;
+    assert!(result.status.success(), "{result:?}");
+    Ok(())
+}
+
+#[test]
+fn inventory_import_eligibility_matches_disk_and_proposals() -> Result<()> {
+    use codemap::hooks::policy::ProposedFileArg;
+    use codemap::mcp::CheckEditsArgs;
+    for (target, ignored, propose_target) in [
+        ("provider.ts", true, false),
+        ("new.ts", true, true),
+        ("new.ts", false, true),
+        ("provider.ts", false, false),
+    ] {
+        let f = Fixture::new()?;
+        f.write("entry.ts", "export const x = 1;\n")?;
+        let provider = "export const y = 2;\n";
+        if !propose_target {
+            f.write(target, provider)?;
+        }
+        if ignored {
+            f.write(".ignore", &format!("{target}\n"))?;
+        }
+        f.init()?;
+        let content = format!("import './{target}';\nexport const x = 1;\n");
+        let mut proposed_files = vec![ProposedFileArg::Write {
+            path: "entry.ts".into(),
+            content: content.clone(),
+        }];
+        if propose_target {
+            proposed_files.push(ProposedFileArg::Write {
+                path: target.into(),
+                content: provider.into(),
+            });
+        }
+        let cli = f.codemap(
+            &["check", "--stdin-json", "--json"],
+            &serde_json::to_string(&proposed_files)?,
+        )?;
+        let report: serde_json::Value = serde_json::from_slice(&cli.stdout)?;
+        if !propose_target {
+            let root = f.root()?;
+            let event = serde_json::json!({
+                "cwd": root, "session_id":"intent", "transcript_path":"/t", "permission_mode":"default",
+                "hook_event_name":"PreToolUse", "tool_name":"Write", "tool_use_id":"write-1",
+                "tool_input":{"file_path":root.join("entry.ts"),"content":content}
+            });
+            let result = f.codemap(&["hook", "pre-edit"], &event.to_string())?;
+            if !result.status.success() {
+                bail!(
+                    "pre-edit failed: {}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+            }
+            let verdict: serde_json::Value = if result.stdout.is_empty() {
+                serde_json::Value::Null
+            } else {
+                serde_json::from_slice(&result.stdout)?
+            };
+            assert_eq!(
+                verdict["hookSpecificOutput"]["permissionDecision"] == "deny",
+                ignored
+            );
+        }
+        let args = CheckEditsArgs {
+            proposed_files,
+            paths: Vec::new(),
+            base: None,
+            repo: None,
+        };
+        let responses = mcp_exchange(
+            &f,
+            &[
+                mcp_init_request(1, "eligibility"),
+                mcp_initialized_notification(),
+                mcp_call_tool_request(
+                    2,
+                    "check_edits",
+                    serde_json::from_value(serde_json::to_value(args)?)?,
+                ),
+            ],
+        )?;
+        assert_eq!(
+            mcp_call_result(&responses[1])?.structured_content.as_ref(),
+            Some(&report)
+        );
+        if propose_target {
+            f.write(target, provider)?;
+        }
+        f.write("entry.ts", &content)?;
+        let disk = f.codemap(&["check", "--json", "entry.ts"], "")?;
+        let actual: serde_json::Value = serde_json::from_slice(&disk.stdout)?;
+        assert_eq!(disk.status.success(), !ignored);
+        assert_eq!(
+            cli.status.success(),
+            disk.status.success(),
+            "{target} ignored={ignored}"
+        );
+        assert_eq!(report["diagnostics"], actual["diagnostics"]);
+    }
+    Ok(())
+}
+
+#[test]
 fn deletion_proposals_share_cli_and_mcp_verdicts_without_disk_changes() -> Result<()> {
     use codemap::hooks::policy::ProposedFileArg;
     use codemap::mcp::CheckEditsArgs;
@@ -688,6 +909,21 @@ fn deletion_proposals_share_cli_and_mcp_verdicts_without_disk_changes() -> Resul
     f.write("caller.ts", caller)?;
     f.init()?;
     let root = f.root()?;
+    if root.join("OLD.ts").try_exists()? {
+        let alias = f.codemap(
+            &["check", "--json", "--stdin-json"],
+            r#"[{"path":"OLD.ts","content":null}]"#,
+        )?;
+        assert!(
+            !alias.status.success(),
+            "an alternate spelling cannot hide a surviving caller"
+        );
+        let duplicate = f.codemap(
+            &["check", "--json", "--stdin-json"],
+            r#"[{"path":"old.ts","content":""},{"path":"OLD.ts","content":""}]"#,
+        )?;
+        assert!(!duplicate.status.success(), "two names refer to one entry");
+    }
     for (destination, update, expected) in [
         (None, false, false),
         (Some("new.ts"), false, false),
@@ -723,6 +959,7 @@ fn deletion_proposals_share_cli_and_mcp_verdicts_without_disk_changes() -> Resul
         let args = CheckEditsArgs {
             proposed_files,
             paths: Vec::new(),
+            base: None,
             repo: None,
         };
         let responses = mcp_exchange(

@@ -13,6 +13,81 @@ use codemap::render::SymbolHits;
 use std::process::Command;
 
 #[test]
+fn cargo_target_membership_refreshes_across_restarts() -> Result<()> {
+    use codemap::render::ProjectInfo;
+    let f = Fixture::new()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = 'auto'\nversion = '0.1.0'\nedition = '2024'\n",
+    )?;
+    f.init()?;
+    let project = || f.json::<ProjectInfo>(&["project"]);
+    let unavailable = project()?;
+    assert!(!unavailable.page.coverage_complete);
+    f.write("src/lib.rs", "pub fn library() {}")?;
+    let initial = project()?;
+    assert!(
+        initial.page.coverage_complete,
+        "{:?}",
+        initial.page.index_notes
+    );
+    let targets = |extra: bool| -> Result<()> {
+        let current = project()?;
+        let entries = &current.manifests[0].entry_points;
+        assert!(entries.iter().any(|s| s.contains("src/lib.rs")));
+        for path in ["src/bin/tool.rs", "tests/suite.rs"] {
+            assert_eq!(
+                entries.iter().any(|s| s.contains(path)),
+                extra,
+                "{entries:?}"
+            );
+        }
+        f.json::<crate::support::IndexOutput>(&["index", "--full"])?;
+        assert_eq!(project()?.manifests, current.manifests);
+        Ok(())
+    };
+    targets(false)?;
+    f.write("src/bin/tool.rs", "fn main() {}")?;
+    f.write("tests/suite.rs", "#[test] fn test() {}")?;
+    targets(true)?;
+    for path in ["src/bin/tool.rs", "tests/suite.rs"] {
+        std::fs::remove_file(f.root()?.join(path))?;
+    }
+    targets(false)
+}
+
+#[test]
+fn rust_recursion_reports_incomplete_and_recovers() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = 'fixture'\nversion = '0.1.0'\nedition = '2024'\n",
+    )?;
+    f.write("src/lib.rs", "#[cfg(unix)]\nmod child;")?;
+    f.write(
+        "src/child.rs",
+        "#[cfg(not(unix))]\n#[path = \"lib.rs\"]\nmod alternate;",
+    )?;
+    let report: Diagnostics = f.json(&["diagnostics"])?;
+    assert!(!report.page.coverage_complete);
+    assert!(
+        report
+            .page
+            .index_notes
+            .iter()
+            .any(|s| s.contains("recursive module alternate") && s.contains("child.rs"))
+    );
+    f.write("src/child.rs", "pub fn valid() {}")?;
+    assert!(
+        f.json::<Diagnostics>(&["diagnostics"])?
+            .page
+            .coverage_complete
+    );
+    Ok(())
+}
+
+#[test]
 fn rust_inline_modules_place_their_file_modules_and_scope_super() -> Result<()> {
     let f = Fixture::new()?;
     f.write(

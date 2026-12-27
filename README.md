@@ -21,7 +21,7 @@
 
 ## What context `ast-codemap` absorbs
 
-When you run `codemap init` (or `codemap init --local`), `ast-codemap` ingests seven classes of repository context into `.codemap/index-v12.sqlite3` and keeps them current with a `mtime`/size + `blake3` incremental sync (`392.7 ms` median on unchanged `grafana/grafana`, 18,472 files; `242.8 ms` on `microsoft/vscode`, 17,365 files, both hyperfine wall-clock medians from the 0.5.3 resource capture):
+When you run `codemap init` (or `codemap init --local`), `ast-codemap` ingests seven classes of repository context into `.codemap/index-v12.sqlite3` and refreshes them by hashing source contents and reusing unchanged extractions:
 
 | Repository source                                               | Signals absorbed into SQLite                                                                                                                                                                                                                                                                                                                                                                                                     |
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -41,11 +41,11 @@ Every absorbed signal is pre-computed in SQLite and mapped directly into coding 
 
 ### Automatic push via lifecycle hooks (Claude Code, Codex, Antigravity, Hermes)
 
-| Lifecycle event                          | Budget & median latency (`grafana/grafana`, 18,472 files) | Exact data points injected into the agent                                                                                                                                                                                                                                                                                                                                  |
-| ---------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`SessionStart`**                       | `<= 2,400` chars · `1,150.0 ms`                           | Indexed file count + unparsed breakdown, branch/`HEAD`/uncommitted files, top hubs by direct importers + weighted PageRank, cycle/boundary/unresolved counts, up to 6 manifests with runner and runnable script names, exact MCP tool signatures, and `watchPaths` registration (with async background git history sync).                                                  |
-| **`PreToolUse`** (first edit of a file)  | `<= 10,000` chars · `615.2 ms` first / `5.6 ms` repeat    | Fail-closed pre-write gate (blocking parse errors, boundaries, cycles, duplicate symbols/body clones, `[[single_owner]]`, re-exports, glob imports, JS/TS, Rust and Python indirect imports, JS/TS pass-through wrappers, and dynamic shell writes), plus once-per-session blast radius, covering tests, `CODEOWNERS`, main developer, and coupled files (`.sql`/configs). |
-| **`PostToolUse`** / **`PostInvocation`** | `<= 10,000` chars · `48.3 ms` unchanged                   | Silent on clean edits. Reports **only newly introduced** unresolved internal imports, `.codemap.toml` boundary violations, cycles, duplicates, re-exports, or glob imports with exact line numbers, and re-syncs the graph after shell (`Bash`/`run_command`/`terminal`) or third-party MCP writes.                                                                        |
+| Lifecycle event                          | Budget & median latency (`grafana/grafana`, 18,472 files)           | Exact data points injected into the agent                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`SessionStart`**                       | `<= 2,400` chars · `1,150.0 ms`                                     | Indexed file count + unparsed breakdown, branch/`HEAD`/uncommitted files, top hubs by direct importers + weighted PageRank, cycle/boundary/unresolved counts, up to 6 manifests with runner and runnable script names, exact MCP tool signatures, and `watchPaths` registration (with async background git history sync).                                                  |
+| **`PreToolUse`** (first edit of a file)  | `<= 10,000` chars · `615.2 ms` first / `5.6 ms` repeat              | Fail-closed pre-write gate (blocking parse errors, boundaries, cycles, duplicate symbols/body clones, `[[single_owner]]`, re-exports, glob imports, JS/TS, Rust and Python indirect imports, JS/TS pass-through wrappers, and dynamic shell writes), plus once-per-session blast radius, covering tests, `CODEOWNERS`, main developer, and coupled files (`.sql`/configs). |
+| **`PostToolUse`** / **`PostInvocation`** | `<= 10,000` chars · `48.3 ms` in the prior unchanged-file benchmark | Silent on clean edits. Reports **only newly introduced** unresolved internal imports, `.codemap.toml` boundary violations, cycles, duplicates, re-exports, or glob imports with exact line numbers, and re-syncs the graph after shell (`Bash`/`run_command`/`terminal`) or third-party MCP writes.                                                                        |
 
 ### 9 MCP tools (`codemap mcp`) and the `--json` CLI
 
@@ -79,7 +79,7 @@ Default coding agents explore codebases by chaining `Glob`, `Grep`, and full-fil
 2. **27.1× to 436× smaller context payloads with higher precision:** Stripped declaration skeletons and pure AST lookups replace raw source dumps and comment/call-site noise. On `grafana/grafana`, `repo_map` returns **`2,359` tokens (`9.3 KB`)** instead of **`1,029,115` tokens (`4.44 MB`)** across 1,013 files in `public/app/features/alerting/unified` (**436× smaller**); `symbol_search` returns **`541` tokens (19 `TemplateSrv` declarations)** instead of **`14,675` tokens (523 grep lines, 27.1× smaller)**; `PreToolUse` injects **`651` tokens (`2.4 KB`)** instead of **`17,764` tokens (`70.4 KB`)** of grep output (**27.3× smaller**) while finding **`57 / 57` transitive dependents** (vs. `16 / 57` with `git grep` and `63` false positives) and **`29 / 29` Jest suites** (vs. `1 / 29` by filename / `4 / 29` via scoped grep).
 3. **Hard `max_chars` budgets and proportional trimming stop context blowouts:** Every hook (`2,400` / `10,000` chars) and MCP tool (`10,000`–`25,000` chars) trims its largest list first and cuts oversized skeletons at line boundaries so one high-fan-in module never overflows the window or spills to disk.
 4. **Once-per-session dedup, delta-only guards, and generated-file exclusion block repeat noise:** `hook_seen` injects a file's pre-edit context once per session (`5.6 ms` silent fast path on repeat edits); `PostToolUse` stays silent on clean edits and flags only errors introduced by that edit; `.gitattributes` (`linguist-generated`/`linguist-vendored`) keeps generated stubs linked in the graph while hiding them from `repo_map` skeletons and `SessionStart` hubs.
-5. **Fresh graph on every turn eliminates stale-snapshot rework:** Each query runs a `mtime`/size + `blake3` check (`392.7 ms` on unchanged Grafana, `242.8 ms` on VS Code), `watchPaths` refreshes on branch switches and manifest/`tsconfig` edits, and pre-edit notes warn about coupled `.sql` or config files before the agent leaves them behind.
+5. **Verify contents before reusing the graph:** Queries hash source files even when modification time and length match. `watchPaths` refreshes on branch switches and manifest or `tsconfig` edits. Pre-edit notes identify coupled `.sql` and configuration files.
 
 ## When to use `ast-codemap`, an LSP, or Grep
 
@@ -154,7 +154,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
    - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin` or `x86_64-apple-darwin`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin`.
 
 2. Install the `ast-codemap` Antigravity plugin into your **user-level** profile (`~/.gemini/config/plugins/`, install once):
-   - Clone the repository with `git clone --depth 1 --branch v0.5.7 https://github.com/jmclaughlin724/ast-codemap.git ~/.local/share/ast-codemap` (remove an older clone first), then run `agy plugin validate ~/.local/share/ast-codemap/antigravity/ast-codemap --strict && agy plugin install ~/.local/share/ast-codemap/antigravity/ast-codemap`.
+   - Clone the repository with `git clone --depth 1 --branch v0.6.0 https://github.com/jmclaughlin724/ast-codemap.git ~/.local/share/ast-codemap` (remove an older clone first), then run `agy plugin validate ~/.local/share/ast-codemap/antigravity/ast-codemap --strict && agy plugin install ~/.local/share/ast-codemap/antigravity/ast-codemap`.
    - (If `agy` CLI is not on PATH, register `"ast-codemap": { "command": "codemap", "args": ["mcp"] }` under `"mcpServers"` in `~/.gemini/config/mcp_config.json`. Pass this workspace's path in the `repo` argument when calling `ast-codemap` MCP tools.)
 
 3. Activate and verify `ast-codemap` in this git project:
@@ -176,7 +176,7 @@ Install and configure `ast-codemap` (https://github.com/jmclaughlin724/ast-codem
    - Otherwise, download and SHA-256-verify the matching prebuilt archive (`aarch64-apple-darwin` or `x86_64-apple-darwin`) against `SHA256SUMS` from https://github.com/jmclaughlin724/ast-codemap/releases/latest into `~/.local/bin`.
 
 2. Install and enable the native unified Hermes v2 `ast-codemap` plugin at the **user level** (`~/.hermes/`, install once — registers 8 native `codemap_*` tools, 7 lifecycle hooks, 2 middleware stages, and a Desktop pane/chip):
-   - Run `hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$(git ls-remote https://github.com/jmclaughlin724/ast-codemap refs/tags/v0.5.7 | cut -f1)" && hermes plugins enable ast-codemap`.
+   - Run `hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$(git ls-remote https://github.com/jmclaughlin724/ast-codemap refs/tags/v0.6.0 | cut -f1)" && hermes plugins enable ast-codemap`.
    - Validate with `hermes plugins validate ~/.hermes/plugins/ast-codemap` (workspace targeting resolves automatically via `CODEMAP_PROJECT_DIR` or the active `cwd`).
 
 3. Activate and verify `ast-codemap` in this git project:
@@ -242,7 +242,7 @@ codex plugin add ast-codemap@ast-codemap
 #### Google Antigravity
 
 ```bash
-git clone --depth 1 --branch v0.5.7 https://github.com/jmclaughlin724/ast-codemap.git
+git clone --depth 1 --branch v0.6.0 https://github.com/jmclaughlin724/ast-codemap.git
 agy plugin validate ast-codemap/antigravity/ast-codemap --strict
 agy plugin install ./ast-codemap/antigravity/ast-codemap
 ```
@@ -250,7 +250,7 @@ agy plugin install ./ast-codemap/antigravity/ast-codemap
 #### Nous Hermes Agent
 
 ```bash
-hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$(git ls-remote https://github.com/jmclaughlin724/ast-codemap refs/tags/v0.5.7 | cut -f1)"
+hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$(git ls-remote https://github.com/jmclaughlin724/ast-codemap refs/tags/v0.6.0 | cut -f1)"
 hermes plugins enable ast-codemap
 ```
 

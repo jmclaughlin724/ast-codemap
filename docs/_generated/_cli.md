@@ -120,7 +120,7 @@ Files affected by a change, their tests, and reviewers (default: uncommitted cha
 
 ### **Arguments:**
 
-- `<PATHS>`
+- `<PATHS>` — Files or directories to inspect. Directories select indexed descendants; skipped paths make impact incomplete.
 
 ### **Options:**
 
@@ -178,6 +178,7 @@ Validate proposed edits or working-tree changes for structural, parse, cycle, bo
 ### **Options:**
 
 - `--stdin-json` — Read a JSON array of proposals with path and content fields. Use null to delete or an empty string for an empty file
+- `--base <REV>` — Compare the candidate work tree against an immutable git revision instead of only uncommitted changes
 
 ## `codemap mcp`
 

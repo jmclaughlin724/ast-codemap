@@ -78,6 +78,121 @@ fn codex_hooks_refuse_file_changed_and_skip_remote_targets() -> Result<()> {
 }
 
 #[test]
+fn codex_remote_preflight_never_syncs_local_targets() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    f.json::<serde_json::Value>(&["index"])?;
+    f.write("src/a.ts", "import './remote-missing';\n")?;
+    let mut event = serde_json::json!({
+        "session_id":"remote", "turn_id":"t", "transcript_path":null, "cwd":root,
+        "hook_event_name":"PreToolUse", "model":"fixture", "permission_mode":"default",
+        "tool_name":"apply_patch", "tool_use_id":"call", "tool_target_is_remote":true,
+        "tool_input":{"command":"*** Begin Patch\n*** Update File: src/a.ts\n@@\n-no-local-match\n+value\n*** End Patch\n"}
+    });
+    let mut mcp = event.clone();
+    mcp["tool_name"] = serde_json::json!("mcp__files__write_file");
+    mcp["tool_input"] = serde_json::json!({"path":"src/a.ts","content":"import './bad';"});
+    for remote in [&event, &mcp] {
+        let out = f.codemap(
+            &["hook", "--agent", "codex", "pre-edit"],
+            &remote.to_string(),
+        )?;
+        assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    }
+    let index: serde_json::Value = f.json(&["index"])?;
+    assert_eq!(index["index"]["extracted"], 1);
+    event["tool_target_is_remote"] = serde_json::json!(false);
+    let local = f.codemap(
+        &["hook", "--agent", "codex", "pre-edit"],
+        &event.to_string(),
+    )?;
+    assert!(local.status.success());
+    let decision: serde_json::Value = serde_json::from_slice(&local.stdout)?;
+    assert_eq!(decision["decision"], "block");
+    Ok(())
+}
+
+#[test]
+fn codex_packaged_prompt_and_compaction_keep_sibling_history() -> Result<()> {
+    let f = typescript()?;
+    let root = f.root()?;
+    let manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../../codex/ast-codemap/hooks/hooks.json"))?;
+    let invoke = |event: &str, agent: Option<&str>| -> Result<bool> {
+        let handler = &manifest["hooks"][event][0]["hooks"][0];
+        let mut input = serde_json::json!({
+            "session_id":"shared", "turn_id":"t", "transcript_path":null, "cwd":root,
+            "hook_event_name":event, "model":"fixture"
+        });
+        if let Some(id) = agent {
+            input["agent_id"] = serde_json::json!(id);
+        }
+        if event == "UserPromptSubmit" {
+            input["prompt"] = serde_json::json!("Inspect src/a.ts");
+            input["permission_mode"] = serde_json::json!("default");
+        } else {
+            input["trigger"] = serde_json::json!("manual");
+        }
+        let command = handler["command"]
+            .as_str()
+            .ok_or_else(|| anyhow!("{event} must carry the native optional agent_id: {handler}"))?;
+        let action = match event {
+            "UserPromptSubmit" => "user-prompt-submit",
+            "PreCompact" => "pre-compact",
+            "PostCompact" => "post-compact",
+            _ => bail!("unexpected registration {event}"),
+        };
+        assert_eq!(
+            command,
+            format!("\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex {action}")
+        );
+        use std::process::{Command, Stdio};
+        let mut child = f
+            .isolate(Command::new("/bin/sh").env_clear())
+            .env(
+                "PLUGIN_ROOT",
+                std::env::current_dir()?.join("codex/ast-codemap"),
+            )
+            .env("CODEMAP_BIN", crate::support::codemap_bin())
+            .env("CODEMAP_NO_DOWNLOAD", "1")
+            .env("PATH", "/usr/bin:/bin")
+            .args(["-c", command])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        serde_json::to_writer(
+            child
+                .stdin
+                .take()
+                .ok_or_else(|| anyhow!("missing hook stdin"))?,
+            &input,
+        )?;
+        let out = child.wait_with_output()?;
+        assert!(out.status.success(), "{out:?}");
+        Ok(String::from_utf8(out.stdout)?.contains("src/a.ts"))
+    };
+    let contexts = [None, Some("child"), Some("sibling")];
+    for agent in contexts {
+        assert!(invoke("UserPromptSubmit", agent)?);
+        assert!(!invoke("UserPromptSubmit", agent)?);
+    }
+    for event in ["PreCompact", "PostCompact"] {
+        for compacted in [Some("child"), None] {
+            invoke(event, compacted)?;
+            for agent in contexts {
+                assert_eq!(
+                    invoke("UserPromptSubmit", agent)?,
+                    agent == compacted,
+                    "{event} {compacted:?} {agent:?}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn codex_apply_patch_cli_covers_add_delete_update_move_and_quoted_hunk_markers() -> Result<()> {
     let f = Fixture::new()?;
     f.write(

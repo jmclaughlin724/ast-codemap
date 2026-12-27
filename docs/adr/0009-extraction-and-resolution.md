@@ -16,6 +16,8 @@ codemap extracts symbols and imports with upstream parsers (oxc for JS and TS, t
 
 ### JavaScript and TypeScript
 
+- Check retained callers against proposed providers and workspace manifests with the same resolver used for disk relinking. An unchanged caller can close a cycle when a newly added file outranks its previous target or a package becomes local.
+
 - There is one resolver per module system, because `import` and `require` match different `exports` conditions (oxc-resolver `README.md`, "ESM" and "CJS"). Both share one cache. The conditions are `types`, `node`, and `import` or `require`; the resolver always matches `default`.
 - A file extension that oxc does not accept (oxc accepts lower-case extensions only) makes one unparsed file, not a failed sync.
 - oxc sets `is_flow_language` when a JavaScript file whose first comment holds `@flow` has any error (`oxc_parser` 0.162.0, `ParserReturn::is_flow_language`). Such a file is unparsed with the reason `flow`.
@@ -27,7 +29,8 @@ codemap extracts symbols and imports with upstream parsers (oxc for JS and TS, t
 - When the `TAGS_QUERY` of `tree-sitter-rust` captures a method as both `@definition.method` and `@definition.function` on one name span, the method is kept; `SymbolKind::Method` is emitted only when the enclosing `declaration_list` belongs to an `impl_item` or `trait_item`, so free functions inside inline `mod foo { fn bar() {} }` stay `SymbolKind::Function`. `#[macro_export]` marks a `macro_definition` as `exported: true`.
 - `#[path = "..."]` names the file of the `mod` item on the same line, relative to the source file's directory (the Rust Reference, "The `path` attribute"). Both `rust_path_attr` and `rust_in_test_mod` skip intervening `line_comment` / `block_comment` sibling nodes when walking attributes.
 - `include_str!`, `include_bytes!` and `include!` read a path relative to the current file. sqlx's file-query macros read a path relative to `CARGO_MANIFEST_DIR` (sqlx 0.9.1, docs.rs "Macros"). Each macro counts when it is named bare or through its own crate only.
-- `cargo metadata --no-deps` runs once per workspace, so a broken manifest in one workspace does not fail the others.
+- `cargo metadata --no-deps` runs once per workspace, so a broken manifest in one workspace does not fail the others. Recompute metadata when the set of indexed Rust sources changes: Cargo discovers targets even without manifest edits. Retry unavailable metadata on the next sync.
+- Stop Rust module traversal when a source repeats in the active branch. Report incomplete coverage rather than evaluating conditional compilation or expanding recursive paths indefinitely. Sibling modules may still share a source.
 
 ### Go
 

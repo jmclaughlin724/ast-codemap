@@ -108,9 +108,24 @@ fn antigravity_pre_invocation_meta_key(conversation_id: Option<&str>) -> String 
     )
 }
 
-pub fn antigravity_pending_file(artifact_dir: Option<&str>) -> Option<PathBuf> {
-    let dir = artifact_dir.filter(|s| !s.is_empty())?;
-    Some(Path::new(dir).join("scratch").join("codemap-post-edit.txt"))
+fn antigravity_pending_file(
+    artifact_dir: Option<&str>,
+    conversation_id: Option<&str>,
+    workspace: Option<&Path>,
+) -> Result<Option<PathBuf>> {
+    let Some(dir) = artifact_dir.filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let scope = match workspace {
+        Some(path) => Some(crate::repo::config_file(path)?.unwrap_or(dunce::canonicalize(path)?)),
+        None => None,
+    };
+    let key = blake3::hash(&serde_json::to_vec(&(conversation_id, scope))?).to_hex();
+    Ok(Some(
+        Path::new(dir)
+            .join("scratch")
+            .join(format!("codemap-post-edit-{key}.txt")),
+    ))
 }
 
 fn antigravity_pending_meta_key(conversation_id: Option<&str>) -> String {
@@ -207,10 +222,11 @@ pub fn save_pre_invocation_state(
 pub fn queue_diagnostic(
     artifact_dir: Option<&str>,
     conversation_id: Option<&str>,
+    workspace: Option<&Path>,
     store: Option<&mut Store>,
     text: &str,
 ) -> Result<()> {
-    if let Some(path) = antigravity_pending_file(artifact_dir) {
+    if let Some(path) = antigravity_pending_file(artifact_dir, conversation_id, workspace)? {
         let _lock = lock_antigravity_file(&path)?;
         let mut file = std::fs::OpenOptions::new()
             .create(true)
@@ -236,62 +252,85 @@ pub fn queue_diagnostic(
 
 pub fn drain_diagnostics(
     active_cwd: Option<&Path>,
+    workspace_paths: &[String],
     artifact_dir: Option<&str>,
     conversation_id: Option<&str>,
 ) -> Result<Option<String>> {
     let mut parts = Vec::new();
-    if let Some(path) = antigravity_pending_file(artifact_dir) {
-        match std::fs::metadata(&path) {
-            Ok(meta) if meta.is_file() => {
-                let _lock = lock_antigravity_file(&path)?;
-                let seq = ATOMIC_SEQ.fetch_add(1, Ordering::Relaxed);
-                let drain_path =
-                    path.with_extension(format!("drain.{}.{seq}.txt", std::process::id()));
-                match std::fs::rename(&path, &drain_path) {
-                    Ok(()) => {
-                        let content = std::fs::read_to_string(&drain_path)?;
-                        if let Err(err) = std::fs::remove_file(&drain_path)
-                            && err.kind() != ErrorKind::NotFound
-                        {
+    let mut queues = BTreeSet::new();
+    for dir in std::iter::once(active_cwd).chain(workspace_paths.iter().map(|s| Some(Path::new(s))))
+    {
+        if let Some(path) = dir
+            && (path.as_os_str().is_empty() || !path.try_exists()?)
+        {
+            continue;
+        }
+        if let Some(path) = antigravity_pending_file(artifact_dir, conversation_id, dir)? {
+            queues.insert((true, path));
+        } else if let Some(path) = dir
+            && let Some(db) = crate::repo::discover_existing_db(path)?
+        {
+            queues.insert((false, db));
+        }
+    }
+    if queues.is_empty()
+        && let Some(path) = antigravity_pending_file(artifact_dir, conversation_id, None)?
+    {
+        queues.insert((true, path));
+    }
+    for (artifact, path) in queues {
+        if artifact {
+            match std::fs::metadata(&path) {
+                Ok(meta) if meta.is_file() => {
+                    let _lock = lock_antigravity_file(&path)?;
+                    let seq = ATOMIC_SEQ.fetch_add(1, Ordering::Relaxed);
+                    let drain_path =
+                        path.with_extension(format!("drain.{}.{seq}.txt", std::process::id()));
+                    match std::fs::rename(&path, &drain_path) {
+                        Ok(()) => {
+                            let content = std::fs::read_to_string(&drain_path)?;
+                            if let Err(err) = std::fs::remove_file(&drain_path)
+                                && err.kind() != ErrorKind::NotFound
+                            {
+                                return Err(err)
+                                    .with_context(|| format!("removing {}", drain_path.display()));
+                            }
+                            let trimmed = content.trim();
+                            if !trimmed.is_empty() {
+                                parts.push(trimmed.to_string());
+                            }
+                        }
+                        Err(err) if err.kind() == ErrorKind::NotFound => {}
+                        Err(err) => {
                             return Err(err)
-                                .with_context(|| format!("removing {}", drain_path.display()));
+                                .with_context(|| format!("draining {}", path.display()));
                         }
-                        let trimmed = content.trim();
-                        if !trimmed.is_empty() {
-                            parts.push(trimmed.to_string());
-                        }
-                    }
-                    Err(err) if err.kind() == ErrorKind::NotFound => {}
-                    Err(err) => {
-                        return Err(err).with_context(|| format!("draining {}", path.display()));
                     }
                 }
+                Ok(_) => bail!(
+                    "pending queue path {} is not a regular file",
+                    path.display()
+                ),
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                Err(err) => {
+                    return Err(err).with_context(|| format!("inspecting {}", path.display()));
+                }
             }
-            Ok(_) => bail!(
-                "pending queue path {} is not a regular file",
-                path.display()
-            ),
-            Err(err) if err.kind() == ErrorKind::NotFound => {}
-            Err(err) => {
-                return Err(err).with_context(|| format!("inspecting {}", path.display()));
-            }
-        }
-    } else if let Some(dir) = active_cwd
-        && let Some(db_path) = crate::repo::discover_existing_db(dir)?
-    {
-        let key = antigravity_pending_meta_key(conversation_id);
-        let mut store = Store::open(&db_path)?;
-        let stored = store.write(|tx| {
-            let existing = get_meta(tx, &key)?;
-            if existing.is_some() {
-                delete_meta(tx, &key)?;
-            }
-            Ok(existing)
-        })?;
-        if let Some(text) = stored {
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                parts.push(trimmed.to_string());
+        } else {
+            let key = antigravity_pending_meta_key(conversation_id);
+            let mut store = Store::open(&path)?;
+            let stored = store.write(|tx| {
+                let existing = get_meta(tx, &key)?;
+                if existing.is_some() {
+                    delete_meta(tx, &key)?;
+                }
+                Ok(existing)
+            })?;
+            if let Some(text) = stored {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    parts.push(trimmed.to_string());
+                }
             }
         }
     }
@@ -306,14 +345,17 @@ pub fn queue_hook_error(raw_ok: Option<&str>, msg: &str) -> Result<()> {
         return Ok(());
     };
     let env = parse::<AntigravityCommonInput>(raw)?;
-    let mut store = if antigravity_pending_file(env.artifact_directory_path.as_deref()).is_some() {
-        None
-    } else if let WorkspaceResolution::Active { cwd, .. } =
-        resolve_antigravity_workspace(&env.cwd, &env.workspace_paths)?
+    let resolution = resolve_antigravity_workspace(&env.cwd, &env.workspace_paths)?;
+    let mut store = if env
+        .artifact_directory_path
+        .as_deref()
+        .is_some_and(|s| !s.is_empty())
     {
-        match configured(&cwd)? {
+        None
+    } else if let Some(cwd) = resolution.active_cwd() {
+        match configured(cwd)? {
             Configured::Repo(repo) => Some(Store::open(&repo.db_path)?),
-            Configured::InvalidConfig { .. } => crate::repo::discover_writable_db(&cwd)?
+            Configured::InvalidConfig { .. } => crate::repo::discover_writable_db(cwd)?
                 .map(|db| Store::open(&db))
                 .transpose()?,
             Configured::None => None,
@@ -324,6 +366,7 @@ pub fn queue_hook_error(raw_ok: Option<&str>, msg: &str) -> Result<()> {
     queue_diagnostic(
         env.artifact_directory_path.as_deref(),
         env.conversation_id.as_deref(),
+        resolution.active_cwd(),
         store.as_mut(),
         msg,
     )

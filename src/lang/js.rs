@@ -13,7 +13,8 @@ use oxc::{
         ast::{
             Argument, ArrowFunctionBody, AssignmentTarget, BindingPattern, CallExpression,
             ChainElement, Declaration, ExportDefaultDeclarationKind, Expression, FormalParameters,
-            FunctionBody, MethodDefinitionKind, ObjectPropertyKind, Program, PropertyKey,
+            FunctionBody, JSXAttributeItem, JSXAttributeValue, JSXChild, JSXElement,
+            JSXElementName, MethodDefinitionKind, ObjectPropertyKind, Program, PropertyKey,
             Statement, TSAccessibility, TSImportTypeQualifier, TSInterfaceDeclaration,
             TSModuleReference, TSSignature, TSType, TSTypeAliasDeclaration, TSTypeName,
             TSTypeQueryExprName, VariableDeclaration, VariableDeclarator,
@@ -29,6 +30,7 @@ use oxc::{
             ExportExportName, ExportImportName, ExportLocalName, ImportEntry, ImportImportName,
             ModuleRecord,
         },
+        operator::LogicalOperator,
         symbol::{SymbolFlags, SymbolId},
     },
 };
@@ -40,12 +42,12 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    inventory::{
+    facts::ImportKind,
+    facts::{
         BodySyntax, Extracted, Forwarder, Import, Indirection, IndirectionKind, Lines, ParseError,
         Symbol, SymbolKind,
     },
     repo::{join_rel, rel_string},
-    store::ImportKind,
 };
 
 pub struct Resolvers<Fs = FileSystemOs> {
@@ -241,7 +243,12 @@ pub fn extract<Fs: FileSystem + 'static>(
         source_type = source_type.with_jsx(true);
     }
     let alloc = Allocator::default();
-    let ret = Parser::new(&alloc, src, source_type).parse();
+    let ret = Parser::new(&alloc, src, source_type)
+        .with_options(oxc::parser::ParseOptions {
+            build_module_record: true,
+            ..Default::default()
+        })
+        .parse();
     if ret.is_flow_language {
         return Ok(Extracted::unparsed("flow"));
     }
@@ -291,7 +298,12 @@ pub fn extract<Fs: FileSystem + 'static>(
             })
             .collect::<Result<Vec<_>>>()?,
     );
-    let module = &ret.module_record;
+    let module = ret.module_record.as_ref().ok_or_else(|| {
+        anyhow!(
+            "oxc omitted the requested module record for {}",
+            abs.display()
+        )
+    })?;
 
     let mut symbols_by_spec: HashMap<&str, BTreeSet<String>> = HashMap::new();
     for entry in &module.import_entries {
@@ -621,8 +633,8 @@ pub fn extract<Fs: FileSystem + 'static>(
 fn declaration_components(
     semantic: &Semantic<'_>,
     exported: &HashSet<String>,
-) -> crate::inventory::cohesion::Bindings {
-    use crate::inventory::cohesion::{Bindings, Component};
+) -> crate::facts::Bindings {
+    use crate::facts::{Bindings, Component};
     use petgraph::unionfind::UnionFind;
 
     let scope = semantic.scoping();
@@ -1970,33 +1982,135 @@ fn commonjs_reexports(
     Ok(())
 }
 
-fn is_shadcn_primitive(
+fn forwards_jsx_parameter(
+    element: &JSXElement<'_>,
+    function: AstKind<'_>,
+    semantic: &Semantic<'_>,
+    same_name: bool,
+) -> bool {
+    let attributes = &element.opening_element.attributes;
+    let named_props = attributes
+        .iter()
+        .filter_map(JSXAttributeItem::as_attribute)
+        .count();
+    if !same_name && named_props == 0 {
+        return false;
+    }
+    let params = match function {
+        AstKind::Function(f) => &f.params,
+        AstKind::ArrowFunctionExpression(f) => &f.params,
+        _ => return false,
+    };
+    let bindings: HashSet<_> = params
+        .items
+        .iter()
+        .map(|p| &p.pattern)
+        .chain(params.rest.iter().map(|p| &p.rest.argument))
+        .flat_map(BindingPattern::get_binding_identifiers)
+        .filter_map(|id| id.symbol_id.get())
+        .collect();
+    let forwarded = |expr: &Expression<'_>| {
+        let mut root = expr.get_inner_expression();
+        while let Some(member) = root.as_member_expression() {
+            root = member.object().get_inner_expression();
+        }
+        let Expression::Identifier(id) = root else {
+            return false;
+        };
+        id.reference_id
+            .get()
+            .and_then(|r| semantic.scoping().get_reference(r).symbol_id())
+            .is_some_and(|symbol| bindings.contains(&symbol))
+    };
+    attributes.iter().any(|attr| match attr {
+        JSXAttributeItem::SpreadAttribute(spread) => forwarded(&spread.argument),
+        JSXAttributeItem::Attribute(attr) => {
+            (same_name || named_props > 1)
+                && matches!(
+                    &attr.value, Some(JSXAttributeValue::ExpressionContainer(value))
+                    if value.expression.as_expression().is_some_and(forwarded)
+                )
+        }
+    }) || element.children.iter().any(|child| {
+        matches!(
+            child, JSXChild::ExpressionContainer(value)
+            if value.expression.as_expression().is_some_and(forwarded)
+        )
+    })
+}
+
+fn returned_jsx_owner<'a>(
+    element: &JSXElement<'a>,
+    mut parents: impl Iterator<Item = AstKind<'a>>,
+) -> Option<(SymbolId, AstKind<'a>, bool)> {
+    let mut compound = matches!(element.opening_element.name, JSXElementName::MemberExpression(_))
+        || element.children.iter().any(|child| matches!(child, JSXChild::Element(nested) if nested.opening_element.name.get_identifier().is_some()));
+    let function = loop {
+        match parents.next()? {
+            AstKind::JSXElement(parent) => {
+                compound |= parent.opening_element.name.get_identifier().is_some();
+            }
+            AstKind::JSXFragment(_)
+            | AstKind::JSXExpressionContainer(_)
+            | AstKind::ParenthesizedExpression(_)
+            | AstKind::TSSatisfiesExpression(_) => {}
+            AstKind::ConditionalExpression(expr)
+                if !expr.test.span().contains_inclusive(element.span) => {}
+            AstKind::LogicalExpression(expr)
+                if expr.operator != LogicalOperator::And
+                    || expr.right.span().contains_inclusive(element.span) => {}
+            AstKind::SequenceExpression(expr)
+                if expr
+                    .expressions
+                    .last()?
+                    .span()
+                    .contains_inclusive(element.span) => {}
+            AstKind::ReturnStatement(_) => {
+                break parents.find(|node| {
+                    matches!(
+                        node,
+                        AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
+                    )
+                })?;
+            }
+            arrow @ AstKind::ArrowFunctionExpression(_) => break arrow,
+            _ => return None,
+        }
+    };
+    let owner = match parents.find(|p| {
+        !matches!(
+            p,
+            AstKind::ParenthesizedExpression(_) | AstKind::TSSatisfiesExpression(_)
+        )
+    }) {
+        Some(AstKind::VariableDeclarator(decl)) => {
+            let BindingPattern::BindingIdentifier(id) = &decl.id else {
+                return None;
+            };
+            if decl.init.as_ref()?.get_inner_expression().span() != function.span() {
+                return None;
+            }
+            id.symbol_id.get()?
+        }
+        _ => {
+            let AstKind::Function(decl) = function else {
+                return None;
+            };
+            decl.id.as_ref()?.symbol_id.get()?
+        }
+    };
+    Some((owner, function, compound))
+}
+
+fn composes_external_jsx(
     entry: &ImportEntry<'_>,
     imported: &str,
     imports: &[Import],
-    module: &ModuleRecord<'_>,
+    exported: &HashSet<SymbolId>,
     semantic: &Semantic<'_>,
 ) -> bool {
     let specifier = entry.module_request.name.as_str();
-    let Some(role) = entry.local_name.name.as_str().strip_suffix("Primitive") else {
-        return false;
-    };
-    let supported = match specifier {
-        "cmdk" => imported == "Command" && role == imported,
-        "@base-ui/react/dialog" if role == "Sheet" => imported == "Dialog",
-        _ => specifier
-            .strip_prefix("@base-ui/react/")
-            .is_some_and(|part| {
-                role == imported
-                    && imported.starts_with(char::is_uppercase)
-                    && part
-                        .split('-')
-                        .flat_map(str::chars)
-                        .eq(imported.chars().map(|c| c.to_ascii_lowercase()))
-            }),
-    };
-    if !supported
-        || entry.is_type
+    if entry.is_type
         || !imports
             .iter()
             .any(|i| i.external && i.specifier == specifier)
@@ -2007,40 +2121,43 @@ fn is_shadcn_primitive(
     let Some(binding) = scope.get_root_binding(entry.local_name.name.as_str().into()) else {
         return false;
     };
-    semantic.symbol_references(binding).any(|reference| {
-        let mut parents = semantic.nodes().ancestor_kinds(reference.node_id());
-        let Some(AstKind::JSXOpeningElement(tag)) =
-            parents.find(|node| !matches!(node, AstKind::JSXMemberExpression(_)))
-        else {
-            return false;
-        };
-        if !tag.attributes.iter().any(|item| {
-            item.as_attribute()
-                .is_some_and(|a| a.is_identifier("data-slot"))
-        }) {
-            return false;
+    if !scope.symbol_flags(binding).is_import()
+        || scope.symbol_span(binding) != entry.local_name.span
+    {
+        return false;
+    }
+    let mut composed = false;
+    for reference in semantic.symbol_references(binding) {
+        if reference.is_type() || reference.flags().is_value_as_type() {
+            continue;
         }
-        module.local_export_entries.iter().any(|export| {
-            let ExportLocalName::Name(local) = &export.local_name else {
-                return false;
-            };
-            let name = local.name.as_str();
-            if export.is_type || !name.starts_with(char::is_uppercase) {
-                return false;
-            }
-            let Some(owner) = scope.get_root_binding(name.into()) else {
-                return false;
-            };
-            match semantic.symbol_declaration(owner).kind() {
-                AstKind::Function(function) => function.span.contains_inclusive(tag.span),
-                AstKind::VariableDeclarator(decl) => decl.init.as_ref().is_some_and(|init| {
-                    init.get_inner_expression().is_function()
-                        && init.span().contains_inclusive(tag.span)
-                }),
-                _ => false,
-            }
-        })
-    })
+        let mut parents = semantic.nodes().ancestor_kinds(reference.node_id());
+        let tag = match parents.find(|node| !matches!(node, AstKind::JSXMemberExpression(_))) {
+            Some(AstKind::JSXOpeningElement(tag)) => tag,
+            Some(AstKind::JSXClosingElement(_)) => continue,
+            _ => return false,
+        };
+        if composed {
+            continue;
+        }
+        let Some(AstKind::JSXElement(element)) = parents.next() else {
+            continue;
+        };
+        let Some((owner, function, compound)) = returned_jsx_owner(element, parents) else {
+            continue;
+        };
+        if !exported.contains(&owner) {
+            continue;
+        }
+        composed = (compound && !tag.attributes.is_empty())
+            || forwards_jsx_parameter(
+                element,
+                function,
+                semantic,
+                scope.symbol_name(owner) == imported,
+            );
+    }
+    composed
 }
 
 fn indirections(
@@ -2082,27 +2199,6 @@ fn indirections(
             line: line_of(entry.span.start)?,
         });
     }
-    for entry in &module.import_entries {
-        if let ImportImportName::Name(imported) = &entry.import_name
-            && imported.name != entry.local_name.name
-            && !is_shadcn_primitive(entry, imported.name.as_str(), imports, module, semantic)
-        {
-            out.push(Indirection {
-                kind: IndirectionKind::Alias,
-                name: imported.name.to_string(),
-                specifier: entry.module_request.name.to_string(),
-                line: line_of(entry.local_name.span.start)?,
-            });
-        }
-        if matches!(entry.import_name, ImportImportName::NamespaceObject) {
-            out.push(Indirection {
-                kind: IndirectionKind::GlobImport,
-                name: "*".to_string(),
-                specifier: entry.module_request.name.to_string(),
-                line: line_of(entry.statement_span.start)?,
-            });
-        }
-    }
     for stmt in &program.body {
         if let Statement::ExportDeclaration(decl) = stmt
             && let Declaration::TSImportEqualsDeclaration(eq) = &decl.declaration
@@ -2116,11 +2212,18 @@ fn indirections(
             });
         }
     }
+    let scope = semantic.scoping();
+    let mut exported_values = HashSet::new();
     for entry in &module.local_export_entries {
         let (ExportLocalName::Name(local) | ExportLocalName::Default(local)) = &entry.local_name
         else {
             continue;
         };
+        if !entry.is_type
+            && let Some(id) = scope.get_root_binding(local.name.as_str().into())
+        {
+            exported_values.insert(id);
+        }
         if let ExportExportName::Name(exported) = &entry.export_name
             && exported.name != local.name
             && matches!(entry.local_name, ExportLocalName::Name(_))
@@ -2146,7 +2249,17 @@ fn indirections(
             Statement::TSExportAssignment(assign) => (&assign.expression, assign.span.start),
             Statement::ExportDefaultDeclaration(export) => match export.declaration.as_expression()
             {
-                Some(expression) => (expression, export.span.start),
+                Some(expression) => {
+                    if let Expression::Identifier(id) = expression.get_inner_expression()
+                        && let Some(binding) = id
+                            .reference_id
+                            .get()
+                            .and_then(|r| scope.get_reference(r).symbol_id())
+                    {
+                        exported_values.insert(binding);
+                    }
+                    (expression, export.span.start)
+                }
                 None => continue,
             },
             _ => continue,
@@ -2159,6 +2272,33 @@ fn indirections(
                 name,
                 specifier,
                 line: line_of(start)?,
+            });
+        }
+    }
+    for entry in &module.import_entries {
+        if let ImportImportName::Name(imported) = &entry.import_name
+            && imported.name != entry.local_name.name
+            && !composes_external_jsx(
+                entry,
+                imported.name.as_str(),
+                imports,
+                &exported_values,
+                semantic,
+            )
+        {
+            out.push(Indirection {
+                kind: IndirectionKind::Alias,
+                name: imported.name.to_string(),
+                specifier: entry.module_request.name.to_string(),
+                line: line_of(entry.local_name.span.start)?,
+            });
+        }
+        if matches!(entry.import_name, ImportImportName::NamespaceObject) {
+            out.push(Indirection {
+                kind: IndirectionKind::GlobImport,
+                name: "*".to_string(),
+                specifier: entry.module_request.name.to_string(),
+                line: line_of(entry.statement_span.start)?,
             });
         }
     }
@@ -2307,8 +2447,8 @@ mod tests {
     use anyhow::Result;
 
     use super::{JestMatcher, JestRootConfig, OverlayFs, Resolvers, WorkspacePkg, extract};
-    use crate::inventory::{Extracted, Import, IndirectionKind};
-    use crate::store::ImportKind;
+    use crate::facts::ImportKind;
+    use crate::facts::{Extracted, Import, IndirectionKind};
     use anyhow::bail;
     use oxc_resolver::FileSystem;
 
@@ -2381,6 +2521,149 @@ export function ToggleGroup() {
                 .iter()
                 .any(|i| i.external && i.symbols == "Dialog")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn jsx_composition_is_independent_of_library_attributes_and_alias_names() -> Result<()> {
+        let path = "controls.tsx";
+        for (import, body) in [
+            (
+                "Button as Base",
+                "export function Button(props) { return <Base {...props} />; }",
+            ),
+            (
+                "Dialog as Overlay",
+                "export const Sheet = props => <Overlay.Root aria-modal {...props} />;",
+            ),
+            (
+                "Toggle as Control",
+                "export function ToggleGroupItem({ className, ...rest }) { return <Control className={className} {...rest} />; }",
+            ),
+            (
+                "Select as Choice",
+                "function SelectGroup(props: Choice.Group.Props) { return <Choice.Group {...props} />; } export { SelectGroup };",
+            ),
+            (
+                "Command as Widget",
+                "export function Palette({className, ...rest}: ComponentProps<typeof Widget>) { return (<Widget className={className} {...rest} />); }",
+            ),
+        ] {
+            let source = format!("import {{ {import} }} from 'external-controls';\n{body}");
+            let result = run(&[file(path, &source)], path)?;
+            assert!(result.parsed && result.parse_errors.is_empty());
+            assert!(
+                result.indirections.is_empty(),
+                "{source}: {:?}",
+                result.indirections
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn jsx_composition_follows_returned_values_and_forwarded_parameters() -> Result<()> {
+        let path = "button.tsx";
+        for body in [
+            "export function Button(p) { return p.hidden ? null : <Base {...p} />; }",
+            "export const Button = p => p.visible && <Base {...p} />;",
+            "export const Button = p => p.override || <Base {...p} />;",
+            "export const Button = p => (record(), <Base {...p} />);",
+            "export const Button = p => p.override ?? (<Base {...p} /> satisfies JSX.Element);",
+            "export const Panel = p => <Base role='switch' disabled={p.disabled} />;",
+            "export const Panel = p => <Base role='switch'>{p.children}</Base>;",
+            "export const Button = p => <div>{<Base {...p} />}</div>;",
+            "export const Button = p => <><div>{p.visible && <Base {...p} />}</div></>;",
+            "export function Button(p) { return <Base disabled={p.disabled} />; }",
+            "export function Button({disabled: off}) { return <Base disabled={off} />; }",
+            "export function Button({children}) { return <Base>{children}</Base>; }",
+            "export const Button = p => <Base>{p.children}</Base>;",
+            "export const Button = function render(p) { return <Base {...p} />; };",
+            "function Button(p) { return <Base {...p} />; } export default Button;",
+            "export function Button(p: Props): JSX.Element; export function Button(p: Props) { return <Base {...p} />; }",
+        ] {
+            let source = format!("import {{ Button as Base }} from 'external-controls';\n{body}");
+            let result = run(&[file(path, &source)], path)?;
+            assert!(result.parsed && result.parse_errors.is_empty(), "{source}");
+            assert!(
+                result.indirections.is_empty(),
+                "{source}: {:?}",
+                result.indirections
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn jsx_composition_rejects_discarded_components_and_unrelated_values() -> Result<()> {
+        let path = "button.tsx";
+        for body in [
+            "export const { name: Button } = function render(p) { return <Base {...p} />; };",
+            "const { name: Button } = p => <Base {...p} />; export { Button };",
+            "export const Button = p => <Base {...p} /> ? null : false;",
+            "export const Button = p => <Base {...p} /> && null;",
+            "export const Button = p => (<Base {...p} />, null);",
+            "export const Button = p => <Other value={<Base {...p} />} />;",
+            "export const Button = p => <Other>{() => <Base {...p} />}</Other>;",
+            "function Button(p) { return <Base {...p} />; } export type {Button};",
+            "export const Dashboard = p => <Base disabled={p.disabled} />;",
+            "export const Dashboard = p => <Base>{p.children}</Base>;",
+            "export function Button(p) { if (ready) { const p = other; return <Base value={p.value} />; } return null; }",
+            "export function Button({ children }) { if (ready) { const children = other; return <Base>{children}</Base>; } return null; }",
+            "export function Button(p) { return <Base disabled={other.disabled} />; }",
+            "export function Button(p) { return <Base value={other[p.key]} />; }",
+            "export function Button(p) { return <Base onClick={() => read(p)} />; }",
+        ] {
+            let source = format!("import {{ Button as Base }} from 'external-controls';\n{body}");
+            let result = run(&[file(path, &source)], path)?;
+            assert!(result.parsed && result.parse_errors.is_empty(), "{source}");
+            assert!(
+                result
+                    .indirections
+                    .iter()
+                    .any(|i| i.kind == IndirectionKind::Alias),
+                "{source}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn jsx_composition_requires_a_returned_tag_and_the_imported_binding() -> Result<()> {
+        let path = "button.tsx";
+        for body in [
+            "export function Button() { const unused = <ButtonPrimitive data-slot='x' />; return null; }",
+            "export function Button() { const mirror = () => <ButtonPrimitive data-slot='x' />; return null; }",
+            "export function Button(props) { return <button data-slot='x' value={ButtonPrimitive} {...props} />; }",
+            "export function Button(props) { const ButtonPrimitive = local; return <ButtonPrimitive data-slot='x' {...props} />; }",
+            "export function Button(props) { audit(ButtonPrimitive); return <ButtonPrimitive data-slot='x' {...props} />; }",
+            "export function Dashboard() { return <ButtonPrimitive data-slot='x' />; }",
+            "export function Dashboard(props) { return <ButtonPrimitive {...props} />; }",
+            "export function Dashboard() { return <ButtonPrimitive aria-hidden {...unrelated} />; }",
+            "export function Button(props) { return <ButtonPrimitive {...defaults} {...settings} />; }",
+            "export function Button(props) { return <ButtonPrimitive data-slot='button' {...props} />; } consume(ButtonPrimitive);",
+        ] {
+            let source = format!(
+                "import {{ Button as ButtonPrimitive }} from '@base-ui/react/button';\n{body}"
+            );
+            let result = run(&[file(path, &source)], path)?;
+            assert!(result.parsed && result.parse_errors.is_empty());
+            assert!(
+                result
+                    .indirections
+                    .iter()
+                    .any(|i| i.kind == IndirectionKind::Alias),
+                "{source}"
+            );
+        }
+        let broken = run(
+            &[file(
+                path,
+                "import { Button as Base } from 'ui'; export function Button(p) { return <Base {...p}>; }",
+            )],
+            path,
+        )?;
+        assert!(!broken.parsed || !broken.parse_errors.is_empty());
         Ok(())
     }
 

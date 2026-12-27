@@ -32,6 +32,41 @@ use std::process::Command;
 use std::process::Stdio;
 use tempfile::TempDir;
 
+#[path = "../../../benches/batch.rs"]
+mod batch;
+
+#[test]
+fn batch_benchmark_exercises_two_publication_targets() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write(batch::EDITED_FILE, "abc")?;
+    let input = batch::checked_payload(&f.root()?, |input| {
+        let output = f.codemap(&["hook", "pre-edit"], input)?;
+        anyhow::ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(output.stdout)
+    })?;
+    let event: serde_json::Value = serde_json::from_str(&input)?;
+    let expected = &event["tool_input"]["expected"];
+    assert_eq!(
+        expected[batch::EDITED_FILE],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let targets = event["tool_input"]["artifacts"]
+        .as_array()
+        .context("missing artifacts")?;
+    assert_eq!(targets.len(), 2);
+    let second = targets[1]["path"].as_str().context("missing path")?;
+    assert_eq!(expected.get(second), Some(&serde_json::Value::Null));
+    assert!(batch::checked_payload(&f.root()?, |_| Ok(Vec::new())).is_err());
+    f.write(second, "pre-existing file")?;
+    assert!(batch::checked_payload(&f.root()?, |_| bail!("must not invoke hook")).is_err());
+    Ok(())
+}
+
 #[test]
 fn concurrent_session_start_hooks_share_a_new_index() -> Result<()> {
     for _ in 0..20 {
@@ -437,6 +472,42 @@ fn post_edit_deltas_findings_of_files_only_the_sync_discovers() -> Result<()> {
 }
 
 #[test]
+fn inventory_full_sync_preserves_pending_findings_and_delivery() -> Result<()> {
+    for intervening in [false, true] {
+        let f = Fixture::new()?;
+        let root = f.root()?;
+        f.write("entry.ts", "export const x = 1;\n")?;
+        f.init()?;
+        f.json::<IndexOutput>(&["index"])?;
+        let db = codemap::repo::Repo::require(&root)?.db_path;
+        let text = "import './missing';\nexport const x = 2;\n";
+        f.write("entry.ts", text)?;
+        if intervening {
+            f.json::<IndexOutput>(&["index"])?;
+        }
+        f.json::<IndexOutput>(&["index", "--full"])?;
+        let meta = |key| -> Result<Option<String>> {
+            let snapshot = codemap::store::Store::open_snapshot(&db)?;
+            codemap::store::get_meta(snapshot.conn(), key)
+        };
+        assert!(meta("pending_findings")?.is_some_and(|s| s.contains("./missing")));
+        let input: PostToolUseHookInput = serde_json::from_value(serde_json::json!({
+            "session_id":"full-sync", "transcript_path":"/t", "cwd":root, "hook_event_name":"PostToolUse", "tool_name":"Write", "tool_input":{"file_path":root.join("entry.ts"),"content":text},"tool_response":{}, "tool_use_id":"writer-1"
+        }))?;
+        let response = f.claude_hook("post-edit", &input)?;
+        assert!(serde_json::to_string(&response)?.contains("./missing"));
+        let receipt = meta("finding_receipts")?.context("no receipt")?;
+        f.json::<IndexOutput>(&["index", "--full"])?;
+        assert_eq!(meta("finding_receipts")?, Some(receipt));
+        f.write("entry.ts", "export const x = 3;\n")?;
+        f.json::<IndexOutput>(&["index", "--full"])?;
+        assert!(meta("pending_findings")?.is_none());
+        assert!(meta("finding_receipts")?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;
@@ -501,7 +572,7 @@ fn post_edit_reports_findings_an_earlier_sync_indexed() -> Result<()> {
         run_in_background: None,
         timeout: None,
     };
-    let extractors = codemap::inventory::Extractors::new()?;
+    let extractors = codemap::lang::Extractors::new()?;
     let post_edit = |event: &PostToolUseHookInput| -> Result<Option<SyncHookJsonOutput>> {
         let raw = codemap::hooks::run_raw_with_extractors(
             codemap::hooks::HookAgent::Claude,
@@ -911,6 +982,30 @@ fn claude_preserves_indirect_writes_and_configuration_repair() -> Result<()> {
 }
 
 #[test]
+fn powershell_only_removes_selected_paths() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write("provider.ts", "export const p = 1;")?;
+    f.write("caller.ts", "import './provider';")?;
+    let root = f.root()?;
+    for (n, (command, deny)) in [
+        ("Move-Item -Path provider.ts -Destination new.ts", true),
+        ("Move-Item -Destination new.ts -Path provider.ts", true),
+        ("Move-Item -Path provider.ts -Destination new.ts -WhatIf", false),
+        ("Remove-Item -Path caller.ts -WhatIf; Rename-Item -Path provider.ts -NewName new.ts", true),
+        ("Remove-Item -Path caller.ts -Exclude caller.ts; Rename-Item -Path provider.ts -NewName new.ts", true),
+        ("Remove-Item -Path caller.ts; Rename-Item -Path provider.ts -NewName new.ts", false),
+    ].into_iter().enumerate() {
+        let event = serde_json::json!({"cwd":root,"session_id":format!("ps-{n}"),"transcript_path":"/t","tool_use_id":"write","tool_name":"PowerShell","hook_event_name":"PreToolUse","tool_input":{"command":command}});
+        let result = f.codemap(&["hook", "pre-edit"], &event.to_string())?;
+        assert!(result.status.success(), "{result:?}");
+        let reply: serde_json::Value = if result.stdout.is_empty() { serde_json::Value::Null } else { serde_json::from_slice(&result.stdout)? };
+        assert_eq!(reply["hookSpecificOutput"]["permissionDecision"] == "deny", deny, "{command}: {reply}");
+    }
+    Ok(())
+}
+
+#[test]
 fn injected_shell_checks_writes_but_never_grants_permission() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;
@@ -1048,6 +1143,9 @@ fn session_start_preserves_hubs_and_mcp_guidance_with_many_manifests() -> Result
     if !ctx.contains("Most depended-on files:")
         || !ctx.contains("Import cycles: 1.")
         || !ctx.contains("repo_map(")
+        || !ctx.contains("coverage_complete")
+        || !ctx.contains("selection_complete")
+        || !ctx.contains("changed_not_indexed")
         || !ctx.contains("more manifests")
     {
         bail!("SessionStart missing expected sections: {ctx}");
@@ -1209,10 +1307,16 @@ fn claude_file_changed_filters_paths_and_cwd_changed_skips_same_repo() -> Result
 
     f.write("node_modules/pkg/package.json", "{\"name\":\"pkg\"}\n")?;
     f.write("target/debug/out.ts", "export const out = 1;\n")?;
+    f.write(".ignore", "vendor/\n")?;
+    f.write("vendor/package.json", "{}")?;
+    f.write("src/.ignore", "hidden/\n")?;
+    f.write("src/hidden/tsconfig.json", "{}")?;
     for (n, unrelated) in [
         "src/a.ts",
         "target/debug/out.ts",
         "node_modules/pkg/package.json",
+        "vendor/package.json",
+        "src/hidden/tsconfig.json",
     ]
     .iter()
     .enumerate()

@@ -16,8 +16,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    facts::SymbolKind,
     history, hooks,
-    inventory::{Indexer, SymbolKind},
+    inventory::Indexer,
     render::{self, Ctx},
     repo::{Repo, portable_schema_settings},
 };
@@ -37,8 +38,9 @@ Repeat the same query with cursor=next_cursor until null. Restart stale cursors.
 Choose the query by task: repo_map (pass \
 focus to filter to a directory/files and limit for top-N hubs; each file already includes PageRank, exact direct \
 importers, transitive dependents, and exported skeletons — no follow-up file_context or read_file loop needed), \
-file_context (imports, direct and transitive dependents, tests, owners, co-changes, and symbols), impact (exact \
-total_dependents, direct_dependents, depth-grouped dependents, all covering tests, and CODEOWNERS reviewers), \
+file_context (imports, direct and transitive dependents, tests, owners, co-changes, and symbols), impact (indexed \
+dependents by depth, tests and CODEOWNERS reviewers; require selection_complete=true and no changed_not_indexed \
+in addition to coverage_complete. Missing selection status means unknown. Check non-import consumers before removal), \
 symbol_search (pure AST declarations — top-level classes, interfaces, types, enums, namespaces, functions, variables, \
 and methods of top-level classes, excluding ESM imports, CommonJS require bindings, and call sites; case-insensitive \
 substring query with optional kind, path_prefix, exported_only, limit), ownership, diagnostics, project_info, and \
@@ -120,7 +122,7 @@ pub struct SymbolArgs {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ImpactArgs {
     #[schemars(
-        description = "Changed files; empty means the work tree's uncommitted changes (plus `base` changes)."
+        description = "Files or directories (indexed descendants). Empty selects uncommitted changes plus `base`. Check selection_complete before interpreting dependent counts."
     )]
     #[serde(default)]
     pub paths: Vec<String>,
@@ -180,6 +182,11 @@ pub struct CheckEditsArgs {
     )]
     #[serde(default)]
     pub paths: Vec<String>,
+    #[schemars(
+        description = "Immutable git revision to compare the candidate work tree against instead of only uncommitted changes."
+    )]
+    #[serde(default)]
+    pub base: Option<String>,
     #[schemars(description = "Any path inside the target configured work tree.")]
     pub repo: Option<String>,
 }
@@ -540,6 +547,7 @@ impl CodeMap {
                 server.indexer.extractors(),
                 a.proposed_files,
                 &a.paths,
+                a.base.as_deref(),
             )
         });
         match task.await {

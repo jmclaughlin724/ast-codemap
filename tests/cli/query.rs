@@ -18,6 +18,111 @@ use std::process::Command;
 use tempfile::TempDir;
 
 #[test]
+fn extraction_boundaries_require_resolved_edges_and_checked_reports() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write(".codemap.toml", include_str!("../../.codemap.toml"))?;
+    f.write(
+        "Cargo.toml",
+        "[package]\nname='boundary_fixture'\nversion='0.1.0'\nedition='2024'\n",
+    )?;
+    f.write(
+        "src/lib.rs",
+        "pub mod facts; pub mod lang; pub mod analysis;",
+    )?;
+    f.write("src/facts.rs", "pub struct Fact;")?;
+    f.write("src/analysis.rs", "pub mod rules;")?;
+    f.write("src/analysis/rules.rs", "pub struct Rule;")?;
+    for (name, target, allowed) in [
+        ("facts::Fact", "src/facts.rs", true),
+        ("analysis::rules::Rule", "src/analysis/rules.rs", false),
+    ] {
+        f.write("src/lang.rs", &format!("use crate::{name};\n"))?;
+        let ctx: FileContext = f.json(&["context", "src/lang.rs"])?;
+        assert!(crate::support::imports_of(&ctx).contains(&target));
+        let report: codemap::render::Diagnostics = f.json(&["diagnostics"])?;
+        assert!(report.page.coverage_complete && !report.truncated);
+        assert_eq!(report.boundary_violations.is_empty(), allowed);
+        if !allowed {
+            assert_eq!(
+                report.boundary_violations[0].rule,
+                "extractors-no-orchestration"
+            );
+        }
+        let checked = f.codemap(&["check", "--json", "src/lang.rs"], "")?;
+        assert_eq!(checked.status.success(), allowed);
+    }
+    Ok(())
+}
+
+#[test]
+fn impact_selection_expands_directories_without_crossing_boundaries() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write("src/nested/value.ts", "export const v = 1;\n")?;
+    f.write("src-2/other.ts", "export const other = 1;\n")?;
+    f.write(
+        "caller.ts",
+        "import { v } from './src/nested/value'; export const x = v;\n",
+    )?;
+    let root = f.root()?;
+    std::os::unix::fs::symlink(root.join("src"), root.join("link"))?;
+    let tree: Impact = f.json(&["impact", "./src/", "src/nested"])?;
+    assert_eq!(tree.changed, ["src/nested/value.ts"]);
+    assert_eq!(tree.direct_dependents, 1);
+    assert!(tree.changed_not_indexed.is_empty());
+    let absolute = root.join("src");
+    let same: Impact = f.json(&["impact", absolute.to_str().ok_or_else(|| anyhow!("path"))?])?;
+    assert_eq!(tree, same);
+    assert_eq!(tree, f.json::<Impact>(&["impact", "src/nested/value.ts"])?);
+    let mixed: Impact = f.json(&["impact", "src", "missing.ts"])?;
+    assert_eq!(mixed.changed_not_indexed, ["missing.ts"]);
+    assert_eq!(mixed.total_dependents, 1);
+    assert!(!mixed.selection_complete);
+    assert!(tree.selection_complete);
+    assert!(
+        String::from_utf8(f.codemap(&["impact", "missing.ts"], "")?.stdout)?
+            .contains("incomplete impact")
+    );
+    let link: Impact = f.json(&["impact", "link"])?;
+    assert_eq!(link.changed, ["link"]);
+    for alias in ["SRC", "src/nested/VALUE.ts"] {
+        let result: Impact = f.json(&["impact", alias])?;
+        if root.join(alias).try_exists()? {
+            assert_eq!(result, tree, "{alias}");
+        } else {
+            assert!(!result.selection_complete);
+        }
+    }
+    if !root.join("src/nested/VALUE.ts").try_exists()? {
+        f.write("src/nested/VALUE.ts", "export const otherValue = 2;")?;
+        let other: Impact = f.json(&["impact", "src/nested/VALUE.ts"])?;
+        assert_eq!(other.changed, ["src/nested/VALUE.ts"]);
+        assert_eq!(other.total_dependents, 0);
+    }
+    let unused: Impact = f.json(&["impact", "src-2"])?;
+    assert_eq!(unused.total_dependents, 0);
+    assert!(unused.changed_not_indexed.is_empty());
+    assert!(!f.codemap(&["impact", "../outside"], "")?.status.success());
+    Ok(())
+}
+
+#[test]
+fn impact_selection_completeness_precedes_pagination() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    for i in 0..100 {
+        f.write(&format!("tree/file-{i:03}.ts"), "export const value = 1;")?;
+    }
+    for (path, complete) in [("tree/file-000.ts", true), ("z-missing.ts", false)] {
+        let page: Impact = f.json(&["impact", "tree", path, "--max-chars", "1100"])?;
+        assert!(page.truncated);
+        assert_eq!(page.selection_complete, complete);
+    }
+    Ok(())
+}
+
+#[test]
 fn cohesion_span_evidence_is_deterministic_and_excludes_non_implementation() -> Result<()> {
     let f = Fixture::new()?;
     f.write(".gitattributes", "generated.js linguist-generated\n")?;
@@ -947,6 +1052,83 @@ fn oversized_manifest_reports_retry_budget_without_a_loop() -> Result<()> {
         != Some(&command)
     {
         bail!("retry did not return full manifest");
+    }
+    Ok(())
+}
+
+#[test]
+fn check_base_compares_immutable_commit_history_and_fails_closed() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write(
+        "src/base.ts",
+        "export function computeTotal(values: number[]): number {\n  let sum = 0;\n  for (const v of values) {\n    sum += v;\n  }\n  return sum;\n}\n",
+    )?;
+    f.write("src/removed.ts", "export const removedValue = 1;\n")?;
+    f.write(
+        "src/caller.ts",
+        "import { removedValue } from './removed';\nexport const used = removedValue;\n",
+    )?;
+    f.commit_all("Ada", "base")?;
+    let base_sha = String::from_utf8(
+        std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(f.root()?)
+            .output()?
+            .stdout,
+    )?
+    .trim()
+    .to_owned();
+
+    f.write(
+        "src/dup.ts",
+        "export function computeClone(values: number[]): number {\n  let sum = 0;\n  for (const v of values) {\n    sum += v;\n  }\n  return sum;\n}\n",
+    )?;
+    std::fs::remove_file(f.root()?.join("src/removed.ts"))?;
+    f.commit_all("Ada", "introduce clone and delete imported module")?;
+
+    let clean_check = f.codemap(&["check", "--json"], "")?;
+    let clean_report: serde_json::Value = serde_json::from_slice(&clean_check.stdout)?;
+    if !clean_check.status.success() || clean_report["ok"] != true {
+        bail!("clean working tree check without --base should pass: {clean_report}");
+    }
+
+    let base_check = f.codemap(&["check", "--base", &base_sha, "--json"], "")?;
+    let base_report: serde_json::Value = serde_json::from_slice(&base_check.stdout)?;
+    let diags = base_report["diagnostics"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing diagnostics array"))?;
+    let has_clone = diags.iter().any(|d| {
+        d["code"] == "codemap/duplicate-body"
+            && d["source"] == "codemap"
+            && d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("computeClone"))
+    });
+    let has_broken_caller = diags.iter().any(|d| {
+        d["code"] == "codemap/unresolved-import"
+            && d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("./removed"))
+    });
+    if base_check.status.success() || base_report["ok"] != false || !has_clone || !has_broken_caller
+    {
+        bail!("--base missed clone or broken caller: {base_report}");
+    }
+
+    for invalid_args in [
+        vec!["check", "--base", ""],
+        vec![
+            "check",
+            "--base",
+            "0000000000000000000000000000000000000000",
+        ],
+        vec!["check", "--base", &base_sha, "src/dup.ts"],
+    ] {
+        let out = f.codemap(&invalid_args, "")?;
+        if out.status.success() {
+            bail!("invalid --base invocation should fail closed: {invalid_args:?}");
+        }
     }
     Ok(())
 }

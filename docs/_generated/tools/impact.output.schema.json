@@ -19,8 +19,12 @@
         "type": "string"
       }
     },
+    "selection_complete": {
+      "description": "All selected paths have graph nodes, before pagination. Check coverage_complete separately for index health.",
+      "type": "boolean"
+    },
     "changed_not_indexed": {
-      "description": "Changed files that are not indexed source files (docs, configs, ...).",
+      "description": "Selected paths with no graph node (including missing files and directories without indexed descendants). Counts exclude these paths.",
       "type": "array",
       "items": {
         "type": "string"
@@ -125,6 +129,7 @@
   "required": [
     "base",
     "changed",
+    "selection_complete",
     "changed_not_indexed",
     "total_dependents",
     "direct_dependents",

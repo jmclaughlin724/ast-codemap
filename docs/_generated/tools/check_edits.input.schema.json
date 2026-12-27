@@ -18,6 +18,18 @@
         "type": "string"
       }
     },
+    "base": {
+      "description": "Immutable git revision to compare the candidate work tree against instead of only uncommitted changes.",
+      "default": null,
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "repo": {
       "description": "Any path inside the target configured work tree.",
       "anyOf": [

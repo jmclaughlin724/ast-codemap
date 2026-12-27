@@ -8,7 +8,10 @@ use pyproject_toml::PyProjectToml;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    inventory::{Manifest, ManifestKind, cached_workspaces},
+    inventory::{
+        discovery::{Manifest, ManifestKind},
+        workspace::{cached_workspaces, manifests_from_db},
+    },
     repo::{Lang, Repo, rel_string},
     resolve::go,
     store::Store,
@@ -202,7 +205,7 @@ fn golang(root: &Path, rel: &str, main_go_files: &[String]) -> Result<ManifestIn
 }
 
 pub fn manifests(repo: &Repo, store: &Store) -> Result<Vec<ManifestInfo>> {
-    let found = crate::inventory::manifests_from_db(store.conn())?;
+    let found = manifests_from_db(store.conn())?;
     manifests_from_scan(repo, store, &found)
 }
 
@@ -404,4 +407,58 @@ pub fn changes_since(git: &gix::Repository, base: &str) -> Result<Vec<String>> {
             Ok(std::ops::ControlFlow::Continue(()))
         })?;
     Ok(out.into_iter().collect())
+}
+
+pub struct BaseDiff {
+    pub base_commit: gix::ObjectId,
+    pub changed: Vec<String>,
+    pub deleted: Vec<String>,
+}
+
+pub fn diff_from_commit(git: &gix::Repository, root: &Path, base: &str) -> Result<BaseDiff> {
+    if base.trim().is_empty() {
+        anyhow::bail!("--base requires a non-empty git revision");
+    }
+    let base_commit = git
+        .rev_parse_single(base)
+        .with_context(|| format!("resolving base revision {base:?}"))?
+        .object()
+        .with_context(|| format!("reading base revision {base:?}"))?
+        .peel_to_commit()
+        .with_context(|| format!("base revision {base:?} is not a commit"))?;
+    let head_commit = git
+        .head_commit()
+        .context("resolving HEAD commit for --base comparison")?;
+    let old = base_commit.tree()?;
+    let new = head_commit.tree()?;
+    let mut touched = BTreeSet::new();
+    old.changes()?
+        .options(|o| {
+            o.track_path().track_rewrites(None);
+        })
+        .for_each_to_obtain_tree(&new, |c| {
+            if !c.entry_mode().is_tree() {
+                touched.insert(c.location().to_string());
+            }
+            Ok(std::ops::ControlFlow::Continue(()))
+        })?;
+    for rel in working_changes(git)? {
+        touched.insert(rel);
+    }
+    let mut changed = Vec::new();
+    let mut deleted = Vec::new();
+    for rel in touched {
+        let abs = root.join(&rel);
+        match std::fs::symlink_metadata(&abs) {
+            Ok(meta) if meta.is_file() => changed.push(rel),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => deleted.push(rel),
+            Err(e) => return Err(e).with_context(|| format!("checking candidate path {rel}")),
+        }
+    }
+    Ok(BaseDiff {
+        base_commit: base_commit.id,
+        changed,
+        deleted,
+    })
 }

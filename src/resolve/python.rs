@@ -1,8 +1,8 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::{
-    inventory::{Import, PythonItem},
-    store::ImportKind,
+    facts::ImportKind,
+    facts::{Import, PythonItem},
 };
 
 pub struct Item {
@@ -331,8 +331,8 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{Item, link};
-    use crate::inventory::PythonItem;
-    use crate::store::ImportKind;
+    use crate::facts::ImportKind;
+    use crate::facts::PythonItem;
     use anyhow::{Result, bail};
 
     #[test]

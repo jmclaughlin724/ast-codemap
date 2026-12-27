@@ -30,7 +30,7 @@ use crate::{
             UserPromptSubmitHookSpecificOutputWireHookEventName,
         },
     },
-    inventory::Extractors,
+    lang::Extractors,
     store::Store,
 };
 
@@ -64,13 +64,14 @@ pub(crate) fn run(
                 return Ok(());
             };
             let mut store = Store::open(&repo.db_path)?;
-            if matches!(
-                input.source,
-                SessionStartCommandInputSource::Compact
-                    | SessionStartCommandInputSource::Clear
-                    | SessionStartCommandInputSource::Fork
-            ) {
-                clear_hook_seen(&mut store, &input.session_id)?;
+            match input.source {
+                SessionStartCommandInputSource::Compact => {
+                    super::clear_compacted_window(&mut store, &input.session_id)?;
+                }
+                SessionStartCommandInputSource::Clear | SessionStartCommandInputSource::Fork => {
+                    clear_hook_seen(&mut store, &input.session_id)?;
+                }
+                _ => {}
             }
             let (summary, _) = session_start_summary(&repo, &mut store, ex, HookAgent::Codex)?;
             emit_json(
@@ -147,10 +148,9 @@ pub(crate) fn run(
         Action::PreEdit => {
             let input: PreToolUseCommandInput = parse(raw)?;
             let readonly = input.review_only == Some(true);
-            if input.tool_target_is_remote == Some(true) && input.tool_name.starts_with("mcp__") {
+            if input.tool_target_is_remote == Some(true) {
                 return Ok(());
             }
-            let compute_contents = input.tool_target_is_remote != Some(true);
             let cfg = if readonly {
                 codex_configured_readonly(&input.cwd, input.workspace_cwd.as_deref())?
             } else {
@@ -184,7 +184,7 @@ pub(crate) fn run(
                         input.workspace_cwd.as_deref(),
                         &input.tool_name,
                         &input.tool_input,
-                        compute_contents,
+                        true,
                     )?;
                     for (file, text) in &intent.proposed_contents {
                         if is_config_file(file)
@@ -212,7 +212,7 @@ pub(crate) fn run(
                         input.workspace_cwd.as_deref(),
                         &input.tool_name,
                         &input.tool_input,
-                        compute_contents,
+                        true,
                     )?;
                     let outcome = evaluate_invalid_config_pre_edit(&message, &intent);
                     emit_pre_edit(stdout, outcome.deny_reason, outcome.context)?;
@@ -224,7 +224,7 @@ pub(crate) fn run(
                         input.workspace_cwd.as_deref(),
                         &input.tool_name,
                         &input.tool_input,
-                        compute_contents,
+                        true,
                     )?;
                     let Some(mut store) = (if readonly {
                         Store::open_readonly(&repo.db_path)?
@@ -349,7 +349,7 @@ pub(crate) fn run(
             let input: PreCompactCommandInput = parse(raw)?;
             if let Configured::Repo(repo) = configured_start(&input.cwd)? {
                 let mut store = Store::open(&repo.db_path)?;
-                clear_hook_seen(
+                super::clear_compacted_window(
                     &mut store,
                     &context_window(&input.session_id, input.agent_id.as_deref()),
                 )?;
@@ -359,7 +359,7 @@ pub(crate) fn run(
             let input: PostCompactCommandInput = parse(raw)?;
             if let Configured::Repo(repo) = configured_start(&input.cwd)? {
                 let mut store = Store::open(&repo.db_path)?;
-                clear_hook_seen(
+                super::clear_compacted_window(
                     &mut store,
                     &context_window(&input.session_id, input.agent_id.as_deref()),
                 )?;

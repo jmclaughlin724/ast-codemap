@@ -18,6 +18,10 @@ export interface CheckEditsInput {
    */
   paths?: string[];
   /**
+   * Immutable git revision to compare the candidate work tree against instead of only uncommitted changes.
+   */
+  base?: string | null;
+  /**
    * Any path inside the target configured work tree.
    */
   repo?: string | null;

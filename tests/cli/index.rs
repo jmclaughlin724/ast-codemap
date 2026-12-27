@@ -361,6 +361,75 @@ fn init_local_mode_and_partial_config_and_graceful_malformed_config_hooks() -> R
 }
 
 #[test]
+fn history_inputs_follow_effective_mailmap() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src.ts", "export const value = 1;")?;
+    f.init()?;
+    f.commit_all("Ada", "initial")?;
+    let owner = || -> Result<String> {
+        let ctx: FileContext = f.json(&["context", "src.ts"])?;
+        Ok(ctx
+            .main_developer
+            .ok_or_else(|| anyhow!("missing owner"))?
+            .name)
+    };
+    assert_eq!(owner()?, "Ada");
+    f.write(".mailmap", "Mapped <ada@example.com>\n")?;
+    assert_eq!(owner()?, "Mapped");
+    f.write(".mailmap", "Updated <ada@example.com>\n")?;
+    f.commit_all("Ada", "change mapping")?;
+    assert_eq!(owner()?, "Updated");
+    f.json::<IndexOutput>(&["index", "--full"])?;
+    assert_eq!(owner()?, "Updated");
+    Ok(())
+}
+
+#[test]
+fn history_inputs_follow_shallow_boundaries_under_stationary_head() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    for i in 0..7 {
+        f.write("src.ts", &format!("export const value = {i};"))?;
+        f.write("data.sql", &format!("-- {i}"))?;
+        f.commit_all("Ada", &format!("rev {i}"))?;
+    }
+    let clone = f.home.path().join("shallow");
+    let url = format!("file://{}", f.root()?.display());
+    f.git_as(
+        "Ada",
+        &[
+            "clone",
+            "--depth=2",
+            &url,
+            clone.to_str().ok_or_else(|| anyhow!("path"))?,
+        ],
+    )?;
+    let context = || f.json_in::<FileContext>(&clone, &["context", "src.ts"]);
+    for (depth, args) in [(2, None), (5, Some("--deepen=3")), (7, Some("--unshallow"))] {
+        if let Some(arg) = args {
+            f.git_in(&clone, "Ada", &["fetch", arg])?;
+        }
+        let current = context()?;
+        assert_eq!(current.revisions, depth);
+        assert_eq!(
+            current
+                .page
+                .index_notes
+                .iter()
+                .any(|s| s.contains("shallow")),
+            depth != 7
+        );
+        f.json_in::<IndexOutput>(&clone, &["index", "--full"])?;
+        let rebuilt = context()?;
+        assert_eq!(current.revisions, rebuilt.revisions);
+        assert_eq!(current.co_changes, rebuilt.co_changes);
+        assert_eq!(current.main_developer, rebuilt.main_developer);
+        assert_eq!(current.page.index_notes, rebuilt.page.index_notes);
+    }
+    Ok(())
+}
+
+#[test]
 fn logical_coupling_includes_non_code_files_and_rename_preserves_history() -> Result<()> {
     let f = Fixture::new()?;
     f.write("src/store.ts", "export const v = 0;\n")?;
@@ -876,13 +945,13 @@ fn every_symbol_kind_variant_is_emitted_by_an_extractor() -> Result<()> {
     }
 
     let mut emitted = std::collections::BTreeSet::new();
-    for kind in <codemap::inventory::SymbolKind as strum::VariantNames>::VARIANTS {
+    for kind in <codemap::facts::SymbolKind as strum::VariantNames>::VARIANTS {
         let hits: SymbolHits = f.json(&["symbols", "sym", "--kind", kind])?;
         if !hits.hits.is_empty() {
             emitted.insert(*kind);
         }
     }
-    let missing: Vec<&str> = <codemap::inventory::SymbolKind as strum::VariantNames>::VARIANTS
+    let missing: Vec<&str> = <codemap::facts::SymbolKind as strum::VariantNames>::VARIANTS
         .iter()
         .copied()
         .filter(|kind| !emitted.contains(kind))
@@ -894,7 +963,7 @@ fn every_symbol_kind_variant_is_emitted_by_an_extractor() -> Result<()> {
     let schema_path =
         std::env::current_dir()?.join("docs/_generated/tools/symbol_search.input.schema.json");
     let schema_text = std::fs::read_to_string(&schema_path)?;
-    for kind in <codemap::inventory::SymbolKind as strum::VariantNames>::VARIANTS {
+    for kind in <codemap::facts::SymbolKind as strum::VariantNames>::VARIANTS {
         let needle = format!("\"{kind}\"");
         if !schema_text.contains(&needle) {
             bail!("symbol_search.input.schema.json missing SymbolKind variant {kind}");
@@ -1020,6 +1089,579 @@ fn post_edit_manifest_or_config_re_resolves_graph() -> Result<()> {
             diag.boundary_violations
         );
     }
+    Ok(())
+}
+
+#[test]
+fn incomplete_discovery_never_publishes_a_removal() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("src/entry.ts", "import './provider';\n")?;
+    f.write("src/provider.ts", "export const provider = 1;\n")?;
+    f.init()?;
+    let original: FileContext = f.json(&["context", "src/provider.ts"])?;
+    assert_eq!(original.direct_dependents, 1);
+    let repo = codemap::repo::Repo::require(&f.root()?)?;
+    for invalid in [b"\xff\nprovider.ts\n".as_slice(), b"{broken\nprovider.ts\n"] {
+        std::fs::write(repo.root.join("src/.ignore"), invalid)?;
+        for args in [&["diagnostics", "--json"][..], &["index", "--full"]] {
+            let output = f.codemap(args, "")?;
+            let error = String::from_utf8(output.stderr)?;
+            if output.status.success() || !error.contains(".ignore") {
+                bail!("{args:?} accepted an incomplete ignore file: {error}");
+            }
+            let snapshot = codemap::store::Store::open_snapshot(&repo.db_path)?;
+            let edges: i64 = snapshot.conn().query_row(
+                "SELECT count(*) FROM imports i JOIN files f ON i.target = f.path WHERE f.path = 'src/provider.ts'",
+                [], |r| r.get(0),
+            )?;
+            assert_eq!(edges, 1);
+        }
+    }
+    f.write("src/.ignore", "provider.ts\n")?;
+    let report: IndexOutput = f.json(&["index"])?;
+    assert_eq!(report.index.removed, 1);
+    f.write("src/.ignore", "")?;
+    let restored: FileContext = f.json(&["context", "src/provider.ts"])?;
+    assert_eq!(restored.direct_dependents, 1);
+    std::fs::remove_file(repo.root.join("src/provider.ts"))?;
+    let report: IndexOutput = f.json(&["index"])?;
+    assert_eq!(report.index.removed, 1);
+    Ok(())
+}
+
+#[test]
+fn interrupted_full_sync_rolls_back_files_and_edges() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("entry.ts", "import './old';\n")?;
+    f.write("old.ts", "export const old = 1;\n")?;
+    f.init()?;
+    f.json::<IndexOutput>(&["index"])?;
+    let repo = codemap::repo::Repo::require(&f.root()?)?;
+    let mut store = codemap::store::Store::open(&repo.db_path)?;
+    store.write(|tx| {
+        tx.execute_batch("CREATE TRIGGER fail_link BEFORE INSERT ON imports BEGIN SELECT RAISE(ABORT, 'interrupted link'); END;")?;
+        Ok(())
+    })?;
+    f.write("entry.ts", "import './new';\n")?;
+    f.write("new.ts", "export const replacement = 1;\n")?;
+    let output = f.codemap(&["index", "--full"], "")?;
+    if output.status.success() || !String::from_utf8(output.stderr)?.contains("interrupted link") {
+        bail!("expected a failed relink");
+    }
+    let targets = || -> Result<Vec<String>> {
+        Ok(store
+            .conn()
+            .prepare("SELECT target FROM imports")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    };
+    assert_eq!(targets()?, ["old.ts"]);
+    store.conn().execute_batch("DROP TRIGGER fail_link")?;
+    f.json::<IndexOutput>(&["index", "--full"])?;
+    assert_eq!(targets()?, ["new.ts"]);
+    Ok(())
+}
+
+fn verify_ignore_source(f: &Fixture, root: &Path, rules: &Path, source: &str) -> Result<()> {
+    let path = root.join(source);
+    std::fs::write(&path, "export const kept = 1;\n")?;
+    f.init_in(root)?;
+    let _: IndexOutput = f.json_in(root, &["index"])?;
+    let db = codemap::repo::Repo::require(root)?.db_path;
+    let indexed = || -> Result<bool> {
+        let snapshot = codemap::store::Store::open_snapshot(&db)?;
+        Ok(snapshot.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM files WHERE path=?1)",
+            [source],
+            |row| row.get(0),
+        )?)
+    };
+    assert!(indexed()?);
+    for bytes in [b"\xff\nkept.ts\n".as_slice(), b"{invalid\nkept.ts\n"] {
+        std::fs::write(rules, bytes)?;
+        for args in [&["diagnostics", "--json"][..], &["index", "--full"]] {
+            let output = f.codemap_in(root, args, "")?;
+            if output.status.success()
+                || !String::from_utf8(output.stderr)?.contains(&rules.display().to_string())
+            {
+                bail!(
+                    "incomplete ignore source accepted or not identified: {}",
+                    rules.display()
+                );
+            }
+            assert!(indexed()?);
+        }
+    }
+    std::fs::write(rules, "kept.ts\n")?;
+    f.json_in::<IndexOutput>(root, &["index"])?;
+    assert!(!indexed()?);
+    std::fs::write(rules, "")?;
+    f.json_in::<IndexOutput>(root, &["index"])?;
+    assert!(indexed()?);
+    Ok(())
+}
+
+#[test]
+fn inventory_parent_rules_must_be_complete() -> Result<()> {
+    let f = Fixture::new()?;
+    let parent = dunce::canonicalize(f.home.path())?;
+    let root = parent.join("nested");
+    std::fs::create_dir(&root)?;
+    f.git_in(&root, "Ada", &["init", "-q"])?;
+    verify_ignore_source(&f, &root, &parent.join(".ignore"), "kept.ts")
+}
+
+#[test]
+fn inventory_global_rules_must_be_complete() -> Result<()> {
+    let f = Fixture::new()?;
+    let home = dunce::canonicalize(f.home.path())?;
+    let rules = home.join("excludes");
+    std::fs::write(
+        home.join("empty.gitconfig"),
+        format!("[core]\n  excludesFile = {}\n", rules.display()),
+    )?;
+    verify_ignore_source(&f, &f.root()?, &rules, "kept.ts")
+}
+
+#[test]
+fn inventory_nested_excludes_must_be_complete() -> Result<()> {
+    let f = Fixture::new()?;
+    let nested = f.root()?.join("nested");
+    std::fs::create_dir(&nested)?;
+    f.git_in(&nested, "Ada", &["init", "-q"])?;
+    verify_ignore_source(
+        &f,
+        &f.root()?,
+        &nested.join(".git/info/exclude"),
+        "nested/kept.ts",
+    )
+}
+
+#[test]
+fn inventory_linked_excludes_must_be_complete() -> Result<()> {
+    let f = Fixture::new()?;
+    two_commits_of_src_and_docs(&f)?;
+    let linked = dunce::canonicalize(f.home.path())?.join("linked");
+    f.git_as(
+        "Ada",
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            &linked.display().to_string(),
+        ],
+    )?;
+    verify_ignore_source(&f, &linked, &f.root()?.join(".git/info/exclude"), "kept.ts")
+}
+
+#[test]
+fn inventory_full_rebuild_rolls_back_on_history_error() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("entry.ts", "export const before = 1;")?;
+    f.commit_all("Ada", "initial")?;
+    f.init()?;
+    f.json::<IndexOutput>(&["index"])?;
+    let db = codemap::repo::Repo::require(&f.root()?)?.db_path;
+    let state = || -> Result<(String, i64, String)> {
+        let snapshot = codemap::store::Store::open_snapshot(&db)?;
+        Ok(snapshot.conn().query_row("SELECT name,(SELECT count(*) FROM file_revs), (SELECT integrity_check FROM pragma_integrity_check) FROM symbols", [],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?)
+    };
+    let original = state()?;
+    assert_eq!(original, ("before".into(), 1, "ok".into()));
+    let store = codemap::store::Store::open(&db)?;
+    store.conn().execute_batch("CREATE TRIGGER stop_history BEFORE INSERT ON file_revs BEGIN SELECT RAISE(ABORT,'interrupted history'); END;")?;
+    f.write("entry.ts", "export const replacement = 2;")?;
+    let output = f.codemap(&["index", "--full"], "")?;
+    if output.status.success() || !String::from_utf8(output.stderr)?.contains("interrupted history")
+    {
+        bail!("history publication did not fail");
+    }
+    assert_eq!(state()?, original);
+    store.conn().execute_batch("DROP TRIGGER stop_history")?;
+    let report: IndexOutput = f.json(&["index", "--full"])?;
+    assert!(report.history.rebuilt);
+    assert_eq!(state()?, ("replacement".into(), 1, "ok".into()));
+    Ok(())
+}
+
+#[test]
+fn inventory_rebuild_recovers_invalid_history_head_without_erasing_session_state() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("entry.ts", "export const original = 1;")?;
+    f.commit_all("Ada", "initial")?;
+    f.init()?;
+    f.json::<IndexOutput>(&["index"])?;
+    let db = codemap::repo::Repo::require(&f.root()?)?.db_path;
+    let mut store = codemap::store::Store::open(&db)?;
+    let head = codemap::store::get_meta(store.conn(), "history_head")?;
+    assert!(head.is_some());
+    store.write(|tx| {
+        codemap::store::set_meta(tx, "history_head", "invalid")?;
+        codemap::store::set_meta(tx, "independent", "kept")
+    })?;
+    let incremental = f.codemap(&["index"], "")?;
+    assert!(!incremental.status.success());
+    assert!(String::from_utf8(incremental.stderr)?.contains("decoding stored history head"));
+    let report: IndexOutput = f.json(&["index", "--full"])?;
+    assert!(report.history.rebuilt);
+    assert_eq!(report.history.commits, 1);
+    let snapshot = codemap::store::Store::open_snapshot(&db)?;
+    assert_eq!(
+        codemap::store::get_meta(snapshot.conn(), "history_head")?,
+        head
+    );
+    assert_eq!(
+        codemap::store::get_meta(snapshot.conn(), "independent")?.as_deref(),
+        Some("kept")
+    );
+    assert_eq!(codemap::history::revisions(snapshot.conn(), "entry.ts")?, 1);
+    assert_eq!(f.json::<IndexOutput>(&["index"])?.history.commits, 0);
+    Ok(())
+}
+
+#[test]
+fn inventory_relink_skips_obsolete_sources_but_checks_surviving_imports() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("retired/deleted.ts", "import 'gone';")?;
+    f.write("retired/replaced.ts", "import 'obsolete';")?;
+    f.write("kept.ts", "import './value';")?;
+    f.write("value.ts", "export const value = 1;")?;
+    f.init()?;
+    f.json::<IndexOutput>(&["index"])?;
+    f.write("retired/tsconfig.json", "{bad")?;
+    let live = f.codemap(&["diagnostics"], "")?;
+    assert!(!live.status.success());
+    assert!(String::from_utf8(live.stderr)?.contains("tsconfig.json"));
+    std::fs::remove_file(f.root()?.join("retired/deleted.ts"))?;
+    f.write("retired/replaced.ts", "export const current = 1;")?;
+    std::fs::remove_file(f.root()?.join("value.ts"))?;
+    let report: Diagnostics = f.json(&["diagnostics"])?;
+    assert!(
+        report
+            .page
+            .index_notes
+            .iter()
+            .any(|s| s.contains("tsconfig.json"))
+    );
+    assert_eq!(report.unresolved_imports.len(), 1);
+    assert_eq!(report.unresolved_imports[0].path, "kept.ts");
+    f.write("retired/tsconfig.json", "{}")?;
+    f.write("value.ts", "export const value = 2;")?;
+    assert_eq!(imports_of(&f.json(&["context", "kept.ts"])?), ["value.ts"]);
+    Ok(())
+}
+
+#[test]
+fn inventory_relink_proposed_shadowing_matches_cycles_on_disk() -> Result<()> {
+    use codemap::hooks::policy::ProposedFileArg;
+    for (spec, target, manifest) in [
+        ("./util", "util.ts", None),
+        ("tools", "pkg/index.ts", Some("pkg/package.json")),
+    ] {
+        let f = Fixture::new()?;
+        f.init()?;
+        f.write("entry.ts", &format!("import '{spec}';"))?;
+        f.write("util.js", "export const fallback = 1;")?;
+        let caller = || f.json::<FileContext>(&["context", "entry.ts"]);
+        let previous = caller()?;
+        let reverse = if manifest.is_some() {
+            "import '../entry';"
+        } else {
+            "import './entry';"
+        };
+        let package = r#"{"name":"tools","main":"index.ts"}"#;
+        let unrelated = if manifest.is_some() {
+            "pkg/unrelated.ts"
+        } else {
+            "unrelated.ts"
+        };
+        for (path, cycle) in [(unrelated, false), (target, true)] {
+            let mut writes = vec![ProposedFileArg::Write {
+                path: path.into(),
+                content: reverse.into(),
+            }];
+            if let Some(name) = manifest.filter(|_| cycle) {
+                writes.push(ProposedFileArg::Write {
+                    path: name.into(),
+                    content: package.into(),
+                });
+            }
+            let result = f.codemap(
+                &["check", "--json", "--stdin-json"],
+                &serde_json::to_string(&writes)?,
+            )?;
+            let report: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+            assert_eq!(result.status.success(), !cycle, "{spec} {path}: {report}");
+            assert_eq!(report["ok"], !cycle);
+            if cycle {
+                assert!(
+                    report["diagnostics"]
+                        .as_array()
+                        .is_some_and(|ds| ds.iter().any(|d| d["code"] == "codemap/cycle"))
+                );
+            }
+            assert_eq!(previous.imports, caller()?.imports);
+        }
+        f.write(target, reverse)?;
+        if let Some(name) = manifest {
+            f.write(name, package)?;
+        }
+        for full in [false, true] {
+            if full {
+                f.json::<IndexOutput>(&["index", "--full"])?;
+            }
+            assert_eq!(imports_of(&caller()?), [target]);
+            assert_eq!(
+                f.json::<FileContext>(&["context", target])?
+                    .direct_dependents,
+                1
+            );
+            assert_eq!(
+                f.json::<Diagnostics>(&["diagnostics"])?.import_cycles.len(),
+                1
+            );
+        }
+        std::fs::remove_file(f.root()?.join(target))?;
+        if let Some(name) = manifest {
+            std::fs::remove_file(f.root()?.join(name))?;
+        }
+        assert_eq!(previous.imports, caller()?.imports);
+    }
+    Ok(())
+}
+
+#[test]
+fn inventory_relink_follows_shadowing_and_fallbacks() -> Result<()> {
+    for previous in ["value.js", "value/index.ts"] {
+        let f = Fixture::new()?;
+        f.write("entry.ts", "import './value';")?;
+        f.write(previous, "export const fallback = 1;")?;
+        f.write(
+            ".codemap.toml",
+            "[[boundaries]]\nname = 'restricted'\nfrom = ['entry.ts']\ndeny = ['value.ts']\n",
+        )?;
+        let db = codemap::repo::Repo::require(&f.root()?)?.db_path;
+        let pending = || -> Result<bool> {
+            let snapshot = codemap::store::Store::open_snapshot(&db)?;
+            Ok(
+                codemap::store::get_meta(snapshot.conn(), "pending_findings")?
+                    .is_some_and(|s| s.contains("entry.ts") && s.contains("restricted")),
+            )
+        };
+        assert_eq!(imports_of(&f.json(&["context", "entry.ts"])?), [previous]);
+        assert!(!pending()?);
+        f.write("value.ts", "export const nearer = 2;")?;
+        assert_eq!(imports_of(&f.json(&["context", "entry.ts"])?), ["value.ts"]);
+        assert!(pending()?);
+        assert_eq!(
+            f.json::<FileContext>(&["context", previous])?
+                .direct_dependents,
+            0
+        );
+        f.json::<IndexOutput>(&["index", "--full"])?;
+        assert_eq!(imports_of(&f.json(&["context", "entry.ts"])?), ["value.ts"]);
+        assert!(pending()?);
+        std::fs::remove_file(f.root()?.join("value.ts"))?;
+        assert_eq!(imports_of(&f.json(&["context", "entry.ts"])?), [previous]);
+        assert!(!pending()?);
+    }
+    Ok(())
+}
+
+#[test]
+fn inventory_relink_refreshes_external_jsx_composition_both_ways() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("button.tsx", "import { Button as Base } from 'controls'; export function Button(props) { return <Base {...props} />; }")?;
+    f.write("owner.ts", "export const Button = 1;")?;
+    f.init()?;
+    let check_alias = |internal: bool| -> Result<()> {
+        let diagnostics: Diagnostics = f.json(&["diagnostics"])?;
+        let alias = diagnostics.indirections.iter().any(|entry| {
+            entry.path == "button.tsx" && entry.kind == "alias" && entry.specifier == "controls"
+        });
+        assert_eq!(alias, internal, "{:?}", diagnostics.indirections);
+        let entry: FileContext = f.json(&["context", "button.tsx"])?;
+        assert_eq!(imports_of(&entry).contains(&"owner.ts"), internal);
+        Ok(())
+    };
+    check_alias(false)?;
+    for (config, internal) in [
+        (
+            r#"{"compilerOptions":{"paths":{"controls":["./owner.ts"]}}}"#,
+            true,
+        ),
+        ("{}", false),
+    ] {
+        f.write("tsconfig.json", config)?;
+        check_alias(internal)?;
+        f.json::<IndexOutput>(&["index", "--full"])?;
+        check_alias(internal)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn inventory_relink_unchanged_pending_sources_do_not_require_writes() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("entry.ts", "export const ready = 1;")?;
+    f.init()?;
+    f.json::<IndexOutput>(&["index"])?;
+    f.write("entry.ts", "import './missing';")?;
+    f.json::<IndexOutput>(&["index"])?;
+    let db = codemap::repo::Repo::require(&f.root()?)?.db_path;
+    let store = codemap::store::Store::open(&db)?;
+    assert!(codemap::store::get_meta(store.conn(), "pending_findings")?.is_some());
+    store.conn().execute_batch("CREATE TRIGGER reject_touch BEFORE UPDATE ON files BEGIN SELECT RAISE(ABORT, 'unchanged file written'); END;")?;
+    assert_eq!(
+        f.json::<Diagnostics>(&["diagnostics"])?
+            .unresolved_imports
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+fn replace_with_same_stamp(path: &Path, bytes: &str) -> Result<()> {
+    let before = std::fs::metadata(path)?;
+    std::fs::write(path, bytes)?;
+    std::fs::File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(before.modified()?)?;
+    let after = std::fs::metadata(path)?;
+    assert_eq!(
+        (before.len(), before.modified()?),
+        (after.len(), after.modified()?)
+    );
+    Ok(())
+}
+
+#[test]
+fn inventory_relink_reconciles_same_stamp_repairs_and_recurrence() -> Result<()> {
+    let f = Fixture::new()?;
+    let root = f.root()?;
+    let config = |name: &str| {
+        serde_json::json!({"compilerOptions":{"paths":{"@lib":[format!("./{name}.ts")]}}})
+            .to_string()
+    };
+    let path = root.join("tsconfig.json");
+    f.write("tsconfig.json", &config("old"))?;
+    f.write("new.ts", "export const fresh = 1;")?;
+    f.write("entry.ts", "export const original = 1;")?;
+    f.init()?;
+    f.json::<IndexOutput>(&["index"])?;
+    let db = codemap::repo::Repo::require(&root)?.db_path;
+    let evidence = |file: &str| -> Result<(bool, bool)> {
+        let view = codemap::store::Store::open_snapshot(&db)?;
+        let contains = |key| -> Result<bool> {
+            Ok(codemap::store::get_meta(view.conn(), key)?.is_some_and(|json| json.contains(file)))
+        };
+        Ok((contains("pending_findings")?, contains("finding_receipts")?))
+    };
+    let deliver = |file: &str, contents: &str, id: &str| -> Result<()> {
+        f.write(file, contents)?;
+        let session = if file == "other.ts" {
+            "independent"
+        } else {
+            "relink"
+        };
+        let input: PostToolUseHookInput = serde_json::from_value(serde_json::json!({
+            "session_id":session, "transcript_path":"/t", "cwd":root, "hook_event_name":"PostToolUse",
+            "tool_name":"Write", "tool_input":{"file_path":root.join(file),"content":contents},
+            "tool_response":{}, "tool_use_id":id
+        }))?;
+        let response = f.claude_hook("post-edit", &input)?;
+        assert!(serde_json::to_string(&response)?.contains(file));
+        assert_eq!(evidence(file)?, (true, true));
+        Ok(())
+    };
+    let opaque = |session: &str| -> Result<String> {
+        let input: PostToolUseHookInput = serde_json::from_value(serde_json::json!({
+            "session_id":session, "transcript_path":"/t", "cwd":root, "hook_event_name":"PostToolUse",
+            "tool_name":"Bash", "tool_input":{"command":"sh ./generate"},
+            "tool_response":{}, "tool_use_id":"opaque"
+        }))?;
+        Ok(serde_json::to_string(&f.claude_hook("post-edit", &input)?)?)
+    };
+    deliver("other.ts", "import './absent';", "independent")?;
+    deliver("entry.ts", "import '@lib';", "introduced")?;
+    assert_eq!(opaque("relink")?, "null");
+    let store = codemap::store::Store::open(&db)?;
+    let delivered = || -> Result<Vec<(String, String)>> {
+        Ok(store.conn().prepare("SELECT session_id, path FROM hook_seen WHERE path GLOB '/finding/*' ORDER BY session_id, path")?.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    };
+    let prior = delivered()?;
+    assert!(prior.iter().any(|(_, key)| key.contains("entry.ts")));
+    store.conn().execute_batch("CREATE TRIGGER reject_retirement BEFORE DELETE ON hook_seen WHEN OLD.path GLOB '/finding/*' BEGIN SELECT RAISE(ABORT, 'interrupted retirement'); END;")?;
+    replace_with_same_stamp(&path, &config("new"))?;
+    let failed = f.codemap(&["index"], "")?;
+    assert!(!failed.status.success());
+    assert!(String::from_utf8(failed.stderr)?.contains("interrupted retirement"));
+    assert_eq!(delivered()?, prior);
+    assert_eq!(evidence("entry.ts")?, (true, true));
+    store
+        .conn()
+        .execute_batch("DROP TRIGGER reject_retirement")?;
+    for args in [&["index"][..], &["index", "--full"]] {
+        replace_with_same_stamp(&path, &config("new"))?;
+        f.json::<IndexOutput>(args)?;
+        assert_eq!(evidence("entry.ts")?, (false, false));
+        assert_eq!(evidence("other.ts")?, (true, true));
+        let report: Diagnostics = f.json(&["diagnostics"])?;
+        assert_eq!(report.unresolved_imports.len(), 1);
+        assert_eq!(report.unresolved_imports[0].path, "other.ts");
+        replace_with_same_stamp(&path, &config("old"))?;
+        f.json::<IndexOutput>(args)?;
+        assert_eq!(evidence("entry.ts")?, (true, false));
+        assert_eq!(evidence("other.ts")?, (true, true));
+        assert_eq!(
+            f.json::<Diagnostics>(&["diagnostics"])?
+                .unresolved_imports
+                .len(),
+            2
+        );
+        let recurrence = opaque("relink")?;
+        assert!(
+            recurrence.contains("@lib"),
+            "reintroduced finding was hidden: {recurrence}"
+        );
+        assert!(!recurrence.contains("./absent"));
+        assert_eq!(opaque("relink")?, "null");
+        deliver("entry.ts", "import '@lib';", "recurrence")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn inventory_verifies_identical_stamps_for_source_and_configuration() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write("entry.ts", "import './one';\n")?;
+    f.write("one.ts", "export const one = 1;")?;
+    f.write("two.ts", "export const two = 2;")?;
+    f.write("alias.ts", "import '@lib';\n")?;
+    let config = |name: &str| {
+        serde_json::json!({"compilerOptions":{"baseUrl":".","paths":{"@lib":[name]}}}).to_string()
+    };
+    f.write("tsconfig.json", &config("one.ts"))?;
+    f.init()?;
+    let root = f.root()?;
+    for file in ["entry.ts", "alias.ts"] {
+        let ctx: FileContext = f.json(&["context", file])?;
+        assert_eq!(imports_of(&ctx), ["one.ts"]);
+    }
+    for (file, bytes) in [
+        ("entry.ts", "import './two';\n".to_string()),
+        ("tsconfig.json", config("two.ts")),
+    ] {
+        replace_with_same_stamp(&root.join(file), &bytes)?;
+    }
+    for file in ["entry.ts", "alias.ts"] {
+        let ctx: FileContext = f.json(&["context", file])?;
+        assert_eq!(imports_of(&ctx), ["two.ts"]);
+    }
+    assert_eq!(f.json::<IndexOutput>(&["index"])?.index.extracted, 0);
     Ok(())
 }
 

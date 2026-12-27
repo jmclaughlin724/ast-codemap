@@ -14,7 +14,7 @@ use schemars::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::inventory::SymbolKind;
+use crate::facts::SymbolKind;
 
 pub const CONFIG_FILE: &str = ".codemap.toml";
 pub const LOCAL_CONFIG_FILE: &str = ".codemap/config.toml";
@@ -139,6 +139,37 @@ pub fn anchor_server_cwd() -> Result<()> {
         .with_context(|| format!("anchoring working directory to {}", dir.display()))
 }
 
+pub(crate) fn entry_path(path: &Path) -> Result<PathBuf> {
+    let mut current = path;
+    let mut missing = Vec::new();
+    let mut resolved = loop {
+        match fs::symlink_metadata(current) {
+            Ok(meta) if missing.is_empty() && meta.is_symlink() => {
+                let parent = current.parent().context("missing link parent")?;
+                let name = current.file_name().context("missing link name")?;
+                break dunce::canonicalize(parent)?.join(name);
+            }
+            Ok(_) => {
+                break dunce::canonicalize(current)
+                    .with_context(|| format!("resolving {}", current.display()))?;
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                missing.push(
+                    current
+                        .file_name()
+                        .with_context(|| format!("unresolved path {}", path.display()))?,
+                );
+                current = current.parent().context("missing parent directory")?;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("resolving {}", current.display()));
+            }
+        }
+    };
+    resolved.extend(missing.into_iter().rev());
+    Ok(resolved)
+}
+
 impl Repo {
     pub fn require(start: &Path) -> Result<Repo> {
         Self::discover(start)?.ok_or_else(|| {
@@ -184,41 +215,20 @@ impl Repo {
     }
 
     pub fn relative(&self, abs: &Path) -> Result<Option<String>> {
-        let (Some(parent), Some(name)) = (abs.parent(), abs.file_name()) else {
+        let Some(parent) = abs.parent() else {
             return Ok(None);
         };
-        let canonical = match dunce::canonicalize(parent) {
-            Ok(dir) => dir.join(name),
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => {
-                return Err(error).with_context(|| format!("resolving {}", parent.display()));
-            }
-        };
-        Ok(canonical.strip_prefix(&self.root).ok().and_then(rel_string))
+        if !parent.try_exists()? {
+            return Ok(None);
+        }
+        self.relative_or_uncreated(abs)
     }
 
     pub fn relative_or_uncreated(&self, abs: &Path) -> Result<Option<String>> {
-        if let Some(rel) = self.relative(abs)? {
-            return Ok(Some(rel));
-        }
-        let mut cur = abs;
-        let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
-        while !cur
-            .try_exists()
-            .with_context(|| format!("checking {}", cur.display()))?
-        {
-            let (Some(name), Some(parent)) = (cur.file_name(), cur.parent()) else {
-                return Ok(None);
-            };
-            tail.push(name);
-            cur = parent;
-        }
-        let mut canonical =
-            dunce::canonicalize(cur).with_context(|| format!("resolving {}", cur.display()))?;
-        for seg in tail.into_iter().rev() {
-            canonical.push(seg);
-        }
-        Ok(canonical.strip_prefix(&self.root).ok().and_then(rel_string))
+        Ok(entry_path(abs)?
+            .strip_prefix(&self.root)
+            .ok()
+            .and_then(rel_string))
     }
 
     pub fn open_git(&self) -> Result<Option<gix::Repository>> {
@@ -480,6 +490,8 @@ pub struct Config {
     pub exclude: Vec<String>,
     #[serde(skip)]
     pub source_path: PathBuf,
+    #[serde(skip)]
+    source_digest: Option<blake3::Hash>,
     #[schemars(
         description = "Import rules: files matching `from` must not import files matching `deny`."
     )]
@@ -689,6 +701,7 @@ impl Config {
         Config {
             exclude: Vec::new(),
             source_path: PathBuf::new(),
+            source_digest: None,
             boundaries: Vec::new(),
             single_owner: Vec::new(),
             coupling: Coupling::default(),
@@ -715,6 +728,21 @@ impl Config {
         Ok(None)
     }
 
+    pub(crate) fn verify_source(&self, root: &Path) -> Result<()> {
+        let Some(expected) = self.source_digest else {
+            return Ok(());
+        };
+        if Self::find_path(root)?.as_ref() != Some(&self.source_path)
+            || blake3::hash(
+                &fs::read(&self.source_path)
+                    .with_context(|| format!("reading {}", self.source_path.display()))?,
+            ) != expected
+        {
+            bail!("repository configuration changed during index preparation; retry sync");
+        }
+        Ok(())
+    }
+
     pub fn load(root: &Path) -> Result<Config> {
         let path = Self::find_path(root)?.ok_or_else(|| MissingConfig {
             path: root.join(CONFIG_FILE),
@@ -729,6 +757,7 @@ impl Config {
         let mut config: Config =
             toml::from_str(text).with_context(|| format!("parsing {}", path.display()))?;
         config.source_path = path.to_path_buf();
+        config.source_digest = Some(blake3::hash(text.as_bytes()));
         if config.coupling.min_coupling > 100 {
             bail!(
                 "{}: coupling.min_coupling must be <= 100, got {}",

@@ -6,7 +6,7 @@ use clap::{
 };
 use strum::VariantNames;
 
-use crate::{hooks, inventory::SymbolKind};
+use crate::{facts::SymbolKind, hooks};
 
 #[derive(Parser)]
 #[command(
@@ -111,6 +111,9 @@ pub enum Command {
             help = "Also include changes since the merge base with this revision"
         )]
         base: Option<String>,
+        #[arg(
+            help = "Files or directories to inspect. Directories select indexed descendants; skipped paths make impact incomplete."
+        )]
         paths: Vec<String>,
         #[arg(long, value_name = "N")]
         max_chars: Option<usize>,
@@ -143,6 +146,12 @@ pub enum Command {
             help = "Read a JSON array of proposals with path and content fields. Use null to delete or an empty string for an empty file"
         )]
         stdin_json: bool,
+        #[arg(
+            long,
+            value_name = "REV",
+            help = "Compare the candidate work tree against an immutable git revision instead of only uncommitted changes"
+        )]
+        base: Option<String>,
         paths: Vec<String>,
     },
     #[command(about = "Serve the MCP tools over stdio")]

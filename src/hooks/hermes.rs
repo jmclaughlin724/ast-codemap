@@ -8,7 +8,7 @@ use crate::{
         HermesPreLlmCallOutput, HermesPreToolCallAction, HermesPreToolCallInput,
         HermesPreToolCallOutput, HermesSessionEventInput, HermesSessionStartOutput,
     },
-    inventory::Extractors,
+    lang::Extractors,
     repo::Config,
     store::Store,
 };

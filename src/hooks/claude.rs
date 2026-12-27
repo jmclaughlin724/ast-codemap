@@ -1,7 +1,7 @@
 use std::{ffi::OsStr, io::Write, path::Path};
 
+use crate::inventory::selection::Selection;
 use anyhow::{Context, Result, bail};
-use ignore::{Match, gitignore::GitignoreBuilder, overrides::OverrideBuilder};
 
 use crate::{
     generated::claude_code_hooks::{
@@ -23,7 +23,11 @@ use crate::{
         UserPromptSubmitHookSpecificOutput, UserPromptSubmitHookSpecificOutputHookEventName,
     },
     history,
-    inventory::{self, Extractors},
+    inventory::{
+        self,
+        discovery::{ManifestKind, is_ts_config_name},
+    },
+    lang::Extractors,
     repo::Repo,
     store::Store,
 };
@@ -164,57 +168,15 @@ fn is_inventory_input(repo: &Repo, rel: &str) -> Result<bool> {
     let relevant = is_config_file(rel_path)
         || crate::owners::LOCATIONS.contains(&rel)
         || rel == ".gitattributes"
-        || inventory::ManifestKind::from_name(name).is_some()
-        || inventory::is_ts_config_name(name);
+        || ManifestKind::from_name(name).is_some()
+        || is_ts_config_name(name);
     if !relevant {
         return Ok(false);
     }
-    let mut overrides = OverrideBuilder::new(&repo.root);
-    for pattern in &repo.config.exclude {
-        overrides
-            .add(&format!("!{pattern}"))
-            .with_context(|| format!("invalid exclude pattern {pattern:?}"))?;
-    }
-    if overrides.build()?.matched(rel_path, false).is_ignore() {
-        return Ok(false);
-    }
-    let Some(git_dir) = &repo.git_dir else {
+    if repo.root.join(rel) == repo.config.source_path {
         return Ok(true);
-    };
-    let mut dir = rel_path.parent();
-    while let Some(current) = dir {
-        let gitignore = repo.root.join(current).join(".gitignore");
-        if gitignore.is_file() {
-            let mut builder = GitignoreBuilder::new(repo.root.join(current));
-            if let Some(err) = builder.add(&gitignore) {
-                return Err(err).with_context(|| format!("reading {}", gitignore.display()));
-            }
-            match builder
-                .build()?
-                .matched_path_or_any_parents(rel_path.strip_prefix(current)?, false)
-            {
-                Match::Ignore(_) => return Ok(false),
-                Match::Whitelist(_) => return Ok(true),
-                Match::None => {}
-            }
-        }
-        dir = current.parent();
     }
-    let exclude = git_dir.join("info").join("exclude");
-    if exclude.is_file() {
-        let mut builder = GitignoreBuilder::new(&repo.root);
-        if let Some(err) = builder.add(&exclude) {
-            return Err(err).with_context(|| format!("reading {}", exclude.display()));
-        }
-        if builder
-            .build()?
-            .matched_path_or_any_parents(rel_path, false)
-            .is_ignore()
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    Selection::new(repo)?.includes(rel)
 }
 
 pub(crate) fn run(

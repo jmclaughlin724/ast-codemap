@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:contracts": "node --test schema-validation.cases.mts tests/repository.cases.mts",
+    "test:contracts": "node --test schema-validation.cases.mts tests/repository.cases.mts tests/release-identity.cases.mts",
     "dev": "blume dev",
     "build": "blume build",
     "preview": "blume preview",

@@ -54,8 +54,12 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Workspace tests
         run: cargo test --workspace --locked
+      - name: Verify the Rust benchmark report schema
+        run: cargo test --locked --example agent_vs_codemap
       - name: Install npm dependencies
-        run: npm ci
+        run: |
+          npm ci
+          npm --prefix schemas ci
       - name: Verify plugin manifests and generated types
         run: npm run test:contracts
 
@@ -119,14 +123,22 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: Install the locked Inspector
+        run: npm ci
       - name: Download the archive
         uses: actions/download-artifact@v8.0.2
         with:
           name: codemap-${{ matrix.target }}
+          path: ${{ runner.temp }}/archive
       - name: Run the archived binary
         run: |
           mkdir "$RUNNER_TEMP/unpacked" "$RUNNER_TEMP/repo"
-          tar -xzf "codemap-$TARGET.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP/archive/codemap-$TARGET.tar.gz" -C "$RUNNER_TEMP/unpacked"
           bin="$RUNNER_TEMP/unpacked/codemap-$TARGET/codemap"
           test "$("$bin" --version)" = "codemap $(jq -er .version plugin.json)"
           printf 'export const a = 1;\n' > "$RUNNER_TEMP/repo/a.ts"
@@ -134,10 +146,7 @@ jobs:
           git -C "$RUNNER_TEMP/repo" init -q
           "$bin" --root "$RUNNER_TEMP/repo" init --local
           "$bin" --root "$RUNNER_TEMP/repo" --json context a.ts | jq -e 'any(.dependents[]; .path == "b.ts")'
-          printf '%s\n%s\n' \
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1"}}}' \
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' |
-            "$bin" mcp | jq -es 'any(.[]; .id == 2 and any(.result.tools[]; .name == "file_context"))'
+          CODEMAP_BIN="$bin" node --test tests/inspector.cases.mts
 
   github:
     name: Publish GitHub release
@@ -232,17 +241,29 @@ jobs:
         run: ./mcp-publisher publish
 
   follow-up:
-    name: Deploy docs and move the install pins
+    name: Verify ${{ matrix.workflow }} for the published tag
     needs: mcp-registry
+    strategy:
+      fail-fast: false
+      matrix:
+        workflow: [docs.yml, install-pins.yml]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 55
     permissions:
-      actions: write # Dispatch workflows
+      actions: write # Dispatch and observe the exact run
+      checks: read # gh run watch reads check annotations
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      WORKFLOW: ${{ matrix.workflow }}
     steps:
-      - name: Deploy docs
-        run: gh workflow run docs.yml --ref master
-      - name: Move the install pins
-        run: gh workflow run install-pins.yml --ref master
+      - name: Dispatch from master and wait for this run
+        run: |
+          run_id=$(gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/$GH_REPO/actions/workflows/$WORKFLOW/dispatches" -f ref=master \
+            -f "inputs[release_tag]=$GITHUB_REF_NAME" -f "inputs[release_sha]=$GITHUB_SHA" \
+            -f "inputs[release_run_id]=$GITHUB_RUN_ID" -f "inputs[release_attempt]=$GITHUB_RUN_ATTEMPT" |
+            jq -er '.workflow_run_id | numbers | select(. > 0)')
+          echo "$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run_id" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$run_id" --exit-status --interval 15 --compact
+          gh api "repos/$GH_REPO/actions/runs/$run_id" | jq -e '.conclusion == "success"'

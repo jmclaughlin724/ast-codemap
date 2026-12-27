@@ -1,7 +1,4 @@
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{path::Path, process::Command};
 
 use anyhow::{Context, Result, anyhow, bail};
 use codemap::generated::{
@@ -303,6 +300,23 @@ fn hook_manifests_cover_mcp_tools_and_codex_limits() -> Result<()> {
         }
         for group in groups {
             for entry in &group.hooks {
+                if event != "SubagentStart" {
+                    let HookHandlerConfig::Command {
+                        command, async_, ..
+                    } = entry
+                    else {
+                        bail!("Codex {event} must preserve optional agent_id via native input");
+                    };
+                    if *async_
+                        || command
+                            != &format!(
+                                "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex {name}"
+                            )
+                    {
+                        bail!("Codex {event} must dispatch synchronously to {name}");
+                    }
+                    continue;
+                }
                 let HookHandlerConfig::McpTool {
                     server,
                     tool,
@@ -964,11 +978,16 @@ fn check_js_ts_source(
     };
 
     let alloc = Allocator::default();
-    let ret = Parser::new(&alloc, src, source_type).parse();
+    let ret = Parser::new(&alloc, src, source_type)
+        .with_options(oxc::parser::ParseOptions {
+            build_module_record: true,
+            ..Default::default()
+        })
+        .parse();
     if ret.fatal_error {
         bail!("oxc failed to parse {rel}");
     }
-    let lines = codemap::inventory::Lines::new(src);
+    let lines = codemap::facts::Lines::new(src);
     let mut findings: Vec<(u32, String)> = Vec::new();
     let mut runtime_exports: Vec<(u32, String)> = Vec::new();
     let mut imported_symbols: Vec<(String, Option<String>)> = Vec::new();
@@ -979,7 +998,11 @@ fn check_js_ts_source(
             format!("{rel}:{line}: comment disallowed (zero comment budget)"),
         ));
     }
-    for entry in &ret.module_record.local_export_entries {
+    let module = ret
+        .module_record
+        .as_ref()
+        .with_context(|| format!("oxc omitted the requested module record for {rel}"))?;
+    for entry in &module.local_export_entries {
         if let (
             oxc::syntax::module_record::ExportExportName::Name(exported),
             oxc::syntax::module_record::ExportLocalName::Name(local),
@@ -1007,7 +1030,7 @@ fn check_js_ts_source(
             }
         }
     }
-    for entry in &ret.module_record.import_entries {
+    for entry in &module.import_entries {
         if let oxc::syntax::module_record::ImportImportName::Name(imported) = &entry.import_name
             && imported.name != entry.local_name.name
         {
@@ -1020,8 +1043,8 @@ fn check_js_ts_source(
                 ),
             ));
         }
-        let spec = entry.module_request.name.as_str();
-        if spec.starts_with('.') {
+        if !entry.is_type {
+            let spec = entry.module_request.name.as_str();
             let sym = match &entry.import_name {
                 oxc::syntax::module_record::ImportImportName::Name(ns) => Some(ns.name.to_string()),
                 oxc::syntax::module_record::ImportImportName::Default(_) => {
@@ -1033,7 +1056,7 @@ fn check_js_ts_source(
             imported_symbols.push((spec.to_string(), sym));
         }
     }
-    for entry in &ret.module_record.indirect_export_entries {
+    for entry in &module.indirect_export_entries {
         if entry.module_request.is_some() {
             let line = lines.line_of(usize::try_from(entry.span.start)?);
             findings.push((
@@ -1360,6 +1383,27 @@ fn astro_frontmatter(src: &str) -> Option<&str> {
 }
 
 #[test]
+fn js_ts_runtime_imports_keep_only_value_bindings() -> Result<()> {
+    let audit = check_js_ts_source(
+        "components/view.ts",
+        "import type { Props } from './button.ts';
+         import type * as Types from './model.ts';
+         import { type Theme, Button } from './button.ts';
+         import Label from '@ui/label';
+         export const view = [Button, Label];",
+        oxc::span::SourceType::ts(),
+    )?;
+    assert_eq!(
+        audit.imported_symbols,
+        [
+            ("./button.ts".into(), Some("Button".into())),
+            ("@ui/label".into(), Some("default".into())),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn js_ts_comments_and_restricted_syntax() -> Result<()> {
     let refused = [
         r#"export const isText = (value: unknown): value is string => typeof value === "string";"#,
@@ -1429,46 +1473,29 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
         git_live_files(root, &["ls-files", "-co", "--exclude-standard", "-z"])?
             .into_iter()
             .collect();
+    let violations = js_ts_violations(root, &tracked, &pkg_json_raw)?;
+    if !violations.is_empty() {
+        bail!(
+            "JS/TS/Astro AST policy violations:\n{}",
+            violations.join("\n")
+        );
+    }
+    Ok(())
+}
+
+fn js_ts_violations(root: &Path, tracked: &[String], pkg_json_raw: &str) -> Result<Vec<String>> {
+    use codemap::facts::ImportKind;
+    use codemap::lang::js::{Resolvers, resolve_specifier};
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+    let resolvers = Resolvers::default();
+    let resolver = resolvers.of(ImportKind::Static);
+    let workspaces = HashMap::new();
     let mut violations = Vec::new();
-    let mut exports_by_file: std::collections::BTreeMap<String, Vec<(u32, String)>> =
-        std::collections::BTreeMap::new();
-    let mut imported_by_target: std::collections::BTreeMap<
-        String,
-        std::collections::BTreeSet<String>,
-    > = std::collections::BTreeMap::new();
-    let mut wildcard_targets: std::collections::BTreeSet<String> =
-        std::collections::BTreeSet::new();
-    let record_imports =
-        |rel: &str,
-         imports: Vec<(String, Option<String>)>,
-         by_target: &mut std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
-         wildcards: &mut std::collections::BTreeSet<String>| {
-            let base_dir = Path::new(rel).parent().unwrap_or_else(|| Path::new(""));
-            for (spec, sym) in imports {
-                let mut normalized = PathBuf::new();
-                for comp in base_dir.join(spec).components() {
-                    match comp {
-                        std::path::Component::CurDir => {}
-                        std::path::Component::ParentDir => {
-                            normalized.pop();
-                        }
-                        std::path::Component::Normal(seg) => normalized.push(seg),
-                        std::path::Component::RootDir | std::path::Component::Prefix(_) => {}
-                    }
-                }
-                if let Some(target) = codemap::repo::rel_string(&normalized) {
-                    match sym {
-                        Some(name) => {
-                            by_target.entry(target).or_default().insert(name);
-                        }
-                        None => {
-                            wildcards.insert(target);
-                        }
-                    }
-                }
-            }
-        };
-    for rel in &tracked {
+    let mut exports_by_file = BTreeMap::new();
+    let mut imported_by_target: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut wildcard_targets = BTreeSet::new();
+    for rel in tracked {
         if rel.starts_with("docs/_generated/") {
             continue;
         }
@@ -1476,39 +1503,38 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
         if !abs.is_file() {
             continue;
         }
-        if rel.ends_with(".astro") {
+        let astro = rel.ends_with(".astro");
+        let audit = if astro {
             let content = std::fs::read_to_string(&abs)?;
-            if let Some(frontmatter) = astro_frontmatter(&content) {
-                let audit = check_js_ts_source(rel, frontmatter, ts_type)?;
-                for (_, msg) in audit.findings {
-                    violations.push(msg);
-                }
-                record_imports(
-                    rel,
-                    audit.imported_symbols,
-                    &mut imported_by_target,
-                    &mut wildcard_targets,
-                );
-            }
-            continue;
-        }
-        let Ok(st) = oxc::span::SourceType::from_path(&abs) else {
-            continue;
+            let Some(frontmatter) = astro_frontmatter(&content) else {
+                continue;
+            };
+            check_js_ts_source(rel, frontmatter, oxc::span::SourceType::ts())?
+        } else {
+            let Ok(st) = oxc::span::SourceType::from_path(&abs) else {
+                continue;
+            };
+            check_js_ts_source(rel, &std::fs::read_to_string(&abs)?, st)?
         };
-        let content = std::fs::read_to_string(&abs)?;
-        let audit = check_js_ts_source(rel, &content, st)?;
-        for (_, msg) in audit.findings {
-            violations.push(msg);
+        violations.extend(audit.findings.into_iter().map(|(_, msg)| msg));
+        for (specifier, symbol) in audit.imported_symbols {
+            let (Some(target), false) =
+                resolve_specifier(&specifier, &abs, root, resolver, &workspaces)
+                    .with_context(|| format!("resolving {specifier} from {rel}"))?
+            else {
+                continue;
+            };
+            if let Some(name) = symbol {
+                imported_by_target.entry(target).or_default().insert(name);
+            } else {
+                wildcard_targets.insert(target);
+            }
         }
-        record_imports(
-            rel,
-            audit.imported_symbols,
-            &mut imported_by_target,
-            &mut wildcard_targets,
-        );
+        if astro {
+            continue;
+        }
         let is_internal_lib = (rel == "schema-validation.mts"
-            || rel.starts_with("scripts/")
-            || rel.starts_with("components/scripts/")
+            || rel.starts_with("components/")
             || rel.starts_with(".claude/hooks/"))
             && !rel.ends_with(".cases.mts")
             && !rel.ends_with(".client.ts")
@@ -1534,12 +1560,50 @@ fn js_ts_comments_and_restricted_syntax() -> Result<()> {
             }
         }
     }
-    if !violations.is_empty() {
-        bail!(
-            "JS/TS/Astro AST policy violations:\n{}",
-            violations.join("\n")
-        );
+    Ok(violations)
+}
+
+#[test]
+fn js_ts_runtime_imports_follow_resolved_targets_including_astro() -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    fn check_fixture(root: &Path) -> Result<Vec<String>> {
+        let root = root.canonicalize()?;
+        std::fs::create_dir(root.join("components"))?;
+        let mut files = Vec::new();
+        for (rel, content) in [
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"@ui/*":["./components/*"]}}}"#,
+            ),
+            (
+                "components/format.ts",
+                "export const count = 1;\nexport const price = 2;\nexport const date = 3;\nexport const size = 4;\nexport const unused = 5;",
+            ),
+            ("components/other.ts", "export const count = 6;"),
+            (
+                "main.ts",
+                "import {count} from './components/format';\nimport {price} from './components/format.js';\nimport {date} from './components/format.ts';\nimport type {unused} from './components/format.ts';",
+            ),
+            (
+                "view.astro",
+                "---\nimport {size} from '@ui/format';\n---\n<span>{size}</span>",
+            ),
+        ] {
+            std::fs::write(root.join(rel), content)?;
+            files.push(rel.to_owned());
+        }
+        js_ts_violations(&root, &files, "{}")
     }
+
+    let root = std::env::temp_dir().join(format!("codemap-tidy-imports-{}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let result = check_fixture(&root);
+    std::fs::remove_dir_all(&root)?;
+    let violations = result?;
+    assert_eq!(violations.len(), 2, "{violations:?}");
+    assert!(violations[0].starts_with("components/format.ts:5: unused runtime export `unused`"));
+    assert!(violations[1].starts_with("components/other.ts:1: unused runtime export `count`"));
     Ok(())
 }
 

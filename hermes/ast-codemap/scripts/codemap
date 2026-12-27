@@ -48,24 +48,40 @@ RELEASE_DIR="$DATA_DIR/bin/v$VERSION"
 BIN="$RELEASE_DIR/codemap"
 
 download() (
+  started=$(date +%s)
+  case " $* " in
+    *' hook '*'session-end '*) budget=1 ;;
+    *' hook '*'pre-compact '*|*' hook '*'post-compact '*) budget=7 ;;
+    *' context '*) budget=3 ;;
+    *) budget=12 ;;
+  esac
   mkdir -p "$RELEASE_DIR" || exit 1
   exec 9>>"$RELEASE_DIR/.download.lock"
-  /usr/bin/lockf -t 12 9 || exit 1
+  remaining=$((budget - ($(date +%s) - started)))
+  if [ "$remaining" -le 0 ] || ! /usr/bin/lockf -t "$remaining" 9; then
+    echo "codemap: timed out waiting for the v$VERSION download lock" >&2
+    exit 1
+  fi
   if [ -x "$BIN" ]; then exit 0; fi
   tmp=$(mktemp -d "$RELEASE_DIR/.download.XXXXXX") || exit 1
   trap 'rm -rf "$tmp"' EXIT
   cd "$tmp" || exit 1
   archive="codemap-$TARGET.tar.gz"
   base=${CODEMAP_RELEASE_BASE_URL:-$REPO_URL/releases/download/v$VERSION}
-  curl -q -fsSL --connect-timeout 5 --max-time 12 --remote-name-all "$base/$archive" "$base/SHA256SUMS" >&2 || exit 1
-  if ! grep -F "  $archive" SHA256SUMS | shasum -a 256 --check --status; then
+  remaining=$((budget - ($(date +%s) - started)))
+  if [ "$remaining" -le 0 ] || ! curl -q -fsSL --parallel --parallel-immediate --fail-early --connect-timeout 5 --max-time "$remaining" --remote-name-all "$base/$archive" "$base/SHA256SUMS" >&2; then
+    echo "codemap: release download failed within the ${budget}s budget" >&2
+    exit 1
+  fi
+  digest=$(shasum -a 256 "$archive") || exit 1
+  if ! grep -Fxq "$digest" SHA256SUMS; then
     echo "codemap: SHA-256 verification failed for $archive" >&2
     exit 1
   fi
   tar -xzf "$archive" && mv -f "codemap-$TARGET/codemap" "$BIN"
 )
 
-if [ ! -x "$BIN" ] && { [ -n "${CODEMAP_NO_DOWNLOAD:-}" ] || ! download; }; then
+if [ ! -x "$BIN" ] && { [ -n "${CODEMAP_NO_DOWNLOAD:-}" ] || ! download "$@"; }; then
   echo "codemap: no codemap $VERSION binary for this plugin: none on PATH or in $RELEASE_DIR, and $REPO_URL/releases/tag/v$VERSION was not downloaded" >&2
   exit 1
 fi

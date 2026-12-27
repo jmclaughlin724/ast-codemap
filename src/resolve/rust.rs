@@ -6,9 +6,9 @@ use std::{
 use cargo_metadata::Metadata;
 
 use crate::{
-    inventory::{Import, RustInlineMod, RustItem, RustItemKind},
+    facts::ImportKind,
+    facts::{Import, RustInlineMod, RustItem, RustItemKind},
     repo::{join_rel, rel_string},
-    store::ImportKind,
 };
 
 pub struct WorkspacesResult {
@@ -128,6 +128,12 @@ pub struct Linked {
     pub import: Import,
 }
 
+impl Linked {
+    pub(crate) fn is_recursive_module(&self) -> bool {
+        self.import.kind == ImportKind::Mod && self.import.target.is_none()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Module {
     krate: usize,
@@ -143,9 +149,10 @@ impl Module {
     }
 }
 
-struct Reached {
+struct Reached<'a> {
     file: String,
     module: Module,
+    ancestors: Vec<&'a str>,
 }
 
 fn is_mod_rs(file: &str, roots: &HashSet<&str>) -> bool {
@@ -241,11 +248,21 @@ pub fn link(
                 krate,
                 path: Vec::new(),
             },
+            ancestors: Vec::new(),
         }]);
-        while let Some(Reached { file, module }) = queue.pop_front() {
-            if !files.contains(&file) || file_of.contains_key(&module) {
+        while let Some(Reached {
+            file,
+            module,
+            mut ancestors,
+        }) = queue.pop_front()
+        {
+            let Some(source) = files.get(&file) else {
+                continue;
+            };
+            if file_of.contains_key(&module) {
                 continue;
             }
+            ancestors.push(source.as_str());
             module_of
                 .entry(file.clone())
                 .or_insert_with(|| module.clone());
@@ -284,11 +301,12 @@ pub fn link(
                 let Some(child) = child else {
                     continue;
                 };
+                let recursive = ancestors.contains(&child.as_str());
                 edges.push(Linked {
                     src: i.file_id,
                     import: Import {
                         specifier: i.item.text.clone(),
-                        target: Some(child.clone()),
+                        target: (!recursive).then(|| child.clone()),
                         kind: ImportKind::Mod,
                         line: i.item.line,
                         external: false,
@@ -296,10 +314,14 @@ pub fn link(
                         symbols: String::new(),
                     },
                 });
+                if recursive {
+                    continue;
+                }
                 let path = module.child(&[inline_names, vec![i.item.text.clone()]].concat());
                 queue.push_back(Reached {
                     file: child,
                     module: path,
+                    ancestors: ancestors.clone(),
                 });
             }
         }
@@ -543,7 +565,7 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{Crate, Item, link, mod_candidates, path_attr_target};
-    use crate::inventory::{RustInlineMod, RustItem, RustItemKind};
+    use crate::facts::{RustInlineMod, RustItem, RustItemKind};
 
     fn inline_mod(name: &str, path: Option<&str>) -> RustInlineMod {
         RustInlineMod {
@@ -562,6 +584,46 @@ mod tests {
                 text: text.to_string(),
                 line: 1,
             },
+        }
+    }
+
+    #[test]
+    fn rust_recursion_is_branch_local() {
+        let files = HashSet::from([
+            "lib.rs".to_string(),
+            "shared.rs".to_string(),
+            "leaf.rs".to_string(),
+        ]);
+        let crates = [Crate {
+            name: "fixture".into(),
+            root: "lib.rs".into(),
+            manifest_dir: String::new(),
+            lib: true,
+            bin_name: None,
+            deps: Vec::new(),
+        }];
+        let mut items = vec![
+            item(1, "lib.rs", RustItemKind::ModPath, &[], "shared.rs"),
+            item(1, "lib.rs", RustItemKind::Mod, &[], "left"),
+            item(1, "lib.rs", RustItemKind::Mod, &[], "right"),
+            item(2, "shared.rs", RustItemKind::ModPath, &[], "leaf.rs"),
+            item(2, "shared.rs", RustItemKind::Mod, &[], "inner"),
+        ];
+        let reused = link(&files, &files, &items, &crates, &[]);
+        assert_eq!(reused.iter().filter(|edge| edge.src == 2).count(), 2);
+        assert!(reused.iter().all(|edge| edge.import.target.is_some()));
+        for path in ["lib.rs", "leaf.rs"] {
+            items.truncate(5);
+            items.push(item(3, "leaf.rs", RustItemKind::ModPath, &[], path));
+            items.push(item(3, "leaf.rs", RustItemKind::Mod, &[], "again"));
+            let edges = link(&files, &files, &items, &crates, &[]);
+            assert_eq!(
+                edges
+                    .iter()
+                    .filter(|edge| edge.src == 3 && edge.import.target.is_none())
+                    .count(),
+                2
+            );
         }
     }
 

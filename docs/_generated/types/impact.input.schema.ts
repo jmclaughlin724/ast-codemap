@@ -1,6 +1,6 @@
 export interface ImpactInput {
   /**
-   * Changed files; empty means the work tree's uncommitted changes (plus `base` changes).
+   * Files or directories (indexed descendants). Empty selects uncommitted changes plus `base`. Check selection_complete before interpreting dependent counts.
    */
   paths?: string[];
   /**

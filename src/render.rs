@@ -10,17 +10,23 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    analysis::{
+        imports::is_unresolved_import,
+        indirections::{indexed_indirect_imports, indexed_pass_through_wrappers},
+    },
+    facts::{ImportKind, SymbolKind},
     graph::Graph,
     history::{self, Coupled, Developer},
     inventory::{
-        SymbolKind, cached_jest_configs, index_notes, indexed_indirect_imports,
-        indexed_pass_through_wrappers, is_unresolved_import,
+        discovery::select_paths,
+        index_notes,
+        workspace::{cached_jest_configs, cached_workspaces},
     },
     lang::js::JestMatcher,
     owners::{CodeOwners, Owned, OwnersError},
     project::{self, GitState, ManifestInfo},
     repo::{Lang, Repo, rel_string},
-    store::{ImportKind, Store},
+    store::Store,
 };
 
 pub const DEFAULT_MAX_CHARS: usize = 50_000;
@@ -788,7 +794,7 @@ fn test_files(ctx: &Ctx<'_>) -> Result<HashSet<String>> {
             }
         }));
     }
-    for w in crate::inventory::cached_workspaces(ctx.store.conn())? {
+    for w in cached_workspaces(ctx.store.conn())? {
         for p in &w.packages {
             for t in &p.targets {
                 if t.is_test()
@@ -1131,7 +1137,11 @@ pub struct Impact {
     pub base: Option<String>,
     pub changed: Vec<String>,
     #[schemars(
-        description = "Changed files that are not indexed source files (docs, configs, ...)."
+        description = "All selected paths have graph nodes, before pagination. Check coverage_complete separately for index health."
+    )]
+    pub selection_complete: bool,
+    #[schemars(
+        description = "Selected paths with no graph node (including missing files and directories without indexed descendants). Counts exclude these paths."
     )]
     pub changed_not_indexed: Vec<String>,
     #[schemars(
@@ -1181,10 +1191,10 @@ pub fn impact(
         }
     } else {
         for p in paths {
-            changed.insert(
-                normalize_path(ctx.repo, p)?
-                    .with_context(|| format!("{p} is not inside {}", ctx.repo.root.display()))?,
-            );
+            if p.is_empty() || Path::new(p).components().any(|c| c == Component::ParentDir) {
+                bail!("invalid impact path {p:?}: use a path inside the work tree without `..`");
+            }
+            changed.extend(select_paths(ctx.repo, ctx.store.conn(), Path::new(p))?);
         }
     }
     let graph = Graph::load(ctx.store.conn())?;
@@ -1221,6 +1231,7 @@ pub fn impact(
     let total_tests = tests_vec.len();
     let mut out = Impact {
         base: base.map(str::to_string),
+        selection_complete: seeds.len() == changed.len(),
         changed_not_indexed: changed
             .iter()
             .filter(|p| graph.node(p).is_none())
@@ -2078,6 +2089,12 @@ impl fmt::Display for Impact {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(b) = &self.base {
             writeln!(f, "compared with {b}")?;
+        }
+        if !self.selection_complete {
+            writeln!(
+                f,
+                "incomplete impact: dependent counts exclude paths without graph nodes"
+            )?;
         }
         if self.changed.is_empty() && self.changed_not_indexed.is_empty() && !self.truncated {
             writeln!(f, "no changes")?;

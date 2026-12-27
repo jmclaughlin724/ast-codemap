@@ -40,8 +40,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          CODEX_TAG=$(gh release view --repo openai/codex --json tagName --jq .tagName)
-          OXC_TAG=$(gh release list --repo oxc-project/oxc --json tagName --jq 'map(.tagName | select(startswith("crates_v")))[0]')
+          CODEX_TAG=$(gh release view --repo openai/codex --json tagName | jq -er '.tagName | strings | select(length > 0)')
+          OXC_TAG=$(gh release list --repo oxc-project/oxc --json tagName | jq -er 'first(.[].tagName | strings | select(startswith("crates_v")))')
           export CODEX_TAG OXC_TAG
           npm --prefix schemas run generate
       - name: Fail on drift

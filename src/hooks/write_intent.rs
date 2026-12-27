@@ -127,14 +127,77 @@ fn first_filename(tree: &Tree) -> Option<String> {
     None
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{codex_write_intent, hermes_write_intent};
+    use anyhow::{Result, anyhow};
+    use serde_json::json;
+
+    #[test]
+    fn patch_anchors_and_order_preserve_proposed_bytes() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let cwd = root
+            .path()
+            .to_str()
+            .ok_or_else(|| anyhow!("non-UTF8 fixture"))?;
+        let file = root.path().join("sample.txt");
+        let original = "first\nsame\nsecond\nsame\n";
+        std::fs::write(&file, original)?;
+        for (changes, expected) in [
+            ("@@ second\n-same\n+new", Some("first\nsame\nsecond\nnew\n")),
+            (
+                "@@\n-same\n+new\n*** End of File",
+                Some("first\nsame\nsecond\nnew\n"),
+            ),
+            ("@@ missing\n-same\n+new", None),
+            ("@@\n+more", Some("first\nsame\nsecond\nsame\nmore\n")),
+            (
+                "@@ first\n-same\n+x\n@@ second\n-same\n+y",
+                Some("first\nx\nsecond\ny\n"),
+            ),
+            ("@@ second\n-same\n+x\n@@\n-first\n+y", None),
+            ("@@ second\n-missing\n+x", None),
+        ] {
+            let patch =
+                format!("*** Begin Patch\n*** Update File: sample.txt\n{changes}\n*** End Patch\n");
+            for intent in [
+                codex_write_intent(
+                    None,
+                    cwd,
+                    None,
+                    "apply_patch",
+                    &json!({"command":patch}),
+                    true,
+                )?,
+                hermes_write_intent(cwd, "patch", &json!({"patch":patch}), true)?,
+            ] {
+                assert_eq!(intent.problems.is_empty(), expected.is_some(), "{patch}");
+                assert_eq!(
+                    intent.proposed_contents,
+                    expected
+                        .map(|text| (file.clone(), text.to_owned()))
+                        .into_iter()
+                        .collect::<Vec<_>>(),
+                    "{patch}"
+                );
+            }
+        }
+        assert_eq!(std::fs::read_to_string(file)?, original);
+        Ok(())
+    }
+}
+
 enum PatchChangeLine {
     Context(String),
     Remove(String),
     Add(String),
 }
 
+#[derive(Default)]
 struct PatchChunk {
+    anchor: Option<String>,
     lines: Vec<PatchChangeLine>,
+    eof: bool,
 }
 
 fn extract_patch_chunks(change_tree: &Tree, source: &str) -> Result<Vec<PatchChunk>> {
@@ -145,11 +208,34 @@ fn extract_patch_chunks(change_tree: &Tree, source: &str) -> Result<Vec<PatchChu
         };
         match sub.data.as_str() {
             "change_context" => {
-                chunks.push(PatchChunk { lines: Vec::new() });
+                let start = sub
+                    .meta()
+                    .container_start_pos
+                    .context("missing hunk start")?;
+                let end = sub.meta().container_end_pos.context("missing hunk end")?;
+                let header = source
+                    .get(start..end)
+                    .context("invalid hunk span")?
+                    .trim_end_matches('\n');
+                chunks.push(PatchChunk {
+                    anchor: match header {
+                        "@@" => None,
+                        _ => Some(
+                            header
+                                .strip_prefix("@@ ")
+                                .context("invalid hunk context")?
+                                .to_owned(),
+                        ),
+                    },
+                    ..PatchChunk::default()
+                });
+            }
+            "eof_line" => {
+                chunks.last_mut().context("EOF without a hunk")?.eof = true;
             }
             "change_line" => {
                 if chunks.is_empty() {
-                    chunks.push(PatchChunk { lines: Vec::new() });
+                    chunks.push(PatchChunk::default());
                 }
                 let raw_line = match (sub.meta().container_start_pos, sub.meta().container_end_pos)
                 {
@@ -179,12 +265,19 @@ fn extract_patch_chunks(change_tree: &Tree, source: &str) -> Result<Vec<PatchChu
 }
 
 fn apply_patch_chunks(existing: &str, chunks: &[PatchChunk]) -> Option<String> {
-    let trailing_nl = existing.ends_with('\n');
-    let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
+    let lines: Vec<&str> = existing.lines().collect();
+    let mut output = Vec::new();
+    let mut appended = Vec::new();
     let mut cursor = 0usize;
     for chunk in chunks {
         if chunk.lines.is_empty() {
-            continue;
+            return None;
+        }
+        if let Some(anchor) = chunk.anchor.as_deref() {
+            let offset = lines[cursor..].iter().position(|line| *line == anchor)?;
+            let after = cursor + offset + 1;
+            output.extend_from_slice(&lines[cursor..after]);
+            cursor = after;
         }
         let pattern: Vec<&str> = chunk
             .lines
@@ -194,42 +287,27 @@ fn apply_patch_chunks(existing: &str, chunks: &[PatchChunk]) -> Option<String> {
                 PatchChangeLine::Add(_) => None,
             })
             .collect();
-        let replacement: Vec<String> = chunk
-            .lines
-            .iter()
-            .filter_map(|l| match l {
-                PatchChangeLine::Context(s) | PatchChangeLine::Add(s) => Some(s.clone()),
-                PatchChangeLine::Remove(_) => None,
-            })
-            .collect();
+        let replacement = chunk.lines.iter().filter_map(|line| match line {
+            PatchChangeLine::Context(s) | PatchChangeLine::Add(s) => Some(s.as_str()),
+            PatchChangeLine::Remove(_) => None,
+        });
         if pattern.is_empty() {
-            let insert_at = cursor.min(lines.len());
-            let count = replacement.len();
-            lines.splice(insert_at..insert_at, replacement);
-            cursor = insert_at + count;
+            appended.extend(replacement);
             continue;
         }
-        let find_from = |start: usize| -> Option<usize> {
-            if pattern.len() > lines.len() {
-                return None;
-            }
-            (start..=lines.len() - pattern.len()).find(|&idx| {
-                pattern
-                    .iter()
-                    .enumerate()
-                    .all(|(off, pat)| lines[idx + off] == *pat)
-            })
-        };
-        let pos = find_from(cursor).or_else(|| find_from(0))?;
-        let count = replacement.len();
-        lines.splice(pos..pos + pattern.len(), replacement);
-        cursor = pos + count;
+        let last = lines.len().checked_sub(pattern.len())?;
+        let start = if chunk.eof { last.max(cursor) } else { cursor };
+        let pos = (start..=last).find(|&i| lines[i..].starts_with(&pattern))?;
+        output.extend_from_slice(&lines[cursor..pos]);
+        output.extend(replacement);
+        cursor = pos + pattern.len();
     }
-    let mut out = lines.join("\n");
-    if (trailing_nl || !out.is_empty()) && !out.ends_with('\n') {
-        out.push('\n');
+    output.extend_from_slice(&lines[cursor..]);
+    output.extend(appended);
+    if output.last() != Some(&"") {
+        output.push("");
     }
-    Some(out)
+    Some(output.join("\n"))
 }
 
 fn resolve_codex_path(
@@ -240,17 +318,7 @@ fn resolve_codex_path(
 ) -> Result<PathBuf> {
     let from_cwd = Path::new(cwd).join(rel);
     if let Some(repo) = repo {
-        if repo.relative_or_uncreated(&from_cwd)?.is_some() {
-            return Ok(from_cwd);
-        }
-        if let Some(ws) = workspace_cwd
-            && !ws.is_empty()
-        {
-            let from_ws = Path::new(ws).join(rel);
-            if repo.relative_or_uncreated(&from_ws)?.is_some() {
-                return Ok(from_ws);
-            }
-        }
+        return resolve_codex_candidate(repo, cwd, workspace_cwd, from_cwd);
     }
     Ok(from_cwd)
 }
@@ -261,16 +329,16 @@ fn resolve_codex_candidate(
     workspace_cwd: Option<&str>,
     path: PathBuf,
 ) -> Result<PathBuf> {
-    if repo.relative_or_uncreated(&path)?.is_some() {
-        return Ok(path);
+    if let Some(rel) = repo.relative_or_uncreated(&path)? {
+        return Ok(repo.root.join(rel));
     }
     if let Ok(rel) = path.strip_prefix(cwd)
         && let Some(ws) = workspace_cwd
         && !ws.is_empty()
     {
         let from_ws = Path::new(ws).join(rel);
-        if repo.relative_or_uncreated(&from_ws)?.is_some() {
-            return Ok(from_ws);
+        if let Some(rel) = repo.relative_or_uncreated(&from_ws)? {
+            return Ok(repo.root.join(rel));
         }
     }
     Ok(path)
@@ -389,6 +457,7 @@ pub fn apply_patch_write_intent(
                 if let Some(rel) = first_filename(node) {
                     let abs = resolve_codex_path(repo, cwd, workspace_cwd, &rel)?;
                     intent.targets.push(abs.clone());
+                    staged.remove(&abs);
                     intent.removed_paths.push(abs);
                 }
             }
@@ -454,6 +523,9 @@ pub fn apply_patch_write_intent(
                             }
                             None => existing,
                         };
+                        if dst_abs != src_abs {
+                            staged.remove(&src_abs);
+                        }
                         if !staged.contains_key(&dst_abs) {
                             staged_order.push(dst_abs.clone());
                         }

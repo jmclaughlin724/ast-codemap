@@ -8,7 +8,7 @@ More often, the culprit is how we make the model explore repositories.
 
 Out of the box, **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Nous Hermes Agent** research codebases with three primitives: `Glob` (filename guesses), `Grep` (raw regex text search), and `Read` (loading entire files into context). On a toy project, regex search looks fine. On a modern monorepo with `index.ts` re-export barrels, `tsconfig.json` path aliases, workspace `package.json` exports, `import type` edges, and `.sql` migrations, raw text search silently drops the exact dependencies that matter most.
 
-To quantify that failure mode — and verify whether a deterministic local AST + git graph actually saves tokens and wall-clock time across real agent loops — we built [**ast-codemap**](https://github.com/jmclaughlin724/ast-codemap) (`v0.5.7`, MIT, pure Rust + SQLite) and benchmarked it head-to-head against default agent search on **`grafana/grafana`** (plus scaling measurements across `psf/requests`, `BurntSushi/ripgrep`, `microsoft/vscode`, and `grafana/grafana`).
+We benchmarked an earlier build of [**ast-codemap**](https://github.com/jmclaughlin724/ast-codemap) against default agent search on **`grafana/grafana`** and measured scaling on `psf/requests`, `BurntSushi/ripgrep`, `microsoft/vscode`, and `grafana/grafana`. These measurements predate `v0.6.0`, which checks source contents even when file sizes and timestamps match.
 
 ---
 
@@ -103,7 +103,7 @@ Three edge cases separate a demo AST parser from one that survives production mo
 - **Storage & graph:** Bundled `rusqlite` SQLite WAL (`.codemap/index-v*.sqlite3`; the [corpus table](https://jmclaughlin724.github.io/ast-codemap/benchmarks#corpus-anatomy-and-sqlite-footprint) lists its size on `grafana/grafana` and the resource scaling table spans `psf/requests` through `microsoft/vscode` and `grafana/grafana`), `petgraph` weighted PageRank, and Tarjan SCC.
 - **Criterion 0.8.2 medians on `grafana/grafana`** (listed under [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks), with the machine named in the [test environment](https://jmclaughlin724.github.io/ast-codemap/benchmarks#test-environment-isolation-flags-and-reproduction)):
   - Cold parallel sync (`index/first_sync`)
-  - Incremental `mtime` stat sync (`index/resync_unchanged`)
+  - Unchanged-tree sync (`index/resync_unchanged`, measured before content verification)
   - Weighted PageRank load & rank (`graph/load_and_pagerank`)
   - `PreToolUse` hook fast-path (`hooks/pre_edit_repeat`)
   - `PostToolUse` broken-import + `.codemap.toml` `[[boundaries]]` check (`hooks/post_edit_unchanged`)

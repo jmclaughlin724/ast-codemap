@@ -288,6 +288,43 @@ fn lsp_server_republishes_open_files_on_a_save_and_clears_on_close_and_shutdown(
 }
 
 #[test]
+fn lsp_server_discards_a_delayed_publish_after_reopen_and_save() -> Result<()> {
+    let f = typescript()?;
+    let path = "src/a.ts";
+    let uri = lsp_uri(&f, path)?;
+    let mut client = LspClient::start(&f)?;
+    client.initialize(serde_json::json!({}))?;
+    client.open(&uri)?;
+    assert!(client.published(&uri)?.is_empty());
+    let db = codemap::repo::discover_existing_db(&f.root()?)?.ok_or_else(|| anyhow!("no index"))?;
+    let mut store = codemap::store::Store::open(&db)?;
+    let doc = serde_json::json!({"textDocument":{"uri":uri}});
+    store.write(|_| {
+        f.write(path, "export const delayed = 2;\n")?;
+        client.notify("textDocument/didSave", doc.clone())?;
+        client.notify("textDocument/didClose", doc.clone())?;
+        assert!(client.published(&uri)?.is_empty());
+        f.write(path, "import './missing-on-reopen';\n")?;
+        client.open(&uri)?;
+        client.notify("textDocument/didSave", doc.clone())?;
+        Ok(())
+    })?;
+    let published = client.published(&uri)?;
+    assert!(
+        published
+            .iter()
+            .any(|(_, text)| text.contains("missing-on-reopen")),
+        "{published:?}"
+    );
+    client.notify(
+        "workspace/didChangeWatchedFiles",
+        serde_json::json!({"changes":[{"uri":lsp_uri(&f, ".codemap.toml")?,"type":2}]}),
+    )?;
+    assert_eq!(client.published(&uri)?, published);
+    client.finish(2)
+}
+
+#[test]
 fn lsp_server_publishes_nothing_for_a_document_after_its_close() -> Result<()> {
     let f = typescript()?;
     let view = lsp_uri(&f, "src/ui/view.ts")?;

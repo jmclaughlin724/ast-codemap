@@ -66,7 +66,7 @@ _(256 chars)_
 One local Rust binary (#![forbid(unsafe_code)], 0 cloud bytes):
 
 • TS/JS (oxc), Rust, Python, Go + git history (gix) for all files
-• 7 MCP tools, codemap lsp & hooks (Claude, Codex, Antigravity)
+• 8 read-only MCP queries, codemap lsp & hooks (Claude, Codex, Antigravity)
 • Native plugins for Claude, Codex, Antigravity & Hermes + CI
 ```
 
@@ -111,7 +111,7 @@ _(268 chars)_
 ```text
 Pure MCP servers have one big flaw: the agent has to remember to call them.
 
-ast-codemap pairs 7 MCP tools with automatic lifecycle hooks:
+ast-codemap pairs 8 read-only MCP queries with automatic lifecycle hooks:
 • SessionStart: top hubs + commands
 • PreToolUse: blast radius, tests & .sql co-changes
 • PostToolUse: catches layer bugs live

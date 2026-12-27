@@ -13,6 +13,67 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 
 #[test]
+fn antigravity_drains_only_named_workspaces_and_conversation_once() -> Result<()> {
+    for with_artifacts in [false, true] {
+        let a = typescript()?;
+        let b = typescript()?;
+        let active = a.root()?;
+        let target = b.root()?;
+        let artifacts = TempDir::new()?;
+        b.json::<serde_json::Value>(&["index"])?;
+        b.write("src/a.ts", "import './missing-in-b';\n")?;
+        let mut post = serde_json::json!({
+            "hookEventName":"PostToolUse", "cwd":active, "workspacePaths":[active,target],
+            "conversationId":"current", "stepIdx":1,
+            "toolCall":{"id":"edit-b", "name":"edit_file", "args":{
+                "Path":target.join("src/a.ts"), "Target":"1", "Replacement":"2"
+            }}
+        });
+        if with_artifacts {
+            post["artifactDirectoryPath"] = serde_json::json!(artifacts.path());
+        }
+        let out = a.codemap(
+            &["hook", "--agent", "antigravity", "post-edit"],
+            &post.to_string(),
+        )?;
+        assert!(out.status.success() && String::from_utf8(out.stderr)?.contains("missing-in-b"));
+        for (conversation, include_b, expected) in [
+            ("other", true, false),
+            ("current", false, false),
+            ("current", true, true),
+            ("current", true, false),
+        ] {
+            let mut invocation = serde_json::json!({
+                "hookEventName":"PostInvocation", "cwd":active, "conversationId":conversation,
+                "invocationNum":1, "initialNumSteps":0
+            });
+            if with_artifacts {
+                invocation["artifactDirectoryPath"] = serde_json::json!(artifacts.path());
+            }
+            if include_b {
+                invocation["workspacePaths"] = serde_json::json!([active, target, target]);
+            }
+            let out = a.codemap(
+                &["hook", "--agent", "antigravity", "post-invocation"],
+                &invocation.to_string(),
+            )?;
+            assert!(out.status.success());
+            let result: AntigravityPostInvocationOutput = serde_json::from_slice(&out.stdout)?;
+            assert_eq!(
+                result.inject_steps.len(),
+                usize::from(expected),
+                "{with_artifacts} {conversation} {include_b}: {result:?}"
+            );
+            assert_eq!(
+                String::from_utf8(out.stdout)?.contains("missing-in-b"),
+                expected
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn antigravity_post_edit_accepts_single_and_multi_edit_file_payloads() -> Result<()> {
     let f = Fixture::new()?;
     let root = f.root()?;

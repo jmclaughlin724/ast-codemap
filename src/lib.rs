@@ -4,7 +4,9 @@
 )))]
 compile_error!("ast-codemap supports macOS on Apple Silicon and Intel Macs only");
 
+pub(crate) mod analysis;
 pub mod cli;
+pub mod facts;
 pub mod generated;
 pub mod graph;
 pub mod history;
@@ -18,10 +20,7 @@ pub mod render;
 pub mod repo;
 pub mod store;
 
-pub mod lang {
-    pub mod js;
-    pub mod tags;
-}
+pub mod lang;
 
 pub mod resolve {
     pub mod go;
