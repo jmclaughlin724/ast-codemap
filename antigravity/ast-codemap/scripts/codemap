@@ -57,7 +57,8 @@ download() (
   esac
   mkdir -p "$RELEASE_DIR" || exit 1
   exec 9>>"$RELEASE_DIR/.download.lock"
-  remaining=$((budget - ($(date +%s) - started)))
+  now=$(date +%s)
+  remaining=$((budget - (now > started ? now - started : 0)))
   if [ "$remaining" -le 0 ] || ! /usr/bin/lockf -t "$remaining" 9; then
     echo "codemap: timed out waiting for the v$VERSION download lock" >&2
     exit 1
@@ -68,7 +69,8 @@ download() (
   cd "$tmp" || exit 1
   archive="codemap-$TARGET.tar.gz"
   base=${CODEMAP_RELEASE_BASE_URL:-$REPO_URL/releases/download/v$VERSION}
-  remaining=$((budget - ($(date +%s) - started)))
+  now=$(date +%s)
+  remaining=$((budget - (now > started ? now - started : 0)))
   if [ "$remaining" -le 0 ] || ! curl -q -fsSL --parallel --parallel-immediate --fail-early --connect-timeout 5 --max-time "$remaining" --remote-name-all "$base/$archive" "$base/SHA256SUMS" >&2; then
     echo "codemap: release download failed within the ${budget}s budget" >&2
     exit 1

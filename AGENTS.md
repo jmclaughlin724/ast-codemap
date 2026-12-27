@@ -13,6 +13,7 @@ Format changed files with `npm run format -- <paths>` and edition-matched `rustf
 - Rust: `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`
 - JS/TS: `npm run lint`, `npm run typecheck`, `npm run check:oxcgen` on Apple Silicon, `npm run test:contracts`
 - Python: `npm run check:ruff`, `npm run check:pyright`
+- Shell: `npm run check:shell`
 
 Report failures. A subset is not release evidence.
 

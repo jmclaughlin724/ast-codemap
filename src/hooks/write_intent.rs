@@ -403,16 +403,47 @@ pub fn apply_patch_write_intent(
     compute_contents: bool,
 ) -> Result<WriteIntent> {
     let (normalized, tree) = parse_codex_patch(tool_input)?;
+    let live_fs = match std::fs::symlink_metadata(cwd) {
+        Ok(meta) => meta.is_dir(),
+        Err(_) => false,
+    };
     let mut intent = WriteIntent::default();
-    let mut staged: HashMap<PathBuf, String> = HashMap::new();
+    let mut staged: HashMap<PathBuf, (PathBuf, String)> = HashMap::new();
     let mut staged_order: Vec<PathBuf> = Vec::new();
+    let mut active_keys: std::collections::BTreeMap<PathBuf, PathBuf> =
+        std::collections::BTreeMap::new();
     let mut stack: Vec<&Tree> = vec![&tree];
+    let key_for = |abs: &Path| -> Result<(PathBuf, bool)> {
+        if live_fs {
+            let id = crate::repo::entry_identity(abs)?;
+            Ok((id.key, id.non_dir_ancestor))
+        } else {
+            Ok((abs.to_path_buf(), false))
+        }
+    };
     while let Some(node) = stack.pop() {
         match node.data.as_str() {
             "add_hunk" => {
                 if let Some(rel) = first_filename(node) {
                     let abs = resolve_codex_path(repo, cwd, workspace_cwd, &rel)?;
                     intent.targets.push(abs.clone());
+                    let (key, non_dir) = key_for(&abs)?;
+                    if non_dir {
+                        intent.problems.push(IntentProblem::InvalidEdit {
+                            path: abs,
+                            detail: "apply_patch adds file under a non-directory ancestor"
+                                .to_string(),
+                        });
+                        continue;
+                    }
+                    if active_keys.contains_key(&key) {
+                        intent.problems.push(IntentProblem::InvalidEdit {
+                            path: abs,
+                            detail: "apply_patch adds colliding path twice".to_string(),
+                        });
+                        continue;
+                    }
+                    active_keys.insert(key.clone(), abs.clone());
                     if compute_contents {
                         let mut added_lines = Vec::new();
                         for child in &node.children {
@@ -446,10 +477,10 @@ pub fn apply_patch_write_intent(
                         if !content.is_empty() {
                             content.push('\n');
                         }
-                        if !staged.contains_key(&abs) {
-                            staged_order.push(abs.clone());
+                        if !staged.contains_key(&key) {
+                            staged_order.push(key.clone());
                         }
-                        staged.insert(abs, content);
+                        staged.insert(key, (abs, content));
                     }
                 }
             }
@@ -457,7 +488,9 @@ pub fn apply_patch_write_intent(
                 if let Some(rel) = first_filename(node) {
                     let abs = resolve_codex_path(repo, cwd, workspace_cwd, &rel)?;
                     intent.targets.push(abs.clone());
-                    staged.remove(&abs);
+                    let (key, _) = key_for(&abs)?;
+                    active_keys.remove(&key);
+                    staged.remove(&key);
                     intent.removed_paths.push(abs);
                 }
             }
@@ -478,6 +511,7 @@ pub fn apply_patch_write_intent(
                 if let Some(rel) = src_rel {
                     let src_abs = resolve_codex_path(repo, cwd, workspace_cwd, &rel)?;
                     intent.targets.push(src_abs.clone());
+                    let (src_key, _) = key_for(&src_abs)?;
                     let dst_abs = match move_rel {
                         Some(m) => {
                             let dest = resolve_codex_path(repo, cwd, workspace_cwd, &m)?;
@@ -487,9 +521,21 @@ pub fn apply_patch_write_intent(
                         }
                         None => src_abs.clone(),
                     };
+                    let (dst_key, dst_non_dir) = key_for(&dst_abs)?;
+                    if dst_non_dir {
+                        intent.problems.push(IntentProblem::InvalidEdit {
+                            path: dst_abs,
+                            detail: "apply_patch targets a non-directory ancestor".to_string(),
+                        });
+                        continue;
+                    }
+                    if dst_key != src_key {
+                        active_keys.remove(&src_key);
+                    }
+                    active_keys.insert(dst_key.clone(), dst_abs.clone());
                     if compute_contents {
-                        let existing = match staged.get(&src_abs) {
-                            Some(prev) => prev.clone(),
+                        let existing = match staged.get(&src_key) {
+                            Some((_, prev)) => prev.clone(),
                             None => match std::fs::read_to_string(&src_abs) {
                                 Ok(text) => text,
                                 Err(err) if err.kind() == ErrorKind::NotFound => {
@@ -523,13 +569,13 @@ pub fn apply_patch_write_intent(
                             }
                             None => existing,
                         };
-                        if dst_abs != src_abs {
-                            staged.remove(&src_abs);
+                        if dst_key != src_key {
+                            staged.remove(&src_key);
                         }
-                        if !staged.contains_key(&dst_abs) {
-                            staged_order.push(dst_abs.clone());
+                        if !staged.contains_key(&dst_key) {
+                            staged_order.push(dst_key.clone());
                         }
-                        staged.insert(dst_abs, updated);
+                        staged.insert(dst_key, (dst_abs, updated));
                     }
                 }
             }
@@ -542,10 +588,22 @@ pub fn apply_patch_write_intent(
             }
         }
     }
+    for (key, abs) in &active_keys {
+        if key
+            .ancestors()
+            .skip(1)
+            .any(|anc| active_keys.contains_key(anc))
+        {
+            intent.problems.push(IntentProblem::InvalidEdit {
+                path: abs.clone(),
+                detail: "apply_patch file collides with parent path".to_string(),
+            });
+        }
+    }
     intent.targets = dedup_paths(intent.targets);
     intent.removed_paths = dedup_paths(intent.removed_paths);
-    for path in staged_order {
-        if let Some(content) = staged.remove(&path) {
+    for key in staged_order {
+        if let Some((path, content)) = staged.remove(&key) {
             intent.proposed_contents.push((path, content));
         }
     }

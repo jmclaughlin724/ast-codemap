@@ -1408,7 +1408,8 @@ pub fn check_edits_report(
             anyhow::bail!("choose only one of proposed files, working-tree paths, or --base");
         }
         let mut checked_paths = Vec::with_capacity(proposed.len());
-        let mut seen = BTreeSet::new();
+        let mut seen_keys: BTreeMap<String, String> = BTreeMap::new();
+        let mut dir_spellings: HashMap<String, String> = HashMap::new();
         let mut writes = Vec::new();
         let mut removed = Vec::new();
         for item in proposed {
@@ -1419,9 +1420,31 @@ pub fn check_edits_report(
             if path.is_empty() || path.ends_with('/') || path.contains('\0') {
                 anyhow::bail!("invalid file path {path:?}");
             }
-            let rel = validated_check_path(repo, Path::new(&path))?;
+            let raw_path = Path::new(&path);
+            let raw_abs = if raw_path.is_absolute() {
+                raw_path.to_path_buf()
+            } else {
+                repo.root.join(raw_path)
+            };
+            let identity = crate::repo::entry_identity(&raw_abs)?;
+            if identity.non_dir_ancestor {
+                anyhow::bail!("invalid parent of {path}");
+            }
+            let rel = identity
+                .resolved
+                .strip_prefix(&repo.root)
+                .ok()
+                .and_then(crate::repo::rel_string)
+                .ok_or_else(|| {
+                    anyhow!(
+                        "{} is outside repository {}",
+                        raw_abs.display(),
+                        repo.root.display()
+                    )
+                })?;
             let abs = repo.root.join(&rel);
-            if !seen.insert(abs.clone()) {
+            let rel_key = repo.rel_fs_key(&rel)?;
+            if seen_keys.insert(rel_key, rel.clone()).is_some() {
                 anyhow::bail!("duplicate proposed path: {rel}");
             }
             if repo.root.join(&path) != abs {
@@ -1447,9 +1470,30 @@ pub fn check_edits_report(
             }
             checked_paths.push(rel);
         }
-        for path in &seen {
-            if path.ancestors().skip(1).any(|p| seen.contains(p)) {
-                anyhow::bail!("proposed file collides with parent: {}", path.display());
+        for (rel_key, rel) in &seen_keys {
+            let mut prefix = rel_key.as_str();
+            while let Some((parent, _)) = prefix.rsplit_once('/') {
+                if seen_keys.contains_key(parent) {
+                    anyhow::bail!(
+                        "proposed file collides with parent: {}",
+                        repo.root.join(rel).display()
+                    );
+                }
+                prefix = parent;
+            }
+        }
+        for rel in &checked_paths {
+            let mut prefix = rel.as_str();
+            while let Some((parent, _)) = prefix.rsplit_once('/') {
+                let parent_key = repo.rel_fs_key(parent)?;
+                if let Some(previous) = dir_spellings.insert(parent_key, parent.to_owned())
+                    && previous != parent
+                {
+                    anyhow::bail!(
+                        "conflicting proposed directory spelling: {previous} vs {parent}"
+                    );
+                }
+                prefix = parent;
             }
         }
         let analysis = analyze_proposed_edits(repo, store, ex, &writes, &removed)?;

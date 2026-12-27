@@ -23,7 +23,8 @@
     "check:policy": "cargo test -p xtask --locked",
     "typecheck": "tsrs -p . --noEmit",
     "check:ruff": "ruff check --ignore-noqa",
-    "check:pyright": "pyright --warnings"
+    "check:pyright": "pyright --warnings",
+    "check:shell": "shellcheck --severity=warning ./*/ast-codemap/scripts/codemap .githooks/*"
   },
   "dependencies": {
     "blume": "^2.3.2",
